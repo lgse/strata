@@ -12,6 +12,9 @@ REQUIRED_PACKAGES=(
   gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 pango poppler-glib
   vulkan-icd-loader wayland xdg-utils
 )
+# This script is served from `main` and installs the latest release, which is a 1.x GTK
+# build until the first Rune release is out. Remove these once it is.
+REQUIRED_PACKAGES+=(gst-libav gstreamer gst-plugins-base gst-plugins-good gtk4 gtksourceview5)
 RAW_PREVIEW_PACKAGES=(imagemagick libraw dcraw)
 # Raw Ed25519 public keys; keep in sync with data/update-keys.json, the updater's trust store.
 RELEASE_PUBLIC_KEYS=(
@@ -1766,6 +1769,7 @@ main() {
     printf '\nStrata needs Poppler GLib, Pango, Cairo, GDK Pixbuf, Fontconfig, libxkbcommon,\n'
     printf 'the Wayland or X11 client libraries, Bubblewrap, FFmpeg, ffmpegthumbnailer, and the\n'
     printf 'GVfs UDisks2 volume monitor. A Vulkan driver and PulseAudio or ALSA are optional.\n'
+    printf 'A 1.x release also needs GTK 4.12+, GtkSourceView 5, and GStreamer plugins.\n'
     printf 'For the volume monitor, install gvfs-daemons on Debian/Ubuntu or gvfs on Fedora.\n'
     prompt "Have you installed the equivalent packages for this distribution?" \
       || die "Install the runtime dependencies, then run this installer again."
