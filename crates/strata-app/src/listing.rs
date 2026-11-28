@@ -413,8 +413,19 @@ impl Column {
                 self.index();
             }
             Edit::Insert(insertions) => {
+                // One index for the whole edit: a merged batch interleaves many runs.
+                let mut spliced = false;
                 for (position, rows) in insertions {
-                    self.insert(position, rows);
+                    if spliced || position < self.rows.len() {
+                        let at = position.min(self.rows.len());
+                        self.rows.splice(at..at, rows);
+                        spliced = true;
+                    } else {
+                        self.append(rows);
+                    }
+                }
+                if spliced {
+                    self.index();
                 }
             }
             Edit::Splice(splices) => {
@@ -435,12 +446,7 @@ impl Column {
         }
     }
 
-    fn insert(&mut self, position: usize, rows: Vec<Row>) {
-        if position < self.rows.len() {
-            self.rows.splice(position..position, rows);
-            self.index();
-            return;
-        }
+    fn append(&mut self, rows: Vec<Row>) {
         if let Some(preferences) = self.grouping {
             self.append_grouped(rows, preferences);
             return;
