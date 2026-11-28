@@ -5,7 +5,7 @@ use strata_components::contract::Rect;
 use strata_core::model::Location;
 use strata_desktop::{
     keys::{Map, Modifiers, SHORTCUT_MODIFIERS},
-    settings::KeymapOverrides,
+    settings::{KeymapOverrides, Preferences},
 };
 
 use super::{On, Outcome, Reads, Stage, bound, has, run};
@@ -138,6 +138,9 @@ fn a_saved_keymap_rebinds_a_command_and_a_change_to_it_applies() {
         },
         |mut host| {
             let _folder = listed(&mut host);
+            // A window built later and closed since, as a folder chooser is, took the
+            // catalog's source with it.
+            drop(super::Live::registered(&Preferences::default(), None));
             let ctrl = Mods {
                 ctrl: true,
                 ..Mods::default()

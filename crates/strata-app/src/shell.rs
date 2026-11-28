@@ -1323,6 +1323,8 @@ fn first_window_reports() -> Option<std::path::PathBuf> {
 pub(crate) fn live_keys(app: &App) -> &Live {
     let live = &app.window.keys;
     live.follow(app.window.settings.preferences());
+    // A window built later, a chooser among them, took the catalog's source and may be gone.
+    Live::activate(live);
     live
 }
 

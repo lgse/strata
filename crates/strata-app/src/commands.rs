@@ -206,10 +206,15 @@ impl Live {
             asked: Asked::default(),
         });
         live.follow(settings);
-        let weak = Rc::downgrade(&live);
+        Self::activate(&live);
+        live
+    }
+
+    /// Makes this window's settings the ones the key catalog resolves through.
+    pub(crate) fn activate(live: &Rc<Self>) {
+        let weak = Rc::downgrade(live);
         let source: std::rc::Weak<dyn Active> = weak;
         keys::set_active(source);
-        live
     }
 
     pub(crate) fn follow(&self, settings: &Preferences) {
