@@ -133,6 +133,13 @@ impl Clipboard {
         self.bump_revision()
     }
 
+    /// Whether another window of this process holds the clipboard with files, if one holds it.
+    fn another_window_files(&self) -> Option<bool> {
+        let offer = self.handle.offered(Selection::Clipboard)?;
+        offer.ours.filter(|copy| Some(*copy) != self.owned)?;
+        Some(Files::offered(&offer.mimes))
+    }
+
     fn apply_offered_read(&mut self, revision: u64, has_files: bool) {
         if self.read_revision == revision {
             self.has_files = has_files;
@@ -274,6 +281,16 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
             ..
         } if app.clipboard.owned == Some(*copy) => {
             app.clipboard.forget_owned();
+            app.clipboard.has_files = app.clipboard.another_window_files().unwrap_or(false);
+        }
+        // A copy made in another window of this process is never `Offered`.
+        Change::Holding {
+            selection: Selection::Clipboard,
+            copy,
+        } if app.clipboard.owned != Some(*copy) => {
+            if let Some(files) = app.clipboard.another_window_files() {
+                app.clipboard.has_files = files;
+            }
         }
         _ => {}
     }
