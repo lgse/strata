@@ -36,8 +36,7 @@ impl Revisit {
                 json!({ "wait": { "focused": "pictures" } }),
                 json!({ "key": "Return" }),
                 json!({ "wait": { "directory": "pictures" } }),
-                json!({ "sleep": 300 }),
-                json!({ "expect": { "focused": "diagram.txt" } }),
+                json!({ "wait": { "focused": "diagram.txt" } }),
                 json!({ "expect": { "selected": [] } }),
             ],
             Self::AfterAClickInside => vec![
@@ -49,8 +48,7 @@ impl Revisit {
                 json!({ "wait": { "focused": "documents" } }),
                 json!({ "key": "Return" }),
                 json!({ "wait": { "directory": "documents" } }),
-                json!({ "sleep": 300 }),
-                json!({ "expect": { "focused": "spreadsheet.csv" } }),
+                json!({ "wait": { "focused": "spreadsheet.csv" } }),
                 json!({ "expect": { "selected": ["spreadsheet.csv"] } }),
             ],
         }

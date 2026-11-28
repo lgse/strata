@@ -150,6 +150,19 @@ fn the_destination_rows_ask_for_a_folder_chooser_and_act_on_its_answer() {
                 );
                 let chosen = (command != "extract-to").then_some(dest.as_path());
                 answer(&mut host, request, chosen);
+                if chosen.is_none() {
+                    continue;
+                }
+                // The transfer ends by showing its destination: the next row is asked from
+                // the source folder only once that has happened.
+                let (landed, shown) = (dest.join(name), Some(Location::local(&dest)));
+                let settled = |host: &Offscreen| {
+                    landed.exists() && host.app().browser().active_location() == shown
+                };
+                assert!(
+                    host.run_until(PATIENCE, settled),
+                    "{command}: lands in the folder chosen and shows it"
+                );
             }
             let landed =
                 |_: &Offscreen| dest.join("moved.txt").exists() && dest.join("copied.txt").exists();

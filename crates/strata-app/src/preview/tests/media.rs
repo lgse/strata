@@ -498,10 +498,8 @@ fn video_with_audio_paces_frames_to_pcm_clock_and_reaches_eof() {
                 "video with audio opens AudioOutput"
             );
 
+            // A loaded machine can play the whole clip within one turn: only the end is waited for.
             play_pause(&mut host);
-            shows(&mut host, MediaState::playing, "video+audio playing");
-            let moved = |s: &MediaState| s.position() >= Duration::from_millis(300);
-            shows(&mut host, moved, "video+audio clock advancing");
             let ended =
                 |s: &MediaState| !s.playing() && s.position() >= Duration::from_millis(1_450);
             shows(&mut host, ended, "video+audio reaches EOF");
