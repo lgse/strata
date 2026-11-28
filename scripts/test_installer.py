@@ -203,7 +203,7 @@ case $url in
 esac
 ''')
         self.command("pacman", '''if [[ $1 == -Q ]]; then
-  [[ $2 != gtksourceview5 && $2 != dcraw && $2 != gvfs-smb && $2 != xdg-desktop-portal ]]
+  [[ $2 != libxkbcommon && $2 != dcraw && $2 != gvfs-smb && $2 != xdg-desktop-portal ]]
 else
   printf "pacman %s\\n" "$*" >> "$CALLS"
 fi
@@ -869,7 +869,7 @@ class InstallerTests(unittest.TestCase):
             calls = fixture.recorded_calls()
             transactions = [call for call in calls if call.startswith("pacman -S")]
             self.assertEqual(len(transactions), 1, calls)
-            self.assertIn("gtksourceview5", transactions[0])
+            self.assertIn("libxkbcommon", transactions[0])
             self.assertIn("dcraw", transactions[0])
             self.assertIn("gvfs-smb", transactions[0])
             self.assertIn("xdg-desktop-portal", transactions[0])

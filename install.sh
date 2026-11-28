@@ -5,9 +5,12 @@ set -Eeuo pipefail
 REPOSITORY="lgse/strata"
 APP_ID="io.github.lgse.Strata"
 MIN_GLIBC="2.39"
+# Linked libraries, then what the interface loads at run time: Wayland and X11 clients, the
+# Vulkan loader, and PulseAudio's client library for sound in previews.
 REQUIRED_PACKAGES=(
-  bubblewrap desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gst-libav gstreamer
-  gst-plugins-base gst-plugins-good gtk4 gtksourceview5 gvfs poppler-glib xdg-utils
+  bubblewrap cairo desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gdk-pixbuf2 glib2
+  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 pango poppler-glib
+  vulkan-icd-loader wayland xdg-utils
 )
 RAW_PREVIEW_PACKAGES=(imagemagick libraw dcraw)
 # Raw Ed25519 public keys; keep in sync with data/update-keys.json, the updater's trust store.
@@ -1760,8 +1763,9 @@ main() {
   choose_installation "$arch_based" "$omarchy_major"
   show_installation_plan
   if [[ $arch_based != yes ]]; then
-    printf '\nStrata needs GTK 4.12+, GtkSourceView 5, Poppler GLib, Fontconfig, Bubblewrap,\n'
-    printf 'FFmpeg, ffmpegthumbnailer, GStreamer plugins, and the GVfs UDisks2 volume monitor.\n'
+    printf '\nStrata needs Poppler GLib, Pango, Cairo, GDK Pixbuf, Fontconfig, libxkbcommon,\n'
+    printf 'the Wayland or X11 client libraries, Bubblewrap, FFmpeg, ffmpegthumbnailer, and the\n'
+    printf 'GVfs UDisks2 volume monitor. A Vulkan driver and PulseAudio or ALSA are optional.\n'
     printf 'For the volume monitor, install gvfs-daemons on Debian/Ubuntu or gvfs on Fedora.\n'
     prompt "Have you installed the equivalent packages for this distribution?" \
       || die "Install the runtime dependencies, then run this installer again."
