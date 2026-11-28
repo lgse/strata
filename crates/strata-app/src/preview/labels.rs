@@ -62,7 +62,7 @@ fn match_of(current: usize, total: usize) -> String {
 
 pub(super) fn code() -> CodeLabels {
     let mut labels = CodeLabels::default();
-    labels.document = tr("Source");
+    labels.document = tr("Source code");
     labels.position = tr("Document position");
     labels.line_of = tr("Line %{line} of %{lines}")
         .replace("%{line}", "{line}")

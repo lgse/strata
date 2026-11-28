@@ -303,7 +303,7 @@ fn columns_and_hints_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
 const BROWSING_TENXER: (&str, &str, &str) = (
     "tenxer",
     "10xer mode",
-    "Modal keyboard navigation with single-key actions and prompt bars (%{tenxer_mode_keys}).",
+    "Opinionated keyboard-centric mode with Yazi-style navigation. Disables some features. Toggle with %{tenxer_mode_keys}.",
 );
 
 fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El>> {
