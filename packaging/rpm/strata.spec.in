@@ -45,7 +45,7 @@ Requires:       xdg-utils
 # Loaded by name at run time, so no automatic dependency covers these either: the
 # Wayland and X11 clients, the Vulkan loader, and the sound servers' client libraries.
 Requires:       fontconfig
-Requires:       libwayland-client
+Requires:       libwayland-client.so.0()(64bit)
 
 Recommends:     /usr/bin/ffmpeg
 Recommends:     alsa-lib
