@@ -62,14 +62,29 @@ impl Find {
     }
 
     pub fn add(&mut self, page: usize, source: Option<SearchSource<'_>>) -> bool {
+        self.add_all(std::iter::once((page, source)))
+    }
+
+    /// Replaces the matches of every page given, in ascending page order, in one pass.
+    pub fn add_all<'a>(
+        &mut self,
+        pages: impl Iterator<Item = (usize, Option<SearchSource<'a>>)>,
+    ) -> bool {
         if !self.active() {
             return false;
         }
         let current = self.current.map(|c| self.hits[c]);
-        self.hits.retain(|h| h.page != page);
-        if let Some(source) = source {
-            self.hits.extend(page_hits(&self.query, page, source));
+        let mut replaced = Vec::new();
+        let mut found = Vec::new();
+        for (page, source) in pages {
+            replaced.push(page);
+            if let Some(source) = source {
+                found.extend(page_hits(&self.query, page, source));
+            }
         }
+        self.hits
+            .retain(|h| replaced.binary_search(&h.page).is_err());
+        self.hits.append(&mut found);
         self.hits.sort();
         match current {
             Some(c) => {

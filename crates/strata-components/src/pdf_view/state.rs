@@ -241,25 +241,14 @@ impl PdfState {
             return false;
         }
         let prev = (self.find.hits.len(), self.find.current);
-        let mut became_current = false;
-        for page in 0..self.doc.pages() {
-            if self
-                .queue
-                .slots
-                .get(page)
-                .is_some_and(|s| s.layer.is_some())
-            {
-                continue;
-            }
-            let source = self
-                .page_texts
-                .get(page)
-                .and_then(Option::as_ref)
-                .map(SearchSource::Plain);
-            if self.find.add(page, source) {
-                became_current = true;
-            }
-        }
+        let (slots, texts) = (&self.queue.slots, &self.page_texts);
+        let unrendered = (0..self.doc.pages())
+            .filter(|page| slots.get(*page).is_none_or(|slot| slot.layer.is_none()))
+            .map(|page| {
+                let text = texts.get(page).and_then(Option::as_ref);
+                (page, text.map(SearchSource::Plain))
+            });
+        let became_current = self.find.add_all(unrendered);
         if became_current {
             self.select_hit();
         }
