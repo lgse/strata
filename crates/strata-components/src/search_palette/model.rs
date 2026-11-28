@@ -96,6 +96,11 @@ impl Model {
         self.announced
     }
 
+    /// Whether the list shown answers the query asked, not the one before it.
+    pub(crate) fn answered(&self) -> bool {
+        self.answered
+    }
+
     /// Whether the current query is still running: the spinner.
     pub fn busy(&self) -> bool {
         !self.done && self.error.is_none() && self.unavailable.is_none()

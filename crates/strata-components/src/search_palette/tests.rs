@@ -132,6 +132,11 @@ fn an_answer_for_a_superseded_query_is_dropped_and_the_old_results_stay_until_th
         ["notes"],
         "the shown results stay while the new query runs"
     );
+    assert_eq!(
+        s.open_highlighted(false, &mut Tx::default()),
+        Polled::default(),
+        "Enter does not open a result of the query before"
+    );
     let late = s.deliver(
         Answer::new(old, items(&["noise", "nothing"])).done(),
         &mut Tx::default(),

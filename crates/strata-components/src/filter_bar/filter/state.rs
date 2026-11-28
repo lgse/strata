@@ -219,7 +219,14 @@ impl FilterState {
     }
 
     pub fn target(&self, r: Results<'_>) -> Option<EntryId> {
-        if !self.open || self.edit.text.trim().is_empty() {
+        let text = self.edit.text.trim();
+        // Results still showing for the query before the last edit are not this text's.
+        let outdated = self
+            .tracker
+            .query
+            .as_deref()
+            .is_some_and(|shown| shown != text);
+        if !self.open || text.is_empty() || outdated {
             return None;
         }
         self.tracker.target(r, self.rules())

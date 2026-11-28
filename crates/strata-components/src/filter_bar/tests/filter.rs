@@ -328,6 +328,18 @@ fn tenxer_search_results_open_the_cursor_or_the_top_result() {
 }
 
 #[test]
+fn enter_waits_for_the_results_of_the_text_in_the_field() {
+    let src = source(&["a", "b"]);
+    let sel = Selection::new();
+    let mut st = FilterState::new();
+    let _ = typed(&mut st, "re");
+    st.edit = TextEdit::new("report");
+    assert_eq!(st.target(r(&src, &sel)), None, "the hits shown answer `re`");
+    st.shown("report");
+    assert_eq!(st.target(r(&src, &sel)), Some(id(1)));
+}
+
+#[test]
 fn before_any_results_show_enter_follows_the_mode_rule() {
     let src = source(&["a", "b", "c"]);
     let mut sel = Selection::new();
