@@ -66,7 +66,7 @@ fn is_outcome(event: &BrowserEvent) -> bool {
         E::BackgroundOperation { event, .. } => is_outcome(event),
         E::TransferStarted { .. }
         | E::TransferFinished { .. }
-        | E::TransferCompleted { .. }
+        | E::TransferCompleted
         | E::TransferReveal { .. }
         | E::TransferCancellationPending
         | E::ItemsReported { .. }
@@ -83,7 +83,7 @@ fn is_outcome(event: &BrowserEvent) -> bool {
         | E::RenameCompleted { .. }
         | E::RenameAbandoned { .. }
         | E::RenameFailed { .. }
-        | E::EmptyTrashRequested { .. }
+        | E::EmptyTrashRequested
         | E::LeftoverReviewRequested { .. } => true,
         _ => false,
     }
