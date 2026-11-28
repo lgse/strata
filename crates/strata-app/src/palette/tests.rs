@@ -240,12 +240,13 @@ fn alt_return_reveals_the_highlighted_result_in_its_folder() {
                     == Some(home.clone())
             });
             assert!(shown, "Home is the folder shown");
-            let (selected, _) = view::browser_holds(&host);
             let name = std::path::Path::new(&target)
                 .file_name()
                 .and_then(|name| name.to_str())
                 .expect("a name");
-            assert_eq!(selected, [name], "the result is selected in its folder");
+            // The folder is shown before it has listed the entry to select.
+            let selected = host.run_until(PATIENCE, |host| view::browser_holds(host).0 == [name]);
+            assert!(selected, "the result is selected in its folder");
         },
     );
 }
