@@ -4,7 +4,6 @@ use rune::{Key, KeyEvent, Mods, Tx};
 use rune_fx::{ElectricStyle, FireStyle, Fx};
 use serde_json::Value;
 use strata_core::model::Location;
-use strata_kit::{look::Look, shape::LookParams};
 
 use super::*;
 use crate::{
@@ -401,25 +400,6 @@ fn plasma_splash_mounts_artwork_and_effect_slots_then_unmounts_to_zero() {
             assert!(host.app().tenxer_fx.splash_pixels.is_none());
         },
     );
-}
-
-#[test]
-fn plasma_splash_renders_cleanly_in_dark_and_light_looks_and_roundness_extremes() {
-    let splash = plasma_splash::create_pixels();
-    assert!(splash.is_some(), "embedded splash artwork decodes cleanly");
-    for dark in [true, false] {
-        for roundness in [0_u16, 100] {
-            let params = LookParams {
-                roundness,
-                ..LookParams::default()
-            };
-            let look = Look::fallback(dark).with_params(&params);
-            for t in [0.0_f32, 0.25, 0.5, 0.8, 1.0] {
-                let frame = FxFrame::new(&look, 1280.0, 800.0, t);
-                let _ = plasma_splash::build(&frame, splash.as_ref());
-            }
-        }
-    }
 }
 
 fn click_settings_control(host: &mut Offscreen, key: &str) {

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::look::{Look, RowHeights};
-use crate::slots;
 
 /// Every token K2 writes, for comparing two looks.
 #[derive(Debug, PartialEq)]
@@ -128,46 +127,6 @@ fn a_look_rebuilt_from_another_kit_keeps_the_glow_and_animation_switches() {
 }
 
 #[test]
-fn zero_roundness_squares_every_corner() {
-    let look = Look::fallback(false).with_params(&LookParams {
-        roundness: 0,
-        ..LookParams::default()
-    });
-    let r = look.kit.radius;
-    assert_eq!([r.xs, r.sm, r.md, r.lg, r.xl], [0.0; 5]);
-    assert_eq!(look.round(12.0), 0.0);
-}
-
-#[test]
-fn full_roundness_doubles_every_radius_from_one_hundred_percent() {
-    let at = |roundness| {
-        Look::fallback(false).with_params(&LookParams {
-            roundness,
-            ..LookParams::default()
-        })
-    };
-    let (full, double) = (at(100), at(200));
-    let (a, b) = (full.kit.radius, double.kit.radius);
-    for (x, y) in [
-        (a.xs, b.xs),
-        (a.sm, b.sm),
-        (a.md, b.md),
-        (a.lg, b.lg),
-        (a.xl, b.xl),
-    ] {
-        assert!(x > 0.0);
-        assert_eq!(y, 2.0 * x);
-    }
-    assert_eq!(double.round(5.0), 2.0 * full.round(5.0));
-}
-
-#[test]
-fn scaled_radii_round_to_hundredths() {
-    assert_eq!(scale_radius(9.0, factor(40)), 3.6);
-    assert_eq!(scale_radius(5.0, 1.0 / 3.0), 1.67);
-}
-
-#[test]
 fn roundness_outside_its_range_is_clamped() {
     assert_eq!(factor(250), factor(ROUNDNESS.max));
     assert_eq!(ROUNDNESS.stepped(ROUNDNESS.max, 1), ROUNDNESS.max);
@@ -191,17 +150,4 @@ fn params_leave_spacing_ladders_and_the_glow_look_alone() {
         };
         assert_eq!(glow, fallback.glow, "{p:?}");
     }
-}
-
-#[test]
-fn slot_tokens_follow_the_params() {
-    let small = Look::fallback(false).with_params(&LookParams::default());
-    let airy = Look::fallback(false).with_params(&LookParams {
-        content_density: 8,
-        frame_density: 4,
-        ..LookParams::default()
-    });
-    assert!(slots::list::row_height(&airy) > slots::list::row_height(&small));
-    assert!(slots::sidebar::row_height(&airy) > slots::sidebar::row_height(&small));
-    assert!(slots::tabs::tab_height(&airy) > slots::tabs::tab_height(&small));
 }

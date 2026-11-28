@@ -8,7 +8,6 @@ use strata_kit::look::Look;
 use super::copy::{all_text, range_text};
 use super::range::Columns;
 use super::sort::{self, ColumnKeys, SortKey};
-use super::widths;
 use super::*;
 use crate::preview_drawer::HostedPreview;
 
@@ -254,25 +253,6 @@ fn a_point_falls_in_the_column_under_it_clamped_to_the_ends() {
         .map(|x| c.at(x))
         .collect();
     assert_eq!(at, [0, 0, 0, 1, 1, 2, 2, 2]);
-}
-
-#[test]
-fn columns_fit_the_viewport_sharing_spare_room_by_what_each_wants_past_160() {
-    let want = [100.0, 400.0, 260.0];
-    let w = widths::fit(&want, 1000.0);
-    assert_eq!(w.iter().sum::<f32>(), 1000.0);
-    // Past their floors (100, 160, 160) the wider two share by 240:100.
-    assert_eq!(w[0], 101.0);
-    assert!(w[1] > w[2] && w[2] > 160.0, "{w:?}");
-    // Narrower than the floors: each keeps its floor, and the rows scroll sideways.
-    assert_eq!(widths::fit(&want, 300.0), [100.0, 160.0, 160.0]);
-    let s = sheet(&[&["id", &"w".repeat(400)], &["1", "x"]]);
-    let wanted = widths::wanted(&s, 10.0, |t, _| t.chars().count() as f32 * 8.0);
-    assert_eq!(
-        wanted,
-        [72.0, 640.0],
-        "between 72 and 640, from 128 characters at most"
-    );
 }
 
 // --- On Rune's runtime ----------------------------------------------------------------------

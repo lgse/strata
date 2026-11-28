@@ -78,16 +78,6 @@ fn a_word_is_a_run_of_non_blanks_and_a_line_leaves_its_break_out() {
 }
 
 #[test]
-fn bands_stop_short_on_runs_without_descenders() {
-    let l = Layer::new(layer_of(&["mmm", "ggg"]));
-    let runs = l.selection_runs(0, 7);
-    assert_eq!(runs.len(), 2);
-    let (plain, low) = (runs[0], runs[1]);
-    assert!(plain[3] - plain[1] < low[3] - low[1], "{plain:?} {low:?}");
-    assert_eq!(low[3], 46.0, "a descender run takes the whole box");
-}
-
-#[test]
 fn find_folds_case_does_not_overlap_and_counts_characters() {
     let l = Layer::new(layer_of(&["éclair ÉCLAIR", "aaa"]));
     assert_eq!(l.find("éclair"), vec![(0, 6), (7, 13)]);

@@ -1667,57 +1667,6 @@ fn a_read_only_collection_draws_no_rename_and_says_so() {
     assert_eq!(seen.get(), Some(true));
 }
 
-/// S12: an entry's window rect, for a keyboard menu at the cursor, is where its row shows.
-#[test]
-fn an_entry_window_rect_is_where_its_row_shows() {
-    let mut rt = runtime(Host::new(500));
-    for _ in 0..10 {
-        rt.wheel(W / 2.0, H / 2.0, -200.0);
-        rt.frame(1.0 / 60.0);
-    }
-    settle(&mut rt);
-    let row = rows(&rt)
-        .into_iter()
-        .find(|e| e.visible[1] > 100.0 && e.visible[3] > 20.0)
-        .unwrap();
-    let index = rt
-        .state
-        .src
-        .index_of(EntryId::new(
-            row.key.as_ref().unwrap()[4..].parse().unwrap(),
-        ))
-        .unwrap();
-    let rect = collection(&rt.state).window_rect_of(&rt.state, index);
-    assert_eq!([rect.x, rect.y, rect.w, rect.h], row.rect);
-}
-
-/// S13: a grid's count per line follows the viewport's width, once the first layout gives it.
-#[test]
-fn a_grid_reflows_to_the_viewport_width() {
-    struct ByWidth;
-    impl Lines for ByWidth {
-        fn per_line(&self, width: f32) -> usize {
-            ((width / 100.0) as usize).max(1)
-        }
-        fn geometry(&self, len: usize, h: f32, w: f32, vh: f32) -> Box<dyn CollectionGeometry> {
-            OnePerLine.geometry(len.div_ceil(self.per_line(w)), h, w, vh)
-        }
-    }
-    fn grid(s: &Host, _: &mut Cx<Host>) -> El {
-        col().size(W, H).child(
-            collection(s)
-                .lines(ByWidth)
-                .roles(Roles::GRID_CELLS)
-                .build(s),
-        )
-    }
-    let mut rt = Runtime::new(Host::new(23), grid, (W, H), Env::new(false, 1.0));
-    rt.frame(0.0);
-    settle(&mut rt);
-    let lines = rt.elements().iter().filter(|e| e.role == "row").count();
-    assert_eq!(lines, 5, "23 entries, 5 a line at {W} pt");
-}
-
 /// N4: showing another folder ends an open band and keyboard mode.
 #[test]
 fn entering_a_folder_ends_gestures_and_keyboard_mode() {

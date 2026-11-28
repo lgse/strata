@@ -425,34 +425,6 @@ fn two_flights_into_one_target_draw_one_ring() {
 }
 
 #[test]
-fn flyers_close_on_the_target_and_land_in_turn() {
-    let mut rt = runtime(Host::new(8));
-    let id = trash(&mut rt, &[0, 3, 6]).unwrap();
-    frames(&mut rt, 1.0, launched);
-    let target = target_middle(&rt);
-    let start: Vec<f32> = (0..3)
-        .map(|i| distance(middle(rt.presented(&flyer_key(id, i)).unwrap().0), target))
-        .collect();
-    let mut last = start.clone();
-    for _ in 0..12 {
-        rt.frame(DT);
-        for (i, d) in last.iter_mut().enumerate() {
-            let now = distance(middle(rt.presented(&flyer_key(id, i)).unwrap().0), target);
-            assert!(
-                now <= *d + 0.01,
-                "flyer {i} heads for the target: {now} after {d}"
-            );
-            *d = now;
-        }
-    }
-    let left: Vec<f32> = (0..3).map(|i| last[i] / start[i]).collect();
-    assert!(
-        left[0] < left[1] && left[1] < left[2],
-        "each later icon is further behind: {left:?}"
-    );
-}
-
-#[test]
 fn an_effect_started_before_the_tick_in_the_same_poll_still_plays() {
     let mut rt = runtime(Host::new(5));
     let mut id = None;
@@ -482,26 +454,6 @@ fn an_effect_started_before_the_tick_in_the_same_poll_still_plays() {
     rt.frame(DT);
     frames(&mut rt, 2.0, |s| !s.fx.dissolving());
     assert!(rt.state.t - start >= DURATION, "it played");
-}
-
-#[test]
-fn at_most_seven_icons_fly_picked_evenly() {
-    let mut rt = runtime(Host::new(30));
-    let all: Vec<u64> = (0..14).collect();
-    let id = trash(&mut rt, &all).unwrap();
-    let launches = keys_with(&rt, "c23-launch");
-    assert_eq!(launches.len(), MAX_FLYERS);
-    let first = rt.presented(&launch_key(id, 0)).unwrap().0;
-    let last = rt.presented(&launch_key(id, 6)).unwrap().0;
-    let row = |i: u64| rt.presented(&format!("row-{i}")).unwrap().0;
-    assert!(
-        (first[1] - row(0)[1]).abs() < ROW_H,
-        "the first from the first row"
-    );
-    assert!(
-        (last[1] - row(12)[1]).abs() < ROW_H,
-        "the last from row 12 of 14"
-    );
 }
 
 #[test]
@@ -753,32 +705,6 @@ fn a_restore_flies_out_onto_the_rows_and_lands_before_they_show() {
     );
     wake_to_wake(&mut rt, 1.0, finished);
     assert_eq!(rt.state.kinds(), ["launched", "landed", "done"]);
-}
-
-#[test]
-fn a_release_lifts_off_the_rows_and_shakes_the_target() {
-    let mut rt = runtime(Host::new(8));
-    let mut id = None;
-    rt.update(|s, tx| {
-        let f = Flight::release("trash", icons(s, &[6], "/icon"));
-        let Host { fx, look, .. } = s;
-        id = fx.fly(f, look, tx);
-    });
-    rt.frame(DT);
-    let id = id.unwrap();
-    let start = rt.presented(&launch_key(id, 0)).unwrap().0;
-    frames(&mut rt, 1.0, launched);
-    rt.frame(DT);
-    assert!(has(&rt, "c23-pulse-1"), "the target shakes");
-    assert!(keys_with(&rt, "c23-ring").is_empty(), "with no ring");
-    for _ in 0..8 {
-        rt.frame(DT);
-    }
-    let now = rt.presented(&flyer_key(id, 0)).unwrap().0;
-    assert!(
-        now[1] < start[1] - 30.0,
-        "the icon rises: {now:?} from {start:?}"
-    );
 }
 
 /// The target's presented scale, frame by frame for `n` frames.

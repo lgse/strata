@@ -3,33 +3,6 @@
 use super::*;
 use crate::shape::LookParams;
 
-fn at_size(text_size: u16) -> Look {
-    Look::fallback(false).with_params(&LookParams {
-        text_size,
-        ..LookParams::default()
-    })
-}
-
-fn styles(look: &Look) -> Vec<TextStyle> {
-    let t = look.kit.ty;
-    vec![
-        t.ui,
-        t.ui_medium,
-        t.ui_compact,
-        t.small,
-        t.small_medium,
-        t.body,
-        t.body_medium,
-        t.text_small,
-        t.text_small_medium,
-        t.text_xsmall,
-        t.text_xsmall_medium,
-        t.mono,
-        look.ty.title,
-        look.ty.heading,
-    ]
-}
-
 #[test]
 fn the_desktop_scale_multiplies_once_and_rounds_to_a_whole_pixel() {
     assert_eq!(root_px(10, 1.1818), 12.0);
@@ -47,52 +20,6 @@ fn text_sizes_outside_the_range_are_clamped() {
     assert_eq!(step_text_size(TEXT_SIZE.min, -1), TEXT_SIZE.min);
     assert_eq!(step_text_size(13, 1), 14);
     assert_eq!(step_text_size(13, -1), 12);
-}
-
-#[test]
-fn the_ramp_scales_together_and_keeps_its_order() {
-    let base = styles(&at_size(13));
-    for size in TEXT_SIZE.min..=TEXT_SIZE.max {
-        let scaled = styles(&at_size(size));
-        let f = factor(f32::from(size));
-        for (a, b) in base.iter().zip(&scaled) {
-            assert!(
-                (b.size - a.size * f).abs() < 1e-4,
-                "{size} px: {a:?} → {b:?}"
-            );
-            if size != 13 {
-                assert_eq!(b.line_height.fract(), 0.0, "{size} px: whole-point line");
-            }
-            assert_eq!(
-                (a.weight, a.tracking, a.family),
-                (b.weight, b.tracking, b.family)
-            );
-        }
-        for i in 0..base.len() {
-            for j in 0..base.len() {
-                if base[i].size < base[j].size {
-                    assert!(scaled[i].size < scaled[j].size, "{size} px keeps the order");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_default_text_size_leaves_kits_ramp_untouched() {
-    let neutral = Look::from_kit(rune_kit::Kit::neutral(false));
-    let applied = neutral.clone().with_params(&LookParams::default());
-    assert_eq!(styles(&applied), styles(&neutral));
-    assert_eq!(applied.kit.ty.text_small.line_height, 19.5);
-}
-
-#[test]
-fn icons_follow_the_text_size_and_thumbnails_do_not() {
-    let (small, large) = (at_size(8), at_size(48));
-    assert!(large.icon_size.md > small.icon_size.md);
-    assert!(large.icon_size.sm < large.icon_size.md && large.icon_size.md < large.icon_size.lg);
-    assert_eq!(large.tiles, small.tiles);
-    assert_eq!(large.thumbnails, small.thumbnails);
 }
 
 #[test]

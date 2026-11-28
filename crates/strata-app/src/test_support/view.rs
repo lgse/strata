@@ -368,15 +368,3 @@ pub(crate) fn choose(host: &mut Offscreen, name: &str) {
     runtime.pointer_up(x, y);
     idle(host);
 }
-
-pub(crate) fn icon_opacity(host: &mut Offscreen, name: &str) -> Option<f32> {
-    let elements = host.runtime().elements();
-    let entry = elements
-        .iter()
-        .find(|e| !e.exiting && e.label.as_deref() == Some(name))?;
-    elements
-        .iter()
-        .filter(|e| !e.exiting && e.key.as_deref() == Some(strata_components::thumbnails::GLYPH))
-        .find(|e| e.path.starts_with(&entry.path))
-        .map(|e| e.opacity)
-}

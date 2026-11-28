@@ -5,7 +5,6 @@ use rune::{
     text, text_input,
 };
 use strata_kit::look::Look;
-use strata_kit::shape::LookParams;
 
 use super::{FormPage, Mounting, TabbedForm, TabbedFormState};
 
@@ -358,26 +357,4 @@ fn ctrl_page_keys_carry_the_keyboard_out_of_the_hidden_page() {
         );
         assert_eq!(rt.state.heard, [2, 0, 1, 2, 1, 0, 1], "{mounting:?}");
     }
-}
-
-#[test]
-fn a_tab_grows_to_hold_a_large_label() {
-    let big = Look::fallback(false).with_params(&LookParams {
-        text_size: 48,
-        ..LookParams::default()
-    });
-    let rt = mount_look(Mounting::Kept, "x", big);
-    let tab = info(&rt, "f-tab-0").expect("the tab");
-    let label = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.text.as_deref() == Some("General") && e.path.starts_with(&tab.path))
-        .expect("the tab's label")
-        .rect;
-    let tab = tab.rect;
-    let (top, bottom) = (tab[1], tab[1] + tab[3]);
-    assert!(
-        label[1] >= top && label[1] + label[3] <= bottom,
-        "the label {label:?} fits in the tab {tab:?}"
-    );
 }

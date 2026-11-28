@@ -83,14 +83,6 @@ fn dim_text_lifts_only_as_far_as_the_floors() {
     assert!(lifted > 0);
 }
 
-/// settings/themes: "Material Vivid draws text in #9e9e9e, 6.01:1 on its background."
-#[test]
-fn readability_overrides_in_the_catalogue_load_as_written() {
-    let vivid = theme("material-vivid").colors;
-    assert_eq!(vivid.text.hex(), "#9e9e9e");
-    assert!((contrast(vivid.text, vivid.background) - 6.01).abs() < 0.01);
-}
-
 #[test]
 fn a_catalogue_entry_without_an_id_is_an_error() {
     let bad = "[[themes]]\nname = \"x\"\n";

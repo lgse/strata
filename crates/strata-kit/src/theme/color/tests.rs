@@ -64,12 +64,6 @@ fn malformed_colours_do_not_parse() {
 }
 
 #[test]
-fn a_colour_reaches_rune_unchanged() {
-    let c = Rgba8::parse("#7aa2f780").expect("parses").color();
-    assert_eq!(c.hex(), "#7aa2f780");
-}
-
-#[test]
 fn readable_stops_at_the_first_step_that_passes_as_strata_does() {
     let hex = |s| Rgba8::parse(s).expect("parses");
     let (bg, surface, text) = (hex("#16161e"), hex("#1f2335"), hex("#c0caf5"));

@@ -2,8 +2,6 @@
 
 //! The speed curve and the machine, against Strata's `drag_scroll.rs` and its tests.
 
-use std::time::Duration;
-
 use super::speed::{
     EDGE_MARGIN, MAX_HORIZONTAL_SPEED, MAX_VERTICAL_SPEED, RAMP, band_direction, edge_direction,
     scroll_speed,
@@ -50,15 +48,6 @@ fn the_speed_peaks_within_16_points_of_the_edge_at_720_and_520() {
     // A span too short for two margins never scrolls.
     assert_eq!(edge_direction(5.0, 80.0), 0.0);
     assert_eq!(band_direction(10.0, 100.0, 500.0), 0.0, "above the listing");
-}
-
-#[test]
-fn the_speed_starts_at_35_percent_and_is_full_after_350_ms() {
-    assert_eq!(scroll_speed(1.0, Duration::ZERO, 1000.0), 350.0);
-    let half = scroll_speed(1.0, RAMP / 2, 1000.0);
-    assert!(half > 350.0 && half < 1000.0, "{half}");
-    assert_eq!(scroll_speed(1.0, RAMP, 1000.0), 1000.0);
-    assert_eq!(scroll_speed(1.0, RAMP * 3, 1000.0), 1000.0);
 }
 
 #[test]

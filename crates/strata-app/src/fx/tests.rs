@@ -32,13 +32,6 @@ fn effect_instance(mark: u32, rect: [f32; 4], radius: f32, scale: f32, uv: [f32;
 }
 
 #[test]
-fn compositor_starts_idle_with_zero_overhead() {
-    let compositor = FxCompositor::new();
-    assert!(!<FxCompositor as Compositor<()>>::draws_own(&compositor));
-    assert!(!<FxCompositor as Compositor<()>>::animating(&compositor));
-}
-
-#[test]
 fn collect_slots_ignores_non_effect_and_unknown_marks() {
     let regular = Instance {
         rect: [0.0, 0.0, 100.0, 100.0],

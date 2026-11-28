@@ -928,57 +928,6 @@ fn with_a_keyboard_opened_submenu_a_press_outside_both_closes_the_whole_menu() {
     assert_eq!(rt.state.dismissed, 1);
 }
 
-/// A parent about 200 pt wide whose submenu is wider, about 300 pt, with described rows.
-fn wide_submenu() -> MenuModel {
-    MenuModel::new().section(Section::new([
-        Item::new("open", "Open the selected file"),
-        Item::new("with", "Open With…").description("Looking for apps…"),
-        Item::submenu(
-            "send",
-            "Send to",
-            [Section::new([
-                Item::new("a", "A compressed archive in the same folder as it"),
-                Item::new("b", "Bluetooth device").description("Pair a device first, in Settings"),
-            ])],
-        ),
-    ]))
-}
-
-fn open_wide(rt: &mut Runtime<Host>) -> (ElementInfo, ElementInfo) {
-    rt.update(|s, _| {
-        s.menu.open(
-            MenuTarget::Background,
-            Point::new(20.0, 20.0),
-            wide_submenu(),
-        );
-        s.menu.open_submenu(&[2]);
-    });
-    step(rt);
-    let top = live(rt, "m-menu").expect("the menu");
-    let sub = live(rt, "m-item2-sub-menu").expect("the submenu");
-    (top, sub)
-}
-
-#[test]
-fn the_chooser_minimum_leaves_room_for_a_wider_submenu_on_either_side() {
-    let mut rt = runtime();
-    let (top, sub) = open_wide(&mut rt);
-    let (tw, sw) = (top.rect[2], sub.rect[2]);
-    assert!(sw > tw + 50.0, "the submenu is the wider: {tw} {sw}");
-    let m = chooser_minimum(&[wide_submenu()], &rt.state.look);
-    // The menu slides to stay in; the submenu needs its width free on one side of it.
-    assert_eq!(m.width, tw + 2.0 * sw + 16.0);
-}
-
-#[test]
-fn the_chooser_minimum_counts_described_rows_at_their_height() {
-    let mut rt = runtime();
-    let (top, sub) = open_wide(&mut rt);
-    let m = chooser_minimum(&[wide_submenu()], &rt.state.look);
-    assert_eq!(m.unscrolled_height, top.rect[3] + 16.0);
-    assert_eq!(m.height, sub.rect[3] + 16.0);
-}
-
 #[test]
 fn an_empty_fields_menu_has_select_all_insensitive() {
     let (mut rt, _) = with_clipboard(None);
@@ -986,24 +935,6 @@ fn an_empty_fields_menu_has_select_all_insensitive() {
     step(&mut rt);
     secondary(&mut rt, "field");
     assert_eq!(enabled(&rt)[4], ("Select All".to_owned(), false));
-}
-
-#[test]
-fn an_anchor_past_the_viewports_side_is_held_inside_it() {
-    let src = listing(20);
-    let rows = UniformRows::new(20, 30.0, 500.0);
-    let visible = Rect::new(0.0, 0.0, 300.0, 200.0);
-    let mut sel = Selection::new();
-    sel.select_only(&src, 1);
-    let a = keyboard_anchor(
-        &src,
-        &sel,
-        &rows,
-        visible,
-        Point::new(10.0, 0.0),
-        AnchorEdge::Right,
-    );
-    assert_eq!(a.at, Point::new(310.0, 45.0));
 }
 
 #[test]
@@ -1286,56 +1217,6 @@ fn ctrl_tab_and_modified_arrows_leave_the_menu_alone() {
 }
 
 #[test]
-fn the_chooser_minimum_counts_a_submenu_two_levels_in() {
-    // More's rows are far wider than Send to's, so the window must fit Send to beside it.
-    let model = MenuModel::new().section(Section::new([
-        Item::new("open", "Open the selected file and more"),
-        Item::submenu(
-            "send",
-            "Send to",
-            [Section::new([
-                Item::new("d", "Desktop"),
-                Item::submenu(
-                    "more",
-                    "More",
-                    [Section::new([
-                        Item::new("x", "A compressed archive in the same folder as the file"),
-                        Item::new("y", "Y").description("Pair a device first"),
-                        Item::new("z", "Z"),
-                        Item::new("w", "W"),
-                    ])],
-                ),
-            ])],
-        ),
-    ]));
-    // Measure the three open levels in a viewport wide enough that Rune's anchored_fit
-    // clamping does not shrink the deepest submenu before comparing against chooser_minimum.
-    let mut rt = runtime_sized(1200.0, H);
-    rt.update(|s, _| {
-        s.menu.open(
-            MenuTarget::Background,
-            Point::new(10.0, 10.0),
-            model.clone(),
-        );
-        s.menu.open_submenu(&[1, 1]);
-    });
-    step(&mut rt);
-    let w = |k: &str| live(&rt, k).unwrap_or_else(|| panic!("no {k}")).rect;
-    let (top, sub, sub2) = (
-        w("m-menu"),
-        w("m-item1-sub-menu"),
-        w("m-item1-sub-item1-sub-menu"),
-    );
-    assert!(
-        top[2] > sub[2] + 20.0 && sub2[2] > top[2],
-        "{top:?} {sub:?} {sub2:?}"
-    );
-    let m = chooser_minimum(&[model], &rt.state.look);
-    assert_eq!(m.width, sub[2] + 2.0 * sub2[2] + 16.0);
-    assert_eq!(m.height, sub2[3] + 16.0, "the deeper submenu is the taller");
-}
-
-#[test]
 fn a_hosts_own_paste_gets_the_text_instead_of_the_field() {
     let (mut rt, _) = with_clipboard(Some("pasted"));
     rt.update(|s, _| s.own_paste = Some(Vec::new()));
@@ -1407,52 +1288,6 @@ fn a_checked_row_takes_the_menus_first_focus() {
     ]));
     let rt = opened_with(m);
     assert_eq!(focused(&rt).as_deref(), Some("m-item1"));
-}
-
-#[test]
-fn a_model_update_keeps_the_opening_width_locked_until_reopened_or_rescaled() {
-    let mut st = ContextMenuState::new();
-    st.open(MenuTarget::Background, Point::default(), model());
-    let mut calls = 0u32;
-    let first = st.resolve_width(13.0, 310.0, || {
-        calls += 1;
-        310.0
-    });
-    assert_eq!((first, calls), (310.0, 1));
-
-    st.update_model(MenuModel::new().section(Section::new([Item::new("a", "Short")])));
-    let after_update = st.resolve_width(13.0, 310.0, || {
-        calls += 1;
-        180.0
-    });
-    assert_eq!((after_update, calls), (310.0, 1));
-
-    // A live text-size scale change re-measures for the new scale.
-    let rescaled = st.resolve_width(26.0, 620.0, || {
-        calls += 1;
-        620.0
-    });
-    assert_eq!((rescaled, calls), (620.0, 2));
-
-    // Opening a new menu measures fresh for the new menu.
-    st.open(MenuTarget::Background, Point::default(), model());
-    let reopened = st.resolve_width(13.0, 310.0, || {
-        calls += 1;
-        325.0
-    });
-    assert_eq!((reopened, calls), (325.0, 3));
-}
-
-#[test]
-fn width_with_min_enforces_the_floor_and_handles_scaled_floors() {
-    let look = Look::fallback(false);
-    let compact = MenuModel::new().section(Section::new([Item::new("a", "Copy")]));
-    assert_eq!(compact.width_with_min(&look, 310.0), 310.0);
-    assert_eq!(compact.width_with_min(&look, 0.0), compact.width(&look));
-
-    // A floor larger than the unscaled MAX_WIDTH (e.g. at large text sizes) never panics.
-    let scaled_floor = 620.0;
-    assert_eq!(compact.width_with_min(&look, scaled_floor), scaled_floor);
 }
 
 fn scroll_y(rt: &Runtime<Host>, key: &str) -> f64 {

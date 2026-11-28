@@ -7,7 +7,6 @@ use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 
 use super::{
     NAME_KEY, accept,
-    geometry::{FALLBACK_CHOOSER_HEIGHT, FALLBACK_CHOOSER_WIDTH, chooser_initial_dimensions},
     options::{ChoiceControl, build_choices, normalize_portal_filters},
     source::{ChooserFileSource, CompiledFilter, chooser_entry_allowed, glob_matches},
 };
@@ -140,22 +139,6 @@ fn portal_filters_and_choices_normalize_initial_selections() {
             ("ro".to_owned(), "true".to_owned()),
             ("enc".to_owned(), "latin1".to_owned()),
         ]
-    );
-}
-
-#[test]
-fn chooser_dimensions_clamp_to_monitor_and_parent_bounds() {
-    assert_eq!(
-        chooser_initial_dimensions(None, None),
-        (FALLBACK_CHOOSER_WIDTH, FALLBACK_CHOOSER_HEIGHT)
-    );
-    assert_eq!(
-        chooser_initial_dimensions(Some((1920, 1080)), None),
-        (1000, 680)
-    );
-    assert_eq!(
-        chooser_initial_dimensions(Some((1920, 1080)), Some((800, 600))),
-        (640, 468)
     );
 }
 

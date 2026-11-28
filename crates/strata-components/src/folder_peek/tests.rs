@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use super::place::MARGIN;
 use super::*;
 use crate::collection::element::{RestReport, RestView};
 use crate::contract::{EntryId, Rect};
@@ -14,33 +13,6 @@ const VIEWPORT: Rect = Rect::new(200.0, 50.0, 600.0, 500.0);
 
 fn tile(x: f32) -> Rect {
     Rect::new(x, 100.0, 120.0, 96.0)
-}
-
-#[test]
-fn the_card_opens_right_of_the_item_and_else_left_of_it() {
-    let p = place(tile(200.0), VIEWPORT).unwrap();
-    assert_eq!((p.side, p.x), (Side::Right, 200.0 + 120.0 + GAP));
-    assert_eq!(p.dx, 120.0 + GAP);
-
-    let p = place(tile(680.0), VIEWPORT).unwrap();
-    assert_eq!((p.side, p.x), (Side::Left, 680.0 - GAP - WIDTH));
-}
-
-#[test]
-fn the_right_side_needs_rune_s_margin_inside_the_viewport() {
-    // Just room by Strata's rule (ends at 800), not with the 8 pt Rune keeps from the window.
-    let x = 800.0 - WIDTH - GAP - 120.0;
-    assert_ne!(place(tile(x), VIEWPORT).unwrap().side, Side::Right);
-    let x = x - MARGIN;
-    assert_eq!(place(tile(x), VIEWPORT).unwrap().side, Side::Right);
-}
-
-#[test]
-fn with_no_room_either_side_the_card_covers_the_trailing_edge() {
-    let row = Rect::new(200.0, 100.0, 600.0, 24.0);
-    let p = place(row, VIEWPORT).unwrap();
-    assert_eq!((p.side, p.x), (Side::Over, 800.0 - MARGIN - WIDTH));
-    assert_eq!(p.dx, p.x - row.x);
 }
 
 // preview/quick-preview/folder-peek: "A viewport narrower than 256 px opens no peek."

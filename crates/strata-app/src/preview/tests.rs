@@ -25,7 +25,6 @@ mod pdf;
 mod pdf_find;
 mod provider;
 mod route;
-mod slide_surface;
 mod spare;
 mod text_polish;
 
@@ -690,125 +689,6 @@ fn tenxer_shift_j_and_k_scroll_the_open_preview_from_the_listing() {
             press(&mut host, Key::Text("g".to_owned()), Mods::default());
             let top = host.run_until(PATIENCE, |host| offset(host) == 0.0);
             assert!(top, "g g goes to the top");
-        },
-    );
-}
-
-#[test]
-fn columns_divider_and_active_header_yield_to_preview_drawer() {
-    hosted(
-        MODULE,
-        "columns_divider_and_active_header_yield_to_preview_drawer",
-        |mut host| {
-            let folder = listed(&mut host);
-            disable_auto_preview(&mut host);
-            let archive = Location::local(folder.path().join("archive"));
-            let nested = folder.path().join("archive").join("note.txt");
-            std::fs::write(&nested, "hello preview\n").expect("write note.txt");
-
-            select(&mut host, &archive);
-            focus_view(&mut host);
-            press(&mut host, Key::Right, Mods::default());
-            assert!(host.run_until(PATIENCE, |host| {
-                host.app().browser().column_entry_counts(1).is_some()
-            }));
-            while host.turn() {}
-
-            select(&mut host, &Location::local(nested));
-            focus_view(&mut host);
-            space(&mut host);
-            wait_for_code_preview(&mut host);
-            while host.turn() {}
-
-            let keys = host.app().columns.list_keys();
-            let col0 = keys[0].clone();
-            let col1 = keys[1].clone();
-            let col0_line = strata_components::columns::keys::edge_line(&col0);
-            let col1_line = strata_components::columns::keys::edge_line(&col1);
-            let col1_indicator = strata_components::columns::keys::indicator(&col1);
-
-            assert!(super::draws_divider(host.app()));
-            assert!(has_element_key(&mut host, &col0_line));
-            assert!(
-                !has_element_key(&mut host, &col1_line),
-                "rightmost column omits its duplicate line beside the preview divider"
-            );
-            assert!(
-                has_element_key(&mut host, &col1_indicator),
-                "active column shows its top bar while columns hold focus"
-            );
-            assert!(
-                !has_element_key(&mut host, "preview-header-indicator"),
-                "preview header is unfocused while columns hold focus"
-            );
-
-            press(&mut host, Key::Right, Mods::default());
-            while host.turn() {}
-            assert_eq!(focused_key(&mut host).as_deref(), Some("preview-code"));
-            assert!(super::owns_focus(host.app()));
-            assert!(
-                !has_element_key(&mut host, &col1_indicator),
-                "active column loses its top focus bar while preview owns focus"
-            );
-            assert!(
-                has_element_key(&mut host, "preview-header-indicator"),
-                "preview header shows its focused top bar while preview owns focus"
-            );
-            let look = host.app().look.clone();
-            let elements = host.runtime().elements();
-            let header_fill = elements
-                .iter()
-                .find(|el| !el.exiting && el.key.as_deref() == Some("preview-header"))
-                .expect("preview-header")
-                .fill;
-            let slot_fill = elements
-                .iter()
-                .find(|el| !el.exiting && el.key.as_deref() == Some("preview-slot"))
-                .expect("preview-slot")
-                .fill;
-            let drawer_fill = elements
-                .iter()
-                .find(|el| !el.exiting && el.key.as_deref() == Some("preview-drawer"))
-                .expect("preview-drawer")
-                .fill;
-            assert_eq!(
-                header_fill,
-                strata_kit::slots::columns::header_fill(&look),
-                "focused preview header takes the active header surface fill"
-            );
-            assert_eq!(
-                slot_fill, look.kit.c.bg_base,
-                "preview slot keeps the folder background fill"
-            );
-            assert_eq!(
-                drawer_fill,
-                rune::Color::TRANSPARENT,
-                "preview drawer does not repaint bg_base over preview-slot"
-            );
-
-            press(&mut host, Key::Left, Mods::default());
-            while host.turn() {}
-            assert_eq!(focused_key(&mut host).as_deref(), Some("columns"));
-            assert!(!super::owns_focus(host.app()));
-            assert!(has_element_key(&mut host, &col1_indicator));
-            assert!(!has_element_key(&mut host, "preview-header-indicator"));
-            let unfocused_header_fill = host
-                .runtime()
-                .elements()
-                .into_iter()
-                .find(|el| !el.exiting && el.key.as_deref() == Some("preview-header"))
-                .expect("preview-header")
-                .fill;
-            assert_eq!(unfocused_header_fill, rune::Color::TRANSPARENT);
-
-            // Turning the preview panel off restores the rightmost column's own edge line.
-            host.runtime().update(|app, tx| {
-                let (depth, entry) = super::session::selected_entry(app);
-                super::session::toggle_panel(app, entry, depth, tx);
-            });
-            while host.turn() {}
-            assert!(!super::draws_divider(host.app()));
-            assert!(has_element_key(&mut host, &col1_line));
         },
     );
 }

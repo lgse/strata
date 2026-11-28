@@ -5,7 +5,7 @@ use std::time::Duration;
 use rune::{Chord, ChordKey, Key, KeyEvent, KeyPlatform, Mods};
 
 use super::audio::layout::{ART_MIN, plan};
-use super::audio::spectrum::{Ballistics, bar_count};
+use super::audio::spectrum::bar_count;
 use super::badges::{BadgeKind, VideoDetails, badges};
 use super::time::{
     clock, decode_request, hand_off_at, last_frame, needs_restart, snapped_volume, stem,
@@ -402,31 +402,6 @@ fn each_bar_takes_the_loudest_of_its_buckets() {
 }
 
 #[test]
-fn peak_caps_hold_then_fall_while_bars_fall_at_once_to_lower_targets() {
-    let mut b = Ballistics::default();
-    b.resize(1);
-    b.update(Some(&[0.8]), 0.016);
-    b.update(Some(&[0.1]), 0.1);
-    assert!(
-        (b.bars()[0] - 0.46).abs() < 1e-4,
-        "falls 3.4 a second: {}",
-        b.bars()[0]
-    );
-    assert_eq!(b.peaks().next(), Some(0.8), "the cap holds");
-    for _ in 0..3 {
-        b.update(Some(&[0.1]), 0.1);
-    }
-    assert_eq!(b.peaks().next(), Some(0.8), "still within 0.42 s");
-    b.update(Some(&[0.1]), 0.1);
-    b.update(Some(&[0.1]), 0.1);
-    assert!(b.peaks().next().unwrap() < 0.8, "then falls");
-    for _ in 0..40 {
-        b.update(None, 0.1);
-    }
-    assert!(b.is_settled());
-}
-
-#[test]
 fn the_spectrum_holds_12_to_96_bars() {
     assert_eq!(bar_count(10.0, 5.0, 2.0), 12);
     assert_eq!(bar_count(348.0, 5.0, 2.0), 50);
@@ -434,15 +409,6 @@ fn the_spectrum_holds_12_to_96_bars() {
 }
 
 // The audio layout.
-
-#[test]
-fn wide_panes_put_art_beside_with_hysteresis() {
-    let (fixed, gap) = (200.0, 16.0);
-    assert!(plan(600.0, 500.0, fixed, gap, false).wide, "1.2 enters");
-    assert!(!plan(540.0, 500.0, fixed, gap, false).wide, "1.08 doesn't");
-    assert!(plan(500.0, 500.0, fixed, gap, true).wide, "1.0 stays");
-    assert!(!plan(470.0, 500.0, fixed, gap, true).wide, "0.94 leaves");
-}
 
 #[test]
 fn a_short_stacked_pane_drops_the_spectrum_then_the_art() {

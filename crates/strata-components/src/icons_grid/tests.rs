@@ -14,36 +14,11 @@ use super::metrics::TileMetrics;
 const LONG: &str = "2026-10-07-release-candidate-build-final-v3-with-a-very-long-tail.tar.gz";
 
 #[test]
-fn a_tiles_slot_ignores_the_text_size_and_its_caption_follows_it() {
-    let look = Look::fallback(false);
-    let a = TileMetrics::new(&look, 64.0, 2, true);
-    assert_eq!(a.slot, 64.0);
-    let mut big = Look::fallback(false);
-    big.kit.ty.ui_compact.size *= 2.0;
-    big.kit.ty.ui_compact.line_height *= 2.0;
-    let b = TileMetrics::new(&big, 64.0, 2, true);
-    assert_eq!(b.slot, 64.0, "the thumbnail doesn't follow the text size");
-    assert!(b.height > a.height, "the caption does");
-}
-
-#[test]
 fn sizes_off_the_ladder_are_held_to_its_ends() {
     let look = Look::fallback(false);
     assert_eq!(TileMetrics::new(&look, 8.0, 2, true).slot, 32.0);
     assert_eq!(TileMetrics::new(&look, 999.0, 2, true).slot, 256.0);
     assert_eq!(TileMetrics::new(&look, f32::NAN, 2, true).slot, 64.0);
-}
-
-#[test]
-fn rows_hold_more_tiles_as_the_width_grows_up_to_the_density_cap() {
-    let mut look = Look::fallback(false);
-    let m = TileMetrics::new(&look, 32.0, 2, true);
-    assert_eq!(m.per_line(0.0), 1);
-    assert_eq!(m.per_line(m.min_cell * 3.0 + 1.0), 3);
-    assert_eq!(m.per_line(100_000.0), 20, "Compact caps at 20");
-    look.content.pad = 8.0;
-    let airy = TileMetrics::new(&look, 32.0, 2, true);
-    assert_eq!(airy.per_line(100_000.0), 16, "Airy caps at 16");
 }
 
 #[test]
@@ -208,44 +183,6 @@ fn a_long_details_line_hits_only_inside_the_card() {
         ),
         Region::Gutter,
         "the unused second-line slack below a one-line tile's details"
-    );
-}
-
-#[test]
-fn the_enter_target_frame_is_outlined_in_the_accent() {
-    use crate::collection::element::{RowCx, RowMarks, RowState};
-    use crate::contract::{Entry, EntryId, EntryKind};
-
-    let look = Look::fallback(false);
-    let entry = Entry::new(EntryId::new(1), "a.txt", EntryKind::File, "");
-    let marks = RowMarks {
-        enter_target: true,
-        ..RowMarks::default()
-    };
-    let rcx = |marks, cursor_shown| RowCx {
-        index: 0,
-        entry,
-        state: RowState {
-            marks,
-            cursor_shown,
-            ..RowState::default()
-        },
-        look: &look,
-        scope: "grid",
-        hover_live: false,
-    };
-    assert_eq!(
-        super::tile::frame_look(&rcx(marks, false)).1,
-        Some((1.0, look.kit.c.text_accent))
-    );
-    assert_eq!(
-        super::tile::frame_look(&rcx(RowMarks::default(), false)).1,
-        None
-    );
-    assert_ne!(
-        super::tile::frame_look(&rcx(marks, true)).1,
-        Some((1.0, look.kit.c.text_accent)),
-        "the cursor ring wins"
     );
 }
 

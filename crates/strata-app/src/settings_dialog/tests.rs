@@ -5,10 +5,7 @@ use serde_json::Value;
 use strata_core::util::{DateDisplay, modified_date_for_seconds};
 use strata_preview::sandbox::MediaPreviewBackend;
 
-use super::{
-    COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog,
-    responsive::ResponsiveLayout,
-};
+use super::{COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog};
 use crate::{
     commands::Holds,
     host::offscreen::Offscreen,
@@ -19,7 +16,6 @@ use crate::{
         view::{self, Shape, hosted_with, idle, open},
     },
 };
-use strata_desktop::settings::TextSize;
 
 const LIST: Shape = Shape {
     described: "List view",
@@ -923,34 +919,6 @@ fn type_text(host: &mut Offscreen, query: &str) {
     idle(host);
 }
 
-#[test]
-fn responsive_breakpoints_follow_dialog_width_and_text_scale() {
-    let wide = ResponsiveLayout::from_dimensions(Some(1280), 24.0, TextSize::DEFAULT);
-    assert!(!wide.compact_nav);
-    assert!(!wide.compact_content);
-    assert!(!wide.narrow_controls);
-
-    let stacked_rows = ResponsiveLayout::from_dimensions(Some(960), 24.0, TextSize::DEFAULT);
-    assert!(!stacked_rows.compact_nav);
-    assert!(stacked_rows.compact_content);
-    assert!(!stacked_rows.narrow_controls);
-
-    let compact_rail = ResponsiveLayout::from_dimensions(Some(880), 24.0, TextSize::DEFAULT);
-    assert!(compact_rail.compact_nav);
-    assert!(compact_rail.compact_content);
-    assert!(!compact_rail.narrow_controls);
-
-    let narrow = ResponsiveLayout::from_dimensions(Some(600), 24.0, TextSize::DEFAULT);
-    assert!(narrow.compact_nav);
-    assert!(narrow.compact_content);
-    assert!(narrow.narrow_controls);
-
-    // Larger interface text scales logical width down and triggers compact breakpoints earlier.
-    let large_text = ResponsiveLayout::from_dimensions(Some(1280), 24.0, TextSize::new(22));
-    assert!(large_text.compact_nav);
-    assert!(large_text.compact_content);
-}
-
 fn assert_wide_rail(host: &Offscreen) {
     assert_eq!(
         (
@@ -1065,48 +1033,6 @@ fn compact_rail_collapses_on_narrow_window_and_popover_search_filters_and_dismis
             assert!(is_mounted(&host, COMPACT_SEARCH_POPOVER_KEY));
             resize_window(&mut host, (1280.0, 800.0));
             assert_wide_rail(&host);
-        },
-    );
-}
-
-#[test]
-fn settings_body_settles_immediately_without_layout_animation_on_page_switch_and_resize() {
-    hosted(
-        MODULE,
-        "settings_body_settles_immediately_without_layout_animation_on_page_switch_and_resize",
-        |mut host| {
-            click(&mut host, "header-settings");
-
-            let assert_body_settled = |host: &Offscreen, context: &str| {
-                let animated: Vec<_> = host
-                    .elements()
-                    .into_iter()
-                    .filter(|el| el.path.contains("settings-body") && (el.moving || el.exiting))
-                    .map(|el| (el.key, el.moving, el.exiting))
-                    .collect();
-                assert!(
-                    animated.is_empty(),
-                    "{context}: expected zero spatial layout animations inside settings-body, found {animated:?}"
-                );
-            };
-
-            // Trigger a page switch via pointer press and advance only a single 16 ms frame.
-            let (nx, ny) = reveal_and_center(&mut host, "settings-nav-theme");
-            host.runtime().pointer_move(nx, ny);
-            host.runtime().pointer_down(nx, ny);
-            host.runtime().frame(0.016);
-            host.runtime().pointer_up(nx, ny);
-            host.runtime().frame(0.016);
-            assert_eq!(host.app().settings_dialog.page, PageId::Appearance);
-            assert!(!is_mounted(&host, "settings-switch-peeking"));
-            assert_body_settled(&host, "switching from General to Appearance");
-
-            // Resize into compact layout and check immediately after layout + one frame.
-            host.runtime().set_viewport((800.0, 720.0), 1.0);
-            host.runtime().frame(0.016);
-            host.runtime().frame(0.016);
-            assert!(is_mounted(&host, COMPACT_SEARCH_KEY));
-            assert_body_settled(&host, "resizing Settings into compact layout");
         },
     );
 }

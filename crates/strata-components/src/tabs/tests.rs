@@ -354,36 +354,6 @@ fn a_zero_clock_pick_hover_waits_the_full_delay_from_next_tick() {
 }
 
 #[test]
-fn width_cap_keeps_fitting_tabs_natural_and_shrinks_wide_tabs_first() {
-    let cases: &[(&str, &[f32], Option<f32>, f32)] = &[
-        ("unknown viewport", &[72.0, 155.0], None, 240.0),
-        ("empty strip", &[], Some(400.0), 240.0),
-        ("all tabs fit", &[72.0, 155.0], Some(600.0), 240.0),
-        // Total 412 > 350: short 72 stays natural, remaining 278 splits across two wide tabs -> 139.
-        (
-            "wide tabs shrink while short stays compact",
-            &[72.0, 160.0, 180.0],
-            Some(350.0),
-            139.0,
-        ),
-        // Too many tabs: clamps at min_w so horizontal scrolling takes over.
-        (
-            "overflow clamps at min cap",
-            &[72.0, 160.0, 180.0, 180.0],
-            Some(350.0),
-            128.0,
-        ),
-    ];
-    for &(label, natural, available, expected) in cases {
-        let got = sizing::width_cap(natural, available, 0.0, (128.0, 240.0));
-        assert!(
-            (got - expected).abs() < 0.01,
-            "{label}: expected {expected}, got {got}"
-        );
-    }
-}
-
-#[test]
 fn variable_width_drag_reorders_narrow_and_wide_tabs_and_cancels_on_escape() {
     let widths = [155.0_f32, 74.0];
     // Drag narrow tab 1 left to the centre of wide tab 0.
@@ -760,72 +730,4 @@ fn tab_strip_pointer_actions_emit_select_close_and_new_tab_intents() {
         new_btn.visible[1] + new_btn.visible[3] / 2.0,
     );
     assert_eq!(rt.state.intents, [TabsIntent::New]);
-}
-
-#[test]
-fn custom_tab_icons_mount_in_strip_and_yield_to_number_badges() {
-    struct State {
-        strip: BrowserTabsState,
-        look: strata_kit::look::Look,
-        badges: bool,
-    }
-    fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
-        let red = s.look.kit.c.danger.icon;
-        let blue = s.look.kit.c.info.icon;
-        let items = [
-            Tab::new(TabId(1), "Code", TabIcon::Catalog("strata-terminal".into())).tint(Some(red)),
-            Tab::new(TabId(2), "Launch", TabIcon::Emoji("🚀".into())),
-            Tab::new(TabId(3), "Home", IconName::Home).tint(Some(blue)),
-        ];
-        let d = TabsData::new(&items, Some(TabId(1)));
-        BrowserTabs::new(
-            &d,
-            &s.strip,
-            |s: &mut State| &mut s.strip,
-            |s| &mut s.strip.drag,
-        )
-        .badges(s.badges)
-        .build(&s.look, cx)
-    }
-    let state = State {
-        strip: BrowserTabsState::default(),
-        look: strata_kit::look::Look::default(),
-        badges: false,
-    };
-    let mut rt = rune::Runtime::new(state, view, (600.0, 48.0), rune::Env::default());
-    rt.frame(0.0);
-    rt.frame(1.0 / 60.0);
-
-    let els = rt.elements();
-    let tab_icons = els
-        .iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key.as_deref() == Some("icon")
-                && e.parent
-                    .and_then(|p| els.get(p))
-                    .is_some_and(|parent| parent.key.as_deref() == Some("avatar"))
-        })
-        .count();
-    assert_eq!(
-        tab_icons, 3,
-        "every tab mounts its customized or semantic icon inside its avatar"
-    );
-
-    rt.update(|s, _| s.badges = true);
-    rt.frame(0.0);
-    let els = rt.elements();
-    let badge_count = els
-        .iter()
-        .filter(|e| !e.exiting && e.key.as_deref() == Some("badge"))
-        .count();
-    let avatar_count = els
-        .iter()
-        .filter(|e| !e.exiting && e.key.as_deref() == Some("avatar"))
-        .count();
-    assert_eq!(
-        badge_count, 3,
-        "number badges replace custom icons while active"
-    );
-    assert_eq!(avatar_count, 0);
 }

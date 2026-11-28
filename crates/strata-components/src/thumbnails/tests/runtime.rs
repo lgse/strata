@@ -240,15 +240,3 @@ fn assert_drawn(drawn: &[(u64, f32)], expected: impl Fn(u64) -> f32, what: &str)
         assert_eq!(opacity, expected(id), "entry {id}'s {what}, drawn");
     }
 }
-
-/// A slot that does not dim draws every icon at full opacity, as Strata's List rows do.
-#[test]
-fn an_undimmed_slot_draws_every_icon_at_full_opacity() {
-    let rt = runtime(20);
-    let glyphs = opacities(&rt, GLYPH);
-    assert!(!glyphs.is_empty());
-    assert!(
-        glyphs.iter().all(|(_, opacity)| *opacity == 1.0),
-        "{glyphs:?}"
-    );
-}

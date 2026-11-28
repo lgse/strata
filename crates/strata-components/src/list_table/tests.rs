@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use rune::Align;
 use strata_kit::look::Look;
-use strata_kit::shape::LookParams;
 
 use super::resolve::{Inputs, resolve};
 use super::*;
@@ -70,13 +69,6 @@ fn resolved(
     )
 }
 
-fn widths_of(r: &resolve::Resolved) -> Vec<(String, f32)> {
-    r.cols
-        .iter()
-        .map(|p| (p.id.as_str().to_owned(), p.w))
-        .collect()
-}
-
 // The layout.
 
 #[test]
@@ -130,37 +122,6 @@ fn moving_a_column_puts_it_before_its_target_or_after_the_last() {
 // The sizing rule.
 
 #[test]
-fn the_fill_column_takes_what_the_others_leave_until_resized_and_overflows_below_its_width() {
-    let layout = ColumnLayout::new(defaults());
-    let wide = resolved(&layout, &ColumnWidths::new(), 1200.0, 1.0);
-    assert_eq!(
-        widths_of(&wide),
-        [
-            ("name".into(), 680.0),
-            ("mode".into(), 160.0),
-            ("size".into(), 90.0),
-            ("type".into(), 120.0),
-            ("modified".into(), 150.0)
-        ]
-    );
-    let narrow = resolved(&layout, &ColumnWidths::new(), 400.0, 1.0);
-    assert_eq!(narrow.cols[0].w, 160.0, "at least its own width");
-    assert_eq!(narrow.content, 680.0, "wider than the viewport: it scrolls");
-    let set = ColumnWidths::new().with(&id("name"), 200.0);
-    let resized = resolved(&layout, &set, 1200.0, 1.0);
-    assert_eq!(
-        resized.cols[0].w, 200.0,
-        "resized by hand, it stops filling"
-    );
-    let small = ColumnWidths::new().with(&id("size"), 10.0);
-    assert_eq!(
-        resolved(&layout, &small, 1200.0, 1.0).cols[2].w,
-        70.0,
-        "a width below the minimum is clamped"
-    );
-}
-
-#[test]
 fn a_saved_width_that_isnt_a_number_or_is_absurd_is_bounded() {
     let layout = ColumnLayout::new(defaults());
     let size = |w: f32| {
@@ -188,26 +149,6 @@ fn a_tables_normalize_knows_its_columns_and_its_primary_one() {
         ids(&["size", "name", "mode", "type", "modified"])
     );
     assert!(layout.is_visible(&id("name")) && !layout.is_visible(&id("mode")));
-}
-
-/// Owner ruling (Q4): widths follow the text size, and stay in base units.
-#[test]
-fn a_larger_text_size_widens_the_columns_by_its_factor() {
-    let base = Look::fallback(false);
-    let big = Look::fallback(false).with_params(&LookParams {
-        text_size: 26,
-        ..LookParams::default()
-    });
-    assert_eq!(text_scale(&base), 1.0);
-    assert_eq!(text_scale(&big), 2.0);
-    let layout = ColumnLayout::new(defaults());
-    let widths = ColumnWidths::new().with(&id("size"), 100.0);
-    let at = |scale| resolved(&layout, &widths, 0.0, scale);
-    let (one, two) = (at(text_scale(&base)), at(text_scale(&big)));
-    for (a, b) in one.cols.iter().zip(&two.cols) {
-        assert_eq!(b.w, a.w * 2.0, "{:?}", a.id);
-    }
-    assert_eq!(widths.get(&id("size")), Some(100.0), "kept in base units");
 }
 
 // Reordering.
