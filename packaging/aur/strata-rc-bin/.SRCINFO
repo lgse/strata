@@ -14,6 +14,7 @@ pkgbase = strata-rc-bin
 	depends = glib2
 	depends = glibc>=2.39
 	depends = gvfs
+	depends = hicolor-icon-theme
 	depends = libxkbcommon
 	depends = pango
 	depends = poppler-glib
