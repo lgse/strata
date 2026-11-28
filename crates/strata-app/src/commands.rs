@@ -372,6 +372,11 @@ pub(crate) fn read_pressed(event: &KeyEvent, tx: &Tx) -> KeyPress {
     press::read(event, press::Origin::of(tx))
 }
 
+/// [`read_pressed`] where no transaction says which physical key it was.
+pub(crate) fn read_pressed_logically(event: &KeyEvent) -> KeyPress {
+    press::read(event, press::Origin::default())
+}
+
 fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     let at = Situation::of(app, tx);
     let stamp = Stamp::of(event, &at, tx);

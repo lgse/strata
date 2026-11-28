@@ -5,7 +5,10 @@ use strata_components::contract::EntryId;
 use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
-    bindings::{ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FOCUS_PREVIOUS, LEFT, PREVIEW, RIGHT, SPACE},
+    bindings::{
+        ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FOCUS_PREVIOUS, LEFT, PREVIEW, RIGHT,
+        SPACE,
+    },
 };
 
 use super::{ContentFocus, archive, session};
@@ -398,7 +401,7 @@ pub(super) fn find_keys_in(tenxer: bool) -> fn(&KeyEvent) -> bool {
 }
 
 fn default_find_key(ev: &KeyEvent) -> bool {
-    ev.is_command('f') && !ev.mods.shift && !ev.mods.alt
+    crate::commands::read_pressed_logically(ev).is(FIND_IN_PREVIEW)
 }
 
 fn tenxer_find_key(ev: &KeyEvent) -> bool {
