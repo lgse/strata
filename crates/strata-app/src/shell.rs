@@ -356,6 +356,14 @@ impl App {
     }
 
     pub(crate) fn start(&mut self, initial: launch::Initial) {
+        // Rune starts in the bundled families; the saved font needs a transaction.
+        self.window.events.later().then(|app, tx| {
+            let Some(font) = &app.look.font else {
+                return false;
+            };
+            tx.set_font_families(font.ui.clone(), font.mono.clone());
+            true
+        });
         match initial {
             launch::Initial::Explicit(location) => self.open(location),
             launch::Initial::Plain(restored) => tabs::session::queue_plain_start(self, restored),
