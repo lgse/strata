@@ -70,6 +70,8 @@ pub(crate) struct Columns {
     kept: Vec<Kept>,
     /// The cursor the child column last followed, or was told of: its column and entry.
     followed: Option<(usize, EntryId)>,
+    /// The active column as the browser was last told of it.
+    published_active: Option<usize>,
     /// Entries a rename gave another id, until the listing shows the change.
     moving: Moving,
     mirror: Mirror,
@@ -127,6 +129,7 @@ impl Columns {
             held: Vec::new(),
             kept: Vec::new(),
             followed: None,
+            published_active: None,
             moving: Moving::default(),
             mirror: Mirror::new(
                 settings.columns_mirror_selection,

@@ -83,8 +83,11 @@ impl Columns {
         for depth in 0..open {
             self.hand_over(depth, browser);
         }
+        // Only a column the view itself made active is the browser's to follow. The browser
+        // may have moved on, into a child still loading, in an event not applied here yet.
         let active = self.state.active();
-        if active < open && browser.active_depth() != Some(active) {
+        let moved = self.published_active.replace(active) != Some(active);
+        if moved && active < open && browser.active_depth() != Some(active) {
             browser.set_active_column(active);
         }
         self.follow(browser, input);
