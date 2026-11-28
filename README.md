@@ -310,8 +310,11 @@ getconf GNU_LIBC_VERSION   # must report glibc 2.39 or newer
 On Arch Linux or Omarchy:
 
 ```bash
-sudo pacman -S --needed bubblewrap ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 gvfs poppler-glib
+sudo pacman -S --needed bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
+  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango poppler-glib \
+  vulkan-icd-loader wayland
+# On an X11 session:
+sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
 # Optional SMB, AppImage icon, and broader camera RAW support:
 sudo pacman -S --needed gvfs-smb imagemagick libraw dcraw squashfs-tools
 ```
@@ -319,13 +322,16 @@ sudo pacman -S --needed gvfs-smb imagemagick libraw dcraw squashfs-tools
 On Fedora (prefer the [COPR package](#fedora), which installs these itself):
 
 ```bash
-sudo dnf install bubblewrap ffmpeg-free ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 gvfs poppler-glib
+sudo dnf install bubblewrap cairo ffmpeg-free ffmpegthumbnailer fontconfig \
+  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango poppler-glib \
+  pulseaudio-libs vulkan-loader
+# On an X11 session:
+sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
 # Optional SMB, AppImage icon, and broader camera RAW support:
 sudo dnf install gvfs-smb ImageMagick LibRaw dcraw squashfs-tools
 ```
 
-Strata requires glibc **2.39 or newer** and a GPU or software Vulkan/OpenGL driver (no GTK4, GtkSourceView, or GStreamer runtime dependencies are needed). Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with an older glibc must [build Strata from source](#development-and-documentation).
+Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with an older glibc must [build Strata from source](#development-and-documentation).
 
 Device discovery requires the GVfs UDisks2 volume monitor (`gvfs` on Arch and
 Fedora; `gvfs-daemons` on Debian/Ubuntu). Without that backend, removable drives
@@ -878,11 +884,11 @@ Plain-text and source previews are different: they stay in process because they 
 
 ## Development and documentation
 
-Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Poppler GLib, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
+Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Poppler GLib, Pango, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
 
 ```bash
-sudo pacman -S --needed base-devel bubblewrap ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 gvfs poppler-glib
+sudo pacman -S --needed base-devel bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
+  gdk-pixbuf2 glib2 gvfs libxkbcommon pango poppler-glib
 cargo build               # build the debug `strata` binary
 cargo run                 # launch Strata
 mise run install-local    # build an optimized release and install it for your user

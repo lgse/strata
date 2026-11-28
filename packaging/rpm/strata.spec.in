@@ -25,6 +25,7 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
+BuildRequires:  /usr/bin/glib-compile-resources
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(fontconfig)
@@ -41,11 +42,23 @@ Requires:       gvfs
 Requires:       hicolor-icon-theme
 Requires:       xdg-utils
 
+# Loaded by name at run time, so no automatic dependency covers these either: the
+# Wayland and X11 clients, the Vulkan loader, and the sound servers' client libraries.
+Requires:       fontconfig
+Requires:       libwayland-client
+
 Recommends:     /usr/bin/ffmpeg
+Recommends:     alsa-lib
 Recommends:     dcraw
 Recommends:     ffmpegthumbnailer
 Recommends:     gvfs-smb
 Recommends:     ImageMagick
+Recommends:     libX11
+Recommends:     libXcursor
+Recommends:     libXi
+Recommends:     libxkbcommon-x11
+Recommends:     pulseaudio-libs
+Recommends:     vulkan-loader
 Recommends:     LibRaw-samples
 Recommends:     squashfs-tools
 Recommends:     xdg-terminal-exec
