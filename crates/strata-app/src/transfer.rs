@@ -181,7 +181,40 @@ fn queue_transfer_event(
             heard.then(move |app, tx| dock::on_background_event(app, request_id, inner, tx));
             true
         }
-        _ => queue_archive_event(event, browser, heard) || queue_outcome_event(event, heard),
+        _ => {
+            queue_removal_event(event, browser, heard)
+                || queue_archive_event(event, browser, heard)
+                || queue_outcome_event(event, heard)
+        }
+    }
+}
+
+fn queue_removal_event(
+    event: &BrowserEvent,
+    browser: &Browser,
+    heard: &mut Heard<'_, App>,
+) -> bool {
+    match event {
+        BrowserEvent::DeletionStarted { total } | BrowserEvent::RestorationStarted { total } => {
+            let restoring = matches!(event, BrowserEvent::RestorationStarted { .. });
+            let started = dock::StartedRemoval::capture(browser, *total, restoring);
+            heard.then(move |app, tx| {
+                dock::on_removal_started(app, started, tx);
+                true
+            });
+            true
+        }
+        BrowserEvent::DeletionProgress { completed, total }
+        | BrowserEvent::RestorationProgress { completed, total } => {
+            let (completed, total) = (*completed, *total);
+            heard.then(move |app, tx| dock::on_removal_progress(app, None, (completed, total), tx));
+            true
+        }
+        BrowserEvent::DeletionFinished { .. } | BrowserEvent::RestorationFinished { .. } => {
+            heard.then(|app, _| dock::on_removal_finished(app, None));
+            true
+        }
+        _ => false,
     }
 }
 

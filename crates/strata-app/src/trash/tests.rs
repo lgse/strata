@@ -7,7 +7,7 @@ use crate::{
     App,
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, fixture, hosted, hosted_after, send_key},
+    test_support::{PATIENCE, fixture, held, hosted, hosted_after, send_key},
 };
 
 const MODULE: &str = "trash::tests";
@@ -71,6 +71,27 @@ fn delete_moves_the_selected_file_to_the_trash() {
             };
             key(&mut host, Key::Command('z'), ctrl);
             assert!(host.run_until(PATIENCE, |_| todo.exists()), "undo");
+        },
+    );
+}
+
+#[test]
+fn a_running_delete_is_a_job_of_its_own_that_the_next_operation_does_not_replace() {
+    hosted(
+        MODULE,
+        "a_running_delete_is_a_job_of_its_own_that_the_next_operation_does_not_replace",
+        |mut host| {
+            let folder = listed(&mut host);
+            select(&mut host, &Location::local(folder.path().join("todo.txt")));
+            host.runtime()
+                .update(|app: &mut App, _| held::hold_deletes(app.browser()));
+
+            key(&mut host, Key::Delete, Mods::default());
+
+            // The browser's own operation is the one the next rename, paste or delete cancels.
+            let browser = host.app().browser();
+            assert!(browser.has_background_operations(), "the delete is docked");
+            assert!(!browser.has_foreground_operation());
         },
     );
 }

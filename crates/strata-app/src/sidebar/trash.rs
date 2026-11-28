@@ -32,14 +32,16 @@ pub(super) struct Probe {
 
 /// `event_changes_trash_contents`.
 pub(super) fn changes_contents(event: &BrowserEvent) -> bool {
-    matches!(
-        event,
+    match event {
+        // A job docked in the background reports through this.
+        BrowserEvent::BackgroundOperation { event, .. } => changes_contents(event),
         BrowserEvent::DeletionFinished { .. }
-            | BrowserEvent::RestorationFinished { .. }
-            | BrowserEvent::TransferFinished { .. }
-            | BrowserEvent::OperationCompletedWithErrors { .. }
-            | BrowserEvent::OperationCancelled { .. }
-    )
+        | BrowserEvent::RestorationFinished { .. }
+        | BrowserEvent::TransferFinished { .. }
+        | BrowserEvent::OperationCompletedWithErrors { .. }
+        | BrowserEvent::OperationCancelled { .. } => true,
+        _ => false,
+    }
 }
 
 /// Starts watching the Trash, and probes it.

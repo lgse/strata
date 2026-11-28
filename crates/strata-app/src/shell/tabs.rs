@@ -285,7 +285,9 @@ pub(crate) fn forget_arrived(app: &mut App) {
 }
 
 pub(crate) fn is_busy(app: &App, key: TabKey) -> bool {
-    tab_browser(app, key).is_some_and(|browser| browser.has_background_operations())
+    tab_browser(app, key).is_some_and(|browser| {
+        browser.has_background_operations() || browser.has_foreground_operation()
+    })
 }
 
 pub(crate) fn operations_active(app: &mut App) {

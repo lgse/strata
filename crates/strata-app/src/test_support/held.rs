@@ -89,6 +89,11 @@ impl OperationProvider for HeldExtractions {
     );
 }
 
+/// Every delete `browser` starts from now on never finishes.
+pub(crate) fn hold_deletes(browser: &Browser) {
+    browser.set_operation_provider(Rc::new(Held));
+}
+
 /// `browser` deletes its first column's entry `name` in the background, and never finishes.
 pub(crate) fn busy(browser: &Rc<Browser>, name: &str) {
     let named = |entries: &[FileEntry]| {

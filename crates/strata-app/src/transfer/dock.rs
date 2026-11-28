@@ -497,6 +497,121 @@ fn archive_sample(completed: usize, total: usize, compressing: bool) -> Sample {
     .status(status)
 }
 
+/// A delete or a restore from Trash as it starts.
+#[derive(Clone)]
+pub(super) struct StartedRemoval {
+    total: usize,
+    restoring: bool,
+    info: String,
+    request_id: Option<OperationRequestId>,
+    backgroundable: Option<OperationRequestId>,
+}
+
+impl StartedRemoval {
+    pub(super) fn capture(browser: &Browser, total: usize, restoring: bool) -> Self {
+        Self {
+            total,
+            restoring,
+            info: browser.operation_description(),
+            request_id: browser.last_started_operation(),
+            backgroundable: browser.backgroundable_operation(),
+        }
+    }
+}
+
+/// Docks a delete or a restore as its own job: left as the browser's foreground operation,
+/// the next operation started in the tab would replace it and cancel it half done.
+pub(super) fn on_removal_started(app: &mut App, start: StartedRemoval, tx: &mut Tx) {
+    if let Some(previous) = app.transfer.ops.foreground.take() {
+        app.transfer.ops.dock.remove(previous.op_id);
+    }
+    // No longer the browser's own: docked by someone else, or over before this ran.
+    let docked = start.backgroundable.filter(|req_id| {
+        app.browser.background_file_operation(*req_id) || !app.browser.is_current_operation(*req_id)
+    });
+    app.transfer.ops.just_docked = docked;
+    let op_id = app.transfer.ops.allocate_id();
+    let (icon, title, cancel_label) = if start.restoring {
+        (
+            IconName::Undo,
+            tr("Restoring items"),
+            tr("Cancel restoring"),
+        )
+    } else {
+        (IconName::Trash, tr("Deleting items"), tr("Cancel deleting"))
+    };
+    let mut spec = OpSpec::new(icon, title, start.info);
+    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
+    spec.cancel_label = cancel_label;
+    spec.placement = if docked.is_some() {
+        Placement::Dock
+    } else {
+        Placement::Dialog
+    };
+    spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
+    let tracked = TrackedOp {
+        op_id,
+        request_id: docked.or(start.request_id),
+        docked: docked.is_some(),
+        compressing: false,
+        archive_destination: None,
+        total_items: start.total,
+        flushing: false,
+        last_transfer: TransferCounts::default(),
+    };
+    match docked {
+        Some(req_id) => {
+            app.transfer.ops.background.insert(req_id, tracked);
+        }
+        None => app.transfer.ops.foreground = Some(tracked),
+    }
+    let now = tx.clock();
+    app.transfer.ops.dock.start(op_id, spec, tx);
+    let sample = removal_sample(0, start.total);
+    app.transfer.ops.dock.progress(op_id, sample, now, tx);
+}
+
+fn removal_sample(completed: usize, total: usize) -> Sample {
+    if total == 0 {
+        return Sample::new(Progress::Unknown).status(tr("Preparing…"));
+    }
+    let status = rust_i18n::t!(
+        "%{completed} / %{items}",
+        completed = integer(completed as u64),
+        items = count("items", total)
+    )
+    .into_owned();
+    Sample::new(Progress::Items {
+        done: completed,
+        total,
+    })
+    .status(status)
+}
+
+pub(super) fn on_removal_progress(
+    app: &mut App,
+    bg: Option<OperationRequestId>,
+    (completed, total): (usize, usize),
+    tx: &mut Tx,
+) -> bool {
+    let now = tx.clock();
+    let Some(tracked) = app.transfer.ops.tracked_mut(bg) else {
+        return false;
+    };
+    let op_id = tracked.op_id;
+    let sample = removal_sample(completed, total);
+    app.transfer.ops.dock.progress(op_id, sample, now, tx)
+}
+
+/// A failure or a cancellation has taken the job down already when it reported one.
+pub(super) fn on_removal_finished(app: &mut App, bg: Option<OperationRequestId>) -> bool {
+    let Some(tracked) = app.transfer.ops.take_tracked(bg) else {
+        return false;
+    };
+    app.transfer.ops.dock.remove(tracked.op_id);
+    true
+}
+
 /// How an archive operation ended: `cancelled` when `OperationCancelled` follows.
 #[derive(Default)]
 pub(super) struct ArchiveEnd {
@@ -695,6 +810,13 @@ pub(super) fn on_background_event(
         BrowserEvent::TransferCompleted => on_transfer_completed(app, Some(request_id), tx),
         BrowserEvent::ItemsReported { report } => {
             on_items_reported(app, Some(request_id), &report, tx)
+        }
+        BrowserEvent::DeletionProgress { completed, total }
+        | BrowserEvent::RestorationProgress { completed, total } => {
+            on_removal_progress(app, Some(request_id), (completed, total), tx)
+        }
+        BrowserEvent::DeletionFinished { .. } | BrowserEvent::RestorationFinished { .. } => {
+            on_removal_finished(app, Some(request_id))
         }
         other => on_background_outcome(app, request_id, other, tx),
     }

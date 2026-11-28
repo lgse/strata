@@ -61,6 +61,22 @@ pub(crate) use tenxer::{
 };
 pub(crate) use typing::reads as is_typing_key;
 
+/// Whether `event` can have removed entries the results still list.
+fn prunes_results(event: &strata_fs::app::BrowserEvent) -> bool {
+    use strata_fs::app::BrowserEvent;
+    match event {
+        // A job docked in the background reports through this.
+        BrowserEvent::BackgroundOperation { event, .. } => prunes_results(event),
+        BrowserEvent::TransferFinished { .. }
+        | BrowserEvent::DeletionFinished { .. }
+        | BrowserEvent::RenameCompleted { .. } => true,
+        BrowserEvent::EntriesSpliced { splices, .. } => {
+            splices.iter().any(|splice| splice.removed > 0)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1021,16 +1037,7 @@ impl Part for Filter {
             if moves {
                 heard.then(follow_columns);
             }
-            let prunes = match event {
-                BrowserEvent::TransferFinished { .. }
-                | BrowserEvent::DeletionFinished { .. }
-                | BrowserEvent::RenameCompleted { .. } => true,
-                BrowserEvent::EntriesSpliced { splices, .. } => {
-                    splices.iter().any(|splice| splice.removed > 0)
-                }
-                _ => false,
-            };
-            if prunes {
+            if prunes_results(event) {
                 heard.then(prune_stale_results);
             }
             if matches!(event, BrowserEvent::HiddenToggled { .. }) {
