@@ -56,6 +56,7 @@ fn resolves_catppuccin_and_lucide_file_type_icons() {
         ("clip.mp4", VIDEOS),
         ("track.flac", FILE_AUDIO),
         ("archive.zip", FILE_ARCHIVE),
+        ("helper.skill", FILE_ARCHIVE),
         ("archive.tar.gz", FILE_ARCHIVE),
         ("id_ed25519", KEY_ROUND),
         ("cert.pem", KEY_ROUND),

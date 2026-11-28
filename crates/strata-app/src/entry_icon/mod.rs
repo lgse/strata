@@ -139,8 +139,8 @@ static EXTENSION_GROUPS: &[(&[&str], &str)] = &[
     ),
     (
         &[
-            "zip", "7z", "tar", "gz", "tgz", "tbz", "tbz2", "txz", "tzst", "bz2", "xz", "zst",
-            "rar", "lz", "lzma", "lzo", "rz", "sz", "cab", "arj", "cpio",
+            "zip", "skill", "7z", "tar", "gz", "tgz", "tbz", "tbz2", "txz", "tzst", "bz2", "xz",
+            "zst", "rar", "lz", "lzma", "lzo", "rz", "sz", "cab", "arj", "cpio",
         ],
         FILE_ARCHIVE,
     ),
