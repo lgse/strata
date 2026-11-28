@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "Đầu ra cũ đã bị loại bỏ để giới hạn bộ nhớ",
   "Omarchy variant": "Biến thể Omarchy",
   "On": "Bật",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "Trên Arch hoặc Omarchy, hãy cài đặt các plugin GStreamer cần thiết rồi khởi động lại Strata.",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "Hãy cài đặt bản FFmpeg có codec cần thiết rồi khởi động lại Strata.",
   "On failure": "Khi thất bại",
   "Once, or once per selected item": "Một lần, hoặc một lần cho mỗi mục đã chọn",
   "One argument per line; {path}, {paths}, or {parent}": "Mỗi dòng một đối số; {path}, {paths} hoặc {parent}",

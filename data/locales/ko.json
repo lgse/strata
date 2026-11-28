@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "메모리 사용량을 제한하기 위해 이전 출력을 버렸습니다",
   "Omarchy variant": "Omarchy 변형",
   "On": "켬",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "Arch 또는 Omarchy에서는 필요한 GStreamer 플러그인을 설치한 후 Strata를 다시 시작하세요.",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "필요한 코덱이 포함된 FFmpeg를 설치한 후 Strata를 다시 시작하세요.",
   "On failure": "실패 시",
   "Once, or once per selected item": "한 번 또는 선택한 항목마다 한 번",
   "One argument per line; {path}, {paths}, or {parent}": "한 줄에 인수 하나; {path}, {paths} 또는 {parent}",

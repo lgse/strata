@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "Старые выходные данные удалены для ограничения расхода памяти",
   "Omarchy variant": "Вариант Omarchy",
   "On": "Вкл.",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "В Arch или Omarchy установите необходимые плагины GStreamer, затем перезапустите Strata.",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "Установите сборку FFmpeg с необходимым кодеком, затем перезапустите Strata.",
   "On failure": "При ошибке",
   "Once, or once per selected item": "Один раз или по разу для каждого выбранного элемента",
   "One argument per line; {path}, {paths}, or {parent}": "По одному аргументу в строке; {path}, {paths} или {parent}",

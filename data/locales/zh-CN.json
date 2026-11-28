@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "为限制内存占用，已丢弃较早的输出",
   "Omarchy variant": "Omarchy 主题变体",
   "On": "开",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "在 Arch 或 Omarchy 上，请安装所需的 GStreamer 插件，然后重启 Strata。",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "请安装包含所需编解码器的 FFmpeg，然后重启 Strata。",
   "On failure": "出错时",
   "Once, or once per selected item": "运行一次，或对每个所选项目各运行一次",
   "One argument per line; {path}, {paths}, or {parent}": "每行一个参数；可使用 {path}、{paths} 或 {parent}",

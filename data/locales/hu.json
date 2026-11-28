@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "A régebbi kimenet el lett vetve a memória korlátozása érdekében",
   "Omarchy variant": "Omarchy változat",
   "On": "Be",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "Arch vagy Omarchy rendszeren telepítse a szükséges GStreamer bővítményeket, majd indítsa újra a Strata fájlkezelőt.",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "Telepítsen olyan FFmpeg-változatot, amely tartalmazza a szükséges kodeket, majd indítsa újra a Strata fájlkezelőt.",
   "On failure": "Hiba esetén",
   "Once, or once per selected item": "Egyszer, vagy kijelölt elemenként egyszer",
   "One argument per line; {path}, {paths}, or {parent}": "Soronként egy argumentum; {path}, {paths} vagy {parent}",

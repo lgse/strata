@@ -592,20 +592,14 @@ fn step(app: &mut App, by: i8, tx: &mut Tx) -> bool {
 
 fn error_feedback(message: &str) -> MediaError {
     let normalized = message.to_ascii_lowercase();
-    let plugin = [
-        "gstreamer",
-        "plug-in",
-        "plugin",
-        "missing decoder",
-        "no decoder",
-    ]
-    .iter()
-    .any(|marker| normalized.contains(marker));
+    let plugin = ["missing decoder", "no decoder", "decoder not found"]
+        .iter()
+        .any(|marker| normalized.contains(marker));
     if plugin {
         return MediaError {
             title: tr("Additional media support required"),
             detail: tr(
-                "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.",
+                "Install an FFmpeg build that includes the required codec, then restart Strata.",
             ),
         };
     }

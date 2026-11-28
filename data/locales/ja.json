@@ -678,7 +678,7 @@
   "Older output was discarded to bound memory": "メモリ使用量を制限するため古い出力を破棄しました",
   "Omarchy variant": "Omarchy バリエーション",
   "On": "オン",
-  "On Arch or Omarchy, install the required GStreamer plugins, then restart Strata.": "Arch または Omarchy では、必要な GStreamer プラグインをインストールしてから Strata を再起動してください。",
+  "Install an FFmpeg build that includes the required codec, then restart Strata.": "必要なコーデックを含む FFmpeg をインストールしてから Strata を再起動してください。",
   "On failure": "失敗時",
   "Once, or once per selected item": "1 回、または選択した項目ごとに 1 回",
   "One argument per line; {path}, {paths}, or {parent}": "1 行に 1 つの引数。{path}、{paths}、{parent} を使用できます",
