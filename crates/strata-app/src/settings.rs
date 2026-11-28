@@ -219,11 +219,6 @@ impl Saved {
         self.preferences.language.locale() != self.store.borrow().saving.startup_locale()
     }
 
-    pub(crate) fn interface_renderer_restart_required(&self) -> bool {
-        self.preferences.interface_renderer
-            != self.store.borrow().saving.startup_interface_renderer()
-    }
-
     pub(crate) fn can_adopt_defaults(&self) -> bool {
         self.store.borrow().saving.load_failure().is_none()
     }

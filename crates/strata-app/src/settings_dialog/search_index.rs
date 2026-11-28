@@ -312,13 +312,6 @@ const TARGETS: &[TargetDef] = &[
         "appearance colors custom themes add edit light dark",
     ),
     row!(
-        "renderer",
-        "theme",
-        "rendering",
-        "Interface renderer",
-        "appearance graphics cairo gtk gpu text artifacts performance restart",
-    ),
-    row!(
         "interface-font",
         "theme",
         "text-group",

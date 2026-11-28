@@ -48,9 +48,8 @@ mod thumbnail_budget;
 pub(crate) use held::{held_modifiers, modifiers};
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
-    follow_another_window, follow_look, follow_look_tx, interface_renderer_restart_required,
-    language_restart_required, reload_omarchy, sync_default_preferences, sync_folder_sorts,
-    sync_freshness, sync_live_preferences, themes,
+    follow_another_window, follow_look, follow_look_tx, language_restart_required, reload_omarchy,
+    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences, themes,
 };
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{share_settings, window_id, window_later};

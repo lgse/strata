@@ -3,12 +3,11 @@
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::number_field::NumberField;
 use strata_core::i18n::tr;
 use strata_desktop::settings::{
-    CornerRoundness, FileIconColors, InterfaceRenderer, OmarchyVariant, Preferences,
-    ScrollbarHoverWidth, TextSize, normalized_font_family,
+    CornerRoundness, FileIconColors, OmarchyVariant, Preferences, ScrollbarHoverWidth, TextSize,
+    normalized_font_family,
 };
 use strata_kit::{
     fonts::FAMILY,
@@ -81,8 +80,6 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
         first_section_heading(ctx, "theme-source", "THEME"),
         theme_source_section(ctx, menu_layer),
         theme_library_section(ctx),
-        section_heading(ctx, "rendering", "RENDERING"),
-        rendering_section(ctx, menu_layer),
         section_heading(ctx, "text-group", "TEXT"),
         text_section(ctx, menu_layer),
         section_heading(ctx, "shape", "SHAPE"),
@@ -532,64 +529,6 @@ fn theme_swatch(look: &Look, colors: &Colors) -> El {
         .border(1.0, colors.border.color())
         .a11y_hidden()
         .children(pills)
-}
-
-fn rendering_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
-    let app = ctx.app;
-    let prefs = shell::preferences(app);
-    let choices = [
-        ("GTK default", InterfaceRenderer::System),
-        ("Cairo", InterfaceRenderer::Cairo),
-    ];
-    let current = choices
-        .iter()
-        .find_map(|&(l, r)| (r == prefs.interface_renderer).then(|| tr(l)))
-        .unwrap_or_else(|| tr("GTK default"));
-    let menu = choice_menu(
-        ctx,
-        ChoiceSpec {
-            id: "interface-renderer",
-            title: "Interface renderer",
-            current,
-            disabled: false,
-            options: choices
-                .into_iter()
-                .map(|(label, renderer)| {
-                    ChoiceOption::new(
-                        tr(label),
-                        prefs.interface_renderer == renderer,
-                        move |app, _| shell::saved(app).change(|s| s.interface_renderer = renderer),
-                    )
-                })
-                .collect(),
-        },
-        menu_layer,
-    );
-    let mut controls = if ctx.layout.compact_content {
-        col().w_full().min_w(0.0).gap(app.look.space.xs).child(menu)
-    } else {
-        col().gap(app.look.space.xs).items_end().child(menu)
-    };
-    if shell::interface_renderer_restart_required(app) {
-        let restart = Button::new(tr("Restart now"))
-            .variant(ButtonVariant::Submit)
-            .on_press_tx(super::restart_process)
-            .build(&app.look.kit)
-            .label(tr("Restart to apply interface renderer"));
-        controls = controls.child(buttons::on_return("settings-renderer-restart", restart));
-    }
-    group_card(
-        &app.look,
-        vec![option_row(
-            ctx,
-            RowSpec::new(
-                "renderer",
-                "Interface renderer",
-                "Cairo avoids text artifacts on some displays. Restart to apply changes; GSK_RENDERER overrides this choice.",
-            ),
-            controls,
-        )],
-    )
 }
 
 fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {

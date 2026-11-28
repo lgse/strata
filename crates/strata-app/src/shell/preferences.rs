@@ -178,10 +178,6 @@ pub(crate) fn language_restart_required(app: &App) -> bool {
     app.window.settings.language_restart_required()
 }
 
-pub(crate) fn interface_renderer_restart_required(app: &App) -> bool {
-    app.window.settings.interface_renderer_restart_required()
-}
-
 pub(super) fn sync_browser_freshness(
     browser: &Rc<Browser>,
     view: Option<&'static View<App>>,
