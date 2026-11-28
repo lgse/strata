@@ -381,6 +381,27 @@ fn parts_hear_each_event_in_the_order_they_are_registered_and_a_hidden_view_hear
 }
 
 #[test]
+fn an_operations_outcome_is_queued_to_be_kept_for_a_hidden_tab() {
+    let browser = Browser::with_preferences(Rc::new(LocalFileSource), ViewPreferences::default());
+    let inbox = Inbox::<Log>::new();
+    let every: Listener<Log> = Box::new(|_, _, heard| heard.then(|_, _| false));
+    inbox.observe(&browser, vec![every]);
+
+    browser.toggle_hidden();
+    // A name that is no base name fails at once.
+    let parent = strata_core::model::Location::local("/");
+    browser.create_exact_entry(parent, "a/b".to_owned(), false);
+
+    let sources: Vec<super::Source> = std::iter::from_fn(|| inbox.pop())
+        .map(|queued| queued.source)
+        .collect();
+    assert_eq!(
+        sources,
+        [super::Source::Event { rows: 0 }, super::Source::Outcome]
+    );
+}
+
+#[test]
 fn what_a_service_queues_waits_its_turn_among_the_browsers_events() {
     let (browser, inbox) = observed(table(vec![overlay::<Menu>()]));
     let later = inbox.later();

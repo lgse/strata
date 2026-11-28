@@ -88,7 +88,7 @@ impl Held {
                     self.outrun();
                 }
             }
-            Source::Service => self.updates.push_back((source, update)),
+            Source::Outcome | Source::Service => self.updates.push_back((source, update)),
         }
     }
 
@@ -96,7 +96,7 @@ impl Held {
     fn outrun(&mut self) {
         let before = self.updates.len();
         self.updates
-            .retain(|(source, _)| matches!(source, Source::Service));
+            .retain(|(source, _)| !matches!(source, Source::Event { .. }));
         self.dropped += (before - self.updates.len()) as u64;
         self.outran = true;
     }

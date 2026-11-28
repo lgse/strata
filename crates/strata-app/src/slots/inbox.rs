@@ -24,6 +24,9 @@ pub(crate) struct TabKey(pub(crate) u64);
 pub(crate) enum Source {
     /// A browser's event, with the rows of a listing it copied out of the browser.
     Event { rows: u64 },
+    /// A browser's event that starts, ends or reports an operation. A hidden tab's view is
+    /// rebuilt from its browser when shown, but what an operation said is not.
+    Outcome,
     /// A service other than the browser, through a [`Later`].
     Service,
 }
@@ -53,6 +56,36 @@ impl<S> Heard<'_, S> {
     /// Counts `rows` of a listing copied out of the browser, for the trace line.
     pub(crate) fn copied(&mut self, rows: u64) {
         self.0.copied += rows;
+    }
+}
+
+/// Progress, listings and per-item changes are not: they are many, and a rebuild replaces them.
+fn is_outcome(event: &BrowserEvent) -> bool {
+    use BrowserEvent as E;
+    match event {
+        E::BackgroundOperation { event, .. } => is_outcome(event),
+        E::TransferStarted { .. }
+        | E::TransferFinished { .. }
+        | E::TransferCompleted { .. }
+        | E::TransferReveal { .. }
+        | E::TransferCancellationPending
+        | E::ItemsReported { .. }
+        | E::DeletionStarted { .. }
+        | E::DeletionFinished { .. }
+        | E::RestorationStarted { .. }
+        | E::RestorationFinished { .. }
+        | E::OperationFailed { .. }
+        | E::OperationCompletedWithErrors { .. }
+        | E::OperationCancelled { .. }
+        | E::OperationRefreshRequired { .. }
+        | E::ArchiveStarted { .. }
+        | E::ArchiveCompleted { .. }
+        | E::RenameCompleted { .. }
+        | E::RenameAbandoned { .. }
+        | E::RenameFailed { .. }
+        | E::EmptyTrashRequested { .. }
+        | E::LeftoverReviewRequested { .. } => true,
+        _ => false,
     }
 }
 
@@ -233,12 +266,17 @@ impl<S: 'static> Inbox<S> {
         }
         // The rows are the event's: its first update carries them for the tab's count.
         let mut rows = batch.copied;
+        let outcome = is_outcome(event);
         queue
             .updates
             .extend(batch.updates.into_iter().map(|update| Queued {
                 tab,
-                source: Source::Event {
-                    rows: std::mem::take(&mut rows),
+                source: if outcome {
+                    Source::Outcome
+                } else {
+                    Source::Event {
+                        rows: std::mem::take(&mut rows),
+                    }
                 },
                 update,
             }));

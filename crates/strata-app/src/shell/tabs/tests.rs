@@ -7,13 +7,13 @@ use serde_json::Value;
 use strata_core::model::Location;
 use strata_desktop::settings::ListColumnId;
 
-use super::{HELD_EVENTS, close, move_to, open, show, shown_tab, tab_browser, tabs};
+use super::{HELD_EVENTS, Held, close, move_to, open, show, shown_tab, tab_browser, tabs};
 use crate::{
     App,
     commands::{self, On},
     host::offscreen::Offscreen,
     shell::{self, hidden_tabs},
-    slots::TabKey,
+    slots::{Source, TabKey},
     test_support::{
         PATIENCE, fixture, folder_of, hosted,
         view::{all, browser_holds, drawn, field, hosted_in, idle, press, text, wheel},
@@ -131,6 +131,19 @@ fn a_hidden_tab_runs_nothing_and_holds_a_bounded_queue_until_it_is_shown() {
             assert!(shown, "the tab shown again lists its hidden file");
         },
     );
+}
+
+#[test]
+fn an_operations_outcome_outlasts_the_events_dropped_for_a_hidden_tab() {
+    let mut held = Held::default();
+    held.hold(Source::Outcome, Box::new(|_, _| true));
+    for _ in 0..=HELD_EVENTS {
+        held.hold(Source::Event { rows: 0 }, Box::new(|_, _| false));
+    }
+    held.hold(Source::Outcome, Box::new(|_, _| true));
+
+    assert!(held.outran());
+    assert_eq!(held.len(), 2, "only the two outcomes are still held");
 }
 
 #[test]
