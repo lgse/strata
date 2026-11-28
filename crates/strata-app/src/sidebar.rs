@@ -36,6 +36,7 @@ mod reorder;
 mod trash;
 mod width;
 
+pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
 pub(crate) use width::toggle_face;
 

@@ -18,6 +18,7 @@ mod order;
 mod probes;
 mod release;
 mod unlock;
+pub(crate) mod unlock_argument;
 
 #[cfg(test)]
 mod tests;

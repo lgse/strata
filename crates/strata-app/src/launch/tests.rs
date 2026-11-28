@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-use super::{Command, is_browser_worker, is_preview_helper, parse};
+use super::{Command, gvfs, is_browser_worker, is_preview_helper, parse, setup};
 
 fn arguments(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -41,6 +41,29 @@ fn arguments_name_paths_the_portal_or_ask_for_help() {
             &["/srv/files", "/srv/more"],
             open(&["/srv/files", "/srv/more"]),
         ),
+        (&["--gapplication-service"], Ok(Command::Service)),
+        (
+            &["--gapplication-service", "/srv/files"],
+            Err("--gapplication-service takes no directory".to_owned()),
+        ),
+        (&["--unlock-volume", "/dev/sdb1"], Ok(Command::Unlock)),
+        (
+            &["--unlock-volume", "01234567-89ab-cdef-0123-456789abcdef"],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume"],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "sdb1"],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "/dev/sdb1", "/srv/files"],
+            Err("cannot combine --unlock-volume with file arguments".to_owned()),
+        ),
+        (&["--", "--unlock-volume"], open(&["--unlock-volume"])),
         (
             &["/srv/files", "--", "-x", "--"],
             open(&["/srv/files", "-x", "--"]),
@@ -75,4 +98,44 @@ fn only_a_first_argument_makes_a_thumbnail_worker() {
     ] {
         assert_eq!(is_preview_helper(&arguments(list)), helper, "{list:?}");
     }
+}
+
+#[test]
+fn a_udiskie_hook_names_only_an_added_encrypted_device() {
+    for (list, device) in [
+        (
+            &["device_added", "crypto", "/dev/sdb1", "abcd"][..],
+            Some("/dev/sdb1"),
+        ),
+        (&["device_added", "crypto", "", "abcd"], Some("abcd")),
+        (&["device_added", "crypto", "", ""], None),
+        (&["device_added", "filesystem", "/dev/sdb1", "abcd"], None),
+        (&["device_removed", "crypto", "/dev/sdb1", "abcd"], None),
+        (&["device_added", "crypto", "/dev/sdb1"], None),
+    ] {
+        assert_eq!(setup::hooked_device(&arguments(list)), device, "{list:?}");
+    }
+}
+
+#[test]
+fn a_restarted_gvfs_daemon_makes_the_probe_marker_stale() {
+    let root = tempfile::tempdir().expect("fake /proc");
+    let process = |pid: &str, comm: &str| {
+        let folder = root.path().join(pid);
+        std::fs::create_dir_all(&folder).expect("process folder");
+        std::fs::write(folder.join("comm"), comm).expect("comm");
+    };
+    process("2200", "gvfsd\n");
+    process("9", "gvfsd-fuse\n");
+    process("77", "bash\n");
+    let marker = root.path().join("marker");
+    std::fs::write(&marker, "9,2200").expect("marker");
+
+    assert_eq!(gvfs::daemon_pids(root.path()), vec![9, 2200]);
+    assert!(gvfs::marker_is_fresh_at(&marker, root.path()));
+
+    std::fs::remove_dir_all(root.path().join("2200")).expect("daemon exits");
+    process("8400", "gvfsd\n");
+
+    assert!(!gvfs::marker_is_fresh_at(&marker, root.path()));
 }

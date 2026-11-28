@@ -14,7 +14,7 @@ use strata_platform::single_instance::{
 pub(crate) use argument::open as open_argument;
 pub(crate) use reveal::open as open_reveal;
 
-use crate::startup::APPLICATION_ID;
+use crate::{sidebar::unlock_argument::UnlockTarget, startup::APPLICATION_ID};
 
 /// A window the process is asked to open.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +25,8 @@ pub(crate) enum Opening {
     /// An argument: a folder opens, a file is shown selected in its folder.
     Argument(Location),
     Reveal(RevealRequest),
+    /// `--unlock-volume`: a window that unlocks the encrypted volume named.
+    Unlock(UnlockTarget),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +64,10 @@ pub(crate) fn release() {
     if let Some(primary) = PRIMARY.with(|kept| kept.borrow_mut().take()) {
         primary.release();
     }
+}
+
+pub(crate) fn has_asked() -> bool {
+    QUEUED.with(|queued| !queued.borrow().is_empty())
 }
 
 pub(crate) fn take_asked() -> Vec<Asked> {
@@ -143,7 +149,29 @@ fn revealed(reveal: &Reveal) -> Vec<Opening> {
     requests.into_iter().map(Opening::Reveal).collect()
 }
 
+pub(crate) const UNLOCK_VOLUME: &str = "--unlock-volume";
+
+/// The operand of `--unlock-volume DEVICE`, before any `--`.
+fn unlock_operand(arguments: &[OsString]) -> Option<&OsString> {
+    let mut options = arguments
+        .iter()
+        .skip(1)
+        .take_while(|argument| *argument != "--");
+    options
+        .find(|argument| *argument == UNLOCK_VOLUME)
+        .and_then(|_| options.next())
+}
+
+fn unlock_target(arguments: &[OsString]) -> Option<UnlockTarget> {
+    unlock_operand(arguments)
+        .and_then(|operand| operand.to_str())
+        .and_then(UnlockTarget::parse)
+}
+
 fn openings(arguments: &[OsString], cwd: Option<&Path>, handed_over: bool) -> Vec<Opening> {
+    if let Some(target) = unlock_target(arguments) {
+        return vec![Opening::Unlock(target)];
+    }
     let paths = paths(arguments);
     if paths.is_empty() {
         return vec![if handed_over {

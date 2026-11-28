@@ -19,6 +19,7 @@ use crate::{
     host::offscreen::Offscreen,
     launch::Initial,
     properties,
+    sidebar::unlock_argument::UnlockTarget,
     test_support::{PATIENCE, folder_of, hosted},
 };
 
@@ -40,7 +41,7 @@ type Case = (&'static [&'static [u8]], bool, Vec<Opening>);
 #[test]
 fn a_launch_asks_for_a_window_for_each_path_it_names() {
     let cwd = Path::new("/srv/launch");
-    let cases: [Case; 7] = [
+    let cases: [Case; 9] = [
         (&[], false, vec![Opening::Plain]),
         (&[], true, vec![Opening::Present]),
         (
@@ -62,6 +63,21 @@ fn a_launch_asks_for_a_window_for_each_path_it_names() {
             vec![argument("/srv/launch/-dashed"), argument("/srv/launch/--")],
         ),
         (&[b"--unknown"], false, vec![Opening::Plain]),
+        (
+            &[b"--unlock-volume", b"/dev/sdb1"],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("device operand"),
+            )],
+        ),
+        (
+            &[b"--", b"--unlock-volume", b"/dev/sdb1"],
+            true,
+            vec![
+                argument("/srv/launch/--unlock-volume"),
+                argument("/dev/sdb1"),
+            ],
+        ),
     ];
     for (arguments, handed_over, expected) in cases {
         let arguments = argv(arguments);

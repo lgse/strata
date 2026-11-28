@@ -2,9 +2,18 @@
 
 //! The command line, and the windows a launch opens.
 
+mod gvfs;
+mod setup;
+
 #[cfg(any(test, feature = "qa"))]
 use std::ffi::OsStr;
-use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    ffi::OsString,
+    path::PathBuf,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use strata_core::model::Location;
 use strata_desktop::{
@@ -18,29 +27,44 @@ use strata_platform::single_instance::{Activation, Claim, Launch};
 use strata_preview::sandbox_helper;
 
 use crate::{
-    application::{self, Opening},
+    application::{self, Opening, UNLOCK_VOLUME},
     host,
     settings::Saved,
+    sidebar::unlock_argument::UnlockTarget,
     startup,
 };
 
-const USAGE: &str = "usage: strata [PATH...|--portal|--version]";
+const USAGE: &str = "usage: strata [PATH...|--unlock-volume DEVICE|--portal|--version]";
+/// How D-Bus activation starts the process: no window until the call that started it arrives.
+const SERVICE: &str = "--gapplication-service";
+const SERVICE_IDLE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Open(Vec<OsString>),
+    Unlock,
+    Service,
     /// Run the XDG Desktop Portal `FileChooser` D-Bus service.
     Portal,
     Version,
     Help,
 }
 
+fn valid_unlock_operand(operand: Option<OsString>) -> bool {
+    operand
+        .as_deref()
+        .and_then(|operand| operand.to_str())
+        .and_then(UnlockTarget::parse)
+        .is_some()
+}
+
 /// Byte-safe: an argument that is not UTF-8 is a path, never an option.
 fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
+    let mut arguments = arguments.into_iter();
     let mut paths = Vec::new();
-    let mut portals = 0_usize;
+    let (mut portals, mut unlocks, mut service) = (0_usize, 0_usize, false);
     let mut options_ended = false;
-    for argument in arguments {
+    while let Some(argument) = arguments.next() {
         let option = (!options_ended)
             .then(|| argument.to_str())
             .flatten()
@@ -50,13 +74,26 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
             Some("--help" | "-h") => return Ok(Command::Help),
             Some("--version" | "-V") => return Ok(Command::Version),
             Some("--portal") => portals += 1,
+            Some(SERVICE) => service = true,
+            Some(UNLOCK_VOLUME) => {
+                if !valid_unlock_operand(arguments.next()) {
+                    return Err(format!("invalid {UNLOCK_VOLUME} operand"));
+                }
+                unlocks += 1;
+            }
             Some(unknown) => return Err(format!("unknown option {unknown}")),
             None => paths.push(argument),
         }
     }
-    match (portals, paths.is_empty()) {
-        (0, _) => Ok(Command::Open(paths)),
-        (1, true) => Ok(Command::Portal),
+    match (portals, unlocks, service, paths.is_empty()) {
+        (0, 0, false, _) => Ok(Command::Open(paths)),
+        (0, 1, false, true) => Ok(Command::Unlock),
+        (0, 0, true, true) => Ok(Command::Service),
+        (1, 0, false, true) => Ok(Command::Portal),
+        (0, _, false, _) => Err(format!(
+            "cannot combine {UNLOCK_VOLUME} with file arguments"
+        )),
+        (0, 0, true, false) => Err(format!("{SERVICE} takes no directory")),
         _ => Err("--portal cannot be combined with a directory".to_owned()),
     }
 }
@@ -93,6 +130,7 @@ pub(crate) enum Initial {
     Present,
     Argument(Location),
     Reveal(strata_fs::adapters::RevealRequest),
+    Unlock(UnlockTarget),
 }
 
 /// What a test launch opens: a plain launch without `directory`, that folder with one.
@@ -119,16 +157,29 @@ pub(crate) fn initial_for(opening: Opening, settings: &Saved) -> Initial {
         Opening::Present => Initial::Present,
         Opening::Argument(location) => Initial::Argument(location),
         Opening::Reveal(request) => Initial::Reveal(request),
+        Opening::Unlock(target) => Initial::Unlock(target),
     }
 }
 
-fn open(arguments: Vec<OsString>) -> Result<i32, String> {
+/// Waits, as a D-Bus-activated service, for the call that started the process.
+fn await_first_request() {
+    let context = glib::MainContext::default();
+    let deadline = Instant::now() + SERVICE_IDLE;
+    while !application::has_asked() && Instant::now() < deadline {
+        if !context.iteration(false) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
+    gvfs::restart_with_local_vfs_if_unresponsive();
     let launch = Launch {
         args: arguments,
         cwd: env::current_dir().ok(),
         activation: Activation::from_env(),
     };
-    let (primary, unclaimed) = match application::claim(launch, false) {
+    let (primary, unclaimed) = match application::claim(launch, service) {
         Claim::Forwarded(status) => return Ok(status),
         Claim::Primary(primary) => (primary, None),
         Claim::Standalone(primary, why) => (primary, Some(why)),
@@ -140,6 +191,9 @@ fn open(arguments: Vec<OsString>) -> Result<i32, String> {
     leave_launch_folder();
     let ui = startup::UiThread::claim()?;
     application::attach(primary);
+    if service {
+        await_first_request();
+    }
     let mut openings = application::take().into_iter();
     let Some(first) = openings.next() else {
         return Ok(0);
@@ -151,6 +205,7 @@ fn open(arguments: Vec<OsString>) -> Result<i32, String> {
 }
 
 fn portal() -> Result<(), String> {
+    gvfs::restart_with_local_vfs_if_unresponsive();
     let settings = startup::initialize_process();
     leave_launch_folder();
     host::portal::run(startup::UiThread::claim()?, settings)
@@ -215,6 +270,9 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     if is_preview_helper(&arguments) {
         return preview_helper(&arguments[2..]);
     }
+    if let Some(code) = setup::run(&arguments) {
+        return code;
+    }
     #[cfg(feature = "qa")]
     if let Some(code) = crate::qa::launch(&arguments) {
         return code;
@@ -235,13 +293,15 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Ok(Command::Open(_)) => match open(arguments) {
-            Ok(status) => ExitCode::from(u8::try_from(status).unwrap_or(1)),
-            Err(error) => {
-                eprintln!("strata: {error}");
-                ExitCode::FAILURE
+        Ok(command @ (Command::Open(_) | Command::Unlock | Command::Service)) => {
+            match open(arguments, command == Command::Service) {
+                Ok(status) => ExitCode::from(u8::try_from(status).unwrap_or(1)),
+                Err(error) => {
+                    eprintln!("strata: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(error) => {
             eprintln!("strata: {error}\n{USAGE}");
             ExitCode::from(2)
