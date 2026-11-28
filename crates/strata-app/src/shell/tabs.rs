@@ -465,13 +465,14 @@ pub(crate) fn close(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     if order.len() == 1 {
         return false;
     }
-    if key == app.window.here.key {
-        let next = order.get(at + 1).or_else(|| order.get(at - 1)).copied();
-        if let Some(next) = next {
-            show(app, next, tx);
-        }
-    }
+    let next = order.get(at + 1).or_else(|| order.get(at - 1)).copied();
+    // Out of the order first: showing a tab drains the queue, where another close may run.
     app.window.tabs.order.remove(at);
+    if key == app.window.here.key
+        && let Some(next) = next
+    {
+        show(app, next, tx);
+    }
     drop(app.window.tabs.take(key));
     super::ids_prune::prune_if_needed(app);
     session::persist_session(app);
