@@ -105,5 +105,5 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Rune is pinned by git rev until it is on crates.io (docs/rune/plan.md §8).
+# Rune is pinned by git rev until it is on crates.io.
 allow-git = ["https://github.com/anomalyco/rune"]

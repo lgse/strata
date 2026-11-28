@@ -17,7 +17,7 @@ workspace = true
 # default build (the root package's `rar`). A build without UnRAR is `--no-default-features`.
 default = ["rar"]
 rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
-# The scripted `--qa` mode (docs/rune/slice/V7-rune-qa-backend.md), on the offscreen host
+# The scripted `--qa` mode (docs/testing.md), on the offscreen host
 # or, in a compositor, on the session host, whose input goes through Wayland's virtual
 # keyboard and pointer. Never in a release build.
 qa = [

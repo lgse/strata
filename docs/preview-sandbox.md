@@ -999,9 +999,9 @@ GPU access still expands the helper's attack surface into driver code.
 ## Compatibility scope
 
 Strata requires no GStreamer libraries at build time or runtime. Audio output uses
-`strata-platform`'s zero-GStreamer Linux PCM sink (`dlopen` of `libpulse-simple`
-for PulseAudio/PipeWire or `libasound` for ALSA, falling back to a silent software
-clock when neither is present). GDK Pixbuf is used only inside the sandboxed image
+Rune's `AudioOutput` (`dlopen` of `libpulse-simple` for PulseAudio/PipeWire or
+`libasound` for ALSA, falling back to a silent software clock when neither is
+present). GDK Pixbuf is used only inside the sandboxed image
 preview/thumbnail helpers.
 
 The sandbox includes optional read-only binds of the BLAS/LAPACK alternatives used by

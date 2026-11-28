@@ -82,7 +82,7 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 
 # The Rune side.
 # Rune is pre-release and not on crates.io. Every Rune crate pins the same `dev` rev; move
-# them together, on purpose (docs/rune/plan.md §0).
+# them together, on purpose (AGENTS.md, "Rune").
 # Rune's defaults minus `embedded-fonts` (strata-kit supplies JetBrains Mono; tests enable it),
 # `wayland-csd-title` (Strata windows are borderless with custom chrome), the macOS-only
 # `metal-backend`, `hunspell`, and `ogg-audio` (MPL-2.0 decoders).
