@@ -5,7 +5,7 @@ use std::path::Path;
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
 
-use super::{PromptKind, slash_over};
+use super::PromptKind;
 use crate::{
     App, clipboard,
     host::offscreen::Offscreen,
@@ -98,26 +98,6 @@ fn wait_on_disk(host: &mut Offscreen, path: &Path) {
         "{} never appeared",
         path.display()
     );
-}
-
-#[test]
-fn a_typed_slash_enters_the_folder_only_when_it_is_the_one_insertion() {
-    let cases = [
-        ("doc", "doc/", Some("doc")),
-        ("doc", "d/oc", Some("doc")),
-        ("", "/", None),
-        ("  ", "  /", None),
-        ("doc", "doc//", None),
-        ("doc", "docs", None),
-        ("doc", "do", None),
-    ];
-    for (before, after, entered) in cases {
-        assert_eq!(
-            slash_over(before, after),
-            entered,
-            "{before:?} -> {after:?}"
-        );
-    }
 }
 
 #[test]

@@ -36,7 +36,7 @@ use crate::{
 };
 
 mod blur;
-mod descent;
+pub(crate) mod descent;
 mod hits;
 pub(crate) mod pane;
 mod place;

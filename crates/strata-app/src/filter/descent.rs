@@ -5,7 +5,7 @@ use rune::Tx;
 use super::{OpenIn, place::Where, results, route};
 use crate::{App, shell};
 
-pub(super) fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
+pub(crate) fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
     if before.trim().is_empty() {
         return None;
     }
@@ -22,7 +22,9 @@ pub(super) fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
         .take_while(|(kept, now)| kept == now)
         .map(|(kept, _)| kept.len_utf8())
         .sum();
-    let suffix = suffix.min(now.len().saturating_sub(1));
+    // The edit keeps at least its first character, whole.
+    let first = now.chars().next().map_or(0, char::len_utf8);
+    let suffix = suffix.min(now.len() - first);
     (&now[..now.len() - suffix] == "/").then_some(before)
 }
 

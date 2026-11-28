@@ -279,33 +279,12 @@ fn on_intent(app: &mut App, intent: PromptIntent<PromptKind>, tx: &mut Tx) {
     }
 }
 
-fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
-    if before.trim().is_empty() {
-        return None;
-    }
-    let prefix = before
-        .char_indices()
-        .zip(after.chars())
-        .find(|((_, kept), now)| kept != now)
-        .map_or(before.len().min(after.len()), |((at, _), _)| at);
-    let (kept, now) = (&before[prefix..], &after[prefix..]);
-    let suffix: usize = kept
-        .chars()
-        .rev()
-        .zip(now.chars().rev())
-        .take_while(|(kept, now)| kept == now)
-        .map(|(kept, _)| kept.len_utf8())
-        .sum();
-    let suffix = suffix.min(now.len().saturating_sub(1));
-    (&now[..now.len() - suffix] == "/").then_some(before)
-}
-
 fn on_edited(app: &mut App, kind: PromptKind, text: String, tx: &mut Tx) {
     let was_moved = std::mem::replace(&mut app.tenxer.prompt_state.filter_cursor_moved, false);
     match kind {
         PromptKind::Filter => {
             let before = std::mem::replace(&mut app.tenxer.prompt_state.filter_typed, text.clone());
-            if let Some(query) = slash_over(&before, &text).map(str::to_owned) {
+            if let Some(query) = filter::descent::slash_over(&before, &text).map(str::to_owned) {
                 app.tenxer.prompt.edit.replace_text(before.clone());
                 app.tenxer.prompt.edit.set_caret(before.len());
                 app.tenxer.prompt_state.filter_typed = before;

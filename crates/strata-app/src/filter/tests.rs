@@ -19,6 +19,12 @@ fn a_lone_slash_over_a_query_enters_and_any_other_edit_types() {
         ("  ", "  /", None),
         // Text before the edit that is not ASCII.
         ("été", "été/", Some("été")),
+        // A deletion just before a character of more than one byte.
+        ("café", "caé", None),
+        ("日本語", "本語", None),
+        // More than the `/` went in.
+        ("doc", "doc//", None),
+        ("doc", "docs", None),
     ];
     for (before, after, entered) in cases {
         assert_eq!(
