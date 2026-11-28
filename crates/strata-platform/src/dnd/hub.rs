@@ -123,8 +123,12 @@ impl Posters {
             .collect()
     }
 
-    fn first(&self) -> Option<Poster> {
-        self.all().into_iter().next()
+    /// The poster of window `key`: a window attached earlier may be closed, and never polls.
+    fn of(&self, key: &str) -> Option<Poster> {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter()
+            .find(|(attached, _)| attached == key)
+            .map(|(_, poster)| poster.clone())
     }
 
     fn wake_all(&self) {
@@ -559,8 +563,9 @@ pub(crate) fn start_drag(key: &str, item: DragItem, mods: Mods) -> Result<(u64, 
     if let Some(icon) = item.icon.clone()
         && let Some(posters) = with(|hub| hub.posters.clone())
     {
+        let window = key.to_owned();
         let done = Box::new(move |image| {
-            if let Some(p) = posters.first() {
+            if let Some(p) = posters.of(&window) {
                 p(Job::Icon { id, image });
             }
         });
