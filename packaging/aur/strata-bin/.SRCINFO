@@ -8,21 +8,24 @@ pkgbase = strata-bin
 	license = MIT
 	license = LicenseRef-UnRAR
 	depends = bubblewrap
+	depends = cairo
 	depends = fontconfig
+	depends = gdk-pixbuf2
+	depends = glib2
 	depends = glibc>=2.39
-	depends = gstreamer>=1.20
-	depends = gst-plugins-base
-	depends = gtk4>=4.12
-	depends = gtksourceview5
 	depends = gvfs
+	depends = libxkbcommon
+	depends = pango
 	depends = poppler-glib
-	optdepends = ffmpeg: video previews
+	depends = wayland
+	optdepends = ffmpeg: audio and video previews
 	optdepends = ffmpegthumbnailer: video thumbnails
-	optdepends = gst-libav: additional media format playback
-	optdepends = gst-plugins-good: media playback in previews
 	optdepends = gvfs-smb: SMB network locations
 	optdepends = imagemagick: RAW image previews
+	optdepends = libpulse: sound in audio and video previews
 	optdepends = libraw: RAW image previews when ImageMagick is unavailable
+	optdepends = libxkbcommon-x11: X11 sessions, with libx11, libxcursor and libxi
+	optdepends = vulkan-icd-loader: GPU rendering
 	optdepends = squashfs-tools: AppImage icon thumbnails
 	optdepends = xdg-terminal-exec: preferred Open in Terminal launcher (AUR)
 	provides = strata=0.9.0
