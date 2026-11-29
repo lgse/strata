@@ -27,18 +27,11 @@ command, target, and predicate.
 
 ## Rules
 
-- Drive only through `./scripts/qa-drive.sh`. It runs inside the pinned
-  container, never on the desktop display or the user's session bus. Never
-  launch `strata --qa` on the host. A host run needs the owner's explicit
-  consent for that task, is never validation evidence, and goes in the
-  handoff.
-- The scripts use Docker or Podman, whichever they select (Podman when it is
-  installed); `STRATA_CONTAINER_ENGINE` overrides it.
-- One session per checkout. It shares `./scripts/qa.sh`'s build cache, so
-  `stop` it before running `qa.sh`, `rune-tool.sh`, or any other container
-  script, and never run two container scripts at once.
-- A session is not test evidence. Report what you saw; a scenario run through
-  `./scripts/qa.sh` is the evidence.
+See `AGENTS.md` for container isolation and non-concurrency rules. In short:
+drive only through `./scripts/qa-drive.sh`, `stop` the session before running
+`./scripts/qa.sh`, `./scripts/rune-tool.sh`, or `./scripts/quality.sh`, and
+treat a hand-driven session as exploration—write or run a `./scripts/qa.sh`
+scenario for validation evidence.
 
 ## Start
 
@@ -71,15 +64,14 @@ cache: give it a 10-minute timeout, or run it in the background and wait for it.
 
 ## Worked session
 
-This session verifies that a file's context menu shows its items and
-shortcuts, and that Escape closes it and returns focus to the row. The
-outputs are real; `…` marks trimmed text.
+This session illustrates verifying a file's context menu, shortcuts, and Escape
+focus restoration (`…` marks trimmed fields):
 
 ```console
 $ ./scripts/qa-drive.sh start --tree '{"notes":{"plan.txt":"plan\n","todo.txt":"todo\n"},"readme.md":"# Readme\n"}'
 building strata --qa (log: target/qa-drive/build.log)
 fixture: /tmp/strata-qa-fixture-TGVfgz
-{"ok":true,"app":{"dialog":null,"directory":"strata-qa-fixture-TGVfgz","field":null,"focused":"notes","focused_pane":"strata-qa-fixture-TGVfgz","matches":["notes","readme.md"],"menu":null,"panes":[{"focused":"notes","name":"strata-qa-fixture-TGVfgz","selected":["notes"]}],"preview":null,"view_mode":"Columns"},"changed":[…],"criticals":[],"result":{"ready":true},"failures":[],"error":null}
+{"ok":true,"app":{"dialog":null,"directory":"strata-qa-fixture-TGVfgz","field":null,"focused":"notes","focused_pane":"strata-qa-fixture-TGVfgz","matches":["notes","readme.md"],"menu":null,"panes":[{"focused":"notes","name":"strata-qa-fixture-TGVfgz","selected":["notes"]}],"preview":null,"toplevels":["Strata"],"view_mode":"Columns","window_focused":true},"changed":[…],"criticals":[],"result":{"ready":true},"failures":[],"error":null}
 
 $ ./scripts/qa-drive.sh send '{"select":{"entry":"notes"}}'
 {"ok":true,"app":{…,"directory":"notes",…,"focused_pane":"notes","matches":["plan.txt","todo.txt"],…,"panes":[{"focused":null,"name":"strata-qa-fixture-TGVfgz","selected":["notes"]},{"focused":null,"name":"notes","selected":[]}],…},"changed":["directory","focused","focused_pane","matches","panes"],"criticals":[],"result":null,"failures":[],"error":null}
@@ -99,9 +91,9 @@ $ ./scripts/qa-drive.sh send '{"expect":[{"description":{"target":{"menu_item":"
 {"ok":true,…,"failures":[],"error":null}
 
 $ ./scripts/qa-drive.sh send '{"query":"tree"}' | jq -r .result
-focus: role="menu item" name="New Folder with Selection"
+focus: menu_item#ctx-new-folder role="menu item" name="New Folder with Selection"
 …
-role="menu item" name="Copy" description="Ctrl+C" (29,269 294x26)
+menu_item#ctx-copy role="menu item" name="Copy" description="Ctrl+C" (29,269 294x26)
 …
 
 $ ./scripts/qa-drive.sh send '{"key":"Escape"}' '{"wait":{"menu_items":null},"message":"the menu stayed open"}'
@@ -147,8 +139,8 @@ files from `screenshot`), `input.log` (every synthetic key and button event),
   `focused` entry), `focused` (the focused entry's name), `focused_pane`,
   `dialog` (its name), `menu` (the open menu's items), `preview` (the preview
   drawer's text), `field` (the focused text field's `name`, `text`, `caret`,
-  `selection`, `focused`), and `matches` (the deepest pane's entries, or its
-  search results).
+  `selection`, `focused`, `showing`), `matches` (the deepest pane's entries, or its
+  search results), `toplevels`, and `window_focused`.
 - `changed`: the `app` keys that differ from the previous reply. Read it
   first to see what your input did.
 - `criticals`: GLib warnings and criticals since the last reply. Any entry is a
@@ -171,58 +163,24 @@ Pipe through `jq` to cut a reply down:
 
 ## Command cheat sheet
 
-Input:
+See `.agents/skills/qa-scenarios/reference.md` for the full catalogue of
+commands, targets, and predicates. Most interactive sessions only need:
 
-| Command | Meaning |
-| --- | --- |
-| `{"select":{"entry":"todo.txt","dir":"archive"}}` | Click until the entry is selected (no `dir`: any pane). |
-| `{"click":TARGET,"button":3}` | Right-click; `"count":2` double-clicks; `"mods":["ctrl"]`; `"at":[4,"50%"]` aims from the top-left. |
-| `{"move":TARGET}` | Hover. |
-| `{"wheel":TARGET,"clicks":3,"direction":"down"}` | Scroll. |
-| `{"drag":{"from":TARGET,"to":TARGET}}` | Drag and drop; `"mods":["ctrl"]`, `"release":false`. |
-| `{"key":"ctrl+period"}`, `{"key":"Down","repeat":2}` | Tap a chord. Keys are X keysym names (`Return`, `Escape`, `F2`, `Delete`, `Tab`, `period`) or one character, at US key positions; modifiers are `ctrl`, `shift`, `alt`, `altgr`. |
-| `{"type":"notes"}` | Type text, one key per character; characters the layout lacks (`é`, `名`) work too. |
-| `{"key_down":"ctrl"}`, `{"key_up":"ctrl"}`, `{"button_down":1}`, `{"button_up":1}` | Hold and release. |
-| `{"activate":TARGET}` | The widget's default action, without the pointer. |
-| `{"resize":{"width":420,"height":300}}` | Resize the main window. |
-
-Checks and queries:
-
-| Command | Meaning |
-| --- | --- |
-| `{"wait":PREDICATE,"message":"..."}` | Poll until it holds; `timeout_ms` defaults to 15000. Use after every input. |
-| `{"expect":[PREDICATE,...],"message":"..."}` | Check now and report every mismatch in `failures`. |
-| `{"holds":PREDICATE}` | `true` or `false` in `result`, never a failure. |
-| `{"query":"state"}`, `{"query":"prefs"}`, `{"query":"tree"}`, `{"query":"elements"}` | The snapshot, the saved `settings.toml` as JSON, the accessibility tree as text, or Rune's full `ElementInfo` JSON (`t`, `viewport`, `scale`, `dark_system`, `reduced_motion`, `animating`, `pointer`, and drawn elements with rects, colors, typography, scroll, hover, press, and motion fields). |
-
-Interactive-only (`parse_request` — valid in `qa-drive.sh`, rejected in scenario files):
-
-| Command | Meaning |
-| --- | --- |
-| `{"env":{"theme":"light","scale":2,"reduced_motion":false,"animations":true}}` | Live runtime overrides (pass any non-empty subset; `theme` is `"light"` or `"dark"`, `scale` is finite in `(0, 8]`). Setting `"animations":true` disables `Stage` auto-settling so virtual frames can be stepped. |
-| `{"step_ms":16}`, `{"step_ms":{"ms":100,"frames":6}}` | Pumps ready GLib callbacks and advances Rune's virtual clock deterministically by `ms` (`<= 600000`) across `frames` (`1..=10000`, default `1`) without sleeping or auto-settling; returns `{"t":…,"animating":…}`. |
-| `{"snap":"/path/to/out.png"}`, `{"snap":{"path":…,"scale":2}}` | Renders the current frame to a PNG via lazy GPU; prefer `./scripts/qa-drive.sh screenshot [FILENAME.png] [--scale N]` so outputs stay under `target/qa-drive/screenshots/`. |
-
-Targets: `{"entry":"a.txt","dir":"notes"}`, `{"pane":"notes"}`,
-`{"menu_item":"Copy"}`, `{"dialog_button":"Cancel"}`, `{"dialog":true}`,
-`{"sidebar":"Home"}`, `{"role":"button","name":"Settings"}` (add
-`"within":TARGET`, `"nth":-1`, or `"states":["checked"]`),
-`{"focused_widget":true}`, `{"field":true}`, `{"toplevel":"Copy to"}`.
-
-Predicates: `{"entries":NAMES,"dir":...}`, `{"selected":NAMES,"dir":...}`,
-`{"focused":"a.txt"}`, `{"focused_pane":"notes"}`, `{"directory":"notes"}`,
-`{"menu_items":NAMES}` (`{}` any open menu, `null` none), `{"dialog":"Name"}`
-(`true` any, `null` none), `{"view_mode":"List"}`,
-`{"field":{"name":"Rename","text":"archive","selection":[0,7]}}`,
-`{"pref":{"key":"show_hidden","value":true}}`,
-`{"file":{"path":"/tmp/strata-qa-fixture-…/todo.txt","exists":false}}`,
-`{"present":TARGET}`, `{"absent":TARGET}`, `{"state":{"target":TARGET,"focused":true}}`,
-`{"description":{"target":TARGET,"text":"Ctrl+C"}}`,
-`{"name":{"target":TARGET,"text":"..."}}`, `{"text":{"target":TARGET,"text":"..."}}`,
-`{"focused_widget":"archive"}`, `{"focused_widget_is":TARGET}`,
-`{"focus_within":TARGET}`, `{"editable_fields":0}`, and `{"any":[...]}`,
-`{"all":[...]}`, `{"not":...}`. `NAMES` is an exact list in visual order or
-`{"contains":[...],"excludes":[...],"count":4}`.
+- **Input:** `{"select":{"entry":"todo.txt","dir":"archive"}}`,
+  `{"click":TARGET,"button":3}`, `{"move":TARGET}`, `{"wheel":TARGET,"clicks":3,"direction":"down"}`,
+  `{"drag":{"from":TARGET,"to":TARGET}}`, `{"key":"ctrl+period"}` (canonical key names like
+  `Return`, `Escape`, `F2`, `Delete`, `Tab`, `period` + `ctrl`/`shift`/`alt`/`altgr`),
+  `{"type":"notes"}`, `{"activate":TARGET}`, `{"resize":{"width":420,"height":300}}`.
+- **Checks & queries:** `{"wait":PREDICATE,"message":"..."}`,
+  `{"expect":[PREDICATE,...],"message":"..."}`, `{"holds":PREDICATE}`,
+  `{"query":"state"|"prefs"|"tree"|"elements"}` (`"elements"` returns Rune's full
+  `ElementInfo` JSON with rects, colors, typography, scroll, hover, press, and motion).
+- **Interactive-only (`parse_request`, rejected in scenario files):**
+  `{"env":{"theme":"light"|"dark","scale":2,"reduced_motion":false,"animations":true}}`
+  (any non-empty subset; `scale` finite in `(0, 8]`; `"animations":true` disables `Stage`
+  auto-settling), `{"step_ms":16}` or `{"step_ms":{"ms":100,"frames":6}}` (`ms <= 600000`,
+  `frames` in `1..=10000`), and `{"snap":"/path/to/out.png"}` (prefer
+  `./scripts/qa-drive.sh screenshot [FILENAME.png] [--scale N]`).
 
 Runner-only steps (`fs`, `layout`, `restart`, `log`, `proc`, `dbus_send`, and
 the rest) are not process commands; the app answers them with an `error`. Use
@@ -257,13 +215,13 @@ screen readers.
 
 1. Print the tree:
    `./scripts/qa-drive.sh send '{"query":"tree"}' | jq -r .result > target/qa-drive/tree.txt`.
-   Its first line is the focus (`focus: role="menu item" name="New Folder with Selection"`);
-   every node then shows its role, `name`, `description`, screen box, and
-   `[selected]` or `[focused]`:
+   Its first line is the focus (`focus: <rune_role>#<key> role="..." name="..."`);
+   every node then shows `<rune_role>#<key>`, `role`, `name`, `description`,
+   screen box, and `[selected]` or `[focused]`:
 
    ```text
-   role="menu item" name="Copy" description="Ctrl+C" (29,269 294x26)
-   role="toggle button" name="Toggle sidebar (Ctrl+B)" (5,6 24x24)
+   menu_item#ctx-copy role="menu item" name="Copy" description="Ctrl+C" (29,269 294x26)
+   button#toggle-sidebar role="toggle button" name="Toggle sidebar (Ctrl+B)" (5,6 24x24)
    ```
 
 2. Assert what matters: `{"name":…}`, `{"description":…}`, or `present` with

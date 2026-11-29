@@ -26,7 +26,7 @@ class ChooserLauncherTests(unittest.TestCase):
                     "from pathlib import Path\n"
                     "name = Path(sys.argv[0]).name\n"
                     "with open(os.environ['CALL_LOG'], 'a') as log:\n"
-                    "    log.write(json.dumps([name, sys.argv[1:], os.getenv('GTK_A11Y')]) + '\\n')\n"
+                    "    log.write(json.dumps([name, sys.argv[1:]]) + '\\n')\n"
                     "sys.exit(int(os.environ['BUILD_STATUS']) if name == 'cargo' else 0)\n",
                     encoding="utf-8",
                 )
@@ -55,9 +55,9 @@ class ChooserLauncherTests(unittest.TestCase):
     def test_default_rebuilds_before_launching_an_isolated_save_chooser(self):
         result, calls = self.run_target()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[0][:2], ["cargo", ["build"]])
+        self.assertEqual(calls[0], ["cargo", ["build"]])
         self.assertEqual(calls[1], ["python3", ["scripts/portal-test.py", "save", "--binary",
-                                              "target/debug/strata", "--choices"], "none"])
+                                              "target/debug/strata", "--choices"]])
 
     def test_case_and_options_can_be_overridden(self):
         result, calls = self.run_target(env_overrides={

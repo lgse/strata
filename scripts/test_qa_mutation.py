@@ -101,6 +101,16 @@ class PatchChoiceTests(unittest.TestCase):
             sorted(path.stem for path in qa_mutation.MUTATIONS.glob("*.patch")),
         )
 
+    def test_every_committed_mutation_applies_cleanly(self):
+        patches = sorted(qa_mutation.MUTATIONS.glob("*.patch"))
+        self.assertGreater(len(patches), 0)
+        failures = []
+        for patch in patches:
+            result = qa_mutation.git("apply", "--check", "-p1", str(patch), repository=REPOSITORY)
+            if result.returncode:
+                failures.append(f"{patch.name}:\n{result.stderr.strip()}")
+        self.assertEqual(failures, [], "\n\n".join(failures))
+
 
 class MutationTests(unittest.TestCase):
     def setUp(self):

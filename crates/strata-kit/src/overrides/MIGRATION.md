@@ -1,7 +1,8 @@
 # Migration note for Strata's changelog
 
-This note is written for the release that moves Strata from GTK 4 to Rune. It covers the
-user stylesheet (K4) and the two appearance settings that have no Rune equivalent (K5).
+> **Current status:** `strata-kit` implements the `overrides.toml` parser, token override application (`strata_kit::overrides`), and legacy `style.css` converter (`migrate_css`), exercised in `strata-gallery`. `strata-app` has **not yet wired** `strata_kit::overrides`, loading or watching `~/.config/strata/overrides.toml`, automatic `style.css` migration, or override diagnostics in **Settings → Appearance** (see [`docs/themes.md`](../../../../docs/themes.md#token-overrides)).
+
+This note describes the planned user-facing migration from GTK 4 to Rune for the user stylesheet and the two appearance settings that have no Rune equivalent.
 
 ## The user stylesheet becomes `overrides.toml`
 
@@ -72,30 +73,3 @@ next save.
   inside its window, so there are no transparent popup pixels to turn black, and they keep
   their shadows and corners everywhere. If Rune draws popups as separate surfaces later, this
   needs another look.
-
-### Feature-map bullets proposed not applicable (owner to confirm)
-
-`settings/themes`, "Interface renderer":
-
-- Interface renderer offers GTK default and Cairo; choosing a value other than the startup one
-  shows Restart now.
-- After restart, Cairo renders the interface; an explicit `GSK_RENDERER` environment variable
-  overrides the saved choice.
-
-`settings/themes`, "Uncomposited displays":
-
-- On an uncomposited display, such as bare Xvfb, context menus, popovers, and tooltips draw
-  square corners and no shadow.
-- On that display, a context menu shows no black frame or black corner tips around it.
-- On a composited display, popovers, menus, and tooltips keep their shadows and corner radii.
-- Starting or stopping a compositing manager while Strata runs squares or restores popup
-  corners and shadows without a restart.
-- Without a compositor, a `popover contents { border-radius: 12px; box-shadow: 0 0 8px black; }`
-  rule in `style.css` still applies.
-- Without a compositor, Corner roundness leaves popover, menu, and tooltip corners square at
-  every value, 200 included.
-- Without a compositor, the folder peek card keeps its shadow and rounded corners.
-
-Of these, "a context menu shows no black frame" and "the folder peek card keeps its shadow
-and rounded corners" still describe the Rune build (in-window menus have no transparent
-popup pixels), but nothing in the port does work to make them hold.

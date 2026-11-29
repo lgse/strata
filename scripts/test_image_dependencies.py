@@ -147,13 +147,17 @@ class RecipeTests(unittest.TestCase):
         runner = "cargo test --locked --features qa,invariant-checks --test qa"
         self.assertIn(runner, qa)
         self.assertIn(f"{runner} --no-run", recipe)
+        self.assertIn("cargo build --locked -p strata-test-peer --bin strata-test-peer", qa)
+        self.assertIn("cargo build --locked -p strata-test-peer --bin strata-test-peer", recipe)
         container = (REPOSITORY / "scripts/lib/qa-container.sh").read_text(encoding="utf-8")
-        cache = re.search(r"STRATA_TEST_CARGO_CACHE:-\$repository/(target/[a-z-]+)\}", container).group(1)
-        self.assertIn(f'--env "CARGO_HOME=/workspace/$cargo_cache/cargo"', container)
-        self.assertIn(f'--env "CARGO_TARGET_DIR=/workspace/$cargo_cache/build"', container)
-        self.assertIn(f"CARGO_HOME=/workspace/{cache}/cargo", recipe)
-        self.assertIn(f"CARGO_TARGET_DIR=/workspace/{cache}/build", recipe)
-        self.assertIn(f"/workspace/{cache} > /opt/strata-dependencies/cache-path", recipe)
+        quality = (REPOSITORY / "scripts/quality.sh").read_text(encoding="utf-8")
+        for script in (container, quality):
+            self.assertIn("target=/cache", script)
+            self.assertIn("--env CARGO_HOME=/cache/cargo", script)
+            self.assertIn("--env CARGO_TARGET_DIR=/cache/build", script)
+        self.assertIn("CARGO_HOME=/cache/cargo", recipe)
+        self.assertIn("CARGO_TARGET_DIR=/cache/build", recipe)
+        self.assertIn("/cache > /opt/strata-dependencies/cache-path", recipe)
         for variable in ("CARGO_PROFILE_DEV_DEBUG=0", "CARGO_INCREMENTAL=0"):
             self.assertIn(variable, recipe)
             self.assertIn(variable, container)

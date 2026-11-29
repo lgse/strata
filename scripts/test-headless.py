@@ -52,6 +52,7 @@ def main() -> int:
                 "--workspace",
                 "--all-targets",
                 "--all-features",
+                "--locked",
                 *sys.argv[1:],
             ],
             cwd=REPOSITORY,

@@ -9,7 +9,8 @@ use std::os::fd::AsFd;
 use std::sync::mpsc::{Receiver, channel};
 
 use strata_test_peer::protocol::{
-    ActivationToken, Backend, Command, Event, Exported, Mapped, Request, Selection, Via,
+    Action, ActivationToken, Backend, Command, Event, Exported, Mapped, Offer, Request, Selection,
+    Via,
 };
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
@@ -155,6 +156,7 @@ pub struct St {
     pending_sets: Vec<PendingSet>,
     drop_policy: Option<data::DropPolicy>,
     drop: Option<Drop>,
+    drag_on_press: Option<(Vec<Offer>, Vec<Action>)>,
     buffers: u64,
 }
 
@@ -194,6 +196,7 @@ impl St {
             pending_sets: Vec::new(),
             drop_policy: None,
             drop: None,
+            drag_on_press: None,
             buffers: 0,
         })
     }
@@ -262,6 +265,11 @@ impl St {
                 mime,
             } => self.selection_read(id, selection, via, mime),
             Command::DragStart { offers, actions } => self.drag_start(id, offers, actions),
+            Command::DragOnPress { offers, actions } => {
+                self.drag_on_press = (!offers.is_empty()).then_some((offers, actions));
+                out::ok(id);
+                Ok(())
+            }
             Command::DropAccept {
                 mimes,
                 actions,
@@ -519,6 +527,12 @@ impl Dispatch<WlPointer, ()> for St {
                 let pressed = state == wl_pointer::ButtonState::Pressed;
                 st.press_serial = pressed.then_some(serial);
                 out::event(Event::PointerButton { pressed });
+                if pressed
+                    && let Some((offers, actions)) = st.drag_on_press.clone()
+                    && let Err(e) = st.begin_drag(offers, actions)
+                {
+                    out::error(e);
+                }
             }
             _ => {}
         }

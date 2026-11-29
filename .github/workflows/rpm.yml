@@ -3,14 +3,14 @@ name: RPM packaging
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, strata-next]
     paths:
       - 'packaging/rpm/**'
       - 'scripts/build_srpm.py'
       - 'scripts/update_aur.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'crates/*/Cargo.toml'
+      - 'crates/**/Cargo.toml'
       - 'crates/*/build.rs'
       - 'data/licenses/**'
       - 'data/icons/scalable/apps/**'
@@ -22,13 +22,14 @@ on:
       - '.github/workflows/publish-copr.yml'
       - '.github/workflows/rpm.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packaging/rpm/**'
       - 'scripts/build_srpm.py'
       - 'scripts/update_aur.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'crates/*/Cargo.toml'
+      - 'crates/**/Cargo.toml'
       - 'crates/*/build.rs'
       - 'data/licenses/**'
       - 'data/icons/scalable/apps/**'
@@ -51,6 +52,7 @@ jobs:
   rpm:
     name: Validate the source RPM
     runs-on: ubuntu-24.04
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     container:
       image: registry.fedoraproject.org/fedora:latest
     defaults:

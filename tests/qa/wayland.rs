@@ -14,10 +14,11 @@ use crate::{
 
 pub(crate) const SWAY_SOCKET_VARIABLE: &str = "SWAYSOCK";
 pub(crate) const WINDOW_VARIABLE: &str = "STRATA_QA_WINDOW";
+pub(crate) const PEER_APP_ID: &str = "strata-test-peer";
 const SWAY_START_TIMEOUT: Duration = Duration::from_secs(15);
 /// The headless compositor output size.
 const SCREEN: (u32, u32) = (1440, 900);
-const PEER: (&str, u32, u32) = ("io.github.lgse.Strata.TestDragSource", 1200, 760);
+const PEER: (&str, u32, u32) = (PEER_APP_ID, 1200, 760);
 const SWAY_CONFIG: &str = "\
 output HEADLESS-1 resolution {width}x{height} position 0 0 scale 1
 default_border none

@@ -13,8 +13,8 @@ publish = false
 workspace = true
 
 [features]
-# UnRAR for archive browsing and RAR-based covers, on by default as in the GTK application's
-# default build (the root package's `rar`). A build without UnRAR is `--no-default-features`.
+# UnRAR for archive browsing and RAR-based covers, on by default (the root package's `rar`).
+# A build without UnRAR is `--no-default-features`.
 default = ["rar"]
 rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
 # The scripted `--qa` mode (docs/testing.md), on the offscreen host
@@ -39,6 +39,7 @@ test-support = [
     "strata-core/test-support",
     "strata-desktop/test-support",
     "strata-fs/test-support",
+    "strata-platform/test-support",
     "strata-preview/test-support",
 ]
 
@@ -55,7 +56,6 @@ strata-desktop = { workspace = true, features = ["xkb-keys"] }
 strata-fs.workspace = true
 strata-kit.workspace = true
 strata-platform = { workspace = true, features = ["clipboard", "dnd", "foreign-parent", "glib-loop", "single-instance"] }
-# The sandbox's thumbnail workers, by the owner's ruling of 2026-11-12 ("in strata-rune until E4").
 strata-preview.workspace = true
 futures-lite.workspace = true
 gio.workspace = true

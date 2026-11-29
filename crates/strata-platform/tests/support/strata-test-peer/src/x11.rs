@@ -435,6 +435,7 @@ impl X {
                 self.read_multiple(id, selection, &mimes)
             }
             Command::DragStart { offers, actions } => self.drag_start(id, offers, actions),
+            Command::DragOnPress { .. } => Err("drag-on-press is Wayland-only".into()),
             Command::DropAccept {
                 mimes,
                 actions,

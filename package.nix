@@ -21,6 +21,7 @@
   libx11,
   libxcursor,
   libxi,
+  libxrandr,
   libxcb,
   bubblewrap,
   ffmpeg,
@@ -59,6 +60,7 @@ let
     libx11
     libxcursor
     libxi
+    libxrandr
     libxcb
   ];
   # A derivation holding only service files that point at the finished package, so
@@ -104,8 +106,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
   nativeBuildInputs = [
     pkg-config
     wrapGAppsNoGuiHook
-    # strata-fs's build script runs glib-compile-resources.
-    glib
   ];
   buildInputs = [
     glib
@@ -117,9 +117,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
     gsettings-desktop-schemas
     librsvg
     libxkbcommon
-    # The syntax highlighter's regex engine; nixpkgs builds onig_sys against the system one.
+    wayland
+    # The syntax highlighter's regex engine; build onig_sys against the system one.
     oniguruma
   ];
+
+  RUSTONIG_SYSTEM_LIBONIG = true;
 
   # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
   # workspace and under `cargo vendor`, where the folder is named `rune`. Here each crate is
@@ -164,7 +167,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     patchelf --add-rpath "${lib.makeLibraryPath loadedLibraries}" "$out/bin/.strata-wrapped"
   '';
 
-  # The tests need a private compositor and D-Bus; they run separately from packaging.
+  # Workspace tests run separately via `mise run test` / `mise run test-platform` / `./scripts/qa.sh`.
   doCheck = false;
 
   passthru = {

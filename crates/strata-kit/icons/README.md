@@ -1,15 +1,16 @@
 # Icon sources
 
-strata-kit's `build.rs` turns these SVGs into the icon catalogs in `src/icons/`
+This directory is the canonical in-repo source for Strata's bundled SVG icons.
+`strata-kit`'s `build.rs` turns these SVGs into the icon catalogs in `src/icons/`
 (`lucide::SET`, `catppuccin::MOCHA`, `catppuccin::LATTE`). Each file's stem is its icon's
-`Icon::name`, so Strata's own icon names (`strata-folder`, `strata-ctp-rust`) find the same
-icons here.
+`Icon::name`, so Strata's icon names (`strata-folder`, `strata-ctp-rust`) resolve directly
+to these catalogs.
 
-| Folder | What | From |
+| Folder | What | Upstream source |
 | --- | --- | --- |
-| `lucide/` | 110 Lucide interface and generic file-type icons, Strata's `strata-*.svg` | `data/icons/scalable/actions/` in [lgse/strata](https://github.com/lgse/strata) at `35ee677ab0a633d5d49055464f2946fcf4995ae7`, byte for byte. Strata took them from [Lucide](https://github.com/lucide-icons/lucide) 1.35.0. |
-| `catppuccin/` | 354 Catppuccin file-type icons for code, language and config files, `strata-ctp-*.svg` | `data/icons/catppuccin/` in lgse/strata at the same revision, byte for byte. Strata copied them from [catppuccin/vscode-icons](https://github.com/catppuccin/vscode-icons) `b6915da9f6889b683a110aa747de96c2820a537d` (v1.26.0), `icons/css-variables/`. |
-| `lucide-extra/` | 11 Lucide icons Strata doesn't ship, renamed `strata-kit-<lucide name>.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/1.35.0/icons/<name>.svg` (tag `1.35.0`), byte for byte apart from the name. SHA-256 below. |
+| `lucide/` | 110 Lucide interface and generic file-type icons, `strata-*.svg` | [Lucide](https://github.com/lucide-icons/lucide) 1.35.0 (with Strata's curation and edits). |
+| `catppuccin/` | 354 Catppuccin file-type icons for code, language and config files, `strata-ctp-*.svg` | [catppuccin/vscode-icons](https://github.com/catppuccin/vscode-icons) `b6915da9f6889b683a110aa747de96c2820a537d` (v1.26.0), `icons/css-variables/`. |
+| `lucide-extra/` | 11 additional Lucide icons, `strata-kit-<lucide name>.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/1.35.0/icons/<name>.svg` (tag `1.35.0`), byte for byte apart from the filename. SHA-256 below. |
 | `own/` | `strata-kit-chevron-left` and `-up` (Strata's Lucide chevron-right and -down turned half a turn), and `strata-kit-folder-filled` (Strata's Lucide folder filled at 92 % for badged folders) | This repository |
 
 ### `lucide-extra/` files
@@ -31,14 +32,12 @@ Fetched read-only from the tag above, checked to be plain SVGs (`path`, `line`, 
 | `strata-kit-zoom-in.svg` | `zoom-in` | `91206ae20013e2c84f2f5d09db5a7200f11698a84fc4e857b06fab2ce7c933f1` |
 | `strata-kit-zoom-out.svg` | `zoom-out` | `28e7849b55bb9b34cb24be83b4e8ef58f2ae164fc451fbd60e026bfb507d2921` |
 
-The Mocha and Latte palettes in `src/icons/lucide/generate.rs` are Strata's (`src/assets.rs` at the same revision),
-from the Catppuccin palette.
+The Mocha and Latte palettes in `src/icons/lucide/generate.rs` come from the Catppuccin palette.
 
 ## What the build changes
 
 The SVG files stay as they are; the generator (`src/icons/lucide/generate.rs`, which
-`build.rs` runs) changes the bodies it makes, following Strata's own renderer
-(`src/assets.rs`):
+`build.rs` runs) transforms the bodies it emits for Rune:
 
 - Paint attributes on the root `<svg>` move to a wrapping `<g>`, as Rune's icon bodies have no
   `<svg>`.
@@ -79,11 +78,11 @@ strata-kit. The crate's own licence stays MIT; the data keeps its own licences.
   `-symbolic` icons and the filled sort caret) and its rendering rules. Full text:
   [`LICENSE-Strata.txt`](LICENSE-Strata.txt).
 
-## Refreshing
+## Updating icons
 
-1. Copy `data/icons/scalable/actions/*.svg` and `data/icons/catppuccin/*.svg` from a newer
-   Strata revision over `lucide/` and `catppuccin/` (remove files Strata removed), and update
-   the revisions above and the licence files from Strata's `data/licenses/`.
+1. Add, update, or remove SVG files directly under `lucide/`, `lucide-extra/`, `catppuccin/`,
+   or `own/`, and update the upstream version/revision metadata above, the adjacent licence
+   files, and `THIRD_PARTY_LICENSES.md` when updating upstream icon sets.
 2. Build. The build stops on a source outside the rules in `src/icons/lucide/generate.rs`:
    an element, attribute or root attribute it doesn't list, stray text, any `&`, anything
    outside the root `<svg>`, a reference outside the file, a named colour, a colour that

@@ -64,13 +64,15 @@ before the push. Even when full Rust tests are needed during iteration, use
 `./scripts/quality.sh test` and defer lint/format phases until pre-push. CI's
 lint and formatting checks remain unchanged.
 
-The repository owner may explicitly authorize pushing a PR without the normally
-required local tests for the current change/push. A general push request,
-urgency, silence, or consent for another push does not qualify. Record the
-explicit authorization, omitted suites, and known failures or unverified behavior
-in the handoff and PR description; never report skipped tests as passing. This
-exception does not waive lint/format checks, GUI isolation, or required CI/merge
-checks. Renew consent if the authorized scope changes, or run the required tests.
+The repository owner may explicitly override any local default validation rule for the
+current task or push (including local test suites, lint/format runs, or isolation
+defaults), as described under Explicit owner consent in `AGENTS.md`. A general push
+request, urgency, silence, or consent for another task does not qualify. Record the
+explicit authorization, omitted checks, and known failures or unverified behavior in
+the handoff and PR description; never report skipped checks as passing. Local consent
+overrides repository defaults only—required CI checks and GitHub branch protections
+still apply before merge. Renew consent if the authorized scope changes, or run the
+required checks.
 
 For native targeted Rust tests, both `mise run test [filter]` and
 `./scripts/test-headless.py [filter]` run headless across the unified workspace
@@ -143,23 +145,25 @@ as the base: the environment, and the Cargo dependencies described under
 Arch's archive, crates.io, and Rune's repository.
 
 The recipe is `tests/container/Dockerfile`: a digest-pinned Arch Linux base, a
-dated Arch package snapshot, GLib, Poppler, GDK Pixbuf, Fontconfig, Bubblewrap,
-FFmpeg/ffprobe, ImageMagick + `libheif`, GVfs (for fake devices in QA), `sway`,
-`Xwayland`, `lavapipe` (software Vulkan for headless GPU rendering in session
-runs, offscreen `snap`/`screenshot` captures, and `strata --rune` /
-`./scripts/rune-tool.sh`), `strace` (for the opt-in main-thread I/O audit), and
-Rust `1.99.1`.
-`scripts/image_inputs.py image-key` hashes those inputs, so changing them selects
-a new base; application edits do not. The runners compile the checked-out
-application and retain Cargo's worktree cache. No host desktop libraries, fonts,
-desktop sockets, or Rust binaries are mounted.
+dated Arch package snapshot, GLib, Cairo, Pango, Poppler, GDK Pixbuf, Fontconfig,
+Bubblewrap, FFmpeg, ImageMagick + `libheif`, GVfs (for fake devices in QA), `dbus`,
+`python-gobject`, `sway`, `Xwayland`, `vulkan-swrast` (`lavapipe` software Vulkan
+for headless GPU rendering in session runs, offscreen `snap`/`screenshot` captures,
+and `strata --rune` / `./scripts/rune-tool.sh`), `strace` (for the opt-in main-thread
+I/O audit), and Rust `1.99.1`. It does not install GTK 4, GStreamer, GtkSourceView,
+AT-SPI, or Xvfb; foreign drags, clipboard interop, and virtual input in session runs
+use `strata-test-peer`. `scripts/image_inputs.py image-key` hashes those inputs, so
+changing them selects a new base; application edits do not. The runners compile the
+checked-out application and retain Cargo's worktree cache. No host desktop libraries,
+fonts, desktop sockets, or Rust binaries are mounted.
 
-The checkout is mounted at `/workspace`. QA build and Cargo caches live in
-`target/qa-container` (quality's in `target/quality-container`), separately
-from native builds, and artifacts are owned by the invoking user. Minimal
-generated passwd/group files provide the invoking UID/GID to D-Bus, so one
-published environment works across local user IDs without rebuilding it or
-mounting the host's account database.
+The checkout is mounted at `/workspace`. QA build and Cargo caches live on the host
+in `target/qa-container` (quality's in `target/quality-container`), separately from
+native builds, and are bind-mounted at `/cache` inside the container so Cargo path
+fingerprints match the image's precompiled dependencies; artifacts are owned by the
+invoking user. Minimal generated passwd/group files provide the invoking UID/GID to
+D-Bus, so one published environment works across local user IDs without rebuilding it
+or mounting the host's account database.
 
 Rootless Podman runs unmask `/proc/*` inside the test container so bubblewrap
 can mount its own private `/proc`; the decoder's sandbox and the container's
@@ -178,24 +182,26 @@ manifests alone, with an empty file for each target
 `/opt/strata-dependencies`:
 
 - `cargo/`: a Cargo home with every crate `Cargo.lock` names, fetched;
-- `build/`: a target directory with the third-party crates precompiled for the
-  QA runner build (`cargo test --features qa,invariant-checks --test qa`);
-- `lock.sha256` and `cache-path`: the `Cargo.lock` they were fetched for, and
-  the cache they were built for.
+- `build/`: a target directory with the third-party crates precompiled at `/cache` for
+  the QA runner (`cargo test --features qa,invariant-checks --test qa`) and
+  `strata-test-peer`;
+- `lock.sha256` and `cache-path` (`/cache`): the `Cargo.lock` they were fetched for,
+  and the container mount path they were built for.
 
 Nothing of Strata's own is in it. The stage removes what the stubs built with
 `cargo clean -p` for each workspace package, and fails if anything named for
 one is left.
 
 `scripts/qa.sh`, `scripts/qa-drive.sh`, `scripts/rune-tool.sh`, and
-`scripts/quality.sh` run `scripts/dependency_seed.py` in the container before
-Cargo. It prints one `Dependencies:` line saying what it did:
+`scripts/quality.sh` bind-mount their host cache directory at `/cache` and run
+`scripts/dependency_seed.py` in the container before Cargo. It prints one
+`Dependencies:` line saying what it did:
 
 | The run's cache | What happens |
 | --- | --- |
 | Cargo has fetched into it before: `cargo/registry` or `cargo/git` exists | Nothing is copied. A warm cache is never reseeded or replaced |
-| Empty, and it is `target/qa-container` | The fetched and the compiled crates are copied in. The run then compiles Strata's own crates only |
-| Empty, and it is another cache, such as `target/quality-container` | The fetched crates are copied in. The cache compiles its own because Cargo fingerprints include source paths |
+| Empty, and mounted at the seeded `/cache` path (`qa.sh`, `qa-drive.sh`, `rune-tool.sh`, `quality.sh`) | The fetched and precompiled crates are copied in. The run then compiles Strata's own crates (and any features not in the QA seed) |
+| Empty, at a different path | The fetched crates are copied in; Cargo compiles its own target directory because fingerprints include source paths |
 | Empty, and the base holds no dependencies | Nothing is copied, and Cargo fetches what it needs |
 
 - **`Cargo.lock` ahead of the image:** when the lockfile moved past the image's
@@ -310,7 +316,7 @@ These are installed inside the pinned image; only host runs of
 | Headless Wayland compositor (`test-platform`) | `sway`, `xorg-xwayland` | `sway`, `xwayland` |
 | Software Vulkan ICD (optional, for lavapipe) | `vulkan-swrast` | `mesa-vulkan-drivers` |
 | Private session bus (`test-platform`) | `dbus` | `dbus-daemon`, `dbus-bin` |
-| Screen capture (`test-platform` / `qa` session runs) | `imagemagick`, `grim` | `imagemagick`, `grim` |
+| Screen capture / image tools (`test-platform` / `qa` session runs) | `imagemagick` | `imagemagick` |
 
 ## QA scenarios (`--qa` mode)
 
@@ -326,6 +332,13 @@ and writes one JSON reply per line on stdout.
 ./scripts/qa.sh arrow-keys-move-focus/columns-arrows  # one run of it
 STRATA_QA_KEEP_ARTIFACTS=1 ./scripts/qa.sh            # keep artifacts for passing runs too
 ```
+
+`./scripts/qa.sh --smoke` expands the scenario list in `tests/qa/smoke.txt` (one
+active scenario name per line, covering data safety, external IPC/D-Bus, preview
+sandbox, modal key routing, portal file chooser, foreign DnD, and clipboard
+formats). `tests/qa.rs` (`smoke_list_names_active_scenarios`) verifies that every
+entry in `tests/qa/smoke.txt` names an existing, non-skipped, non-`known_bug`
+scenario. PR CI runs `--smoke` while full runs cover the entire suite.
 
 `scripts/qa.sh` runs `cargo test --locked --features qa,invariant-checks --test qa`
 inside the pinned image, sharing `target/qa-container` with `scripts/qa-drive.sh`,
@@ -428,10 +441,12 @@ folders. The first line is a JSON header and every subsequent line is one step:
 `modes` runs the file once per view, and optional `variants` run it again with
 their own preferences, layout, host, tree, or variables; a run is named
 `<scenario>/<label>`, as in `PASS copy-leaves-source/columns-ru`. `host` selects
-`"offscreen"` (default) or `"session"`, `mutation` names a mutation patch under
-`tests/qa/mutations/`, `known_bug` records an issue that makes a failure the
-expected result, `skip` keeps a scenario out of the default run, `cost` orders
-runs longest-first, and `quality` scores the scenario per the `qa-quality` skill.
+`"offscreen"` (default) or `"session"`, `known_bug` records an issue that makes a
+failure the expected result, `skip` keeps a scenario out of the default run,
+`cost` orders runs longest-first, and `quality` scores the scenario per the
+`qa-quality` skill. Mutation patches are matched to scenarios by filename under
+`tests/qa/mutations/` (`<scenario>.patch` or `<scenario>.<label>.patch`), rather
+than by the legacy `"mutation"` header field (kept `null` in scenarios).
 
 The runner validates every file before any run starts: unknown header keys are
 rejected, every step passes through `strata-qa`'s parser (`parse_command`, whose
@@ -578,8 +593,9 @@ them concurrently.
 ### Proving a scenario catches a regression
 
 `scripts/qa-mutation.sh` applies one deliberate defect patch at a time from
-`tests/qa/mutations/`, rebuilds, and verifies that the scenario whose header
-names it as `mutation` catches the regression:
+`tests/qa/mutations/`, rebuilds, and verifies that the scenario named by the
+patch's filename (`<scenario>.patch` or `<scenario>.<label>.patch`) catches the
+regression:
 
 ```bash
 ./scripts/qa-mutation.sh                                 # every patch under tests/qa/mutations
@@ -591,8 +607,8 @@ The chosen scenarios first run on the unmodified tree and must pass; under the
 patch, a mutation counts as caught only when at least one run fails a scenario
 step and `qa.sh` exits nonzero. Reports go to `target/qa-mutation/summary.md`.
 The script refuses dirty target files and restores only patched files on exit.
-Run it when changing a scenario with a `mutation`, when its patch stops applying,
-or when changing how the runner judges a step.
+Run it when changing a scenario with a patch under `tests/qa/mutations/`, when
+its patch stops applying, or when changing how the runner judges a step.
 
 ### Skipped scenarios
 
@@ -758,7 +774,7 @@ and wiring examples (`dnd_wiring`, `clipboard_wiring`, `shell`):
 - Open interactively with `mise run gallery` (or `mise run gallery -- --scene <scene>`
   and `-- --list-scenes`).
 - `mise run test` runs `strata-gallery`'s headless unit and smoke tests
-  (`tests/gallery.rs` plus the unit tests in `src/` and `examples/`).
+  (`crates/strata-gallery/tests/gallery.rs` plus the unit tests in `src/` and `examples/`).
 - `mise run test-platform` runs `strata-gallery`'s `#[ignore]`d compositor
   drag-and-drop (`x2`) and clipboard (`x3`) session tests.
 - Primary end-to-end UI and behavioral verification lives in the QA scenarios

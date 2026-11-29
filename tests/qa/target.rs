@@ -22,9 +22,3 @@ pub(crate) fn keymap_step(layout: &Layout) -> Value {
         "caps_lock": layout.caps_lock,
     } })
 }
-
-/// The step that asks the application for the invariants it holds itself to at rest.
-#[expect(dead_code, reason = "kept for QA invariant checks")]
-pub(crate) fn invariants_step() -> Value {
-    json!({ "invariants": {} })
-}

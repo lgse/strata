@@ -208,8 +208,9 @@ On a desktop that does not manage the frontend as a systemd user unit, log out a
   Save dialogs start in the files: **r** edits the name, and **Enter** saves in
   the current folder.
 
-Portal file chooser QA scenarios live under `tests/qa/scenarios/portal_chooser/`
-and run via `./scripts/qa.sh` on the session host (see [testing.md](testing.md)).
+Portal file chooser QA scenarios live under `tests/qa/scenarios/chooser_selection/`
+and `tests/qa/scenarios/chooser_image_conversion/` and run via `./scripts/qa.sh`
+on the session host (see [testing.md](testing.md)).
 
 ## Verification
 

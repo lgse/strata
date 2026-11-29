@@ -1,5 +1,6 @@
 [graph]
 all-features = true
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 ignore = [
@@ -53,20 +54,6 @@ allow = ["BSD-2-Clause"]
 name = "mutate_once"
 allow = ["BSD-2-Clause"]
 
-# Rune's clipboard dependency (arboard) names these for Windows only; no Linux build links them.
-[[licenses.exceptions]]
-name = "clipboard-win"
-allow = ["BSL-1.0"]
-
-[[licenses.exceptions]]
-name = "error-code"
-allow = ["BSL-1.0"]
-
-# Rune names this for wasm32 only (spell/web.rs); no Linux build compiles or links it.
-[[licenses.exceptions]]
-name = "spellbook"
-allow = ["MPL-2.0"]
-
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
@@ -98,6 +85,7 @@ deny = [
   { crate = "strata-kit", wrappers = ["strata-app", "strata-components", "strata-gallery"] },
   { crate = "strata-components", wrappers = ["strata-app", "strata-gallery"] },
   { crate = "strata-app", wrappers = ["strata"] },
+  { crate = "strata-test-support", wrappers = ["strata-app", "strata-core", "strata-desktop", "strata-fs", "strata-preview"] },
   { crate = "strata-test-peer", wrappers = ["strata", "strata-gallery", "strata-platform"] },
 ]
 

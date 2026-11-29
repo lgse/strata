@@ -119,6 +119,7 @@ zbus = { version = "6", default-features = false }
 name = "strata"
 version = "1.2.2"
 edition.workspace = true
+rust-version.workspace = true
 description = "A fast, keyboard-first file manager for Linux"
 authors.workspace = true
 license.workspace = true
@@ -168,6 +169,11 @@ path = "tests/qa.rs"
 required-features = ["qa"]
 harness = false
 
+# Built without debug info so linking test binaries against Rune + wgpu stays well below
+# multi-gigabyte memory spikes and all dev/clippy/test commands share one cache fingerprint.
+[profile.dev]
+debug = 0
+
 [profile.release]
 # Whole-program optimization for the hot listing/sort/insert paths. Build
 # time only: no runtime behavior change. (Stripping stays in the packaging
@@ -179,11 +185,8 @@ codegen-units = 1
 # workspace sets it.
 [profile.perf]
 inherits = "release"
-opt-level = 3
 codegen-units = 16
 lto = false
-debug = false
-incremental = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -20,10 +20,10 @@ regeneration instructions are in [`packaging/math-renderer/`](packaging/math-ren
 - Version: 2.304
 - Copyright: JetBrains s.r.o.
 - License: SIL Open Font License 1.1
-- Included asset: `data/fonts/JetBrainsMono[wght].ttf`
+- Included asset: `crates/strata-kit/fonts/JetBrainsMono[wght].ttf`
 - Full license: [`data/licenses/JetBrainsMono-OFL-1.1.txt`](data/licenses/JetBrainsMono-OFL-1.1.txt)
 
-The font is distributed unmodified. Strata materializes the embedded font in its private cache at runtime so it is available without changing the user's system font installation.
+The font is distributed unmodified and compiled directly into `strata-kit`.
 
 ## Lucide
 
@@ -31,7 +31,7 @@ The font is distributed unmodified. Strata materializes the embedded font in its
 - Version: 1.35.0
 - Copyright: Lucide Contributors and Feather Icons contributors
 - License: ISC
-- Included assets: curated and namespaced SVG icons under `data/icons/scalable/actions/`
+- Included assets: curated and namespaced SVG icons under `crates/strata-kit/icons/lucide/`
 - Full license: [`data/licenses/Lucide-ISC.txt`](data/licenses/Lucide-ISC.txt)
 
 The SVGs retain Lucide geometry. Strata compiles these SVGs into `strata-kit` (normalizing legacy symbolic tint placeholders back to `currentColor` during the build) and renders them directly with Rune, tinting them with the active theme's semantic tokens. The `-symbolic` chevron-down, plus, and minus assets outline Lucide's 2px round strokes as filled paths.
@@ -42,7 +42,7 @@ The SVGs retain Lucide geometry. Strata compiles these SVGs into `strata-kit` (n
 - Revision: `b6915da9f6889b683a110aa747de96c2820a537d` (v1.26.0)
 - Copyright: 2023 Catppuccin, 2023 thang-nm
 - License: MIT
-- Included assets: file-type icons under `data/icons/catppuccin/strata-ctp-*.svg` and `crates/strata-kit/icons/catppuccin/`, copied from the upstream `icons/css-variables/` set, and the filename and extension associations in `crates/strata-app/src/entry_icon/catppuccin.rs`
+- Included assets: file-type icons under `crates/strata-kit/icons/catppuccin/strata-ctp-*.svg`, copied from the upstream `icons/css-variables/` set, and the filename and extension associations in `crates/strata-app/src/entry_icon/catppuccin.rs`
 - Full license: [`data/licenses/Catppuccin-VSCode-Icons-MIT.txt`](data/licenses/Catppuccin-VSCode-Icons-MIT.txt)
 
 The SVG geometry is unchanged. Each `var(--vscode-ctp-*)` color is resolved at render time to the Catppuccin Mocha or Latte palette depending on the active theme's background, and strokes are scaled with the same weight factor as the Lucide icons.
@@ -53,15 +53,10 @@ The SVG geometry is unchanged. Each `var(--vscode-ctp-*)` color is resolved at r
 - Revision: `fdca32a0d14ec80ad83a78a9ccb85592ca6cb9e1`
 - Copyright: Tinted Theming and the scheme authors identified by the upstream files
 - License: MIT
-- Derived asset: `data/themes/catalog.toml`
+- Derived asset: `crates/strata-kit/themes/catalog.toml`
 - Full license: [`data/licenses/Tinted-Theming-MIT.txt`](data/licenses/Tinted-Theming-MIT.txt)
 
 The bundled catalog contains curated Base16 palettes derived from this project, with a few foreground values adjusted for readability (noted in the catalog), alongside Strata's original themes. The Base16 mapping to Strata's semantic UI tokens is documented in the catalog.
-
-## Copies bundled by `strata-kit`
-
-`strata-kit` compiles in its own copies of the assets listed above, each with its licence
-file beside it, and ships them directly in the Strata binary.
 
 - JetBrains Mono 2.304, unmodified: `crates/strata-kit/fonts/`, with
   [`LICENSE-JetBrains-Mono-OFL-1.1.txt`](crates/strata-kit/fonts/LICENSE-JetBrains-Mono-OFL-1.1.txt).

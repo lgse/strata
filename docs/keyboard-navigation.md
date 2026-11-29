@@ -370,7 +370,7 @@ surrounding quotes, and a `file://` URI that names another host is rejected.
 toggle with **Ctrl+Shift+M**) hides window Search and
 pane Close/filter/refresh/sort chrome and installs Yazi-style keys.
 **Ctrl+Shift+M** is the only key that leaves the mode. While the mode is on, the footer shows
-**10X** at the right, immediately before the item count.
+**10X** at the far right, after the item count.
 Typed input uses the footer prompt, never the pane filter revealer or the
 global search dialog. See [10xer mode](10xer-mode.md) for the keymap.
 

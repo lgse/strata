@@ -1,7 +1,7 @@
-diff --git a/crates/strata-app/src/shell.rs b/crates/strata-app/src/shell.rs
---- a/crates/strata-app/src/shell.rs
-+++ b/crates/strata-app/src/shell.rs
-@@ -1210,6 +1210,8 @@
+diff --git a/crates/strata-app/src/shell/chrome.rs b/crates/strata-app/src/shell/chrome.rs
+--- a/crates/strata-app/src/shell/chrome.rs
++++ b/crates/strata-app/src/shell/chrome.rs
+@@ -479,6 +479,8 @@
              if !focused && app.window.held != rune::Mods::default() {
                  modifiers(app, rune::Mods::default(), tx);
              }

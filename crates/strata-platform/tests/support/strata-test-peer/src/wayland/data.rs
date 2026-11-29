@@ -304,9 +304,8 @@ impl St {
         Ok(())
     }
 
-    pub(super) fn drag_start(
+    pub(super) fn begin_drag(
         &mut self,
-        id: u64,
         offers: Vec<Offer>,
         actions: Vec<Action>,
     ) -> Result<(), String> {
@@ -327,6 +326,16 @@ impl St {
             source.set_actions(all);
         }
         device.start_drag(Some(&source), surface, None, serial);
+        Ok(())
+    }
+
+    pub(super) fn drag_start(
+        &mut self,
+        id: u64,
+        offers: Vec<Offer>,
+        actions: Vec<Action>,
+    ) -> Result<(), String> {
+        self.begin_drag(offers, actions)?;
         self.reply_after_sync(id);
         Ok(())
     }

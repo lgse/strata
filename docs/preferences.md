@@ -452,7 +452,7 @@ current folder and **s** always searches below it.
 
 In **Settings → General → Browsing**, **10xer mode** is off by default.
 Its subtitle is **Opinionated keyboard-centric mode with Yazi-style navigation. Disables some features. Toggle with Ctrl+Shift+M.**
-The footer shows a compact **10X** pill at the right, immediately before the item count, while the mode is on.
+The footer shows a compact **10X** pill at the far right, after the item count, while the mode is on.
 While the mode is on, the 10xer mode row and the F1 / `~` reference are labeled **(experimental feature, under active development)**. The footer pill shows only **10X**; the note is in its accessible description. Those surfaces list only the commands that currently run.
 It hides window Search and pane Close/filter/refresh/sort chrome in
 interactive browsers and the portal file chooser (window Close and chooser
@@ -460,9 +460,11 @@ Accept/Cancel stay; List column headings stay),
 disables type-to-search and the conflicting default shortcuts, and installs
 the Yazi-style map with footer prompts (`/` `?` `f` `s` `a` `r` `g Space`
 `z`/`Z`), `g`-chord keycaps, and non-conflicting GUI keys (`Ctrl+C`/`X`/`V`,
-`F2`, `F5`, `Delete`, …). Keyboard navigation stays in the Columns, List, and
-Icons panes. The sidebar, window header, footer, and other controls outside
-those panes stay pointer-operated. **`s`** is current-folder recursive fuzzy path
+`F2`, `F5`, `Delete`, …). Arrows and **h** / **j** / **k** / **l** stay in the Columns, List, and
+Icons panes; **Tab** moves from the file list to the window header, **Ctrl+Shift+B** focuses a
+visible sidebar (where **j** / **k** / arrows move, **l** / **Enter** / **Space** activate, and
+**h** / **Left** / **Backspace** return to the files), and **Ctrl+N** cycles the sidebar between
+full, rail, and hidden. **`s`** is current-folder recursive fuzzy path
 search and **`f`** filters the current folder with the same fuzzy terms;
 **`S`** is unbound. Toggle with **Ctrl+Shift+M**, close the window with **Q**. The
 preference is defined in `strata_desktop::settings`, saved as `tenxer_mode` in

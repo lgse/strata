@@ -75,6 +75,11 @@ pub enum Command {
         offers: Vec<Offer>,
         actions: Vec<Action>,
     },
+    /// Arms the peer's window to start a drag automatically on each pointer press (empty clears).
+    DragOnPress {
+        offers: Vec<Offer>,
+        actions: Vec<Action>,
+    },
     DropAccept {
         mimes: Vec<String>,
         actions: Vec<Action>,

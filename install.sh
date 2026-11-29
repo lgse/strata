@@ -9,7 +9,7 @@ MIN_GLIBC="2.39"
 # Vulkan loader, and PulseAudio's client library for sound in previews.
 REQUIRED_PACKAGES=(
   bubblewrap cairo desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gdk-pixbuf2 glib2
-  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 pango poppler-glib
+  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr pango poppler-glib
   vulkan-icd-loader wayland xdg-utils
 )
 # This script is served from `main` and installs the latest release, which is a 1.x GTK
@@ -1549,7 +1549,6 @@ install_arch_dependencies() {
   [[ $WITH_RAW != yes ]] || requested+=("${RAW_PREVIEW_PACKAGES[@]}")
   [[ $WITH_FILE_CHOOSER != yes ]] || requested+=(xdg-desktop-portal)
   for package in "${requested[@]}"; do
-    [[ $package == github-cli ]] && command -v gh >/dev/null 2>&1 && continue
     pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package")
   done
 

@@ -98,11 +98,16 @@ exec "$engine" run "${options[@]}" "${mounts[@]}" \
     # An empty cache takes the crates the image holds; a used one is left alone.
     python3 scripts/dependency_seed.py
     rustc --version
+    cargo build --locked -p strata-test-peer --bin strata-test-peer
     output="$(mktemp)"
-    # Runner unit tests alone print no PASS or KNOWN BUG line, so require one.
+    trap '\''rm -f "$output"'\'' EXIT
+    # Runner unit tests alone print no PASS or KNOWN BUG line, so require one unless listing.
     cargo test --locked --features qa,invariant-checks --test qa -- --include-ignored "$@" 2>&1 | tee "$output"
     status="${PIPESTATUS[0]}"
     if ((status != 0)); then exit "$status"; fi
+    for arg in "$@"; do
+      if [[ "$arg" == --list ]]; then exit 0; fi
+    done
     if ! grep -Eq "^(PASS|KNOWN BUG) " "$output"; then
       echo "The selection ran no QA scenario." >&2
       exit 1

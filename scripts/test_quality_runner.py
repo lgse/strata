@@ -50,8 +50,9 @@ class QualityRunnerTests(unittest.TestCase):
                 self.assertEqual(args[-1], phase)
                 self.assertIn("--userns=keep-id", args)
                 self.assertIn("--pids-limit=-1", args)
-                self.assertIn("CARGO_TARGET_DIR=/workspace/target/quality-container/build", args)
-                self.assertNotIn("/workspace/target/qa-container/build", " ".join(args))
+                self.assertIn("CARGO_TARGET_DIR=/cache/build", args)
+                self.assertIn(f"type=bind,source={REPOSITORY / 'target/quality-container'},target=/cache", args)
+                self.assertNotIn("target/qa-container", " ".join(args))
                 for call in calls:
                     self.assertIsNone(call["display"])
                     self.assertIsNone(call["wayland"])
@@ -212,8 +213,6 @@ class QualityRunnerTests(unittest.TestCase):
             for name, content in {
                 "rustc": "exit 0\n",
                 "cargo": 'echo "$*" >> "$CALL_LOG"\ncase "$1" in "$FAIL_PHASE") exit 42;; esac\n',
-                "xvfb-run": 'echo "xvfb $*" >> "$CALL_LOG"\nwhile [ "$#" -gt 0 ]; do\ncase "$1" in -a) shift;; -s) shift 2;; *) break;; esac\ndone\nexec "$@"\n',
-                "dbus-run-session": 'echo "private-dbus $*" >> "$CALL_LOG"\nshift\nexec "$@"\n',
                 "python3": 'echo "python3 $*" >> "$CALL_LOG"\ncase "$1:$FAIL_PHASE" in scripts/quality_ci.py:test) exit 42;; esac\n',
             }.items():
                 tool = root / name

@@ -81,12 +81,13 @@ done
 # as the image had before, so a URI with no backend stays a stand-in file.
 exec "$engine" run "${options[@]}" \
   --mount "type=bind,source=$repository,target=/workspace" \
+  --mount "type=bind,source=$repository/target/quality-container,target=/cache" \
   --mount "type=bind,source=$accounts/passwd,target=/etc/passwd,readonly" \
   --mount "type=bind,source=$accounts/group,target=/etc/group,readonly" \
   --workdir /workspace \
   --env HOME=/tmp/strata-quality-home \
-  --env CARGO_HOME=/workspace/target/quality-container/cargo \
-  --env CARGO_TARGET_DIR=/workspace/target/quality-container/build \
+  --env CARGO_HOME=/cache/cargo \
+  --env CARGO_TARGET_DIR=/cache/build \
   --env CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_INCREMENTAL=0 \
   --env GIO_USE_VFS=local \
   --env "STRATA_QUALITY_COMMIT=$(git -C "$repository" rev-parse HEAD)" \
