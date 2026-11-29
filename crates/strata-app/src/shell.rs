@@ -1405,6 +1405,11 @@ pub(crate) fn modal_open(app: &App) -> bool {
         .any(|part| matches!((part.keyboard)(app), Some(Holds::Modal { .. })))
 }
 
+/// Whether this window currently has keyboard focus.
+pub(crate) fn window_active(app: &App) -> bool {
+    app.window.active
+}
+
 fn first_window_reports() -> Option<std::path::PathBuf> {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let first = !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed);

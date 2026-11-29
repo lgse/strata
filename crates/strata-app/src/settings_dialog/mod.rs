@@ -32,6 +32,7 @@ use crate::{
 mod actions;
 mod appearance_page;
 mod controls;
+mod desktop_integration;
 mod diagnostics;
 mod exclusions;
 mod folder_picker;
@@ -47,7 +48,7 @@ mod responsive;
 mod search_index;
 mod slider_field;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod theme_editor;
 mod transparency_section;
 mod updates;
@@ -230,6 +231,7 @@ pub(crate) struct SettingsDialog {
     keyboard: keyboard::KeyboardState,
     integrations: integrations::IntegrationsState,
     diagnostics: diagnostics::DiagnosticsState,
+    desktop_integration: desktop_integration::DesktopIntegrationState,
     #[cfg(test)]
     folder_picker: Option<folder_picker::FolderPickerOverride>,
     #[cfg(test)]
@@ -242,6 +244,7 @@ impl SettingsDialog {
         let avail = search_index::Availability {
             system: true,
             omarchy: false,
+            udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
         };
         let index = search_index::build_index(1, avail);
         let workers =
@@ -301,7 +304,8 @@ impl SettingsDialog {
             actions: actions::ActionsState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
-            diagnostics: diagnostics::DiagnosticsState::new(later),
+            diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
+            desktop_integration: desktop_integration::DesktopIntegrationState::new(later),
             #[cfg(test)]
             folder_picker: None,
             #[cfg(test)]
@@ -429,6 +433,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     let avail = search_index::Availability {
         system: shell::themes(app).system_available(),
         omarchy: shell::themes(app).omarchy_available(),
+        udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
     };
     let prefs = shell::preferences(app).clone();
     let transparency = shell::transparency(app);
@@ -448,6 +453,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     if on_integrations {
         state.integrations.mark_needs_scan();
     }
+    desktop_integration::on_open(app);
     if on_actions {
         actions::ensure_observing(app);
     }
@@ -495,6 +501,7 @@ pub(super) fn close_settings(app: &mut App) {
     state.keyboard.closed();
     state.integrations.closed();
     state.diagnostics.closed();
+    state.desktop_integration.closed();
 }
 
 fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
@@ -569,6 +576,7 @@ impl Part for SettingsDialog {
         changed |= keyboard::poll(app, tx);
         changed |= integrations::poll(app, clock, tx);
         changed |= diagnostics::poll(app, clock, tx);
+        changed |= desktop_integration::poll(app, clock, tx);
         changed |= updates::poll(app, tx);
         let prefs = shell::preferences(app).clone();
         let transparency = shell::transparency(app);
@@ -589,6 +597,7 @@ fn sync_open_settings(app: &mut App) -> bool {
     let avail = search_index::Availability {
         system: shell::themes(app).system_available(),
         omarchy: shell::themes(app).omarchy_available(),
+        udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
     };
     {
         let state = &mut app.settings_dialog;
@@ -955,6 +964,7 @@ fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
         tx.scroll_to_instant(controls::PAGE_SCROLL, 0.0, 0.0);
     }
     match page {
+        PageId::General => desktop_integration::on_page_selected(app, page),
         PageId::Actions => actions::ensure_observing(app),
         PageId::Integrations => integrations::ensure_scanned(app),
         PageId::Updates => updates::on_updates_page_shown(app),

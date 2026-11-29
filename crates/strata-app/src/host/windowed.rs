@@ -149,7 +149,7 @@ fn open_asked(app: &App) {
     for application::Asked { opening, token } in asked {
         let settings = shell::share_settings(app);
         let initial = launch::initial_for(opening, &settings);
-        let window = window(ui, settings, initial);
+        let window = window(ui, settings, initial, false);
         // A window whose app's handle has the token is created with it.
         if let Some(token) = token {
             window.handle().activate(token);
@@ -165,7 +165,8 @@ fn next_key() -> String {
 }
 
 pub(crate) fn run(ui: UiThread, settings: Saved, initial: launch::Initial) -> Result<(), String> {
-    run_initial(ui, settings, initial, |app| app)
+    let offer_portal = crate::portal_offer::eligible_initial(&initial);
+    run_initial(ui, settings, initial, offer_portal, |app| app)
 }
 
 #[cfg_attr(
@@ -181,7 +182,7 @@ pub(crate) fn run_with(
     initial: launch::Initial,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
-    run_initial(ui, settings, initial, extend)
+    run_initial(ui, settings, initial, false, extend)
 }
 
 fn on_rest(app: &mut App, _: &mut Tx) -> bool {
@@ -203,7 +204,12 @@ fn on_close_request(app: &mut App, _: &mut Tx) -> CloseResponse {
     CloseResponse::Defer
 }
 
-fn window(ui: UiThread, settings: Saved, initial: launch::Initial) -> rune::App<App> {
+fn window(
+    ui: UiThread,
+    settings: Saved,
+    initial: launch::Initial,
+    offer_portal: bool,
+) -> rune::App<App> {
     let clip =
         strata_platform::clipboard::Clipboard::<App>::new().on_change(crate::clipboard::changed);
     let clip_for_init = clip.clone();
@@ -266,6 +272,9 @@ fn window(ui: UiThread, settings: Saved, initial: launch::Initial) -> rune::App<
         super::queues::follow(&app, registered.clone());
         opened(shell::window_id(&app), registered);
         app.start(initial);
+        if offer_portal {
+            crate::portal_offer::arm(&mut app);
+        }
         app
     })
     .on_window(move |window: &WindowHandle| {
@@ -280,13 +289,14 @@ fn run_initial(
     ui: UiThread,
     settings: Saved,
     initial: launch::Initial,
+    offer_portal: bool,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
     rune::set_app_id(APPLICATION_ID);
     UI.with(|cell| cell.set(ui))
         .map_err(|_| "the windows are already running on this thread".to_owned())?;
     super::floating::bind(ui);
-    let app = extend(window(ui, settings, initial)).on_display_close(shut_down);
+    let app = extend(window(ui, settings, initial, offer_portal)).on_display_close(shut_down);
     let glib = GlibLoop::start(glib::MainContext::default(), notify)
         .map_err(|error| format!("unable to start the GLib loop: {error}"))?;
     GLIB.with(|cell| cell.set(glib))

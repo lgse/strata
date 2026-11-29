@@ -17,7 +17,7 @@ use std::{
 
 use strata_core::model::Location;
 use strata_desktop::{
-    build_info,
+    build_info, portal_setup,
     tabs_session::{self, RestoredSession},
 };
 use strata_fs::adapters::list_archive_entries_direct;
@@ -172,6 +172,29 @@ fn await_first_request() {
     }
 }
 
+/// Refreshes a stale per-user file chooser portal backend off the UI thread at browser startup.
+fn spawn_stale_portal_refresh() {
+    let _ = spawn_stale_portal_refresh_with(portal_setup::refresh_stale_portal);
+}
+
+fn spawn_stale_portal_refresh_with(
+    refresh: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
+    match std::thread::Builder::new()
+        .name("portal-stale-refresh".to_owned())
+        .spawn(move || {
+            if let Err(error) = refresh() {
+                tracing::warn!(%error, "could not refresh the stale Strata portal");
+            }
+        }) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            tracing::warn!(%error, "could not spawn stale portal refresh thread");
+            None
+        }
+    }
+}
+
 fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     gvfs::restart_with_local_vfs_if_unresponsive();
     let launch = Launch {
@@ -189,6 +212,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
         tracing::debug!(?why, "running alone, not as the session's one instance");
     }
     leave_launch_folder();
+    spawn_stale_portal_refresh();
     let ui = startup::UiThread::claim()?;
     application::attach(primary);
     if service {

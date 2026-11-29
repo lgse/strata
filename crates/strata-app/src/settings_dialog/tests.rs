@@ -25,7 +25,7 @@ const LIST: Shape = Shape {
 
 const MODULE: &str = "settings_dialog::tests";
 
-pub(super) fn press(host: &mut Offscreen, key: Key, mods: Mods) {
+pub(crate) fn press(host: &mut Offscreen, key: Key, mods: Mods) {
     send_key(host, KeyEvent { key, mods });
     idle(host);
 }
@@ -86,7 +86,7 @@ fn reveal_and_center(host: &mut Offscreen, key: &str) -> (f32, f32) {
     panic!("{key} never scrolled into settings-page viewport");
 }
 
-pub(super) fn click(host: &mut Offscreen, key: &str) {
+pub(crate) fn click(host: &mut Offscreen, key: &str) {
     let (x, y) = reveal_and_center(host, key);
     click_at(host, x, y);
 }
@@ -911,7 +911,7 @@ fn resize_window(host: &mut Offscreen, size: (f32, f32)) {
     idle(host);
 }
 
-fn type_text(host: &mut Offscreen, query: &str) {
+pub(super) fn type_text(host: &mut Offscreen, query: &str) {
     for ch in query.chars() {
         press(host, Key::Text(ch.to_string()), Mods::default());
     }

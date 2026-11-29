@@ -39,7 +39,14 @@ mod window {
         folder: PathBuf,
     }
 
+    fn suppress_portal_offer(s: &Session) {
+        let strata = s.runtime_dir().join("home").join(".config").join("strata");
+        std::fs::create_dir_all(&strata).expect("strata config dir");
+        std::fs::write(strata.join("portal-opt-in-v1"), "1\n").expect("portal offer marker");
+    }
+
     fn launch(s: &Session, folders: &[&str]) -> Launched {
+        suppress_portal_offer(s);
         let folder = s.runtime_dir().join("home").join("Projects");
         for name in folders {
             std::fs::create_dir_all(folder.join(name)).expect("folder");
@@ -297,6 +304,7 @@ mod window {
     #[ignore = "needs a private session: mise run test-platform"]
     fn a_plain_launch_flushes_its_tabs_at_exit_and_restores_them() {
         let s = Session::start();
+        suppress_portal_offer(&s);
         let home = s.runtime_dir().join("home");
         let alpha = home.join("alpha");
         std::fs::create_dir_all(&alpha).expect("alpha folder");
