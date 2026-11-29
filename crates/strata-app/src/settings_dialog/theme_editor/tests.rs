@@ -782,6 +782,43 @@ fn write_fake_omarchy_state() {
     .expect("omarchy colors");
 }
 
+fn preview_accent_for(host: &Offscreen, preview: &strata_kit::theme::Theme) -> rune::Color {
+    shell::themes(host.app())
+        .build_look(
+            shell::preferences(host.app()),
+            LookContext {
+                transparency: shell::transparency(host.app()),
+                animations_allowed: false,
+                window_active: true,
+                preview: Some(preview),
+            },
+        )
+        .kit
+        .c
+        .bg_accent
+}
+
+fn assert_omarchy_preview_precedence(host: &mut Offscreen, omarchy_accent: rune::Color) {
+    let mut preview_theme = shell::themes(host.app())
+        .library()
+        .resolve(Some("azure-glow"))
+        .clone();
+    preview_theme.colors.accent = Rgba8::rgb(0xde, 0x11, 0x99);
+    assert_eq!(preview_accent_for(host, &preview_theme), omarchy_accent);
+
+    // If Omarchy disappears at runtime while mode stays "omarchy", preview works again.
+    fs::remove_dir_all(crate::launch::home_directory().join(".local/state/omarchy"))
+        .expect("remove fake omarchy");
+    host.runtime().update(|app: &mut App, _| {
+        assert!(shell::reload_omarchy(app));
+    });
+    idle(host);
+    assert_eq!(
+        preview_accent_for(host, &preview_theme),
+        Rgba8::rgb(0xde, 0x11, 0x99).color()
+    );
+}
+
 #[test]
 fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
     in_own_process(
@@ -837,43 +874,7 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
                 !shell::saved_previewing(h.app()) && h.app().look.kit.c.bg_accent == omarchy_accent
             }));
 
-            // Even if a preview exists directly on LookContext, active Omarchy mode ignores it.
-            let mut preview_theme = shell::themes(first.app())
-                .library()
-                .resolve(Some("azure-glow"))
-                .clone();
-            preview_theme.colors.accent = Rgba8::rgb(0xde, 0x11, 0x99);
-            let look = shell::themes(first.app()).build_look(
-                shell::preferences(first.app()),
-                LookContext {
-                    transparency: shell::transparency(first.app()),
-                    animations_allowed: false,
-                    window_active: true,
-                    preview: Some(&preview_theme),
-                },
-            );
-            assert_eq!(look.kit.c.bg_accent, omarchy_accent);
-
-            // If Omarchy disappears at runtime while mode stays "omarchy", preview works again.
-            fs::remove_dir_all(crate::launch::home_directory().join(".local/state/omarchy"))
-                .expect("remove fake omarchy");
-            first.runtime().update(|app: &mut App, _| {
-                assert!(shell::reload_omarchy(app));
-            });
-            idle(&mut first);
-            let fallback_look = shell::themes(first.app()).build_look(
-                shell::preferences(first.app()),
-                LookContext {
-                    transparency: shell::transparency(first.app()),
-                    animations_allowed: false,
-                    window_active: true,
-                    preview: Some(&preview_theme),
-                },
-            );
-            assert_eq!(
-                fallback_look.kit.c.bg_accent,
-                Rgba8::rgb(0xde, 0x11, 0x99).color()
-            );
+            assert_omarchy_preview_precedence(&mut first, omarchy_accent);
         },
     );
 }
@@ -974,18 +975,17 @@ fn stale_async_save_completion_after_dismiss_or_reopen_does_not_clobber_editor()
                 finish_save(app, stale_generation, Ok("stale-theme".to_owned()), tx);
             });
             idle(&mut host);
-            assert!(
-                shell::themes(host.app())
-                    .custom_theme("stale-theme")
-                    .is_some(),
-                "stale successful save still reloads disk theme into the library"
-            );
-            assert!(host.app().settings_dialog.theme_editor.is_open());
             assert_eq!(
-                host.app().settings_dialog.theme_editor.name.text,
-                "Fresh Draft"
+                (
+                    shell::themes(host.app())
+                        .custom_theme("stale-theme")
+                        .is_some(),
+                    host.app().settings_dialog.theme_editor.is_open(),
+                    host.app().settings_dialog.theme_editor.name.text.as_str(),
+                    shell::preferences(host.app()).theme.as_str(),
+                ),
+                (true, true, "Fresh Draft", initial_theme.as_str())
             );
-            assert_eq!(shell::preferences(host.app()).theme, initial_theme);
 
             // A stale save error also leaves the active form error untouched.
             host.runtime().update(move |app, tx| {
@@ -997,8 +997,13 @@ fn stale_async_save_completion_after_dismiss_or_reopen_does_not_clobber_editor()
                 );
             });
             idle(&mut host);
-            assert!(host.app().settings_dialog.theme_editor.error.is_none());
-            assert!(host.app().settings_dialog.theme_editor.is_open());
+            assert_eq!(
+                (
+                    host.app().settings_dialog.theme_editor.error.is_none(),
+                    host.app().settings_dialog.theme_editor.is_open(),
+                ),
+                (true, true)
+            );
         },
     );
 }
