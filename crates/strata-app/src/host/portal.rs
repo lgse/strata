@@ -80,6 +80,14 @@ fn pump_glib() {
     GLIB.with(|glib| {
         if let Some(glib) = glib.get() {
             glib.pump(super::DISPATCH_BUDGET);
+        } else {
+            let context = glib::MainContext::default();
+            let started = Instant::now();
+            while context.iteration(false) {
+                if started.elapsed() >= super::DISPATCH_BUDGET {
+                    break;
+                }
+            }
         }
     });
 }
@@ -114,6 +122,7 @@ fn ends_idle(daemon: &Daemon) -> bool {
 fn daemon_poll(daemon: &mut Daemon, _clock: f64, tx: &mut Tx) -> bool {
     pump_glib();
     drain(daemon, tx);
+    super::queues::wake_pending();
     if ends_idle(daemon) {
         tx.quit();
         return false;
@@ -126,7 +135,9 @@ fn chooser_poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     shell::publish(app);
     pump_glib();
     let settled = shell::settle(app, tx);
-    shell::poll(app, clock, tx) | settled
+    let polled = shell::poll(app, clock, tx) | settled;
+    super::queues::wake_pending();
+    polled
 }
 
 pub(crate) fn run(ui: UiThread, initial_settings: Saved) -> Result<(), String> {
@@ -158,10 +169,12 @@ pub(crate) fn run_with(
         .keep_running()
         .args(Vec::new())
         .on_quit(|_: &mut Daemon, _: &mut Tx| {
+            crate::file_providers::shutdown();
             crate::dnd::shutdown();
             let _ = foreign_parent::shutdown();
         })
         .on_display_close(|| {
+            crate::file_providers::shutdown();
             crate::dnd::shutdown();
             let _ = foreign_parent::shutdown();
         });
@@ -179,6 +192,7 @@ pub(crate) fn run_with(
     let callbacks = inbox.callbacks(Rc::new(move || {
         wake.update_if(|daemon, tx| {
             drain(daemon, tx);
+            super::queues::wake_pending();
             false
         });
     }));
@@ -189,11 +203,7 @@ pub(crate) fn run_with(
         glib_wake.update_if(|daemon, tx| {
             pump_glib();
             drain(daemon, tx);
-            WINDOWS.with(|windows| {
-                for (_, handle) in windows.borrow().values() {
-                    handle.update_if(shell::settle);
-                }
-            });
+            super::queues::wake_pending();
             false
         });
     })
@@ -223,6 +233,7 @@ fn lost_parent(app: &mut App, tx: &mut Tx) {
 
 /// A chooser window closing, by its close button or after its request finished.
 fn close_chooser(app: &mut App, tx: &mut Tx) {
+    super::queues::forget(shell::window_id(app));
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
     let Some(token) = app.chooser.token() else {
@@ -296,6 +307,8 @@ fn open_chooser_window(
     crate::dnd::bind(&mut state, dnd);
     state.open(initial);
     let handle = app.handle();
+    let window_id = shell::window_id(&state);
+    super::queues::follow(&state, handle.clone());
     let wake = handle.clone();
     state
         .window
@@ -304,6 +317,7 @@ fn open_chooser_window(
         }))));
     let window = rune::open_window(WindowSpec::from_app(&token, app).state(state));
     if cancelled.load(Ordering::SeqCst) {
+        super::queues::forget(window_id);
         handle.update_if(crate::chooser::cancel);
         window.close();
         return;
@@ -312,3 +326,6 @@ fn open_chooser_window(
         windows.borrow_mut().insert(token, (window, handle));
     });
 }
+
+#[cfg(test)]
+mod tests;

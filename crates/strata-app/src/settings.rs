@@ -90,7 +90,7 @@ impl Store {
                 later.then(crate::shell::follow_another_window);
             }
         }
-        crate::host::windowed::wake_pending();
+        crate::host::queues::wake_pending();
     }
 }
 
