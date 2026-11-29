@@ -167,6 +167,42 @@ impl Offscreen {
         animating
     }
 
+    /// Pumps ready GLib callbacks and runs a zero-dt frame only when non-animation work is
+    /// pending (GLib sources, queued browser changes, or a due wake), without advancing virtual
+    /// time or calling `settle_all()`. Returns whether any such work ran or remains pending.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn turn_virtual_zero(&mut self) -> bool {
+        shell::publish(&mut self.runtime.state);
+        let dispatched = self.dispatch_ready();
+        let queued = self.runtime.state.has_queued_changes();
+        let due_before = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        if !(dispatched || queued || due_before) {
+            return false;
+        }
+        let _ = self.runtime.frame(0.0);
+        self.stepped = Instant::now();
+        let left = self.runtime.state.has_queued_changes();
+        let due_after = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        dispatched || queued || left || due_after
+    }
+
+    /// Blocks on GLib for up to `limit` without advancing or consulting wall-clock Rune timers.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn wait_glib(&mut self, limit: Duration) {
+        let timer = glib::timeout_source_new(limit, None, glib::Priority::DEFAULT, || {
+            glib::ControlFlow::Break
+        });
+        timer.attach(Some(&self.context));
+        self.context.iteration(true);
+        timer.destroy();
+    }
+
     pub(crate) fn modifiers(&mut self, mods: Mods) {
         self.runtime.physical_input(PhysicalInput::Modifiers(mods));
         // `physical_input` defers `on_modifiers` until the next frame; apply immediately so

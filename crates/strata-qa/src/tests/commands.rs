@@ -757,6 +757,13 @@ fn snap_env_and_step_ms_are_parse_request_only_and_validated() {
         parse_request(r#"{"step_ms":{"ms":0}}"#),
         Ok(Command::StepMs { ms: 0, frames: 1 })
     );
+    assert_eq!(
+        parse_request(r#"{"step_ms":{"ms":600000,"frames":10000}}"#),
+        Ok(Command::StepMs {
+            ms: 600_000,
+            frames: 10_000,
+        })
+    );
 
     for request_only in [
         r#"{"snap":"/tmp/out.png"}"#,
@@ -783,6 +790,9 @@ fn snap_env_and_step_ms_are_parse_request_only_and_validated() {
         (r#"{"env":{"unknown":true}}"#, "env"),
         (r#"{"env":{"theme":"dark"},"key":"Down"}"#, "env"),
         (r#"{"step_ms":{"ms":16,"frames":0}}"#, "step_ms"),
+        (r#"{"step_ms":{"ms":16,"frames":10001}}"#, "step_ms"),
+        (r#"{"step_ms":600001}"#, "step_ms"),
+        (r#"{"step_ms":{"ms":600001,"frames":1}}"#, "step_ms"),
         (r#"{"step_ms":-1}"#, "step_ms"),
         (r#"{"step_ms":16,"key":"Down"}"#, "step_ms"),
     ] {

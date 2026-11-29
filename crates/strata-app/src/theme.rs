@@ -92,6 +92,8 @@ pub(crate) struct ThemeEngine {
     system: SystemAppearance,
     #[cfg(any(test, feature = "qa"))]
     system_dark_override: Option<bool>,
+    #[cfg(any(test, feature = "qa"))]
+    animations_override: Option<bool>,
     _system_guard: SystemAppearanceGuard,
     watches: Vec<LoadHandle>,
     custom_watch_armed: bool,
@@ -133,6 +135,8 @@ impl ThemeEngine {
             system,
             #[cfg(any(test, feature = "qa"))]
             system_dark_override: None,
+            #[cfg(any(test, feature = "qa"))]
+            animations_override: None,
             _system_guard: system_guard,
             watches,
             custom_watch_armed,
@@ -189,10 +193,27 @@ impl ThemeEngine {
         self.system_dark_override = dark;
     }
 
+    /// Overrides the combined `animations_allowed && !saved.reduce_motion` look flag for QA `env`.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn override_animations(&mut self, animations: Option<bool>) {
+        self.animations_override = animations;
+    }
+
     fn system_dark_override(&self) -> Option<bool> {
         #[cfg(any(test, feature = "qa"))]
         {
             self.system_dark_override
+        }
+        #[cfg(not(any(test, feature = "qa")))]
+        {
+            None
+        }
+    }
+
+    fn animations_override(&self) -> Option<bool> {
+        #[cfg(any(test, feature = "qa"))]
+        {
+            self.animations_override
         }
         #[cfg(not(any(test, feature = "qa")))]
         {
@@ -263,7 +284,9 @@ impl ThemeEngine {
             text_size,
             font: saved.interface_font.clone(),
             element_glow: saved.element_glow,
-            animations: ctx.animations_allowed && !saved.reduce_motion,
+            animations: self
+                .animations_override()
+                .unwrap_or(ctx.animations_allowed && !saved.reduce_motion),
             transparency,
             ..LookParams::default()
         };

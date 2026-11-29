@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::json;
 use strata_qa::Remembered;
 
-use super::{launched, passes, staged};
+use super::{launched, passes, staged, staged_after};
 use crate::shell;
 
 fn png_dimensions(path: &Path) -> (u32, u32) {
@@ -167,6 +167,63 @@ fn snap_writes_valid_png_and_restores_scale_override() {
                 after["scale"],
                 json!(1.0),
                 "temporary snap scale override must restore the runtime's original scale"
+            );
+        },
+    );
+}
+
+#[test]
+fn env_animations_overrides_saved_reduce_motion_and_keeps_async_glib_work_flowing() {
+    staged_after(
+        "snap_env_elements::env_animations_overrides_saved_reduce_motion_and_keeps_async_glib_work_flowing",
+        None,
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("settings dir")).expect("dir");
+            std::fs::write(
+                file,
+                "mode = \"theme\"\ntheme = \"azure-glow\"\nreduce_motion = true\n",
+            )
+            .expect("settings");
+        },
+        |backend| {
+            let _folder = launched(&backend);
+            let kept = Remembered::default();
+
+            let enabled = passes(&backend, &kept, &json!({ "env": { "animations": true } }));
+            assert_eq!(
+                enabled["animations"],
+                json!(true),
+                "env animations=true must override saved reduce_motion=true"
+            );
+            assert_eq!(
+                enabled["reduced_motion"],
+                json!(false),
+                "runtime reduced_motion must clear after animations=true rebuilds view"
+            );
+
+            // While auto_settle is off, async GIO directory listing and sleep must still complete
+            // without stalling or advancing the virtual clock on wall time.
+            let before_t = passes(&backend, &kept, &json!({ "query": "elements" }))["t"]
+                .as_f64()
+                .expect("clock t");
+            passes(
+                &backend,
+                &kept,
+                &json!({ "select": { "entry": "documents" } }),
+            );
+            passes(
+                &backend,
+                &kept,
+                &json!({ "wait": { "entry": "notes.txt", "dir": "documents" } }),
+            );
+            passes(&backend, &kept, &json!({ "sleep": 20 }));
+            let after_t = passes(&backend, &kept, &json!({ "query": "elements" }))["t"]
+                .as_f64()
+                .expect("clock t after async load + sleep");
+            assert!(
+                (after_t - before_t).abs() < 0.001,
+                "async GLib pumping and sleep must not advance virtual clock: before={before_t} after={after_t}"
             );
         },
     );

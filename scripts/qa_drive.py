@@ -176,9 +176,17 @@ def next_screenshot_name(directory: str) -> str:
 
 
 def validate_screenshot_name(name: str) -> str:
-    if not name or name.startswith("/") or "/" in name or "\\" in name or ".." in name:
+    if (
+        not name
+        or name.startswith(".")
+        or name.startswith("/")
+        or "/" in name
+        or "\\" in name
+        or ".." in name
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+    ):
         raise PreferenceError(f"screenshot filename must be a plain basename inside screenshots/: {name!r}")
-    if not name.endswith(".png") or name == ".png":
+    if not name.endswith(".png"):
         raise PreferenceError(f"screenshot filename must end with .png: {name!r}")
     return name
 
@@ -215,6 +223,12 @@ def parse_screenshot_args(directory: str, args: list[str]) -> tuple[str, dict]:
             index += 1
     chosen = filename or next_screenshot_name(directory)
     target = os.path.join(directory, chosen)
+    if os.path.islink(target):
+        raise PreferenceError(f"screenshot target must not be a symlink: {chosen!r}")
+    real_dir = os.path.realpath(directory)
+    real_target = os.path.realpath(target)
+    if os.path.commonpath([real_dir, real_target]) != real_dir:
+        raise PreferenceError(f"screenshot target escapes screenshots directory: {chosen!r}")
     if scale is None:
         command = {"snap": target}
     else:

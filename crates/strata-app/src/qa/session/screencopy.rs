@@ -49,6 +49,7 @@ enum CopyStatus {
 struct CaptureState {
     output_scale: Option<i32>,
     buffer: Option<BufferSpec>,
+    buffer_received: bool,
     offered_formats: Vec<String>,
     buffer_done: bool,
     y_invert: bool,
@@ -98,6 +99,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for CaptureState {
                 height,
                 stride,
             } => {
+                state.buffer_received = true;
                 state.offered_formats.push(format!("{format:?}"));
                 if let WEnum::Value(fmt) = format
                     && is_supported_format(fmt)
@@ -198,7 +200,7 @@ fn negotiate_buffer(
     wait_done: bool,
 ) -> Result<BufferSpec, String> {
     while state.status == CopyStatus::Pending
-        && ((wait_done && !state.buffer_done) || (!wait_done && state.buffer.is_none()))
+        && ((wait_done && !state.buffer_done) || (!wait_done && !state.buffer_received))
     {
         queue
             .blocking_dispatch(state)
@@ -211,7 +213,7 @@ fn negotiate_buffer(
     state.buffer.ok_or_else(|| {
         frame.destroy();
         format!(
-            "compositor offered no supported 32-bit SHM screencopy format (offered: {:?})",
+            "compositor offered no supported SHM screencopy format (offered: {:?})",
             state.offered_formats
         )
     })
@@ -261,27 +263,78 @@ fn validate_session_scale(scale_override: Option<f32>, output_scale: f32) -> Res
     Ok(())
 }
 
-fn bytes_per_pixel(format: wl_shm::Format) -> Option<usize> {
-    match format {
-        wl_shm::Format::Xrgb8888
-        | wl_shm::Format::Argb8888
-        | wl_shm::Format::Xbgr8888
-        | wl_shm::Format::Abgr8888 => Some(4),
-        wl_shm::Format::Bgr888 | wl_shm::Format::Rgb888 => Some(3),
-        _ => None,
+#[derive(Clone, Copy)]
+enum PixelLayout {
+    Rgba4 { order: [usize; 4], opaque: bool },
+    Rgb3 { order: [usize; 3] },
+}
+
+impl PixelLayout {
+    const fn bpp(self) -> usize {
+        match self {
+            Self::Rgba4 { .. } => 4,
+            Self::Rgb3 { .. } => 3,
+        }
     }
 }
 
+const FORMAT_LAYOUTS: &[(wl_shm::Format, PixelLayout)] = &[
+    (
+        wl_shm::Format::Xrgb8888,
+        PixelLayout::Rgba4 {
+            order: [2, 1, 0, 3],
+            opaque: true,
+        },
+    ),
+    (
+        wl_shm::Format::Argb8888,
+        PixelLayout::Rgba4 {
+            order: [2, 1, 0, 3],
+            opaque: false,
+        },
+    ),
+    (
+        wl_shm::Format::Xbgr8888,
+        PixelLayout::Rgba4 {
+            order: [0, 1, 2, 3],
+            opaque: true,
+        },
+    ),
+    (
+        wl_shm::Format::Abgr8888,
+        PixelLayout::Rgba4 {
+            order: [0, 1, 2, 3],
+            opaque: false,
+        },
+    ),
+    (
+        wl_shm::Format::Bgr888,
+        PixelLayout::Rgb3 { order: [0, 1, 2] },
+    ),
+    (
+        wl_shm::Format::Rgb888,
+        PixelLayout::Rgb3 { order: [2, 1, 0] },
+    ),
+];
+
+fn pixel_layout(format: wl_shm::Format) -> Option<PixelLayout> {
+    FORMAT_LAYOUTS
+        .iter()
+        .find(|(candidate, _)| *candidate == format)
+        .map(|(_, layout)| *layout)
+}
+
 fn is_supported_format(format: wl_shm::Format) -> bool {
-    bytes_per_pixel(format).is_some()
+    pixel_layout(format).is_some()
 }
 
 fn shm_byte_len(spec: BufferSpec) -> Result<usize, String> {
     if spec.width == 0 || spec.height == 0 {
         return Err("screencopy reported an empty frame".to_owned());
     }
-    let bpp = bytes_per_pixel(spec.format)
-        .ok_or_else(|| format!("unsupported screencopy SHM format: {:?}", spec.format))?;
+    let bpp = pixel_layout(spec.format)
+        .ok_or_else(|| format!("unsupported screencopy SHM format: {:?}", spec.format))?
+        .bpp();
     let row_bytes = usize::try_from(spec.width)
         .ok()
         .and_then(|w| w.checked_mul(bpp))
@@ -331,54 +384,37 @@ pub(super) fn convert_to_rgba(
             raw.len()
         ));
     }
-    let bpp = bytes_per_pixel(spec.format)
+    let layout = pixel_layout(spec.format)
         .ok_or_else(|| format!("unsupported screencopy SHM format: {:?}", spec.format))?;
     let width = spec.width as usize;
     let height = spec.height as usize;
     let stride = spec.stride as usize;
-    let src_row_bytes = width * bpp;
-    let mut rgba = Vec::with_capacity(width * 4 * height);
+    let src_row_bytes = width * layout.bpp();
+    let out_len = width
+        .checked_mul(4)
+        .and_then(|row| row.checked_mul(height))
+        .ok_or("screencopy RGBA buffer size overflow")?;
+    let mut rgba = Vec::with_capacity(out_len);
     for y in 0..height {
         let src_y = if y_invert { height - 1 - y } else { y };
         let start = src_y * stride;
-        convert_row(&raw[start..start + src_row_bytes], spec.format, &mut rgba)?;
+        convert_row(&raw[start..start + src_row_bytes], layout, &mut rgba);
     }
     Ok(rgba)
 }
 
-fn convert_row(row: &[u8], format: wl_shm::Format, out: &mut Vec<u8>) -> Result<(), String> {
-    match format {
-        wl_shm::Format::Xrgb8888 => {
+fn convert_row(row: &[u8], layout: PixelLayout, out: &mut Vec<u8>) {
+    match layout {
+        PixelLayout::Rgba4 { order, opaque } => {
             for px in row.as_chunks::<4>().0 {
-                out.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                let alpha = if opaque { 255 } else { px[order[3]] };
+                out.extend_from_slice(&[px[order[0]], px[order[1]], px[order[2]], alpha]);
             }
         }
-        wl_shm::Format::Argb8888 => {
-            for px in row.as_chunks::<4>().0 {
-                out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-            }
-        }
-        wl_shm::Format::Xbgr8888 => {
-            for px in row.as_chunks::<4>().0 {
-                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
-            }
-        }
-        wl_shm::Format::Abgr8888 => {
-            out.extend_from_slice(row);
-        }
-        wl_shm::Format::Bgr888 => {
+        PixelLayout::Rgb3 { order } => {
             for px in row.as_chunks::<3>().0 {
-                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                out.extend_from_slice(&[px[order[0]], px[order[1]], px[order[2]], 255]);
             }
-        }
-        wl_shm::Format::Rgb888 => {
-            for px in row.as_chunks::<3>().0 {
-                out.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-        }
-        other => {
-            return Err(format!("unsupported screencopy SHM format: {other:?}"));
         }
     }
-    Ok(())
 }

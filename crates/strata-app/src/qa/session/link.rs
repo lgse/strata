@@ -32,6 +32,7 @@ pub(super) struct Frames {
     /// One-shot request from `{"query": "elements"}`; zero cost on ordinary frames.
     capture_elements: AtomicBool,
     elements: Mutex<Option<Value>>,
+    elements_ready: Condvar,
 }
 
 impl Frames {
@@ -46,7 +47,9 @@ impl Frames {
             && self.capture_elements.swap(false, Ordering::AcqRel)
         {
             let captured = elements::from_runtime(runtime);
-            *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = Some(captured);
+            let mut slot = self.elements.lock().unwrap_or_else(PoisonError::into_inner);
+            *slot = Some(captured);
+            self.elements_ready.notify_all();
         }
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         let serial = latest.as_ref().map_or(1, |frame| frame.serial + 1);
@@ -63,11 +66,29 @@ impl Frames {
         self.capture_elements.store(true, Ordering::Release);
     }
 
-    pub(super) fn take_elements(&self) -> Option<Value> {
-        self.elements
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    pub(super) fn cancel_elements(&self) {
+        self.capture_elements.store(false, Ordering::Release);
+        *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Waits up to `limit` for the requested element snapshot. Clears the capture flag on timeout.
+    pub(super) fn wait_elements(&self, limit: Duration) -> Option<Value> {
+        let deadline = Instant::now() + limit;
+        let mut slot = self.elements.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(captured) = slot.take() {
+                return Some(captured);
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                self.capture_elements.store(false, Ordering::Release);
+                return None;
+            };
+            slot = self
+                .elements_ready
+                .wait_timeout(slot, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     pub(super) fn latest(&self) -> Option<Arc<Frame>> {

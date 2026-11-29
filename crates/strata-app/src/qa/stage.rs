@@ -235,10 +235,6 @@ impl Stage {
         self.auto_settle = auto_settle;
     }
 
-    pub(super) fn auto_settle(&self) -> bool {
-        self.auto_settle
-    }
-
     pub(super) fn app(&self) -> &App {
         self.host.app()
     }
@@ -268,9 +264,10 @@ impl Stage {
 
     pub(super) fn turn(&mut self) -> bool {
         if !self.auto_settle {
-            // While virtual-clock animations are active (`env.animations = true`), idle turns
-            // must not advance wall-clock time between commands; `step_ms` drives the clock.
-            return false;
+            // While virtual-clock animations are active (`env.animations = true`), keep pumping
+            // ready GLib callbacks and queued state at dt = 0 without advancing virtual time or
+            // treating `animating` as infinite work.
+            return self.host().turn_virtual_zero();
         }
         let host = self.host();
         let worked = host.turn();
@@ -281,17 +278,20 @@ impl Stage {
     }
 
     pub(super) fn settle(&mut self) {
+        let deadline = Instant::now() + SETTLE_LIMIT;
         if !self.auto_settle {
             self.host().step_virtual(0.0);
-            return;
         }
-        let deadline = Instant::now() + SETTLE_LIMIT;
         while self.turn() && Instant::now() < deadline {}
     }
 
     /// Blocks until GLib has work, a Rune timer is due, or `limit` has passed.
     pub(super) fn wait(&mut self, limit: Duration) {
-        self.host().wait(limit);
+        if self.auto_settle {
+            self.host().wait(limit);
+        } else {
+            self.host().wait_glib(limit);
+        }
     }
 
     /// Lets the application run for `time`.

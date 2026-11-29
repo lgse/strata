@@ -5,6 +5,35 @@ use serde_json::{Map, Value, json};
 
 use crate::App;
 
+const CURSOR_NAMES: &[(Cursor, &str)] = &[
+    (Cursor::Default, "default"),
+    (Cursor::Pointer, "pointer"),
+    (Cursor::Text, "text"),
+    (Cursor::Grab, "grab"),
+    (Cursor::Grabbing, "grabbing"),
+    (Cursor::NotAllowed, "not-allowed"),
+    (Cursor::Move, "move"),
+    (Cursor::ResizeColumn, "col-resize"),
+    (Cursor::ResizeRow, "row-resize"),
+    (Cursor::ResizeEw, "ew-resize"),
+    (Cursor::ResizeNs, "ns-resize"),
+    (Cursor::ResizeNwse, "nwse-resize"),
+    (Cursor::ResizeNesw, "nesw-resize"),
+    (Cursor::ResizeN, "n-resize"),
+    (Cursor::ResizeE, "e-resize"),
+    (Cursor::ResizeS, "s-resize"),
+    (Cursor::ResizeW, "w-resize"),
+    (Cursor::Alias, "alias"),
+    (Cursor::Copy, "copy"),
+    (Cursor::Crosshair, "crosshair"),
+    (Cursor::Cell, "cell"),
+    (Cursor::ZoomIn, "zoom-in"),
+    (Cursor::ZoomOut, "zoom-out"),
+    (Cursor::Help, "help"),
+    (Cursor::Progress, "progress"),
+    (Cursor::Hidden, "none"),
+];
+
 /// Serializes `rt`'s current frame metadata and drawn [`ElementInfo`] list to compact
 /// Rune-compatible JSON, omitting absent and default optional fields.
 pub(super) fn from_runtime(rt: &Runtime<App>) -> Value {
@@ -33,10 +62,13 @@ fn element_json(e: &ElementInfo) -> Value {
     map.insert("role".to_owned(), json!(e.role));
     map.insert("rect".to_owned(), json!(rect2(e.rect)));
     insert_identity(&mut map, e);
-    insert_geometry(&mut map, e);
-    insert_appearance(&mut map, e);
+    insert_bounds(&mut map, e);
+    insert_scroll(&mut map, e);
+    insert_visuals(&mut map, e);
+    insert_colors(&mut map, e);
     insert_typography(&mut map, e);
-    insert_interaction(&mut map, e);
+    insert_focus_flags(&mut map, e);
+    insert_pointer_edit(&mut map, e);
     insert_accessibility(&mut map, e);
     Value::Object(map)
 }
@@ -50,7 +82,7 @@ fn insert_identity(map: &mut Map<String, Value>, e: &ElementInfo) {
     insert_opt_str(map, "text", e.text.as_deref());
 }
 
-fn insert_geometry(map: &mut Map<String, Value>, e: &ElementInfo) {
+fn insert_bounds(map: &mut Map<String, Value>, e: &ElementInfo) {
     if rects_differ(e.rect, e.visible) {
         map.insert("visible".to_owned(), json!(rect2(e.visible)));
     }
@@ -61,6 +93,10 @@ fn insert_geometry(map: &mut Map<String, Value>, e: &ElementInfo) {
         map.insert("inset".to_owned(), json!(rect2(e.inset)));
     }
     insert_true(map, "clips", e.clips);
+    insert_true(map, "raised", e.raised);
+}
+
+fn insert_scroll(map: &mut Map<String, Value>, e: &ElementInfo) {
     if e.scroll_axes[0] || e.scroll_axes[1] {
         map.insert("scrollAxes".to_owned(), json!(e.scroll_axes));
     }
@@ -73,10 +109,9 @@ fn insert_geometry(map: &mut Map<String, Value>, e: &ElementInfo) {
     if e.stuck.abs() > 0.01 {
         map.insert("stuck".to_owned(), json!(round2(e.stuck)));
     }
-    insert_true(map, "raised", e.raised);
 }
 
-fn insert_appearance(map: &mut Map<String, Value>, e: &ElementInfo) {
+fn insert_visuals(map: &mut Map<String, Value>, e: &ElementInfo) {
     if (e.opacity - 1.0).abs() > 0.001 {
         map.insert("opacity".to_owned(), json!(round3_f32(e.opacity)));
     }
@@ -89,6 +124,14 @@ fn insert_appearance(map: &mut Map<String, Value>, e: &ElementInfo) {
     if e.radius > 0.01 {
         map.insert("radius".to_owned(), json!(round2(e.radius)));
     }
+    insert_true(map, "moving", e.moving);
+    insert_true(map, "exiting", e.exiting);
+    if let Some(phase) = e.loop_phase {
+        map.insert("loopPhase".to_owned(), json!(round3(phase)));
+    }
+}
+
+fn insert_colors(map: &mut Map<String, Value>, e: &ElementInfo) {
     if e.fill.a > 0.0 {
         map.insert("fill".to_owned(), json!(e.fill.hex()));
     }
@@ -97,11 +140,6 @@ fn insert_appearance(map: &mut Map<String, Value>, e: &ElementInfo) {
     }
     if let Some(color) = e.text_color {
         map.insert("color".to_owned(), json!(color.hex()));
-    }
-    insert_true(map, "moving", e.moving);
-    insert_true(map, "exiting", e.exiting);
-    if let Some(phase) = e.loop_phase {
-        map.insert("loopPhase".to_owned(), json!(round3(phase)));
     }
 }
 
@@ -127,13 +165,16 @@ fn insert_typography(map: &mut Map<String, Value>, e: &ElementInfo) {
     insert_true(map, "textCut", e.text_cut);
 }
 
-fn insert_interaction(map: &mut Map<String, Value>, e: &ElementInfo) {
+fn insert_focus_flags(map: &mut Map<String, Value>, e: &ElementInfo) {
     insert_true(map, "focusable", e.focusable);
     insert_true(map, "focused", e.focused);
     insert_true(map, "focusVisible", e.focus_visible);
     insert_true(map, "inert", e.inert);
     insert_true(map, "itemSelected", e.item_selected);
     insert_true(map, "dragOut", e.drag_out);
+}
+
+fn insert_pointer_edit(map: &mut Map<String, Value>, e: &ElementInfo) {
     if e.hover > 0.001 {
         map.insert("hover".to_owned(), json!(round2(e.hover)));
     }
@@ -196,34 +237,11 @@ fn round4_f32(v: f32) -> f64 {
 }
 
 fn cursor_name(cursor: Cursor) -> &'static str {
-    match cursor {
-        Cursor::Default => "default",
-        Cursor::Pointer => "pointer",
-        Cursor::Text => "text",
-        Cursor::Grab => "grab",
-        Cursor::Grabbing => "grabbing",
-        Cursor::NotAllowed => "not-allowed",
-        Cursor::Move => "move",
-        Cursor::ResizeColumn => "col-resize",
-        Cursor::ResizeRow => "row-resize",
-        Cursor::ResizeEw => "ew-resize",
-        Cursor::ResizeNs => "ns-resize",
-        Cursor::ResizeNwse => "nwse-resize",
-        Cursor::ResizeNesw => "nesw-resize",
-        Cursor::ResizeN => "n-resize",
-        Cursor::ResizeE => "e-resize",
-        Cursor::ResizeS => "s-resize",
-        Cursor::ResizeW => "w-resize",
-        Cursor::Alias => "alias",
-        Cursor::Copy => "copy",
-        Cursor::Crosshair => "crosshair",
-        Cursor::Cell => "cell",
-        Cursor::ZoomIn => "zoom-in",
-        Cursor::ZoomOut => "zoom-out",
-        Cursor::Help => "help",
-        Cursor::Progress => "progress",
-        Cursor::Hidden => "none",
-        Cursor::Image(_) => "image",
-        _ => "default",
+    if matches!(cursor, Cursor::Image(_)) {
+        return "image";
     }
+    CURSOR_NAMES
+        .iter()
+        .find(|(candidate, _)| *candidate == cursor)
+        .map_or("default", |(_, name)| *name)
 }

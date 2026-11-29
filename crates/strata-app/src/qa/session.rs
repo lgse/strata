@@ -593,18 +593,17 @@ impl Host for Session {
 
     fn elements(&self, _window: &Node) -> Result<Value, String> {
         let link = self.link();
-        let before = link.frames.serial();
         link.frames.request_elements();
-        link.change(|_| ())?;
-        if !link.frames.wait_past(before, SETTLE_LIMIT) {
-            return Err(format!(
+        if let Err(error) = link.change(|_| ()) {
+            link.frames.cancel_elements();
+            return Err(error);
+        }
+        link.frames.wait_elements(SETTLE_LIMIT).ok_or_else(|| {
+            format!(
                 "the session window drew no frame within {} ms for query elements",
                 SETTLE_LIMIT.as_millis()
-            ));
-        }
-        link.frames
-            .take_elements()
-            .ok_or_else(|| "no element snapshot was recorded for query elements".to_owned())
+            )
+        })
     }
 
     async fn snap(&self, _window: &Node, path: &Path, scale: Option<f32>) -> Result<Value, String> {
@@ -634,8 +633,11 @@ impl Host for Session {
             if let Some(animations) = animations {
                 crate::shell::set_animations_allowed(app, animations);
             }
+            let dark_system = crate::shell::themes(app)
+                .resolved_theme(crate::shell::preferences(app))
+                .dark_background();
             json!({
-                "dark_system": theme.map(strata_qa::ThemeMode::is_dark),
+                "dark_system": dark_system,
                 "animations": app.look.animations,
             })
         })?;

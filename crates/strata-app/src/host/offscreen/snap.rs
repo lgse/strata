@@ -147,7 +147,7 @@ pub(super) fn capture(
     }
     rt.track_marks = true;
     rt.frame(0.0);
-    let size = pixel_size(rt.viewport, scale);
+    let size = pixel_size(rt.window_viewport(), scale);
     let result = render_and_write(slot, rt, SnapRequest { path, size, scale });
     if overridden {
         rt.set_viewport(orig_viewport, orig_scale);
@@ -223,22 +223,26 @@ fn unpremultiply_rgba(pixels: &mut [u8], srgb_blend: bool) {
         } else if a < 255 {
             let alpha = f32::from(a) / 255.0;
             for channel in &mut pixel[..3] {
-                let encoded = f32::from(*channel) / 255.0;
-                let straight = if srgb_blend {
-                    (encoded / alpha).clamp(0.0, 1.0)
-                } else {
-                    srgb_encode((srgb_decode(encoded) / alpha).clamp(0.0, 1.0))
-                };
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "clamped [0, 1] channel scaled by 255 fits u8"
-                )]
-                let byte = (straight * 255.0).round() as u8;
-                *channel = byte;
+                *channel = unpremultiply_channel(*channel, alpha, srgb_blend);
             }
         }
     }
+}
+
+fn unpremultiply_channel(byte: u8, alpha: f32, srgb_blend: bool) -> u8 {
+    let encoded = f32::from(byte) / 255.0;
+    let straight = if srgb_blend {
+        (encoded / alpha).clamp(0.0, 1.0)
+    } else {
+        srgb_encode((srgb_decode(encoded) / alpha).clamp(0.0, 1.0))
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped [0, 1] channel scaled by 255 fits u8"
+    )]
+    let out = (straight * 255.0).round() as u8;
+    out
 }
 
 fn srgb_decode(v: f32) -> f32 {

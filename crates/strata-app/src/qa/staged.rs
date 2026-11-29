@@ -356,12 +356,11 @@ impl Host for Staged {
             if let Some(animations) = env.animations {
                 shell::set_animations_allowed(host.app_mut(), animations);
             }
+            if env.theme.is_some() || env.animations.is_some() {
+                host.runtime().invalidate();
+            }
         }
-        if stage.auto_settle() {
-            stage.settle();
-        } else {
-            stage.host().step_virtual(0.0);
-        }
+        stage.settle();
         let rt = stage.app_host().runtime_ref();
         Ok(json!({
             "dark_system": rt.env.system_dark,

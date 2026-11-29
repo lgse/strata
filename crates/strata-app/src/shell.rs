@@ -456,10 +456,12 @@ pub(crate) fn disable_animations(app: &mut App) {
     app.look.animations = false;
 }
 
-/// Sets whether the host allows motion and re-resolves the active look.
+/// Sets whether the host allows motion and re-resolves the active look, overriding
+/// `saved.reduce_motion` without mutating saved preferences.
 #[cfg(any(test, feature = "qa"))]
 pub(crate) fn set_animations_allowed(app: &mut App, allowed: bool) {
     app.window.animations_allowed = allowed;
+    app.window.themes.override_animations(Some(allowed));
     follow_look(app);
 }
 

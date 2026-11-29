@@ -224,6 +224,11 @@ class ScreenshotArgumentsAreValidated(unittest.TestCase):
                 ["sub/view.png"],
                 ["view.jpg"],
                 [".png"],
+                [".hidden.png"],
+                ["line\nbreak.png"],
+                ["carriage\rreturn.png"],
+                ["nul\x00byte.png"],
+                ["del\x7fchar.png"],
                 ["--scale"],
                 ["--scale", "0"],
                 ["--scale", "-2"],
@@ -236,6 +241,16 @@ class ScreenshotArgumentsAreValidated(unittest.TestCase):
             ):
                 with self.subTest(args=bad), self.assertRaises(qa_drive.PreferenceError):
                     qa_drive.parse_screenshot_args(directory, bad)
+
+    def test_rejects_symlink_target_inside_screenshots_dir(self):
+        with tempfile.TemporaryDirectory() as outer:
+            screenshots = Path(outer) / "screenshots"
+            screenshots.mkdir()
+            outside = Path(outer) / "outside.png"
+            outside.write_bytes(b"")
+            (screenshots / "link.png").symlink_to(outside)
+            with self.assertRaises(qa_drive.PreferenceError):
+                qa_drive.parse_screenshot_args(str(screenshots), ["link.png"])
 
 
 if __name__ == "__main__":

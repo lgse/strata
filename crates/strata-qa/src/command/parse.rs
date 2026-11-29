@@ -27,6 +27,8 @@ const SNAP: &str = "snap";
 const ENV: &str = "env";
 const STEP_MS: &str = "step_ms";
 const MAX_SCALE: f32 = 8.0;
+const MAX_STEP_MS: u64 = 600_000;
+const MAX_STEP_FRAMES: u32 = 10_000;
 
 pub fn parse_request(line: &str) -> Result<Command, String> {
     let Some(sent) = serde_json::from_str::<Value>(line).ok() else {
@@ -117,8 +119,13 @@ fn parse_step_ms(sent: Value) -> Result<Command, String> {
         StepMsSpec::Ms(ms) => (ms, 1),
         StepMsSpec::Options(options) => (options.ms, options.frames),
     };
-    if frames == 0 {
-        return Err(format!("{STEP_MS} needs frames >= 1"));
+    if ms > MAX_STEP_MS {
+        return Err(format!("{STEP_MS} ms must be <= {MAX_STEP_MS}, got {ms}"));
+    }
+    if frames == 0 || frames > MAX_STEP_FRAMES {
+        return Err(format!(
+            "{STEP_MS} frames must be in 1..={MAX_STEP_FRAMES}, got {frames}"
+        ));
     }
     Ok(Command::StepMs { ms, frames })
 }

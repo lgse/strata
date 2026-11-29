@@ -5,7 +5,7 @@ use wayland_client::protocol::wl_shm::Format;
 use super::{BufferSpec, convert_to_rgba, validate_session_scale};
 
 #[test]
-fn converts_all_four_shm_formats_to_rgba8() {
+fn converts_all_supported_shm_formats_to_rgba8() {
     let cases = [
         // (format, stride, raw 2x1 row, expected RGBA8)
         (
