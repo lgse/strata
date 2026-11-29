@@ -39,14 +39,20 @@ mod window {
         folder: PathBuf,
     }
 
-    fn suppress_portal_offer(s: &Session) {
+    fn suppress_startup_prompts(s: &Session) {
         let strata = s.runtime_dir().join("home").join(".config").join("strata");
         std::fs::create_dir_all(&strata).expect("strata config dir");
         std::fs::write(strata.join("portal-opt-in-v1"), "1\n").expect("portal offer marker");
+        let settings = strata.join("settings.toml");
+        let existing = std::fs::read_to_string(&settings).unwrap_or_default();
+        if !existing.contains("check_for_updates") {
+            let content = format!("check_for_updates = false\n{existing}");
+            std::fs::write(&settings, content).expect("settings.toml");
+        }
     }
 
     fn launch(s: &Session, folders: &[&str]) -> Launched {
-        suppress_portal_offer(s);
+        suppress_startup_prompts(s);
         let folder = s.runtime_dir().join("home").join("Projects");
         for name in folders {
             std::fs::create_dir_all(folder.join(name)).expect("folder");
@@ -304,7 +310,7 @@ mod window {
     #[ignore = "needs a private session: mise run test-platform"]
     fn a_plain_launch_flushes_its_tabs_at_exit_and_restores_them() {
         let s = Session::start();
-        suppress_portal_offer(&s);
+        suppress_startup_prompts(&s);
         let home = s.runtime_dir().join("home");
         let alpha = home.join("alpha");
         std::fs::create_dir_all(&alpha).expect("alpha folder");
