@@ -8,8 +8,8 @@ qa.sh, qa-drive.sh and quality.sh run this inside the container before Cargo, so
 a first run in a new checkout fetches nothing.
 
 A cache Cargo has already fetched into is never touched. The compiled crates are copied only
-into the cache they were built for, target/qa-container: Cargo's fingerprints hold the path of
-a crate's sources, so anywhere else they would all be rebuilt.
+into a cache mounted at the path they were built for (`/cache`): Cargo's fingerprints hold the
+path of a crate's sources, so anywhere else they would all be rebuilt.
 """
 
 from dataclasses import dataclass

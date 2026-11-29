@@ -3,23 +3,24 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    path::Path,
+    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
+use gio::prelude::FileExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use strata_test_peer::protocol::{Action, Offer, Payload};
 
 use crate::{
     Application, COMMAND_TIMEOUT, DEFAULT_WAIT, FFMPEG_TIMEOUT, Launch, POLL_INTERVAL,
-    QA_ENVIRONMENT, REPOSITORY, RUNNER_OWNED_ENVIRONMENT, XDG_DIRECTORIES,
+    QA_ENVIRONMENT, RUNNER_OWNED_ENVIRONMENT, XDG_DIRECTORIES,
     drive::Context,
     fs_check::{PngCheck, TarText, contained},
     fs_helpers::{check_png, percent_decoded},
     peers,
     process::{spawn, terminate},
-    variables::PYTHON,
 };
 
 /// `services::remote_download::DOWNLOAD_PREFIX`; only such directories may be discarded.
@@ -286,29 +287,59 @@ pub(crate) fn peer_step(
                     "a foreign drag source already runs; stop it first".to_owned(),
                 ));
             }
-            let mut arguments = Vec::new();
-            if step.foreign.move_only {
-                arguments.push("--move-only".to_owned());
+            let mut offers = Vec::new();
+            if !step.foreign.paths.is_empty() {
+                let mut uris = String::new();
+                for path in &step.foreign.paths {
+                    uris.push_str(&gio::File::for_path(path).uri());
+                    uris.push_str("\r\n");
+                }
+                offers.push(Offer::text("text/uri-list", &uris));
             }
             for offer in &step.foreign.offers {
-                arguments.extend(["--offer".to_owned(), offer.mime.clone(), offer.path.clone()]);
+                offers.push(Offer {
+                    mime: offer.mime.clone(),
+                    data: Payload::File(PathBuf::from(&offer.path)),
+                });
             }
-            arguments.push("--".to_owned());
-            arguments.extend(step.foreign.paths.iter().cloned());
+            if offers.is_empty() {
+                return Err(PeerError::Harness(
+                    "foreign drag source must offer paths or MIME content".to_owned(),
+                ));
+            }
+            let actions = if step.foreign.move_only {
+                vec![Action::Move]
+            } else {
+                vec![Action::Copy]
+            };
             let source = peers::ForeignSource::start(
-                PYTHON,
-                Path::new(REPOSITORY),
-                &arguments,
+                offers,
+                actions,
                 &context.launch.helper_environment(),
                 &context.launch.log.with_file_name("foreign-drag-source.log"),
             )
             .map_err(PeerError::Harness)?;
+            let mut bounds = None;
+            let mut peer_error = None;
             let found = wait_until(step.timeout_ms, step.message.as_deref(), || {
-                source.bounds().is_some()
+                match source.bounds() {
+                    Ok(Some(found)) => {
+                        bounds = Some(found);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(error) => {
+                        peer_error = Some(error);
+                        true
+                    }
+                }
             });
-            let request = json!({ "keep": source.bounds(), "as": step.name });
             peers.foreign = Some(source);
             found?;
+            if let Some(error) = peer_error {
+                return Err(PeerError::Harness(error));
+            }
+            let request = json!({ "keep": bounds, "as": step.name });
             application
                 .send(&request, COMMAND_TIMEOUT)
                 .map(|reply| Some((request, reply)))
@@ -320,10 +351,20 @@ pub(crate) fn peer_step(
                 .foreign
                 .as_ref()
                 .ok_or_else(|| PeerError::Harness("no foreign drag source runs".to_owned()))?;
+            let mut peer_error = None;
             wait_until(step.timeout_ms, step.message.as_deref(), || {
-                source.label().as_deref() == Some(step.foreign_label.as_str())
-            })
-            .map(|()| None)
+                match source.label() {
+                    Ok(label) => label.as_deref() == Some(step.foreign_label.as_str()),
+                    Err(error) => {
+                        peer_error = Some(error);
+                        true
+                    }
+                }
+            })?;
+            if let Some(error) = peer_error {
+                return Err(PeerError::Harness(error));
+            }
+            Ok(None)
         })
     } else if object.contains_key("foreign_stop") {
         drop(peers.foreign.take());
