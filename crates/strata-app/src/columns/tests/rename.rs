@@ -524,6 +524,10 @@ fn a_name_half_typed_survives_the_folder_being_read_again() {
 
             press(&mut host, "Return");
             wait_for_no_field(&mut host);
+            wait(&mut host, "the entry under its new name", |seen: &Seen| {
+                let names = seen.panes[0].names();
+                names.contains(&"dra.txt") && !names.contains(&"todo.txt")
+            });
             assert_eq!(read(folder.path(), "dra.txt").as_deref(), Some("todo.txt"));
         },
     );

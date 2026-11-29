@@ -81,12 +81,19 @@ handoff.
 
 ## QA scenarios and container reuse
 
-- Run `--qa` scenarios only via `./scripts/qa.sh` and drive sessions by hand
-  only via `./scripts/qa-drive.sh` inside the pinned container (`tests/qa.rs`
-  refuses to run without `STRATA_QA_CONTAINER=1`). A host run (`STRATA_QA_HOST=1`)
-  requires explicit owner consent and is never validation evidence.
-- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, and `./scripts/qa-mutation.sh`
-  share `target/qa-container`; never run them concurrently.
+- Run `--qa` scenarios only via `./scripts/qa.sh`, drive sessions by hand only
+  via `./scripts/qa-drive.sh`, and run Rune's native headless tooling
+  (`strata --rune`) via `./scripts/rune-tool.sh`, all inside the pinned
+  container (`tests/qa.rs` refuses to run without `STRATA_QA_CONTAINER=1`). A
+  host run (`STRATA_QA_HOST=1`) requires explicit owner consent and is never
+  validation evidence.
+- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, `./scripts/qa-mutation.sh`, and
+  `./scripts/rune-tool.sh` share `target/qa-container`; never run them
+  concurrently.
+- Scenario-writable `strata-qa` commands stay frozen at 35 (`snap`, `env`, and
+  `step_ms` are interactive/runner-only). Write new Rune-native animation,
+  motion-gate, rendering, IME, or gesture tests in Rust via `mise run test`, or
+  verify visuals and motion with `./scripts/rune-tool.sh`.
 - Update affected QA scenarios in the same change as behavior changes. Mutation
   patches live under `tests/qa/mutations/<scenario>[.<label>].patch` (discovered
   by filename); check touched scenarios with `./scripts/qa-mutation.sh <scenario>`.

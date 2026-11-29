@@ -242,6 +242,16 @@ jobs:
             exit 1
           fi
 
+      # Must stay a prefix of `USAGE` in crates/strata-app/src/rune_tool.rs.
+      - name: Check the release binary has no Rune tooling mode
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if strings "target/$TARGET/release/strata" | grep -F "usage: strata --rune"; then
+            echo "The release binary was built with Rune tooling enabled" >&2
+            exit 1
+          fi
+
       - name: Package binary
         env:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}

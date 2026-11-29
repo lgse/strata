@@ -203,6 +203,9 @@ fn a_chosen_copy_leaves_the_browser_on_its_destination() {
             std::fs::write(sub.join("inner.txt"), "x\n").expect("a file");
             open_listing(&mut host, temp.path(), "top.txt");
             copy_through_chooser(&mut host, (0, &temp.path().join("top.txt")), &dest);
+            host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location() == Some(Location::local(&dest))
+            });
             assert_eq!(
                 host.app().browser().active_location(),
                 Some(Location::local(&dest)),
@@ -219,6 +222,9 @@ fn a_chosen_copy_leaves_the_browser_on_its_destination() {
             );
             idle(&mut host);
             copy_through_chooser(&mut host, (1, &sub.join("inner.txt")), temp.path());
+            host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location() == Some(Location::local(temp.path()))
+            });
             assert_eq!(
                 host.app().browser().active_location(),
                 Some(Location::local(temp.path())),

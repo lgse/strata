@@ -11,8 +11,21 @@ pub(crate) const DREW_NOTHING: &str =
     "The Rune target draws offscreen and put nothing on the display, so there is no image.";
 
 pub(crate) fn take(application: &mut Application, destination: &Path) -> Result<(), String> {
+    if try_snap(application, destination) {
+        return Ok(());
+    }
     let reply = application.send(&json!({ "query": "tree" }), COMMAND_TIMEOUT)?;
     write_offscreen(destination, &step_text(&reply))
+}
+
+pub(crate) fn snap_succeeded(reply: &Value, destination: &Path) -> bool {
+    reply["ok"] == Value::Bool(true) && destination.is_file()
+}
+
+fn try_snap(application: &mut Application, destination: &Path) -> bool {
+    application
+        .send(&json!({ "snap": destination }), COMMAND_TIMEOUT)
+        .is_ok_and(|reply| snap_succeeded(&reply, destination))
 }
 
 pub(crate) fn step_text(reply: &Value) -> String {
@@ -26,7 +39,17 @@ pub(crate) fn step_text(reply: &Value) -> String {
     }
 }
 
-pub(crate) fn take_last(destination: &Path, with_tree: bool) -> Result<(), String> {
+pub(crate) fn take_last(
+    application: Option<&mut Application>,
+    destination: &Path,
+    with_tree: bool,
+) -> Result<(), String> {
+    if with_tree
+        && let Some(application) = application
+        && try_snap(application, destination)
+    {
+        return Ok(());
+    }
     write_offscreen(destination, &closing_text(with_tree))
 }
 

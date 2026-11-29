@@ -5,6 +5,7 @@ mod devices;
 mod guard;
 mod link;
 mod portal;
+mod screencopy;
 mod sway;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,7 @@ use std::{
     ffi::OsStr,
     fs::File,
     future::Future,
+    path::Path,
     pin::pin,
     rc::Rc,
     sync::Arc,
@@ -23,9 +25,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde_json::{Value, json};
 use strata_components::contract::EntryId;
 use strata_core::logging::criticals;
-use strata_qa::{Chord, ClipboardContent, Keymap, Modifier};
+use strata_qa::{Chord, ClipboardContent, EnvUpdate, Keymap, Modifier};
 
 use self::{
     devices::{Devices, UsKey, modifier_key},
@@ -586,5 +589,59 @@ impl Host for Session {
         let result = clipboard::read(mime);
         self.clipboard.borrow_mut().take();
         Some(result)
+    }
+
+    fn elements(&self, _window: &Node) -> Result<Value, String> {
+        let link = self.link();
+        link.frames.request_elements();
+        if let Err(error) = link.change(|_| ()) {
+            link.frames.cancel_elements();
+            return Err(error);
+        }
+        link.frames.wait_elements(SETTLE_LIMIT).ok_or_else(|| {
+            format!(
+                "the session window drew no frame within {} ms for query elements",
+                SETTLE_LIMIT.as_millis()
+            )
+        })
+    }
+
+    async fn snap(&self, _window: &Node, path: &Path, scale: Option<f32>) -> Result<Value, String> {
+        self.settle().await;
+        let meta = screencopy::capture(path, scale)?;
+        Ok(json!({
+            "path": meta.path,
+            "width": meta.width,
+            "height": meta.height,
+            "scale": meta.scale,
+        }))
+    }
+
+    async fn apply_env(&self, _window: &Node, env: &EnvUpdate) -> Result<Value, String> {
+        if env.scale.is_some() {
+            return Err("env scale is not supported on the session host".to_owned());
+        }
+        if env.reduced_motion.is_some() {
+            return Err("env reduced_motion is not supported on the session host".to_owned());
+        }
+        let theme = env.theme;
+        let animations = env.animations;
+        let result = self.link().change(move |app| {
+            if let Some(theme) = theme {
+                crate::shell::set_system_dark(app, Some(theme.is_dark()));
+            }
+            if let Some(animations) = animations {
+                crate::shell::set_animations_allowed(app, animations);
+            }
+            let dark_system = crate::shell::themes(app)
+                .resolved_theme(crate::shell::preferences(app))
+                .dark_background();
+            json!({
+                "dark_system": dark_system,
+                "animations": app.look.animations,
+            })
+        })?;
+        self.settle().await;
+        Ok(result)
     }
 }

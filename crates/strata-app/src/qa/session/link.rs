@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
 use rune::AppHandle;
 use serde_json::Value;
 
-use super::super::{stage, tree::Drawn};
+use super::super::{elements, stage, tree::Drawn};
 use crate::App;
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
@@ -25,6 +29,10 @@ pub(super) struct Frame {
 pub(super) struct Frames {
     latest: Mutex<Option<Arc<Frame>>>,
     drawn: Condvar,
+    /// One-shot request from `{"query": "elements"}`; zero cost on ordinary frames.
+    capture_elements: AtomicBool,
+    elements: Mutex<Option<Value>>,
+    elements_ready: Condvar,
 }
 
 impl Frames {
@@ -35,6 +43,14 @@ impl Frames {
             &runtime.state,
             &runtime.accessibility_tree(),
         );
+        if self.capture_elements.load(Ordering::Acquire)
+            && self.capture_elements.swap(false, Ordering::AcqRel)
+        {
+            let captured = elements::from_runtime(runtime);
+            let mut slot = self.elements.lock().unwrap_or_else(PoisonError::into_inner);
+            *slot = Some(captured);
+            self.elements_ready.notify_all();
+        }
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         let serial = latest.as_ref().map_or(1, |frame| frame.serial + 1);
         *latest = Some(Arc::new(Frame {
@@ -43,6 +59,36 @@ impl Frames {
             drawn,
         }));
         self.drawn.notify_all();
+    }
+
+    pub(super) fn request_elements(&self) {
+        *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.capture_elements.store(true, Ordering::Release);
+    }
+
+    pub(super) fn cancel_elements(&self) {
+        self.capture_elements.store(false, Ordering::Release);
+        *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Waits up to `limit` for the requested element snapshot. Clears the capture flag on timeout.
+    pub(super) fn wait_elements(&self, limit: Duration) -> Option<Value> {
+        let deadline = Instant::now() + limit;
+        let mut slot = self.elements.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(captured) = slot.take() {
+                return Some(captured);
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                self.capture_elements.store(false, Ordering::Release);
+                return None;
+            };
+            slot = self
+                .elements_ready
+                .wait_timeout(slot, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     pub(super) fn latest(&self) -> Option<Arc<Frame>> {

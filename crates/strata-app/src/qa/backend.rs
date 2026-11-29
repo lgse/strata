@@ -67,6 +67,11 @@ impl Rune {
         self.host.update(act);
     }
 
+    #[cfg(test)]
+    pub(super) fn app_read<T>(&self, read: impl FnOnce(&App) -> T) -> T {
+        self.host.app(read)
+    }
+
     pub(super) fn flush_at_exit(&self) {
         self.host
             .update(|app, _| crate::folder_views::flush_at_exit(app));
@@ -360,6 +365,10 @@ impl<H: Host> Backend for Rune<H> {
         self.snapshot().dump()
     }
 
+    fn elements(&self, window: &Node) -> Result<Value, String> {
+        self.host.elements(window)
+    }
+
     async fn settle(&self, _window: &Node) {
         self.host.settle().await;
     }
@@ -490,8 +499,25 @@ impl<H: Host> Backend for Rune<H> {
                 };
                 Some(clipboard_outcome(scope, check, result))
             }
+            Command::Snap { path, scale } => Some(value_outcome(
+                self.host.snap(&scope.window, path, *scale).await,
+            )),
+            Command::Env(env) => Some(value_outcome(self.host.apply_env(&scope.window, env).await)),
+            Command::StepMs { ms, frames } => Some(value_outcome(
+                self.host.step_ms(&scope.window, *ms, *frames).await,
+            )),
             _ => None,
         }
+    }
+}
+
+fn value_outcome(result: Result<Value, String>) -> Outcome {
+    match result {
+        Ok(result) => Outcome {
+            result,
+            ..Outcome::default()
+        },
+        Err(error) => Outcome::error(error),
     }
 }
 

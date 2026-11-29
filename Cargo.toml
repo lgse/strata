@@ -135,6 +135,8 @@ default = ["rar"]
 rar = ["strata-app/rar"]
 # The scripted `--qa` launch mode. Never in releases.
 qa = ["strata-app/qa"]
+# Forward Rune's native headless CLI tooling (`strata --rune ...`). Never in releases.
+rune-tooling = ["strata-app/rune-tooling"]
 # Exact but slow consistency checks; tests and QA builds turn them on.
 invariant-checks = ["strata-app/invariant-checks"]
 # Test hooks and test-only items of the workspace crates.

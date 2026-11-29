@@ -31,6 +31,7 @@ mod replaced;
 mod revisit;
 mod right_click;
 mod scroll;
+mod snap_env_elements;
 mod windows;
 
 const INPUT_LOG: &str = "STRATA_INPUT_LOG";

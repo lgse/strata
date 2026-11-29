@@ -2,12 +2,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::Path,
     rc::Rc,
     time::{Duration, Instant},
 };
 
+use serde_json::Value;
 use strata_components::contract::EntryId;
-use strata_qa::{Chord, Keymap, Modifier};
+use strata_qa::{Chord, EnvUpdate, Keymap, Modifier};
 
 use super::{
     host::{Activated, Host},
@@ -416,5 +418,21 @@ impl Host for Windows {
 
     async fn scroll_to(&self, at: (&Node, &str), x: f32, y: f32) -> Result<(), String> {
         self.drawing(at.0).scroll_to(at, x, y).await
+    }
+
+    fn elements(&self, window: &Node) -> Result<Value, String> {
+        self.drawing(window).elements(window)
+    }
+
+    async fn snap(&self, window: &Node, path: &Path, scale: Option<f32>) -> Result<Value, String> {
+        self.drawing(window).snap(window, path, scale).await
+    }
+
+    async fn apply_env(&self, window: &Node, env: &EnvUpdate) -> Result<Value, String> {
+        self.drawing(window).apply_env(window, env).await
+    }
+
+    async fn step_ms(&self, window: &Node, ms: u64, frames: u32) -> Result<Value, String> {
+        self.drawing(window).step_ms(window, ms, frames).await
     }
 }

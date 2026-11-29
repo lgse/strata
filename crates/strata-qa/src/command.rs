@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -168,6 +168,52 @@ pub enum Command {
     Query(Query),
     Keymap(Keymap),
     Invariants,
+    Snap {
+        path: PathBuf,
+        scale: Option<f32>,
+    },
+    Env(EnvUpdate),
+    StepMs {
+        ms: u64,
+        frames: u32,
+    },
+}
+
+/// Requested system theme polarity for `{"env": {"theme": ...}}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark)
+    }
+}
+
+/// Runtime environment overrides accepted by `parse_request` only (`{"env": {...}}`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvUpdate {
+    #[serde(default)]
+    pub theme: Option<ThemeMode>,
+    #[serde(default)]
+    pub scale: Option<f32>,
+    #[serde(default)]
+    pub reduced_motion: Option<bool>,
+    #[serde(default)]
+    pub animations: Option<bool>,
+}
+
+impl EnvUpdate {
+    pub const fn is_empty(&self) -> bool {
+        self.theme.is_none()
+            && self.scale.is_none()
+            && self.reduced_motion.is_none()
+            && self.animations.is_none()
+    }
 }
 
 /// A keyboard layout as XKB names it, with the group and the lock that are on.
@@ -649,6 +695,53 @@ struct QueryFields {
     query: Query,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapFields {
+    snap: SnapSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SnapSpec {
+    Path(String),
+    Options(SnapOptions),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapOptions {
+    path: String,
+    scale: Option<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvFields {
+    env: EnvUpdate,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepMsFields {
+    step_ms: StepMsSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StepMsSpec {
+    Ms(u64),
+    Options(StepMsOptions),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepMsOptions {
+    ms: u64,
+    #[serde(default = "one")]
+    frames: u32,
+}
+
 fn one() -> u32 {
     1
 }
@@ -680,6 +773,7 @@ pub enum Query {
     State,
     Tree,
     Prefs,
+    Elements,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

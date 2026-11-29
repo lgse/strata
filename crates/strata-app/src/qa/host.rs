@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{rc::Rc, time::Duration};
+use std::{path::Path, rc::Rc, time::Duration};
 
+use serde_json::Value;
 use strata_components::contract::EntryId;
-use strata_qa::{Chord, ClipboardContent, Keymap, Modifier, Rect};
+use strata_qa::{Chord, ClipboardContent, EnvUpdate, Keymap, Modifier, Rect};
 
 use super::tree::{Node, Snapshot};
 use crate::App;
@@ -82,5 +83,34 @@ pub(super) trait Host {
 
     async fn read_clipboard(&self, _mime: Option<&str>) -> Option<Result<Option<String>, String>> {
         None
+    }
+
+    /// Full Rune element JSON (`{"query": "elements"}`).
+    fn elements(&self, _window: &Node) -> Result<Value, String> {
+        Err("query elements is not supported on this host".to_owned())
+    }
+
+    /// Captures a PNG screenshot of `window` to `path`.
+    async fn snap(
+        &self,
+        _window: &Node,
+        _path: &Path,
+        _scale: Option<f32>,
+    ) -> Result<Value, String> {
+        Err("snap is not supported on this host".to_owned())
+    }
+
+    /// Applies runtime environment overrides (`theme`, `scale`, `reduced_motion`, `animations`).
+    async fn apply_env(&self, _window: &Node, _env: &EnvUpdate) -> Result<Value, String> {
+        Err("env is not supported on this host".to_owned())
+    }
+
+    /// Advances the virtual clock deterministically by `ms` split over `frames` frames.
+    async fn step_ms(&self, _window: &Node, _ms: u64, _frames: u32) -> Result<Value, String> {
+        Err(
+            "step_ms is only supported on the offscreen host (the session host uses the \
+             compositor's real clock)"
+                .to_owned(),
+        )
     }
 }

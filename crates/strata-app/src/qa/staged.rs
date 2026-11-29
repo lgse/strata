@@ -2,15 +2,18 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::Path,
     rc::Rc,
     time::Duration,
 };
 
 use rune::{KeyEvent, PointerButton, WheelEvent, accesskit::Action};
+use serde_json::{Value, json};
 use strata_components::contract::EntryId;
-use strata_qa::{Chord, Keymap, Modifier};
+use strata_qa::{Chord, EnvUpdate, Keymap, Modifier};
 
 use super::{
+    elements,
     host::{Activated, Host},
     input_log::{InputLog, modifier_name},
     keyboard::Keyboard,
@@ -18,7 +21,7 @@ use super::{
     stage::Stage,
     tree::{Node, Snapshot},
 };
-use crate::{App, host::offscreen::Offscreen};
+use crate::{App, host::offscreen::Offscreen, shell};
 
 /// How far one click of the wheel scrolls, in points.
 const WHEEL_CLICK: f32 = 40.0;
@@ -178,7 +181,9 @@ impl Host for Staged {
 
     async fn resize(&self, width: f32, height: f32) -> Result<(), String> {
         let stage = &mut *self.stage.borrow_mut();
-        stage.host().runtime().set_viewport((width, height), 1.0);
+        let runtime = stage.host().runtime();
+        let scale = runtime.window_scale();
+        runtime.set_viewport((width, height), scale);
         Ok(())
     }
 
@@ -312,4 +317,75 @@ impl Host for Staged {
         stage.settle();
         Ok(())
     }
+
+    fn elements(&self, _window: &Node) -> Result<Value, String> {
+        let stage = self.stage.borrow();
+        Ok(elements::from_runtime(stage.app_host().runtime_ref()))
+    }
+
+    async fn snap(&self, _window: &Node, path: &Path, scale: Option<f32>) -> Result<Value, String> {
+        let stage = &mut *self.stage.borrow_mut();
+        let meta = stage.host().snap_png(path, scale)?;
+        Ok(json!({
+            "path": meta.path,
+            "width": meta.width,
+            "height": meta.height,
+            "scale": meta.scale,
+        }))
+    }
+
+    async fn apply_env(&self, _window: &Node, env: &EnvUpdate) -> Result<Value, String> {
+        let stage = &mut *self.stage.borrow_mut();
+        if let Some(animations) = env.animations {
+            stage.set_auto_settle(!animations);
+        }
+        {
+            let host = stage.host();
+            if let Some(theme) = env.theme {
+                let dark = theme.is_dark();
+                host.runtime().set_system_dark(dark);
+                shell::set_system_dark(host.app_mut(), Some(dark));
+            }
+            if let Some(scale) = env.scale {
+                let viewport = host.runtime().window_viewport();
+                host.runtime().set_viewport(viewport, scale);
+            }
+            if let Some(reduced) = env.reduced_motion {
+                host.runtime().set_system_reduced_motion(reduced);
+            }
+            if let Some(animations) = env.animations {
+                shell::set_animations_allowed(host.app_mut(), animations);
+            }
+            if env.theme.is_some() || env.animations.is_some() {
+                host.runtime().invalidate();
+            }
+        }
+        stage.settle();
+        let rt = stage.app_host().runtime_ref();
+        Ok(json!({
+            "dark_system": rt.env.system_dark,
+            "scale": rt.env.scale,
+            "reduced_motion": rt.reduced_motion,
+            "animations": stage.app().look.animations,
+        }))
+    }
+
+    async fn step_ms(&self, _window: &Node, ms: u64, frames: u32) -> Result<Value, String> {
+        let stage = &mut *self.stage.borrow_mut();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "millisecond step duration fits f64 with sub-nanosecond precision"
+        )]
+        let dt = (ms as f64 / 1000.0) / f64::from(frames);
+        let mut animating = false;
+        let host = stage.host();
+        for _ in 0..frames {
+            animating = host.step_virtual(dt);
+        }
+        let t = (host.runtime_ref().t * 1000.0).round() / 1000.0;
+        Ok(json!({ "t": t, "animating": animating }))
+    }
 }
+
+#[cfg(test)]
+mod tests;

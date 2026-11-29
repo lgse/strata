@@ -47,6 +47,15 @@ mutations.
   `cargo test --locked --features qa,invariant-checks --test qa` inside the
   pinned image. `tests/qa.rs` refuses to start without the
   `STRATA_QA_CONTAINER=1` it sets.
+- **The DSL is frozen at 35 commands.** Scenario-writable `strata_qa::COMMANDS`
+  (`crates/strata-qa/src/command.rs`) stays frozen at 35. `snap`, `env`, and
+  `step_ms` (alongside `keymap` and `invariants`) are interactive
+  `parse_request`-only commands for `./scripts/qa-drive.sh` and the runner,
+  not scenario steps. Write new Rune-native tests for animations,
+  `rune::motion_gate`, custom rendering, IME, or gestures in headless Rust
+  tests (`mise run test`) and verify visuals or motion with
+  `./scripts/rune-tool.sh` (see "Choosing a testing layer" in
+  `docs/testing.md`).
 - **The files.** `tests/qa/scenarios/<folder>/<scenario>.jsonl`, one scenario
   per file. Line 1 is the header; every later line is one step.
 
@@ -70,8 +79,9 @@ STRATA_QA_KEEP_ARTIFACTS=1 ./scripts/qa.sh <name>   # artifacts for passing runs
   <secs>` and `PASS <scenario>/<run>` (or `KNOWN BUG ...`) as each finishes,
   failure details at the end, and libtest's `test result:` line.
 
-Container rules: see `AGENTS.md` (auto-selected Docker/Podman, never concurrent,
-never host runs without explicit owner consent).
+Container rules: see `AGENTS.md` (auto-selected Docker/Podman, never concurrent
+across `qa.sh`/`qa-drive.sh`/`qa-mutation.sh`/`rune-tool.sh`/`quality.sh`, never
+host runs without explicit owner consent).
 
 ## Write a scenario
 
@@ -289,16 +299,20 @@ A failed run prints `<scenario>/<run> failed:` with each failure as
 
 The artifact directory holds `failures.txt`, `transcript.jsonl` (every
 command with its reply and `app` snapshot), `tree.txt`, `state.json`,
-`screenshot.txt`, `strata.log`, `input.log`, `fixture.txt`, `sway.log` (for
-session runs), and `result.json`. Pass `STRATA_QA_KEEP_ARTIFACTS=1` to keep
-them for a passing run.
+`screenshot.png` (captured via lazy GPU on offscreen hosts and
+`wlr-screencopy-unstable-v1` on `session` hosts, falling back to
+`screenshot.txt` on error or when unresponsive), `strata.log`, `input.log`,
+`fixture.txt`, `sway.log` (for session runs), and `result.json` (plus
+`<name>.png`, or `<name>.txt` fallback, for explicit `screenshot` steps). Pass
+`STRATA_QA_KEEP_ARTIFACTS=1` to keep them for a passing run.
 
 - **A wait timed out.** The line reads `timed out after 15000 ms: <message>
   expected <predicate>, actual <value>`. Compare `actual` with what you
   expected; then read the `app` snapshot in `transcript.jsonl` for the steps
-  before it to find where the state diverged. Check `screenshot.txt` and
-  `tree.txt` for an unexpected dialog or menu, and `strata.log` for errors. If
-  the state is right but named differently, fix the predicate from `tree.txt`.
+  before it to find where the state diverged. Check `screenshot.png` (or its
+  `screenshot.txt` fallback) and `tree.txt` for an unexpected dialog or menu,
+  and `strata.log` for errors. If the state is right but named differently, fix
+  the predicate from `tree.txt`.
 - **A target was not found.** Search `tree.txt` for the role and name. Names
   come from Rune's real AccessKit tree (`strata-components` and `strata-app`),
   never tooltips; single-leaf controls (options, tabs, menu items, checkboxes,

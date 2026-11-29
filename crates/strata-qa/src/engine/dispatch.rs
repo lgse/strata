@@ -51,6 +51,9 @@ fn step_name(command: &Command) -> &'static str {
         Command::Clipboard { .. } => "clipboard",
         Command::Keymap(_) => "keymap",
         Command::Invariants => "invariants",
+        Command::Snap { .. } => "snap",
+        Command::Env(_) => "env",
+        Command::StepMs { .. } => "step_ms",
         _ => "the step",
     }
 }
@@ -573,18 +576,26 @@ impl<B: Backend> Scope<'_, B> {
             ),
             Command::Query(Query::Tree) => value(Value::String(backend.dump(&self.window))),
             Command::Query(Query::Prefs) => preferences(backend).map_or_else(Outcome::error, value),
+            Command::Query(Query::Elements) => backend
+                .elements(&self.window)
+                .map_or_else(Outcome::error, value),
             command @ (Command::RevealControl { .. }
             | Command::Reveal { .. }
             | Command::SetScrollbar { .. }
             | Command::ClipboardSet(_)
             | Command::Clipboard { .. }
             | Command::Keymap(_)
-            | Command::Invariants) => backend.command(self, &command).await.unwrap_or_else(|| {
-                Outcome::error(format!(
-                    "{} is not supported on this target",
-                    step_name(&command)
-                ))
-            }),
+            | Command::Invariants
+            | Command::Snap { .. }
+            | Command::Env(_)
+            | Command::StepMs { .. }) => {
+                backend.command(self, &command).await.unwrap_or_else(|| {
+                    Outcome::error(format!(
+                        "{} is not supported on this target",
+                        step_name(&command)
+                    ))
+                })
+            }
         }
     }
 
