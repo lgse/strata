@@ -45,7 +45,7 @@ jobs:
             docker pull --platform=linux/amd64 "${reference#environment_image=}"
           else
             git cat-file -e "$BASE_REF^{commit}"
-            if git diff --quiet "$BASE_REF" HEAD -- tests/container; then
+            if git diff --quiet "$BASE_REF" HEAD -- tests/container .github/workflows/test-image.yml; then
               echo 'The unchanged environment is unavailable. Restore public access; ordinary quality runs do not bootstrap distribution packages.' >&2
               exit 1
             else
