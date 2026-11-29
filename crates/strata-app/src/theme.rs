@@ -5,7 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
 use rune::Tx;
 use strata_core::{
     model::{LoadHandle, Location},
@@ -26,8 +25,12 @@ use strata_kit::{
 
 use crate::{App, settings::Saved, slots::Later};
 
-const GNOME_INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
-const GNOME_COLOR_SCHEME_KEY: &str = "color-scheme";
+mod system_appearance;
+
+pub(crate) use system_appearance::{SystemAppearance, SystemAppearanceGuard};
+
+#[cfg(test)]
+mod tests;
 
 /// `(dark, light)` bundled theme families paired under Follow system light/dark mode.
 const SYSTEM_THEME_PAIRS: &[(&str, &str)] = &[
@@ -70,12 +73,12 @@ struct OmarchyState {
     colors: String,
 }
 
-/// Holds the loaded theme catalog, Omarchy state, and GNOME light/dark monitor for the window.
+/// Holds the loaded theme catalog, Omarchy state, and desktop light/dark monitor for the window.
 pub(crate) struct ThemeEngine {
     library: Library,
     omarchy: Option<OmarchyState>,
-    gnome_settings: Option<gio::Settings>,
-    system_dark: bool,
+    system: SystemAppearance,
+    _system_guard: SystemAppearanceGuard,
     _watches: Vec<LoadHandle>,
 }
 
@@ -95,24 +98,22 @@ impl ThemeEngine {
             state.slug =
                 settings.mutate_in_place(|prefs| prefs.migrate_active_omarchy_theme(&state.slug));
         }
-        let gnome_settings = gnome_interface_settings();
-        let system_dark = gnome_settings.as_ref().is_some_and(gnome_prefers_dark);
+        let (system, system_guard) = settings.system_appearance(later.downgrade());
         let omarchy_available = omarchy
             .as_ref()
             .and_then(|state| omarchy_theme_of(state, OmarchyVariant::default()))
             .is_some();
         let available = ThemeAvailability {
-            system: gnome_settings.is_some(),
             omarchy: omarchy_available,
             settings_file_exists: settings_path().exists(),
         };
         settings.normalize_themes(|id| library.get(id).is_some(), available);
-        let watches = install_watches(&gnome_settings, later);
+        let watches = install_watches(later);
         Self {
             library,
             omarchy,
-            gnome_settings,
-            system_dark,
+            system,
+            _system_guard: system_guard,
             _watches: watches,
         }
     }
@@ -122,7 +123,12 @@ impl ThemeEngine {
     }
 
     pub(crate) fn system_available(&self) -> bool {
-        self.gnome_settings.is_some()
+        self.system.is_available()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn system_appearance(&self) -> &SystemAppearance {
+        &self.system
     }
 
     pub(crate) fn omarchy_available(&self) -> bool {
@@ -145,8 +151,10 @@ impl ThemeEngine {
                 return theme;
             }
         }
-        let selected = if saved.mode == "system" && self.system_available() {
-            paired_theme_id(&saved.theme, self.system_dark)
+        let selected = if saved.mode == "system"
+            && let Some(dark) = self.system.prefers_dark()
+        {
+            paired_theme_id(&saved.theme, dark)
         } else {
             saved.theme.as_str()
         };
@@ -229,12 +237,6 @@ impl ThemeEngine {
         self.omarchy = next;
         true
     }
-
-    pub(crate) fn update_system_dark(&mut self, dark: bool) -> bool {
-        let changed = self.system_dark != dark;
-        self.system_dark = dark;
-        changed
-    }
 }
 
 pub(crate) fn themes_directory() -> PathBuf {
@@ -296,32 +298,7 @@ fn paired_theme_id(id: &str, dark: bool) -> &str {
     id
 }
 
-fn gnome_interface_settings() -> Option<gio::Settings> {
-    let source = gio::SettingsSchemaSource::default()?;
-    let schema = source.lookup(GNOME_INTERFACE_SCHEMA, true)?;
-    schema
-        .has_key(GNOME_COLOR_SCHEME_KEY)
-        .then(|| gio::Settings::new(GNOME_INTERFACE_SCHEMA))
-}
-
-fn gnome_prefers_dark(settings: &gio::Settings) -> bool {
-    settings.string(GNOME_COLOR_SCHEME_KEY) == "prefer-dark"
-}
-
-fn install_watches(gnome: &Option<gio::Settings>, later: Later<App>) -> Vec<LoadHandle> {
-    if let Some(settings) = gnome {
-        let queue = later.clone();
-        settings.connect_changed(Some(GNOME_COLOR_SCHEME_KEY), move |settings, _| {
-            let dark = gnome_prefers_dark(settings);
-            queue.then(move |app: &mut App, tx: &mut Tx| {
-                if app.window.themes_mut().update_system_dark(dark) {
-                    crate::shell::follow_look_tx(app, tx);
-                    return true;
-                }
-                false
-            });
-        });
-    }
+fn install_watches(later: Later<App>) -> Vec<LoadHandle> {
     let mut watches = Vec::new();
     let custom_later = later.clone();
     let custom_live = later.clone();
