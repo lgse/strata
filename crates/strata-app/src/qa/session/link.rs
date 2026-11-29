@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
 use rune::AppHandle;
 use serde_json::Value;
 
-use super::super::{stage, tree::Drawn};
+use super::super::{elements, stage, tree::Drawn};
 use crate::App;
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
@@ -25,6 +29,9 @@ pub(super) struct Frame {
 pub(super) struct Frames {
     latest: Mutex<Option<Arc<Frame>>>,
     drawn: Condvar,
+    /// One-shot request from `{"query": "elements"}`; zero cost on ordinary frames.
+    capture_elements: AtomicBool,
+    elements: Mutex<Option<Value>>,
 }
 
 impl Frames {
@@ -35,6 +42,12 @@ impl Frames {
             &runtime.state,
             &runtime.accessibility_tree(),
         );
+        if self.capture_elements.load(Ordering::Acquire)
+            && self.capture_elements.swap(false, Ordering::AcqRel)
+        {
+            let captured = elements::from_runtime(runtime);
+            *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = Some(captured);
+        }
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         let serial = latest.as_ref().map_or(1, |frame| frame.serial + 1);
         *latest = Some(Arc::new(Frame {
@@ -43,6 +56,18 @@ impl Frames {
             drawn,
         }));
         self.drawn.notify_all();
+    }
+
+    pub(super) fn request_elements(&self) {
+        *self.elements.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.capture_elements.store(true, Ordering::Release);
+    }
+
+    pub(super) fn take_elements(&self) -> Option<Value> {
+        self.elements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     pub(super) fn latest(&self) -> Option<Arc<Frame>> {

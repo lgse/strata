@@ -217,6 +217,8 @@ pub(super) struct Stage {
     host: Offscreen,
     /// The tree as of the last turn, read when first asked for.
     seen: Option<Rc<Snapshot>>,
+    /// Whether `turn()` settles Rune animations immediately (true by default for QA scenarios).
+    auto_settle: bool,
 }
 
 impl Stage {
@@ -225,7 +227,16 @@ impl Stage {
             root_key,
             host,
             seen: None,
+            auto_settle: true,
         }
+    }
+
+    pub(super) fn set_auto_settle(&mut self, auto_settle: bool) {
+        self.auto_settle = auto_settle;
+    }
+
+    pub(super) fn auto_settle(&self) -> bool {
+        self.auto_settle
     }
 
     pub(super) fn app(&self) -> &App {
@@ -256,6 +267,11 @@ impl Stage {
     }
 
     pub(super) fn turn(&mut self) -> bool {
+        if !self.auto_settle {
+            // While virtual-clock animations are active (`env.animations = true`), idle turns
+            // must not advance wall-clock time between commands; `step_ms` drives the clock.
+            return false;
+        }
         let host = self.host();
         let worked = host.turn();
         if worked {
@@ -265,6 +281,10 @@ impl Stage {
     }
 
     pub(super) fn settle(&mut self) {
+        if !self.auto_settle {
+            self.host().step_virtual(0.0);
+            return;
+        }
         let deadline = Instant::now() + SETTLE_LIMIT;
         while self.turn() && Instant::now() < deadline {}
     }

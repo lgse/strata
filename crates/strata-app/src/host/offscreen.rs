@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(test, feature = "qa"))]
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime, WindowOptions};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
 use crate::{App, commands, menus, settings::Saved, shell, slots::Entry, startup::UiThread};
+
+#[cfg(any(test, feature = "qa"))]
+pub(crate) mod snap;
 
 /// `AppSpec` needs a plain function; `App::init` supplies the state, so Rune never calls it.
 fn unused() -> App {
@@ -44,6 +49,8 @@ pub(crate) struct Offscreen {
     context: glib::MainContext,
     stepped: Instant,
     ui: UiThread,
+    #[cfg(any(test, feature = "qa"))]
+    gpu: Option<snap::OffscreenGpu>,
 }
 
 impl Offscreen {
@@ -85,6 +92,8 @@ impl Offscreen {
             context: glib::MainContext::default(),
             stepped: Instant::now(),
             ui,
+            #[cfg(any(test, feature = "qa"))]
+            gpu: None,
         }
     }
 
@@ -130,6 +139,32 @@ impl Offscreen {
     /// Rune's side of the host: where input goes in, and the tree comes out.
     pub(crate) fn runtime(&mut self) -> &mut Runtime<App> {
         &mut self.runtime
+    }
+
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn runtime_ref(&self) -> &Runtime<App> {
+        &self.runtime
+    }
+
+    /// Captures the current offscreen window to a PNG file, initializing the GPU lazily on first call.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn snap_png(
+        &mut self,
+        path: &Path,
+        scale_override: Option<f32>,
+    ) -> Result<snap::SnapMeta, String> {
+        snap::capture(&mut self.gpu, &mut self.runtime, path, scale_override)
+    }
+
+    /// Advances the virtual clock by `dt_secs` after pumping ready GLib callbacks, without
+    /// calling `settle_all()` or sleeping wall time. Returns whether Rune is still animating.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn step_virtual(&mut self, dt_secs: f64) -> bool {
+        shell::publish(&mut self.runtime.state);
+        let _ = self.dispatch_ready();
+        let animating = self.runtime.frame(dt_secs);
+        self.stepped = Instant::now();
+        animating
     }
 
     pub(crate) fn modifiers(&mut self, mods: Mods) {

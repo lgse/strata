@@ -37,6 +37,8 @@ pub(crate) use chrome::header_commands;
 pub(crate) use chrome::{Face, close_window, header_last, restart_application, view};
 use chrome::{Labels, close_window_for_restart};
 pub(crate) use held::{held_modifiers, modifiers};
+#[cfg(any(test, feature = "qa"))]
+pub(crate) use preferences::set_system_dark;
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
     follow_another_window, follow_look, follow_look_tx, language_restart_required, reload_omarchy,
@@ -452,6 +454,13 @@ pub(crate) fn saved_previewing(app: &App) -> bool {
 pub(crate) fn disable_animations(app: &mut App) {
     app.window.animations_allowed = false;
     app.look.animations = false;
+}
+
+/// Sets whether the host allows motion and re-resolves the active look.
+#[cfg(any(test, feature = "qa"))]
+pub(crate) fn set_animations_allowed(app: &mut App, allowed: bool) {
+    app.window.animations_allowed = allowed;
+    follow_look(app);
 }
 
 /// The saved settings as they are now, for a build or a reader that does not change them.

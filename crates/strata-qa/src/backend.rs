@@ -157,6 +157,11 @@ pub trait Backend {
     /// The tree a failed wait reports and the `tree` query returns.
     fn dump(&self, window: &Self::Node) -> String;
 
+    /// The drawn Rune element tree for `window`, as JSON (`{"query": "elements"}`).
+    fn elements(&self, _window: &Self::Node) -> Result<serde_json::Value, String> {
+        Err("query elements is not supported on this target".to_owned())
+    }
+
     /// Returns once the window has painted a frame, or at once if it has nothing to paint.
     async fn settle(&self, window: &Self::Node);
     /// Lets the application run for this long.

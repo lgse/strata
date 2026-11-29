@@ -828,7 +828,8 @@ fn execute(scenario: &Scenario, run: &Run, manifest: &Manifest) -> Outcome {
         }
         let _ = fs::create_dir_all(&artifacts);
         let with_tree = outcome.last_tree.is_some();
-        if let Err(error) = screen::take_last(&artifacts.join("screenshot.png"), with_tree) {
+        let live = application.responsive.then_some(&mut application);
+        if let Err(error) = screen::take_last(live, &artifacts.join("screenshot.png"), with_tree) {
             outcome.errors.push(format!("artifacts: {error}"));
         }
     }

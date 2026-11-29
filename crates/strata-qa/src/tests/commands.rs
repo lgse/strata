@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde_json::json;
 
 use super::{
     super::{
         Accessor, At, COMMANDS, Check, Chord, ClipboardContent, ClipboardOffer, ClipboardOffers,
-        Command, EntryTarget, Keymap, Modifier, Offset, Predicate, Presence, Query, StateName,
-        Target, TextMatch, changed_keys, parse_command, parse_request,
+        Command, EntryTarget, EnvUpdate, Keymap, Modifier, Offset, Predicate, Presence, Query,
+        StateName, Target, TextMatch, ThemeMode, changed_keys, parse_command, parse_request,
     },
     predicate,
 };
@@ -694,4 +694,99 @@ fn only_the_runner_asks_for_the_invariants_and_with_nothing_else() {
     }
     assert!(parse_command(r#"{"invariants":{}}"#).is_err());
     assert!(!COMMANDS.contains(&"invariants"));
+}
+
+#[test]
+fn query_elements_parses_and_commands_stay_frozen_at_35() {
+    assert_eq!(COMMANDS.len(), 35);
+    assert_eq!(
+        parse_command(r#"{"query":"elements"}"#),
+        Ok(Command::Query(Query::Elements))
+    );
+    for excluded in ["snap", "env", "step_ms"] {
+        assert!(
+            !COMMANDS.contains(&excluded),
+            "{excluded} must stay request-only"
+        );
+    }
+}
+
+#[test]
+fn snap_env_and_step_ms_are_parse_request_only_and_validated() {
+    assert_eq!(
+        parse_request(r#"{"snap":"/tmp/out.png"}"#),
+        Ok(Command::Snap {
+            path: PathBuf::from("/tmp/out.png"),
+            scale: None,
+        })
+    );
+    assert_eq!(
+        parse_request(r#"{"snap":{"path":"/tmp/out.png","scale":2.0}}"#),
+        Ok(Command::Snap {
+            path: PathBuf::from("/tmp/out.png"),
+            scale: Some(2.0),
+        })
+    );
+    assert_eq!(
+        parse_request(
+            r#"{"env":{"theme":"light","scale":1.5,"reduced_motion":false,"animations":true}}"#
+        ),
+        Ok(Command::Env(EnvUpdate {
+            theme: Some(ThemeMode::Light),
+            scale: Some(1.5),
+            reduced_motion: Some(false),
+            animations: Some(true),
+        }))
+    );
+    assert_eq!(
+        parse_request(r#"{"env":{"theme":"dark"}}"#),
+        Ok(Command::Env(EnvUpdate {
+            theme: Some(ThemeMode::Dark),
+            ..EnvUpdate::default()
+        }))
+    );
+    assert_eq!(
+        parse_request(r#"{"step_ms":16}"#),
+        Ok(Command::StepMs { ms: 16, frames: 1 })
+    );
+    assert_eq!(
+        parse_request(r#"{"step_ms":{"ms":100,"frames":6}}"#),
+        Ok(Command::StepMs { ms: 100, frames: 6 })
+    );
+    assert_eq!(
+        parse_request(r#"{"step_ms":{"ms":0}}"#),
+        Ok(Command::StepMs { ms: 0, frames: 1 })
+    );
+
+    for request_only in [
+        r#"{"snap":"/tmp/out.png"}"#,
+        r#"{"env":{"theme":"light"}}"#,
+        r#"{"step_ms":16}"#,
+    ] {
+        assert!(
+            parse_command(request_only).is_err(),
+            "parse_command must reject {request_only}"
+        );
+    }
+
+    for (invalid, expected) in [
+        (r#"{"snap":""}"#, "snap"),
+        (r#"{"snap":{"path":""}}"#, "snap"),
+        (r#"{"snap":{"path":"/tmp/a.png","scale":0.0}}"#, "snap"),
+        (r#"{"snap":{"path":"/tmp/a.png","scale":-1.0}}"#, "snap"),
+        (r#"{"snap":{"path":"/tmp/a.png","scale":9.0}}"#, "snap"),
+        (r#"{"snap":"/tmp/a.png","key":"Down"}"#, "snap"),
+        (r#"{"env":{}}"#, "env"),
+        (r#"{"env":{"theme":"sepia"}}"#, "env"),
+        (r#"{"env":{"scale":0.0}}"#, "env"),
+        (r#"{"env":{"scale":8.5}}"#, "env"),
+        (r#"{"env":{"unknown":true}}"#, "env"),
+        (r#"{"env":{"theme":"dark"},"key":"Down"}"#, "env"),
+        (r#"{"step_ms":{"ms":16,"frames":0}}"#, "step_ms"),
+        (r#"{"step_ms":-1}"#, "step_ms"),
+        (r#"{"step_ms":16,"key":"Down"}"#, "step_ms"),
+    ] {
+        let error = parse_request(invalid).expect_err("invalid request should be rejected");
+        assert!(error.contains(expected), "{invalid}: {error}");
+    }
 }

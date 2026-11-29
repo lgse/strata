@@ -23,7 +23,7 @@ use crate::{
     run::Outcome,
     runner_steps::{EachStep, ProcStep},
     scenario::{Header, Image, Scenario, load_scenario},
-    screen::{DREW_NOTHING, closing_text, step_text, write_offscreen},
+    screen::{DREW_NOTHING, closing_text, snap_succeeded, step_text, take_last, write_offscreen},
     steps::{
         check_step, flag_names, increment, run_steps, slice, stem, substitute_notes,
         unknown_variable,
@@ -866,4 +866,20 @@ pub(crate) fn a_rune_screen_is_its_tree_as_text_beside_the_image_it_cannot_take(
         closing_text(false).contains("no tree.txt"),
         "no file is named that the run did not write"
     );
+
+    // Snap success requires both `ok: true` and an existing PNG at `destination`.
+    let shot = directory.path().join("snap.png");
+    assert!(!snap_succeeded(&json!({ "ok": true }), &shot));
+    fs::write(&shot, b"\x89PNG\r\n\x1a\n").expect("png bytes");
+    assert!(snap_succeeded(&json!({ "ok": true }), &shot));
+    assert!(!snap_succeeded(
+        &json!({ "ok": false, "error": "no GPU" }),
+        &shot
+    ));
+
+    // When no live application is available, `take_last` falls back to the `.txt` note.
+    let closing = directory.path().join("closing.png");
+    take_last(None, &closing, false).expect("fallback text");
+    assert!(!closing.exists());
+    assert!(directory.path().join("closing.txt").is_file());
 }
