@@ -159,6 +159,7 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
     let sort = strata_desktop::settings::sort_preferences(&saved);
     sync_default_preferences(app, sort);
     sync_freshness(app);
+    crate::settings_dialog::sync_update_preferences(app);
     super::refresh_worn(app);
     true
 }

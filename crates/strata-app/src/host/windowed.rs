@@ -157,6 +157,7 @@ fn focused(app: &mut App, focused: bool, _: &mut Tx) {
 
 /// What the process holds for all its windows goes with the last.
 fn shut_down() {
+    crate::settings_dialog::shutdown_updates();
     crate::dnd::shutdown();
     crate::clipboard::shutdown();
     application::release();
