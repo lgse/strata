@@ -42,7 +42,7 @@ const PAUSED_IDLE: f64 = 30.0;
 const RESIZE_DELAY: f64 = 0.25;
 /// How often the pump drains the worker's events.
 const PUMP_INTERVAL: Duration = Duration::from_millis(8);
-/// How often a waiting player looks again: before its start, or for a retry.
+/// How often a waiting player polls while a cancelled worker finishes.
 const WAITING: Duration = Duration::from_millis(16);
 
 /// What a pump hands the app: the events of one session, in order.
@@ -169,6 +169,10 @@ impl StreamError {
         }
     }
 
+    fn is_busy(&self) -> bool {
+        matches!(self, Self::Busy(_))
+    }
+
     fn is_fatal(&self) -> bool {
         matches!(self, Self::Fatal(_))
     }
@@ -211,6 +215,7 @@ pub(super) struct Stream {
     playing: bool,
     ended: bool,
     paused_at: Option<f64>,
+    suspended: bool,
     dormant: bool,
     resized_at: Option<f64>,
     looped: bool,
@@ -255,6 +260,7 @@ impl Stream {
             playing: false,
             ended: false,
             paused_at: Some(now),
+            suspended: false,
             dormant: false,
             resized_at: None,
             looped: false,
@@ -324,8 +330,16 @@ impl Stream {
         self.error.as_ref().map(StreamError::message)
     }
 
+    fn is_busy(&self) -> bool {
+        self.error.as_ref().is_some_and(StreamError::is_busy)
+    }
+
     fn has_fatal_error(&self) -> bool {
         self.error.as_ref().is_some_and(StreamError::is_fatal)
+    }
+
+    pub(super) fn now(&self) -> f64 {
+        self.now
     }
 
     pub(super) fn has_video(&self) -> bool {
@@ -354,7 +368,8 @@ impl Stream {
         self.playing
     }
 
-    pub(super) fn play(&mut self) {
+    pub(super) fn play(&mut self, now: f64) {
+        self.now = now;
         if self.has_fatal_error() {
             return;
         }
@@ -389,7 +404,8 @@ impl Stream {
         }
     }
 
-    pub(super) fn pause(&mut self) {
+    pub(super) fn pause(&mut self, now: f64) {
+        self.now = now;
         self.capture();
         self.playing = false;
         self.anchor = None;
@@ -399,9 +415,22 @@ impl Stream {
         }
     }
 
-    pub(super) fn suspend(&mut self) {
+    pub(super) fn suspend(&mut self, now: f64) {
+        self.suspended = true;
         self.resized_at = None;
-        self.pause();
+        self.pause(now);
+    }
+
+    pub(super) fn resume(&mut self, now: f64) -> bool {
+        self.now = now;
+        self.suspended = false;
+        if let Some((tick, _)) = self.restart
+            && self.is_busy()
+        {
+            self.restart = Some((tick, now));
+            return true;
+        }
+        false
     }
 
     pub(super) fn seek(&mut self, to: Duration, now: f64) {
@@ -533,7 +562,14 @@ impl Stream {
         let Some((tick, after)) = self.restart else {
             return;
         };
-        if self.now < after || !self.stopping_cleared() {
+        if self.suspended && self.is_busy() {
+            return;
+        }
+        if self.now < after {
+            tx.wake_after(Duration::from_secs_f64((after - self.now).max(0.0)));
+            return;
+        }
+        if !self.stopping_cleared() {
             tx.wake_after(WAITING);
             return;
         }
@@ -569,14 +605,16 @@ impl Stream {
         if self.starting.is_some_and(|at| self.now - at < START_RETRY) {
             tracing::debug!(error, "sandboxed media start deferred");
             self.restart = Some((tick, self.now + START_DWELL));
-            tx.wake_after(WAITING);
+            tx.wake_after(Duration::from_secs_f64(START_DWELL));
             return;
         }
         if is_busy_error(&error) {
             tracing::debug!(error, "sandboxed media preview busy; retrying");
             self.error = Some(StreamError::Busy(error));
             self.restart = Some((tick, self.now + BUSY_RETRY));
-            tx.wake_after(WAITING);
+            if !self.suspended {
+                tx.wake_after(Duration::from_secs_f64(BUSY_RETRY));
+            }
             return;
         }
         self.fail(error);

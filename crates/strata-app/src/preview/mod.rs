@@ -540,7 +540,7 @@ fn suspend_drawer(app: &mut App, tx: &mut Tx) {
     }
     match &mut app.preview.viewer {
         Viewer::Media(media) => {
-            if media.suspend() {
+            if media.suspend(tx.clock()) {
                 tx.wake_after(std::time::Duration::ZERO);
             }
         }
@@ -564,7 +564,7 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
         return;
     }
     if let Viewer::Media(media) = &mut app.preview.viewer
-        && media.resume()
+        && media.resume(tx.clock())
     {
         tx.wake_after(std::time::Duration::ZERO);
     }

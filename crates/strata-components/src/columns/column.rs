@@ -228,9 +228,7 @@ fn edge<S: 'static>(sh: &Rc<Shared<S>>, st: &ColumnsState, spec: EdgeSpec<'_>, l
             } else if st.edge_lit == Some(depth) {
                 st.edge_lit = None;
             }
-            if depth + 1 != st.columns.len() {
-                tx.live_only();
-            }
+            tx.live_only();
         })
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
             resize(&drag, s, serial, d, scale, tx);

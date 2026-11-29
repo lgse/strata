@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use strata_preview::sandbox::Cancellation;
 
-use super::{decode_in_sandbox, download_icon, fetch_icon_bytes, read_icon, render};
+use super::{download_icon, fetch, fetch_icon_bytes, read_icon, render_bytes};
 
 fn sample_png() -> Vec<u8> {
     let mut png = Vec::new();
@@ -46,8 +46,8 @@ fn cancelled_camera_thumbnail_stops_before_touching_gio_or_sandbox() {
             cancellation.cancel();
 
             let error = context
-                .block_on(render("gphoto2://camera/DCIM/IMG_0001.JPG", &cancellation))
-                .expect_err("cancelled render");
+                .block_on(fetch("gphoto2://camera/DCIM/IMG_0001.JPG", &cancellation))
+                .expect_err("cancelled fetch");
             assert!(error.contains("cancelled"), "unexpected error: {error}");
 
             let missing = gio::File::for_uri("gphoto2://camera/DCIM/IMG_0001.JPG");
@@ -56,9 +56,8 @@ fn cancelled_camera_thumbnail_stops_before_touching_gio_or_sandbox() {
                 .expect_err("cancelled fetch");
             assert!(error.contains("cancelled"), "unexpected error: {error}");
 
-            let error = context
-                .block_on(decode_in_sandbox(sample_png(), cancellation))
-                .expect_err("cancelled sandbox decode");
+            let error =
+                render_bytes(&sample_png(), &cancellation).expect_err("cancelled sandbox decode");
             assert!(error.contains("cancelled"), "unexpected error: {error}");
         })
         .expect("thread default context");

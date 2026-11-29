@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -1290,14 +1290,19 @@ fn video_ambient_glow_lights_on_frames_skips_non_video_and_clears_on_switch_or_c
 }
 
 fn send_suspend(host: &mut Offscreen, suspended: bool) {
-    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-        super::super::on_intent(
-            app,
-            strata_components::preview_drawer::DrawerIntent::Suspend(suspended),
-            tx,
-        );
+    let size = if suspended {
+        (360.0, 900.0)
+    } else {
+        (1440.0, 900.0)
+    };
+    host.runtime().set_viewport(size, 1.0);
+    let settled = host.run_until(PATIENCE, |host| {
+        host.app().preview.drawer.is_suspended() == suspended
     });
-    host.turn();
+    assert!(
+        settled,
+        "drawer should reach suspended={suspended} via layout"
+    );
 }
 
 #[test]
@@ -1353,20 +1358,24 @@ fn suspending_drawer_pauses_active_media_and_resumes_cleanly_without_leaking() {
                 "manually paused media does not start playing on unsuspend"
             );
 
-            // Switching files while suspended drops the old viewer without leaking playback.
+            // Switching files while suspended drops the old viewer and defers loading until unsuspend.
             play_pause(&mut host);
             shows(&mut host, MediaState::playing, "playing again");
             send_suspend(&mut host, true);
             shows(&mut host, |s| !s.playing(), "paused on second suspend");
             select(&mut host, &Location::local(folder.path().join("beta.mp4")));
+            assert!(
+                host.run_until(PATIENCE, |host| state(host).is_none()),
+                "switching files while suspended drops the old viewer"
+            );
+            send_suspend(&mut host, false);
             provider.wait_for(&mut host, 1);
             provider.answer_as(1, "video/mp4", sandboxed(folder.path().join("beta.mp4")));
             shows(
                 &mut host,
                 |s| s.clip().name == "beta.mp4" && s.has_frame(),
-                "beta loaded",
+                "beta loaded on unsuspend",
             );
-            send_suspend(&mut host, false);
             dwell(&mut host, Duration::from_millis(100));
             assert!(
                 state(&host).is_some_and(|s| !s.playing()),
@@ -1376,10 +1385,136 @@ fn suspending_drawer_pauses_active_media_and_resumes_cleanly_without_leaking() {
     );
 }
 
+#[test]
+fn silent_video_does_not_jump_forward_when_unsuspended_after_clock_advances() {
+    hosted(
+        MODULE,
+        "media::silent_video_does_not_jump_forward_when_unsuspended_after_clock_advances",
+        |mut host| {
+            decode_with(ten_seconds);
+            let (_provider, _folder) =
+                open(&mut host, &[("silent.mp4", MP4)], "silent.mp4", "video/mp4");
+            shows(&mut host, MediaState::has_frame, "silent video ready");
+
+            play_pause(&mut host);
+            shows(
+                &mut host,
+                |s| s.playing() && s.position() >= Duration::from_millis(150),
+                "silent video advances on wall clock",
+            );
+
+            send_suspend(&mut host, true);
+            shows(&mut host, |s| !s.playing(), "paused when suspended");
+            let frozen_at = state(&host).expect("media state").position();
+
+            // Advance the virtual clock while suspended without polling, then deliver
+            // DrawerIntent::Suspend(false) before preview::poll can refresh stream.now.
+            host.runtime().clock += 3.0;
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                super::super::on_intent(
+                    app,
+                    strata_components::preview_drawer::DrawerIntent::Suspend(false),
+                    tx,
+                );
+            });
+            send_suspend(&mut host, false);
+            shows(&mut host, MediaState::playing, "resumed on unsuspend");
+            let resumed_at = state(&host).expect("media state").position();
+            assert!(
+                resumed_at < frozen_at + Duration::from_secs(1),
+                "unsuspend should resume near {frozen_at:?}, not jump to {resumed_at:?}"
+            );
+            shows(
+                &mut host,
+                |s| s.position() > resumed_at + Duration::from_millis(100),
+                "clock advances normally after unsuspend",
+            );
+        },
+    );
+}
+
+#[test]
+fn suspended_drawer_defers_autoplay_and_play_intent_until_unsuspended() {
+    hosted(
+        MODULE,
+        "media::suspended_drawer_defers_autoplay_and_play_intent_until_unsuspended",
+        |mut host| {
+            decode_with(ten_seconds);
+            let (_provider, folder) =
+                open(&mut host, &[("alpha.mp4", MP4)], "alpha.mp4", "video/mp4");
+            shows(&mut host, MediaState::has_frame, "video ready");
+            assert!(state(&host).is_some_and(|s| !s.playing()));
+
+            // MediaIntent::Play while drawer is suspended defers playback until unsuspend.
+            send_suspend(&mut host, true);
+            assert!(host.app().preview.drawer.is_suspended());
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert!(super::super::media::command(
+                    app,
+                    strata_components::media_player::MediaCommand::PlayPause,
+                    tx,
+                ));
+            });
+            dwell(&mut host, Duration::from_millis(120));
+            assert!(
+                state(&host).is_some_and(|s| !s.playing()),
+                "MediaIntent::Play stays paused while drawer is suspended"
+            );
+            send_suspend(&mut host, false);
+            shows(
+                &mut host,
+                MediaState::playing,
+                "deferred play intent starts on unsuspend",
+            );
+
+            // Autoplay media arriving while drawer is suspended defers playback until unsuspend.
+            send_suspend(&mut host, true);
+            assert!(host.app().preview.drawer.is_suspended());
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                crate::shell::saved(app).change(|prefs| prefs.preview_autoplay = true);
+                let entry = app.preview.current.clone().expect("current preview entry");
+                let media = SandboxedMedia {
+                    path: folder.path().join("alpha.mp4"),
+                    size: strata_fs::services::MediaPreviewSize::new(320, 180),
+                    backend: MediaPreviewBackend::Software,
+                    input_owner: None,
+                    audio_only: false,
+                };
+                app.preview.viewer.stop();
+                app.preview.viewer = super::super::media::ready(
+                    app,
+                    super::super::media::Arrived {
+                        entry,
+                        content_type: "video/mp4".to_owned(),
+                        media,
+                    },
+                    tx,
+                );
+            });
+            shows(
+                &mut host,
+                |s| s.has_frame() && !s.playing(),
+                "autoplay stays paused while suspended",
+            );
+            send_suspend(&mut host, false);
+            shows(
+                &mut host,
+                MediaState::playing,
+                "deferred autoplay starts on unsuspend",
+            );
+        },
+    );
+}
+
 thread_local! {
     static SEEK_SPAWNS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
-    static BUSY_GATE: AtomicBool = const { AtomicBool::new(false) };
+    static START_MODE: AtomicU8 = const { AtomicU8::new(0) };
+    static START_ATTEMPTS: AtomicUsize = const { AtomicUsize::new(0) };
 }
+
+const START_OK: u8 = 0;
+const START_BUSY: u8 = 1;
+const START_FATAL: u8 = 2;
 
 fn recording_sixty_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
     SEEK_SPAWNS.with_borrow_mut(|ticks| ticks.push(start_tick));
@@ -1393,10 +1528,12 @@ fn recording_sixty_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session
 }
 
 fn gated_busy_ten_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    if BUSY_GATE.with(|gate| gate.load(Ordering::Acquire)) {
-        return Err(strata_preview::sandbox::media::BUSY_ERROR.to_owned());
+    START_ATTEMPTS.with(|count| count.fetch_add(1, Ordering::AcqRel));
+    match START_MODE.with(|mode| mode.load(Ordering::Acquire)) {
+        START_BUSY => Err(strata_preview::sandbox::media::BUSY_ERROR.to_owned()),
+        START_FATAL => Err("Unsupported video codec".to_owned()),
+        _ => ten_seconds_inner(start_tick),
     }
-    ten_seconds_inner(start_tick)
 }
 
 fn ten_seconds_inner(start_tick: u32) -> Result<Session, String> {
@@ -1463,7 +1600,7 @@ fn transient_busy_error_recovers_instead_of_latching() {
         MODULE,
         "media::transient_busy_error_recovers_instead_of_latching",
         |mut host| {
-            BUSY_GATE.with(|gate| gate.store(false, Ordering::Release));
+            START_MODE.with(|mode| mode.store(START_OK, Ordering::Release));
             decode_with(gated_busy_ten_seconds);
             let (_provider, _folder) =
                 open(&mut host, &[("clip.mp4", MP4)], "clip.mp4", "video/mp4");
@@ -1474,7 +1611,7 @@ fn transient_busy_error_recovers_instead_of_latching() {
             );
 
             // Simulate all four worker slots busy during a seek.
-            BUSY_GATE.with(|gate| gate.store(true, Ordering::Release));
+            START_MODE.with(|mode| mode.store(START_BUSY, Ordering::Release));
             press(&mut host, Key::Right, Mods::default());
             press(&mut host, Key::Right, Mods::default());
             shows(
@@ -1487,7 +1624,7 @@ fn transient_busy_error_recovers_instead_of_latching() {
             );
 
             // Once a worker slot frees up, the player clears the error and recovers cleanly.
-            BUSY_GATE.with(|gate| gate.store(false, Ordering::Release));
+            START_MODE.with(|mode| mode.store(START_OK, Ordering::Release));
             shows(
                 &mut host,
                 |s| s.error().is_none() && s.position() >= Duration::from_secs(5),
@@ -1497,6 +1634,62 @@ fn transient_busy_error_recovers_instead_of_latching() {
             // Playback works normally after recovery.
             play_pause(&mut host);
             shows(&mut host, MediaState::playing, "plays after busy recovery");
+        },
+    );
+}
+
+#[test]
+fn busy_error_defers_while_suspended_and_updates_when_retry_turns_fatal() {
+    hosted(
+        MODULE,
+        "media::busy_error_defers_while_suspended_and_updates_when_retry_turns_fatal",
+        |mut host| {
+            START_MODE.with(|mode| mode.store(START_OK, Ordering::Release));
+            START_ATTEMPTS.with(|count| count.store(0, Ordering::Release));
+            decode_with(gated_busy_ten_seconds);
+            let (_provider, _folder) =
+                open(&mut host, &[("clip.mp4", MP4)], "clip.mp4", "video/mp4");
+            shows(
+                &mut host,
+                |s| s.has_frame() && s.duration() == Some(Duration::from_secs(10)),
+                "initial frame ready",
+            );
+
+            START_MODE.with(|mode| mode.store(START_BUSY, Ordering::Release));
+            press(&mut host, Key::Right, Mods::default());
+            press(&mut host, Key::Right, Mods::default());
+            shows(
+                &mut host,
+                |s| {
+                    s.error()
+                        .is_some_and(|e| e.detail.contains("Media previews are busy"))
+                },
+                "busy error surfaced after retry window",
+            );
+
+            // Suspending pauses busy retries so a hidden drawer does not poll workers.
+            send_suspend(&mut host, true);
+            let attempts_when_suspended =
+                START_ATTEMPTS.with(|count| count.load(Ordering::Acquire));
+            dwell(&mut host, Duration::from_millis(350));
+            assert_eq!(
+                START_ATTEMPTS.with(|count| count.load(Ordering::Acquire)),
+                attempts_when_suspended,
+                "busy retries must stay deferred while drawer is suspended"
+            );
+
+            // When unsuspend re-arms retry and the decoder now fails fatally, the fatal text
+            // replaces the busy text instead of latching it.
+            START_MODE.with(|mode| mode.store(START_FATAL, Ordering::Release));
+            send_suspend(&mut host, false);
+            shows(
+                &mut host,
+                |s| {
+                    s.error()
+                        .is_some_and(|e| e.detail.contains("Unsupported video codec"))
+                },
+                "fatal error replaces stale busy error on retry",
+            );
         },
     );
 }
