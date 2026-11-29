@@ -8,6 +8,26 @@ drive `strata --qa` inside the pinned container image (offscreen by default, or 
 private headless `sway` compositor for `"host": "session"` runs) and verify both
 interface state and filesystem outcomes.
 
+## Choosing a testing layer
+
+Pick the lightest layer that directly exercises the behavior you changed:
+
+| What you are verifying | Tool / Layer | Why |
+| --- | --- | --- |
+| State machines, keyboard routing, focus rules, dialogs, preferences, `on_field_menu`, `Browser` + `Offscreen` integration, `rune::motion_gate` checks, `FxCompositor`, IME, gestures | **Headless Rust tests** (`mise run test <filter>`) | Millisecond virtual-clock runs, type-safe, zero DSL boilerplate, direct access to `Offscreen`, `Runtime<App>`, `ElementInfo`, and `rune::motion_gate`. |
+| Visual inspection of UI changes, light/dark/HiDPI snaps, animation filmstrips (`--strip`), demo videos (`--video`), motion-lint traces (`--trace`), `--cpu-boot`, `--first-pixels` | **Rune native headless CLI** (`./scripts/rune-tool.sh`) | Uses Rune's real compositor, virtual clock, keycap/pointer overlays, and FFmpeg pipeline inside the pinned container. |
+| Interactive exploratory debugging, reproducing a bug step-by-step, checking accessibility names/focus alongside screenshots and element JSON | **Interactive QA drive** (`./scripts/qa-drive.sh` with `screenshot`, `{"query":"elements"}`, `{"env":...}`, `{"step_ms":...}`) | Stateful session with live `exec` filesystem mutations, `restart`, `prefs`, accessibility tree, element JSON, and on-demand PNG screenshots. |
+| End-to-end user workflows across views, layouts, restarts, trash, archives, portal, and `session` sway runs | **JSONL QA scenarios** (`./scripts/qa.sh`) | Existing end-to-end regression suite; author or update scenarios using the **frozen 35 commands** without growing `strata-qa`. |
+| Wayland/X11 compositor behavior, DnD, clipboard, foreign-parent, real `strata` window lifecycle | **Platform tests** (`mise run test-platform <filter>`) | Private headless `sway` + D-Bus per test. |
+
+Scenario-writable `strata_qa::COMMANDS` (`crates/strata-qa/src/command.rs`) is
+**frozen at 35 commands**. Do not add new scenario DSL commands for Rune-native
+features such as animations, `rune::motion_gate`, custom rendering, IME, or
+gestures: write behavioral unit/integration tests in Rust (`mise run test`,
+respecting `AGENTS.md`'s rule against pixel-geometry/layout assertions) and
+verify visual appearance or motion with `./scripts/rune-tool.sh` or
+`./scripts/qa-drive.sh screenshot`.
+
 ## Running the suites
 
 ```bash
@@ -22,6 +42,7 @@ mise run test-platform window::               # windowed binary tests (host, she
 ./scripts/qa.sh --smoke                       # critical-path QA smoke list (tests/qa/smoke.txt)
 ./scripts/qa.sh copy-leaves-source            # one scenario, all of its runs
 ./scripts/qa.sh arrow-keys-move-focus/columns-arrows  # one run
+./scripts/rune-tool.sh -- --snap target/rune-tool/view.png --size 1200x760 --scale 2
 ```
 
 ### Targeted local validation
@@ -124,8 +145,10 @@ Arch's archive, crates.io, and Rune's repository.
 The recipe is `tests/container/Dockerfile`: a digest-pinned Arch Linux base, a
 dated Arch package snapshot, GLib, Poppler, GDK Pixbuf, Fontconfig, Bubblewrap,
 FFmpeg/ffprobe, ImageMagick + `libheif`, GVfs (for fake devices in QA), `sway`,
-`Xwayland`, `lavapipe` (software Vulkan for headless GPU rendering in session runs),
-`strace` (for the opt-in main-thread I/O audit), and Rust `1.99.1`.
+`Xwayland`, `lavapipe` (software Vulkan for headless GPU rendering in session
+runs, offscreen `snap`/`screenshot` captures, and `strata --rune` /
+`./scripts/rune-tool.sh`), `strace` (for the opt-in main-thread I/O audit), and
+Rust `1.99.1`.
 `scripts/image_inputs.py image-key` hashes those inputs, so changing them selects
 a new base; application edits do not. The runners compile the checked-out
 application and retain Cargo's worktree cache. No host desktop libraries, fonts,
@@ -164,9 +187,9 @@ Nothing of Strata's own is in it. The stage removes what the stubs built with
 `cargo clean -p` for each workspace package, and fails if anything named for
 one is left.
 
-`scripts/qa.sh`, `scripts/qa-drive.sh`, and `scripts/quality.sh` run
-`scripts/dependency_seed.py` in the container before Cargo. It prints one
-`Dependencies:` line saying what it did:
+`scripts/qa.sh`, `scripts/qa-drive.sh`, `scripts/rune-tool.sh`, and
+`scripts/quality.sh` run `scripts/dependency_seed.py` in the container before
+Cargo. It prints one `Dependencies:` line saying what it did:
 
 | The run's cache | What happens |
 | --- | --- |
@@ -305,9 +328,10 @@ STRATA_QA_KEEP_ARTIFACTS=1 ./scripts/qa.sh            # keep artifacts for passi
 ```
 
 `scripts/qa.sh` runs `cargo test --locked --features qa,invariant-checks --test qa`
-inside the pinned image, sharing `target/qa-container` with `scripts/qa-drive.sh`
-and `scripts/qa-mutation.sh` (through `scripts/lib/qa-container.sh`). Because the
-build cache is shared, run them one after another, never concurrently.
+inside the pinned image, sharing `target/qa-container` with `scripts/qa-drive.sh`,
+`scripts/qa-mutation.sh`, and `scripts/rune-tool.sh` (through
+`scripts/lib/qa-container.sh`). Because the build cache is shared, run them one
+after another, never concurrently.
 
 `tests/qa.rs` refuses to start without `STRATA_QA_CONTAINER=1`. A host run
 (`STRATA_QA_HOST=1`) requires explicit owner consent for the task, is labelled
@@ -410,9 +434,11 @@ expected result, `skip` keeps a scenario out of the default run, `cost` orders
 runs longest-first, and `quality` scores the scenario per the `qa-quality` skill.
 
 The runner validates every file before any run starts: unknown header keys are
-rejected, every step passes through `strata-qa`'s parser, and
-`every_scenario_file_is_planned_and_well_formed` checks folder naming, parsing,
-mutation patch existence, and run planning.
+rejected, every step passes through `strata-qa`'s parser (`parse_command`, whose
+scenario-writable `COMMANDS` set is frozen at 35; interactive/runner requests
+such as `snap`, `env`, and `step_ms` are parsed only by `parse_request` and
+rejected in scenario files), and `every_scenario_file_is_planned_and_well_formed`
+checks folder naming, parsing, mutation patch existence, and run planning.
 
 The full reference for headers, variables, steps, `fs` kinds, targets,
 predicates, replies, snapshots, and artifacts is
@@ -474,8 +500,26 @@ python3 scripts/qa_cost.py write target/qa-cost/run-*.log
 Every process command returns one JSON reply carrying the `app` state snapshot,
 and any GLib warning or critical fails the run. A failed run, or every run with
 `STRATA_QA_KEEP_ARTIFACTS=1`, writes `target/qa-artifacts/<scenario>/<run label>/`
-with screenshots (when available), accessibility tree, transcript, application
-and compositor/bus logs, fixture listing, final snapshot, and result.
+with screenshots, accessibility tree, transcript, application and compositor/bus
+logs, fixture listing, final snapshot, and result.
+
+`tests/qa/screen.rs` captures real PNG images (`screenshot.png` on failure or with
+`STRATA_QA_KEEP_ARTIFACTS=1`, and `<name>.png` for `{"screenshot":"<name>.png"}`
+steps) by sending `{"snap": ...}` on **both** hosts:
+
+- **Offscreen host:** lazily initializes a headless Vulkan/wgpu renderer
+  (`crates/strata-app/src/host/offscreen/snap.rs`) on the first `snap` request,
+  so scenarios that take no screenshot pay zero GPU startup cost.
+- **Session host:** captures the headless `sway` output via
+  `wlr-screencopy-unstable-v1` (`crates/strata-app/src/qa/session/screencopy.rs`).
+
+If capture fails (for example, no graphics adapter is available) or the app is
+no longer responsive at the end of a run, `tests/qa/screen.rs` falls back
+gracefully so scenarios never break on capture unavailability: explicit
+`screenshot` steps (`screen::take`) write `<name>.txt` containing the
+accessibility tree dump at that step, while end-of-run `screen::take_last`
+writes `screenshot.txt` as a short note pointing to `tree.txt` (or noting that
+no tree could be read).
 
 ### Driving a session by hand
 
@@ -488,17 +532,48 @@ subcommands run as fast container `exec` calls:
 ```bash
 ./scripts/qa-drive.sh start --tree '{"notes":{"plan.txt":"plan\n"}}' --pref browser_mode=list
 ./scripts/qa-drive.sh send '{"select":{"entry":"notes"}}' '{"query":"state"}'
+./scripts/qa-drive.sh send '{"query":"elements"}' | jq '.result.elements | length'
+./scripts/qa-drive.sh send '{"env":{"theme":"light","scale":2,"reduced_motion":false,"animations":true}}'
+./scripts/qa-drive.sh send '{"step_ms":16}' '{"step_ms":{"ms":100,"frames":6}}'
+./scripts/qa-drive.sh screenshot                              # target/qa-drive/screenshots/shot-001.png
+./scripts/qa-drive.sh screenshot list-light.png --scale 2     # target/qa-drive/screenshots/list-light.png
 ./scripts/qa-drive.sh restart --pref text_size=large
 ./scripts/qa-drive.sh exec 'ls -A; cat "$XDG_CONFIG_HOME/strata/settings.toml"'
 ./scripts/qa-drive.sh log
 ./scripts/qa-drive.sh stop                      # removes the container
 ```
 
-`send` writes each process command on stdin and prints its reply line. Runner
-steps (`fs`, `layout`, `restart`, etc.) are driven by subcommands
-rather than `send`. Every exchange is appended to `target/qa-drive/transcript.jsonl`,
-and logs land in `target/qa-drive/`. Because it shares the
-`target/qa-container` build cache with `scripts/qa.sh`, never run them concurrently.
+`send` writes each process command on stdin and prints its reply line.
+Interactive inspection commands available in a session include:
+
+- **`screenshot [FILENAME.png] [--scale N]`:** captures a PNG of the current
+  offscreen frame via `{"snap": ...}` into `target/qa-drive/screenshots/`
+  (defaulting to `shot-001.png`, `shot-002.png`, ...; optional `--scale` in
+  `(0, 8]`) and prints the repo-relative path.
+- **`{"query":"elements"}`:** returns Rune's full `ElementInfo` JSON
+  (`t`, `viewport`, `scale`, `dark_system`, `reduced_motion`, `animating`,
+  `pointer`, and drawn elements with rects, colors, typography, scroll, hover,
+  press, and motion fields) alongside `{"query":"tree"}`'s accessibility text
+  dump.
+- **`{"env":{...}}`:** live runtime overrides for any combination of
+  `theme` (`"light"` or `"dark"`), `scale` (finite in `(0, 8]`),
+  `reduced_motion` (bool), and `animations` (bool). Setting `"animations":true`
+  disables `Stage` auto-settling so animations can be stepped frame-by-frame.
+  (On the `session` host, only `theme` and `animations` are supported.)
+- **`{"step_ms":N}` / `{"step_ms":{"ms":N,"frames":K}}`:** pumps ready GLib
+  callbacks and advances Rune's virtual clock deterministically by `ms`
+  (`<= 600000`) split across `frames` (`1..=10000`, default `1`) without
+  auto-settling or sleeping wall time, returning `{"t": ..., "animating": ...}`
+  (offscreen host only).
+
+`snap`, `env`, and `step_ms` are interactive `parse_request`-only commands
+(accepted by `qa-drive.sh` and the runner, rejected in scenario files). Runner
+steps (`fs`, `layout`, `restart`, etc.) are driven by subcommands rather than
+`send`. Every exchange is appended to `target/qa-drive/transcript.jsonl`,
+screenshots land in `target/qa-drive/screenshots/`, and logs land in
+`target/qa-drive/`. Because it shares the `target/qa-container` build cache with
+`scripts/qa.sh`, `scripts/qa-mutation.sh`, and `scripts/rune-tool.sh`, never run
+them concurrently.
 
 ### Proving a scenario catches a regression
 
@@ -530,6 +605,100 @@ QA input arrives faster than human interaction. Where that pace exposes a known
 timer window (for example, Columns mirror delay, rename undo publication, or
 deferred progress error detail), the scenario waits explicitly on the expected
 state rather than racing an arbitrary sleep.
+
+## Rune headless tooling (`--rune` mode)
+
+`strata --rune` forwards Rune's native headless rendering, inspection, and
+motion-analysis CLI directly on the `strata` binary (`crates/strata-app/src/rune_tool.rs`):
+
+```text
+strata --rune [DIRECTORY|--plain] [--no-wait-ready] [--wait-ready-ms MS] [--] <rune-flags...>
+```
+
+It is compiled behind the non-default `rune-tooling` Cargo feature (which turns
+on `rune/tooling` and `rune/keys-overlay` with zero extra third-party crates)
+and is also enabled automatically in debug `qa` builds so `./scripts/rune-tool.sh`
+reuses `./scripts/qa.sh`'s debug build cache with no extra `rune` recompilation.
+Release binaries exclude both `--qa` and `--rune`; `.github/workflows/release.yml`
+fails the release build if `"usage: strata --rune"` appears in the binary.
+
+Common Rune flags forwarded verbatim after `--` (run
+`./scripts/rune-tool.sh -- --help` for the full table from
+`rune::tooling::flags()`):
+
+- **Snapshots and trees:** `--snap OUT.png`, `--tree OUT.json`, `--html OUT.html`,
+  `--settle`, `--at SECONDS|mark:NAME`, `--size WxH`, `--scale N`,
+  `--theme dark|light`, `--crop x,y,w,h|KEY`, `--desktop BACKDROP.png`.
+- **Scripts, strips, videos, and motion traces:** `--script FILE.json`,
+  `--trace OUT.jsonl` (`--trace-all`), `--video OUT.mp4|.mov|.webm`,
+  `--strip OUT.png` (`--every K`, `--cols N`), `--out DIR`, `--frames N`,
+  `--start SECONDS`, `--fps N`, `--duration SECONDS|auto`, `--keys [CORNER]`
+  (`--keys-theme auto|light|dark`), `--pointer`, `--realtime`.
+- **Diagnostics:** `--first-pixels`, `--cpu-boot DIR` (`--cpu-boot-threads N`),
+  `--list-scenes`, `--list-windows`.
+
+To prevent accidental windowed launches against a missing or ambient display,
+`strata --rune` refuses invocations without a headless Rune flag unless
+`--window-script` or `--native --trace` is explicitly passed.
+
+### Isolated container runner (`./scripts/rune-tool.sh`)
+
+Run `strata --rune` through `./scripts/rune-tool.sh`, which runs inside the same
+pinned container image as `scripts/qa.sh` (already shipping `lavapipe` software
+Vulkan, `ffmpeg`, `fontconfig`, and `cantarell-fonts` — no image rebuild
+needed). It clears inherited `DISPLAY`, `WAYLAND_DISPLAY`, `NOTIFY_SOCKET`,
+`DBUS_SESSION_BUS_ADDRESS`, and `AT_SPI_BUS_ADDRESS`, seeds a fresh
+`/tmp/rune-tool` HOME/XDG/runtime/shader cache with `NO_AT_BRIDGE=1`,
+`GIO_USE_VFS=local`, `GIO_USE_VOLUME_MONITOR=unix`, and an unreachable session
+bus by default, and writes artifacts under `target/rune-tool/` (build log at
+`target/rune-tool/build.log`). Because it shares `target/qa-container` with
+`scripts/qa.sh`, `scripts/qa-drive.sh`, and `scripts/qa-mutation.sh`, never run
+them concurrently.
+
+```bash
+./scripts/rune-tool.sh -- --snap target/rune-tool/view.png --size 1200x760 --scale 2
+./scripts/rune-tool.sh --pref browser_mode=list -- --tree target/rune-tool/tree.json --settle
+./scripts/rune-tool.sh -- --theme light --snap target/rune-tool/light.png
+./scripts/rune-tool.sh -- --script target/rune-tool/hover.json --video target/rune-tool/demo.mp4 --keys --pointer
+./scripts/rune-tool.sh -- --script target/rune-tool/scroll.json --trace target/rune-tool/motion.jsonl --fps 60
+./scripts/rune-tool.sh -- --help
+```
+
+| Option | Effect |
+| --- | --- |
+| `--tree JSON\|@FILE\|NAME` | Seed a fixture tree (manifest tree name, inline JSON object, or `@FILE`, via `scripts/qa_drive.py`). Cannot be combined with `--dir`. |
+| `--pref KEY=VALUE` | Seed a preference in `settings.toml` (repeatable; JSON or string value). |
+| `--env NAME=VALUE` | Pass an extra environment variable to `strata` (repeatable). |
+| `--dir PATH` | Open an existing directory inside the repository (`/workspace`) instead of a seeded fixture. Cannot be combined with `--tree`. |
+| `--perf` | Build with `cargo build --locked --profile perf --features rune-tooling --bin strata` instead of the default debug `qa,invariant-checks` build. |
+| `--bus` | Start a private session D-Bus for this run instead of an unreachable bus address. |
+| `--no-wait-ready` | Skip waiting for the initial folder listing to finish before frame 0 (useful for inspecting loading states). |
+| `--wait-ready-ms MS` | Wait budget in milliseconds for the initial listing (`1..=600000`, default `10000`). |
+
+Key runtime behaviors in `--rune` mode:
+
+- **Working directory and target:** invoking `strata --rune` directly without a
+  `DIRECTORY` or `--plain` opens the current working directory. Unlike normal
+  launches, `--rune` skips single-instance D-Bus claiming, portal offers, and
+  `chdir("/")`, so relative Rune output paths like `--snap target/rune-tool/view.png`
+  resolve against the working directory. `./scripts/rune-tool.sh` sets `/workspace`
+  as the working directory and passes the seeded fixture (or `--dir` path) as
+  the target directory.
+- **Initial listing settle vs. `--realtime`:** by default, `strata --rune` pumps
+  GLib during startup until the active folder finishes loading (bounded by
+  `--wait-ready-ms`), so `--snap` at default `--at 0` deterministically captures
+  the populated folder. When a `--script` triggers further asynchronous GIO
+  directory loads or thumbnail decoding mid-script, pass `--realtime` so frames
+  pace against wall-clock time while `GlibLoop` delivers completions.
+- **`--theme light|dark` vs. pinned `--pref` theme:** `--theme` applies a
+  non-persisted `ThemeEngine::override_system_dark` polarity override
+  (resolving the active theme's paired light/dark variant, or falling back to
+  `classic-dark`/`classic-light` for unpaired themes) without modifying
+  `settings.toml`'s `mode`. When `./scripts/rune-tool.sh` sees `--pref theme=...`
+  or a non-`system` `--pref mode=...` (for example `--pref theme=nord` or
+  `--pref mode=theme` / `--pref mode=omarchy`; valid `mode` values are
+  `"theme"`, `"system"`, and `"omarchy"`), it sets `STRATA_RUNE_PINNED_THEME=1`
+  so the pinned preference takes precedence over `--theme`.
 
 ## Compositor, D-Bus, and windowed tests (`mise run test-platform`)
 
@@ -629,8 +798,9 @@ the loop stalls past the threshold.
 
 The **QA scenarios** job in `.github/workflows/ci.yml` runs the QA suite in the
 pinned container, verifies the `qa` build contains the QA usage sentinel (which
-the release workflow rejects in release binaries), and uploads `target/qa-artifacts`
-on failure. CI does not run `scripts/qa-mutation.sh`.
+`.github/workflows/release.yml` rejects in release binaries alongside the
+`"usage: strata --rune"` sentinel), and uploads `target/qa-artifacts` on
+failure. CI does not run `scripts/qa-mutation.sh`.
 
 ### Persistent published environments
 

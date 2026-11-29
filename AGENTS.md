@@ -124,15 +124,22 @@ pass before merge.
 
 ## QA scenarios
 
-- Run the `--qa` scenarios only through `./scripts/qa.sh`, and drive the app by
-  hand only through `./scripts/qa-drive.sh`, both inside the pinned container.
-  `tests/qa.rs` refuses to start without `STRATA_QA_CONTAINER=1`.
+- Run the `--qa` scenarios only through `./scripts/qa.sh`, drive the app by
+  hand only through `./scripts/qa-drive.sh`, and run Rune's native headless
+  tooling (`strata --rune`) through `./scripts/rune-tool.sh`, all inside the
+  pinned container. `tests/qa.rs` refuses to start without
+  `STRATA_QA_CONTAINER=1`.
 - A host run (`STRATA_QA_HOST=1`) needs explicit owner consent for that task.
   Record it and the skipped container run in the handoff; it is never
   validation evidence. Do not wire the QA runner into
   `scripts/test-headless.py`. See `docs/testing.md`.
-- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, and `./scripts/qa-mutation.sh`
-  share a build cache; run them one after another, never concurrently.
+- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, `./scripts/qa-mutation.sh`, and
+  `./scripts/rune-tool.sh` share a build cache; run them one after another,
+  never concurrently.
+- Scenario-writable `strata-qa` commands stay frozen at 35 (`snap`, `env`, and
+  `step_ms` are interactive/runner-only). Write new Rune-native animation,
+  motion-gate, rendering, IME, or gesture tests in Rust via `mise run test`, or
+  verify visuals and motion with `./scripts/rune-tool.sh`.
 - A behaviour change updates the QA scenarios that cover it in the same change.
   When a scenario with a `mutation` changes, or its patch in
   `tests/qa/mutations/` stops applying, check it with
