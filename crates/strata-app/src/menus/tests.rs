@@ -961,7 +961,7 @@ fn right_clicking_a_dialog_text_field_opens_the_in_window_field_menu_and_resolve
         &[],
         || {
             let ui = crate::startup::UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::with_field_menu(ui, crate::startup::load_settings());
+            let mut host = Offscreen::new(ui, crate::startup::load_settings());
             let board = rune::clipboard::memory();
             host.runtime().use_clipboard(&board);
             host.runtime().update(|app, tx| {
@@ -1055,7 +1055,7 @@ fn right_clicking_the_location_bar_keeps_editing_open_and_resolves_actions() {
         &[],
         || {
             let ui = crate::startup::UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::with_field_menu(ui, crate::startup::load_settings());
+            let mut host = Offscreen::new(ui, crate::startup::load_settings());
             let board = rune::clipboard::memory();
             host.runtime().use_clipboard(&board);
             let folder = fixture();
@@ -1129,7 +1129,7 @@ fn right_clicking_settings_search_and_number_field_opens_field_menu_without_reve
         &[],
         || {
             let ui = crate::startup::UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::with_field_menu(ui, crate::startup::load_settings());
+            let mut host = Offscreen::new(ui, crate::startup::load_settings());
             host.runtime().update(|app, tx| {
                 commands::run(app, "settings", commands::On::Focus, tx);
             });
