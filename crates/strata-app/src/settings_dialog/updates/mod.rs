@@ -114,13 +114,15 @@ pub(super) struct UpdatesState {
 
 impl UpdatesState {
     pub(super) fn new(prefs: &Preferences) -> Self {
+        let observed = (prefs.check_for_updates, prefs.release_channel());
+        coordinator::seed_observed_preferences(observed);
         Self {
             phase: UpdatePhase::Idle,
             generation: 0,
             method: coordinator::cached_method(),
             detecting_method: false,
             synced_revision: 0,
-            observed_prefs: (prefs.check_for_updates, prefs.release_channel()),
+            observed_prefs: observed,
             #[cfg(test)]
             check_hook: None,
             #[cfg(test)]
@@ -175,6 +177,12 @@ impl UpdatesState {
     }
 }
 
+impl Drop for UpdatesState {
+    fn drop(&mut self) {
+        self.closed();
+    }
+}
+
 pub(super) fn ensure_method_detected(app: &mut App) {
     let state = &mut app.settings_dialog.updates;
     if state.method.is_some() || state.detecting_method {
@@ -210,21 +218,18 @@ pub(super) fn on_updates_page_shown(app: &mut App) {
 }
 
 pub(super) fn sync_observed_preferences(app: &mut App) -> bool {
-    let prefs = shell::preferences(app);
-    let current = (prefs.check_for_updates, prefs.release_channel());
+    let current = shell::live_update_preferences(app);
     let previous = app.settings_dialog.updates.observed_prefs;
-    if current == previous {
-        return false;
-    }
     app.settings_dialog.updates.observed_prefs = current;
-    if previous.0 && !current.0 {
-        coordinator::clear_for_auto_disabled();
+    let transition = coordinator::observe_preferences(current);
+    if matches!(transition, coordinator::ObservedTransition::AutoDisabled) {
         reset_if_not_installing(&mut app.settings_dialog.updates);
-    } else if previous.1 != current.1 {
-        coordinator::clear_for_channel(current.1);
+        return true;
+    }
+    if previous.1 != current.1 {
         reset_if_channel_mismatched(&mut app.settings_dialog.updates, current.1);
     }
-    true
+    !matches!(transition, coordinator::ObservedTransition::Unchanged) || current != previous
 }
 
 fn reset_if_not_installing(state: &mut UpdatesState) {
@@ -250,21 +255,20 @@ fn reset_if_channel_mismatched(state: &mut UpdatesState, channel: Channel) {
     if !keep {
         state.generation = state.generation.saturating_add(1);
         state.phase = UpdatePhase::Idle;
-        state.synced_revision = coordinator::revision();
     }
 }
 
 pub(super) fn sync_from_coordinator(app: &mut App) -> bool {
     let rev = coordinator::revision();
-    let selected = shell::preferences(app).release_channel();
+    let selected = shell::live_update_preferences(app).1;
     let state = &mut app.settings_dialog.updates;
     if state.synced_revision == rev {
         return false;
     }
-    state.synced_revision = rev;
     if state.is_install_underway() || matches!(state.phase, UpdatePhase::Checking { .. }) {
         return false;
     }
+    state.synced_revision = rev;
     apply_coordinator_snapshot(state, selected, coordinator::current())
 }
 
@@ -308,7 +312,8 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
         UpdatePhase::Installing { .. } => poll_install(state),
         _ => false,
     };
-    if state.is_polling() {
+    changed |= sync_from_coordinator(app);
+    if app.settings_dialog.updates.is_polling() {
         tx.wake_after(POLL_INTERVAL);
     }
     changed
@@ -443,11 +448,10 @@ fn apply_install_event(state: &mut UpdatesState, event: UpdateInstall) -> bool {
 }
 
 pub(super) fn start_check(app: &mut App, force: bool, tx: &mut Tx) {
-    let prefs = shell::preferences(app);
-    let selected = prefs.release_channel();
-    let check_for_updates_on = prefs.check_for_updates;
+    let (check_for_updates_on, selected) = shell::live_update_preferences(app);
     let method = app.settings_dialog.updates.effective_method();
     let channel = effective_update_channel(selected, method);
+    coordinator::record_observed_preferences((check_for_updates_on, selected));
     let generation = coordinator::begin_row_check(selected);
     let receiver = spawn_check(&app.settings_dialog.updates, channel, method, force);
     let state = &mut app.settings_dialog.updates;
@@ -535,7 +539,7 @@ fn handle_available_action(app: &mut App, tx: &mut Tx) {
         }
         UpdateMethod::Omarchy => launch_managed_update(app, UpdateMethod::Omarchy),
         UpdateMethod::InPlace => {
-            let channel = shell::preferences(app).release_channel();
+            let channel = shell::live_update_preferences(app).1;
             if !offer_still_eligible(channel, release_kind) {
                 start_check(app, true, tx);
                 return;
@@ -570,8 +574,9 @@ fn start_install(app: &mut App, request: InstallRequest, returns_to_stable: bool
 }
 
 pub(super) fn on_auto_updates_toggled(app: &mut App, enabled: bool, tx: &mut Tx) {
-    let channel = shell::preferences(app).release_channel();
+    let channel = shell::live_update_preferences(app).1;
     app.settings_dialog.updates.observed_prefs = (enabled, channel);
+    coordinator::record_observed_preferences((enabled, channel));
     if !enabled {
         coordinator::clear_for_auto_disabled();
         reset_if_not_installing(&mut app.settings_dialog.updates);
@@ -585,10 +590,10 @@ pub(super) fn on_auto_updates_toggled(app: &mut App, enabled: bool, tx: &mut Tx)
 }
 
 pub(super) fn on_channel_changed(app: &mut App, tx: &mut Tx) {
-    let prefs = shell::preferences(app);
-    let channel = prefs.release_channel();
-    app.settings_dialog.updates.observed_prefs = (prefs.check_for_updates, channel);
-    coordinator::clear_for_channel(channel);
+    let current = shell::live_update_preferences(app);
+    app.settings_dialog.updates.observed_prefs = current;
+    coordinator::record_observed_preferences(current);
+    coordinator::clear_for_channel(current.1);
     if app.settings_dialog.updates.is_install_underway() {
         return;
     }

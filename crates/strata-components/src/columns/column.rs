@@ -219,17 +219,8 @@ fn edge<S: 'static>(sh: &Rc<Shared<S>>, st: &ColumnsState, spec: EdgeSpec<'_>, l
         .hover_group()
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
-            let Some(depth) = depth_of(&lit, s, serial) else {
-                return;
-            };
-            let st = (lit.parts_mut)(s).state;
-            if inside {
-                st.edge_lit = Some(depth);
-            } else if st.edge_lit == Some(depth) {
-                st.edge_lit = None;
-            }
-            if depth + 1 != st.columns.len() {
-                tx.live_only();
+            if let Some(depth) = depth_of(&lit, s, serial) {
+                set_edge_lit((lit.parts_mut)(s).state, depth, inside, tx);
             }
         })
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
@@ -250,6 +241,19 @@ fn edge<S: 'static>(sh: &Rc<Shared<S>>, st: &ColumnsState, spec: EdgeSpec<'_>, l
         );
     }
     handle
+}
+
+fn set_edge_lit(st: &mut ColumnsState, depth: usize, inside: bool, tx: &mut Tx) {
+    if inside {
+        st.edge_lit = Some(depth);
+    } else if st.edge_lit == Some(depth) {
+        st.edge_lit = None;
+    }
+    if depth + 1 == st.columns.len() {
+        // The last column's edge lights the adjacent preview divider in the host's poll.
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+    tx.live_only();
 }
 
 fn resize<S: 'static>(
