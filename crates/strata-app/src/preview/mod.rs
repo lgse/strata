@@ -522,22 +522,47 @@ fn show_document_view(app: &mut App, view: DocumentView, tx: &mut Tx) {
 
 fn on_suspend(app: &mut App, suspended: bool, tx: &mut Tx) {
     if suspended {
-        clear_focus_handoff(app);
-        if app.preview.loader.is_active() {
-            app.preview.loader.cancel();
-            app.preview.loader.defer_on_resume = true;
-        }
-        return;
+        suspend_drawer(app, tx);
+    } else {
+        resume_drawer(app, tx);
     }
+}
+
+fn suspend_drawer(app: &mut App, tx: &mut Tx) {
+    clear_focus_handoff(app);
+    if app.preview.loader.is_active() {
+        app.preview.loader.cancel();
+        app.preview.loader.defer_on_resume = true;
+    }
+    match &mut app.preview.viewer {
+        Viewer::Media(media) => {
+            if media.suspend() {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+        }
+        Viewer::Route(route) => route.state.pause(),
+        _ => {}
+    }
+}
+
+fn resume_drawer(app: &mut App, tx: &mut Tx) {
     if session::browsing_columns(app) {
         app.columns.reveal_active(&app.look, tx);
     }
     let reload = std::mem::replace(&mut app.preview.loader.defer_on_resume, false);
-    if reload
-        && app.preview.enabled
-        && let Some(entry) = app.preview.current.clone()
+    if !app.preview.enabled {
+        return;
+    }
+    if reload {
+        if let Some(entry) = app.preview.current.clone() {
+            load::start(app, entry);
+        }
+        return;
+    }
+    if let Viewer::Media(media) = &mut app.preview.viewer
+        && media.resume()
     {
-        load::start(app, entry);
+        tx.wake_after(std::time::Duration::ZERO);
     }
 }
 

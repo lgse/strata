@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, LiveRegion, Tx, row, text};
+use rune::{El, Key, KeyEvent, LiveRegion, Tx, icon, row, text};
 use rune_kit::TextInput;
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -104,18 +104,7 @@ pub(super) fn bar<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_base)
         .child(field);
     if show_status {
-        let words = match status.current {
-            Some(n) if status.total > 0 => (labels.match_of)(n, status.total),
-            _ if status.total == 0 => labels.no_matches.clone(),
-            _ => (labels.match_of)(0, status.total),
-        };
-        bar = bar.child(
-            text(words)
-                .key("preview-find-status")
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .live_region(LiveRegion::Polite),
-        );
+        bar = bar.children(status_elements(status, caps.find_partial, labels, look));
     }
     bar.child(step(
         IconName::Up,
@@ -130,6 +119,52 @@ pub(super) fn bar<S: 'static>(
         true,
     ))
     .child(close)
+}
+
+fn status_elements(
+    status: super::FindStatus,
+    partial: bool,
+    labels: &super::DrawerLabels,
+    look: &Look,
+) -> Vec<El> {
+    let k = &look.kit;
+    let words = match status.current {
+        Some(n) if status.total > 0 => (labels.match_of)(n, status.total),
+        _ if status.total == 0 => labels.no_matches.clone(),
+        _ => (labels.match_of)(0, status.total),
+    };
+    let mut items = vec![
+        text(words)
+            .key("preview-find-status")
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .live_region(LiveRegion::Polite),
+    ];
+    if partial {
+        items.push(partial_indicator(&labels.partial_results, look));
+    }
+    items
+}
+
+fn partial_indicator(label: &str, look: &Look) -> El {
+    let k = &look.kit;
+    row()
+        .key("preview-find-partial")
+        .role("note")
+        .label(label.to_owned())
+        .gap(look.space.xxs)
+        .items_center()
+        .child(
+            icon(look.icon(IconName::Warning), look.icon_size.sm)
+                .color(k.c.text_accent)
+                .a11y_hidden(),
+        )
+        .child(
+            text(label.to_owned())
+                .font(k.ty.small)
+                .color(k.c.text_accent)
+                .a11y_hidden(),
+        )
 }
 
 /// Closes the find bar: the view keeps its selected match, and keys go back to the document.

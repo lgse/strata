@@ -15,7 +15,7 @@ use strata_components::media_player::{PlaybackClock, PlaybackState};
 use strata_fs::services::{MediaPreviewSize, SandboxedMedia};
 use strata_preview::{
     media::{self, Frame, Header, Packet},
-    sandbox::media::{Event, Session},
+    sandbox::media::{Event, Session, is_busy_error},
 };
 
 use super::{history::PcmHistory, positions};
@@ -31,6 +31,12 @@ const AUDIO_LOOKAHEAD: Duration =
 const AUDIO_END_TOLERANCE_US: u64 = 1_000_000_u64.div_ceil(media::SAMPLE_RATE) + 1;
 const START_DWELL: f64 = 0.05;
 const START_RETRY: f64 = 0.25;
+/// Coalesces rapid key-repeat seeks before spawning a decoder.
+const SEEK_DWELL: f64 = 0.06;
+/// Coalesces slower repeated seeks that arrive shortly after a seek decoder starts.
+const SEEK_DELAY: f64 = 0.2;
+/// Retry interval while all sandboxed media worker slots are busy.
+const BUSY_RETRY: f64 = 0.25;
 const PAUSED_IDLE: f64 = 30.0;
 /// How long a resize settles before the decoder restarts at the new size (`RESIZE_DELAY`).
 const RESIZE_DELAY: f64 = 0.25;
@@ -49,12 +55,22 @@ pub(super) struct Pump {
     timer: RefCell<Option<glib::SourceId>>,
 }
 
-impl Drop for Pump {
-    fn drop(&mut self) {
+impl Pump {
+    fn cancel(&self) {
         self.session.cancel();
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.remove();
         }
+    }
+
+    fn finished(&self) -> bool {
+        self.session.finished()
+    }
+}
+
+impl Drop for Pump {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -140,17 +156,39 @@ pub(super) struct Shown {
     pub(super) pixels: Vec<u8>,
 }
 
+enum StreamError {
+    /// Transient worker-slot refusal; retries and clears once a slot opens or a seek restarts.
+    Busy(String),
+    Fatal(String),
+}
+
+impl StreamError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Busy(message) | Self::Fatal(message) => message,
+        }
+    }
+
+    fn is_fatal(&self) -> bool {
+        matches!(self, Self::Fatal(_))
+    }
+}
+
 /// One player's decode, audio output, and playback clock.
 pub(super) struct Stream {
     source: SandboxedMedia,
     inlet: Inlet,
     pump: Option<Rc<Pump>>,
+    /// Cancelled previous pump waiting for its worker thread to exit and release its slot.
+    stopping: Option<Rc<Pump>>,
     /// The current session, so events from one cancelled are dropped.
     session: u64,
     /// A restart waiting to start its session, at this tick, not before this time.
     restart: Option<(u32, f64)>,
-    /// When the current start began, for a retry of a start that failed at once.
+    /// When the current start first attempted `Pump::start`, for silent retry backoff.
     starting: Option<f64>,
+    /// When a seek last spawned a decoder, to debounce slower repeated seeks.
+    last_seek_start: Option<f64>,
     header: Option<Header>,
     frames: VecDeque<Frame>,
     audio: Option<AudioOutput>,
@@ -181,7 +219,7 @@ pub(super) struct Stream {
     /// A position saved when this file was left partway, until the header takes it.
     restore: Option<u64>,
     start_requested: bool,
-    error: Option<String>,
+    error: Option<StreamError>,
     now: f64,
 }
 
@@ -193,9 +231,11 @@ impl Stream {
             source,
             inlet,
             pump: None,
+            stopping: None,
             session: 0,
             restart: Some((0, now + START_DWELL)),
-            starting: Some(now),
+            starting: None,
+            last_seek_start: None,
             header: None,
             frames: VecDeque::new(),
             audio: None,
@@ -281,7 +321,11 @@ impl Stream {
     }
 
     pub(super) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.error.as_ref().map(StreamError::message)
+    }
+
+    fn has_fatal_error(&self) -> bool {
+        self.error.as_ref().is_some_and(StreamError::is_fatal)
     }
 
     pub(super) fn has_video(&self) -> bool {
@@ -311,23 +355,37 @@ impl Stream {
     }
 
     pub(super) fn play(&mut self) {
-        if self.error.is_some() {
+        if self.has_fatal_error() {
             return;
         }
+        let had_busy = self.error.take().is_some();
+        self.restart_for_play(had_busy);
+        self.playing = true;
+        self.paused_at = None;
+        self.resume_clock_if_ready();
+    }
+
+    fn restart_for_play(&mut self, had_busy: bool) {
         if self.ended {
             self.ended = false;
             self.restart_at(0);
-        } else if std::mem::take(&mut self.dormant) {
+            return;
+        }
+        let wake_dormant = std::mem::take(&mut self.dormant);
+        let retry_busy = had_busy && self.pump.is_none() && self.restart.is_none();
+        if wake_dormant || retry_busy {
             self.restart_at(self.position_us);
         }
-        self.playing = true;
-        self.paused_at = None;
-        if self.first_frame {
-            if let Some(audio) = &self.audio {
-                audio.play();
-            } else {
-                self.anchor = Some((self.now, self.position_us));
-            }
+    }
+
+    fn resume_clock_if_ready(&mut self) {
+        if !self.first_frame {
+            return;
+        }
+        if let Some(audio) = &self.audio {
+            audio.play();
+        } else {
+            self.anchor = Some((self.now, self.position_us));
         }
     }
 
@@ -341,10 +399,24 @@ impl Stream {
         }
     }
 
-    pub(super) fn seek(&mut self, to: Duration) {
+    pub(super) fn suspend(&mut self) {
+        self.resized_at = None;
+        self.pause();
+    }
+
+    pub(super) fn seek(&mut self, to: Duration, now: f64) {
+        self.now = now;
+        if self.has_fatal_error() {
+            return;
+        }
+        self.error = None;
         self.ended = false;
         self.dormant = false;
-        self.restart_at(to.as_micros() as u64);
+        let recent_seek = self
+            .last_seek_start
+            .is_some_and(|at| self.now - at < SEEK_DELAY);
+        let dwell = if recent_seek { SEEK_DELAY } else { SEEK_DWELL };
+        self.restart_at_after(to.as_micros() as u64, self.now + dwell);
         self.seeking = true;
     }
 
@@ -357,11 +429,20 @@ impl Stream {
     }
 
     fn restart_at(&mut self, position_us: u64) {
+        self.restart_at_after(position_us, self.now);
+    }
+
+    fn restart_at_after(&mut self, position_us: u64, after: f64) {
         let duration = self
             .header
             .map_or(1, |header| self.end.unwrap_or(header.duration_us));
         let tick = media::seek_tick(position_us, duration);
-        self.pump = None;
+        if let Some(pump) = self.pump.take() {
+            pump.cancel();
+            if !pump.finished() {
+                self.stopping = Some(pump);
+            }
+        }
         self.session += 1;
         self.frames.clear();
         self.pending_audio.clear();
@@ -378,8 +459,8 @@ impl Stream {
             audio.pause();
             audio.flush();
         }
-        self.restart = Some((tick, self.now));
-        self.starting = Some(self.now);
+        self.restart = Some((tick, after));
+        self.starting = None;
         if !self.playing {
             self.paused_at = Some(self.now);
         }
@@ -387,7 +468,7 @@ impl Stream {
 
     pub(super) fn advance(&mut self, now: f64, tx: &mut Tx) -> Option<Shown> {
         self.now = now;
-        if self.error.is_some() {
+        if self.has_fatal_error() {
             return None;
         }
         self.settle_resize();
@@ -435,6 +516,7 @@ impl Stream {
     fn release_idle(&mut self) {
         if self.idle() {
             self.pump = None;
+            self.stopping = None;
             self.audio = None;
             self.restart = None;
             self.frames.clear();
@@ -451,27 +533,57 @@ impl Stream {
         let Some((tick, after)) = self.restart else {
             return;
         };
-        if self.now < after {
+        if self.now < after || !self.stopping_cleared() {
             tx.wake_after(WAITING);
             return;
         }
+        let _ = self.starting.get_or_insert(self.now);
         let inlet = self.inlet.clone();
         match Pump::start(self.source.clone(), tick, self.session, inlet) {
-            Ok(pump) => {
-                self.pump = Some(pump);
-                self.restart = None;
-            }
-            Err(error) if self.starting.is_some_and(|at| self.now - at < START_RETRY) => {
-                tracing::debug!(error, "sandboxed media start deferred");
-                self.restart = Some((tick, self.now + START_DWELL));
-                tx.wake_after(WAITING);
-            }
-            Err(error) => self.fail(error),
+            Ok(pump) => self.on_pump_started(pump),
+            Err(error) => self.on_start_error(tick, error, tx),
         }
     }
 
+    fn stopping_cleared(&mut self) -> bool {
+        let Some(stopping) = &self.stopping else {
+            return true;
+        };
+        if !stopping.finished() {
+            return false;
+        }
+        self.stopping = None;
+        true
+    }
+
+    fn on_pump_started(&mut self, pump: Rc<Pump>) {
+        self.pump = Some(pump);
+        self.restart = None;
+        self.error = None;
+        if self.seeking {
+            self.last_seek_start = Some(self.now);
+        }
+    }
+
+    fn on_start_error(&mut self, tick: u32, error: String, tx: &mut Tx) {
+        if self.starting.is_some_and(|at| self.now - at < START_RETRY) {
+            tracing::debug!(error, "sandboxed media start deferred");
+            self.restart = Some((tick, self.now + START_DWELL));
+            tx.wake_after(WAITING);
+            return;
+        }
+        if is_busy_error(&error) {
+            tracing::debug!(error, "sandboxed media preview busy; retrying");
+            self.error = Some(StreamError::Busy(error));
+            self.restart = Some((tick, self.now + BUSY_RETRY));
+            tx.wake_after(WAITING);
+            return;
+        }
+        self.fail(error);
+    }
+
     pub(super) fn receive(&mut self, session: u64, events: Received) -> Option<Shown> {
-        if session != self.session || self.error.is_some() {
+        if session != self.session || self.has_fatal_error() {
             return None;
         }
         let mut shown = None;
@@ -786,6 +898,7 @@ impl Stream {
             return;
         }
         self.pump = None;
+        self.stopping = None;
         self.audio = None;
         self.pending_audio.clear();
         self.clear_history();
@@ -800,6 +913,7 @@ impl Stream {
     fn fail(&mut self, error: String) {
         tracing::debug!(error, "sandboxed media preview failed");
         self.pump = None;
+        self.stopping = None;
         self.audio = None;
         self.restart = None;
         self.frames.clear();
@@ -809,12 +923,13 @@ impl Stream {
         self.held_room = 0;
         self.playing = false;
         self.anchor = None;
-        self.error = Some(error);
+        self.error = Some(StreamError::Fatal(error));
     }
 
     pub(super) fn close(&mut self) {
         self.capture();
         self.pump = None;
+        self.stopping = None;
         self.audio = None;
         self.pending_audio.clear();
         self.clear_history();
@@ -866,7 +981,10 @@ impl PlaybackClock for Stream {
     }
 
     fn state(&self) -> PlaybackState {
-        let settled = self.first_frame || self.dormant || self.error.is_some();
+        if self.error.is_some() {
+            return PlaybackState::Paused;
+        }
+        let settled = self.first_frame || self.dormant;
         if self.ended {
             PlaybackState::Ended
         } else if settled && self.playing {

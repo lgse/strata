@@ -814,6 +814,13 @@ impl HostedPreview for Viewer {
         }
     }
 
+    fn find_partial(&self) -> bool {
+        match self {
+            Self::Pdf(pdf) => pdf.state.find_partial(),
+            _ => false,
+        }
+    }
+
     fn find_end(&mut self) {
         match self {
             Self::Pdf(pdf) => pdf.find_end(),

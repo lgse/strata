@@ -46,6 +46,18 @@ pub(crate) struct Reveal {
     pub at: [f32; 2],
 }
 
+/// Lifecycle of the host-supplied single-pass document text index for find.
+#[derive(Debug, Default)]
+enum TextIndex {
+    #[default]
+    Pending,
+    Loading(String),
+    Loaded {
+        truncated: bool,
+    },
+    Failed,
+}
+
 pub struct PdfState {
     key: String,
     pub(crate) doc: PdfDocument,
@@ -70,10 +82,8 @@ pub struct PdfState {
     searchable: bool,
     /// Per-page plain text supplied in one pass for searching unrendered pages.
     page_texts: Vec<Option<PlainText>>,
-    /// True once the host has supplied the document's single-pass text index.
-    text_index_loaded: bool,
-    /// Busy label while the host is building the single-pass text index.
-    text_index_busy: Option<String>,
+    /// State of the single-pass document text index.
+    text_index: TextIndex,
     pub(crate) anchor: Option<Anchor>,
     pub(crate) reveal: Option<Reveal>,
     /// The host's clock at its last [`PdfState::tick`].
@@ -132,8 +142,7 @@ impl PdfState {
             find: Find::default(),
             searchable: false,
             page_texts: Vec::new(),
-            text_index_loaded: false,
-            text_index_busy: None,
+            text_index: TextIndex::Pending,
             anchor: None,
             reveal: None,
             clock: 0.0,
@@ -163,8 +172,7 @@ impl PdfState {
         self.gesture = Gesture::Idle;
         self.find.clear();
         self.page_texts.clear();
-        self.text_index_loaded = false;
-        self.text_index_busy = None;
+        self.text_index = TextIndex::Pending;
         self.anchor = None;
         self.reveal = (self.viewport.is_some() && self.doc.pages() > 0).then_some(Reveal {
             page: 0,
@@ -210,26 +218,43 @@ impl PdfState {
         self.searchable = on;
         if !on {
             self.find.clear();
-            self.text_index_busy = None;
+            if matches!(self.text_index, TextIndex::Loading(_)) {
+                self.text_index = TextIndex::Pending;
+            }
         }
     }
 
     pub fn set_text_index_loading(&mut self, label: Option<String>) {
-        self.text_index_busy = label;
+        match label {
+            Some(label) => self.text_index = TextIndex::Loading(label),
+            None if matches!(self.text_index, TextIndex::Loading(_)) => {
+                self.text_index = TextIndex::Pending;
+            }
+            None => {}
+        }
         let want = self.want();
         self.queue.reconcile(&self.doc, &want);
         self.wake_if_idle();
     }
 
-    pub fn set_page_texts(&mut self, texts: Vec<Option<String>>) -> bool {
+    /// Marks the single-pass text index as failed so find searches rendered pages without fanning out.
+    pub fn set_text_index_failed(&mut self) -> bool {
+        let changed = !matches!(self.text_index, TextIndex::Failed);
+        self.text_index = TextIndex::Failed;
+        let want = self.want();
+        self.queue.reconcile(&self.doc, &want);
+        changed
+    }
+
+    pub fn set_page_texts(&mut self, texts: Vec<Option<String>>, truncated: bool) -> bool {
         let n = self.doc.pages();
         self.page_texts = texts
             .into_iter()
             .take(n)
             .map(|opt| opt.filter(|s| !s.is_empty()).map(PlainText::new))
             .collect();
-        let was_loading = self.text_index_busy.take().is_some();
-        self.text_index_loaded = true;
+        let was_loading = matches!(self.text_index, TextIndex::Loading(_));
+        self.text_index = TextIndex::Loaded { truncated };
         let want = self.want();
         self.queue.reconcile(&self.doc, &want);
         let updated = self.apply_page_texts_to_find();
@@ -256,10 +281,7 @@ impl PdfState {
     }
 
     pub fn needs_text_index(&self) -> bool {
-        if !self.searchable
-            || !self.find.active()
-            || self.text_index_loaded
-            || self.text_index_busy.is_some()
+        if !self.searchable || !self.find.active() || !matches!(self.text_index, TextIndex::Pending)
         {
             return false;
         }
@@ -272,7 +294,22 @@ impl PdfState {
 
     /// Busy label while the host is indexing document text for find.
     pub fn busy(&self) -> Option<&str> {
-        self.text_index_busy.as_deref()
+        match &self.text_index {
+            TextIndex::Loading(label) => Some(label.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Whether active find results cover only part of the document.
+    pub fn find_partial(&self) -> bool {
+        if !self.searchable || !self.find.active() {
+            return false;
+        }
+        match self.text_index {
+            TextIndex::Loaded { truncated } => truncated,
+            TextIndex::Failed => self.queue.slots.iter().any(|s| s.layer.is_none()),
+            TextIndex::Pending | TextIndex::Loading(_) => false,
+        }
     }
 
     pub fn set_caps(&mut self, caps: RenderCaps) {
@@ -437,8 +474,7 @@ impl PdfState {
             settled: self.settle_at.is_none(),
             text_lane: self.searchable
                 && self.find.active()
-                && !self.text_index_loaded
-                && self.text_index_busy.is_none(),
+                && matches!(self.text_index, TextIndex::Pending),
             search: self.find.generation,
         }
     }
@@ -978,10 +1014,16 @@ impl HostedPreview for PdfState {
         })
     }
 
+    fn find_partial(&self) -> bool {
+        PdfState::find_partial(self)
+    }
+
     fn find_end(&mut self) {
         // The selected match stays selected for Ctrl+C.
         self.find.clear();
-        self.text_index_busy = None;
+        if matches!(self.text_index, TextIndex::Loading(_)) {
+            self.text_index = TextIndex::Pending;
+        }
         self.reveal = None;
         let want = self.want();
         self.queue.reconcile(&self.doc, &want);

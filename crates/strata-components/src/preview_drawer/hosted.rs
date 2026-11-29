@@ -44,6 +44,10 @@ pub trait HostedPreview {
     fn find_status(&self) -> Option<FindStatus> {
         None
     }
+    /// Whether the find results cover only part of the document (e.g., a truncated or unavailable text index).
+    fn find_partial(&self) -> bool {
+        false
+    }
     /// The find bar closed: drop the highlights and keep the selected match selected.
     fn find_end(&mut self) {}
     fn busy(&self) -> Option<&str> {

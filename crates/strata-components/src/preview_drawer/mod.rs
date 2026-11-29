@@ -57,6 +57,8 @@ pub struct DrawerLabels {
     pub find_next: String,
     pub find_close: String,
     pub no_matches: String,
+    /// Shown in the find bar when results cover only part of the document.
+    pub partial_results: String,
     /// "Match 1 of 3".
     pub match_of: fn(usize, usize) -> String,
     /// The divider's name and the caption over it.
@@ -80,6 +82,7 @@ impl Default for DrawerLabels {
             find_next: "Next match".into(),
             find_close: "Close find".into(),
             no_matches: "No matches".into(),
+            partial_results: "Partial results".into(),
             match_of: |n, total| format!("Match {n} of {total}"),
             divider: "Preview panel minimum width".into(),
             detail_descriptions: ["Size".into(), "Modified".into(), "Type".into()],
@@ -130,6 +133,7 @@ pub(crate) struct Caps {
     pub wrap: Option<bool>,
     pub searchable: bool,
     pub status: Option<FindStatus>,
+    pub find_partial: bool,
     pub busy: Option<String>,
 }
 
@@ -244,6 +248,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             wrap: view.wrap(),
             searchable: view.searchable(),
             status: view.find_status(),
+            find_partial: view.find_partial(),
             busy: view.busy().map(str::to_owned),
         };
         self.hosted = Some(Rc::new(move |s: &mut S| -> &mut dyn HostedPreview {

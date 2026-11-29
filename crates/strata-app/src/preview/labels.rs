@@ -37,6 +37,7 @@ pub(super) fn drawer() -> DrawerLabels {
     labels.find_next = tr("Next match");
     labels.find_close = tr("Close find");
     labels.no_matches = tr("No matches");
+    labels.partial_results = tr("Partial results");
     labels.match_of = match_of;
     labels.divider = tr("Preview panel minimum width");
     labels.detail_descriptions = [tr("Size"), tr("Modified"), tr("Type")];

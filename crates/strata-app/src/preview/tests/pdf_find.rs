@@ -582,7 +582,8 @@ fn pdf_find_uses_single_pass_text_index_and_upgrades_unrendered_page_on_jump() {
                             total: 1,
                         })
                         && h.app().preview.viewer.busy().is_none()
-                }),
+                        && !h.app().preview.viewer.find_partial()
+                }) && !has_element(&mut host, "preview-find-partial"),
                 "single-pass index populates offscreen match immediately and clears busy"
             );
             assert!(
@@ -680,6 +681,125 @@ fn pdf_find_cancels_inflight_text_index_and_skips_single_page_pdfs() {
                 single.pdf_text_count(),
                 0,
                 "single-page PDF already loaded must skip PreviewPdfText"
+            );
+        },
+    );
+}
+
+#[test]
+fn pdf_find_failed_text_index_does_not_fan_out_per_page_and_marks_partial() {
+    hosted(
+        MODULE,
+        "pdf_find::pdf_find_failed_text_index_does_not_fan_out_per_page_and_marks_partial",
+        |mut host| {
+            let pages = Recorded::default();
+            pages.enable_pdf_text();
+            let page_texts = [
+                Some("Alpha on page zero"),
+                Some("No hit on page one"),
+                Some("Alpha on page two"),
+                Some("Alpha on page three"),
+                Some("Alpha on page four"),
+                Some("Alpha on page five"),
+            ];
+            let _folder = show_pdf_with_text(&mut host, &pages, 6, page_texts[0]);
+            let after_initial = answer_pending_pages(&mut host, &pages, 6, &page_texts, 0);
+
+            focus_pdf(&mut host);
+            press(&mut host, Key::Command('f'), CTRL);
+            type_text(&mut host, "alpha");
+
+            pages.wait_for_pdf_text(&mut host, 0);
+            pages.answer_pdf_text(0, Err("sandboxed PDF text extraction timed out".into()));
+
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().preview.viewer.busy().is_none() && h.app().preview.viewer.find_partial()
+                }),
+                "failed single-pass text index clears busy and marks find results partial"
+            );
+            assert!(
+                !host.run_until(QUIET, |_| pages.count() > after_initial),
+                "failed text index must not fan out to per-page 16x16 TextOnly requests"
+            );
+            assert_eq!(
+                host.app().preview.viewer.find_status(),
+                Some(FindStatus {
+                    current: Some(1),
+                    total: 1,
+                }),
+                "already-rendered pages remain searchable"
+            );
+            assert!(
+                has_element(&mut host, "preview-find-partial"),
+                "find bar displays the Partial results indicator"
+            );
+
+            // Reopening find neither retries the failed index nor fans out to TextOnly requests.
+            press(&mut host, Key::Escape, Mods::default());
+            press(&mut host, Key::Command('f'), CTRL);
+            assert!(!host.run_until(QUIET, |_| pages.count() > after_initial));
+            assert_eq!(pages.pdf_text_count(), 1);
+            assert!(host.app().preview.viewer.find_partial());
+        },
+    );
+}
+
+#[test]
+fn pdf_find_truncated_text_index_surfaces_partial_results_without_text_only_fan_out() {
+    hosted(
+        MODULE,
+        "pdf_find::pdf_find_truncated_text_index_surfaces_partial_results_without_text_only_fan_out",
+        |mut host| {
+            let pages = Recorded::default();
+            pages.enable_pdf_text();
+            let page_texts = [
+                Some("Alpha on page zero"),
+                Some("No hit on page one"),
+                Some("Alpha on page two"),
+                Some("Alpha on page three"),
+                Some("Alpha on page four"),
+                Some("Alpha on page five"),
+            ];
+            let _folder = show_pdf_with_text(&mut host, &pages, 6, page_texts[0]);
+            let after_initial = answer_pending_pages(&mut host, &pages, 6, &page_texts, 0);
+
+            focus_pdf(&mut host);
+            press(&mut host, Key::Command('f'), CTRL);
+            type_text(&mut host, "alpha");
+
+            pages.wait_for_pdf_text(&mut host, 0);
+            pages.answer_pdf_text(
+                0,
+                Ok(PdfTextIndex {
+                    pages: vec![
+                        Some("Alpha on page zero".into()),
+                        Some("No hit on page one".into()),
+                        Some("Alpha on page two".into()),
+                    ],
+                    truncated: true,
+                }),
+            );
+
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().preview.viewer.find_status()
+                        == Some(FindStatus {
+                            current: Some(1),
+                            total: 2,
+                        })
+                        && h.app().preview.viewer.busy().is_none()
+                        && h.app().preview.viewer.find_partial()
+                }),
+                "truncated text index populates indexed hits and marks results partial"
+            );
+            assert!(
+                has_element(&mut host, "preview-find-partial"),
+                "find bar displays the Partial results indicator for a truncated index"
+            );
+            assert!(
+                !host.run_until(QUIET, |_| pages.count() > after_initial),
+                "truncated text index must not fan out to per-page TextOnly requests"
             );
         },
     );
