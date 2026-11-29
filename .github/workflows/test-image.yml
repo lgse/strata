@@ -45,7 +45,7 @@ jobs:
           echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate only the trusted publisher
-        uses: docker/login-action@81c6f93d4bc991e510b42a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
