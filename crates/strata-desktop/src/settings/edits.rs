@@ -21,7 +21,6 @@ pub const ADOPTED_DEFAULT_KEYS: [&str; 5] = [
 /// Session state needed to repair loaded theme and mode choices at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeAvailability {
-    pub system: bool,
     pub omarchy: bool,
     pub settings_file_exists: bool,
 }
@@ -36,8 +35,9 @@ impl Preferences {
             self.theme = "azure-glow".to_owned();
         }
         let mode_available = match self.mode.as_str() {
-            "theme" => true,
-            "system" => available.system,
+            // Preserve saved "system" even when no appearance source reports a preference,
+            // so a missing GNOME schema or absent portal never rewrites settings.toml.
+            "theme" | "system" => true,
             "omarchy" => available.omarchy,
             _ => false,
         };
