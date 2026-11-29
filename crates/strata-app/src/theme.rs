@@ -19,18 +19,26 @@ use strata_kit::{
     fonts::FAMILIES,
     icons::{catppuccin, lucide},
     look::{Look, LookParams},
-    theme::{Library, Theme, omarchy, parse_custom, switch},
+    theme::{Colors, Library, Source, Theme, omarchy, parse_custom, switch},
     transparency::TransparencyParams,
 };
 
 use crate::{App, settings::Saved, slots::Later};
 
+pub(crate) mod custom;
 mod system_appearance;
 
 pub(crate) use system_appearance::{SystemAppearance, SystemAppearanceGuard};
 
 #[cfg(test)]
 mod tests;
+
+/// A temporary theme previewed across open windows from the custom theme editor.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ThemePreview {
+    pub(crate) generation: u64,
+    pub(crate) theme: Theme,
+}
 
 /// `(dark, light)` bundled theme families paired under Follow system light/dark mode.
 const SYSTEM_THEME_PAIRS: &[(&str, &str)] = &[
@@ -79,15 +87,18 @@ pub(crate) struct ThemeEngine {
     omarchy: Option<OmarchyState>,
     system: SystemAppearance,
     _system_guard: SystemAppearanceGuard,
-    _watches: Vec<LoadHandle>,
+    watches: Vec<LoadHandle>,
+    custom_watch_armed: bool,
+    later: Later<App>,
 }
 
 /// Live window state combined with saved preferences when resolving a [`Look`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct LookContext {
+pub(crate) struct LookContext<'a> {
     pub(crate) transparency: TransparencyPreferences,
     pub(crate) animations_allowed: bool,
     pub(crate) window_active: bool,
+    pub(crate) preview: Option<&'a Theme>,
 }
 
 impl ThemeEngine {
@@ -108,18 +119,40 @@ impl ThemeEngine {
             settings_file_exists: settings_path().exists(),
         };
         settings.normalize_themes(|id| library.get(id).is_some(), available);
-        let watches = install_watches(later);
+        let custom_watch_armed = themes_directory().is_dir();
+        let watches = install_watches(later.clone());
         Self {
             library,
             omarchy,
             system,
             _system_guard: system_guard,
-            _watches: watches,
+            watches,
+            custom_watch_armed,
+            later,
         }
     }
 
     pub(crate) fn library(&self) -> &Library {
         &self.library
+    }
+
+    pub(crate) fn custom_theme(&self, id: &str) -> Option<&Theme> {
+        self.library
+            .get(id)
+            .filter(|theme| theme.source == Source::Custom)
+    }
+
+    pub(crate) fn starter_colors(&self, saved: &Preferences) -> Colors {
+        custom::starter_colors(&self.resolved_theme(saved))
+    }
+
+    /// Re-arms the custom themes directory watch once the directory exists on disk.
+    pub(crate) fn ensure_custom_watch(&mut self) {
+        if self.custom_watch_armed || !themes_directory().is_dir() {
+            return;
+        }
+        self.custom_watch_armed = true;
+        self.watches.push(watch_custom_themes(self.later.clone()));
     }
 
     pub(crate) fn system_available(&self) -> bool {
@@ -161,8 +194,11 @@ impl ThemeEngine {
         self.library.resolve(Some(selected)).clone()
     }
 
-    pub(crate) fn build_look(&self, saved: &Preferences, ctx: LookContext) -> Look {
-        let theme = self.resolved_theme(saved);
+    pub(crate) fn build_look(&self, saved: &Preferences, ctx: LookContext<'_>) -> Look {
+        let theme = ctx
+            .preview
+            .cloned()
+            .unwrap_or_else(|| self.resolved_theme(saved));
         let dark_bg = theme.dark_background();
         let text_size = u16::try_from(saved.text_size.root_font_px()).unwrap_or(u16::MAX);
         let roundness = u16::try_from(saved.corner_roundness.percent()).unwrap_or(u16::MAX);
@@ -202,7 +238,7 @@ impl ThemeEngine {
         look
     }
 
-    pub(crate) fn apply(&self, look: &mut Look, saved: &Preferences, ctx: LookContext) {
+    pub(crate) fn apply(&self, look: &mut Look, saved: &Preferences, ctx: LookContext<'_>) {
         *look = self.build_look(saved, ctx);
     }
 
@@ -298,16 +334,18 @@ fn paired_theme_id(id: &str, dark: bool) -> &str {
     id
 }
 
-fn install_watches(later: Later<App>) -> Vec<LoadHandle> {
-    let mut watches = Vec::new();
+fn watch_custom_themes(later: Later<App>) -> LoadHandle {
     let custom_later = later.clone();
-    let custom_live = later.clone();
-    watches.push(watch(
+    watch(
         &Location::local(themes_directory()),
         Watched::Folder,
         move |_, _| queue_custom_reload(&custom_later),
-        move || queue_custom_reload(&custom_live),
-    ));
+        move || queue_custom_reload(&later),
+    )
+}
+
+fn install_watches(later: Later<App>) -> Vec<LoadHandle> {
+    let mut watches = vec![watch_custom_themes(later.clone())];
     for dir in omarchy_watch_dirs() {
         let om_later = later.clone();
         let om_live = later.clone();

@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Width in pixels when hovering over a scrollbar.",
   "Expanded scrollbar width in pixels": "Expanded scrollbar width in pixels",
   "settings_keywords.scrollbar-expand-on-hover": "appearance scrollbars scroll bar widen expand hover thick grab accessibility",
-  "settings_keywords.scrollbar-hover-width": "appearance scrollbars scroll bar width thickness size pixels hover"
+  "settings_keywords.scrollbar-hover-width": "appearance scrollbars scroll bar width thickness size pixels hover",
+  "Your themes": "Your themes",
+  "Edit theme": "Edit theme",
+  "Delete this theme?": "Delete this theme?",
+  "The theme file is removed from your themes directory.": "The theme file is removed from your themes directory.",
+  "Unable to delete the theme": "Unable to delete the theme"
 }

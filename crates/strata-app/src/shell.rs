@@ -463,6 +463,11 @@ pub(crate) fn saved(app: &mut App) -> &mut Saved {
     &mut app.window.settings
 }
 
+#[cfg(test)]
+pub(crate) fn saved_previewing(app: &App) -> bool {
+    app.window.settings.is_theme_previewing()
+}
+
 /// Turns off motion for the host (`Offscreen::without_animations`), overriding `reduce_motion`.
 #[cfg(feature = "qa")]
 pub(crate) fn disable_animations(app: &mut App) {
@@ -638,12 +643,14 @@ impl Window {
         let keys = Live::registered(saved, first_window_reports().as_deref());
         let thumbnail_share = thumbnail_budget::Share::join(&events.later());
         let thumbnails = thumbnail_store(saved);
+        let preview = settings.theme_preview();
         let look = services.themes.build_look(
             saved,
             crate::theme::LookContext {
                 transparency: settings.transparency(),
                 animations_allowed: true,
                 window_active: true,
+                preview: preview.as_ref(),
             },
         );
         let id = siblings::next_id();

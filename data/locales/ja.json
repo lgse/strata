@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "スクロールバーにカーソルを合わせたときの幅（ピクセル単位）。",
   "Expanded scrollbar width in pixels": "ホバー時のスクロールバー幅（ピクセル）",
   "settings_keywords.scrollbar-expand-on-hover": "外観 スクロールバー 広げる 拡大 ホバー 太く 掴みやすい アクセシビリティ",
-  "settings_keywords.scrollbar-hover-width": "外観 スクロールバー 幅 太さ サイズ ピクセル ホバー"
+  "settings_keywords.scrollbar-hover-width": "外観 スクロールバー 幅 太さ サイズ ピクセル ホバー",
+  "Your themes": "マイテーマ",
+  "Edit theme": "テーマを編集",
+  "Delete this theme?": "このテーマを削除しますか？",
+  "The theme file is removed from your themes directory.": "テーマファイルがテーマディレクトリから削除されます。",
+  "Unable to delete the theme": "テーマを削除できません"
 }
