@@ -802,3 +802,65 @@ fn move_to_chosen_clears_navigation_target_when_no_transfer_starts() {
         },
     );
 }
+
+#[test]
+fn paste_image_into_aborts_cleanly_when_origin_tab_is_closed() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    hosted(
+        MODULE,
+        "paste_image_into_aborts_cleanly_when_origin_tab_is_closed",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dest = Location::local(temp.path());
+            host.app().open(dest.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+
+            let closed_tab = {
+                let mut key = TabKey(0);
+                let dest_open = dest.clone();
+                host.runtime().update(|app, tx| {
+                    key = shell::tabs::open(app, Some(dest_open), 1, tx);
+                });
+                while host.turn() {}
+                host.runtime().update(|app, tx| {
+                    assert!(shell::tabs::close(app, key, tx));
+                });
+                while host.turn() {}
+                key
+            };
+
+            let png_bytes = encoded_1x1_image(image::ImageFormat::Png);
+            let on_empty_called = Rc::new(Cell::new(false));
+            let flag = Rc::clone(&on_empty_called);
+            host.runtime().update(move |app, tx| {
+                clipboard::write_test_image(app, png_bytes);
+                super::image_paste::paste_image_into(
+                    app,
+                    super::image_paste::ImagePasteRequest {
+                        origin_tab: closed_tab,
+                        destination: dest,
+                        on_empty: Some(Rc::new(move |_, _| flag.set(true))),
+                    },
+                    tx,
+                );
+            });
+            while host.turn() {}
+            let _ = host.run_until(std::time::Duration::from_millis(100), |_| {
+                temp.path().join("image.png").exists()
+            });
+            assert!(
+                !temp.path().join("image.png").exists(),
+                "image paste for a closed tab must not write to disk"
+            );
+            assert!(
+                !on_empty_called.get(),
+                "image paste for a closed tab must not run on_empty"
+            );
+        },
+    );
+}

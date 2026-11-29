@@ -7,9 +7,15 @@ use rune::{Key, KeyEvent, Mods};
 use strata_components::contract::EntryId;
 use strata_core::model::Location;
 
+use strata_platform::clipboard::{
+    Data, ReadError,
+    files::{GNOME_COPIED_FILES, URI_LIST},
+};
+
 use super::{
     Change, CopyId, LocationSet, Lost, Selection, changed, complete_cut_transfer, fallback_text,
     has_files, has_image, is_cut_match, marks, may_paste, offer_serial, paths,
+    probe::{self, ProbeDecision},
     retain_untransferred, same_locations, settled_since,
 };
 use crate::{
@@ -435,7 +441,7 @@ fn offered_clipboard_reads_update_file_availability_and_ignore_stale_revisions()
                     tx,
                 );
             });
-            let stale_rev = host.app().clipboard.read_revision;
+            let stale_rev = host.app().clipboard.probe.read_revision;
             assert!(!has_files(host.app()));
             assert!(!marks(host.app(), alpha_id).copied);
 
@@ -461,8 +467,8 @@ fn offered_clipboard_reads_update_file_availability_and_ignore_stale_revisions()
                     tx,
                 );
             });
-            let live_rev = host.app().clipboard.read_revision;
-            host.runtime().state.clipboard.pending_read = Some(live_rev);
+            let live_rev = host.app().clipboard.probe.read_revision;
+            host.runtime().state.clipboard.probe.pending_read = Some(live_rev);
             assert!(
                 !settled_since(host.app(), before),
                 "an in-flight file offer read keeps settled_since false until resolved"
@@ -496,7 +502,7 @@ fn offered_file_probes_coalesce_while_in_flight_and_accept_too_large_lists() {
         |mut host| {
             let before = offer_serial(host.app());
             let first_rev = host.runtime().state.clipboard.bump_revision();
-            host.runtime().state.clipboard.pending_read = Some(first_rev);
+            host.runtime().state.clipboard.probe.pending_read = Some(first_rev);
 
             // A newer file offer while a probe is in flight coalesces behind it instead of stacking reads.
             host.runtime().update(|app, tx| {
@@ -509,25 +515,146 @@ fn offered_file_probes_coalesce_while_in_flight_and_accept_too_large_lists() {
                     tx,
                 );
             });
-            let second_rev = host.app().clipboard.read_revision;
-            assert_eq!(host.app().clipboard.pending_read, Some(first_rev));
-            assert!(host.app().clipboard.needs_probe);
+            let second_rev = host.app().clipboard.probe.read_revision;
+            assert_eq!(host.app().clipboard.probe.pending_read, Some(first_rev));
+            assert!(host.app().clipboard.probe.needs_probe);
             assert!(!settled_since(host.app(), before));
 
             // Finishing the stale probe clears pending_read and advances to the latest revision.
             host.runtime().update(|app, _| {
-                super::finish_offer_probe(app, first_rev, Err(super::ReadError::Gone));
+                probe::finish(app, first_rev, Err(ReadError::Gone));
             });
-            assert!(!host.app().clipboard.needs_probe);
+            assert!(!host.app().clipboard.probe.needs_probe);
             assert!(settled_since(host.app(), before));
 
             // A file list exceeding the bounded probe limit still marks files as available.
             host.runtime().update(|app, _| {
-                app.clipboard.pending_read = Some(second_rev);
-                super::finish_offer_probe(app, second_rev, Err(super::ReadError::TooLarge));
+                app.clipboard.probe.pending_read = Some(second_rev);
+                probe::finish(app, second_rev, Err(ReadError::TooLarge));
             });
             assert!(has_files(host.app()));
             assert!(settled_since(host.app(), before));
+        },
+    );
+}
+
+#[test]
+fn sibling_holding_and_lost_invalidate_inflight_external_probes() {
+    hosted(
+        MODULE,
+        "sibling_holding_and_lost_invalidate_inflight_external_probes",
+        |mut host| {
+            let events = [
+                Change::Holding {
+                    selection: Selection::Clipboard,
+                    copy: CopyId::from_raw(42),
+                },
+                Change::Lost {
+                    selection: Selection::Clipboard,
+                    copy: CopyId::from_raw(99),
+                    why: Lost::Cleared,
+                },
+            ];
+            for event in events {
+                host.runtime().update(|app, tx| {
+                    changed(
+                        app,
+                        &Change::Offered {
+                            selection: Selection::Clipboard,
+                            mimes: vec![GNOME_COPIED_FILES.to_owned(), URI_LIST.to_owned()],
+                        },
+                        tx,
+                    );
+                });
+                let stale_rev = host.app().clipboard.probe.read_revision;
+                host.runtime().state.clipboard.probe.pending_read = Some(stale_rev);
+                host.runtime().state.clipboard.probe.needs_probe = true;
+
+                host.runtime().update(|app, tx| changed(app, &event, tx));
+                assert_ne!(host.app().clipboard.probe.read_revision, stale_rev);
+                assert!(!host.app().clipboard.probe.needs_probe);
+
+                host.runtime().update(move |app, _| {
+                    probe::finish(
+                        app,
+                        stale_rev,
+                        Ok(Data {
+                            mime: URI_LIST.to_owned(),
+                            bytes: b"file:///tmp/stale.txt\n".to_vec(),
+                        }),
+                    );
+                });
+                assert!(!has_files(host.app()));
+                assert_eq!(host.app().clipboard.probe.pending_read, None);
+            }
+        },
+    );
+}
+
+#[test]
+fn gnome_copied_files_error_or_empty_falls_back_to_uri_list_once() {
+    let cases = [
+        (Err(ReadError::TimedOut), true, ProbeDecision::RetryUriList),
+        (Err(ReadError::TimedOut), false, ProbeDecision::Apply(false)),
+        (
+            Ok(Data {
+                mime: GNOME_COPIED_FILES.to_owned(),
+                bytes: Vec::new(),
+            }),
+            true,
+            ProbeDecision::RetryUriList,
+        ),
+        (
+            Ok(Data {
+                mime: URI_LIST.to_owned(),
+                bytes: Vec::new(),
+            }),
+            true,
+            ProbeDecision::Apply(false),
+        ),
+    ];
+    for (result, can_fallback, expected) in cases {
+        assert_eq!(probe::decide(result, can_fallback), expected);
+    }
+
+    hosted(
+        MODULE,
+        "gnome_copied_files_error_or_empty_falls_back_to_uri_list_once",
+        |mut host| {
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec![GNOME_COPIED_FILES.to_owned(), URI_LIST.to_owned()],
+                    },
+                    tx,
+                );
+            });
+            let rev = host.app().clipboard.probe.read_revision;
+            assert!(host.app().clipboard.probe.uri_list_fallback);
+
+            // A read error on GNOME_COPIED_FILES consumes the fallback attempt to try URI_LIST.
+            host.runtime().update(move |app, _| {
+                app.clipboard.probe.pending_read = Some(rev);
+                probe::finish(app, rev, Err(ReadError::Platform("target refused".into())));
+            });
+            assert!(!host.app().clipboard.probe.uri_list_fallback);
+            assert!(!has_files(host.app()));
+
+            // When the URI_LIST fallback succeeds, files become available.
+            host.runtime().update(move |app, _| {
+                app.clipboard.probe.pending_read = Some(rev);
+                probe::finish(
+                    app,
+                    rev,
+                    Ok(Data {
+                        mime: URI_LIST.to_owned(),
+                        bytes: b"file:///tmp/recovered.txt\n".to_vec(),
+                    }),
+                );
+            });
+            assert!(has_files(host.app()));
         },
     );
 }

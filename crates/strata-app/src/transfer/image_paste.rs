@@ -15,21 +15,26 @@ use crate::{
     slots::TabKey,
 };
 
+pub(super) struct ImagePasteRequest {
+    pub(super) origin_tab: TabKey,
+    pub(super) destination: Location,
+    pub(super) on_empty: Option<OnEmpty>,
+}
+
 struct PasteContext {
     origin_tab: TabKey,
     destination: Location,
-    navigation: Option<u64>,
+    navigation: u64,
     on_empty: Option<OnEmpty>,
 }
 
 /// Saves a clipboard raster image as a PNG under `destination`, or invokes `on_empty`.
-pub(super) fn paste_image_into(
-    app: &mut App,
-    origin_tab: TabKey,
-    destination: Location,
-    on_empty: Option<OnEmpty>,
-    tx: &mut Tx,
-) {
+pub(super) fn paste_image_into(app: &mut App, request: ImagePasteRequest, tx: &mut Tx) {
+    let ImagePasteRequest {
+        origin_tab,
+        destination,
+        on_empty,
+    } = request;
     let Some(directory) = destination.native_path().map(PathBuf::from) else {
         if let Some(on_empty) = on_empty {
             on_empty(app, tx);
@@ -39,6 +44,11 @@ pub(super) fn paste_image_into(
     clipboard::read_image(
         app,
         move |app, bytes, tx| {
+            let Some(navigation) = shell::tabs::tab_browser(app, origin_tab)
+                .map(|browser| browser.navigation_generation())
+            else {
+                return;
+            };
             let Some(bytes) = bytes else {
                 if let Some(on_empty) = on_empty {
                     on_empty(app, tx);
@@ -48,8 +58,7 @@ pub(super) fn paste_image_into(
             let context = PasteContext {
                 origin_tab,
                 destination,
-                navigation: shell::tabs::tab_browser(app, origin_tab)
-                    .map(|browser| browser.navigation_generation()),
+                navigation,
                 on_empty,
             };
             save_pasted_image(app, context, directory, bytes);
@@ -86,7 +95,7 @@ fn finish_image_paste(
     match saved {
         Ok(Some(path)) => {
             let same_place = context.origin_tab == shell::tabs::shown_tab(app)
-                && Some(app.browser.navigation_generation()) == context.navigation
+                && app.browser.navigation_generation() == context.navigation
                 && app.browser.open_depth(&context.destination).is_some();
             if same_place {
                 shell::publish(app);

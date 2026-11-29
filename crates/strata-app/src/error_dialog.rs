@@ -178,7 +178,7 @@ pub(crate) fn show(app: &mut App, error: Error) {
     dialog.open = true;
 }
 
-fn open_next(app: &mut App) -> bool {
+fn open_next(app: &mut App, tx: &mut Tx) -> bool {
     let dialog = &mut app.error_dialog;
     if dialog.open {
         return false;
@@ -188,6 +188,7 @@ fn open_next(app: &mut App) -> bool {
     };
     dialog.shown = Some(next);
     dialog.open = true;
+    tx.focus_when_shown("error-primary", true);
     true
 }
 
@@ -196,7 +197,7 @@ fn schedule_advance(app: &mut App) {
         return;
     }
     let later = app.error_dialog.later.clone();
-    later.then(|app, _| open_next(app));
+    later.then(open_next);
 }
 
 fn dismiss(app: &mut App) -> bool {
@@ -300,8 +301,10 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .summary
         .clone()
         .unwrap_or_else(|| labels.summary.clone());
-    let stacked =
-        app.settings_dialog.is_open() || conflict_dialog::is_open(app) || drop_dialog::is_open(app);
+    let stacked = app.settings_dialog.is_open()
+        || conflict_dialog::is_open(app)
+        || drop_dialog::is_open(app)
+        || crate::transfer::dialog_open(app);
     let built = StrataDialog::new("error", error.title.clone(), close)
         .open(dialog.open)
         .stacked(stacked)

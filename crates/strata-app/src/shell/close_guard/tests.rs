@@ -272,3 +272,56 @@ fn restart_is_refused_when_any_window_or_job_is_busy_and_closes_all_windows_when
         },
     );
 }
+
+#[test]
+fn sibling_preparing_transfer_refuses_application_restart_until_complete() {
+    use crate::{shell::tabs, transfer};
+
+    in_own_process(
+        &format!("{MODULE}::sibling_preparing_transfer_refuses_application_restart_until_complete"),
+        &[],
+        || {
+            let folder = fixture();
+            let src = folder.path().join("todo.txt");
+            let dest = folder.path().join("dest");
+            std::fs::create_dir(&dest).expect("dest");
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            listed(&mut first, folder.path());
+            listed(&mut second, folder.path());
+            assert_eq!(super::application_refusal(first.app()), None);
+
+            // Start transfer preparation on sibling's active tab, then park it under a new tab.
+            let src_loc = Location::local(&src);
+            let dest_loc = Location::local(&dest);
+            let second_path = folder.path().to_path_buf();
+            second.runtime().update(move |app, tx| {
+                transfer::start_drop_transfer(app, dest_loc, vec![src_loc], false);
+                assert!(
+                    tabs::is_busy(app, tabs::shown_tab(app)),
+                    "active tab is busy while preparing"
+                );
+                tabs::open(app, Some(Location::local(&second_path)), 1, tx);
+            });
+
+            assert_eq!(
+                super::application_refusal(first.app()),
+                Some(Refusal::Operations),
+                "sibling preparing transfer blocks application restart"
+            );
+
+            // Once preparation and the copy finish on the sibling, restart guard clears.
+            assert!(
+                second.run_until(PATIENCE, |_| dest.join("todo.txt").exists()),
+                "prepared transfer completed"
+            );
+            assert!(
+                second.run_until(PATIENCE, |_| super::application_refusal(first.app())
+                    .is_none()),
+                "restart guard clears after sibling transfer finishes"
+            );
+        },
+    );
+}
