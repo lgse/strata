@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-15
 title: "`system_appearance::decode_reply_message` panics on the main thread via `gio::DBusMessage::to_gerror()` on any portal D-Bus error"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass2
@@ -79,3 +79,7 @@ On any D-Bus error reply from `org.freedesktop.portal.Desktop` — including any
 1. Stop calling broken `gio::DBusMessage::to_gerror()` in `decode_reply_message()` (`crates/strata-app/src/theme/system_appearance.rs:553-559`). Instead, inspect `reply.message_type() == gio::DBusMessageType::Error` directly and extract `reply.error_name()` + the first string argument of `reply.body()` (or use `connection.call_sync` / `connection.call_future` directly instead of raw `DBusMessage`, which already decodes D-Bus errors safely in GLib/gio without `to_gerror()`).
 2. Audit the entire workspace for any other call sites of `.to_gerror()` and replace them as well.
 3. Add a unit test feeding a `DBusMessageType::Error` reply (both `ServiceUnknown` and `UnknownMethod` for `ReadOne` → `Read` fallback) into `decode_reply_message()` and verifying zero panics and proper `PortalAvailability::Unavailable` / legacy `Read` fallback behavior.
+
+## Resolution
+
+Replaced `gio::DBusMessage::to_gerror()` in `crates/strata-app/src/theme/system_appearance.rs::decode_reply_message()` with explicit inspection of `reply.message_type() == gio::DBusMessageType::Error`, constructing a `glib::Error` via `gio::DBusError::new_for_dbus_error()` from `reply.error_name()` and `reply.arg0()` (falling back to `"org.freedesktop.DBus.Error.Failed"` and `""` if omitted). Audited the workspace and confirmed no other `.to_gerror()` call sites exist. Added unit tests in `crates/strata-app/src/theme/tests.rs` covering `MethodReturn`, `ServiceUnknown`, `UnknownMethod` → legacy `Read` fallback, `NoReply`, malformed error messages, and transport timeouts through `decode_reply_message()`.

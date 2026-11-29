@@ -549,12 +549,21 @@ fn settings_call_message(method: &str) -> gio::DBusMessage {
     message
 }
 
-#[cfg(not(test))]
-fn decode_reply_message(
+// Avoid `gio::DBusMessage::to_gerror()`: gio-0.22 has an inverted `debug_assert_eq!`
+// against `g_dbus_message_to_gerror()`'s return value, panicking on replies in debug builds.
+pub(super) fn decode_reply_message(
     result: Result<gio::DBusMessage, glib::Error>,
 ) -> Result<Option<glib::Variant>, glib::Error> {
     let reply = result?;
-    reply.to_gerror()?;
+    if reply.message_type() == gio::DBusMessageType::Error {
+        let name = reply.error_name();
+        let detail = reply.arg0();
+        return Err(gio::DBusError::new_for_dbus_error(
+            name.as_deref()
+                .unwrap_or("org.freedesktop.DBus.Error.Failed"),
+            detail.as_deref().unwrap_or(""),
+        ));
+    }
     Ok(reply.body())
 }
 
