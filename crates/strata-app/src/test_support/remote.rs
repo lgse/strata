@@ -38,6 +38,10 @@ impl RemoteFileSource {
         self.mounted.borrow_mut().insert(key);
     }
 
+    pub(crate) fn mark_unmounted(&self, uri: &str) {
+        self.mounted.borrow_mut().remove(&normalize(uri));
+    }
+
     pub(crate) fn mark_mountable(&self, uri: &str) {
         self.mountables.borrow_mut().insert(normalize(uri));
     }

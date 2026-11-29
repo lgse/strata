@@ -91,7 +91,7 @@ impl PendingMount {
 
 pub(super) fn mount_then_navigate(app: &mut App, location: Location, strategy: MountStrategy) {
     let credentials = super::take_pending_credentials(app, &location);
-    let connect_attempt = connect_server::active_attempt(app);
+    let connect_attempt = connect_server::start_mount_attempt(app);
     let cancellable = match &connect_attempt {
         Some((_, cancellable)) => {
             super::cancel_active_mount(app);
@@ -253,7 +253,16 @@ fn complete_mount_success(
             connect_attempt, ..
         } => {
             if let Some((id, _)) = connect_attempt {
-                connect_server::retarget_attempt(app, id, target.clone());
+                let already_active = app
+                    .browser
+                    .active_location()
+                    .as_ref()
+                    .is_some_and(|active| super::same_location(active, &target));
+                if already_active {
+                    connect_server::complete_active_attempt(app, id, target.clone(), tx);
+                } else {
+                    connect_server::retarget_attempt(app, id, target.clone());
+                }
             }
             shell::publish(app);
             app.browser.navigate_location(target.clone(), true);
@@ -299,16 +308,18 @@ fn prompt_mount_retry(
     details: Option<MountPromptDetails>,
 ) {
     let details = details.unwrap_or_else(|| MountPromptDetails::fallback(&mount.location));
+    let cancellable = mount.cancellable();
     let tab_later = app.open_failed.later.downgrade();
     let shared = Rc::new(RefCell::new(Some(mount)));
     let submit_later = tab_later.clone();
     let submit_mount = Rc::clone(&shared);
-    show_retry_prompt(
+    let prompt_id = show_retry_prompt(
         app,
         &details,
         attempted.as_ref(),
         move |credentials| {
             queue_retry_followup(&submit_later, &submit_mount, move |app, mount, _| {
+                super::clear_active_mount_retry_prompt(app, &mount.cancellable);
                 start_mount(app, mount, Some(credentials));
             });
         },
@@ -318,6 +329,7 @@ fn prompt_mount_retry(
             });
         },
     );
+    super::set_active_mount_retry_prompt(app, &cancellable, prompt_id);
 }
 
 fn queue_retry_followup(

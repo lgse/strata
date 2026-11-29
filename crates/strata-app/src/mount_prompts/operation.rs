@@ -537,7 +537,7 @@ pub(crate) fn show_retry_prompt(
     previous: Option<&RetryDefaults>,
     on_submit: impl FnOnce(MountCredentials) + 'static,
     on_cancel: impl FnOnce() + 'static,
-) {
+) -> u64 {
     let retry = previous.is_some();
     let defaults = previous
         .cloned()
@@ -553,6 +553,7 @@ pub(crate) fn show_retry_prompt(
         }
     });
     open_prompt(app, MountRequest::Password(request), ticket);
+    id
 }
 
 /// Applies `credentials` onto a [`gio::MountOperation`] before replying `Handled`.

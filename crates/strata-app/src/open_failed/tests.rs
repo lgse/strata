@@ -454,6 +454,17 @@ fn mountable_redirects_to_resolved_target_and_guards_against_remount_loops() {
             assert!(labels.iter().any(|l| l.contains("not mounted")));
             closes_on_return(&mut host);
 
+            // A later user retry after unmounting gets a new generation and mounts again.
+            test_source.mark_unmounted("smb://nas.example/docs");
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("network://smb-nas-docs"), true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                attempts.borrow().len() == 5
+                    && h.app().browser().active_location().as_ref() == Some(&resolved_docs)
+            }));
+
             assert_eq!(
                 attempts.borrow().as_slice(),
                 &[
@@ -461,10 +472,41 @@ fn mountable_redirects_to_resolved_target_and_guards_against_remount_loops() {
                     "network://smb-stuck",
                     "network://smb-nas-docs",
                     "smb://nas.example/stuck",
+                    "network://smb-nas-docs",
                 ]
             );
         },
     );
+}
+
+fn hanging_prompt_runner(dropped_flag: Rc<Cell<bool>>) -> MountRunner {
+    Rc::new(move |_location, _strategy, op| {
+        let flag = Rc::clone(&dropped_flag);
+        Box::pin(async move {
+            struct DropFlag(Rc<Cell<bool>>);
+            impl Drop for DropFlag {
+                fn drop(&mut self) {
+                    self.0.set(true);
+                }
+            }
+            let _guard = DropFlag(flag);
+            let flags = gio::AskPasswordFlags::NEED_PASSWORD;
+            op.emit_by_name::<()>("ask-password", &[&"Password required", &"", &"", &flags]);
+            std::future::pending::<()>().await;
+            unreachable!()
+        })
+    })
+}
+
+fn failing_auth_runner() -> MountRunner {
+    Rc::new(|_location, _strategy, _op| {
+        Box::pin(async {
+            Err(glib::Error::new(
+                gio::IOErrorEnum::PermissionDenied,
+                "Authentication failed",
+            ))
+        })
+    })
 }
 
 #[test]
@@ -478,26 +520,7 @@ fn navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt() {
             let folder = folder_of(&["note.txt"]);
             let local = Location::local(folder.path());
             let dropped = Rc::new(Cell::new(false));
-            let dropped_flag = Rc::clone(&dropped);
-            let runner: MountRunner = Rc::new(move |_location, _strategy, op| {
-                let flag = Rc::clone(&dropped_flag);
-                Box::pin(async move {
-                    struct DropFlag(Rc<Cell<bool>>);
-                    impl Drop for DropFlag {
-                        fn drop(&mut self) {
-                            self.0.set(true);
-                        }
-                    }
-                    let _guard = DropFlag(flag);
-                    let flags = gio::AskPasswordFlags::NEED_PASSWORD;
-                    op.emit_by_name::<()>(
-                        "ask-password",
-                        &[&"Password required", &"", &"", &flags],
-                    );
-                    std::future::pending::<()>().await;
-                    unreachable!()
-                })
-            });
+            let runner = hanging_prompt_runner(Rc::clone(&dropped));
             host.runtime()
                 .update(move |app, _| set_mount_runner(app, Some(runner)));
 
@@ -514,6 +537,27 @@ fn navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt() {
                 dropped.get()
                     && !h.app().mount_prompts.prompt.is_open()
                     && h.app().browser().active_location().as_ref() == Some(&local)
+            }));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+
+            // Navigating away while a post-failure auth-retry prompt is open withdraws it too.
+            let retry_runner = failing_auth_runner();
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(retry_runner)));
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("smb://nas.example/private"), true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.password_form().is_some()
+            }));
+            let other = folder_of(&["other.txt"]);
+            let other_loc = Location::local(other.path());
+            host.app().open(other_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&other_loc)
             }));
             idle(&mut host);
             assert!(dialog(&host.tree()).is_none());

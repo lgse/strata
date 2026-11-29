@@ -13,10 +13,15 @@ use strata_kit::icons::IconName;
 use crate::{
     App,
     error_dialog::{self, Error, Offer},
-    mount_prompts::operation::MountCredentials,
+    mount_prompts::{operation::MountCredentials, withdraw_prompt},
     shell,
-    slots::{Frame, Later, Listener, Part, Place, Setup},
+    slots::{Frame, Later, Listener, Part, Place, Setup, WeakLater},
 };
+
+struct ActiveMount {
+    cancellable: gio::Cancellable,
+    retry_prompt: Option<(u64, WeakLater<App>)>,
+}
 
 struct MountedAttempt {
     generation: u64,
@@ -41,7 +46,7 @@ pub(crate) struct OpenFailed {
     connect_failed: String,
     later: Later<App>,
     pending_credentials: Option<(Location, MountCredentials)>,
-    active_mount: Option<gio::Cancellable>,
+    active_mount: Option<ActiveMount>,
     mounted_attempt: Option<MountedAttempt>,
     #[cfg(test)]
     mount_runner: Option<mounting::MountRunner>,
@@ -49,8 +54,17 @@ pub(crate) struct OpenFailed {
 
 impl Drop for OpenFailed {
     fn drop(&mut self) {
-        if let Some(cancellable) = self.active_mount.take() {
-            cancellable.cancel();
+        let Some(active) = self.active_mount.take() else {
+            return;
+        };
+        active.cancellable.cancel();
+        if let Some((id, window_later)) = active.retry_prompt
+            && let Some(strong) = window_later.upgrade()
+        {
+            strong.then(move |app: &mut App, _| {
+                withdraw_prompt(app, id);
+                true
+            });
         }
     }
 }
@@ -97,22 +111,54 @@ fn take_pending_credentials(app: &mut App, target: &Location) -> Option<MountCre
     same_location(&stored, target).then_some(credentials)
 }
 
-pub(super) fn cancel_active_mount(app: &mut App) {
-    if let Some(cancellable) = app.open_failed.active_mount.take() {
-        cancellable.cancel();
+pub(crate) fn cancel_active_mount(app: &mut App) {
+    if let Some(active) = app.open_failed.active_mount.take() {
+        active.cancellable.cancel();
+        if let Some((id, _)) = active.retry_prompt {
+            withdraw_prompt(app, id);
+        }
     }
 }
 
 pub(super) fn replace_active_mount(app: &mut App) -> gio::Cancellable {
     cancel_active_mount(app);
     let cancellable = gio::Cancellable::new();
-    app.open_failed.active_mount = Some(cancellable.clone());
+    app.open_failed.active_mount = Some(ActiveMount {
+        cancellable: cancellable.clone(),
+        retry_prompt: None,
+    });
     cancellable
 }
 
 pub(super) fn clear_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
-    if app.open_failed.active_mount.as_ref() == Some(cancellable) {
+    if app
+        .open_failed
+        .active_mount
+        .as_ref()
+        .is_some_and(|active| &active.cancellable == cancellable)
+    {
         app.open_failed.active_mount = None;
+    }
+}
+
+pub(super) fn set_active_mount_retry_prompt(
+    app: &mut App,
+    cancellable: &gio::Cancellable,
+    prompt_id: u64,
+) {
+    let window_later = shell::window_later(app).downgrade();
+    if let Some(active) = app.open_failed.active_mount.as_mut()
+        && &active.cancellable == cancellable
+    {
+        active.retry_prompt = Some((prompt_id, window_later));
+    }
+}
+
+pub(super) fn clear_active_mount_retry_prompt(app: &mut App, cancellable: &gio::Cancellable) {
+    if let Some(active) = app.open_failed.active_mount.as_mut()
+        && &active.cancellable == cancellable
+    {
+        active.retry_prompt = None;
     }
 }
 

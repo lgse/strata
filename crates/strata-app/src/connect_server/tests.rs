@@ -650,6 +650,12 @@ fn post_mount_validation_runner(source: RemoteFileSource) -> MountRunner {
         Box::pin(async move {
             if uri.ends_with("/missing") {
                 source.set_validation_error(&location, LocationValidationError::Missing);
+            } else if uri.ends_with("/hang") {
+                std::future::pending::<()>().await;
+                unreachable!()
+            } else if uri == "network://smb-nas-share" {
+                source.mark_mounted("smb://nas.example/share");
+                return Ok(Some(Location::uri("smb://nas.example/share")));
             } else if uri.ends_with("/report.pdf") {
                 source.mark_mounted("smb://nas.example/share");
                 source.set_listing(
@@ -661,6 +667,121 @@ fn post_mount_validation_runner(source: RemoteFileSource) -> MountRunner {
             Ok(None)
         })
     })
+}
+
+fn assert_unrelated_parent_open_does_not_settle_pending_mount(
+    host: &mut Offscreen,
+    source: &RemoteFileSource,
+    generation: u64,
+    pins_before: &str,
+) {
+    source.mark_mounted("smb://nas.example/share");
+    select_all_and_type(host, "smb://nas.example/share/hang");
+    click(host, &view::pin_key(generation));
+    click(host, &view::primary_key(generation));
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .connect_server
+            .form
+            .as_ref()
+            .is_some_and(|form| form.connecting)
+    }));
+
+    let parent = Location::uri("smb://nas.example/share");
+    host.app().open(parent.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().active_location().as_ref() == Some(&parent)
+    }));
+    idle(host);
+    assert!(host.app().connect_server.open);
+    assert!(
+        host.app()
+            .connect_server
+            .form
+            .as_ref()
+            .is_some_and(|form| form.connecting)
+    );
+    assert_eq!(
+        std::fs::read_to_string(pinned_places_path()).unwrap_or_default(),
+        pins_before
+    );
+    press(host, Key::Escape, Mods::default());
+    assert!(!host.app().connect_server.open);
+}
+
+#[test]
+fn connect_to_server_ignores_unrelated_parent_open_and_settles_already_open_reveal_or_redirect() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_ignores_unrelated_parent_open_and_settles_already_open_reveal_or_redirect",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            let runner = post_mount_validation_runner(test_source.clone());
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            let pins_before = std::fs::read_to_string(pinned_places_path()).unwrap_or_default();
+            assert_unrelated_parent_open_does_not_settle_pending_mount(
+                &mut host,
+                &test_source,
+                generation,
+                &pins_before,
+            );
+
+            // Already-open parent directory still settles Connect to Server for a file URI reveal.
+            let parent = Location::uri("smb://nas.example/share");
+            let file = Location::uri("smb://nas.example/share/report.pdf");
+            test_source.set_listing(
+                "smb://nas.example/share",
+                vec![remote_file_entry(file.clone(), "report.pdf")],
+            );
+            test_source.set_validation_error(&file, LocationValidationError::NotDirectory);
+            open_via_network_menu(&mut host);
+            select_all_and_type(&mut host, "smb://nas.example/share/report.pdf");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().connect_server.open
+                    && h.app().browser().active_location().as_ref() == Some(&parent)
+                    && h.app()
+                        .browser()
+                        .focused_entry()
+                        .is_some_and(|entry| entry.location == file)
+            }));
+
+            // Mountable redirect onto the already-active location closes and pins instead of hanging.
+            test_source.mark_mountable("network://smb-nas-share");
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            select_all_and_type(&mut host, "network://smb-nas-share");
+            click(&mut host, &view::pin_key(generation));
+            click(&mut host, &view::primary_key(generation));
+            assert!(host.run_until(PATIENCE, |h| !h.app().connect_server.open));
+            assert!(host.run_until(PATIENCE, |_| {
+                let bookmarks = std::fs::read_to_string(pinned_places_path()).unwrap_or_default();
+                parse_pinned_places(bookmarks.as_bytes())
+                    .iter()
+                    .any(|(loc, _)| *loc == parent)
+            }));
+        },
+    );
 }
 
 #[test]

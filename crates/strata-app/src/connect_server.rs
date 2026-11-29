@@ -32,6 +32,7 @@ enum Pending {
         pin: bool,
         started_at: Option<f64>,
         cancellable: gio::Cancellable,
+        mounting: bool,
     },
     Failed {
         message: String,
@@ -97,11 +98,25 @@ impl Part for ConnectServer {
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
-        Some(Box::new(|event, _, heard| {
-            if let BrowserEvent::ColumnAdded { location, .. } = event {
+        Some(Box::new(|event, browser, heard| match event {
+            BrowserEvent::ColumnAdded { depth: 0, location } => {
                 let location = location.clone();
-                heard.then(move |app, tx| settle_column(app, &location, tx));
+                let revealed = browser.preview_revealed_location();
+                heard.then(move |app, tx| settle_column(app, &location, revealed.as_ref(), tx));
             }
+            BrowserEvent::SelectionSetChanged {
+                depth,
+                take_focus: true,
+                ..
+            }
+            | BrowserEvent::ColumnRefreshing { depth } => {
+                if let Some(revealed) = browser.preview_revealed_location()
+                    && let Some(column) = browser.location_at(*depth)
+                {
+                    heard.then(move |app, tx| settle_reveal(app, &column, &revealed, tx));
+                }
+            }
+            _ => {}
         }))
     }
 
@@ -183,21 +198,33 @@ fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-pub(crate) fn active_attempt(app: &App) -> Option<(u64, gio::Cancellable)> {
+pub(crate) fn start_mount_attempt(app: &mut App) -> Option<(u64, gio::Cancellable)> {
+    let form = app
+        .connect_server
+        .form
+        .as_mut()
+        .filter(|_| app.connect_server.open)?;
+    let Some(Pending::Waiting {
+        id,
+        cancellable,
+        mounting,
+        ..
+    }) = form.pending.as_mut()
+    else {
+        return None;
+    };
+    *mounting = true;
+    Some((*id, cancellable.clone()))
+}
+
+pub(crate) fn is_waiting_for(app: &App, attempt_id: u64) -> bool {
     app.connect_server
         .form
         .as_ref()
         .filter(|_| app.connect_server.open)
-        .and_then(|form| match &form.pending {
-            Some(Pending::Waiting {
-                id, cancellable, ..
-            }) => Some((*id, cancellable.clone())),
-            _ => None,
-        })
-}
-
-pub(crate) fn is_waiting_for(app: &App, attempt_id: u64) -> bool {
-    active_attempt(app).is_some_and(|(id, _)| id == attempt_id)
+        .is_some_and(
+            |form| matches!(form.pending, Some(Pending::Waiting { id, .. }) if id == attempt_id),
+        )
 }
 
 pub(crate) fn retarget_attempt(app: &mut App, attempt_id: u64, location: Location) {
@@ -209,11 +236,43 @@ pub(crate) fn retarget_attempt(app: &mut App, attempt_id: u64, location: Locatio
     else {
         return;
     };
-    if let Some(Pending::Waiting { id, target, .. }) = form.pending.as_mut()
+    if let Some(Pending::Waiting {
+        id,
+        target,
+        mounting,
+        ..
+    }) = form.pending.as_mut()
         && *id == attempt_id
     {
         *target = location;
+        *mounting = false;
     }
+}
+
+pub(crate) fn complete_active_attempt(
+    app: &mut App,
+    attempt_id: u64,
+    location: Location,
+    tx: &mut Tx,
+) -> bool {
+    let pin = app
+        .connect_server
+        .form
+        .as_mut()
+        .filter(|_| app.connect_server.open)
+        .and_then(|form| match form.pending.take() {
+            Some(Pending::Waiting { id, pin, .. }) if id == attempt_id => Some(pin),
+            other => {
+                form.pending = other;
+                None
+            }
+        });
+    let Some(pin) = pin else {
+        return false;
+    };
+    open_failed::clear_pending_credentials(app);
+    complete_open(app, location, pin, tx);
+    true
 }
 
 pub(crate) fn fail_attempt(
@@ -268,27 +327,36 @@ pub(crate) fn fail_pending(app: &mut App, error: &LocationValidationError) -> bo
     true
 }
 
-fn target_reached(target: &Location, column: &Location) -> bool {
-    open_failed::same_location(target, column)
-        || target
+fn is_parent_reveal(target: &Location, column: &Location, revealed: &Location) -> bool {
+    open_failed::same_location(target, revealed)
+        && target
             .parent()
             .is_some_and(|parent| open_failed::same_location(&parent, column))
-        || target
-            .native_path()
-            .zip(column.native_path())
-            .is_some_and(|(target, column)| target.starts_with(column))
 }
 
-fn settle_column(app: &mut App, column: &Location, tx: &mut Tx) -> bool {
+fn target_reached(target: &Location, column: &Location, revealed: Option<&Location>) -> bool {
+    open_failed::same_location(target, column)
+        || revealed.is_some_and(|file| is_parent_reveal(target, column, file))
+}
+
+fn settle_matching(
+    app: &mut App,
+    column: &Location,
+    matches: impl FnOnce(&Location) -> bool,
+    tx: &mut Tx,
+) -> bool {
     let reached = app
         .connect_server
         .form
         .as_ref()
         .filter(|_| app.connect_server.open)
         .and_then(|form| match &form.pending {
-            Some(Pending::Waiting { target, pin, .. }) if target_reached(target, column) => {
-                Some(*pin)
-            }
+            Some(Pending::Waiting {
+                target,
+                pin,
+                mounting: false,
+                ..
+            }) if matches(target) => Some(*pin),
             _ => None,
         });
     let Some(pin) = reached else {
@@ -297,6 +365,29 @@ fn settle_column(app: &mut App, column: &Location, tx: &mut Tx) -> bool {
     open_failed::clear_pending_credentials(app);
     complete_open(app, column.clone(), pin, tx);
     true
+}
+
+fn settle_column(
+    app: &mut App,
+    column: &Location,
+    revealed: Option<&Location>,
+    tx: &mut Tx,
+) -> bool {
+    settle_matching(
+        app,
+        column,
+        |target| target_reached(target, column, revealed),
+        tx,
+    )
+}
+
+fn settle_reveal(app: &mut App, column: &Location, revealed: &Location, tx: &mut Tx) -> bool {
+    settle_matching(
+        app,
+        column,
+        |target| is_parent_reveal(target, column, revealed),
+        tx,
+    )
 }
 
 fn complete_open(app: &mut App, location: Location, pin: bool, tx: &mut Tx) {
@@ -356,6 +447,7 @@ pub(super) fn submit(app: &mut App, tx: &mut Tx) {
     }) else {
         return;
     };
+    open_failed::cancel_active_mount(app);
     app.browser.bump_navigation_generation();
     shell::publish(app);
     let previous = app.browser.active_location();
@@ -415,6 +507,7 @@ fn finish_submit_ok(app: &mut App, submit: SubmitTarget, tx: &mut Tx) {
             pin: submit.pin,
             started_at: None,
             cancellable: gio::Cancellable::new(),
+            mounting: false,
         });
     }
 }
