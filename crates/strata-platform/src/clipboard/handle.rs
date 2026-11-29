@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rune::{AppHandle, Tx, WindowHandle};
 
@@ -29,20 +29,35 @@ enum Pending<S> {
 
 struct Core<S: 'static> {
     id: u64,
+    window_key: RefCell<Option<String>>,
     poster: RefCell<Option<Poster>>,
+    pump_pending: Arc<AtomicBool>,
     on_change: RefCell<Option<OnChange<S>>>,
     queue: RefCell<VecDeque<Change>>,
     reads: RefCell<HashMap<u64, Pending<S>>>,
     next_read: Cell<u64>,
+    #[cfg(any(test, feature = "test-support"))]
     test: Cell<TestRoute>,
+}
+
+impl<S: 'static> Drop for Core<S> {
+    fn drop(&mut self) {
+        let key = self.window_key.get_mut().take();
+        let _ = CORES.try_with(|c| {
+            c.borrow_mut().remove(&self.id);
+        });
+        hub::detach(self.id, key.as_deref());
+    }
 }
 
 impl<S: 'static> Sink for Core<S> {
     fn queue(&self, change: Change) {
-        self.queue.borrow_mut().push_back(change);
+        let mut queue = self.queue.borrow_mut();
+        hub::coalesce_push(&mut queue, change);
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TestRoute {
@@ -82,6 +97,7 @@ fn run<S: 'static>(id: u64, job: Job, s: &mut S, tx: &mut Tx) -> bool {
     };
     match job {
         Job::Pump => {
+            core.pump_pending.store(false, Ordering::Release);
             hub::pump();
             core.drain(s, tx)
         }
@@ -135,11 +151,14 @@ impl<S: 'static> Clipboard<S> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let core = Rc::new(Core {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            window_key: RefCell::new(None),
             poster: RefCell::new(None),
+            pump_pending: Arc::new(AtomicBool::new(false)),
             on_change: RefCell::new(None),
             queue: RefCell::new(VecDeque::new()),
             reads: RefCell::new(HashMap::new()),
             next_read: Cell::new(0),
+            #[cfg(any(test, feature = "test-support"))]
             test: Cell::new(TestRoute::default()),
         });
         let any: Rc<dyn Any> = core.clone();
@@ -156,6 +175,7 @@ impl<S: 'static> Clipboard<S> {
         self
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn test_route(self, route: TestRoute) -> Self {
         self.0.test.set(route);
@@ -164,13 +184,42 @@ impl<S: 'static> Clipboard<S> {
 
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
         let id = self.0.id;
+        let key = window.key().to_owned();
+        if let Some(old) = self.0.window_key.borrow().as_deref()
+            && old != key
+        {
+            hub::detach(id, Some(old));
+        }
         let handle = app.clone();
         let poster: Poster = Arc::new(move |job: Job| {
             handle.update_if(move |s, tx| run::<S>(id, job, s, tx));
         });
+        *self.0.window_key.borrow_mut() = Some(key);
         *self.0.poster.borrow_mut() = Some(poster.clone());
+        self.0.pump_pending.store(false, Ordering::Release);
         let sink: Rc<dyn Sink> = self.0.clone();
-        hub::attach(window, id, Rc::downgrade(&sink), poster, self.0.test.get())
+        hub::attach(
+            window,
+            id,
+            Rc::downgrade(&sink),
+            poster,
+            self.0.pump_pending.clone(),
+            #[cfg(any(test, feature = "test-support"))]
+            self.0.test.get(),
+        )
+    }
+
+    /// Detaches this window handle from the clipboard hub and transfer substrate.
+    ///
+    /// Process-wide selection ownership is kept so other open windows keep serving copies
+    /// and [`super::shutdown`] can hand off X11 selections when the last window closes.
+    pub fn detach(&self) -> bool {
+        let key = self.0.window_key.borrow_mut().take();
+        *self.0.poster.borrow_mut() = None;
+        self.0.pump_pending.store(false, Ordering::Release);
+        self.0.queue.borrow_mut().clear();
+        self.0.reads.borrow_mut().clear();
+        hub::detach(self.0.id, key.as_deref())
     }
 
     /// What the clipboard can do here, once attached.

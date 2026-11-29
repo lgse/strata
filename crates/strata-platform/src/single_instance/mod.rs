@@ -2,10 +2,11 @@
 
 //! D-Bus single instance, desktop activation, and opt-in `org.freedesktop.FileManager1` shim.
 //!
-//! Rune ships `rune::single_instance` with `org.freedesktop.Application` (`Activate`/`Open`),
-//! while this shim remains needed for `org.freedesktop.FileManager1`, arbitrary `OsString`
-//! (byte-string) arguments with forwarded `cwd`, forwarded activation tokens, and
-//! `org.gtk.Application` `CommandLine` wire interop with remote exit status.
+//! Rune ships `rune::single_instance` with `org.freedesktop.Application` (`Activate`/`Open`,
+//! [anomalyco/rune#22](https://github.com/anomalyco/rune/issues/22)). This shim remains needed
+//! for opt-in `org.freedesktop.FileManager1`, arbitrary `OsString` (byte-string) arguments with
+//! forwarded `cwd`, forwarded activation tokens, and `org.gtk.Application` `CommandLine` wire
+//! interop with remote exit status (not yet tracked by a separate upstream Rune issue).
 
 mod app_id;
 mod event;

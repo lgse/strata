@@ -118,7 +118,16 @@ pub(crate) struct Core<S: 'static> {
     #[cfg(test)]
     out: Cell<Option<u64>>,
     /// Test switches for strata-platform's own tests ([`Dnd::test_route`]).
+    #[cfg(any(test, feature = "test-support"))]
     test: Cell<hub::TestRoute>,
+}
+
+impl<S: 'static> Drop for Core<S> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.get_mut().take() {
+            hub::detach(&key);
+        }
+    }
 }
 
 impl<S: 'static> Sink for Core<S> {
@@ -177,10 +186,12 @@ impl<S: 'static> Dnd<S> {
             seq: Cell::new(0),
             #[cfg(test)]
             out: Cell::new(None),
+            #[cfg(any(test, feature = "test-support"))]
             test: Cell::new(hub::TestRoute::default()),
         }))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn test_route(self, route: hub::TestRoute) -> Self {
         self.0.test.set(route);
@@ -189,6 +200,11 @@ impl<S: 'static> Dnd<S> {
 
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
         let key = window.key().to_owned();
+        if let Some(old) = self.0.key.borrow().as_deref()
+            && old != key
+        {
+            hub::detach(old);
+        }
         let handle = app.clone();
         let k = key.clone();
         let poster: Poster = Arc::new(move |job: Job| {
@@ -199,10 +215,29 @@ impl<S: 'static> Dnd<S> {
         *self.0.poster.borrow_mut() = Some(poster.clone());
         let sink: Rc<dyn Sink> = self.0.clone();
         let core: Rc<dyn Any> = self.0.clone();
-        let status = hub::attach(window, sink, core, poster.clone(), self.0.test.get())?;
+        let status = hub::attach(
+            window,
+            Rc::downgrade(&sink),
+            Rc::downgrade(&core),
+            poster.clone(),
+            #[cfg(any(test, feature = "test-support"))]
+            self.0.test.get(),
+        )?;
         // Anything heard while binding waits for a pump.
         poster(Job::Pump);
         Ok(status)
+    }
+
+    /// Detaches this window from the drag-and-drop hub and transfer substrate.
+    pub fn detach(&self) -> bool {
+        let key = self.0.key.borrow_mut().take();
+        *self.0.poster.borrow_mut() = None;
+        self.0.queue.borrow_mut().clear();
+        *self.0.drag.borrow_mut() = None;
+        self.0.pending.borrow_mut().clear();
+        self.0.ends.borrow_mut().clear();
+        self.0.registry.borrow_mut().clear();
+        key.is_some_and(|k| hub::detach(&k))
     }
 
     /// What drag and drop can do here, once attached.

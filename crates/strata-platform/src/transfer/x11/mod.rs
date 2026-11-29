@@ -85,6 +85,7 @@ enum Cmd {
         bytes: Option<Arc<[u8]>>,
     },
     /// A test switch: has the server kill our own connection, so it fails.
+    #[cfg(any(test, feature = "test-support"))]
     KillSelf,
     #[cfg(feature = "dnd")]
     Install(Box<dyn hook::Hook>),
@@ -292,6 +293,7 @@ impl X11 {
         self.mailbox.post(Cmd::Hook(cmd)).is_ok()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn provoke_connection_failure(&self) -> bool {
         self.mailbox.post(Cmd::KillSelf).is_ok()
     }

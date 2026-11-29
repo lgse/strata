@@ -73,3 +73,21 @@ fn detach_drops_a_window_at_once() {
     assert_eq!(w.len(), 1);
     assert_eq!(w.find(|_| true).as_deref(), Some("b"));
 }
+
+#[test]
+fn multi_owner_window_stays_until_every_owner_detaches() {
+    const A: u8 = 1 << 1;
+    const B: u8 = 1 << 2;
+    let w = Windows::default();
+    w.attach_owner(Fake::new("win", 1), A);
+    w.attach_owner(Fake::new("win", 2), B);
+    // Re-attaching an existing owner replaces the handle without double-counting.
+    w.attach_owner(Fake::new("win", 3), A);
+    assert_eq!(w.len(), 1);
+    assert_eq!(w.find(|f| f.generation == 3).as_deref(), Some("win"));
+    assert!(w.detach_owner("win", A));
+    assert!(!w.detach_owner("win", A));
+    assert_eq!(w.len(), 1, "owner B still holds the window");
+    assert!(w.detach_owner("win", B));
+    assert_eq!(w.len(), 0);
+}

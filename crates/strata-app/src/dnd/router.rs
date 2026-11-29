@@ -64,6 +64,12 @@ impl Wiring {
         self.0.windowed.set(true);
     }
 
+    pub(crate) fn detach(&self) {
+        if self.0.windowed.get() {
+            self.0.p1.borrow().detach();
+        }
+    }
+
     pub(crate) fn is_dragging(&self) -> bool {
         self.0.in_window.borrow().is_some()
     }

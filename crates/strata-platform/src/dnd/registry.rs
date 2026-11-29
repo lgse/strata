@@ -66,6 +66,10 @@ impl<S: 'static> Registry<S> {
         self.entries.get(key)
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub(crate) fn along(&self, path: &str) -> Vec<String> {
         let segs: Vec<&str> = keyed_segments(path).collect();
         let mut out = Vec::new();

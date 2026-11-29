@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use rune::{AppHandle, El, Tx, WindowHandle};
 use strata_components::{collection::element::RowMarks, contract::EntryId};
@@ -10,9 +11,18 @@ use strata_desktop::keys::{
     bindings::{COPY, COPY_PATH, CUT},
 };
 use strata_platform::clipboard::{
-    self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, Error, Files,
-    Limits, Selection,
+    self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, Data, Error, Files,
+    Limits, ReadError, Selection,
+    files::{GNOME_COPIED_FILES, URI_LIST},
 };
+
+/// Bounded read used only to check whether an external file offer is non-empty.
+const OFFER_PROBE_LIMITS: Limits = Limits {
+    max_bytes: 64 << 10,
+    idle: Duration::from_secs(2),
+};
+
+const OFFER_PROBE_MIMES: [&str; 2] = [GNOME_COPIED_FILES, URI_LIST];
 
 use crate::{
     App,
@@ -44,6 +54,7 @@ pub(crate) struct Clipboard {
     read_revision: u64,
     offer_serial: u64,
     pending_read: Option<u64>,
+    needs_probe: bool,
     fallback: Fallback,
     copied: Vec<Location>,
     cut: Vec<Location>,
@@ -68,6 +79,7 @@ impl Part for Clipboard {
             read_revision: 0,
             offer_serial: 0,
             pending_read: None,
+            needs_probe: false,
             fallback: Fallback::Empty,
             copied: Vec::new(),
             cut: Vec::new(),
@@ -121,7 +133,7 @@ impl Clipboard {
     }
 
     fn bump_revision(&mut self) -> u64 {
-        self.pending_read = None;
+        self.needs_probe = false;
         self.read_revision = self.read_revision.wrapping_add(1);
         self.read_revision
     }
@@ -141,8 +153,31 @@ impl Clipboard {
     }
 
     fn apply_offered_read(&mut self, revision: u64, has_files: bool) {
+        if self.pending_read == Some(revision) {
+            self.pending_read = None;
+        }
         if self.read_revision == revision {
             self.has_files = has_files;
+        }
+    }
+
+    fn start_offer_probe(&mut self, revision: u64, mimes: &[&str]) {
+        if self.pending_read.is_some() {
+            self.needs_probe = true;
+            return;
+        }
+        self.pending_read = Some(revision);
+        self.needs_probe = false;
+        if self
+            .handle
+            .read(
+                Selection::Clipboard,
+                mimes,
+                OFFER_PROBE_LIMITS,
+                move |app, result, _| finish_offer_probe(app, revision, result),
+            )
+            .is_err()
+        {
             self.pending_read = None;
         }
     }
@@ -232,10 +267,57 @@ pub(crate) fn attach(handle: &PlatformClipboard<App>, window: &WindowHandle, app
     }
 }
 
+/// Detaches `app`'s window handle from the system clipboard hub.
+pub(crate) fn detach(app: &mut App) {
+    app.clipboard.handle.detach();
+}
+
 /// Tears down the clipboard and X11 hand-off before the event loop ends.
 pub(crate) fn shutdown() {
     if let Err(error) = platform::shutdown() {
         tracing::warn!(%error, "unable to shut down the clipboard");
+    }
+}
+
+fn decode_probe_files(data: &Data) -> Option<Files> {
+    match data.mime.as_str() {
+        GNOME_COPIED_FILES => Files::decode(Some(&data.bytes), None, None),
+        URI_LIST => Files::decode(None, Some(&data.bytes), None),
+        _ => None,
+    }
+}
+
+fn finish_offer_probe(app: &mut App, revision: u64, result: Result<Data, ReadError>) {
+    if app.clipboard.pending_read == Some(revision) {
+        app.clipboard.pending_read = None;
+    }
+    if app.clipboard.read_revision != revision {
+        if app.clipboard.needs_probe {
+            let latest = app.clipboard.read_revision;
+            app.clipboard.start_offer_probe(latest, &OFFER_PROBE_MIMES);
+        }
+        return;
+    }
+    match result {
+        Ok(data) => {
+            let any = decode_probe_files(&data)
+                .is_some_and(|files| !paths::locations_from_files(&files).is_empty());
+            if !any
+                && data.mime == GNOME_COPIED_FILES
+                && app
+                    .clipboard
+                    .handle
+                    .offered(Selection::Clipboard)
+                    .is_some_and(|offer| offer.mimes.iter().any(|mime| mime == URI_LIST))
+            {
+                app.clipboard.start_offer_probe(revision, &[URI_LIST]);
+                return;
+            }
+            app.clipboard.apply_offered_read(revision, any);
+        }
+        // An offer larger than the probe cap still carries file URIs; paste reads with full limits.
+        Err(ReadError::TooLarge) => app.clipboard.apply_offered_read(revision, true),
+        Err(_) => app.clipboard.apply_offered_read(revision, false),
     }
 }
 
@@ -249,24 +331,8 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
             let revision = app.clipboard.forget_owned();
             app.clipboard.offer_serial = app.clipboard.offer_serial.wrapping_add(1);
             if Files::offered(mimes) {
-                app.clipboard.pending_read = Some(revision);
-                if app
-                    .clipboard
-                    .handle
-                    .read_files(
-                        Selection::Clipboard,
-                        Limits::default(),
-                        move |app, result, _| {
-                            let any = result.ok().is_some_and(|files| {
-                                !paths::locations_from_files(&files).is_empty()
-                            });
-                            app.clipboard.apply_offered_read(revision, any);
-                        },
-                    )
-                    .is_err()
-                {
-                    app.clipboard.pending_read = None;
-                }
+                app.clipboard
+                    .start_offer_probe(revision, &OFFER_PROBE_MIMES);
             }
         }
         Change::Emptied {
@@ -303,7 +369,9 @@ pub(crate) fn offer_serial(app: &App) -> u64 {
 
 #[cfg(any(test, feature = "qa"))]
 pub(crate) fn settled_since(app: &App, before: u64) -> bool {
-    app.clipboard.offer_serial > before && app.clipboard.pending_read.is_none()
+    app.clipboard.offer_serial > before
+        && app.clipboard.pending_read != Some(app.clipboard.read_revision)
+        && !app.clipboard.needs_probe
 }
 
 /// Whether the clipboard currently holds file URIs.

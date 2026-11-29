@@ -1601,3 +1601,112 @@ fn nautilus_wayland_round_trip() {
 fn nautilus_x11_round_trip() {
     nautilus_round_trip(Display::X11);
 }
+
+// ---- 14. Window detach on close ----
+
+fn closing_second_window_detaches_from_clipboard_and_transfer(b: B) {
+    let s = Session::start();
+    let mut cmd = s.command(example("clipboard"), b.display());
+    cmd.args(["--title", "p2 two", "--two-windows"]);
+    let app = s.spawn("clipboard", cmd);
+    app.wait_json("main attached", |v| {
+        v["ev"] == "attached" && v["window"] == "main"
+    });
+    app.wait_json("second attached", |v| {
+        v["ev"] == "attached" && v["window"] == "second"
+    });
+    app.wait_json("the first frame", |v| v["ev"] == "frame");
+    let second = s.wait_window_where("the second window", |w| {
+        w.pid == app.pid() && w.title == "p2 two second"
+    });
+
+    let at = app.line_count();
+    app.send_line(&json!({ "cmd": "counts" }).to_string());
+    let (_, counts) = app.wait_json_from(at, "counts", |v| v["ev"] == "counts");
+    assert_eq!(counts["clipboard_handles"], 2, "{counts}");
+    assert_eq!(counts["p0_windows"], 2, "{counts}");
+
+    let at = app.line_count();
+    s.sway_command(&format!("[con_id={}] kill", second.id));
+    let (_, closed) = app.wait_json_from(at, "second closed", |v| {
+        v["ev"] == "closed" && v["window"] == "second"
+    });
+    assert_eq!(closed["detached"], true, "{closed}");
+    assert_eq!(closed["clipboard_handles"], 1, "{closed}");
+    assert_eq!(closed["p0_windows"], 1, "{closed}");
+
+    let peer = s.peer(b.display());
+    let offer_at = app.line_count();
+    peer.set_selection(
+        Selection::Clipboard,
+        b.via(),
+        &[Offer::text(UTF8, "after second closed")],
+    );
+    app.wait_json_from(offer_at, "main hears the offer", |v| {
+        v["ev"] == "change" && v["kind"] == "offered" && v["window"] == "main"
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let stale_for_second = app.lines()[offer_at..]
+        .iter()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|v| v["ev"] == "change" && v["window"] == "second");
+    assert!(
+        !stale_for_second,
+        "closed second window still received clipboard notifications"
+    );
+
+    let quit_at = app.line_count();
+    app.send_line(&json!({ "cmd": "quit" }).to_string());
+    app.wait_json_from(quit_at, "shutdown", |v| v["ev"] == "shutdown");
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn wayland_closing_a_window_detaches_from_clipboard_and_transfer() {
+    closing_second_window_detaches_from_clipboard_and_transfer(B::W);
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn x11_closing_a_window_detaches_from_clipboard_and_transfer() {
+    closing_second_window_detaches_from_clipboard_and_transfer(B::X);
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn wayland_rapid_clipboard_offers_settle_on_latest_and_bound_reads() {
+    let s = Session::start();
+    let demo = Demo::start(&s, B::W).expect("data control");
+    let peer = s.peer(Display::Wayland);
+    let at = demo.app.line_count();
+    for i in 1..=5 {
+        peer.set_selection(
+            Selection::Clipboard,
+            Via::DataControl,
+            &[Offer::text(UTF8, &format!("burst-{i}"))],
+        );
+    }
+    let big_uris = format!(
+        "{}file:///tmp/last\r\n",
+        "file:///tmp/item\r\n".repeat(4500)
+    );
+    peer.set_selection(
+        Selection::Clipboard,
+        Via::DataControl,
+        &[Offer::text(URIS, &big_uris)],
+    );
+    demo.wait(at, "the final uri-list offer", |v| {
+        v["ev"] == "change"
+            && v["kind"] == "offered"
+            && v["mimes"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|x| x == URIS))
+    });
+    let bounded = demo.read(Selection::Clipboard, &[URIS], Some(64 << 10));
+    assert_eq!(bounded["ev"], "read-error", "{bounded}");
+    assert_eq!(bounded["error"], "TooLarge", "{bounded}");
+    let full = demo.read(Selection::Clipboard, &[URIS], None);
+    assert_eq!(full["ev"], "read", "{full}");
+    assert_eq!(full["len"], big_uris.len() as u64, "{full}");
+    demo.no_errors();
+}

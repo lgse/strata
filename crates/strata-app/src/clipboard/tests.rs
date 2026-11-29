@@ -486,3 +486,47 @@ fn offered_clipboard_reads_update_file_availability_and_ignore_stale_revisions()
         },
     );
 }
+
+#[test]
+fn offered_file_probes_coalesce_while_in_flight_and_accept_too_large_lists() {
+    hosted(
+        MODULE,
+        "offered_file_probes_coalesce_while_in_flight_and_accept_too_large_lists",
+        |mut host| {
+            let before = offer_serial(host.app());
+            let first_rev = host.runtime().state.clipboard.bump_revision();
+            host.runtime().state.clipboard.pending_read = Some(first_rev);
+
+            // A newer file offer while a probe is in flight coalesces behind it instead of stacking reads.
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["text/uri-list".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            let second_rev = host.app().clipboard.read_revision;
+            assert_eq!(host.app().clipboard.pending_read, Some(first_rev));
+            assert!(host.app().clipboard.needs_probe);
+            assert!(!settled_since(host.app(), before));
+
+            // Finishing the stale probe clears pending_read and advances to the latest revision.
+            host.runtime().update(|app, _| {
+                super::finish_offer_probe(app, first_rev, Err(super::ReadError::Gone));
+            });
+            assert!(!host.app().clipboard.needs_probe);
+            assert!(settled_since(host.app(), before));
+
+            // A file list exceeding the bounded probe limit still marks files as available.
+            host.runtime().update(|app, _| {
+                app.clipboard.pending_read = Some(second_rev);
+                super::finish_offer_probe(app, second_rev, Err(super::ReadError::TooLarge));
+            });
+            assert!(has_files(host.app()));
+            assert!(settled_since(host.app(), before));
+        },
+    );
+}

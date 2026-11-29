@@ -14,17 +14,18 @@ use rune::raw_window_handle::RawDisplayHandle;
 use rune::raw_window_handle::RawWindowHandle;
 use wayland_backend::client::Backend;
 
-use super::super::error::{Error, Unsupported};
+use super::super::error::Error;
 
 /// winit's `wl_display`, from the window's display handle. Call it on the UI thread.
-///
-/// With `as_if_no_shared_display`, behaves as if winit's display were unreachable (for fallback tests).
 pub(super) fn winit_display(
     window: &WindowHandle,
-    as_if_no_shared_display: bool,
+    #[cfg(any(test, feature = "test-support"))] as_if_no_shared_display: bool,
 ) -> Result<NonNull<c_void>, Error> {
+    #[cfg(any(test, feature = "test-support"))]
     if as_if_no_shared_display {
-        return Err(Error::from(Unsupported::NoSharedDisplay));
+        return Err(Error::from(
+            super::super::error::Unsupported::NoSharedDisplay,
+        ));
     }
     window
         .with_raw_display_handle(|h| match h.as_raw() {
