@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-15
 title: "file_activity::list() fast path bypasses read registration and Fence::drained() wait"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -59,3 +59,7 @@ consolidated_ids: []
 
 - Register every `file_activity::list(folder)` call with a `Hold` in `REGISTRY.readers` before opening `fs::read_dir(folder)` (restoring `main`'s invariant; if lock contention was the motivation for the fast path, optimize the reader registry with sharded/atomic tracking rather than omitting registration).
 - Add a concurrency regression test in `crates/strata-fs/src/services/file_activity_tests.rs` opening a `Listing` before any `Activity`/`Fence`, holding it across `fence.stop_reads()` + `fence.drained()`, and asserting `drained()` waits until `listing` is dropped.
+
+## Resolution
+
+Removed the untracked `!has_active_activity()` fast path from `file_activity::list()` in `crates/strata-core/src/file_activity.rs` so every `Listing` unconditionally acquires a `Hold` via `hold_real(folder)?` before opening `fs::read_dir(folder)` and keeps `entries` before `hold` so the directory descriptor closes before releasing the reader registration. Added regression tests in `crates/strata-core/src/file_activity/tests.rs` and updated `crates/strata-fs/src/services/file_activity_tests.rs` to verify that idle and symlinked listings mark `stopped()` on `Fence::stop_reads()` and block `Fence::drained()` until dropped.

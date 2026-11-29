@@ -263,54 +263,20 @@ impl Read for HeldFile {
 
 pub struct Listing {
     entries: Option<fs::ReadDir>,
-    hold: Option<Hold>,
-    folder: Option<PathBuf>,
-    stopped: bool,
+    hold: Hold,
 }
 
 pub fn list(folder: &Path) -> io::Result<Listing> {
-    if !has_active_activity() {
-        return Ok(Listing {
-            entries: Some(fs::read_dir(folder)?),
-            hold: None,
-            folder: Some(folder.to_path_buf()),
-            stopped: false,
-        });
-    }
     let hold = hold_real(folder)?;
     Ok(Listing {
         entries: Some(fs::read_dir(folder)?),
-        hold: Some(hold),
-        folder: None,
-        stopped: false,
+        hold,
     })
 }
 
 impl Listing {
     pub fn stopped(&self) -> bool {
-        self.stopped || self.hold.as_ref().is_some_and(Hold::stopped)
-    }
-
-    fn ensure_unfenced(&mut self) -> bool {
-        if let Some(hold) = &self.hold {
-            return !hold.stopped();
-        }
-        if ACTIVE_FENCES.load(Ordering::Acquire) == 0 {
-            return true;
-        }
-        let Some(folder) = self.folder.take() else {
-            return true;
-        };
-        match hold_real(&folder) {
-            Ok(hold) => {
-                self.hold = Some(hold);
-                true
-            }
-            Err(_) => {
-                self.stopped = true;
-                false
-            }
-        }
+        self.hold.stopped()
     }
 }
 
@@ -318,12 +284,12 @@ impl Iterator for Listing {
     type Item = io::Result<fs::DirEntry>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.entries.as_ref()?;
-        if !self.ensure_unfenced() {
+        let entries = self.entries.as_mut()?;
+        if self.hold.stopped() {
             self.entries = None;
             return Some(Err(Refused.into()));
         }
-        self.entries.as_mut()?.next()
+        entries.next()
     }
 }
 
@@ -598,3 +564,6 @@ pub fn in_use_within(folder: &Path) -> bool {
                 && !roots.iter().any(|root| folder.starts_with(root))
         })
 }
+
+#[cfg(test)]
+mod tests;
