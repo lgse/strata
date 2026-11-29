@@ -203,14 +203,6 @@ impl<S: 'static> Dnd<S> {
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
         let id = self.0.id;
         let key = window.key().to_owned();
-        let old_key = self.0.key.borrow().clone();
-        if let Some(old) = old_key.as_deref()
-            && old != key
-        {
-            self.0.key.borrow_mut().take();
-            *self.0.poster.borrow_mut() = None;
-            hub::detach(id, Some(old));
-        }
         let handle = app.clone();
         let poster: Poster = Arc::new(move |job: Job| {
             handle.update_if(move |s, tx| run::<S>(id, job, s, tx));
@@ -328,11 +320,11 @@ impl<S: 'static> Dnd<S> {
     }
 
     fn begin(&self, tx: &mut Tx, item: DragItem, end: Option<EndFn<S>>) -> Result<(), Error> {
-        #[cfg(test)]
-        let key = self.0.key.borrow().clone().unwrap_or_default();
         #[cfg(not(test))]
-        let key = self.0.key.borrow().clone().ok_or(Error::NotAttached)?;
-        let (id, release) = hub::start_drag(self.0.id, &key, item, tx.mods())?;
+        if self.0.key.borrow().is_none() {
+            return Err(Error::NotAttached);
+        }
+        let (id, release) = hub::start_drag(self.0.id, item, tx.mods())?;
         if let Some(end) = end {
             self.0.ends.borrow_mut().insert(id, end);
         }

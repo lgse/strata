@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::Tx;
 
@@ -64,7 +65,7 @@ impl<S: 'static> Dnd<S> {
 }
 
 #[test]
-fn failed_attach_leaves_dnd_handle_unattached() {
+fn failed_attach_leaves_dnd_handle_fields_untouched() {
     let app = rune::App::new(rune::AppSpec::new(
         "dnd-attach-fail",
         (80.0, 60.0),
@@ -78,4 +79,18 @@ fn failed_attach_leaves_dnd_handle_unattached() {
     assert!(dnd.attach(&window, &app_handle).is_err());
     assert!(dnd.0.key.borrow().is_none());
     assert!(dnd.0.poster.borrow().is_none());
+
+    let existing_poster: Poster = Arc::new(|_: Job| {});
+    *dnd.0.key.borrow_mut() = Some("dnd-existing".into());
+    *dnd.0.poster.borrow_mut() = Some(existing_poster.clone());
+
+    assert!(dnd.attach(&window, &app_handle).is_err());
+    assert_eq!(dnd.0.key.borrow().as_deref(), Some("dnd-existing"));
+    assert!(
+        dnd.0
+            .poster
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, &existing_poster))
+    );
 }

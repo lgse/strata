@@ -185,19 +185,10 @@ impl<S: 'static> Clipboard<S> {
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
         let id = self.0.id;
         let key = window.key().to_owned();
-        let old_key = self.0.window_key.borrow().clone();
-        if let Some(old) = old_key.as_deref()
-            && old != key
-        {
-            self.0.window_key.borrow_mut().take();
-            *self.0.poster.borrow_mut() = None;
-            hub::detach(id, Some(old));
-        }
         let handle = app.clone();
         let poster: Poster = Arc::new(move |job: Job| {
             handle.update_if(move |s, tx| run::<S>(id, job, s, tx));
         });
-        self.0.pump_pending.store(false, Ordering::SeqCst);
         let sink: Rc<dyn Sink> = self.0.clone();
         let status = hub::attach(hub::Attach {
             window,

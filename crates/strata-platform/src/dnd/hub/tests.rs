@@ -160,6 +160,14 @@ fn failed_install_rolls_back_dnd_transfer_owner() {
     );
 }
 
+fn assert_only_window(hub: &Hub, id: u64, key: &str) {
+    assert_eq!(hub.wins.len(), 1);
+    assert_eq!(hub.wins[0].id, id);
+    assert_eq!(hub.wins[0].key, key);
+    assert_eq!(hub.posters.len(), 1);
+    assert!(hub.transfer.has_owner(key, windows::DND));
+}
+
 #[test]
 fn old_handle_detach_does_not_detach_replacement_with_same_key() {
     let mut hub = stub_hub();
@@ -176,10 +184,7 @@ fn old_handle_detach_does_not_detach_replacement_with_same_key() {
         !detach_window(&mut hub, 1, Some("portal-1")),
         "stale handle must not report detaching the replacement"
     );
-    assert_eq!(hub.wins.len(), 1);
-    assert_eq!(hub.wins[0].id, 2);
-    assert_eq!(hub.posters.len(), 1);
-    assert!(hub.transfer.has_owner("portal-1", windows::DND));
+    assert_only_window(&hub, 2, "portal-1");
     assert_eq!(hub.wl_in, Some(("portal-1".to_owned(), false)));
 
     hub.posters.wake_all();
@@ -187,10 +192,8 @@ fn old_handle_detach_does_not_detach_replacement_with_same_key() {
     assert_eq!(wakes2.load(Ordering::Relaxed), 1);
 
     assert!(detach_window(&mut hub, 2, Some("portal-1")));
-    assert!(hub.wins.is_empty());
-    assert_eq!(hub.posters.len(), 0);
+    assert!(hub.wins.is_empty() && hub.posters.len() == 0 && hub.wl_in.is_none());
     assert!(!hub.transfer.has_owner("portal-1", windows::DND));
-    assert!(hub.wl_in.is_none());
 }
 
 #[test]
@@ -208,20 +211,33 @@ fn attach_prunes_dead_sinks_through_detach_window() {
     drop(stale_sink);
 
     let fresh_wakes = attach_stub(&mut hub, 2, &fresh_win, &fresh_sink);
-    assert_eq!(hub.wins.len(), 1);
-    assert_eq!(hub.wins[0].key, "fresh");
-    assert_eq!(hub.posters.len(), 1);
+    assert_only_window(&hub, 2, "fresh");
     assert!(
-        !hub.transfer.has_owner("stale", windows::DND),
-        "pruning dead sink must release its Transfer DND bit"
-    );
-    assert!(hub.transfer.has_owner("fresh", windows::DND));
-    assert!(
-        hub.wl_in.is_none(),
-        "pruning dead sink must clear its hover state"
+        !hub.transfer.has_owner("stale", windows::DND) && hub.wl_in.is_none(),
+        "pruning dead sink must release its Transfer DND bit and hover state"
     );
 
     hub.posters.wake_all();
     assert_eq!(stale_wakes.load(Ordering::Relaxed), 0);
     assert_eq!(fresh_wakes.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn reattaching_handle_to_new_key_detaches_old_window_resources() {
+    let mut hub = stub_hub();
+    let win_a = test_window("win-a");
+    let win_b = test_window("win-b");
+    let sink: Rc<dyn Sink> = Rc::new(DummySink);
+
+    let wakes_a = attach_stub(&mut hub, 1, &win_a, &sink);
+    hub.wl_in = Some(("win-a".to_owned(), false));
+    assert!(hub.transfer.has_owner("win-a", windows::DND));
+
+    let wakes_b = attach_stub(&mut hub, 1, &win_b, &sink);
+    assert_only_window(&hub, 1, "win-b");
+    assert!(!hub.transfer.has_owner("win-a", windows::DND) && hub.wl_in.is_none());
+
+    hub.posters.wake_all();
+    assert_eq!(wakes_a.load(Ordering::Relaxed), 0);
+    assert_eq!(wakes_b.load(Ordering::Relaxed), 1);
 }

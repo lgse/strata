@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::clipboard::api::{Change, CopyId, Error, Limits, Lost, ReadError, Selection};
+use crate::clipboard::api::{
+    Change, CopyId, Error, Limits, Lost, ReadError, Route, Selection, Status as ClipStatus,
+};
+use crate::clipboard::book::Book;
+use crate::clipboard::handle::TestRoute;
 use crate::transfer::{self, SelectionOffer, Status, Transfer, Unsupported, windows};
 
-use super::{Inflight, Job, Posters, RemoteOffer, coalesce_push, read_theirs, resolve_route};
+use super::{
+    Attach, Hub, Inflight, Job, Posters, RemoteOffer, Sink, coalesce_push, read_theirs,
+    register_handle, resolve_route,
+};
 
 const C: Selection = Selection::Clipboard;
 const P: Selection = Selection::Primary;
@@ -143,6 +151,102 @@ fn failed_route_resolution_rolls_back_clipboard_transfer_owner() {
         transfer.has_owner("clip-fail", windows::DIRECT),
         "other owners on the same window stay intact"
     );
+}
+
+struct DummySink;
+
+impl Sink for DummySink {
+    fn queue(&self, _: Change) {}
+}
+
+fn test_window(key: &str) -> rune::WindowHandle {
+    let app = rune::App::new(rune::AppSpec::new(
+        "clip-test",
+        (80.0, 60.0),
+        || (),
+        |_, _| rune::el(),
+    ));
+    rune::open_window(rune::WindowSpec::from_app(key, app))
+}
+
+fn stub_hub() -> Hub {
+    let transfer = Transfer::stub_for_test(Status {
+        backend: "wayland",
+        shared: true,
+        own: false,
+        data_control: None,
+        unsupported: None,
+        x11: false,
+    });
+    let sub = transfer.subscribe(|| {});
+    Hub {
+        transfer,
+        sub,
+        route: Route::DataDevice,
+        status: ClipStatus {
+            backend: "wayland",
+            route: Route::DataDevice,
+            hears_unfocused: false,
+            primary: false,
+            keeps_after_exit: false,
+            xwayland: false,
+            unsupported: None,
+        },
+        book: Book::default(),
+        offers: HashMap::new(),
+        next_offer: 0,
+        inflight: Inflight::default(),
+        specs: HashMap::new(),
+        sinks: Vec::new(),
+        window_keys: HashMap::new(),
+        posters: Posters::default(),
+        failed: false,
+    }
+}
+
+#[test]
+fn reattaching_handle_releases_old_key_only_when_unshared() {
+    let mut hub = stub_hub();
+    let win_a = test_window("win-a");
+    let win_b = test_window("win-b");
+    let sink1: Rc<dyn Sink> = Rc::new(DummySink);
+    let sink2: Rc<dyn Sink> = Rc::new(DummySink);
+    let pending1 = Arc::new(AtomicBool::new(false));
+    let pending2 = Arc::new(AtomicBool::new(false));
+    let attach = |hub: &mut Hub,
+                  id: u64,
+                  win: &rune::WindowHandle,
+                  sink: &Rc<dyn Sink>,
+                  pending: &Arc<AtomicBool>| {
+        hub.transfer
+            .attach_owner_unpruned(win.clone(), windows::CLIPBOARD);
+        register_handle(
+            hub,
+            Attach {
+                window: win,
+                id,
+                sink: Rc::downgrade(sink),
+                poster: Arc::new(|_: Job| {}),
+                pump_pending: pending.clone(),
+                test: TestRoute::default(),
+            },
+            true,
+        );
+    };
+
+    attach(&mut hub, 1, &win_a, &sink1, &pending1);
+    attach(&mut hub, 2, &win_a, &sink2, &pending2);
+    assert!(hub.transfer.has_owner("win-a", windows::CLIPBOARD));
+
+    // Moving handle 1 to win-b keeps win-a attached while handle 2 still uses it.
+    attach(&mut hub, 1, &win_b, &sink1, &pending1);
+    assert!(hub.transfer.has_owner("win-a", windows::CLIPBOARD));
+    assert!(hub.transfer.has_owner("win-b", windows::CLIPBOARD));
+
+    // Moving handle 2 off win-a releases win-a's CLIPBOARD owner bit.
+    attach(&mut hub, 2, &win_b, &sink2, &pending2);
+    assert!(!hub.transfer.has_owner("win-a", windows::CLIPBOARD));
+    assert!(hub.transfer.has_owner("win-b", windows::CLIPBOARD));
 }
 
 struct GateOffer {

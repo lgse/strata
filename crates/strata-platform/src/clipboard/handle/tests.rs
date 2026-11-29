@@ -2,13 +2,15 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rune::Tx;
 
 use super::{Clipboard, Pending, run};
 use crate::clipboard::Content;
 use crate::clipboard::api::{Change, CopyId, Data, Error, Limits, Lost, ReadError, Selection};
-use crate::clipboard::hub::{Job, Out, Sink};
+use crate::clipboard::hub::{Job, Out, Poster, Sink};
 
 #[derive(Default)]
 struct S {
@@ -185,7 +187,7 @@ fn detach_clears_queued_changes_and_pending_reads() {
 }
 
 #[test]
-fn failed_attach_leaves_clipboard_handle_unattached() {
+fn failed_attach_leaves_clipboard_handle_fields_untouched() {
     let app = rune::App::new(rune::AppSpec::new(
         "clip-attach-fail",
         (80.0, 60.0),
@@ -208,4 +210,20 @@ fn failed_attach_leaves_clipboard_handle_unattached() {
         ),
         Err(Error::NotAttached)
     );
+
+    let existing_poster: Poster = Arc::new(|_: Job| {});
+    *clip.0.window_key.borrow_mut() = Some("clip-existing".into());
+    *clip.0.poster.borrow_mut() = Some(existing_poster.clone());
+    clip.0.pump_pending.store(true, Ordering::SeqCst);
+
+    assert!(clip.attach(&window, &app_handle).is_err());
+    assert_eq!(clip.0.window_key.borrow().as_deref(), Some("clip-existing"));
+    assert!(
+        clip.0
+            .poster
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, &existing_poster))
+    );
+    assert!(clip.0.pump_pending.load(Ordering::SeqCst));
 }

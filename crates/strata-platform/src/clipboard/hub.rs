@@ -272,6 +272,30 @@ fn initial_changes(book: &Book) -> Vec<Change> {
         .collect()
 }
 
+fn release_replaced_key(hub: &Hub, prev: Option<String>, current: &str) {
+    let Some(old) = prev.filter(|old| old != current) else {
+        return;
+    };
+    if !hub.window_keys.values().any(|k| k == &old) {
+        hub.transfer.detach_for(&old, windows::CLIPBOARD);
+    }
+}
+
+fn register_handle(hub: &mut Hub, req: Attach<'_>, fresh: bool) -> (Status, Vec<Change>) {
+    let window_key = req.window.key().to_owned();
+    prune_dead_sinks(hub);
+    let prev = hub.window_keys.insert(req.id, window_key.clone());
+    release_replaced_key(hub, prev, &window_key);
+    hub.sinks.retain(|(i, _)| *i != req.id);
+    hub.sinks.push((req.id, req.sink));
+    req.pump_pending.store(false, Ordering::SeqCst);
+    hub.posters.set(req.id, req.poster, req.pump_pending);
+    if !fresh {
+        let _ = Transfer::attach_for(req.window, Wants::default(), windows::CLIPBOARD);
+    }
+    (hub.status.clone(), initial_changes(&hub.book))
+}
+
 pub(super) fn attach(req: Attach<'_>) -> Result<Status, Error> {
     let fresh = HUB.with(|h| h.borrow().is_none());
     if fresh {
@@ -284,21 +308,11 @@ pub(super) fn attach(req: Attach<'_>) -> Result<Status, Error> {
         HUB.with(|h| *h.borrow_mut() = Some(hub));
         // Events read while binding wait for a dispatch (winit's display).
         let _ = t.dispatch();
-    } else {
-        let _ = Transfer::attach_for(req.window, Wants::default(), windows::CLIPBOARD);
     }
-    let window_key = req.window.key().to_owned();
-    let (status, now) = with(|hub| {
-        prune_dead_sinks(hub);
-        hub.sinks.retain(|(i, _)| *i != req.id);
-        hub.sinks.push((req.id, req.sink.clone()));
-        hub.window_keys.insert(req.id, window_key);
-        hub.posters.set(req.id, req.poster, req.pump_pending);
-        (hub.status.clone(), initial_changes(&hub.book))
-    })
-    .ok_or(Error::NotAttached)?;
+    let sink = req.sink.clone();
+    let (status, now) = with(|hub| register_handle(hub, req, fresh)).ok_or(Error::NotAttached)?;
     // A handle attached now hears what each selection offers.
-    if let Some(sink) = req.sink.upgrade() {
+    if let Some(sink) = sink.upgrade() {
         for c in now {
             sink.queue(c);
         }

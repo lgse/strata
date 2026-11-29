@@ -97,7 +97,6 @@ struct Win {
 struct Out {
     id: u64,
     win_id: u64,
-    window: String,
     token: Option<String>,
     payload: Option<Rc<dyn Any>>,
     actions: Actions,
@@ -284,6 +283,9 @@ fn window_xid(window: &WindowHandle) -> Option<u32> {
 fn register_window(hub: &mut Hub, req: Attach<'_>, xid: Option<u32>, fresh: bool) -> Status {
     let key = req.window.key().to_owned();
     prune_dead(hub);
+    if hub.wins.iter().any(|w| w.id == req.id && w.key != key) {
+        detach_window(hub, req.id, None);
+    }
     // Rune recreates a window's native side (a Wayland hide and show): keep one entry.
     hub.wins.retain(|w| w.id != req.id && w.key != key);
     hub.wins.push(Win {
@@ -353,15 +355,17 @@ fn detach_window(hub: &mut Hub, id: u64, window_key: Option<&str>) -> bool {
     let removed_key = take_win(hub, id);
     let had_win = removed_key.is_some();
     let had_poster = hub.posters.remove(id);
-    if let Some(out) = hub.out.take_if(|o| o.win_id == id) {
-        stop_outgoing(&hub.transfer, &out);
-    }
+    let had_out = hub
+        .out
+        .take_if(|o| o.win_id == id)
+        .inspect(|out| stop_outgoing(&hub.transfer, out))
+        .is_some();
     let key = removed_key.as_deref().or(window_key);
     let had_transfer = match key {
         Some(k) if had_win || had_poster => detach_key_resources(hub, k),
         _ => false,
     };
-    had_win || had_poster || had_transfer
+    had_win || had_poster || had_out || had_transfer
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -436,26 +440,36 @@ fn scale_of(hub: &Hub, key: &str) -> f64 {
         .max(0.01)
 }
 
+enum Recipient<'a> {
+    Key(&'a str),
+    Id(u64),
+}
+
 pub(crate) fn route() {
     let woken = with(|hub| {
         prune_dead(hub);
         let mut woken: Vec<Rc<dyn Sink>> = Vec::new();
-        let to = |hub: &Hub, key: &str, r: Routed, woken: &mut Vec<Rc<dyn Sink>>| {
-            if let Some(sink) = hub
-                .wins
-                .iter()
-                .find(|w| w.key == key)
-                .and_then(|w| w.sink.upgrade())
-            {
+        let to = |hub: &Hub, recipient: Recipient<'_>, r: Routed, woken: &mut Vec<Rc<dyn Sink>>| {
+            let win = match recipient {
+                Recipient::Key(key) => hub.wins.iter().find(|w| w.key == key),
+                Recipient::Id(id) => hub.wins.iter().find(|w| w.id == id),
+            };
+            if let Some(sink) = win.and_then(|w| w.sink.upgrade()) {
                 sink.queue(r);
                 if !woken.iter().any(|s| Rc::ptr_eq(s, &sink)) {
                     woken.push(sink);
                 }
             }
         };
-        route_substrate(hub, &mut |hub, key, r| to(hub, key, r, &mut woken));
-        route_wayland_source(hub, &mut |hub, key, r| to(hub, key, r, &mut woken));
-        route_x11(hub, &mut |hub, key, r| to(hub, key, r, &mut woken));
+        route_substrate(hub, &mut |hub, recipient, r| {
+            to(hub, recipient, r, &mut woken)
+        });
+        route_wayland_source(hub, &mut |hub, recipient, r| {
+            to(hub, recipient, r, &mut woken)
+        });
+        route_x11(hub, &mut |hub, recipient, r| {
+            to(hub, recipient, r, &mut woken)
+        });
         woken
     })
     .unwrap_or_default();
@@ -464,7 +478,7 @@ pub(crate) fn route() {
     }
 }
 
-type To<'a> = dyn FnMut(&Hub, &str, Routed) + 'a;
+type To<'a> = dyn FnMut(&Hub, Recipient<'_>, Routed) + 'a;
 
 /// Whether the drag over a window is the one this process started: its token is listed.
 fn local_of(hub: &Hub, mimes: &[String]) -> bool {
@@ -481,6 +495,29 @@ fn local_actions(hub: &Hub, local: bool) -> Actions {
         .as_ref()
         .filter(|o| local && !o.x11)
         .map_or(Actions::NONE, |o| o.actions)
+}
+
+fn route_substrate_failed(hub: &mut Hub, message: &str, to: &mut To<'_>) {
+    diagnostic(&format!("the platform connection failed: {message}"));
+    let ids: Vec<u64> = hub.wins.iter().map(|w| w.id).collect();
+    for id in ids {
+        to(hub, Recipient::Id(id), Routed::In(InEvent::Failed));
+    }
+    hub.wl_in = None;
+    if let Some(out) = hub.out.take() {
+        // No Live entry stays behind; requests on a dead connection go nowhere.
+        if let (false, Some(conn)) = (out.x11, hub.transfer.shared_conn()) {
+            wayland::end(conn, out.id);
+        }
+        to(
+            hub,
+            Recipient::Id(out.win_id),
+            Routed::Ended {
+                id: out.id,
+                outcome: DragOutcome::Cancelled,
+            },
+        );
+    }
 }
 
 fn route_substrate(hub: &mut Hub, to: &mut To<'_>) {
@@ -500,7 +537,7 @@ fn route_substrate(hub: &mut Hub, to: &mut To<'_>) {
                 let port: Rc<dyn InPort> = Rc::new(wayland::WlIn::new(offer));
                 to(
                     hub,
-                    &window,
+                    Recipient::Key(&window),
                     Routed::In(InEvent::Enter {
                         port,
                         mimes,
@@ -514,47 +551,34 @@ fn route_substrate(hub: &mut Hub, to: &mut To<'_>) {
             transfer::Event::DragActions { source, .. } if !source.is_empty() => {
                 if let Some((w, _)) = hub.wl_in.clone() {
                     let actions = source.iter().map(|a| wayland::action_of(*a)).collect();
-                    to(hub, &w, Routed::In(InEvent::Actions(actions)));
+                    to(
+                        hub,
+                        Recipient::Key(&w),
+                        Routed::In(InEvent::Actions(actions)),
+                    );
                 }
             }
             transfer::Event::DragMotion { x, y } => {
                 if let Some((w, local)) = hub.wl_in.clone() {
                     let mods = local_mods(hub, local);
-                    to(hub, &w, Routed::In(InEvent::Motion { x, y, mods }));
+                    to(
+                        hub,
+                        Recipient::Key(&w),
+                        Routed::In(InEvent::Motion { x, y, mods }),
+                    );
                 }
             }
             transfer::Event::DragLeave => {
                 if let Some((w, _)) = hub.wl_in.take() {
-                    to(hub, &w, Routed::In(InEvent::Leave));
+                    to(hub, Recipient::Key(&w), Routed::In(InEvent::Leave));
                 }
             }
             transfer::Event::Drop => {
                 if let Some((w, _)) = hub.wl_in.clone() {
-                    to(hub, &w, Routed::In(InEvent::Drop));
+                    to(hub, Recipient::Key(&w), Routed::In(InEvent::Drop));
                 }
             }
-            transfer::Event::Failed { message } => {
-                diagnostic(&format!("the platform connection failed: {message}"));
-                let keys: Vec<String> = hub.wins.iter().map(|w| w.key.clone()).collect();
-                for k in keys {
-                    to(hub, &k, Routed::In(InEvent::Failed));
-                }
-                hub.wl_in = None;
-                if let Some(out) = hub.out.take() {
-                    // No Live entry stays behind; requests on a dead connection go nowhere.
-                    if let (false, Some(conn)) = (out.x11, hub.transfer.shared_conn()) {
-                        wayland::end(conn, out.id);
-                    }
-                    to(
-                        hub,
-                        &out.window,
-                        Routed::Ended {
-                            id: out.id,
-                            outcome: DragOutcome::Cancelled,
-                        },
-                    );
-                }
-            }
+            transfer::Event::Failed { message } => route_substrate_failed(hub, &message, to),
             _ => {}
         }
     }
@@ -571,7 +595,11 @@ fn route_wayland_source(hub: &mut Hub, to: &mut To<'_>) {
         if let Some(outcome) = out.wl.on(ev) {
             let out = hub.out.take().expect("matched above");
             wayland::end(&conn, id);
-            to(hub, &out.window, Routed::Ended { id, outcome });
+            to(
+                hub,
+                Recipient::Id(out.win_id),
+                Routed::Ended { id, outcome },
+            );
         }
     }
 }
@@ -595,7 +623,7 @@ fn route_x11(hub: &mut Hub, to: &mut To<'_>) {
                 let port: Rc<dyn InPort> = Rc::new(port);
                 to(
                     hub,
-                    &key,
+                    Recipient::Key(&key),
                     Routed::In(InEvent::Enter {
                         port,
                         mimes,
@@ -610,7 +638,7 @@ fn route_x11(hub: &mut Hub, to: &mut To<'_>) {
                 let s = scale_of(hub, &key);
                 to(
                     hub,
-                    &key,
+                    Recipient::Key(&key),
                     Routed::In(InEvent::Motion {
                         x: x / s,
                         y: y / s,
@@ -618,11 +646,15 @@ fn route_x11(hub: &mut Hub, to: &mut To<'_>) {
                     }),
                 );
             }
-            x11::Note::Leave { key } => to(hub, &key, Routed::In(InEvent::Leave)),
-            x11::Note::Drop { key } => to(hub, &key, Routed::In(InEvent::Drop)),
+            x11::Note::Leave { key } => to(hub, Recipient::Key(&key), Routed::In(InEvent::Leave)),
+            x11::Note::Drop { key } => to(hub, Recipient::Key(&key), Routed::In(InEvent::Drop)),
             x11::Note::Ended { id, outcome } => {
                 if let Some(out) = hub.out.take_if(|o| o.id == id) {
-                    to(hub, &out.window, Routed::Ended { id, outcome });
+                    to(
+                        hub,
+                        Recipient::Id(out.win_id),
+                        Routed::Ended { id, outcome },
+                    );
                 }
             }
         }
@@ -640,12 +672,7 @@ pub(crate) fn local_payload(mimes: &[String]) -> Option<(String, Rc<dyn Any>)> {
     .flatten()
 }
 
-pub(crate) fn start_drag(
-    win_id: u64,
-    key: &str,
-    item: DragItem,
-    mods: Mods,
-) -> Result<(u64, Release), Error> {
+pub(crate) fn start_drag(win_id: u64, item: DragItem, mods: Mods) -> Result<(u64, Release), Error> {
     if item.is_empty() {
         return Err(Error::Refused("a drag with nothing to carry"));
     }
@@ -688,7 +715,6 @@ pub(crate) fn start_drag(
         hub.out = Some(Out {
             id,
             win_id,
-            window: key.to_owned(),
             token,
             payload: item.local.clone(),
             actions: if x11 { actions } else { wl_actions },
