@@ -459,11 +459,12 @@ keeping scenario-writable `strata_qa::COMMANDS` frozen at 35):
 - `{"snap":"/path/to/out.png"}` / `{"snap":{"path":"...","scale":2.0}}` —
   captures a PNG via lazy GPU on offscreen hosts or `wlr-screencopy-unstable-v1`
   on `session` hosts (used by `tests/qa/screen.rs` and
-  `./scripts/qa-drive.sh screenshot`; `scale` override is offscreen-only).
+  `./scripts/qa-drive.sh screenshot`; `scale` must be finite in `(0, 8]` and is
+  offscreen-only).
 - `{"env":{"theme":"light"|"dark","scale":2.0,"reduced_motion":false,"animations":true}}`
-  — live runtime overrides for `./scripts/qa-drive.sh` (`scale` and
-  `reduced_motion` are offscreen-only; `"animations":true` disables `Stage`
-  auto-settling).
+  — live runtime overrides for `./scripts/qa-drive.sh` (`scale` must be finite
+  in `(0, 8]`; `scale` and `reduced_motion` are offscreen-only;
+  `"animations":true` disables `Stage` auto-settling).
 - `{"step_ms":16}` / `{"step_ms":{"ms":100,"frames":6}}` — deterministic
   virtual-clock stepping on the offscreen host without sleeping or
   auto-settling (`ms <= 600000`, `frames` in `1..=10000`).

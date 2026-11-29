@@ -137,9 +137,9 @@ pass before merge.
   `./scripts/rune-tool.sh` share a build cache; run them one after another,
   never concurrently.
 - Scenario-writable `strata-qa` commands stay frozen at 35 (`snap`, `env`, and
-  `step_ms` are interactive/`qa-drive.sh`-only). Write new Rune-native
-  animation, motion-gate, rendering, IME, or gesture tests in Rust via
-  `mise run test`, or verify visuals and motion with `./scripts/rune-tool.sh`.
+  `step_ms` are interactive/runner-only). Write new Rune-native animation,
+  motion-gate, rendering, IME, or gesture tests in Rust via `mise run test`, or
+  verify visuals and motion with `./scripts/rune-tool.sh`.
 - A behaviour change updates the QA scenarios that cover it in the same change.
   When a scenario with a `mutation` changes, or its patch in
   `tests/qa/mutations/` stops applying, check it with

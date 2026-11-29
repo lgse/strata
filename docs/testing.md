@@ -145,8 +145,10 @@ Arch's archive, crates.io, and Rune's repository.
 The recipe is `tests/container/Dockerfile`: a digest-pinned Arch Linux base, a
 dated Arch package snapshot, GLib, Poppler, GDK Pixbuf, Fontconfig, Bubblewrap,
 FFmpeg/ffprobe, ImageMagick + `libheif`, GVfs (for fake devices in QA), `sway`,
-`Xwayland`, `lavapipe` (software Vulkan for headless GPU rendering in session runs),
-`strace` (for the opt-in main-thread I/O audit), and Rust `1.99.1`.
+`Xwayland`, `lavapipe` (software Vulkan for headless GPU rendering in session
+runs, offscreen `snap`/`screenshot` captures, and `strata --rune` /
+`./scripts/rune-tool.sh`), `strace` (for the opt-in main-thread I/O audit), and
+Rust `1.99.1`.
 `scripts/image_inputs.py image-key` hashes those inputs, so changing them selects
 a new base; application edits do not. The runners compile the checked-out
 application and retain Cargo's worktree cache. No host desktop libraries, fonts,
@@ -513,8 +515,11 @@ steps) by sending `{"snap": ...}` on **both** hosts:
 
 If capture fails (for example, no graphics adapter is available) or the app is
 no longer responsive at the end of a run, `tests/qa/screen.rs` falls back
-gracefully to writing a `.txt` accessibility dump (`screenshot.txt` or
-`<name>.txt`) so scenarios never break on capture unavailability.
+gracefully so scenarios never break on capture unavailability: explicit
+`screenshot` steps (`screen::take`) write `<name>.txt` containing the
+accessibility tree dump at that step, while end-of-run `screen::take_last`
+writes `screenshot.txt` as a short note pointing to `tree.txt` (or noting that
+no tree could be read).
 
 ### Driving a session by hand
 
@@ -685,12 +690,15 @@ Key runtime behaviors in `--rune` mode:
   the populated folder. When a `--script` triggers further asynchronous GIO
   directory loads or thumbnail decoding mid-script, pass `--realtime` so frames
   pace against wall-clock time while `GlibLoop` delivers completions.
-- **`--theme light|dark` vs. pinned `--pref` theme:** `--theme` overrides
-  Strata's `ThemeEngine` system appearance (switching `mode` to `"system"`) so
-  light and dark captures match the requested polarity automatically — unless a
-  theme or non-`system` `mode` was explicitly pinned via `--pref` (for example
-  `--pref theme=nord` or `--pref mode=dark`), in which case the pinned
-  preference takes precedence.
+- **`--theme light|dark` vs. pinned `--pref` theme:** `--theme` applies a
+  non-persisted `ThemeEngine::override_system_dark` polarity override
+  (resolving the active theme's paired light/dark variant, or falling back to
+  `classic-dark`/`classic-light` for unpaired themes) without modifying
+  `settings.toml`'s `mode`. When `./scripts/rune-tool.sh` sees `--pref theme=...`
+  or a non-`system` `--pref mode=...` (for example `--pref theme=nord` or
+  `--pref mode=theme` / `--pref mode=omarchy`; valid `mode` values are
+  `"theme"`, `"system"`, and `"omarchy"`), it sets `STRATA_RUNE_PINNED_THEME=1`
+  so the pinned preference takes precedence over `--theme`.
 
 ## Compositor, D-Bus, and windowed tests (`mise run test-platform`)
 
