@@ -449,7 +449,8 @@ impl Stream {
         self.seeking = true;
     }
 
-    pub(super) fn resize(&mut self, [width, height]: [u32; 2]) {
+    pub(super) fn resize(&mut self, [width, height]: [u32; 2], now: f64) {
+        self.now = now;
         let size = MediaPreviewSize::new(width as i32, height as i32);
         if self.source.size != size {
             self.source.size = size;
@@ -489,6 +490,7 @@ impl Stream {
             audio.flush();
         }
         self.restart = Some((tick, after));
+        self.resized_at = None;
         self.starting = None;
         if !self.playing {
             self.paused_at = Some(self.now);
@@ -500,7 +502,7 @@ impl Stream {
         if self.has_fatal_error() {
             return None;
         }
-        self.settle_resize();
+        self.settle_resize(tx);
         self.release_idle();
         self.start_waiting(tx);
         self.poll_audio_events();
@@ -520,16 +522,22 @@ impl Stream {
         shown
     }
 
-    fn settle_resize(&mut self) {
-        if self
-            .resized_at
-            .is_some_and(|at| self.now - at >= RESIZE_DELAY)
-        {
-            self.resized_at = None;
-            if !self.dormant && self.has_video() {
-                self.capture();
-                self.restart_at(self.position_us);
-            }
+    fn settle_resize(&mut self, tx: &mut Tx) {
+        let Some(at) = self.resized_at else {
+            return;
+        };
+        if self.suspended {
+            return;
+        }
+        let remaining = RESIZE_DELAY - (self.now - at);
+        if remaining > 0.0 {
+            tx.wake_after(Duration::from_secs_f64(remaining));
+            return;
+        }
+        self.resized_at = None;
+        if !self.dormant && self.has_video() {
+            self.capture();
+            self.restart_at(self.position_us);
         }
     }
 
@@ -620,7 +628,8 @@ impl Stream {
         self.fail(error);
     }
 
-    pub(super) fn receive(&mut self, session: u64, events: Received) -> Option<Shown> {
+    pub(super) fn receive(&mut self, session: u64, events: Received, now: f64) -> Option<Shown> {
+        self.now = now;
         if session != self.session || self.has_fatal_error() {
             return None;
         }

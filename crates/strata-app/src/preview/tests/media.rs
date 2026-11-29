@@ -1576,7 +1576,7 @@ fn rapid_seek_key_repeats_coalesce_into_one_decoder_restart() {
                         mods: Mods::default(),
                     },
                 );
-                host.turn();
+                host.runtime().frame(1.0 / 60.0);
             }
 
             let target_tick = strata_preview::media::seek_tick(40_000_000, 60_000_000);

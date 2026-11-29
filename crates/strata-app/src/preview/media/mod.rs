@@ -279,8 +279,9 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let Some(media) = shown(app, viewer) else {
         return false;
     };
-    let frame = media.stream.receive(session, events);
-    media.show(frame, tx.clock());
+    let now = tx.clock();
+    let frame = media.stream.receive(session, events, now);
+    media.show(frame, now);
     let _ = media.sync_error();
     if media.family.is_some() && !media.stream.has_video() {
         media.maybe_start_peaks(later, tx);
@@ -605,7 +606,7 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
             media.state.set_volume(volume, muted);
             media.stream.set_audio(volume, muted);
         }
-        MediaIntent::DecodeSize(size) => media.stream.resize(size),
+        MediaIntent::DecodeSize(size) => media.stream.resize(size, tx.clock()),
         MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),
         MediaIntent::Step(_) | MediaIntent::HandOff { .. } => {}
     }
