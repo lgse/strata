@@ -3,6 +3,8 @@
 //! Follows the desktop light/dark preference through the XDG Settings portal
 //! (`org.freedesktop.portal.Settings`), with GNOME GSettings as a fallback.
 
+#[cfg(not(test))]
+use std::time::{Duration, Instant};
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -30,9 +32,33 @@ const PORTAL_APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
 const PORTAL_COLOR_SCHEME_KEY: &str = "color-scheme";
 
 #[cfg(not(test))]
-const PORTAL_STARTUP_TIMEOUT_MSEC: i32 = 250;
+const PORTAL_STARTUP_BUDGET: Duration = Duration::from_millis(500);
 #[cfg(not(test))]
 const PORTAL_PROBE_TIMEOUT_MSEC: i32 = 10_000;
+
+thread_local! {
+    /// Process-wide desktop appearance monitor shared by all windows and portal choosers.
+    static SHARED_APPEARANCE: RefCell<Weak<RefCell<Inner>>> = const { RefCell::new(Weak::new()) };
+}
+
+/// How initial XDG Settings portal discovery runs when creating the shared monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartupMode {
+    /// Wait up to [`PORTAL_STARTUP_BUDGET`] total so `mode = "system"` starts in the right palette.
+    WaitForInitial,
+    /// Connect, subscribe, and probe asynchronously without blocking the UI thread.
+    AsyncOnly,
+}
+
+impl StartupMode {
+    pub(crate) fn from_saved_mode(mode: &str) -> Self {
+        if mode == "system" {
+            Self::WaitForInitial
+        } else {
+            Self::AsyncOnly
+        }
+    }
+}
 
 /// Desktop preference reported by `org.freedesktop.appearance` `color-scheme`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,10 +87,16 @@ pub(crate) enum PortalAvailability {
     Unavailable,
 }
 
-#[cfg(not(test))]
-enum PortalReadError {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PortalReadError {
     TimedOut,
     Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadStep {
+    Done(Result<ColorScheme, PortalReadError>),
+    TryLegacyRead,
 }
 
 struct Inner {
@@ -74,6 +106,8 @@ struct Inner {
     portal_scheme: Option<ColorScheme>,
     #[cfg(not(test))]
     portal_subscription: Option<gio::SignalSubscription>,
+    #[cfg(test)]
+    startup_mode: StartupMode,
     listeners: Vec<(u64, WeakLater<App>)>,
     next_listener_id: u64,
 }
@@ -128,23 +162,43 @@ pub(crate) struct SystemAppearance {
 }
 
 impl SystemAppearance {
-    pub(crate) fn load() -> Self {
+    /// Returns the process-shared desktop appearance monitor, starting it on first use.
+    pub(crate) fn load(startup: StartupMode) -> Self {
+        if let Some(existing) = Self::current() {
+            return existing;
+        }
+        let inner = Self::create_inner(startup);
+        SHARED_APPEARANCE.with(|cell| {
+            *cell.borrow_mut() = Rc::downgrade(&inner);
+        });
+        install_gnome_watch(&inner);
+        #[cfg(not(test))]
+        connect_portal(&inner, startup);
+        Self { inner }
+    }
+
+    /// Returns the active process-shared monitor if any window or chooser currently holds it.
+    pub(crate) fn current() -> Option<Self> {
+        SHARED_APPEARANCE.with(|cell| cell.borrow().upgrade().map(|inner| Self { inner }))
+    }
+
+    fn create_inner(startup: StartupMode) -> Rc<RefCell<Inner>> {
         let gnome_settings = gnome_interface_settings();
         let gnome_dark = gnome_settings.as_ref().is_some_and(gnome_prefers_dark);
-        let inner = Rc::new(RefCell::new(Inner {
+        #[cfg(not(test))]
+        let _ = startup;
+        Rc::new(RefCell::new(Inner {
             gnome_settings,
             gnome_dark,
             portal: PortalAvailability::Probing,
             portal_scheme: None,
             #[cfg(not(test))]
             portal_subscription: None,
+            #[cfg(test)]
+            startup_mode: startup,
             listeners: Vec::new(),
             next_listener_id: 1,
-        }));
-        install_gnome_watch(&inner);
-        #[cfg(not(test))]
-        connect_portal(&inner);
-        Self { inner }
+        }))
     }
 
     /// Registers a window's queue to follow live system appearance changes until the guard drops.
@@ -182,11 +236,22 @@ impl SystemAppearance {
             gnome_dark,
             portal,
             portal_scheme,
+            startup_mode: StartupMode::AsyncOnly,
             listeners: Vec::new(),
             next_listener_id: 1,
         }));
         install_gnome_watch(&inner);
         Self { inner }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_mode(&self) -> StartupMode {
+        self.inner.borrow().startup_mode
+    }
+
+    #[cfg(test)]
+    pub(crate) fn same_instance(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
     }
 
     #[cfg(test)]
@@ -295,13 +360,10 @@ fn apply_portal_scheme(inner: &Rc<RefCell<Inner>>, scheme: ColorScheme) {
 }
 
 fn apply_portal_unavailable(inner: &Rc<RefCell<Inner>>) {
+    // Keep `portal_subscription` alive so Strata recovers live if the portal starts later.
     apply_change(inner, |state| {
         state.portal = PortalAvailability::Unavailable;
         state.portal_scheme = None;
-        #[cfg(not(test))]
-        {
-            state.portal_subscription = None;
-        }
     });
 }
 
@@ -345,8 +407,44 @@ fn unwrap_u32_variant(variant: &glib::Variant) -> Option<u32> {
     current.get::<u32>()
 }
 
+fn decode_color_scheme(reply: Option<glib::Variant>) -> Result<ColorScheme, PortalReadError> {
+    reply
+        .as_ref()
+        .and_then(parse_read_reply)
+        .ok_or(PortalReadError::Unavailable)
+}
+
+pub(super) fn classify_read_one(result: Result<Option<glib::Variant>, glib::Error>) -> ReadStep {
+    match result {
+        Ok(reply) => ReadStep::Done(decode_color_scheme(reply)),
+        Err(error) if is_dbus_timeout(&error) => ReadStep::Done(Err(PortalReadError::TimedOut)),
+        Err(error) if is_portal_service_unavailable(&error) => {
+            ReadStep::Done(Err(PortalReadError::Unavailable))
+        }
+        Err(_) => ReadStep::TryLegacyRead,
+    }
+}
+
+pub(super) fn classify_legacy_read(
+    result: Result<Option<glib::Variant>, glib::Error>,
+) -> Result<ColorScheme, PortalReadError> {
+    match result {
+        Ok(reply) => decode_color_scheme(reply),
+        Err(error) if is_dbus_timeout(&error) => Err(PortalReadError::TimedOut),
+        Err(_) => Err(PortalReadError::Unavailable),
+    }
+}
+
 #[cfg(not(test))]
-fn connect_portal(inner: &Rc<RefCell<Inner>>) {
+fn connect_portal(inner: &Rc<RefCell<Inner>>, startup: StartupMode) {
+    match startup {
+        StartupMode::WaitForInitial => connect_portal_sync(inner),
+        StartupMode::AsyncOnly => spawn_portal_connect(Rc::downgrade(inner)),
+    }
+}
+
+#[cfg(not(test))]
+fn connect_portal_sync(inner: &Rc<RefCell<Inner>>) {
     let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         inner.borrow_mut().portal = PortalAvailability::Unavailable;
         return;
@@ -354,21 +452,39 @@ fn connect_portal(inner: &Rc<RefCell<Inner>>) {
     // Subscribe before the initial read so a change between the two is never missed.
     let subscription = subscribe_setting_changed(&connection, Rc::downgrade(inner));
     inner.borrow_mut().portal_subscription = Some(subscription);
-    match read_portal_color_scheme_sync(&connection, PORTAL_STARTUP_TIMEOUT_MSEC) {
+    match read_portal_color_scheme_sync(&connection, PORTAL_STARTUP_BUDGET) {
         Ok(scheme) => {
             let mut state = inner.borrow_mut();
             state.portal = PortalAvailability::Available;
             state.portal_scheme = Some(scheme);
         }
         Err(PortalReadError::Unavailable) => {
-            let mut state = inner.borrow_mut();
-            state.portal = PortalAvailability::Unavailable;
-            state.portal_subscription = None;
+            // Keep `portal_subscription` alive so Strata recovers live if the portal starts later.
+            inner.borrow_mut().portal = PortalAvailability::Unavailable;
         }
         Err(PortalReadError::TimedOut) => {
             spawn_portal_probe(connection, Rc::downgrade(inner));
         }
     }
+}
+
+#[cfg(not(test))]
+fn spawn_portal_connect(weak: Weak<RefCell<Inner>>) {
+    glib::MainContext::default().spawn_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+            if let Some(inner) = weak.upgrade() {
+                apply_async_probe_result(&inner, None);
+            }
+            return;
+        };
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let subscription = subscribe_setting_changed(&connection, weak.clone());
+        inner.borrow_mut().portal_subscription = Some(subscription);
+        drop(inner);
+        probe_portal_async(&connection, weak).await;
+    });
 }
 
 #[cfg(not(test))]
@@ -398,31 +514,64 @@ fn subscribe_setting_changed(
 #[cfg(not(test))]
 fn spawn_portal_probe(connection: gio::DBusConnection, weak: Weak<RefCell<Inner>>) {
     glib::MainContext::default().spawn_local(async move {
-        let scheme = read_portal_color_scheme_async(&connection, PORTAL_PROBE_TIMEOUT_MSEC)
-            .await
-            .ok();
-        let Some(inner) = weak.upgrade() else {
-            return;
-        };
-        apply_async_probe_result(&inner, scheme);
+        probe_portal_async(&connection, weak).await;
     });
+}
+
+#[cfg(not(test))]
+async fn probe_portal_async(connection: &gio::DBusConnection, weak: Weak<RefCell<Inner>>) {
+    let scheme = read_portal_color_scheme_async(connection, PORTAL_PROBE_TIMEOUT_MSEC)
+        .await
+        .ok();
+    if let Some(inner) = weak.upgrade() {
+        apply_async_probe_result(&inner, scheme);
+    }
+}
+
+#[cfg(not(test))]
+fn remaining_timeout_msec(deadline: Instant) -> Option<i32> {
+    let millis = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis();
+    (millis > 0).then(|| i32::try_from(millis).unwrap_or(i32::MAX))
+}
+
+#[cfg(not(test))]
+fn settings_call_message(method: &str) -> gio::DBusMessage {
+    let message = gio::DBusMessage::new_method_call(
+        Some(PORTAL_BUS),
+        PORTAL_PATH,
+        Some(PORTAL_SETTINGS_IFACE),
+        method,
+    );
+    let body = (PORTAL_APPEARANCE_NAMESPACE, PORTAL_COLOR_SCHEME_KEY).to_variant();
+    message.set_body(&body);
+    message
+}
+
+#[cfg(not(test))]
+fn decode_reply_message(
+    result: Result<gio::DBusMessage, glib::Error>,
+) -> Result<Option<glib::Variant>, glib::Error> {
+    let reply = result?;
+    reply.to_gerror()?;
+    Ok(reply.body())
 }
 
 #[cfg(not(test))]
 fn read_portal_color_scheme_sync(
     connection: &gio::DBusConnection,
-    timeout_msec: i32,
+    budget: Duration,
 ) -> Result<ColorScheme, PortalReadError> {
-    let params = (PORTAL_APPEARANCE_NAMESPACE, PORTAL_COLOR_SCHEME_KEY).to_variant();
-    match call_settings_sync(connection, "ReadOne", &params, timeout_msec) {
-        Ok(reply) => parse_read_reply(&reply).ok_or(PortalReadError::Unavailable),
-        Err(first) if is_dbus_timeout(&first) => Err(PortalReadError::TimedOut),
-        Err(first) if is_portal_service_unavailable(&first) => Err(PortalReadError::Unavailable),
-        Err(_) => match call_settings_sync(connection, "Read", &params, timeout_msec) {
-            Ok(reply) => parse_read_reply(&reply).ok_or(PortalReadError::Unavailable),
-            Err(second) if is_dbus_timeout(&second) => Err(PortalReadError::TimedOut),
-            Err(_) => Err(PortalReadError::Unavailable),
-        },
+    let deadline = Instant::now() + budget;
+    let first_timeout = remaining_timeout_msec(deadline).ok_or(PortalReadError::TimedOut)?;
+    match classify_read_one(send_settings_sync(connection, "ReadOne", first_timeout)) {
+        ReadStep::Done(result) => result,
+        ReadStep::TryLegacyRead => {
+            let legacy_timeout =
+                remaining_timeout_msec(deadline).ok_or(PortalReadError::TimedOut)?;
+            classify_legacy_read(send_settings_sync(connection, "Read", legacy_timeout))
+        }
     }
 }
 
@@ -431,59 +580,47 @@ async fn read_portal_color_scheme_async(
     connection: &gio::DBusConnection,
     timeout_msec: i32,
 ) -> Result<ColorScheme, PortalReadError> {
-    let params = (PORTAL_APPEARANCE_NAMESPACE, PORTAL_COLOR_SCHEME_KEY).to_variant();
-    match call_settings_async(connection, "ReadOne", &params, timeout_msec).await {
-        Ok(reply) => parse_read_reply(&reply).ok_or(PortalReadError::Unavailable),
-        Err(first) if is_portal_service_unavailable(&first) => Err(PortalReadError::Unavailable),
-        Err(_) => match call_settings_async(connection, "Read", &params, timeout_msec).await {
-            Ok(reply) => parse_read_reply(&reply).ok_or(PortalReadError::Unavailable),
-            Err(_) => Err(PortalReadError::Unavailable),
-        },
+    let first = send_settings_async(connection, "ReadOne", timeout_msec).await;
+    match classify_read_one(first) {
+        ReadStep::Done(result) => result,
+        ReadStep::TryLegacyRead => {
+            classify_legacy_read(send_settings_async(connection, "Read", timeout_msec).await)
+        }
     }
 }
 
 #[cfg(not(test))]
-fn call_settings_sync(
+fn send_settings_sync(
     connection: &gio::DBusConnection,
     method: &str,
-    params: &glib::Variant,
     timeout_msec: i32,
-) -> Result<glib::Variant, glib::Error> {
-    connection.call_sync(
-        Some(PORTAL_BUS),
-        PORTAL_PATH,
-        PORTAL_SETTINGS_IFACE,
-        method,
-        Some(params),
-        None,
-        gio::DBusCallFlags::NONE,
-        timeout_msec,
-        gio::Cancellable::NONE,
+) -> Result<Option<glib::Variant>, glib::Error> {
+    let message = settings_call_message(method);
+    let reply = connection
+        .send_message_with_reply_sync(
+            &message,
+            gio::DBusSendMessageFlags::NONE,
+            timeout_msec,
+            gio::Cancellable::NONE,
+        )
+        .map(|(reply, _)| reply);
+    decode_reply_message(reply)
+}
+
+#[cfg(not(test))]
+async fn send_settings_async(
+    connection: &gio::DBusConnection,
+    method: &str,
+    timeout_msec: i32,
+) -> Result<Option<glib::Variant>, glib::Error> {
+    let message = settings_call_message(method);
+    decode_reply_message(
+        connection
+            .send_message_with_reply_future(&message, gio::DBusSendMessageFlags::NONE, timeout_msec)
+            .await,
     )
 }
 
-#[cfg(not(test))]
-async fn call_settings_async(
-    connection: &gio::DBusConnection,
-    method: &str,
-    params: &glib::Variant,
-    timeout_msec: i32,
-) -> Result<glib::Variant, glib::Error> {
-    connection
-        .call_future(
-            Some(PORTAL_BUS),
-            PORTAL_PATH,
-            PORTAL_SETTINGS_IFACE,
-            method,
-            Some(params),
-            None,
-            gio::DBusCallFlags::NONE,
-            timeout_msec,
-        )
-        .await
-}
-
-#[cfg(not(test))]
 fn is_dbus_timeout(error: &glib::Error) -> bool {
     error.matches(gio::IOErrorEnum::TimedOut)
         || matches!(
@@ -492,7 +629,6 @@ fn is_dbus_timeout(error: &glib::Error) -> bool {
         )
 }
 
-#[cfg(not(test))]
 fn is_portal_service_unavailable(error: &glib::Error) -> bool {
     matches!(
         gio::DBusError::remote_error(error).as_deref(),
