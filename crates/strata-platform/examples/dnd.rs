@@ -504,6 +504,27 @@ mod demo {
         });
     }
 
+    fn spawn_stdin_reader(handles: Handles) {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                let Ok(cmd) = serde_json::from_str::<Value>(&line) else {
+                    log("", "bad-command", json!({ "line": line }));
+                    continue;
+                };
+                let only = cmd["window"].as_str().map(str::to_owned);
+                let all = handles.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                for (key, h) in all {
+                    if only.as_ref().is_some_and(|o| *o != key) {
+                        continue;
+                    }
+                    let cmd = cmd.clone();
+                    h.update(move |s, tx| command(s, &cmd, tx));
+                }
+            }
+        });
+    }
+
     pub(super) fn main() {
         let args = rune::tooling::extra_args();
         let flag = |f: &str| args.iter().any(|a| a == f);
@@ -540,28 +561,7 @@ mod demo {
             );
             let _ = app.window(spec);
         }
-        let stdin_handles = handles.clone();
-        std::thread::spawn(move || {
-            for line in std::io::stdin().lock().lines() {
-                let Ok(line) = line else { break };
-                let Ok(cmd) = serde_json::from_str::<Value>(&line) else {
-                    log("", "bad-command", json!({ "line": line }));
-                    continue;
-                };
-                let only = cmd["window"].as_str().map(str::to_owned);
-                let all = stdin_handles
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                for (key, h) in all {
-                    if only.as_ref().is_some_and(|o| *o != key) {
-                        continue;
-                    }
-                    let cmd = cmd.clone();
-                    h.update(move |s, tx| command(s, &cmd, tx));
-                }
-            }
-        });
+        spawn_stdin_reader(handles);
         rune::orderly_exit();
         static DRAWN: AtomicBool = AtomicBool::new(false);
         let result = app

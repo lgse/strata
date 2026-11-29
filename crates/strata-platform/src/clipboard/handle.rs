@@ -97,7 +97,7 @@ fn run<S: 'static>(id: u64, job: Job, s: &mut S, tx: &mut Tx) -> bool {
     };
     match job {
         Job::Pump => {
-            core.pump_pending.store(false, Ordering::Release);
+            core.pump_pending.store(false, Ordering::SeqCst);
             hub::pump();
             core.drain(s, tx)
         }
@@ -185,28 +185,26 @@ impl<S: 'static> Clipboard<S> {
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
         let id = self.0.id;
         let key = window.key().to_owned();
-        if let Some(old) = self.0.window_key.borrow().as_deref()
-            && old != key
-        {
-            hub::detach(id, Some(old));
-        }
         let handle = app.clone();
         let poster: Poster = Arc::new(move |job: Job| {
             handle.update_if(move |s, tx| run::<S>(id, job, s, tx));
         });
-        *self.0.window_key.borrow_mut() = Some(key);
-        *self.0.poster.borrow_mut() = Some(poster.clone());
-        self.0.pump_pending.store(false, Ordering::Release);
         let sink: Rc<dyn Sink> = self.0.clone();
-        hub::attach(
+        let status = hub::attach(hub::Attach {
             window,
             id,
-            Rc::downgrade(&sink),
-            poster,
-            self.0.pump_pending.clone(),
+            sink: Rc::downgrade(&sink),
+            poster: poster.clone(),
+            pump_pending: self.0.pump_pending.clone(),
             #[cfg(any(test, feature = "test-support"))]
-            self.0.test.get(),
-        )
+            test: self.0.test.get(),
+        })?;
+        *self.0.window_key.borrow_mut() = Some(key);
+        *self.0.poster.borrow_mut() = Some(poster.clone());
+        if !self.0.pump_pending.swap(true, Ordering::SeqCst) {
+            poster(Job::Pump);
+        }
+        Ok(status)
     }
 
     /// Detaches this window handle from the clipboard hub and transfer substrate.
@@ -216,7 +214,7 @@ impl<S: 'static> Clipboard<S> {
     pub fn detach(&self) -> bool {
         let key = self.0.window_key.borrow_mut().take();
         *self.0.poster.borrow_mut() = None;
-        self.0.pump_pending.store(false, Ordering::Release);
+        self.0.pump_pending.store(false, Ordering::SeqCst);
         self.0.queue.borrow_mut().clear();
         self.0.reads.borrow_mut().clear();
         hub::detach(self.0.id, key.as_deref())

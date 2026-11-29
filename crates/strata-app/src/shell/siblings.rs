@@ -19,6 +19,24 @@ struct RegisteredWindow {
     id: u64,
     later: WeakLater<App>,
     browsers: Vec<Weak<Browser>>,
+    preparing: Vec<Weak<Cell<usize>>>,
+}
+
+impl RegisteredWindow {
+    fn is_busy(&mut self) -> bool {
+        self.browsers.retain(|held| held.strong_count() > 0);
+        let browser_busy = self.browsers.iter().any(|held| {
+            held.upgrade().is_some_and(|browser| {
+                browser.has_background_operations() || browser.has_foreground_operation()
+            })
+        });
+        self.preparing.retain(|held| held.strong_count() > 0);
+        let preparing_busy = self
+            .preparing
+            .iter()
+            .any(|held| held.upgrade().is_some_and(|count| count.get() > 0));
+        browser_busy || preparing_busy
+    }
 }
 
 thread_local! {
@@ -54,19 +72,32 @@ pub(super) fn register(id: u64, later: &Later<App>, browser: &Rc<Browser>) {
             id,
             later: later.downgrade(),
             browsers: vec![Rc::downgrade(browser)],
+            preparing: Vec::new(),
         });
     });
 }
 
-pub(super) fn register_tab_browser(id: u64, browser: &Rc<Browser>) {
+fn with_window(id: u64, update: impl FnOnce(&mut RegisteredWindow)) {
     OPEN.with(|open| {
         let mut open = open.borrow_mut();
         open.retain(|window| window.later.is_live());
         if let Some(window) = open.iter_mut().find(|window| window.id == id) {
-            window.browsers.retain(|held| held.strong_count() > 0);
-            window.browsers.push(Rc::downgrade(browser));
+            update(window);
         }
     });
+}
+
+fn push_weak<T>(list: &mut Vec<Weak<T>>, item: &Rc<T>) {
+    list.retain(|held| held.strong_count() > 0);
+    list.push(Rc::downgrade(item));
+}
+
+pub(super) fn register_tab_browser(id: u64, browser: &Rc<Browser>) {
+    with_window(id, |window| push_weak(&mut window.browsers, browser));
+}
+
+pub(super) fn register_tab_preparing(id: u64, count: &Rc<Cell<usize>>) {
+    with_window(id, |window| push_weak(&mut window.preparing, count));
 }
 
 pub(super) fn unregister(id: u64) {
@@ -87,14 +118,7 @@ pub(super) fn any_other_window_busy(except_id: u64) -> bool {
         open.retain(|window| window.later.is_live());
         open.iter_mut()
             .filter(|window| window.id != except_id)
-            .any(|window| {
-                window.browsers.retain(|held| held.strong_count() > 0);
-                window.browsers.iter().any(|held| {
-                    held.upgrade().is_some_and(|browser| {
-                        browser.has_background_operations() || browser.has_foreground_operation()
-                    })
-                })
-            })
+            .any(RegisteredWindow::is_busy)
     })
 }
 

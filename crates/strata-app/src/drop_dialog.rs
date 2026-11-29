@@ -196,8 +196,12 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         destination = conflict_dialog::compact_display_path(&shown.destination)
     )
     .into_owned();
+    let stacked = transfer::dialog_open(app)
+        || conflict_dialog::is_open(app)
+        || app.settings_dialog.dialog_open();
     let mut dialog = StrataDialog::new(key, tr("Copy or move?"), dismiss)
         .open(state.open)
+        .stacked(stacked)
         .subtitle(subtitle)
         .icon(IconName::Copy)
         .tone(Tone::Accent)

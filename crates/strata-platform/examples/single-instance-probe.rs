@@ -140,11 +140,7 @@ mod probe {
         }
     }
 
-    pub fn main() {
-        if flag("PROBE_GATE") {
-            let _ = std::io::stdin().read_line(&mut String::new());
-        }
-        let id = AppId::new(APP_ID).expect("a valid app id");
+    fn build_options() -> Options {
         let mut options = Options {
             service: flag("PROBE_SERVICE"),
             file_manager1: flag("PROBE_FILE_MANAGER1"),
@@ -159,7 +155,11 @@ mod probe {
         {
             options.bus_timeout = Duration::from_millis(ms);
         }
-        let primary = match claim(&id, Launch::from_env(), &options) {
+        options
+    }
+
+    fn claim_or_exit(id: &AppId, options: &Options) -> Primary {
+        match claim(id, Launch::from_env(), options) {
             Claim::Primary(p) => {
                 let file_manager1 = p.file_manager1().map(|r| match r {
                     NameRequest::Owned => "owned".to_owned(),
@@ -189,25 +189,29 @@ mod probe {
                 log("claim", json!({ "result": "forwarded", "status": status }));
                 std::process::exit(status);
             }
-        };
-        let primary = PRIMARY.get_or_init(|| primary);
-        let (release, released) = sync_channel(1);
-        let _ = RELEASE.set(release);
-        primary.attach(on_event);
-        // Lines from stdin, and release requests from a sink, on the main thread.
-        let (input, commands) = sync_channel(16);
-        let lines_input = input.clone();
+        }
+    }
+
+    fn spawn_stdin_reader(input: SyncSender<String>) {
         std::thread::spawn(move || {
             for line in std::io::stdin().lines() {
                 let line = line
                     .map(|l| l.trim().to_owned())
                     .unwrap_or_else(|_| "quit".into());
-                if lines_input.send(line).is_err() {
+                if input.send(line).is_err() {
                     return;
                 }
             }
-            let _ = lines_input.send("quit".into());
+            let _ = input.send("quit".into());
         });
+    }
+
+    fn spawn_command_readers(
+        released: std::sync::mpsc::Receiver<()>,
+    ) -> std::sync::mpsc::Receiver<String> {
+        // Lines from stdin, and release requests from a sink, on the main thread.
+        let (input, commands) = sync_channel(16);
+        spawn_stdin_reader(input.clone());
         std::thread::spawn(move || {
             while released.recv().is_ok() {
                 if input.send("release-after".into()).is_err() {
@@ -215,7 +219,11 @@ mod probe {
                 }
             }
         });
-        for command in commands {
+        commands
+    }
+
+    fn run_command_loop(primary: &Primary, released: std::sync::mpsc::Receiver<()>) {
+        for command in spawn_command_readers(released) {
             match command.as_str() {
                 "release" => {
                     primary.release();
@@ -229,6 +237,19 @@ mod probe {
                 _ => {}
             }
         }
+    }
+
+    pub fn main() {
+        if flag("PROBE_GATE") {
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+        let id = AppId::new(APP_ID).expect("a valid app id");
+        let options = build_options();
+        let primary = PRIMARY.get_or_init(|| claim_or_exit(&id, &options));
+        let (release, released) = sync_channel(1);
+        let _ = RELEASE.set(release);
+        primary.attach(on_event);
+        run_command_loop(primary, released);
         if options.service {
             loop {
                 std::thread::park();

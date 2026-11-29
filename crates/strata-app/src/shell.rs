@@ -355,7 +355,9 @@ impl App {
         let (built, mut window, look) =
             Window::build(parts, settings, (events, &browser, services));
         window.title = title;
-        Self::assemble(look, browser, window, built)
+        let app = Self::assemble(look, browser, window, built);
+        siblings::register_tab_preparing(app.window.id, app.transfer.preparing_count());
+        app
     }
 
     /// The window's size in whole points, once it has been laid out.
