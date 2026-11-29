@@ -42,6 +42,8 @@ pub(crate) struct Menu {
     name: String,
     /// In-window text-field context menu opened through Rune's `App::on_field_menu`.
     field: field::FieldMenu,
+    /// Frame clock when `state` closed; focus returns to the previous widget after the view rebuilds.
+    closing_at: Option<f64>,
 }
 
 /// A menu to open: what it is for, and what it lists.
@@ -351,6 +353,7 @@ pub(crate) fn is_preview_text_menu(app: &App) -> bool {
 }
 
 fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
+    app.menu.closing_at = Some(tx.clock());
     let MenuIntent::Activate { target, action } = intent;
     if let MenuTarget::Other(other) = &target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
@@ -392,6 +395,7 @@ fn min_width(look: &strata_kit::look::Look) -> f32 {
 }
 
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
+    app.menu.closing_at = Some(tx.clock());
     if let MenuTarget::Other(other) = target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
@@ -442,6 +446,7 @@ impl Part for Menu {
             provider_slot: 0,
             name: String::new(),
             field: field::FieldMenu::default(),
+            closing_at: None,
         }
     }
 }
@@ -451,12 +456,19 @@ impl Menu {
         self.depth = depth;
         self.provider_slot = opening.provider_slot;
         self.name = opening.name;
+        self.closing_at = None;
         self.state.open(opening.target, at, opening.model);
     }
 
     fn show_other(&mut self, name: String, target: MenuTarget, at: Point, model: MenuModel) {
         self.name = name;
+        self.closing_at = None;
         self.state.open(target, at, model);
+    }
+
+    /// Whether a context menu is open or closing on `clock` while focus returns to its opener.
+    pub(crate) fn holds_focus(&self, clock: f64) -> bool {
+        self.state.is_open() || self.closing_at == Some(clock) || self.field.holds_focus(clock)
     }
 
     pub(crate) fn depth(&self) -> usize {
