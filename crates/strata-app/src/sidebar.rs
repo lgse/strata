@@ -39,6 +39,7 @@ mod width;
 
 pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
+pub(crate) use keys::restore_focus;
 pub(crate) use width::toggle_face;
 
 use menu::OPEN_IN_TAB;
@@ -71,6 +72,8 @@ pub(crate) struct Sidebar {
     header_entry: Option<String>,
     /// The element focused before entering the sidebar via `SIDEBAR_FOCUS`.
     previous_focus: Option<String>,
+    /// True after `SIDEBAR_FOCUS` reveals/mounts the sidebar until focus lands inside it.
+    awaiting_reveal: bool,
     /// A row's context menu ([`menu`]).
     menu: ContextMenuState,
     /// What the Trash holds, for its menu ([`trash`]).
@@ -122,6 +125,7 @@ impl Part for Sidebar {
             watch: None,
             header_entry: None,
             previous_focus: None,
+            awaiting_reveal: false,
             menu: ContextMenuState::default(),
             trash: trash::Probe::default(),
             foreign_pins: None,
@@ -150,7 +154,7 @@ impl Part for Sidebar {
     }
 
     fn tab_hidden(app: &mut App, _tx: &mut Tx) {
-        app.sidebar.previous_focus = None;
+        app.sidebar.clear_previous_focus();
         app.sidebar.state.scroll_bar.release();
     }
 
@@ -163,12 +167,46 @@ impl Part for Sidebar {
         relist(app);
     }
 
-    fn poll(app: &mut App, _clock: f64, _tx: &mut Tx) -> bool {
-        if app.sidebar.started {
-            return false;
+    fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
+        if !app.sidebar.started {
+            start(app);
+            return true;
         }
-        start(app);
-        true
+        sync_previous_focus(app, tx);
+        false
+    }
+}
+
+fn focus_in_sidebar(tx: &Tx) -> bool {
+    tx.focused().is_some_and(|key| key.starts_with(KEY))
+}
+
+fn sync_previous_focus(app: &mut App, tx: &Tx) {
+    if app.sidebar.previous_focus.is_none() {
+        app.sidebar.awaiting_reveal = false;
+        return;
+    }
+    if app.sidebar.state.width.shown() == Step::Hidden {
+        app.sidebar.clear_previous_focus();
+        return;
+    }
+    let Some(focused) = tx.focused() else {
+        return;
+    };
+    if focused.starts_with(KEY) {
+        app.sidebar.awaiting_reveal = false;
+    } else if !app.sidebar.awaiting_reveal {
+        app.sidebar.previous_focus = None;
+    }
+}
+
+pub(super) fn leave_hidden_sidebar(app: &mut App, tx: &mut Tx) {
+    app.sidebar.menu.close();
+    app.sidebar.clear_previous_focus();
+    if focus_in_sidebar(tx)
+        && let Some(view) = shell::view_focus(app)
+    {
+        tx.focus(view, true);
     }
 }
 
@@ -184,21 +222,15 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         saved.sidebar_pinned_collapsed,
         saved.sidebar_devices_collapsed,
     );
-    let chooser = app.browser.is_chooser_mode();
+    let sync_width = !app.browser.is_chooser_mode() && app.sidebar.state.width.chosen() != step;
     let state = &mut app.sidebar.state;
-    let hid_sidebar = if !chooser && state.width.chosen() != step {
+    if sync_width {
         state.width.choose(step);
         state.scroll_bar.release();
-        step == Step::Hidden
-    } else {
-        false
-    };
+    }
     (state.pinned_collapsed, state.devices_collapsed) = collapsed;
-    if hid_sidebar
-        && tx.focused().is_some_and(|key| key.starts_with(KEY))
-        && let Some(view) = shell::view_focus(app)
-    {
-        tx.focus(view, true);
+    if sync_width && step == Step::Hidden {
+        leave_hidden_sidebar(app, tx);
     }
 }
 
@@ -311,6 +343,7 @@ impl Sidebar {
 
     pub(crate) fn clear_previous_focus(&mut self) {
         self.previous_focus = None;
+        self.awaiting_reveal = false;
     }
 
     pub(crate) fn pin_state(&self, location: &Location) -> PinState {
@@ -509,6 +542,7 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
         SidebarIntent::Lock(id) => devices::lock(app, &id),
         SidebarIntent::Eject(id) => devices::release(app, &id, tx),
         SidebarIntent::LeaveToFiles => {
+            app.sidebar.clear_previous_focus();
             if let Some(view) = shell::view_focus(app) {
                 tx.focus(view, true);
             }
@@ -579,7 +613,7 @@ fn open(app: &mut App, item: &ItemId, via: Via, tx: &mut Tx) {
     shell::settle(app, tx);
     let moved = app.browser.active_location() != before;
     if moved {
-        app.sidebar.previous_focus = None;
+        app.sidebar.clear_previous_focus();
     }
     if returns_focus_to_view(tenxer, via, moved)
         && let Some(view) = shell::view_focus(app)

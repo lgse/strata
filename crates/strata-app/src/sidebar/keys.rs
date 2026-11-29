@@ -69,6 +69,7 @@ fn up(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         (false, _) => step(call, UP, Key::Up, tx),
         (true, true) => Outcome::Ran,
         (true, false) => {
+            app.sidebar.clear_previous_focus();
             app.sidebar.header_entry = tx.focused().map(str::to_owned);
             tx.focus(TOGGLE, true);
             Outcome::Ran
@@ -85,7 +86,8 @@ fn toggle_focus(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     if app.chooser.is_confined() {
         return Outcome::Ran;
     }
-    if !app.sidebar.started {
+    let started_now = !app.sidebar.started;
+    if started_now {
         super::start(app);
     }
     let tenxer = shell::preferences(app).tenxer_mode;
@@ -96,24 +98,28 @@ fn toggle_focus(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         restore_focus(app, tx);
         return Outcome::Ran;
     }
-    enter_from_shortcut(app, tx);
+    enter_from_shortcut(app, started_now, tx);
     Outcome::Ran
 }
 
-fn enter_from_shortcut(app: &mut App, tx: &mut Tx) {
-    let previous = tx
-        .focused()
+fn enter_from_shortcut(app: &mut App, started_now: bool, tx: &mut Tx) {
+    let previous = (!app.location.is_editing())
+        .then(|| tx.focused())
+        .flatten()
         .filter(|key| Some(*key) != shell::view_focus(app))
         .map(str::to_owned);
     app.sidebar.previous_focus = previous;
     blur_text_owner(app, tx);
-    let revealed = super::width::reveal_if_hidden(app);
+    let needs_mount = super::width::reveal_if_hidden(app) || started_now;
     if let Some(key) = app.sidebar.focus_key() {
-        if revealed {
+        app.sidebar.awaiting_reveal = needs_mount;
+        if needs_mount {
             tx.focus_when_shown(key, true);
         } else {
             tx.focus(key, true);
         }
+    } else {
+        app.sidebar.clear_previous_focus();
     }
 }
 
@@ -126,8 +132,10 @@ fn blur_text_owner(app: &mut App, tx: &mut Tx) {
 }
 
 fn can_restore_focus(app: &App, key: &str) -> bool {
-    if key.starts_with("location") {
+    if key == "location-field" {
         app.location.is_editing()
+    } else if key.starts_with("location-") {
+        !app.location.is_editing()
     } else if key.starts_with("filter") {
         crate::filter::is_open(app)
     } else if key.starts_with("preview") {
@@ -139,7 +147,8 @@ fn can_restore_focus(app: &App, key: &str) -> bool {
     }
 }
 
-fn restore_focus(app: &mut App, tx: &mut Tx) {
+pub(crate) fn restore_focus(app: &mut App, tx: &mut Tx) {
+    app.sidebar.awaiting_reveal = false;
     let target = app
         .sidebar
         .previous_focus
@@ -191,3 +200,6 @@ impl super::Sidebar {
         (!self.devices.shown().is_empty()).then(|| DEVICES_HEADING.to_owned())
     }
 }
+
+#[cfg(test)]
+mod tests;

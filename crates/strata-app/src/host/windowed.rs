@@ -77,11 +77,7 @@ fn notify() {
         .find(|(id, _)| *id == active)
         .or_else(|| windows.first());
     if let Some((_, handle)) = handle {
-        handle.update_if(|app, tx| {
-            let pumped = pump(app, tx);
-            super::floating::settle_open();
-            pumped
-        });
+        handle.update_if(pump);
     }
 }
 
@@ -138,6 +134,13 @@ fn shut_down() {
     application::release();
 }
 
+struct WindowLaunch {
+    ui: UiThread,
+    settings: Saved,
+    initial: launch::Initial,
+    offer_portal: bool,
+}
+
 fn open_asked(app: &App) {
     let asked = application::take_asked();
     if asked.is_empty() {
@@ -149,7 +152,12 @@ fn open_asked(app: &App) {
     for application::Asked { opening, token } in asked {
         let settings = shell::share_settings(app);
         let initial = launch::initial_for(opening, &settings);
-        let window = window(ui, settings, initial, false);
+        let window = window(WindowLaunch {
+            ui,
+            settings,
+            initial,
+            offer_portal: false,
+        });
         // A window whose app's handle has the token is created with it.
         if let Some(token) = token {
             window.handle().activate(token);
@@ -166,7 +174,15 @@ fn next_key() -> String {
 
 pub(crate) fn run(ui: UiThread, settings: Saved, initial: launch::Initial) -> Result<(), String> {
     let offer_portal = crate::portal_offer::eligible_initial(&initial);
-    run_initial(ui, settings, initial, offer_portal, |app| app)
+    run_initial(
+        WindowLaunch {
+            ui,
+            settings,
+            initial,
+            offer_portal,
+        },
+        |app| app,
+    )
 }
 
 #[cfg_attr(
@@ -182,7 +198,15 @@ pub(crate) fn run_with(
     initial: launch::Initial,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
-    run_initial(ui, settings, initial, false, extend)
+    run_initial(
+        WindowLaunch {
+            ui,
+            settings,
+            initial,
+            offer_portal: false,
+        },
+        extend,
+    )
 }
 
 fn on_rest(app: &mut App, _: &mut Tx) -> bool {
@@ -204,12 +228,25 @@ fn on_close_request(app: &mut App, _: &mut Tx) -> CloseResponse {
     CloseResponse::Defer
 }
 
-fn window(
-    ui: UiThread,
-    settings: Saved,
-    initial: launch::Initial,
-    offer_portal: bool,
-) -> rune::App<App> {
+fn close_window(app: &mut App, _: &mut Tx) {
+    let id = shell::window_id(app);
+    super::queues::forget(id);
+    super::floating::close_with_browser(id);
+    folder_views::flush_at_exit(app);
+    crate::dnd::detach(app);
+    crate::clipboard::detach(app);
+    if closed(id) {
+        shut_down();
+    }
+}
+
+fn window(launch: WindowLaunch) -> rune::App<App> {
+    let WindowLaunch {
+        ui,
+        settings,
+        initial,
+        offer_portal,
+    } = launch;
     let clip =
         strata_platform::clipboard::Clipboard::<App>::new().on_change(crate::clipboard::changed);
     let clip_for_init = clip.clone();
@@ -224,28 +261,8 @@ fn window(
     })
     .compositor(crate::fx::FxCompositor::with_look(|app: &App| &app.look))
     .on_close_request(on_close_request)
-    .on_close(|app: &mut App, _: &mut Tx| {
-        let id = shell::window_id(app);
-        super::queues::forget(id);
-        super::floating::close_with_browser(id);
-        folder_views::flush_at_exit(app);
-        crate::dnd::detach(app);
-        crate::clipboard::detach(app);
-        if closed(id) {
-            shut_down();
-        }
-    })
-    .on_quit(|app: &mut App, _: &mut Tx| {
-        let id = shell::window_id(app);
-        super::queues::forget(id);
-        super::floating::close_with_browser(id);
-        folder_views::flush_at_exit(app);
-        crate::dnd::detach(app);
-        crate::clipboard::detach(app);
-        if closed(id) {
-            shut_down();
-        }
-    })
+    .on_close(close_window)
+    .on_quit(close_window)
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)
     .on_focus(focused)
@@ -286,17 +303,15 @@ fn window(
 }
 
 fn run_initial(
-    ui: UiThread,
-    settings: Saved,
-    initial: launch::Initial,
-    offer_portal: bool,
+    launch: WindowLaunch,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
+    let ui = launch.ui;
     rune::set_app_id(APPLICATION_ID);
     UI.with(|cell| cell.set(ui))
         .map_err(|_| "the windows are already running on this thread".to_owned())?;
     super::floating::bind(ui);
-    let app = extend(window(ui, settings, initial, offer_portal)).on_display_close(shut_down);
+    let app = extend(window(launch)).on_display_close(shut_down);
     let glib = GlibLoop::start(glib::MainContext::default(), notify)
         .map_err(|error| format!("unable to start the GLib loop: {error}"))?;
     GLIB.with(|cell| cell.set(glib))

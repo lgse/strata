@@ -83,7 +83,13 @@ pub(super) struct Hub {
     serial: u64,
 }
 
+#[cfg(test)]
+pub(super) static DISCOVERY_SPAWNS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 pub(super) fn spawn_discovery() -> mpsc::Receiver<Vec<Registration>> {
+    #[cfg(test)]
+    DISCOVERY_SPAWNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     let root = protocol::config_root();
     std::thread::spawn(move || {

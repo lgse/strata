@@ -40,6 +40,7 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
     .on_modifiers(shell::modifiers)
     .on_rest(on_rest)
     .on_close(window.on_close)
+    .on_quit(window.on_close)
 }
 
 /// Binds the native window handle for a chooser window so backdrop support changes can sync live.

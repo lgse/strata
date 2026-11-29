@@ -1339,3 +1339,35 @@ fn keep_arrows_in_file_list_blocks_left_to_sidebar_in_columns_list_and_icons() {
         },
     );
 }
+
+#[test]
+fn hiding_sidebar_from_sibling_window_closes_open_sidebar_menu() {
+    hosted(
+        MODULE,
+        "hiding_sidebar_from_sibling_window_closes_open_sidebar_menu",
+        |mut host| {
+            let folder = fixture();
+            opened(folder.path(), &mut host);
+            shown(&mut host, "sidebar-place-home");
+
+            right_click(&mut host, "sidebar-place-home");
+            menu_lists(
+                &mut host,
+                &["Open in New Tab", "Unpin", "Customize…", "Properties"],
+                "Properties",
+            );
+            assert!(host.app().sidebar.menu.is_open());
+
+            let mut sibling = crate::shell::share_settings(host.app());
+            sibling.change(|saved| saved.sidebar_expanded = false);
+            let synced = host.run_until(PATIENCE, |h| {
+                h.app().sidebar.state.width.shown() == Step::Hidden
+            });
+            assert!(synced, "sibling window hiding sidebar syncs to this window");
+            assert!(
+                !host.app().sidebar.menu.is_open(),
+                "open sidebar context menu must close when a sibling window hides the sidebar"
+            );
+        },
+    );
+}

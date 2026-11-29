@@ -170,11 +170,9 @@ fn sidebar_swallows(press: &KeyPress) -> bool {
     press.is(RIGHT) || press.is(MOVE_TO_TRASH.in_map(Map::Default))
 }
 
-fn sidebar_chord_outcome(app: &App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+fn sidebar_chord_outcome(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
     if press.is(LEFT.or_alternates()) || press.is(BACKSPACE) {
-        if let Some(view) = shell::view_focus(app) {
-            tx.focus(view, true);
-        }
+        crate::sidebar::restore_focus(app, tx);
         return Some(Outcome::Ran);
     }
     if press.is(ENTER) || press.is(SPACE) {
