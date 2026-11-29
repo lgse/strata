@@ -34,12 +34,8 @@ fn stepped(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     if !app.browser.is_chooser_mode() {
         shell::saved(app).change(|settings| save(settings, step));
     }
-    let in_sidebar = tx.focused().is_some_and(|key| key.starts_with(super::KEY));
-    if step == Step::Hidden
-        && in_sidebar
-        && let Some(view) = shell::view_focus(app)
-    {
-        tx.focus(view, true);
+    if step == Step::Hidden {
+        super::leave_hidden_sidebar(app, tx);
     }
     Outcome::Ran
 }
