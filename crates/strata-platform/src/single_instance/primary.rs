@@ -140,11 +140,16 @@ fn try_primary(id: &AppId, launch: &Launch, options: &Options) -> Attempt {
     let (tx, rx) = mpsc::channel();
     let abandoned = Arc::new(AtomicBool::new(false));
     let thread = {
-        let (id, inbox, abandoned) = (id.clone(), inbox.clone(), abandoned.clone());
-        let options = options.clone();
+        let args = ServeArgs {
+            id: id.clone(),
+            inbox: inbox.clone(),
+            options: options.clone(),
+            abandoned: abandoned.clone(),
+            tx,
+        };
         std::thread::Builder::new()
             .name(THREAD_NAME.into())
-            .spawn(move || serve(id, inbox, options, abandoned, tx))
+            .spawn(move || serve(args))
     };
     if let Err(e) = thread {
         return Attempt::Unclaimed(Unclaimed::Error(format!("starting {THREAD_NAME}: {e}")));
@@ -167,77 +172,92 @@ fn try_primary(id: &AppId, launch: &Launch, options: &Options) -> Attempt {
     }
 }
 
-/// The bus thread: claims the name, then serves until the primary is released or dropped.
-fn serve(
+struct ServeArgs {
     id: AppId,
     inbox: Arc<Inbox>,
     options: Options,
     abandoned: Arc<AtomicBool>,
     tx: mpsc::Sender<Setup>,
-) {
+}
+
+fn extra_name(options: &Options) -> Option<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    return options.file_manager1.then(|| {
+        options
+            .file_manager1_name
+            .clone()
+            .unwrap_or_else(|| FILE_MANAGER1.to_owned())
+    });
+    #[cfg(not(any(test, feature = "test-support")))]
+    options.file_manager1.then(|| FILE_MANAGER1.to_owned())
+}
+
+/// The bus thread: claims the name, then serves until the primary is released or dropped.
+fn serve(args: ServeArgs) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(rt) => rt,
         Err(e) => {
-            let _ = tx.send(Setup::Unclaimed(Unclaimed::Error(format!(
+            let _ = args.tx.send(Setup::Unclaimed(Unclaimed::Error(format!(
                 "starting the bus runtime: {e}"
             ))));
             return;
         }
     };
-    runtime.block_on(async move {
-        #[cfg(any(test, feature = "test-support"))]
-        let extra = options.file_manager1.then(|| {
-            options
-                .file_manager1_name
-                .clone()
-                .unwrap_or_else(|| FILE_MANAGER1.to_owned())
-        });
-        #[cfg(not(any(test, feature = "test-support")))]
-        let extra = options.file_manager1.then(|| FILE_MANAGER1.to_owned());
-        let in_flight = Arc::new(InFlight::default());
-        let setup = tokio::time::timeout(
-            options.bus_timeout,
-            become_primary(&id, &inbox, &in_flight, extra.as_deref(), &options.actions),
-        )
-        .await;
-        let (conn, file_manager1) = match setup {
-            Ok(Ok(Some(claimed))) => claimed,
-            other => {
-                let _ = tx.send(match other {
-                    Ok(Ok(_)) => Setup::Taken,
-                    Ok(Err(reason)) => Setup::Unclaimed(reason),
-                    Err(_) => Setup::Unclaimed(Unclaimed::Timeout),
-                });
-                return;
-            }
-        };
-        let (stop, stopped) = oneshot::channel::<mpsc::Sender<()>>();
-        let bus = Bus {
-            conn: Mutex::new(Some(conn.clone())),
-            runtime: tokio::runtime::Handle::current(),
-            stop: Mutex::new(Some(stop)),
-            bus_timeout: options.bus_timeout,
-            thread: std::thread::current().id(),
-        };
-        let names: Vec<&str> = std::iter::once(id.as_str())
-            .chain(extra.as_deref())
-            .collect();
-        if abandoned.load(Ordering::SeqCst) || tx.send(Setup::Primary(bus, file_manager1)).is_err()
-        {
-            release(&conn, &names).await;
+    runtime.block_on(run_bus_loop(args));
+}
+
+async fn run_bus_loop(args: ServeArgs) {
+    let extra = extra_name(&args.options);
+    let in_flight = Arc::new(InFlight::default());
+    let setup = tokio::time::timeout(
+        args.options.bus_timeout,
+        become_primary(
+            &args.id,
+            &args.inbox,
+            &in_flight,
+            extra.as_deref(),
+            &args.options.actions,
+        ),
+    )
+    .await;
+    let (conn, file_manager1) = match setup {
+        Ok(Ok(Some(claimed))) => claimed,
+        other => {
+            let _ = args.tx.send(match other {
+                Ok(Ok(_)) => Setup::Taken,
+                Ok(Err(reason)) => Setup::Unclaimed(reason),
+                Err(_) => Setup::Unclaimed(Unclaimed::Timeout),
+            });
             return;
         }
-        let done = stopped.await.ok();
+    };
+    let (stop, stopped) = oneshot::channel::<mpsc::Sender<()>>();
+    let bus = Bus {
+        conn: Mutex::new(Some(conn.clone())),
+        runtime: tokio::runtime::Handle::current(),
+        stop: Mutex::new(Some(stop)),
+        bus_timeout: args.options.bus_timeout,
+        thread: std::thread::current().id(),
+    };
+    let names: Vec<&str> = std::iter::once(args.id.as_str())
+        .chain(extra.as_deref())
+        .collect();
+    if args.abandoned.load(Ordering::SeqCst)
+        || args.tx.send(Setup::Primary(bus, file_manager1)).is_err()
+    {
         release(&conn, &names).await;
-        finish_answers(&conn, &in_flight, options.bus_timeout).await;
-        drop(conn);
-        if let Some(done) = done {
-            let _ = done.send(());
-        }
-    });
+        return;
+    }
+    let done = stopped.await.ok();
+    release(&conn, &names).await;
+    finish_answers(&conn, &in_flight, args.options.bus_timeout).await;
+    drop(conn);
+    if let Some(done) = done {
+        let _ = done.send(());
+    }
 }
 
 async fn become_primary(
