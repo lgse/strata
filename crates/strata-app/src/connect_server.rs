@@ -5,20 +5,20 @@ mod view;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gio::glib;
+use gio::prelude::*;
 use rune::{El, TextEdit, Tx};
 use strata_core::model::Location;
 use strata_fs::{
     adapters::{bookmarks, gio_file_for_location, location_for_file},
     app::BrowserEvent,
-    app::typed_location_uri,
-    services::{LocationValidationError, sanitize_uri_credentials},
+    services::LocationValidationError,
 };
 
 use crate::{
     App,
     commands::{Action, Call, Holds, Outcome},
-    shell,
+    mount_prompts::operation::credentials_from_location_input,
+    open_failed, shell,
     slots::{Frame, Listener, Part, Place, Setup},
 };
 
@@ -27,9 +27,11 @@ pub(crate) const MIN_CONNECTING: Duration = Duration::from_secs(1);
 
 enum Pending {
     Waiting {
+        id: u64,
         target: Location,
         pin: bool,
         started_at: Option<f64>,
+        cancellable: gio::Cancellable,
     },
     Failed {
         message: String,
@@ -71,8 +73,15 @@ impl Form {
 
 pub(crate) struct ConnectServer {
     opened: u64,
+    next_attempt: u64,
     open: bool,
     form: Option<Form>,
+}
+
+impl ConnectServer {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
 }
 
 impl Part for ConnectServer {
@@ -81,6 +90,7 @@ impl Part for ConnectServer {
     fn new(_: &Setup<'_>) -> Self {
         Self {
             opened: 0,
+            next_attempt: 0,
             open: false,
             form: None,
         }
@@ -145,20 +155,108 @@ fn poll_pending(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
 }
 
-fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    if app
+fn cancel_waiting(app: &mut App) {
+    let cancellable = app
         .connect_server
         .form
-        .as_ref()
-        .is_some_and(|form| matches!(form.pending, Some(Pending::Waiting { .. })))
-    {
+        .as_mut()
+        .and_then(|form| match form.pending.take() {
+            Some(Pending::Waiting { cancellable, .. }) => Some(cancellable),
+            other => {
+                form.pending = other;
+                None
+            }
+        });
+    if let Some(cancellable) = cancellable {
+        cancellable.cancel();
+        open_failed::clear_pending_credentials(app);
         app.browser.bump_navigation_generation();
     }
+}
+
+fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    cancel_waiting(app);
     let state = &mut app.connect_server;
     state.opened += 1;
     state.form = Some(Form::new(state.opened));
     state.open = true;
     Outcome::Ran
+}
+
+pub(crate) fn active_attempt(app: &App) -> Option<(u64, gio::Cancellable)> {
+    app.connect_server
+        .form
+        .as_ref()
+        .filter(|_| app.connect_server.open)
+        .and_then(|form| match &form.pending {
+            Some(Pending::Waiting {
+                id, cancellable, ..
+            }) => Some((*id, cancellable.clone())),
+            _ => None,
+        })
+}
+
+pub(crate) fn is_waiting_for(app: &App, attempt_id: u64) -> bool {
+    active_attempt(app).is_some_and(|(id, _)| id == attempt_id)
+}
+
+pub(crate) fn succeed_attempt(
+    app: &mut App,
+    attempt_id: u64,
+    location: Location,
+    tx: &mut Tx,
+) -> bool {
+    let pin = app
+        .connect_server
+        .form
+        .as_mut()
+        .filter(|_| app.connect_server.open)
+        .and_then(|form| match form.pending.take() {
+            Some(Pending::Waiting { id, pin, .. }) if id == attempt_id => Some(pin),
+            other => {
+                form.pending = other;
+                None
+            }
+        });
+    let Some(pin) = pin else {
+        return false;
+    };
+    complete_open(app, location, pin, tx);
+    true
+}
+
+pub(crate) fn fail_attempt(
+    app: &mut App,
+    attempt_id: u64,
+    message: Option<String>,
+    tx: &mut Tx,
+) -> bool {
+    let state = &mut app.connect_server;
+    if !state.open {
+        return false;
+    }
+    let Some(form) = state.form.as_mut() else {
+        return false;
+    };
+    let started_at = match form.pending.take() {
+        Some(Pending::Waiting { id, started_at, .. }) if id == attempt_id => started_at,
+        other => {
+            form.pending = other;
+            return false;
+        }
+    };
+    if let Some(message) = message {
+        form.pending = Some(Pending::Failed {
+            message,
+            started_at,
+        });
+    } else {
+        form.connecting = false;
+        form.error = None;
+        form.address.focused = true;
+        tx.focus_when_shown(view::address_key(form.generation), false);
+    }
+    true
 }
 
 pub(crate) fn fail_pending(app: &mut App, error: &LocationValidationError) -> bool {
@@ -209,6 +307,7 @@ fn settle_column(app: &mut App, column: &Location, tx: &mut Tx) -> bool {
     let Some(pin) = reached else {
         return false;
     };
+    open_failed::clear_pending_credentials(app);
     complete_open(app, column.clone(), pin, tx);
     true
 }
@@ -229,13 +328,6 @@ fn complete_open(app: &mut App, location: Location, pin: bool, tx: &mut Tx) {
     }
 }
 
-fn sanitize_input(input: &str) -> Result<String, LocationValidationError> {
-    let Some(uri) = typed_location_uri(input).filter(|uri| uri.contains("://")) else {
-        return Ok(input.to_owned());
-    };
-    sanitize_uri_credentials(uri).map(|(sanitized, _)| sanitized)
-}
-
 pub(super) fn clear_error(app: &mut App) {
     if let Some(form) = app.connect_server.form.as_mut() {
         form.error = None;
@@ -251,14 +343,7 @@ pub(super) fn toggle_pin(app: &mut App) {
 }
 
 pub(super) fn cancel(app: &mut App) {
-    let waiting = app
-        .connect_server
-        .form
-        .as_ref()
-        .is_some_and(|form| matches!(form.pending, Some(Pending::Waiting { .. })));
-    if waiting {
-        app.browser.bump_navigation_generation();
-    }
+    cancel_waiting(app);
     app.connect_server.open = false;
     if let Some(form) = app.connect_server.form.as_mut() {
         form.connecting = false;
@@ -288,25 +373,37 @@ pub(super) fn submit(app: &mut App, tx: &mut Tx) {
     shell::publish(app);
     let previous = app.browser.active_location();
     let browser = app.browser.clone();
-    let result =
-        sanitize_input(&input).and_then(|clean| browser.navigate_input_located(&clean, None));
+    let result = credentials_from_location_input(&input).and_then(|(clean, credentials)| {
+        browser
+            .navigate_input_located(&clean, None)
+            .map(|target| (target, credentials))
+    });
     match result {
-        Ok(target) => {
+        Ok((target, credentials)) => {
             let reopened = previous
                 .as_ref()
                 .is_some_and(|active| same_location(active, &target));
             if reopened {
+                open_failed::clear_pending_credentials(app);
                 complete_open(app, target, pin, tx);
-            } else if let Some(form) = app.connect_server.form.as_mut() {
-                form.connecting = true;
-                form.pending = Some(Pending::Waiting {
-                    target,
-                    pin,
-                    started_at: None,
-                });
+            } else {
+                open_failed::set_pending_credentials(app, target.clone(), credentials);
+                app.connect_server.next_attempt += 1;
+                let id = app.connect_server.next_attempt;
+                if let Some(form) = app.connect_server.form.as_mut() {
+                    form.connecting = true;
+                    form.pending = Some(Pending::Waiting {
+                        id,
+                        target,
+                        pin,
+                        started_at: None,
+                        cancellable: gio::Cancellable::new(),
+                    });
+                }
             }
         }
         Err(error) => {
+            open_failed::clear_pending_credentials(app);
             if let Some(form) = app.connect_server.form.as_mut() {
                 form.connecting = false;
                 form.error = Some(error.message());

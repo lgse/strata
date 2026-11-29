@@ -93,7 +93,6 @@ slots::parts! {
     menu: menus::Menu,
     icons: icons::Icons,
     list: list::List,
-    mount_prompts: mount_prompts::MountPromptsPart,
     sidebar: sidebar::Sidebar,
     tab_strip: tab_strip::TabStrip,
     location: location::Bar,
@@ -132,6 +131,8 @@ slots::parts! {
     drop_dialog: drop_dialog::DropDialog,
     chooser: chooser::Chooser,
     chooser_dialog: chooser::ChooserDialog,
+    // Mount prompts stack above Connect to Server and other modals, below error dialogs.
+    mount_prompts: mount_prompts::MountPromptsPart,
     // Error and informational dialogs paint above Settings and every other modal.
     error_dialog: error_dialog::ErrorDialog,
     tenxer_fx: tenxer_fx::TenxerFxOverlay,

@@ -17,7 +17,7 @@ use super::{
     PromptTicket, ReleaseOverlaySpec, next_id, open_prompt,
     operation::{
         BoundOperation, MountCredentials, MountPromptDetails, OperationOptions, RetryDefaults,
-        authentication_retry_message, show_retry_prompt,
+        authentication_retry_message, credentials_from_location_input, show_retry_prompt,
     },
     show_forget_password, show_release_overlay, show_release_safe_to_remove, show_unlock_progress,
     withdraw_prompt,
@@ -90,6 +90,7 @@ fn luks_passphrase_prompt_submits_secret_and_storage_choice_to_gio_operation() {
                 later,
                 OperationOptions {
                     encrypted: true,
+                    host_key: false,
                     supplied: None,
                     on_prompt_open: Some({
                         let flag = Rc::clone(&prompt_opened);
@@ -454,6 +455,126 @@ fn window_close_aborts_bound_operation_before_and_after_prompt_queued() {
                 keyed(&h.tree(), "mount-password-dialog").is_none()
             }));
             assert_eq!(replied3.get(), None);
+        },
+    );
+}
+
+#[test]
+fn location_input_credentials_are_one_shot_and_fallback_prompt_matches_scheme() {
+    let (sanitized, creds) =
+        credentials_from_location_input("smb://alice:secret@host/share").expect("valid URI");
+    assert_eq!(sanitized, "smb://alice@host/share");
+    let creds = creds.expect("embedded password extracted");
+    assert!(!creds.anonymous);
+    assert_eq!(creds.username, "alice");
+    assert_eq!(creds.password, "secret");
+    assert_eq!(creds.save, gio::PasswordSave::Never);
+
+    let (user_only, none) =
+        credentials_from_location_input("sftp://alice@host/home").expect("valid URI");
+    assert_eq!(user_only, "sftp://alice@host/home");
+    assert!(none.is_none());
+
+    let smb_details =
+        MountPromptDetails::fallback(&strata_core::model::Location::uri("smb://host/share"));
+    assert!(
+        smb_details
+            .flags
+            .contains(gio::AskPasswordFlags::NEED_DOMAIN)
+    );
+    assert!(
+        smb_details
+            .flags
+            .contains(gio::AskPasswordFlags::ANONYMOUS_SUPPORTED)
+    );
+    let sftp_details =
+        MountPromptDetails::fallback(&strata_core::model::Location::uri("sftp://host/home"));
+    assert!(
+        !sftp_details
+            .flags
+            .contains(gio::AskPasswordFlags::NEED_DOMAIN)
+    );
+    assert!(
+        sftp_details
+            .flags
+            .contains(gio::AskPasswordFlags::NEED_PASSWORD)
+    );
+}
+
+fn answer_host_key_question(
+    host: &mut crate::host::offscreen::Offscreen,
+    message: &str,
+    button_key: &str,
+    backend_result: Result<(), glib::Error>,
+) -> (
+    (gio::MountOperationResult, i32),
+    Result<(), glib::Error>,
+    Value,
+) {
+    let later = shell::window_later(host.app()).downgrade();
+    let choices = glib::StrV::from(["Log In Anyway", "Cancel"]);
+    let bound = BoundOperation::new(
+        later,
+        OperationOptions {
+            host_key: true,
+            ..OperationOptions::default()
+        },
+    );
+    let replied: Rc<Cell<Option<(gio::MountOperationResult, i32)>>> = Rc::default();
+    let sink = Rc::clone(&replied);
+    bound.operation().connect_reply(move |op, result| {
+        sink.set(Some((result, op.choice())));
+    });
+    bound
+        .operation()
+        .emit_by_name::<()>("ask-question", &[&message, &choices]);
+    assert!(host.run_until(PATIENCE, |h| {
+        keyed(&h.tree(), "mount-question-dialog").is_some()
+    }));
+    idle(host);
+    let tree = host.tree();
+    click_key(host, button_key);
+    assert!(host.run_until(PATIENCE, |_| replied.get().is_some()));
+    let outcome = bound.finish(backend_result);
+    assert!(host.run_until(PATIENCE, |h| {
+        keyed(&h.tree(), "mount-question-dialog").is_none()
+    }));
+    (replied.get().expect("reply"), outcome.result, tree)
+}
+
+#[test]
+fn host_key_question_renders_identity_dialog_and_converts_decline_to_cancelled() {
+    hosted(
+        MODULE,
+        "host_key_question_renders_identity_dialog_and_converts_decline_to_cancelled",
+        |mut host| {
+            let (reply, result, tree) = answer_host_key_question(
+                &mut host,
+                "The identity of the remote computer (sftp://alice:secret@host) is unknown.",
+                "mount-question-secondary",
+                Err(glib::Error::new(
+                    gio::IOErrorEnum::Failed,
+                    "Login cancelled",
+                )),
+            );
+            let dialog = keyed(&tree, "mount-question-dialog").expect("host-key dialog");
+            assert_eq!(text(dialog, "name"), "Verify server identity");
+            assert!(!tree.to_string().contains("secret"));
+            assert_eq!(reply, (gio::MountOperationResult::Handled, 1));
+            assert!(
+                result
+                    .expect_err("declined")
+                    .matches(gio::IOErrorEnum::Cancelled)
+            );
+
+            let (reply2, result2, _) = answer_host_key_question(
+                &mut host,
+                "Trust fingerprint SHA256:abc?",
+                "mount-question-primary",
+                Ok(()),
+            );
+            assert_eq!(reply2, (gio::MountOperationResult::Handled, 0));
+            assert!(result2.is_ok());
         },
     );
 }

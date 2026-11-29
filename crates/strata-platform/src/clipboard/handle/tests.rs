@@ -139,3 +139,47 @@ fn a_copy_offering_a_target_that_names_a_request_is_refused() {
         "PIXMAP is data"
     );
 }
+
+#[test]
+fn rapid_offers_queued_before_pump_coalesce_to_the_latest_offer() {
+    let clip = Clipboard::<S>::new().on_change(|s, c, _| s.heard.push(c.clone()));
+    clip.0.queue(Change::Offered {
+        selection: Selection::Clipboard,
+        mimes: vec!["text/uri-list".into()],
+    });
+    clip.0.queue(Change::Offered {
+        selection: Selection::Clipboard,
+        mimes: vec!["text/plain".into()],
+    });
+    clip.0.queue(Change::Offered {
+        selection: Selection::Clipboard,
+        mimes: vec!["image/png".into()],
+    });
+    let mut s = S::default();
+    assert!(run::<S>(clip.0.id, Job::Pump, &mut s, &mut Tx::default()));
+    assert_eq!(
+        s.heard,
+        [Change::Offered {
+            selection: Selection::Clipboard,
+            mimes: vec!["image/png".into()],
+        }]
+    );
+}
+
+#[test]
+fn detach_clears_queued_changes_and_pending_reads() {
+    let clip = Clipboard::<S>::new().on_change(|s, c, _| s.heard.push(c.clone()));
+    clip.0.queue(Change::Offered {
+        selection: Selection::Clipboard,
+        mimes: vec!["text/plain".into()],
+    });
+    clip.0.reads.borrow_mut().insert(
+        1,
+        Pending::Data(Box::new(|s: &mut S, r, _: &mut Tx| s.read.push(r))),
+    );
+    clip.detach();
+    let mut s = S::default();
+    assert!(!run::<S>(clip.0.id, Job::Pump, &mut s, &mut Tx::default()));
+    assert!(s.heard.is_empty());
+    assert!(clip.0.reads.borrow().is_empty());
+}

@@ -13,7 +13,7 @@ fn main() {
 #[cfg(feature = "dnd")]
 mod demo {
     use std::io::{BufRead, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use rune::{
@@ -21,9 +21,11 @@ mod demo {
         col, el, row, text,
     };
     use serde_json::{Value, json};
+    #[cfg(feature = "test-support")]
+    use strata_platform::dnd::TestRoute;
     use strata_platform::dnd::{
         Actions, AskReply, Dnd, DragAction, DragIcon, DragImage, DragItem, DragSource, DropData,
-        DropTarget, Hover, TestRoute,
+        DropTarget, Hover,
     };
     use strata_test_peer::protocol::{Offer, fnv1a64};
 
@@ -355,6 +357,15 @@ mod demo {
     type Handles = Arc<Mutex<Vec<(String, AppHandle<State>)>>>;
 
     static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+    static OPEN_WINDOWS: AtomicUsize = AtomicUsize::new(0);
+
+    #[cfg(feature = "test-support")]
+    fn counts_json() -> Value {
+        json!({
+            "dnd_windows": strata_platform::dnd::attached_windows(),
+            "p0_windows": strata_platform::transfer::Transfer::current().map(|t| t.attached_windows()),
+        })
+    }
 
     fn shutdown(window: &str, why: &str) {
         if SHUT_DOWN.swap(true, Ordering::SeqCst) {
@@ -410,6 +421,8 @@ mod demo {
                 s.dnd.cancel_drag();
                 log(&s.window, "cancel-sent", json!({}));
             }
+            #[cfg(feature = "test-support")]
+            "counts" => log(&s.window, "counts", counts_json()),
             "quit" => {
                 shutdown(&s.window, "quit");
                 tx.quit();
@@ -419,16 +432,35 @@ mod demo {
     }
 
     fn on_close(s: &mut State, _: &mut Tx) {
-        shutdown(&s.window, "close");
+        let detached = s.dnd.detach();
+        let remaining = OPEN_WINDOWS
+            .fetch_sub(1, Ordering::SeqCst)
+            .saturating_sub(1);
+        #[cfg(feature = "test-support")]
+        {
+            let mut fields = counts_json();
+            if let Some(obj) = fields.as_object_mut() {
+                obj.insert("detached".into(), json!(detached));
+            }
+            log(&s.window, "closed", fields);
+        }
+        #[cfg(not(feature = "test-support"))]
+        log(&s.window, "closed", json!({ "detached": detached }));
+        if remaining == 0 {
+            shutdown(&s.window, "close");
+        }
     }
 
     fn window_app(
         title: &'static str,
         key: &str,
         handles: &Handles,
-        route: TestRoute,
+        #[cfg(feature = "test-support")] route: TestRoute,
     ) -> App<State> {
-        let dnd = Dnd::<State>::new().test_route(route);
+        OPEN_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        let dnd = Dnd::<State>::new();
+        #[cfg(feature = "test-support")]
+        let dnd = dnd.test_route(route);
         let state_dnd = dnd.clone();
         let window = key.to_owned();
         let mut spec = AppSpec::new(title, (720.0, 480.0), || unreachable!("init is set"), view);
@@ -482,15 +514,30 @@ mod demo {
             .map_or("dnd", |t| Box::leak(t.clone().into_boxed_str()));
         rune::tooling::set_app_id("strata-dnd-demo");
         let handles: Handles = Arc::default();
+        #[cfg(feature = "test-support")]
         let route = TestRoute {
             as_if_no_shared_display: flag("--as-if-no-shared-display"),
             as_if_no_data_control: flag("--as-if-no-data-control"),
         };
-        let mut app = window_app(title, "main", &handles, route);
+        let mut app = window_app(
+            title,
+            "main",
+            &handles,
+            #[cfg(feature = "test-support")]
+            route,
+        );
         if flag("--two-windows") {
             let second: &'static str = Box::leak(format!("{title} second").into_boxed_str());
-            let spec =
-                WindowSpec::from_app("second", window_app(second, "second", &handles, route));
+            let spec = WindowSpec::from_app(
+                "second",
+                window_app(
+                    second,
+                    "second",
+                    &handles,
+                    #[cfg(feature = "test-support")]
+                    route,
+                ),
+            );
             let _ = app.window(spec);
         }
         let stdin_handles = handles.clone();

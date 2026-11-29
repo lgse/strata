@@ -13,22 +13,27 @@ fn main() {
 #[cfg(feature = "clipboard")]
 mod demo {
     use std::io::{BufRead, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    use rune::{App, AppHandle, AppSpec, Cx, El, KeyEvent, Tx, WindowHandle, col, text};
+    use rune::{
+        App, AppHandle, AppSpec, Cx, El, KeyEvent, Tx, WindowHandle, WindowSpec, col, text,
+    };
     use serde_json::{Value, json};
+    #[cfg(feature = "test-support")]
+    use strata_platform::clipboard::TestRoute;
     use strata_platform::clipboard::{
-        self, Change, Clipboard, Content, CopyId, Files, Limits, Selection, TestRoute,
+        self, Change, Clipboard, Content, CopyId, Files, Limits, Selection,
     };
     use strata_test_peer::protocol::{self, Offer, fnv1a64};
 
     struct State {
+        window: String,
         clip: Clipboard<State>,
         armed: Vec<Offer>,
         /// Kept alive beside the clipboard, sharing its substrate (`--with-dnd`).
         #[cfg(feature = "dnd")]
-        _dnd: Option<strata_platform::dnd::Dnd<State>>,
+        dnd: Option<strata_platform::dnd::Dnd<State>>,
     }
 
     fn log(event: &str, fields: Value) {
@@ -106,6 +111,15 @@ mod demo {
     }
 
     static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+    static OPEN_WINDOWS: AtomicUsize = AtomicUsize::new(0);
+
+    #[cfg(feature = "test-support")]
+    fn counts_json() -> Value {
+        json!({
+            "clipboard_handles": clipboard::attached_handles(),
+            "p0_windows": strata_platform::transfer::Transfer::current().map(|t| t.attached_windows()),
+        })
+    }
 
     fn shutdown(why: &str) {
         if SHUT_DOWN.swap(true, Ordering::SeqCst) {
@@ -188,6 +202,7 @@ mod demo {
                 }
                 copied(s.clip.copy(sel, c));
             }
+            #[cfg(feature = "test-support")]
             "clear" => {
                 let copy = s
                     .clip
@@ -200,6 +215,7 @@ mod demo {
                     json!({ "was": format!("{copy:?}"), "ok": r.as_ref().ok(), "error": r.err().map(|e| e.to_string()) }),
                 );
             }
+            #[cfg(feature = "test-support")]
             "clear-later" => {
                 std::thread::sleep(Duration::from_millis(field("ms").as_u64().unwrap_or(500)));
                 let copy = CopyId::from_raw(field("copy").as_u64().unwrap_or_default());
@@ -209,6 +225,7 @@ mod demo {
                     json!({ "ok": r.as_ref().ok(), "error": r.err().map(|e| e.to_string()) }),
                 );
             }
+            #[cfg(feature = "test-support")]
             "state" => {
                 let copy = CopyId::from_raw(field("copy").as_u64().unwrap_or_default());
                 log(
@@ -261,10 +278,13 @@ mod demo {
                     log("read-error", json!({ "error": format!("{e:?}") }));
                 }
             }
+            #[cfg(feature = "test-support")]
             "break" => log(
                 "broke",
                 json!({ "ok": clipboard::provoke_connection_failure() }),
             ),
+            #[cfg(feature = "test-support")]
+            "counts" => log("counts", counts_json()),
             "rune-copy" => {
                 tx.copy(field("text").as_str().unwrap_or_default());
                 log("rune-copied", json!({}));
@@ -287,8 +307,32 @@ mod demo {
         false
     }
 
-    fn on_close(_: &mut State, _: &mut Tx) {
-        shutdown("close");
+    fn on_close(s: &mut State, _: &mut Tx) {
+        #[cfg(feature = "dnd")]
+        if let Some(dnd) = &s.dnd {
+            dnd.detach();
+        }
+        let detached = s.clip.detach();
+        let remaining = OPEN_WINDOWS
+            .fetch_sub(1, Ordering::SeqCst)
+            .saturating_sub(1);
+        #[cfg(feature = "test-support")]
+        {
+            let mut fields = counts_json();
+            if let Some(obj) = fields.as_object_mut() {
+                obj.insert("window".into(), json!(s.window));
+                obj.insert("detached".into(), json!(detached));
+            }
+            log("closed", fields);
+        }
+        #[cfg(not(feature = "test-support"))]
+        log(
+            "closed",
+            json!({ "window": s.window, "detached": detached }),
+        );
+        if remaining == 0 {
+            shutdown("close");
+        }
     }
 
     fn view(_: &State, _: &mut Cx<State>) -> El {
@@ -320,11 +364,17 @@ mod demo {
         });
     }
 
-    fn attach_clip(clip: &Clipboard<State>, w: &WindowHandle, handle: &AppHandle<State>) {
+    fn attach_clip(
+        window: &str,
+        clip: &Clipboard<State>,
+        w: &WindowHandle,
+        handle: &AppHandle<State>,
+    ) {
         match clip.attach(w, handle) {
             Ok(st) => log(
                 "attached",
                 json!({
+                    "window": window,
                     "backend": st.backend,
                     "route": format!("{:?}", st.route),
                     "hears_unfocused": st.hears_unfocused,
@@ -334,8 +384,61 @@ mod demo {
                     "unsupported": st.unsupported,
                 }),
             ),
-            Err(e) => log("attach-error", json!({ "error": e.to_string() })),
+            Err(e) => log(
+                "attach-error",
+                json!({ "window": window, "error": e.to_string() }),
+            ),
         }
+    }
+
+    fn window_app(
+        title: &'static str,
+        key: &str,
+        with_dnd: bool,
+        #[cfg(feature = "test-support")] route: TestRoute,
+    ) -> App<State> {
+        OPEN_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        let clip = Clipboard::<State>::new();
+        #[cfg(feature = "test-support")]
+        let clip = clip.test_route(route);
+        let clip = clip.on_change(|s, c, _| {
+            let mut fields = change(c);
+            if let Some(obj) = fields.as_object_mut() {
+                obj.insert("window".into(), json!(s.window));
+            }
+            log("change", fields);
+        });
+        let state_clip = clip.clone();
+        #[cfg(feature = "dnd")]
+        let dnd = with_dnd.then(strata_platform::dnd::Dnd::<State>::new);
+        #[cfg(not(feature = "dnd"))]
+        let _ = with_dnd;
+        #[cfg(feature = "dnd")]
+        let state_dnd = dnd.clone();
+        let window_name = key.to_owned();
+        let attach_name = key.to_owned();
+        let mut spec = AppSpec::new(title, (640.0, 400.0), || unreachable!("init is set"), view);
+        spec.on_key = Some(on_key);
+        let app = App::new(spec)
+            .init(move || State {
+                window: window_name,
+                clip: state_clip,
+                armed: Vec::new(),
+                #[cfg(feature = "dnd")]
+                dnd: state_dnd,
+            })
+            .on_quit(|_, _| shutdown("on-quit"))
+            .on_close(on_close);
+        let handle: AppHandle<State> = app.handle();
+        app.on_window(move |w: &WindowHandle| {
+            #[cfg(feature = "dnd")]
+            if let Some(dnd) = &dnd
+                && let Err(e) = dnd.attach(w, &handle)
+            {
+                log("dnd-attach-error", json!({ "error": e.to_string() }));
+            }
+            attach_clip(&attach_name, &clip, w, &handle);
+        })
     }
 
     pub(super) fn main() {
@@ -347,22 +450,12 @@ mod demo {
             .and_then(|i| args.get(i + 1))
             .map_or("clipboard", |t| Box::leak(t.clone().into_boxed_str()));
         rune::tooling::set_app_id("strata-clipboard-demo");
+        #[cfg(feature = "test-support")]
         let route = TestRoute {
             as_if_no_data_control: flag("--as-if-no-data-control"),
             as_if_no_shared_display: flag("--as-if-no-shared-display"),
         };
-        let clip = Clipboard::<State>::new()
-            .test_route(route)
-            .on_change(|_, c, _| log("change", change(c)));
-        let diag_clip = clip.clone();
-        clipboard::on_diagnostic(move |m| {
-            let route = diag_clip.status().map(|s| format!("{:?}", s.route));
-            log("diagnostic", json!({ "message": m, "route": route }));
-        });
         let with_dnd = flag("--with-dnd");
-        let state_clip = clip.clone();
-        #[cfg(feature = "dnd")]
-        let dnd = with_dnd.then(strata_platform::dnd::Dnd::<State>::new);
         #[cfg(not(feature = "dnd"))]
         if with_dnd {
             log(
@@ -370,34 +463,38 @@ mod demo {
                 json!({ "flag": "--with-dnd needs the dnd feature" }),
             );
         }
-        #[cfg(feature = "dnd")]
-        let state_dnd = dnd.clone();
-        let mut spec = AppSpec::new(title, (640.0, 400.0), || unreachable!("init is set"), view);
-        spec.on_key = Some(on_key);
-        let app = App::new(spec)
-            .init(move || State {
-                clip: state_clip,
-                armed: Vec::new(),
-                #[cfg(feature = "dnd")]
-                _dnd: state_dnd,
-            })
-            .on_quit(|_, _| shutdown("on-quit"))
-            .on_close(on_close)
-            .on_display_close(|| shutdown("display-close"));
+        let diag_clip = Clipboard::<State>::new();
+        clipboard::on_diagnostic(move |m| {
+            let route = diag_clip.status().map(|s| format!("{:?}", s.route));
+            log("diagnostic", json!({ "message": m, "route": route }));
+        });
+        let mut app = window_app(
+            title,
+            "main",
+            with_dnd,
+            #[cfg(feature = "test-support")]
+            route,
+        );
+        if flag("--two-windows") {
+            let second: &'static str = Box::leak(format!("{title} second").into_boxed_str());
+            let spec = WindowSpec::from_app(
+                "second",
+                window_app(
+                    second,
+                    "second",
+                    with_dnd,
+                    #[cfg(feature = "test-support")]
+                    route,
+                ),
+            );
+            let _ = app.window(spec);
+        }
         let handle: AppHandle<State> = app.handle();
-        spawn_stdin(handle.clone());
+        spawn_stdin(handle);
         rune::orderly_exit();
         static DRAWN: AtomicBool = AtomicBool::new(false);
         let result = app
-            .on_window(move |w: &WindowHandle| {
-                #[cfg(feature = "dnd")]
-                if let Some(dnd) = &dnd
-                    && let Err(e) = dnd.attach(w, &handle)
-                {
-                    log("dnd-attach-error", json!({ "error": e.to_string() }));
-                }
-                attach_clip(&clip, w, &handle);
-            })
+            .on_display_close(|| shutdown("display-close"))
             .on_ready(|_: &WindowHandle| log("ready", json!({})))
             .on_frame_drawn(|_| {
                 if !DRAWN.swap(true, Ordering::Relaxed) {

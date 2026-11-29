@@ -236,6 +236,7 @@ fn close_chooser(app: &mut App, tx: &mut Tx) {
     super::queues::forget(shell::window_id(app));
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
+    crate::dnd::detach(app);
     let Some(token) = app.chooser.token() else {
         return;
     };

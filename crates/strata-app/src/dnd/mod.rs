@@ -136,6 +136,10 @@ pub(crate) fn attach(
     }
 }
 
+pub(crate) fn detach(app: &mut App) {
+    app.dnd.wiring.detach();
+}
+
 pub(crate) fn shutdown() {
     if let Err(error) = strata_platform::dnd::shutdown() {
         tracing::debug!(%error, "system drag-and-drop shutdown");

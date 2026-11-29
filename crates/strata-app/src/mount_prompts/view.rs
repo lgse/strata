@@ -31,7 +31,8 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     }
     let stacked = state.unlock_progress.is_some()
         || state.release_overlay.is_some()
-        || state.forget_password.is_some();
+        || state.forget_password.is_some()
+        || app.connect_server.is_open();
     MountPrompts::new(
         "mount",
         |app: &App| &app.mount_prompts.prompt,

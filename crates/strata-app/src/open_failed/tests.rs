@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::fs::PermissionsExt;
+use std::{
+    cell::{Cell, RefCell},
+    os::unix::fs::PermissionsExt,
+    rc::Rc,
+};
 
+use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::model::Location;
+use strata_fs::services::MountStrategy;
 
+use super::{MountRunner, set_mount_runner};
 use crate::{
     App,
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, folder_of, hosted, send_key},
+    test_support::{
+        PATIENCE, folder_of, hosted, hosted_with_source,
+        remote::{RemoteFileSource, next_reply, remote_directory_entry},
+        send_key,
+        view::idle,
+    },
 };
 
 const MODULE: &str = "open_failed::tests";
@@ -112,6 +124,244 @@ fn a_folder_refused_from_the_listing_and_a_path_refused_are_reported() {
             assert_eq!(title, "Unable to open location");
             closes_on_return(&mut host);
             unblock(&blocked);
+        },
+    );
+}
+
+#[test]
+fn unmounted_and_mountable_locations_mount_and_open_on_success() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "unmounted_and_mountable_locations_mount_and_open_on_success",
+        move || Rc::new(source),
+        move |mut host| {
+            let calls: Rc<RefCell<Vec<(String, MountStrategy)>>> = Rc::default();
+            let recorded = Rc::clone(&calls);
+            let mount_source = test_source.clone();
+            let runner: MountRunner = Rc::new(move |location, strategy, _op| {
+                let uri = location.uri_value().unwrap_or_default().to_owned();
+                recorded.borrow_mut().push((uri.clone(), strategy));
+                mount_source.mark_mounted(&uri);
+                Box::pin(async { Ok(()) })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            // Part 1: NotMounted navigated by path mounts with EnclosingVolume and opens.
+            let docs = Location::uri("smb://nas.example/docs");
+            host.runtime().update({
+                let docs = docs.clone();
+                move |app, _| app.browser.navigate_location(docs, true)
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&docs)
+                }),
+                "mounted smb share should open"
+            );
+            assert!(dialog(&host.tree()).is_none(), "no error dialog on success");
+
+            // Part 2: Mountable descended from a listing mounts with Mountable and descends.
+            let media_uri = "smb://nas.example/media";
+            let media = Location::uri(media_uri);
+            test_source.mark_mounted("network:///");
+            test_source.mark_mountable(media_uri);
+            test_source.set_listing(
+                "network:///",
+                vec![remote_directory_entry(media_uri, "media")],
+            );
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("network:///"), true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().with_column_entries(0, <[_]>::len) == Some(1)
+            }));
+            host.runtime().update(|app, _| app.browser.activate(0, 0));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().location_at(1).as_ref() == Some(&media)
+                }),
+                "mountable entry should mount and descend into column 1"
+            );
+            assert_eq!(
+                calls.borrow().as_slice(),
+                &[
+                    (
+                        "smb://nas.example/docs".to_owned(),
+                        MountStrategy::EnclosingVolume
+                    ),
+                    (media_uri.to_owned(), MountStrategy::Mountable),
+                ]
+            );
+        },
+    );
+}
+
+fn auth_retry_runner(
+    source: RemoteFileSource,
+    received: Rc<RefCell<Option<(String, String)>>>,
+) -> MountRunner {
+    let attempts = Rc::new(Cell::new(0usize));
+    Rc::new(move |location, _strategy, op| {
+        let attempt = attempts.get() + 1;
+        attempts.set(attempt);
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let source = source.clone();
+        let received = Rc::clone(&received);
+        Box::pin(async move {
+            if uri.ends_with("/cancel-me") || attempt == 1 {
+                return Err(glib::Error::new(
+                    gio::IOErrorEnum::PermissionDenied,
+                    "Authentication failed",
+                ));
+            }
+            let reply = next_reply(&op);
+            let flags = gio::AskPasswordFlags::NEED_USERNAME | gio::AskPasswordFlags::NEED_PASSWORD;
+            op.emit_by_name::<()>("ask-password", &[&"Enter credentials", &"", &"", &flags]);
+            assert_eq!(reply.await, gio::MountOperationResult::Handled);
+            received.replace(Some((
+                op.username().map(String::from).unwrap_or_default(),
+                op.password().map(String::from).unwrap_or_default(),
+            )));
+            source.mark_mounted(&uri);
+            Ok(())
+        })
+    })
+}
+
+#[test]
+fn mount_auth_failure_retries_with_prompted_credentials_and_cancel_stays_quiet() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "mount_auth_failure_retries_with_prompted_credentials_and_cancel_stays_quiet",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = folder_of(&["note.txt"]);
+            host.app().open(Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+
+            let received: Rc<RefCell<Option<(String, String)>>> = Rc::default();
+            let runner = auth_retry_runner(test_source, Rc::clone(&received));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            let private = Location::uri("smb://nas.example/private");
+            host.runtime().update({
+                let private = private.clone();
+                move |app, _| app.browser.navigate_location(private, true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.password_form().is_some()
+            }));
+            host.runtime().update(|app, _| {
+                let form = app
+                    .mount_prompts
+                    .prompt
+                    .password_form_mut()
+                    .expect("password form");
+                form.user.text = "bob".into();
+                form.secret.text = "pw123".into();
+            });
+            host.turn();
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&private)
+            }));
+            assert_eq!(
+                received.borrow().as_ref(),
+                Some(&("bob".to_owned(), "pw123".to_owned()))
+            );
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("smb://nas.example/cancel-me"), true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.password_form().is_some()
+            }));
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+        },
+    );
+}
+
+#[test]
+fn mount_transport_failure_shows_error_dialog_and_cancel_is_quiet() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "mount_transport_failure_shows_error_dialog_and_cancel_is_quiet",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = folder_of(&["note.txt"]);
+            let start = Location::local(folder.path());
+            host.app().open(start.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&start)
+            }));
+
+            let runner: MountRunner = Rc::new(|location, _strategy, _op| {
+                let uri = location.uri_value().unwrap_or_default().to_owned();
+                Box::pin(async move {
+                    if uri.contains("cancelled") {
+                        Err(glib::Error::new(gio::IOErrorEnum::Cancelled, "Cancelled"))
+                    } else {
+                        Err(glib::Error::new(
+                            gio::IOErrorEnum::HostNotFound,
+                            "Name or service not known",
+                        ))
+                    }
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("sftp://missing.invalid/home"), true)
+            });
+            let (title, labels) = shown(&mut host);
+            assert_eq!(title, "Unable to connect");
+            assert!(
+                labels.iter().any(|l| l.contains("couldn’t be found")),
+                "transport guidance: {labels:?}"
+            );
+            closes_on_return(&mut host);
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("sftp://cancelled.invalid/home"), true)
+            });
+            idle(&mut host);
+            assert!(
+                dialog(&host.tree()).is_none(),
+                "cancel must not open dialog"
+            );
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&start)
+            );
         },
     );
 }

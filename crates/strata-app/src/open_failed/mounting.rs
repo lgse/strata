@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+
+use std::{cell::RefCell, rc::Rc};
+
+use gio::prelude::*;
+use rune::Tx;
+use strata_core::model::Location;
+use strata_fs::{
+    adapters::{gio_file_for_location, invalidate_mount_snapshot},
+    services::{
+        MountStrategy, log_mount_finished, log_mount_started,
+        mount_error_is_authentication_failure, mount_failure_message, mount_result_is_ok,
+    },
+};
+
+use crate::{
+    App, connect_server,
+    error_dialog::{self, Error},
+    mount_prompts::operation::{
+        BoundOperation, MountCredentials, MountOutcome, MountPromptDetails, OperationOptions,
+        RetryDefaults, show_retry_prompt,
+    },
+    shell,
+};
+
+#[cfg(test)]
+pub(crate) type MountFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), glib::Error>>>>;
+
+#[cfg(test)]
+pub(crate) type MountRunner =
+    Rc<dyn Fn(Location, MountStrategy, gio::MountOperation) -> MountFuture>;
+
+enum MountGoal {
+    Navigate {
+        generation: u64,
+        connect_attempt: Option<(u64, gio::Cancellable)>,
+    },
+    Descend {
+        parent_depth: usize,
+        parent_location: Option<Location>,
+    },
+}
+
+struct PendingMount {
+    location: Location,
+    strategy: MountStrategy,
+    goal: MountGoal,
+}
+
+impl PendingMount {
+    fn still_current(&self, app: &App) -> bool {
+        match &self.goal {
+            MountGoal::Navigate {
+                connect_attempt: Some((id, _)),
+                ..
+            } => connect_server::is_waiting_for(app, *id),
+            MountGoal::Navigate { generation, .. } => {
+                app.browser.navigation_generation() == *generation
+            }
+            MountGoal::Descend {
+                parent_depth,
+                parent_location,
+            } => app.browser.location_at(*parent_depth) == *parent_location,
+        }
+    }
+
+    fn cancellable(&self) -> Option<gio::Cancellable> {
+        match &self.goal {
+            MountGoal::Navigate {
+                connect_attempt: Some((_, cancellable)),
+                ..
+            } => Some(cancellable.clone()),
+            _ => None,
+        }
+    }
+
+    fn connect_attempt_id(&self) -> Option<u64> {
+        match &self.goal {
+            MountGoal::Navigate {
+                connect_attempt: Some((id, _)),
+                ..
+            } => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn mount_then_navigate(app: &mut App, location: Location, strategy: MountStrategy) {
+    let credentials = super::take_pending_credentials(app, &location);
+    let mount = PendingMount {
+        location,
+        strategy,
+        goal: MountGoal::Navigate {
+            generation: app.browser.navigation_generation(),
+            connect_attempt: connect_server::active_attempt(app),
+        },
+    };
+    start_mount(app, mount, credentials);
+}
+
+pub(super) fn mount_then_descend(
+    app: &mut App,
+    parent_depth: usize,
+    location: Location,
+    strategy: MountStrategy,
+) {
+    let mount = PendingMount {
+        location,
+        strategy,
+        goal: MountGoal::Descend {
+            parent_depth,
+            parent_location: app.browser.location_at(parent_depth),
+        },
+    };
+    start_mount(app, mount, None);
+}
+
+struct MountTask {
+    location: Location,
+    strategy: MountStrategy,
+    cancellable: Option<gio::Cancellable>,
+    #[cfg(test)]
+    runner: Option<MountRunner>,
+}
+
+fn start_mount(app: &App, mount: PendingMount, credentials: Option<MountCredentials>) {
+    log_mount_started(&mount.location, mount.strategy);
+    let window_later = shell::window_later(app).downgrade();
+    let tab_later = app.open_failed.later.downgrade();
+    let host_key = mount.location.backend_name() == "sftp";
+    let bound = BoundOperation::new(
+        window_later,
+        OperationOptions {
+            host_key,
+            supplied: credentials,
+            ..OperationOptions::default()
+        },
+    );
+    let task = MountTask {
+        location: mount.location.clone(),
+        strategy: mount.strategy,
+        cancellable: mount.cancellable(),
+        #[cfg(test)]
+        runner: app.open_failed.mount_runner.clone(),
+    };
+    glib::MainContext::default().spawn_local(async move {
+        let result = run_mount(&task, bound.operation()).await;
+        let outcome = bound.finish(result);
+        log_mount_finished(&task.location, &outcome.result);
+        if let Some(later) = tab_later.upgrade() {
+            later.then(move |app: &mut App, tx: &mut Tx| {
+                finish_mount(app, mount, outcome, tx);
+                true
+            });
+        }
+    });
+}
+
+async fn run_mount(task: &MountTask, operation: &gio::MountOperation) -> Result<(), glib::Error> {
+    let mount = async {
+        #[cfg(test)]
+        if let Some(runner) = task.runner.as_ref() {
+            return runner(task.location.clone(), task.strategy, operation.clone()).await;
+        }
+        mount_location_gio(&task.location, task.strategy, operation).await
+    };
+    match task.cancellable.clone() {
+        Some(cancellable) => gio::CancellableFuture::new(mount, cancellable)
+            .await
+            .unwrap_or_else(|gio::Cancelled| {
+                Err(glib::Error::new(
+                    gio::IOErrorEnum::Cancelled,
+                    "Mount cancelled",
+                ))
+            }),
+        None => mount.await,
+    }
+}
+
+async fn mount_location_gio(
+    location: &Location,
+    strategy: MountStrategy,
+    operation: &gio::MountOperation,
+) -> Result<(), glib::Error> {
+    let file = gio_file_for_location(location);
+    match strategy {
+        MountStrategy::EnclosingVolume => {
+            file.mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(operation))
+                .await
+        }
+        MountStrategy::Mountable => file
+            .mount_mountable_future(gio::MountMountFlags::NONE, Some(operation))
+            .await
+            .map(|_| ()),
+    }
+}
+
+fn finish_mount(app: &mut App, mount: PendingMount, outcome: MountOutcome, tx: &mut Tx) {
+    if !mount.still_current(app) {
+        return;
+    }
+    if mount_result_is_ok(&outcome.result) {
+        complete_mount_success(app, mount, tx);
+        return;
+    }
+    let Err(error) = outcome.result else {
+        return;
+    };
+    if mount_error_is_authentication_failure(&mount.location, &error) {
+        prompt_mount_retry(app, mount, outcome.attempted, outcome.details);
+    } else {
+        report_mount_failure(app, &mount, &error, tx);
+    }
+}
+
+fn complete_mount_success(app: &mut App, mount: PendingMount, tx: &mut Tx) {
+    invalidate_mount_snapshot();
+    match mount.goal {
+        MountGoal::Navigate {
+            connect_attempt, ..
+        } => {
+            if let Some((id, _)) = connect_attempt {
+                connect_server::succeed_attempt(app, id, mount.location.clone(), tx);
+            }
+            shell::publish(app);
+            if mount.location.is_administrator() {
+                app.browser.navigate_location(mount.location, true);
+            } else {
+                app.browser.navigate(mount.location);
+            }
+            shell::settle(app, tx);
+        }
+        MountGoal::Descend { parent_depth, .. } => {
+            shell::publish(app);
+            app.browser.descend(parent_depth, mount.location);
+            shell::settle(app, tx);
+        }
+    }
+}
+
+fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {
+    if matches!(mount.goal, MountGoal::Navigate { .. }) {
+        app.browser.cancel_deferred_reveal();
+    }
+    let message = mount_failure_message(&mount.location, error);
+    let reported = mount
+        .connect_attempt_id()
+        .is_some_and(|id| connect_server::fail_attempt(app, id, message.clone(), tx));
+    if !reported && let Some(message) = message {
+        show_connect_error(app, message);
+    }
+}
+
+fn prompt_mount_retry(
+    app: &mut App,
+    mount: PendingMount,
+    attempted: Option<RetryDefaults>,
+    details: Option<MountPromptDetails>,
+) {
+    let details = details.unwrap_or_else(|| MountPromptDetails::fallback(&mount.location));
+    let tab_later = app.open_failed.later.downgrade();
+    let shared = Rc::new(RefCell::new(Some(mount)));
+    let submit_later = tab_later.clone();
+    let submit_mount = Rc::clone(&shared);
+    show_retry_prompt(
+        app,
+        &details,
+        attempted.as_ref(),
+        move |credentials| {
+            queue_retry_followup(&submit_later, &submit_mount, move |app, mount, _| {
+                start_mount(app, mount, Some(credentials));
+            });
+        },
+        move || {
+            queue_retry_followup(&tab_later, &shared, move |app, mount, tx| {
+                abandon_mount_retry(app, &mount, tx);
+            });
+        },
+    );
+}
+
+fn queue_retry_followup(
+    tab_later: &crate::slots::WeakLater<App>,
+    shared: &RefCell<Option<PendingMount>>,
+    action: impl FnOnce(&mut App, PendingMount, &mut Tx) + 'static,
+) {
+    let Some(mount) = shared.borrow_mut().take() else {
+        return;
+    };
+    if let Some(later) = tab_later.upgrade() {
+        later.then(move |app: &mut App, tx: &mut Tx| {
+            if mount.still_current(app) {
+                action(app, mount, tx);
+            }
+            true
+        });
+    }
+}
+
+fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
+    if !matches!(mount.goal, MountGoal::Navigate { .. }) {
+        return;
+    }
+    app.browser.cancel_deferred_reveal();
+    let handled = mount
+        .connect_attempt_id()
+        .is_some_and(|id| connect_server::fail_attempt(app, id, None, tx));
+    if !handled && let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn show_connect_error(app: &mut App, message: String) {
+    let title = app.open_failed.connect_failed.clone();
+    error_dialog::show(app, Error::new(title, message));
+}

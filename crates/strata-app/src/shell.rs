@@ -325,6 +325,18 @@ impl App {
         Self::over_browser(parts, settings, (browser, title_for(None)))
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_source(
+        source: Rc<dyn strata_fs::services::FileSource>,
+        _ui: &UiThread,
+        settings: Saved,
+    ) -> Self {
+        let browser = Browser::with_preferences(source, sort_preferences(settings.preferences()));
+        browser.set_publication_chunks(RUNE_TAIL_PUBLISH_CHUNK, RUNE_TAIL_PUBLISH_CHUNK);
+        browser.set_operation_provider(Rc::new(LocalOperationProvider));
+        Self::over_browser(PARTS, settings, (browser, title_for(None)))
+    }
+
     fn over_browser(
         parts: &'static [Entry<App>],
         mut settings: Saved,

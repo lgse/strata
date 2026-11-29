@@ -342,3 +342,120 @@ fn a_key_between_open_columns_mirrors_though_the_pointer_moved_last() {
         },
     );
 }
+
+fn sample_file(
+    location: strata_core::model::Location,
+    name: &str,
+) -> strata_core::model::FileEntry {
+    use strata_core::model::{EntryKind, FileEntry, MetadataValue};
+    FileEntry {
+        location,
+        thumbnail_path: None,
+        native_name: name.into(),
+        display_name: name.to_owned(),
+        kind: EntryKind::File,
+        size: MetadataValue::Known(5),
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        recent_uri: None,
+        mode: MetadataValue::Known(0o644),
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+        is_hidden: false,
+    }
+}
+
+#[test]
+fn return_into_a_mirrored_column_still_loading_keeps_its_first_entry_across_empty_load_marks() {
+    use strata_core::model::Location;
+
+    use crate::{
+        App,
+        columns::Hands,
+        events::{Added, Change, Marks},
+        listing::{Edit, Load, Row},
+    };
+
+    hosted_after(
+        MODULE,
+        "keys::return_into_a_mirrored_column_still_loading_keeps_its_first_entry_across_empty_load_marks",
+        || save_settings("columns_mirror_selection = false\n"),
+        |mut host| {
+            let folder = fixture();
+            let root = folder_name(folder.path());
+            let docs = Location::local(folder.path().join("documents"));
+            let notes_entry = sample_file(
+                Location::local(folder.path().join("documents/notes.txt")),
+                "notes.txt",
+            );
+            open(&mut host, folder.path());
+            press(&mut host, "Down");
+            wait(&mut host, "documents focused", |seen| {
+                seen.focused.as_deref() == Some("documents")
+            });
+            host.runtime().update(|app: &mut App, tx| {
+                let mut hands = Hands {
+                    browser: &app.browser,
+                    look: &app.look,
+                    tx,
+                };
+                app.columns.apply(
+                    Change::Added(Added {
+                        depth: 1,
+                        location: docs.clone(),
+                        show_hidden: false,
+                        active: false,
+                        grouping: None,
+                        reveal: false,
+                    }),
+                    &mut hands,
+                );
+            });
+            super::idle(&mut host);
+
+            press(&mut host, "Return");
+            assert_eq!(host.app().columns.active_depth(), 1);
+
+            // `EntriesPublished` and `LoadFinished` can arrive back-to-back with empty marks
+            // from before the browser learned the view entered the mirrored column.
+            host.runtime().update(|app: &mut App, tx| {
+                let row = Row::of(&notes_entry, &app.columns.ids);
+                let mut hands = Hands {
+                    browser: &app.browser,
+                    look: &app.look,
+                    tx,
+                };
+                app.columns.apply(
+                    Change::Rows {
+                        depth: 1,
+                        edit: Edit::Insert(vec![(0, vec![row])]),
+                        marks: Some(Marks::default()),
+                        grouping: None,
+                    },
+                    &mut hands,
+                );
+                app.columns.apply(
+                    Change::Loaded {
+                        depth: 1,
+                        load: Load::Listed,
+                        marks: Marks::default(),
+                        grouping: None,
+                    },
+                    &mut hands,
+                );
+            });
+            super::idle(&mut host);
+
+            let seen = super::seen(&host);
+            assert_eq!(seen.pane_names(), [root.as_str(), "documents"]);
+            assert_eq!(seen.focused.as_deref(), Some("notes.txt"));
+            assert_eq!(
+                seen.pane("documents").map(super::Pane::selected),
+                Some(vec!["notes.txt"])
+            );
+        },
+    );
+}

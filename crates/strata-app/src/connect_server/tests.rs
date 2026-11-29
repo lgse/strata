@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
-use std::time::Instant;
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Instant,
+};
 
+use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
 use strata_fs::adapters::bookmarks::{
@@ -14,9 +19,15 @@ use crate::{
     App,
     commands::Holds,
     host::offscreen::Offscreen,
+    open_failed::{MountRunner, set_mount_runner},
     shell,
     slots::Part,
-    test_support::{PATIENCE, fixture, hosted, send_key, view::idle},
+    test_support::{
+        PATIENCE, fixture, hosted, hosted_with_source,
+        remote::{RemoteFileSource, next_reply},
+        send_key,
+        view::idle,
+    },
 };
 
 const MODULE: &str = "connect_server::tests";
@@ -383,6 +394,250 @@ fn connecting_holds_spinner_shows_inline_error_and_pins_only_on_success() {
 
             let target = tempfile::tempdir().expect("target folder");
             assert_retry_connects_and_pins(&mut host, target.path());
+        },
+    );
+}
+
+type SuppliedRecord = (Option<String>, Option<String>, gio::PasswordSave);
+
+fn credentials_runner(
+    source: RemoteFileSource,
+    supplied: Rc<RefCell<Option<SuppliedRecord>>>,
+) -> MountRunner {
+    Rc::new(move |location, _strategy, op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let supplied = Rc::clone(&supplied);
+        let source = source.clone();
+        Box::pin(async move {
+            let reply = next_reply(&op);
+            let flags = gio::AskPasswordFlags::NEED_USERNAME
+                | gio::AskPasswordFlags::NEED_PASSWORD
+                | gio::AskPasswordFlags::SAVING_SUPPORTED;
+            op.emit_by_name::<()>(
+                "ask-password",
+                &[&"Password required for share", &"", &"", &flags],
+            );
+            assert_eq!(reply.await, gio::MountOperationResult::Handled);
+            supplied.replace(Some((
+                op.username().map(String::from),
+                op.password().map(String::from),
+                op.password_save(),
+            )));
+            source.mark_mounted(&uri);
+            Ok(())
+        })
+    })
+}
+
+fn host_key_runner(source: RemoteFileSource) -> MountRunner {
+    Rc::new(move |location, _strategy, op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let source = source.clone();
+        Box::pin(async move {
+            let reply = next_reply(&op);
+            let choices = glib::StrV::from(["Log In Anyway", "Cancel"]);
+            op.emit_by_name::<()>(
+                "ask-question",
+                &[
+                    &"The identity of dev.example (SHA256:abc) is unknown.",
+                    &choices,
+                ],
+            );
+            match reply.await {
+                gio::MountOperationResult::Handled if op.choice() == 0 => {
+                    source.mark_mounted(&uri);
+                    Ok(())
+                }
+                _ => Err(glib::Error::new(
+                    gio::IOErrorEnum::Failed,
+                    "Login cancelled",
+                )),
+            }
+        })
+    })
+}
+
+fn failing_or_hanging_runner(dropped_flag: Rc<Cell<bool>>) -> MountRunner {
+    Rc::new(move |location, _strategy, _op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let flag = Rc::clone(&dropped_flag);
+        Box::pin(async move {
+            if uri.contains("hang.invalid") {
+                struct DropFlag(Rc<Cell<bool>>);
+                impl Drop for DropFlag {
+                    fn drop(&mut self) {
+                        self.0.set(true);
+                    }
+                }
+                let _guard = DropFlag(flag);
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+            Err(glib::Error::new(
+                gio::IOErrorEnum::HostNotFound,
+                "Name or service not known",
+            ))
+        })
+    })
+}
+
+#[test]
+fn connect_to_server_preserves_uri_credentials_and_opens_sanitized_share() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_preserves_uri_credentials_and_opens_sanitized_share",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let supplied: Rc<RefCell<Option<SuppliedRecord>>> = Rc::default();
+            let runner = credentials_runner(test_source, Rc::clone(&supplied));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            select_all_and_type(&mut host, "smb://alice:topsecret@nas.example/share");
+            click(&mut host, &view::pin_key(generation));
+            click(&mut host, &view::primary_key(generation));
+
+            let expected = Location::uri("smb://alice@nas.example/share");
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().connect_server.open
+                    && h.app().browser().active_location().as_ref() == Some(&expected)
+            }));
+            assert_eq!(
+                supplied.borrow().as_ref(),
+                Some(&(
+                    Some("alice".to_owned()),
+                    Some("topsecret".to_owned()),
+                    gio::PasswordSave::Never,
+                ))
+            );
+            assert!(host.run_until(PATIENCE, |_| {
+                let bookmarks = std::fs::read_to_string(pinned_places_path()).unwrap_or_default();
+                !bookmarks.contains("topsecret")
+                    && parse_pinned_places(bookmarks.as_bytes())
+                        .iter()
+                        .any(|(loc, _)| *loc == expected)
+            }));
+        },
+    );
+}
+
+#[test]
+fn connect_to_server_sftp_reaches_host_key_prompt_and_handles_decline_or_accept() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_sftp_reaches_host_key_prompt_and_handles_decline_or_accept",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let runner = host_key_runner(test_source);
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            select_all_and_type(&mut host, "sftp://dev.example/srv");
+            press(&mut host, Key::Enter, Mods::default());
+
+            assert!(host.run_until(PATIENCE, |h| {
+                has_a11y_node(&h.tree(), "dialog", "Verify server identity", None)
+            }));
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().connect_server.open
+                    && h.app()
+                        .connect_server
+                        .form
+                        .as_ref()
+                        .is_some_and(|form| !form.connecting && form.error.is_none())
+            }));
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some(view::address_key(generation).as_str())
+            );
+
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                has_a11y_node(&h.tree(), "dialog", "Verify server identity", None)
+            }));
+            click(&mut host, "mount-question-primary");
+            let expected = Location::uri("sftp://dev.example/srv");
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().connect_server.open
+                    && h.app().browser().active_location().as_ref() == Some(&expected)
+            }));
+        },
+    );
+}
+
+#[test]
+fn connect_to_server_reports_mount_failure_inline_and_cancel_stops_pending_mount() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_reports_mount_failure_inline_and_cancel_stops_pending_mount",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let dropped_cancelled = Rc::new(Cell::new(false));
+            let runner = failing_or_hanging_runner(Rc::clone(&dropped_cancelled));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            select_all_and_type(&mut host, "sftp://missing.invalid/home");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .connect_server
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| !form.connecting && form.error.is_some())
+            }));
+            assert!(form_error(&host).is_some_and(|msg| msg.contains("couldn’t be found")));
+            assert!(!has_a11y_node(
+                &host.tree(),
+                "dialog",
+                "Unable to connect",
+                None
+            ));
+
+            select_all_and_type(&mut host, "sftp://hang.invalid/home");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .connect_server
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| form.connecting)
+            }));
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().connect_server.open);
+            assert!(host.run_until(PATIENCE, |_| dropped_cancelled.get()));
         },
     );
 }

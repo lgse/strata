@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rune::WindowHandle;
 
-use crate::transfer::{self, SelectionOffer, SourceId, SourceSpec, Subscription, Transfer, Wants};
+use crate::transfer::{
+    self, SelectionOffer, SourceId, SourceSpec, Subscription, Transfer, Wants, windows,
+};
 
 use super::api::{
     Change, Closed, CopyId, CopyState, Data, Error, HandOff, Limits, Offered, ReadError, Route,
@@ -16,6 +19,7 @@ use super::api::{
 };
 use super::book::Book;
 use super::files::Files;
+#[cfg(any(test, feature = "test-support"))]
 use super::handle::TestRoute;
 
 /// Work for one [`super::Clipboard`], posted from any thread and run on the UI thread.
@@ -45,27 +49,74 @@ pub(super) trait Sink {
     fn queue(&self, change: Change);
 }
 
+type InflightKey = (u64, String, usize);
+type Inflight = Arc<Mutex<HashMap<InflightKey, Vec<Done>>>>;
+
+/// Pushes `change` into `queue`, dropping any earlier undelivered `Offered`/`Emptied`
+/// for the same selection that `change` supersedes.
+pub(super) fn coalesce_push(queue: &mut VecDeque<Change>, change: Change) {
+    let supersedes = match &change {
+        Change::Offered { selection, .. }
+        | Change::Emptied { selection }
+        | Change::Holding { selection, .. } => Some(*selection),
+        Change::Lost { .. } => None,
+    };
+    if let Some(sel) = supersedes {
+        queue.retain(|existing| {
+            !matches!(
+                existing,
+                Change::Offered { selection, .. } | Change::Emptied { selection }
+                    if *selection == sel
+            )
+        });
+    }
+    queue.push_back(change);
+}
+
+struct PosterSlot {
+    id: u64,
+    poster: Poster,
+    pending: Arc<AtomicBool>,
+}
+
 #[derive(Clone, Default)]
-struct Posters(Arc<Mutex<Vec<(u64, Poster)>>>);
+struct Posters(Arc<Mutex<Vec<PosterSlot>>>);
 
 impl Posters {
-    fn set(&self, id: u64, poster: Poster) {
+    fn set(&self, id: u64, poster: Poster, pending: Arc<AtomicBool>) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|(i, _)| *i != id);
-        all.push((id, poster));
+        all.retain(|slot| slot.id != id);
+        all.push(PosterSlot {
+            id,
+            poster,
+            pending,
+        });
+    }
+
+    fn remove(&self, id: u64) -> bool {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = all.len();
+        all.retain(|slot| slot.id != id);
+        all.len() != before
     }
 
     fn wake_all(&self) {
-        let all: Vec<Poster> = self
+        let due: Vec<Poster> = self
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .map(|(_, p)| p.clone())
+            .filter(|slot| !slot.pending.swap(true, Ordering::AcqRel))
+            .map(|slot| slot.poster.clone())
             .collect();
-        for p in all {
+        for p in due {
             p(Job::Pump);
         }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 
@@ -75,10 +126,13 @@ struct Hub {
     route: Route,
     status: Status,
     book: Book,
-    /// Each selection's current offer on the route, to read from.
-    offers: HashMap<Selection, SelectionOffer>,
+    /// Each selection's current offer and monotonic id on the route, to read from.
+    offers: HashMap<Selection, (u64, SelectionOffer)>,
+    next_offer: u64,
+    inflight: Inflight,
     specs: HashMap<CopyId, (SourceSpec, Option<Duration>)>,
     sinks: Vec<(u64, Weak<dyn Sink>)>,
+    window_keys: HashMap<u64, String>,
     posters: Posters,
     /// The platform connection failed: nothing more is written.
     failed: bool,
@@ -91,7 +145,9 @@ thread_local! {
 }
 
 fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> Option<R> {
-    HUB.with(|h| h.borrow_mut().as_mut().map(f))
+    HUB.try_with(|h| h.borrow_mut().as_mut().map(f))
+        .ok()
+        .flatten()
 }
 
 /// Reports what went wrong outside any call that could return it.
@@ -139,18 +195,21 @@ pub(super) fn attach(
     id: u64,
     sink: Weak<dyn Sink>,
     poster: Poster,
-    test: TestRoute,
+    pump_pending: Arc<AtomicBool>,
+    #[cfg(any(test, feature = "test-support"))] test: TestRoute,
 ) -> Result<Status, Error> {
     let fresh = HUB.with(|h| h.borrow().is_none());
     if fresh {
         let wants = Wants {
+            #[cfg(any(test, feature = "test-support"))]
             as_if_no_shared_display: test.as_if_no_shared_display,
+            #[cfg(any(test, feature = "test-support"))]
             as_if_no_data_control: test.as_if_no_data_control,
             // Where Wayland has no route, X11 selections through Xwayland.
             x11_fallback: true,
             ..Wants::default()
         };
-        let (t, _) = Transfer::attach(window, wants)?;
+        let (t, _) = Transfer::attach_for(window, wants, windows::CLIPBOARD)?;
         let (route, status) = route_of(&t)?;
         let posters = Posters::default();
         let wake = posters.clone();
@@ -163,8 +222,11 @@ pub(super) fn attach(
             status,
             book: Book::default(),
             offers: HashMap::new(),
+            next_offer: 0,
+            inflight: Arc::default(),
             specs: HashMap::new(),
             sinks: Vec::new(),
+            window_keys: HashMap::new(),
             posters,
             failed: false,
         };
@@ -172,7 +234,8 @@ pub(super) fn attach(
         for selection in [Selection::Clipboard, Selection::Primary] {
             if let Some(offer) = t.selection(selection.into(), route.transfer()) {
                 let mimes = offer.mimes().to_vec();
-                hub.offers.insert(selection, offer);
+                hub.next_offer += 1;
+                hub.offers.insert(selection, (hub.next_offer, offer));
                 hub.book.selection(selection, Some(mimes), &|_| false);
             }
         }
@@ -180,12 +243,15 @@ pub(super) fn attach(
         // Events read while binding wait for a dispatch (winit's display).
         let _ = t.dispatch();
     } else {
-        let _ = Transfer::attach(window, Wants::default());
+        let _ = Transfer::attach_for(window, Wants::default(), windows::CLIPBOARD);
     }
+    let window_key = window.key().to_owned();
     let (status, now) = with(|hub| {
-        hub.sinks.retain(|(i, s)| *i != id && s.strong_count() > 0);
+        prune_dead_sinks(hub);
+        hub.sinks.retain(|(i, _)| *i != id);
         hub.sinks.push((id, sink.clone()));
-        hub.posters.set(id, poster.clone());
+        hub.window_keys.insert(id, window_key);
+        hub.posters.set(id, poster.clone(), pump_pending.clone());
         let now: Vec<Change> = [Selection::Clipboard, Selection::Primary]
             .into_iter()
             .filter_map(|selection| {
@@ -208,8 +274,54 @@ pub(super) fn attach(
             sink.queue(c);
         }
     }
-    poster(Job::Pump);
+    if !pump_pending.swap(true, Ordering::AcqRel) {
+        poster(Job::Pump);
+    }
     Ok(status)
+}
+
+pub(super) fn detach(id: u64, window_key: Option<&str>) -> bool {
+    with(|hub| detach_handle(hub, id, window_key)).unwrap_or(false)
+}
+
+fn detach_handle(hub: &mut Hub, id: u64, window_key: Option<&str>) -> bool {
+    let before = hub.sinks.len();
+    hub.sinks.retain(|(i, _)| *i != id);
+    let had_sink = hub.sinks.len() != before;
+    let had_poster = hub.posters.remove(id);
+    let removed_key = hub.window_keys.remove(&id);
+    let key = window_key.or(removed_key.as_deref());
+    let mut had_transfer = false;
+    if let Some(key) = key
+        && !hub.window_keys.values().any(|k| k == key)
+    {
+        had_transfer = hub.transfer.detach_for(key, windows::CLIPBOARD);
+    }
+    had_sink || had_poster || had_transfer
+}
+
+fn prune_dead_sinks(hub: &mut Hub) {
+    let mut dead = Vec::new();
+    hub.sinks.retain(|(id, s)| {
+        if s.strong_count() > 0 {
+            true
+        } else {
+            dead.push(*id);
+            false
+        }
+    });
+    for id in dead {
+        detach_handle(hub, id, None);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn attached_count() -> usize {
+    with(|hub| {
+        prune_dead_sinks(hub);
+        hub.sinks.len()
+    })
+    .unwrap_or(0)
 }
 
 pub(super) fn status() -> Option<Status> {
@@ -218,7 +330,7 @@ pub(super) fn status() -> Option<Status> {
 
 pub(super) fn pump() {
     let Some((changes, sinks, diagnostics)) = with(|hub| {
-        let mut changes = Vec::new();
+        let mut changes = VecDeque::new();
         let mut diagnostics = Vec::new();
         for event in hub.sub.drain() {
             match event {
@@ -230,32 +342,43 @@ pub(super) fn pump() {
                     let selection = Selection::from(selection);
                     let mimes = offer.as_ref().map(|o| o.mimes().to_vec());
                     match offer {
-                        Some(o) => hub.offers.insert(selection, o),
-                        None => hub.offers.remove(&selection),
-                    };
+                        Some(o) => {
+                            hub.next_offer += 1;
+                            hub.offers.insert(selection, (hub.next_offer, o));
+                        }
+                        None => {
+                            hub.offers.remove(&selection);
+                        }
+                    }
                     let t = &hub.transfer;
-                    changes.extend(
-                        hub.book
-                            .selection(selection, mimes, &|c| t.owns(SourceId::from_raw(c.0))),
-                    );
+                    for change in hub
+                        .book
+                        .selection(selection, mimes, &|c| t.owns(SourceId(c.0)))
+                    {
+                        coalesce_push(&mut changes, change);
+                    }
                 }
                 transfer::Event::SourceCancelled { source } => {
                     let copy = CopyId(source.get());
                     hub.specs.remove(&copy);
                     let refused = hub.transfer.write_was_dropped(source);
-                    changes.extend(hub.book.cancelled(copy, refused));
+                    for change in hub.book.cancelled(copy, refused) {
+                        coalesce_push(&mut changes, change);
+                    }
                 }
                 transfer::Event::Failed { message } => {
                     diagnostics.push(format!("the platform connection failed: {message}"));
                     hub.failed = true;
                     hub.specs.clear();
                     hub.offers.clear();
-                    changes.extend(hub.book.failed());
+                    for change in hub.book.failed() {
+                        coalesce_push(&mut changes, change);
+                    }
                 }
                 _ => {}
             }
         }
-        hub.sinks.retain(|(_, s)| s.strong_count() > 0);
+        prune_dead_sinks(hub);
         let sinks: Vec<Rc<dyn Sink>> = hub.sinks.iter().filter_map(|(_, s)| s.upgrade()).collect();
         (changes, sinks, diagnostics)
     }) else {
@@ -306,7 +429,7 @@ pub(super) fn clear(copy: CopyId) -> Result<bool, Error> {
     let Some(t) = t else {
         return Ok(false);
     };
-    match t.clear_selection(SourceId::from_raw(copy.0)) {
+    match t.clear_selection(SourceId(copy.0)) {
         Ok(true) => Ok(true),
         other => {
             with(|hub| hub.book.clearing(copy, false));
@@ -327,14 +450,18 @@ pub(super) fn offered(selection: Selection) -> Option<Offered> {
 enum Src {
     /// Our own copy: its writers, in process.
     Ours(SourceSpec),
-    Theirs(SelectionOffer),
+    Theirs {
+        serial: u64,
+        offer: SelectionOffer,
+        inflight: Inflight,
+    },
 }
 
 impl Src {
     fn mimes(&self) -> Vec<String> {
         match self {
             Src::Ours(spec) => spec.mimes().map(str::to_owned).collect(),
-            Src::Theirs(o) => o.mimes().to_vec(),
+            Src::Theirs { offer, .. } => offer.mimes().to_vec(),
         }
     }
 }
@@ -350,9 +477,52 @@ fn source_of(selection: Selection) -> Result<Option<Src>, ReadError> {
         {
             return Some(Src::Ours(spec));
         }
-        hub.offers.get(&selection).cloned().map(Src::Theirs)
+        hub.offers
+            .get(&selection)
+            .map(|(serial, offer)| Src::Theirs {
+                serial: *serial,
+                offer: offer.clone(),
+                inflight: hub.inflight.clone(),
+            })
     })
     .ok_or(ReadError::NotAttached)
+}
+
+fn read_theirs(
+    serial: u64,
+    offer: &SelectionOffer,
+    inflight: &Inflight,
+    mime: &str,
+    limits: Limits,
+    done: Done,
+) {
+    let key = (serial, mime.to_owned(), limits.max_bytes);
+    {
+        let mut map = inflight.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(waiters) = map.get_mut(&key) {
+            waiters.push(done);
+            return;
+        }
+        map.insert(key.clone(), vec![done]);
+    }
+    let shared = inflight.clone();
+    offer.read(mime, limits.into(), move |r| {
+        let waiters = shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key)
+            .unwrap_or_default();
+        let result: Result<Vec<u8>, ReadError> = r.map_err(Into::into);
+        let mut iter = waiters.into_iter().peekable();
+        while let Some(waiter) = iter.next() {
+            if iter.peek().is_some() {
+                waiter(result.clone());
+            } else {
+                waiter(result);
+                break;
+            }
+        }
+    });
 }
 
 fn read_one(src: &Src, mime: &str, limits: Limits, done: Done) {
@@ -385,7 +555,11 @@ fn read_one(src: &Src, mime: &str, limits: Limits, done: Done) {
                 ))));
             }
         }
-        Src::Theirs(offer) => offer.read(mime, limits.into(), move |r| done(r.map_err(Into::into))),
+        Src::Theirs {
+            serial,
+            offer,
+            inflight,
+        } => read_theirs(*serial, offer, inflight, mime, limits, done),
     }
 }
 
@@ -482,7 +656,7 @@ fn teardown(t: &Transfer) {
         .book
         .live(Selection::Clipboard)
         .into_iter()
-        .find(|c| t.owns(SourceId::from_raw(c.0)));
+        .find(|c| t.owns(SourceId(c.0)));
     let Some(copy) = held else {
         return;
     };
@@ -508,3 +682,6 @@ pub(super) fn shutdown() -> Result<Closed, Error> {
         hand_off: LAST_HAND_OFF.with(Cell::take),
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -210,9 +210,9 @@ fn edge<S: 'static>(sh: &Rc<Shared<S>>, st: &ColumnsState, spec: EdgeSpec<'_>, l
         .cursor(Cursor::ResizeColumn)
         .a11y_hidden()
         .paint_order(1);
-    if overlaps_window_edge
-        && (st.edge_lit == Some(depth) || st.edge_hover == Some(depth) || resizing)
-    {
+    if overlaps_window_edge {
+        // The east window resize band sits above the frame; the trailing column edge must stay
+        // raised while overlapping it, otherwise the band blocks hover/press from ever reaching it.
         handle = handle.raise();
     }
     handle = handle

@@ -201,15 +201,21 @@ impl<S: 'static> FileClipboard<S> {
             return;
         };
         let at = self.at;
+        let probe = Limits {
+            max_bytes: 64 << 10,
+            idle: std::time::Duration::from_secs(2),
+        };
         // Err only when not attached, where nothing is offered either: no badge then.
-        let _ = self.clip.read_files(
-            Selection::Clipboard,
-            Limits::default(),
-            move |s, files, _| {
-                let any = files.is_ok_and(|f| !f.uris.is_empty());
+        let _ = self
+            .clip
+            .read_files(Selection::Clipboard, probe, move |s, files, _| {
+                let any = match files {
+                    Ok(f) => !f.uris.is_empty(),
+                    Err(ReadError::TooLarge) => true,
+                    Err(_) => false,
+                };
                 at(s).board.files_read(read, any);
-            },
-        );
+            });
     }
 
     pub fn test_route(mut self, route: TestRoute) -> Self {

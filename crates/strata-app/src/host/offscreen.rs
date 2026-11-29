@@ -30,6 +30,16 @@ impl Offscreen {
         Self::over(parts, ui, settings, SIZE)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_source(
+        source: std::rc::Rc<dyn strata_fs::services::FileSource>,
+        ui: UiThread,
+        settings: Saved,
+    ) -> Self {
+        let app = App::with_source(source, &ui, settings);
+        Self::from_app(ui, app, SIZE)
+    }
+
     /// A host that draws at `size`, in points.
     pub(crate) fn sized(ui: UiThread, settings: Saved, size: (f32, f32)) -> Self {
         Self::over(crate::PARTS, ui, settings, size)

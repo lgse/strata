@@ -22,7 +22,7 @@ publish = false
 [features]
 default = []
 
-# Constructors other crates' tests use (`single_instance::CommandLine::unanswered`).
+# Test-only constructors, route overrides, and fault-injection hooks for tests and probe examples.
 test-support = []
 
 # P1 drag and drop: src/dnd/

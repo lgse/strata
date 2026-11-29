@@ -2,13 +2,13 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rune::raw_window_handle::RawWindowHandle;
 use rune::{DragOutcome, Mods, WindowHandle};
 
-use crate::transfer::{self, ReadError, Subscription, Transfer, Wants};
+use crate::transfer::{self, ReadError, Subscription, Transfer, Wants, windows};
 
 use super::api::{Actions, DragAction, DragItem, Error, Status};
 use super::icon::{self, DragImage};
@@ -88,8 +88,8 @@ pub(crate) trait Sink {
 struct Win {
     key: String,
     handle: WindowHandle,
-    sink: Rc<dyn Sink>,
-    core: Rc<dyn Any>,
+    sink: Weak<dyn Sink>,
+    core: Weak<dyn Any>,
 }
 
 /// The drag this process started.
@@ -112,6 +112,13 @@ impl Posters {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|(k, _)| k != key);
         all.push((key.to_owned(), poster));
+    }
+
+    pub(crate) fn remove(&self, key: &str) -> bool {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = all.len();
+        all.retain(|(k, _)| k != key);
+        all.len() != before
     }
 
     fn all(&self) -> Vec<Poster> {
@@ -176,9 +183,12 @@ pub(crate) fn set_diagnostics(f: Rc<dyn Fn(&str)>) {
 }
 
 fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> Option<R> {
-    HUB.with(|h| h.borrow_mut().as_mut().map(f))
+    HUB.try_with(|h| h.borrow_mut().as_mut().map(f))
+        .ok()
+        .flatten()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TestRoute {
     /// Behave as if winit's shared display handle were unavailable.
@@ -189,19 +199,21 @@ pub struct TestRoute {
 
 pub(crate) fn attach(
     window: &WindowHandle,
-    sink: Rc<dyn Sink>,
-    core: Rc<dyn Any>,
+    sink: Weak<dyn Sink>,
+    core: Weak<dyn Any>,
     poster: Poster,
-    test: TestRoute,
+    #[cfg(any(test, feature = "test-support"))] test: TestRoute,
 ) -> Result<Status, Error> {
     let fresh = HUB.with(|h| h.borrow().is_none());
     if fresh {
         let wants = Wants {
+            #[cfg(any(test, feature = "test-support"))]
             as_if_no_shared_display: test.as_if_no_shared_display,
+            #[cfg(any(test, feature = "test-support"))]
             as_if_no_data_control: test.as_if_no_data_control,
             ..Wants::default()
         };
-        let (t, _) = Transfer::attach(window, wants)?;
+        let (t, _) = Transfer::attach_for(window, wants, windows::DND)?;
         let posters = Posters::default();
         let wake = posters.clone();
         let sub = t.subscribe(move || wake.wake_all());
@@ -242,7 +254,8 @@ pub(crate) fn attach(
         .flatten();
     with(|hub| {
         // Rune recreates a window's native side (a Wayland hide and show): keep one entry.
-        hub.wins.retain(|w| w.key != key);
+        hub.wins
+            .retain(|w| w.key != key && w.sink.strong_count() > 0);
         hub.wins.push(Win {
             key: key.clone(),
             handle: window.clone(),
@@ -251,7 +264,7 @@ pub(crate) fn attach(
         });
         hub.posters.set(&key, poster);
         if !fresh {
-            let _ = Transfer::attach(window, Wants::default());
+            let _ = Transfer::attach_for(window, Wants::default(), windows::DND);
         }
         if let (Some(x), Some(xid)) = (hub.transfer.x11(), xid) {
             x11::add_window(x, &key, xid);
@@ -259,6 +272,58 @@ pub(crate) fn attach(
         status(&hub.transfer)
     })
     .ok_or(Error::NotAttached)
+}
+
+pub(crate) fn detach(key: &str) -> bool {
+    with(|hub| detach_window(hub, key)).unwrap_or(false)
+}
+
+fn detach_window(hub: &mut Hub, key: &str) -> bool {
+    let before = hub.wins.len();
+    hub.wins.retain(|w| w.key != key);
+    let had_win = hub.wins.len() != before;
+    let had_poster = hub.posters.remove(key);
+    if hub.wl_in.as_ref().is_some_and(|(w, _)| w == key) {
+        hub.wl_in = None;
+    }
+    if let Some(out) = hub.out.take_if(|o| o.window == key) {
+        if out.x11 {
+            if let Some(x) = hub.transfer.x11() {
+                x11::cancel(x, out.id);
+            }
+        } else if let Some(conn) = hub.transfer.shared_conn() {
+            wayland::end(conn, out.id);
+        }
+    }
+    if let Some(x) = hub.transfer.x11() {
+        x11::remove_window(x, key);
+    }
+    let had_transfer = hub.transfer.detach_for(key, windows::DND);
+    had_win || had_poster || had_transfer
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn attached_count() -> usize {
+    with(|hub| {
+        prune_dead(hub);
+        hub.wins.len()
+    })
+    .unwrap_or(0)
+}
+
+fn prune_dead(hub: &mut Hub) {
+    let mut dead = Vec::new();
+    hub.wins.retain(|w| {
+        if w.sink.strong_count() > 0 {
+            true
+        } else {
+            dead.push(w.key.clone());
+            false
+        }
+    });
+    for key in dead {
+        detach_window(hub, &key);
+    }
 }
 
 fn status(t: &Transfer) -> Status {
@@ -284,7 +349,8 @@ pub(crate) fn core<C: 'static>(key: &str) -> Option<Rc<C>> {
         hub.wins
             .iter()
             .find(|w| w.key == key)
-            .and_then(|w| w.core.clone().downcast::<C>().ok())
+            .and_then(|w| w.core.upgrade())
+            .and_then(|c| c.downcast::<C>().ok())
     })
     .flatten()
 }
@@ -313,12 +379,18 @@ fn scale_of(hub: &Hub, key: &str) -> f64 {
 
 pub(crate) fn route() {
     let woken = with(|hub| {
+        prune_dead(hub);
         let mut woken: Vec<Rc<dyn Sink>> = Vec::new();
         let to = |hub: &Hub, key: &str, r: Routed, woken: &mut Vec<Rc<dyn Sink>>| {
-            if let Some(w) = hub.wins.iter().find(|w| w.key == key) {
-                w.sink.queue(r);
-                if !woken.iter().any(|s| Rc::ptr_eq(s, &w.sink)) {
-                    woken.push(w.sink.clone());
+            if let Some(sink) = hub
+                .wins
+                .iter()
+                .find(|w| w.key == key)
+                .and_then(|w| w.sink.upgrade())
+            {
+                sink.queue(r);
+                if !woken.iter().any(|s| Rc::ptr_eq(s, &sink)) {
+                    woken.push(sink);
                 }
             }
         };
@@ -617,7 +689,7 @@ pub(crate) fn cancel_drag() {
             .wins
             .iter()
             .find(|w| w.key == out.window)
-            .map(|w| w.sink.clone())?;
+            .and_then(|w| w.sink.upgrade())?;
         Some((sink, out.id))
     })
     .flatten();

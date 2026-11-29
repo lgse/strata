@@ -279,6 +279,13 @@ impl ColumnsState {
         self.active
     }
 
+    /// Whether column `depth` is waiting for its first loaded row to take the cursor.
+    pub fn awaits_first(&self, depth: usize) -> bool {
+        self.columns
+            .get(depth)
+            .is_some_and(|c| matches!(c.pending, Pending::First))
+    }
+
     /// The column whose header shows the actions.
     pub fn targeted(&self) -> usize {
         self.held.or(self.targeted).unwrap_or(self.active)
