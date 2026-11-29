@@ -263,6 +263,20 @@ const TARGETS: &[TargetDef] = &[
         "window buttons header top bar titlebar controls hide",
     ),
     row!(
+        "desktop",
+        "general",
+        "desktop-integration",
+        "System file manager",
+        "configure portal file chooser open save dialog default file manager encrypted udiskie",
+    ),
+    row!(
+        "udiskie-unlock",
+        "general",
+        "desktop-integration",
+        "Unlock encrypted volumes",
+        "encrypted luks password udiskie automount usb volume desktop integration omarchy",
+    ),
+    row!(
         "default-directory",
         "general",
         "startup",
@@ -531,6 +545,7 @@ pub(super) fn translated(message: &str) -> String {
 pub(super) struct Availability {
     pub(super) system: bool,
     pub(super) omarchy: bool,
+    pub(super) udiskie: bool,
 }
 
 pub(super) fn build_index(revision: u64, avail: Availability) -> SearchIndex {
@@ -588,6 +603,7 @@ fn target_available(target: &TargetDef, avail: &Availability) -> bool {
     match target.id {
         "system-light-dark-mode" => avail.system,
         "omarchy" | "omarchy-variant" => avail.omarchy,
+        "udiskie-unlock" => avail.udiskie,
         _ if target.page == "updates" => updater_enabled(),
         _ => true,
     }

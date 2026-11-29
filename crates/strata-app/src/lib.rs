@@ -66,6 +66,7 @@ mod pane_header;
 mod peek;
 mod pointer;
 mod popover;
+mod portal_offer;
 mod preview;
 mod properties;
 mod raw_details;
@@ -127,6 +128,7 @@ slots::parts! {
     preview: preview::Preview,
     properties: properties::Properties,
     settings_dialog: settings_dialog::SettingsDialog,
+    portal_offer: portal_offer::PortalOffer,
     dnd: dnd::Dnd,
     drop_dialog: drop_dialog::DropDialog,
     chooser: chooser::Chooser,

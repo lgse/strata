@@ -93,6 +93,7 @@ fn on_search_navigate(app: &mut App, to: Navigate, tx: &mut Tx) {
         tx.scroll_to_instant(PAGE_SCROLL, 0.0, 0.0);
     }
     match page {
+        PageId::General => super::desktop_integration::on_page_selected(app, page),
         PageId::Actions => super::actions::ensure_observing(app),
         PageId::Integrations => super::integrations::ensure_scanned(app),
         PageId::Updates => super::updates::ensure_method_detected(app),

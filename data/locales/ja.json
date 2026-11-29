@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "スクロールバーにカーソルを合わせたときの幅（ピクセル単位）。",
   "Expanded scrollbar width in pixels": "ホバー時のスクロールバー幅（ピクセル）",
   "settings_keywords.scrollbar-expand-on-hover": "外観 スクロールバー 広げる 拡大 ホバー 太く 掴みやすい アクセシビリティ",
-  "settings_keywords.scrollbar-hover-width": "外観 スクロールバー 幅 太さ サイズ ピクセル ホバー"
+  "settings_keywords.scrollbar-hover-width": "外観 スクロールバー 幅 太さ サイズ ピクセル ホバー",
+  "Use Strata as your file chooser?": "Strata をファイル選択ダイアログとして使用しますか？",
+  "Open and Save dialogs, with your familiar Strata views.": "使い慣れた Strata のビューで開く・保存ダイアログを表示します。",
+  "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "デスクトップの FileChooser ポータルを使用するアプリのみが対象です。xdg-desktop-portal が必要です。この設定を変更するとポータルサービスが再起動されるため、開いているファイルダイアログを先に閉じてください。既定のファイルマネージャーや他のポータルは変更されません。",
+  "Not now": "今はしない",
+  "Configuring Strata and restarting the portal service…": "Strata を設定してポータルサービスを再起動しています…"
 }

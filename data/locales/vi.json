@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Độ rộng tính bằng pixel khi di chuột lên thanh cuộn.",
   "Expanded scrollbar width in pixels": "Độ rộng thanh cuộn khi mở rộng theo pixel",
   "settings_keywords.scrollbar-expand-on-hover": "giao diện thanh cuộn mở rộng làm rộng di chuột dày kéo trợ năng",
-  "settings_keywords.scrollbar-hover-width": "giao diện thanh cuộn độ rộng độ dày kích thước pixel di chuột"
+  "settings_keywords.scrollbar-hover-width": "giao diện thanh cuộn độ rộng độ dày kích thước pixel di chuột",
+  "Use Strata as your file chooser?": "Dùng Strata làm trình chọn tệp?",
+  "Open and Save dialogs, with your familiar Strata views.": "Hộp thoại Mở và Lưu với giao diện Strata quen thuộc của bạn.",
+  "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Chỉ ảnh hưởng đến các ứng dụng dùng cổng FileChooser của màn hình nền. Cần xdg-desktop-portal. Thay đổi cài đặt này sẽ khởi động lại dịch vụ cổng; hãy đóng các hộp thoại tệp đang mở trước. Trình quản lý tệp mặc định và các cổng khác không thay đổi.",
+  "Not now": "Để sau",
+  "Configuring Strata and restarting the portal service…": "Đang cấu hình Strata và khởi động lại dịch vụ cổng…"
 }

@@ -139,3 +139,27 @@ fn a_restarted_gvfs_daemon_makes_the_probe_marker_stale() {
 
     assert!(!gvfs::marker_is_fresh_at(&marker, root.path()));
 }
+
+#[test]
+fn stale_portal_refresh_runs_off_the_calling_thread_and_tolerates_errors() {
+    let caller = std::thread::current().id();
+    let ran_on = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = std::sync::Arc::clone(&ran_on);
+    super::spawn_stale_portal_refresh_with(move || {
+        *slot.lock().expect("lock") = Some(std::thread::current().id());
+        Ok(())
+    })
+    .expect("refresh thread")
+    .join()
+    .expect("refresh thread completes");
+    assert_ne!(
+        *ran_on.lock().expect("lock"),
+        Some(caller),
+        "stale portal refresh runs on a background thread"
+    );
+
+    super::spawn_stale_portal_refresh_with(|| Err("portal service unavailable".to_owned()))
+        .expect("error refresh thread")
+        .join()
+        .expect("error path completes without panicking");
+}

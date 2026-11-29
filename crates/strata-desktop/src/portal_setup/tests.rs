@@ -149,6 +149,29 @@ fn startup_keeps_a_current_portal_running() {
     assert!(!refreshed.get());
 }
 
+#[test]
+fn startup_skips_refresh_when_portal_files_are_absent() {
+    let fixture = fixture();
+    let context = context(fixture.path());
+    let executable = executable(fixture.path());
+    let proc_root = fixture.path().join("proc");
+    portal_process(
+        &proc_root,
+        123,
+        &executable,
+        &fixture.path().join("old-strata"),
+    );
+    let refreshed = Cell::new(false);
+
+    refresh_stale_portal_at(&context, &executable, &proc_root, || {
+        refreshed.set(true);
+        ""
+    })
+    .expect("absent portal is a no-op");
+
+    assert!(!refreshed.get());
+}
+
 fn portal_process(proc_root: &Path, pid: u32, command: &Path, running: &Path) {
     use std::os::unix::fs::symlink;
 

@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Width in pixels when hovering over a scrollbar.",
   "Expanded scrollbar width in pixels": "Expanded scrollbar width in pixels",
   "settings_keywords.scrollbar-expand-on-hover": "appearance scrollbars scroll bar widen expand hover thick grab accessibility",
-  "settings_keywords.scrollbar-hover-width": "appearance scrollbars scroll bar width thickness size pixels hover"
+  "settings_keywords.scrollbar-hover-width": "appearance scrollbars scroll bar width thickness size pixels hover",
+  "Use Strata as your file chooser?": "Use Strata as your file chooser?",
+  "Open and Save dialogs, with your familiar Strata views.": "Open and Save dialogs, with your familiar Strata views.",
+  "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.",
+  "Not now": "Not now",
+  "Configuring Strata and restarting the portal service…": "Configuring Strata and restarting the portal service…"
 }

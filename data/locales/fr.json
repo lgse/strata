@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Largeur en pixels lors du survol d’une barre de défilement.",
   "Expanded scrollbar width in pixels": "Largeur de barre élargie en pixels",
   "settings_keywords.scrollbar-expand-on-hover": "apparence barres défilement élargir agrandir survol épais saisir accessibilité",
-  "settings_keywords.scrollbar-hover-width": "apparence barres défilement largeur épaisseur taille pixels survol"
+  "settings_keywords.scrollbar-hover-width": "apparence barres défilement largeur épaisseur taille pixels survol",
+  "Use Strata as your file chooser?": "Utiliser Strata comme sélecteur de fichiers ?",
+  "Open and Save dialogs, with your familiar Strata views.": "Boîtes de dialogue Ouvrir et Enregistrer, avec vos vues Strata habituelles.",
+  "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Seules les applications utilisant le portail FileChooser du bureau sont concernées. Nécessite xdg-desktop-portal. Modifier ce paramètre redémarre le service de portail ; fermez d’abord les boîtes de dialogue de fichiers ouvertes. Votre gestionnaire de fichiers par défaut et les autres portails restent inchangés.",
+  "Not now": "Pas maintenant",
+  "Configuring Strata and restarting the portal service…": "Configuration de Strata et redémarrage du service de portail…"
 }

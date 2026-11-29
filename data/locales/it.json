@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Larghezza in pixel al passaggio del puntatore su una barra di scorrimento.",
   "Expanded scrollbar width in pixels": "Larghezza espansa della barra di scorrimento in pixel",
   "settings_keywords.scrollbar-expand-on-hover": "aspetto barre scorrimento allarga espandi passaggio puntatore spessore afferrare accessibilità",
-  "settings_keywords.scrollbar-hover-width": "aspetto barre scorrimento larghezza spessore dimensione pixel passaggio"
+  "settings_keywords.scrollbar-hover-width": "aspetto barre scorrimento larghezza spessore dimensione pixel passaggio",
+  "Use Strata as your file chooser?": "Usare Strata come selettore di file?",
+  "Open and Save dialogs, with your familiar Strata views.": "Finestre di dialogo Apri e Salva con le viste familiari di Strata.",
+  "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Interessa solo le app che utilizzano il portale FileChooser del desktop. Richiede xdg-desktop-portal. La modifica di questa impostazione riavvia il servizio del portale; chiudi prima eventuali finestre di dialogo dei file aperte. Il gestore di file predefinito e gli altri portali rimangono invariati.",
+  "Not now": "Non ora",
+  "Configuring Strata and restarting the portal service…": "Configurazione di Strata e riavvio del servizio del portale…"
 }

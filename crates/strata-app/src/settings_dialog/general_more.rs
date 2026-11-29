@@ -64,6 +64,8 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
         performance_section(ctx, menu_layer),
         section_heading(ctx, "window-buttons", "WINDOW BUTTONS"),
         window_buttons_section(ctx),
+        section_heading(ctx, "desktop-integration", "DESKTOP INTEGRATION"),
+        super::desktop_integration::section(ctx),
         section_heading(ctx, "startup", "STARTUP"),
         startup_section(ctx),
     ]
