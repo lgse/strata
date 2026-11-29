@@ -52,6 +52,15 @@ mod theme_editor;
 mod transparency_section;
 mod updates;
 
+pub(crate) use updates::{
+    AvailableUpdate, available_update, register_window as register_updates_window,
+    schedule_startup_check as schedule_startup_update_check, shutdown as shutdown_updates,
+};
+
+pub(crate) fn sync_update_preferences(app: &mut App) {
+    updates::sync_observed_preferences(app);
+}
+
 use controls::PageCtx;
 use responsive::{DIALOG_HEIGHT, DIALOG_WIDTH, ResponsiveLayout};
 
@@ -288,7 +297,7 @@ impl SettingsDialog {
             notice: notice::NoticeState::default(),
             later: later.clone(),
             exclusions: exclusions::ExclusionsState::new(),
-            updates: updates::UpdatesState::new(),
+            updates: updates::UpdatesState::new(prefs),
             actions: actions::ActionsState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
@@ -446,9 +455,27 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
         integrations::ensure_scanned(app);
     }
     if on_updates {
-        updates::ensure_method_detected(app);
+        updates::on_updates_page_shown(app);
     }
     tx.focus_when_shown(nav_key, tx.focus_visible() || tx.by_keys());
+}
+
+pub(crate) fn open_updates_page_tx(app: &mut App, tx: &mut Tx) {
+    if !updater_enabled() {
+        return;
+    }
+    let tenxer_mode = shell::preferences(app).tenxer_mode;
+    let changed = app
+        .settings_dialog
+        .select_page(PageId::Updates, tenxer_mode);
+    if !app.settings_dialog.open {
+        open_settings_tx(app, tx);
+        return;
+    }
+    if changed {
+        tx.scroll_to_instant(controls::PAGE_SCROLL, 0.0, 0.0);
+    }
+    updates::on_updates_page_shown(app);
 }
 
 pub(super) fn close_settings(app: &mut App) {
@@ -519,9 +546,7 @@ impl Part for SettingsDialog {
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let mut changed = notice::poll(app, tx);
         if !app.settings_dialog.open {
-            if app.settings_dialog.updates.is_installing() {
-                changed |= updates::poll(app, tx);
-            }
+            changed |= updates::poll_background(app, tx);
             return changed;
         }
         changed |= sync_open_settings(app);
@@ -574,7 +599,7 @@ fn sync_open_settings(app: &mut App) -> bool {
             actions::ensure_observing(app);
         }
         PageId::Integrations => integrations::ensure_scanned(app),
-        PageId::Updates => updates::ensure_method_detected(app),
+        PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
     }
     changed
@@ -846,7 +871,8 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
     let kit = &look.kit;
     let colors = nav_colors(look, app.settings_dialog.page == entry.id);
     let page = entry.id;
-    let mut btn = nav_button_body(look, entry, &colors, compact)
+    let show_badge = entry.id == PageId::Updates && updates::available_update(app).is_some();
+    let mut btn = nav_button_body(look, entry, &colors, (compact, show_badge))
         .radius(look.round(8.0))
         .fill(colors.fill)
         .hover(colors.hover)
@@ -865,7 +891,7 @@ fn nav_button_body(
     look: &strata_kit::look::Look,
     entry: &NavEntry,
     colors: &NavColors,
-    compact: bool,
+    (compact, show_badge): (bool, bool),
 ) -> El {
     let kit = &look.kit;
     let glyph = icon(look.icon(entry.icon), 18.0)
@@ -881,7 +907,7 @@ fn nav_button_body(
             .center()
             .child(glyph);
     }
-    row()
+    let mut body = row()
         .role("button")
         .label(tr(entry.accessible))
         .w_full()
@@ -910,7 +936,16 @@ fn nav_button_body(
                         .truncate()
                         .a11y_hidden(),
                 ),
-        )
+        );
+    if show_badge {
+        body = body.child(
+            el().size(6.0, 6.0)
+                .radius(3.0)
+                .fill(kit.c.icon_accent)
+                .a11y_hidden(),
+        );
+    }
+    body
 }
 
 fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
@@ -922,7 +957,7 @@ fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
     match page {
         PageId::Actions => actions::ensure_observing(app),
         PageId::Integrations => integrations::ensure_scanned(app),
-        PageId::Updates => updates::ensure_method_detected(app),
+        PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
     }
 }

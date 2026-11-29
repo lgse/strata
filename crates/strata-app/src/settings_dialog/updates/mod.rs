@@ -2,6 +2,7 @@
 
 //! Live update checks, channel/auto-update wiring, and in-place install flow.
 
+mod coordinator;
 mod install;
 mod messages;
 #[cfg(test)]
@@ -9,10 +10,7 @@ mod tests;
 mod view;
 
 use std::{
-    sync::{
-        OnceLock,
-        mpsc::{Receiver, TryRecvError},
-    },
+    sync::mpsc::{Receiver, TryRecvError},
     time::Duration,
 };
 
@@ -23,11 +21,14 @@ use strata_desktop::{
     services::{
         BuildKind, Channel, InstallCancel, InstallRequest, InstallSource, ManagedInstall,
         ReleaseMetadata, UpdateCheck, UpdateInstall, UpdateMethod, check_for_updates,
-        update_method,
     },
+    settings::Preferences,
 };
 use strata_fs::services::UNEXPECTED_SYSTEM_ERROR;
 
+pub(crate) use coordinator::{
+    AvailableUpdate, available_update, register_window, schedule_startup_check, shutdown,
+};
 pub(in crate::settings_dialog) use view::build;
 
 use crate::{App, settings_dialog::close_settings, shell};
@@ -38,8 +39,6 @@ use install::{
 use messages::{effective_update_channel, offer_still_eligible};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-static UPDATE_METHOD_CACHE: OnceLock<UpdateMethod> = OnceLock::new();
 
 #[cfg(test)]
 type CheckHook = std::rc::Rc<
@@ -60,6 +59,7 @@ enum UpdatePhase {
         receiver: Receiver<UpdateCheck>,
         channel: Channel,
         method: UpdateMethod,
+        generation: u64,
     },
     UpToDate,
     Available {
@@ -96,6 +96,8 @@ pub(super) struct UpdatesState {
     generation: u64,
     method: Option<UpdateMethod>,
     detecting_method: bool,
+    synced_revision: u64,
+    observed_prefs: (bool, Channel),
     #[cfg(test)]
     pub(super) check_hook: Option<CheckHook>,
     #[cfg(test)]
@@ -111,12 +113,14 @@ pub(super) struct UpdatesState {
 }
 
 impl UpdatesState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(prefs: &Preferences) -> Self {
         Self {
             phase: UpdatePhase::Idle,
             generation: 0,
-            method: UPDATE_METHOD_CACHE.get().copied(),
+            method: coordinator::cached_method(),
             detecting_method: false,
+            synced_revision: 0,
+            observed_prefs: (prefs.check_for_updates, prefs.release_channel()),
             #[cfg(test)]
             check_hook: None,
             #[cfg(test)]
@@ -163,7 +167,8 @@ impl UpdatesState {
     }
 
     pub(super) fn closed(&mut self) {
-        if matches!(self.phase, UpdatePhase::Checking { .. }) {
+        if let UpdatePhase::Checking { generation, .. } = self.phase {
+            coordinator::cancel_row_check(generation);
             self.generation = self.generation.saturating_add(1);
             self.phase = UpdatePhase::Idle;
         }
@@ -175,15 +180,13 @@ pub(super) fn ensure_method_detected(app: &mut App) {
     if state.method.is_some() || state.detecting_method {
         return;
     }
-    if let Some(cached) = UPDATE_METHOD_CACHE.get().copied() {
+    if let Some(cached) = coordinator::cached_method() {
         state.method = Some(cached);
         return;
     }
     state.detecting_method = true;
     let weak = app.settings_dialog.later.downgrade();
-    glib::MainContext::default().spawn_local(async move {
-        let detected = gio::spawn_blocking(detect_update_method).await;
-        let method = detected.unwrap_or(UpdateMethod::InPlace);
+    coordinator::resolve_update_method_async(move |method| {
         let Some(later) = weak.upgrade() else {
             return;
         };
@@ -195,21 +198,112 @@ pub(super) fn ensure_method_detected(app: &mut App) {
             }
             true
         });
+        crate::host::queues::wake_pending();
     });
 }
 
-fn detect_update_method() -> UpdateMethod {
-    *UPDATE_METHOD_CACHE.get_or_init(|| {
-        if let Some(managed) = InstallSource::detect().managed() {
-            managed.find_installed_aur_helper();
-        }
-        update_method()
-    })
+pub(super) fn on_updates_page_shown(app: &mut App) {
+    sync_observed_preferences(app);
+    sync_from_coordinator(app);
+    ensure_method_detected(app);
+    coordinator::maybe_run_due_check(app);
+}
+
+pub(super) fn sync_observed_preferences(app: &mut App) -> bool {
+    let prefs = shell::preferences(app);
+    let current = (prefs.check_for_updates, prefs.release_channel());
+    let previous = app.settings_dialog.updates.observed_prefs;
+    if current == previous {
+        return false;
+    }
+    app.settings_dialog.updates.observed_prefs = current;
+    if previous.0 && !current.0 {
+        coordinator::clear_for_auto_disabled();
+        reset_if_not_installing(&mut app.settings_dialog.updates);
+    } else if previous.1 != current.1 {
+        coordinator::clear_for_channel(current.1);
+        reset_if_channel_mismatched(&mut app.settings_dialog.updates, current.1);
+    }
+    true
+}
+
+fn reset_if_not_installing(state: &mut UpdatesState) {
+    if !state.is_install_underway() {
+        state.generation = state.generation.saturating_add(1);
+        state.phase = UpdatePhase::Idle;
+        state.synced_revision = coordinator::revision();
+    }
+}
+
+fn reset_if_channel_mismatched(state: &mut UpdatesState, channel: Channel) {
+    if state.is_install_underway() {
+        return;
+    }
+    let effective = effective_update_channel(channel, state.effective_method());
+    let keep = match &state.phase {
+        UpdatePhase::Idle => true,
+        UpdatePhase::Checking {
+            channel: active, ..
+        } => *active == effective,
+        _ => false,
+    };
+    if !keep {
+        state.generation = state.generation.saturating_add(1);
+        state.phase = UpdatePhase::Idle;
+        state.synced_revision = coordinator::revision();
+    }
+}
+
+pub(super) fn sync_from_coordinator(app: &mut App) -> bool {
+    let rev = coordinator::revision();
+    let selected = shell::preferences(app).release_channel();
+    let state = &mut app.settings_dialog.updates;
+    if state.synced_revision == rev {
+        return false;
+    }
+    state.synced_revision = rev;
+    if state.is_install_underway() || matches!(state.phase, UpdatePhase::Checking { .. }) {
+        return false;
+    }
+    apply_coordinator_snapshot(state, selected, coordinator::current())
+}
+
+fn apply_coordinator_snapshot(
+    state: &mut UpdatesState,
+    selected: Channel,
+    check: Option<coordinator::CompletedCheck>,
+) -> bool {
+    let Some(check) = check else {
+        let had_phase = !matches!(state.phase, UpdatePhase::Idle);
+        state.phase = UpdatePhase::Idle;
+        return had_phase;
+    };
+    if state.method.is_none() {
+        state.method = Some(check.method);
+    }
+    let matches_view = check.method == state.effective_method()
+        && check.channel == effective_update_channel(selected, check.method);
+    if !matches_view {
+        return false;
+    }
+    state.phase = phase_from_check(check.channel, check.method, check.result);
+    true
+}
+
+pub(super) fn poll_background(app: &mut App, tx: &mut Tx) -> bool {
+    let mut changed = sync_observed_preferences(app);
+    changed |= sync_from_coordinator(app);
+    if app.settings_dialog.updates.is_installing() {
+        changed |= poll(app, tx);
+    }
+    changed
 }
 
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    let mut changed = sync_observed_preferences(app);
+    changed |= sync_from_coordinator(app);
     let state = &mut app.settings_dialog.updates;
-    let changed = match &mut state.phase {
+    changed |= match &mut state.phase {
         UpdatePhase::Checking { .. } => poll_check(state),
         UpdatePhase::Installing { .. } => poll_install(state),
         _ => false,
@@ -220,22 +314,8 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-fn poll_check(state: &mut UpdatesState) -> bool {
-    let UpdatePhase::Checking {
-        receiver,
-        channel,
-        method,
-    } = &state.phase
-    else {
-        return false;
-    };
-    let (channel, method) = (*channel, *method);
-    let result = match receiver.try_recv() {
-        Ok(result) => result,
-        Err(TryRecvError::Empty) => return false,
-        Err(TryRecvError::Disconnected) => UpdateCheck::Failed(tr(UNEXPECTED_SYSTEM_ERROR)),
-    };
-    state.phase = match result {
+fn phase_from_check(channel: Channel, method: UpdateMethod, result: UpdateCheck) -> UpdatePhase {
+    match result {
         UpdateCheck::UpToDate => UpdatePhase::UpToDate,
         UpdateCheck::Available { release, install } => {
             let returns_to_stable = channel == Channel::Stable
@@ -251,8 +331,41 @@ fn poll_check(state: &mut UpdatesState) -> bool {
             }
         }
         UpdateCheck::Failed(message) => UpdatePhase::CheckFailed { message },
+    }
+}
+
+fn poll_check(state: &mut UpdatesState) -> bool {
+    let UpdatePhase::Checking {
+        receiver,
+        channel,
+        method,
+        generation,
+    } = &state.phase
+    else {
+        return false;
     };
-    true
+    let (channel, method, generation) = (*channel, *method, *generation);
+    if coordinator::is_superseded(generation) {
+        state.phase = UpdatePhase::Idle;
+        return true;
+    }
+    match receiver.try_recv() {
+        Ok(result) => {
+            coordinator::complete_row_check(channel, method, result.clone(), generation);
+            state.synced_revision = coordinator::revision();
+            state.phase = phase_from_check(channel, method, result);
+            true
+        }
+        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Disconnected) => {
+            coordinator::abandon_row_check(channel, method, generation);
+            state.synced_revision = coordinator::revision();
+            state.phase = UpdatePhase::CheckFailed {
+                message: tr(UNEXPECTED_SYSTEM_ERROR),
+            };
+            true
+        }
+    }
 }
 
 fn poll_install(state: &mut UpdatesState) -> bool {
@@ -330,16 +443,21 @@ fn apply_install_event(state: &mut UpdatesState, event: UpdateInstall) -> bool {
 }
 
 pub(super) fn start_check(app: &mut App, force: bool, tx: &mut Tx) {
-    let selected = shell::preferences(app).release_channel();
+    let prefs = shell::preferences(app);
+    let selected = prefs.release_channel();
+    let check_for_updates_on = prefs.check_for_updates;
     let method = app.settings_dialog.updates.effective_method();
     let channel = effective_update_channel(selected, method);
+    let generation = coordinator::begin_row_check(selected);
     let receiver = spawn_check(&app.settings_dialog.updates, channel, method, force);
     let state = &mut app.settings_dialog.updates;
-    state.generation = state.generation.saturating_add(1);
+    state.observed_prefs = (check_for_updates_on, selected);
+    state.generation = generation;
     state.phase = UpdatePhase::Checking {
         receiver,
         channel,
         method,
+        generation,
     };
     tx.wake_after(POLL_INTERVAL);
 }
@@ -353,6 +471,10 @@ fn spawn_check(
     let version = installed_version();
     #[cfg(test)]
     if let Some(hook) = &state.check_hook {
+        return hook(channel, version, method, force);
+    }
+    #[cfg(test)]
+    if let Some(hook) = coordinator::test_check_hook() {
         return hook(channel, version, method, force);
     }
     let _ = state;
@@ -448,19 +570,25 @@ fn start_install(app: &mut App, request: InstallRequest, returns_to_stable: bool
 }
 
 pub(super) fn on_auto_updates_toggled(app: &mut App, enabled: bool, tx: &mut Tx) {
+    let channel = shell::preferences(app).release_channel();
+    app.settings_dialog.updates.observed_prefs = (enabled, channel);
+    if !enabled {
+        coordinator::clear_for_auto_disabled();
+        reset_if_not_installing(&mut app.settings_dialog.updates);
+        return;
+    }
+    coordinator::ensure_daily_timer();
     if app.settings_dialog.updates.is_install_underway() {
         return;
     }
-    if enabled {
-        start_check(app, false, tx);
-    } else {
-        let state = &mut app.settings_dialog.updates;
-        state.generation = state.generation.saturating_add(1);
-        state.phase = UpdatePhase::Idle;
-    }
+    start_check(app, false, tx);
 }
 
 pub(super) fn on_channel_changed(app: &mut App, tx: &mut Tx) {
+    let prefs = shell::preferences(app);
+    let channel = prefs.release_channel();
+    app.settings_dialog.updates.observed_prefs = (prefs.check_for_updates, channel);
+    coordinator::clear_for_channel(channel);
     if app.settings_dialog.updates.is_install_underway() {
         return;
     }

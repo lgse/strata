@@ -344,6 +344,9 @@ impl App {
         (browser, title): (Rc<Browser>, String),
     ) -> Self {
         let events = Inbox::new();
+        if !browser.is_chooser_mode() {
+            crate::settings_dialog::register_updates_window(events.later());
+        }
         let services = WindowServices::load(&mut settings, &events.later());
         let saved = settings.preferences();
         strata_core::util::set_date_format(strata_core::util::DateFormat::parse(
@@ -389,6 +392,7 @@ impl App {
                 crate::sidebar::unlock_argument::begin(self, target);
             }
         }
+        crate::settings_dialog::schedule_startup_update_check(self);
     }
 
     pub(super) fn retitle(&mut self, tx: &mut Tx) -> bool {
