@@ -243,10 +243,8 @@ pub(crate) fn sync_freshness(app: &mut App) {
 pub(crate) fn sync_folder_sorts(app: &mut App) {
     let saved = preferences(app);
     app.window.folder_views.sync_sorts(&app.browser, saved);
-    app.browser.resync_column_sorts();
     app.window.tabs.for_each_parked(|browser, _| {
         app.window.folder_views.sync_sorts(browser, saved);
-        browser.resync_column_sorts();
     });
 }
 

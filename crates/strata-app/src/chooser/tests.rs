@@ -645,3 +645,33 @@ fn chooser_name_field_honors_structural_escape_alias() {
         },
     );
 }
+
+#[test]
+fn arrow_scope_shortcut_is_ignored_in_file_chooser() {
+    run_chooser(
+        "arrow_scope_shortcut_is_ignored_in_file_chooser",
+        "",
+        |dir| {
+            let kind = ChooserKind::Open {
+                directory: false,
+                multiple: false,
+            };
+            (chooser_request(dir.to_path_buf(), kind, Vec::new()), None)
+        },
+        |mut host, _chosen, _folder| {
+            assert!(!crate::shell::preferences(host.app()).arrow_navigation_scoped);
+            press(&mut host, Key::Text("\\".into()), ctrl());
+            idle(&mut host);
+            assert!(
+                !crate::shell::preferences(host.app()).arrow_navigation_scoped,
+                "Ctrl+\\ must not toggle arrow_navigation_scoped in file chooser mode"
+            );
+            let config_file = strata_core::storage::config_directory().join("settings.toml");
+            let contents = std::fs::read_to_string(config_file).unwrap_or_default();
+            assert!(
+                !contents.contains("arrow_navigation_scoped = true"),
+                "Ctrl+\\ in file chooser must not persist arrow_navigation_scoped to settings.toml"
+            );
+        },
+    );
+}

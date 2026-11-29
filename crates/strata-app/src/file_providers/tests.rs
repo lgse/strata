@@ -670,3 +670,63 @@ fn hub_messages_localize_outcomes_and_disconnects_in_french() {
         },
     );
 }
+
+fn assert_open_menu_cleared(providers: &mut FileProviders, context: &str) {
+    assert!(providers.open_menu.key().is_none(), "{context}");
+    assert!(
+        providers
+            .open_menu
+            .take_activation("provider:0:keep")
+            .is_none(),
+        "{context}"
+    );
+}
+
+#[test]
+fn reload_before_first_poll_spawns_one_discovery_and_clears_open_menus_across_windows() {
+    use std::sync::atomic::Ordering;
+
+    crate::test_support::in_own_process(
+        "file_providers::tests::reload_before_first_poll_spawns_one_discovery_and_clears_open_menus_across_windows",
+        &[],
+        || {
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let settings = crate::startup::load_settings();
+            let mut app = crate::App::new(&ui, settings);
+            let mut sibling = crate::App::new(&ui, crate::shell::share_settings(&app));
+
+            let providers = vec![dummy_provider("example", "Example Cloud")];
+            let key = (vec!["/work/todo.txt".to_owned()], false);
+            for window in [&mut app, &mut sibling] {
+                let built = build_sections_and_leaves(&providers, nested_fixture("tok"));
+                window
+                    .file_providers
+                    .open_menu
+                    .begin(Some(key.clone()), built);
+                assert!(window.file_providers.open_menu.key().is_some());
+            }
+
+            assert!(!app.file_providers.shared.borrow().started);
+            assert_eq!(super::hub::DISCOVERY_SPAWNS.load(Ordering::Relaxed), 0);
+
+            super::reload(&mut app);
+            let spawns = super::hub::DISCOVERY_SPAWNS.load(Ordering::Relaxed);
+            assert_eq!(
+                spawns, 1,
+                "reload before first poll must spawn only one discovery thread"
+            );
+            assert!(app.file_providers.shared.borrow().started);
+            assert_open_menu_cleared(&mut app.file_providers, "requesting window");
+
+            let mut sibling_host =
+                crate::host::offscreen::Offscreen::from_app(ui, sibling, (800.0, 600.0));
+            while sibling_host.turn() {}
+            assert_open_menu_cleared(&mut sibling_host.app_mut().file_providers, "sibling window");
+            assert_eq!(
+                super::hub::DISCOVERY_SPAWNS.load(Ordering::Relaxed),
+                1,
+                "subsequent poll must not spawn an extra discovery"
+            );
+        },
+    );
+}

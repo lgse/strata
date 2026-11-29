@@ -198,20 +198,23 @@ impl FileProviders {
         changed
     }
 
+    fn reset_for_reload(&mut self) -> bool {
+        self.open_menu.clear();
+        self.clear_all_presentations()
+    }
+
     fn update_presentations(&mut self, visible: &[(EntryId, String)]) -> bool {
         let mut changed = false;
         let mut seen_ids = HashSet::with_capacity(visible.len());
         {
             let shared = self.shared.borrow();
+            let mut table = PresentationTable {
+                presented: &mut self.presented,
+                next_version: &mut self.next_version,
+            };
             for (id, path) in visible {
                 seen_ids.insert(*id);
-                changed |= present_entry(
-                    &shared.hub,
-                    &mut self.presented,
-                    &mut self.next_version,
-                    *id,
-                    path,
-                );
+                changed |= table.present_entry(&shared.hub, *id, path);
             }
         }
         changed | self.clear_unseen(&seen_ids)
@@ -232,37 +235,39 @@ impl FileProviders {
     }
 }
 
-fn present_entry(
-    hub: &Hub,
-    presented: &mut HashMap<EntryId, Presented>,
-    next_version: &mut u64,
-    id: EntryId,
-    path: &str,
-) -> bool {
-    let badges = hub.badges(path);
-    let description = badges
-        .iter()
-        .map(|b| format!("{}: {}", b.provider, b.description))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let first = badges.first();
-    let badge_key = first.map(|b| (b.provider.to_owned(), b.icon_id.to_owned()));
-    let badge = first.map(|b| b.pixels.clone());
-    if badge_key.is_none() && description.is_empty() {
-        return presented
-            .remove(&id)
-            .is_some_and(|entry| entry.is_decorated());
+struct PresentationTable<'a> {
+    presented: &'a mut HashMap<EntryId, Presented>,
+    next_version: &'a mut u64,
+}
+
+impl PresentationTable<'_> {
+    fn present_entry(&mut self, hub: &Hub, id: EntryId, path: &str) -> bool {
+        let badges = hub.badges(path);
+        let description = badges
+            .iter()
+            .map(|b| format!("{}: {}", b.provider, b.description))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let first = badges.first();
+        let badge_key = first.map(|b| (b.provider.to_owned(), b.icon_id.to_owned()));
+        let badge = first.map(|b| b.pixels.clone());
+        if badge_key.is_none() && description.is_empty() {
+            return self
+                .presented
+                .remove(&id)
+                .is_some_and(|entry| entry.is_decorated());
+        }
+        let entry = self.presented.entry(id).or_default();
+        if entry.badge_key == badge_key && entry.description == description {
+            return false;
+        }
+        *self.next_version += 1;
+        entry.version = *self.next_version;
+        entry.badge_key = badge_key;
+        entry.badge = badge;
+        entry.description = description;
+        true
     }
-    let entry = presented.entry(id).or_default();
-    if entry.badge_key == badge_key && entry.description == description {
-        return false;
-    }
-    *next_version += 1;
-    entry.version = *next_version;
-    entry.badge_key = badge_key;
-    entry.badge = badge;
-    entry.description = description;
-    true
 }
 
 fn tick_shared(shared: &Rc<RefCell<SharedHub>>) -> bool {
@@ -469,18 +474,18 @@ pub(crate) fn activate_menu_action(app: &mut App, action: &str, tx: &mut Tx) {
 
 /// Stops running providers and rediscovers registrations under the providers config directory.
 pub(crate) fn reload(app: &mut App) {
-    app.file_providers.ensure_started();
     let self_id = app.file_providers.slot_id;
     let others = {
         let mut shared = app.file_providers.shared.borrow_mut();
+        shared.started = true;
         shared.hub.reload(spawn_discovery());
         shared.live_windows()
     };
     SharedHub::start_timer(&app.file_providers.shared);
-    app.file_providers.clear_all_presentations();
+    app.file_providers.reset_for_reload();
     for (id, later) in others {
         if id != self_id {
-            later.then(|other, _| other.file_providers.clear_all_presentations());
+            later.then(|other, _| other.file_providers.reset_for_reload());
         }
     }
     crate::host::queues::wake_pending();

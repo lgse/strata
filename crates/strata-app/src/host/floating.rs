@@ -21,9 +21,8 @@ struct Open {
     /// The browser window that asked for it, and the chooser's own (`shell::window_id`).
     browser: u64,
     chooser: u64,
-    /// The window to bring forward or close, and the app for a GLib wake-up to settle too.
+    /// The window to bring forward or close.
     window: WindowHandle,
-    handle: AppHandle<App>,
 }
 
 thread_local! {
@@ -55,15 +54,6 @@ pub(crate) fn open_requested(app: &mut App) {
             "no window to open the chooser over".into(),
         ))),
     }
-}
-
-/// Applies what the open choosers' services queued, as the browser's GLib wake-up does for it.
-pub(super) fn settle_open() {
-    OPEN.with(|open| {
-        for open in open.borrow().iter() {
-            open.handle.update_if(shell::settle);
-        }
-    });
 }
 
 /// Brings the chooser open over browser window `browser` forward and gives it the keyboard.
@@ -166,7 +156,6 @@ fn open(
             browser: id,
             chooser,
             window,
-            handle,
         });
     });
 }
