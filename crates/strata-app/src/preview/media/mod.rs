@@ -136,6 +136,16 @@ fn is_animation(content_type: &str) -> bool {
     content_type.starts_with("image/")
 }
 
+fn open_stream(media: SandboxedMedia, inlet: Inlet, opening: &Opening, now: f64) -> Stream {
+    let mut stream = Stream::new(media, inlet, opening.start_percent, now);
+    if stream.source().audio_only {
+        stream.retain_played_audio();
+    }
+    stream.set_loop(opening.animation);
+    stream.set_audio(opening.volume, opening.muted);
+    stream
+}
+
 /// A sandboxed media preview arrived: the player for its kind, decoding from the start.
 pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     let Arrived {
@@ -155,25 +165,21 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         viewer: id,
         deliver: received,
     };
-    let mut stream = Stream::new(media, inlet, opening.start_percent, tx.clock());
-    if family == Some(Family::Audio) {
-        stream.retain_played_audio();
+    let now = tx.clock();
+    let mut stream = open_stream(media, inlet, &opening, now);
+    let suspended = app.preview.drawer.is_suspended();
+    if suspended {
+        stream.suspend(now);
     }
-    stream.set_loop(opening.animation);
-    stream.set_audio(opening.volume, opening.muted);
     let stepped = app
         .preview
         .stepped
         .take()
         .filter(|stepped| stepped.to == entry.location && family.is_some());
     let wants_play = opening.autoplay || stepped.as_ref().is_some_and(|stepped| stepped.playing);
-    let mut resume_on_unsuspend = false;
-    if wants_play {
-        if app.preview.drawer.is_suspended() {
-            resume_on_unsuspend = true;
-        } else {
-            stream.play();
-        }
+    let resume_on_unsuspend = wants_play && suspended;
+    if wants_play && !suspended {
+        stream.play(now);
     }
     if stepped.is_some_and(|stepped| stepped.keys) {
         super::arm_focus_handoff(app, tx);
@@ -273,9 +279,10 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let Some(media) = shown(app, viewer) else {
         return false;
     };
-    let frame = media.stream.receive(session, events);
-    media.show(frame, tx.clock());
-    media.sync_error();
+    let now = tx.clock();
+    let frame = media.stream.receive(session, events, now);
+    media.show(frame, now);
+    let _ = media.sync_error();
     if media.family.is_some() && !media.stream.has_video() {
         media.maybe_start_peaks(later, tx);
     }
@@ -441,16 +448,13 @@ impl MediaViewer {
         }
     }
 
-    fn sync_error(&mut self) {
-        match (self.state.error().is_some(), self.stream.error()) {
-            (false, Some(message)) => {
-                self.state.set_error(Some(error_feedback(message)));
-            }
-            (true, None) => {
-                self.state.set_error(None);
-            }
-            _ => {}
+    fn sync_error(&mut self) -> bool {
+        let next = self.stream.error().map(error_feedback);
+        if self.state.error() == next.as_ref() {
+            return false;
         }
+        self.state.set_error(next);
+        true
     }
 
     fn start_storyboard(&mut self, later: Later<App>, tx: &mut Tx) {
@@ -501,27 +505,28 @@ impl MediaViewer {
         ));
     }
 
-    pub(super) fn suspend(&mut self) -> bool {
+    pub(super) fn suspend(&mut self, now: f64) -> bool {
         let was_playing = self.stream.playing();
         if was_playing {
             self.resume_on_unsuspend = true;
         }
-        self.stream.suspend();
+        self.stream.suspend(now);
         was_playing
     }
 
-    pub(super) fn resume(&mut self) -> bool {
-        if !std::mem::take(&mut self.resume_on_unsuspend) {
-            return false;
+    pub(super) fn resume(&mut self, now: f64) -> bool {
+        let retry_armed = self.stream.resume(now);
+        if std::mem::take(&mut self.resume_on_unsuspend) {
+            self.stream.play(now);
+            return true;
         }
-        self.stream.play();
-        true
+        retry_armed
     }
 
     pub(super) fn stop(&mut self) {
         self.resume_on_unsuspend = false;
         if self.stream.playing() {
-            self.stream.pause();
+            self.stream.pause(self.stream.now());
         }
         self.state.clear_ambient();
         self.details = None;
@@ -548,9 +553,9 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     };
     let frame = media.stream.advance(clock, tx);
     media.show(frame, clock);
-    media.sync_error();
+    let error_changed = media.sync_error();
     media.feed_spectrum();
-    let changed = media.state.tick(&media.stream, clock, tx);
+    let changed = media.state.tick(&media.stream, clock, tx) | error_changed;
     let intents = media.state.drain_intents();
     intents
         .into_iter()
@@ -591,17 +596,17 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
     };
     match intent {
         MediaIntent::Play if suspended => media.resume_on_unsuspend = true,
-        MediaIntent::Play => media.stream.play(),
+        MediaIntent::Play => media.stream.play(tx.clock()),
         MediaIntent::Pause => {
             media.resume_on_unsuspend = false;
-            media.stream.pause();
+            media.stream.pause(tx.clock());
         }
         MediaIntent::Seek(to) => media.stream.seek(to, tx.clock()),
         MediaIntent::SetVolume { volume, muted } => {
             media.state.set_volume(volume, muted);
             media.stream.set_audio(volume, muted);
         }
-        MediaIntent::DecodeSize(size) => media.stream.resize(size),
+        MediaIntent::DecodeSize(size) => media.stream.resize(size, tx.clock()),
         MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),
         MediaIntent::Step(_) | MediaIntent::HandOff { .. } => {}
     }

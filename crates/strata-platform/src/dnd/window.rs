@@ -4,7 +4,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rune::{AppHandle, Drag, DragOutcome, El, Pick, Picked, Tx, WindowHandle};
@@ -104,6 +104,7 @@ impl Reader {
 }
 
 pub(crate) struct Core<S: 'static> {
+    id: u64,
     key: RefCell<Option<String>>,
     poster: RefCell<Option<Poster>>,
     registry: RefCell<Registry<S>>,
@@ -124,9 +125,8 @@ pub(crate) struct Core<S: 'static> {
 
 impl<S: 'static> Drop for Core<S> {
     fn drop(&mut self) {
-        if let Some(key) = self.key.get_mut().take() {
-            hub::detach(&key);
-        }
+        let key = self.key.get_mut().take();
+        hub::detach(self.id, key.as_deref());
     }
 }
 
@@ -143,10 +143,10 @@ impl<S: 'static> Sink for Core<S> {
     }
 }
 
-/// Runs `job` for window `key`, on the UI thread, in its update. True if app code ran.
-fn run<S: 'static>(key: &str, job: Job, s: &mut S, tx: &mut Tx) -> bool {
+/// Runs `job` for handle `id`, on the UI thread, in its update. True if app code ran.
+fn run<S: 'static>(id: u64, job: Job, s: &mut S, tx: &mut Tx) -> bool {
     hub::route();
-    let Some(core) = hub::core::<Core<S>>(key) else {
+    let Some(core) = hub::core::<Core<S>>(id) else {
         return false;
     };
     core.run_job(job, s, tx)
@@ -174,7 +174,9 @@ impl<S: 'static> Core<S> {
 
 impl<S: 'static> Dnd<S> {
     pub fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Dnd(Rc::new(Core {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             key: RefCell::new(None),
             poster: RefCell::new(None),
             registry: RefCell::new(Registry::default()),
@@ -199,30 +201,25 @@ impl<S: 'static> Dnd<S> {
     }
 
     pub fn attach(&self, window: &WindowHandle, app: &AppHandle<S>) -> Result<Status, Error> {
+        let id = self.0.id;
         let key = window.key().to_owned();
-        if let Some(old) = self.0.key.borrow().as_deref()
-            && old != key
-        {
-            hub::detach(old);
-        }
         let handle = app.clone();
-        let k = key.clone();
         let poster: Poster = Arc::new(move |job: Job| {
-            let k = k.clone();
-            handle.update_if(move |s, tx| run::<S>(&k, job, s, tx));
+            handle.update_if(move |s, tx| run::<S>(id, job, s, tx));
         });
-        *self.0.key.borrow_mut() = Some(key);
-        *self.0.poster.borrow_mut() = Some(poster.clone());
         let sink: Rc<dyn Sink> = self.0.clone();
         let core: Rc<dyn Any> = self.0.clone();
-        let status = hub::attach(
+        let status = hub::attach(hub::Attach {
             window,
-            Rc::downgrade(&sink),
-            Rc::downgrade(&core),
-            poster.clone(),
+            id,
+            sink: Rc::downgrade(&sink),
+            core: Rc::downgrade(&core),
+            poster: poster.clone(),
             #[cfg(any(test, feature = "test-support"))]
-            self.0.test.get(),
-        )?;
+            test: self.0.test.get(),
+        })?;
+        *self.0.key.borrow_mut() = Some(key);
+        *self.0.poster.borrow_mut() = Some(poster.clone());
         // Anything heard while binding waits for a pump.
         poster(Job::Pump);
         Ok(status)
@@ -237,7 +234,7 @@ impl<S: 'static> Dnd<S> {
         self.0.pending.borrow_mut().clear();
         self.0.ends.borrow_mut().clear();
         self.0.registry.borrow_mut().clear();
-        key.is_some_and(|k| hub::detach(&k))
+        hub::detach(self.0.id, key.as_deref())
     }
 
     /// What drag and drop can do here, once attached.
@@ -323,11 +320,11 @@ impl<S: 'static> Dnd<S> {
     }
 
     fn begin(&self, tx: &mut Tx, item: DragItem, end: Option<EndFn<S>>) -> Result<(), Error> {
-        #[cfg(test)]
-        let key = self.0.key.borrow().clone().unwrap_or_default();
         #[cfg(not(test))]
-        let key = self.0.key.borrow().clone().ok_or(Error::NotAttached)?;
-        let (id, release) = hub::start_drag(&key, item, tx.mods())?;
+        if self.0.key.borrow().is_none() {
+            return Err(Error::NotAttached);
+        }
+        let (id, release) = hub::start_drag(self.0.id, item, tx.mods())?;
         if let Some(end) = end {
             self.0.ends.borrow_mut().insert(id, end);
         }
@@ -338,63 +335,9 @@ impl<S: 'static> Dnd<S> {
         }
         Ok(())
     }
-
-    /// For the headless tests: `r` is routed to this window, as the hub would.
-    #[cfg(test)]
-    pub(crate) fn route_for_test(&self, r: Routed, s: &mut S, tx: &mut Tx) {
-        self.0.queue.borrow_mut().push_back(r);
-        self.0.drain(s, tx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_poster_for_test(&self, poster: Poster) {
-        *self.0.poster.borrow_mut() = Some(poster);
-    }
-
-    /// For the headless tests: runs a posted job, as the window's update would.
-    #[cfg(test)]
-    pub(crate) fn run_job_for_test(&self, job: Job, s: &mut S, tx: &mut Tx) -> bool {
-        self.0.run_job(job, s, tx)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn drop_on_for_test(&self, drop: TestDrop, s: &mut S, tx: &mut Tx) -> bool {
-        let TestDrop { port, mimes, key } = drop;
-        let offer = DropOffer {
-            mimes,
-            actions: super::api::Actions::COPY,
-            local: false,
-            mods: None,
-            serial: hub::next_id(),
-            peeked: Vec::new(),
-        };
-        *self.0.drag.borrow_mut() = Some(InDrag {
-            port,
-            offer,
-            local: None,
-            landing: Landing::Accepting {
-                key,
-                action: DragAction::Copy,
-                accept: String::new(),
-            },
-            at: (0.0, 0.0),
-            peeks: HashSet::new(),
-        });
-        self.0.dropped(s, tx)
-    }
-
-    /// For the headless tests: the drag this window started, if any.
-    #[cfg(test)]
-    pub(crate) fn drag_id_for_test(&self) -> Option<u64> {
-        self.0.out.get()
-    }
 }
 
 impl<S: 'static> Core<S> {
-    fn key(&self) -> String {
-        self.key.borrow().clone().unwrap_or_default()
-    }
-
     /// Handles what was routed to this window. True if app code ran.
     fn drain(self: &Rc<Self>, s: &mut S, tx: &mut Tx) -> bool {
         let mut changed = false;
@@ -481,13 +424,13 @@ impl<S: 'static> Core<S> {
         };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        let key = self.key();
+        let id = self.id;
         tx.element_at_with(
             x,
             y,
             Pick::new().transparent(true),
             move |s: &mut S, picked: Option<Picked>, tx: &mut Tx| {
-                if let Some(core) = hub::core::<Core<S>>(&key) {
+                if let Some(core) = hub::core::<Core<S>>(id) {
                     core.landed(seq, picked.as_ref().map(Picked::path), s, tx);
                 }
             },
@@ -752,13 +695,6 @@ impl<S: 'static> Core<S> {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct TestDrop {
-    pub(crate) port: Rc<dyn InPort>,
-    pub(crate) mimes: Vec<String>,
-    pub(crate) key: String,
-}
-
 fn next_read(next: &NextReadFn, data: &DropData) -> Option<String> {
     let mime = next(data)?;
     let read = data.items.iter().map(|(m, _)| m);
@@ -766,3 +702,8 @@ fn next_read(next: &NextReadFn, data: &DropData) -> Option<String> {
     let unread = !read.chain(failed).any(|m| *m == mime);
     (unread && data.offer.mimes.contains(&mime)).then_some(mime)
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::TestDrop;

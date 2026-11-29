@@ -359,6 +359,9 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
         shown: &here.shown,
     };
     let tab_parts = TabParts::new(&setup);
+    if let Some(transfer) = tab_parts.transfer.as_ref() {
+        super::siblings::register_tab_preparing(app.window.id, transfer.preparing_count());
+    }
     let window = &app.window;
     here.grouped = super::attach(
         super::TabAttach {

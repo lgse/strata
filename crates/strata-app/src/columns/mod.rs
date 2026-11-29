@@ -113,6 +113,10 @@ pub(crate) fn use_chooser_widths(app: &mut crate::App) {
     app.columns.state.set_default_width(width);
 }
 
+fn has_live_cursor(depth: usize, unpublished: bool, browser: &Browser) -> bool {
+    unpublished || browser.cursor_entry(depth).is_some()
+}
+
 impl Columns {
     fn with_setup(setup: &Setup<'_>) -> Self {
         let settings: &Preferences = setup.settings;
@@ -482,6 +486,18 @@ impl Columns {
         self.state.sync(depth, column, rule(column), tx);
     }
 
+    fn is_stale_empty(&self, depth: usize, before: Option<EntryId>, marks: &Marks) -> bool {
+        handover::unplaced(marks) && before.is_some() && self.cursor(depth) == before
+    }
+
+    fn adopt_settled_marks(&mut self, depth: usize, before: Option<EntryId>, marks: &Marks) {
+        let kept = self.kept_neighbour(depth, before, marks);
+        self.adopt(depth, kept.as_ref().unwrap_or(marks));
+        if let Some(slot) = self.kept.get_mut(depth) {
+            slot.keep(kept.as_ref());
+        }
+    }
+
     fn settle(&mut self, depth: usize, marks: &Marks, hands: &mut Hands<'_>) {
         let before = self.cursor(depth);
         let unpublished = self.held.get(depth) != Some(&self.held_now(depth));
@@ -492,16 +508,10 @@ impl Columns {
             .is_some_and(|column| handover::placed(before, &column.collection));
         // An empty snapshot from a mirrored load must not clear a cursor the view just placed
         // via `Pending::First` (or already handed to the browser) before `LoadFinished` drained.
-        let stale_empty = handover::unplaced(marks)
-            && before.is_some()
-            && self.cursor(depth) == before
-            && (unpublished || hands.browser.cursor_entry(depth).is_some());
+        let stale_empty = self.is_stale_empty(depth, before, marks)
+            && has_live_cursor(depth, unpublished, hands.browser);
         if !placed && !stale_empty {
-            let kept = self.kept_neighbour(depth, before, marks);
-            self.adopt(depth, kept.as_ref().unwrap_or(marks));
-            if let Some(slot) = self.kept.get_mut(depth) {
-                slot.keep(kept.as_ref());
-            }
+            self.adopt_settled_marks(depth, before, marks);
         }
         if let Some(column) = self.listings.columns.get(depth) {
             tracing::trace!(
