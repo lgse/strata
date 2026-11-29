@@ -172,3 +172,31 @@ fn saved_settings_reach_the_browser_and_the_language() {
         },
     );
 }
+
+#[test]
+fn physical_modifiers_reach_the_shell_through_the_headless_runtime_hook() {
+    hosted(
+        "physical_modifiers_reach_the_shell_through_the_headless_runtime_hook",
+        |mut host| {
+            host.turn();
+            let held = rune::Mods {
+                ctrl: true,
+                shift: true,
+                ..rune::Mods::default()
+            };
+
+            host.runtime()
+                .physical_input(rune::PhysicalInput::Modifiers(held));
+            host.turn();
+            assert_eq!(crate::shell::held_modifiers(host.app()), held);
+
+            host.runtime()
+                .physical_input(rune::PhysicalInput::Modifiers(rune::Mods::default()));
+            host.turn();
+            assert_eq!(
+                crate::shell::held_modifiers(host.app()),
+                rune::Mods::default()
+            );
+        },
+    );
+}

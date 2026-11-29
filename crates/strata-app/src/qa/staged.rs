@@ -178,7 +178,9 @@ impl Host for Staged {
 
     async fn resize(&self, width: f32, height: f32) -> Result<(), String> {
         let stage = &mut *self.stage.borrow_mut();
-        stage.host().runtime().set_viewport((width, height), 1.0);
+        let runtime = stage.host().runtime();
+        let scale = runtime.window_scale();
+        runtime.set_viewport((width, height), scale);
         Ok(())
     }
 
@@ -313,3 +315,6 @@ impl Host for Staged {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

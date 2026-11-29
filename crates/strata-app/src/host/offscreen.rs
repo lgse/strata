@@ -2,17 +2,45 @@
 
 use std::time::{Duration, Instant};
 
-use rune::{Env, Mods, PhysicalInput, Runtime, text::TextSystem};
+use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime, WindowOptions};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
-use crate::{App, commands, settings::Saved, shell, slots::Entry, startup::UiThread};
+use crate::{App, commands, menus, settings::Saved, shell, slots::Entry, startup::UiThread};
+
+/// `AppSpec` needs a plain function; `App::init` supplies the state, so Rune never calls it.
+fn unused() -> App {
+    unreachable!("the window's state comes from App::init")
+}
+
+#[inline(never)]
+fn build_runtime(app: Box<App>, size: (f32, f32)) -> Box<Runtime<App>> {
+    Box::new(
+        rune::App::new(AppSpec {
+            poll: Some(shell::poll),
+            on_key: Some(commands::on_key),
+            fonts: FONTS,
+            families: FAMILIES,
+            ..AppSpec::new("Strata", size, unused, shell::view)
+        })
+        .init(move || *app)
+        .on_field_menu(menus::open_field_menu)
+        .on_modifiers(shell::modifiers)
+        .on_visibility(shell::window_shown)
+        .window_options(WindowOptions {
+            borderless: true,
+            transparent: true,
+            ..WindowOptions::default()
+        })
+        .headless_runtime(size, Env::new(true, 1.0)),
+    )
+}
 
 /// The QA runner's offscreen viewport (1440x900): what the tests draw on.
 #[cfg(test)]
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
 pub(crate) struct Offscreen {
-    runtime: Runtime<App>,
+    runtime: Box<Runtime<App>>,
     context: glib::MainContext,
     stepped: Instant,
     ui: UiThread,
@@ -51,37 +79,7 @@ impl Offscreen {
     }
 
     pub(crate) fn from_app(ui: UiThread, app: App, size: (f32, f32)) -> Self {
-        let mut runtime = Runtime::with_text(
-            app,
-            shell::view,
-            size,
-            Env::new(true, 1.0),
-            TextSystem::new(FONTS, FAMILIES),
-        );
-        runtime.poll = Some(shell::poll);
-        runtime.on_key = Some(commands::on_key);
-        Self {
-            runtime,
-            context: glib::MainContext::default(),
-            stepped: Instant::now(),
-            ui,
-        }
-    }
-
-    /// Headless host built through `rune::App::headless_runtime` so `App::on_field_menu` is wired.
-    #[cfg(test)]
-    pub(crate) fn with_field_menu(ui: UiThread, settings: Saved) -> Self {
-        let app = App::over(crate::PARTS, &ui, settings);
-        let runtime = rune::App::new(rune::AppSpec {
-            poll: Some(shell::poll),
-            on_key: Some(commands::on_key),
-            fonts: FONTS,
-            families: FAMILIES,
-            ..rune::AppSpec::new("Strata", SIZE, || unreachable!(), shell::view)
-        })
-        .init(move || app)
-        .on_field_menu(crate::menus::open_field_menu)
-        .headless_runtime(SIZE, Env::new(true, 1.0));
+        let runtime = build_runtime(Box::new(app), size);
         Self {
             runtime,
             context: glib::MainContext::default(),
@@ -136,6 +134,9 @@ impl Offscreen {
 
     pub(crate) fn modifiers(&mut self, mods: Mods) {
         self.runtime.physical_input(PhysicalInput::Modifiers(mods));
+        // `physical_input` defers `on_modifiers` until the next frame; apply immediately so
+        // callers reading `held_modifiers` before `turn()` see `mods` (`shell::modifiers` is
+        // idempotent when the queued `on_modifiers` hook later fires).
         self.runtime.update_if(|app, tx| {
             let changed = shell::held_modifiers(app) != mods;
             shell::modifiers(app, mods, tx);
@@ -175,9 +176,13 @@ impl Offscreen {
         let now = Instant::now();
         let animating = self.runtime.frame((now - self.stepped).as_secs_f64());
         self.stepped = now;
-        // What a handler queued during the frame is work for the next turn.
+        // What a handler queued during the frame, or an immediately due wake, is work for the next turn.
         let left = self.runtime.state.has_queued_changes();
-        dispatched || queued || animating || left
+        let due = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        dispatched || queued || animating || left || due
     }
 
     /// Blocks until GLib has work or Rune's next timer is due, and for `limit` at most.

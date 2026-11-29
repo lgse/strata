@@ -28,6 +28,13 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         .placeholder(cx.labels.placeholder.clone())
         .active_descendant(active)
         .on_edit(move |s: &mut S| &mut access(s).edit)
+        // `LocationBarState::tick` decides whether focus loss closes editing after `hold(...)`.
+        .on_focus_change(|_: &mut S, focused, tx: &mut Tx| {
+            tx.live_only();
+            if !focused {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+        })
         .on_change(move |s: &mut S, tx: &mut Tx| {
             let polled = access(s).edited();
             route(&change_emit, s, polled, tx);
