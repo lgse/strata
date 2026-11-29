@@ -285,9 +285,38 @@ pub(crate) fn forget_arrived(app: &mut App) {
 }
 
 pub(crate) fn is_busy(app: &App, key: TabKey) -> bool {
-    tab_browser(app, key).is_some_and(|browser| {
+    let browser_busy = tab_browser(app, key).is_some_and(|browser| {
         browser.has_background_operations() || browser.has_foreground_operation()
-    })
+    });
+    browser_busy || is_preparing(app, key)
+}
+
+fn is_preparing(app: &App, key: TabKey) -> bool {
+    if key == app.window.here.key {
+        return app.transfer.has_preparing();
+    }
+    app.window
+        .tabs
+        .parked
+        .iter()
+        .find(|(parked, _)| *parked == key)
+        .and_then(|(_, parked)| parked.parts.transfer.as_ref())
+        .is_some_and(crate::transfer::Transfer::has_preparing)
+}
+
+/// Runs `f` on tab `key`'s `Browser` and `Transfer`, whether `key` is shown or parked.
+/// Returns `None` if `key` has been closed.
+pub(crate) fn with_tab_transfer<R>(
+    app: &mut App,
+    key: TabKey,
+    f: impl FnOnce(&Rc<Browser>, &mut crate::transfer::Transfer) -> R,
+) -> Option<R> {
+    if key == app.window.here.key {
+        return Some(f(&app.browser, &mut app.transfer));
+    }
+    let parked = app.window.tabs.parked_mut(key)?;
+    let transfer = parked.parts.transfer.as_mut()?;
+    Some(f(&parked.browser, transfer))
 }
 
 pub(crate) fn operations_active(app: &mut App) {

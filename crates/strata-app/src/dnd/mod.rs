@@ -35,7 +35,7 @@ mod router;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use content::CONTENT_TYPES;
+pub(crate) use content::{CONTENT_TYPES, png_of};
 pub(crate) use policy::{
     FileDrop, commit, commit_file_drop, commit_trash_drop, drop_action, dropped_locations,
     locations_from_uris, trash_action,

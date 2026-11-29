@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::rc::Rc;
+use std::{collections::VecDeque, rc::Rc};
 
 use rune::Tx;
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
@@ -10,8 +10,8 @@ use strata_kit::icons::IconName;
 use crate::{
     App,
     commands::Holds,
-    shell,
-    slots::{Frame, Part, Place, Setup},
+    conflict_dialog, drop_dialog, shell,
+    slots::{Frame, Later, Part, Place, Setup},
 };
 
 /// What an offered action does once the dialog has closed.
@@ -156,17 +156,47 @@ struct Labels {
 }
 
 pub(crate) struct ErrorDialog {
+    later: Later<App>,
     labels: Labels,
     /// The error shown; kept after the dialog closes, for its closing motion.
     shown: Option<Error>,
+    queued: VecDeque<Error>,
     open: bool,
 }
 
-/// Shows `error` over the window.
+/// Shows `error` over the window, queueing behind any error already open.
 pub(crate) fn show(app: &mut App, error: Error) {
     let dialog = &mut app.error_dialog;
+    if dialog.open || !dialog.queued.is_empty() {
+        dialog.queued.push_back(error);
+        if !dialog.open {
+            schedule_advance(app);
+        }
+        return;
+    }
     dialog.shown = Some(error);
     dialog.open = true;
+}
+
+fn open_next(app: &mut App) -> bool {
+    let dialog = &mut app.error_dialog;
+    if dialog.open {
+        return false;
+    }
+    let Some(next) = dialog.queued.pop_front() else {
+        return false;
+    };
+    dialog.shown = Some(next);
+    dialog.open = true;
+    true
+}
+
+fn schedule_advance(app: &mut App) {
+    if app.error_dialog.queued.is_empty() {
+        return;
+    }
+    let later = app.error_dialog.later.clone();
+    later.then(|app, _| open_next(app));
 }
 
 fn dismiss(app: &mut App) -> bool {
@@ -174,7 +204,9 @@ fn dismiss(app: &mut App) -> bool {
 }
 
 fn close(app: &mut App) {
-    dismiss(app);
+    if dismiss(app) {
+        schedule_advance(app);
+    }
 }
 
 /// The offered action: the dialog closes, then the action runs between `publish` and `settle`.
@@ -182,20 +214,20 @@ fn act(app: &mut App, tx: &mut Tx) {
     if !dismiss(app) {
         return;
     }
-    let Some(run) = app
+    let run = app
         .error_dialog
         .shown
         .as_ref()
         .and_then(|error| match &error.buttons {
             Buttons::Offer(offer) => Some(offer.run.clone()),
             Buttons::Close | Buttons::DeleteFailure { .. } => None,
-        })
-    else {
-        return;
-    };
-    shell::publish(app);
-    run(app);
-    shell::settle(app, tx);
+        });
+    if let Some(run) = run {
+        shell::publish(app);
+        run(app);
+        shell::settle(app, tx);
+    }
+    schedule_advance(app);
 }
 
 fn act_delete_retry(app: &mut App, tx: &mut Tx) {
@@ -214,20 +246,20 @@ fn run_delete_action(
     if !dismiss(app) {
         return;
     }
-    let Some(run) = app
+    let run = app
         .error_dialog
         .shown
         .as_ref()
         .and_then(|error| match &error.buttons {
             Buttons::DeleteFailure { retry, reveal } => pick(retry, reveal).map(|a| a.run.clone()),
             Buttons::Close | Buttons::Offer(_) => None,
-        })
-    else {
-        return;
-    };
-    shell::publish(app);
-    run(app, tx);
-    shell::settle(app, tx);
+        });
+    if let Some(run) = run {
+        shell::publish(app);
+        run(app, tx);
+        shell::settle(app, tx);
+    }
+    schedule_advance(app);
 }
 
 fn apply_buttons(built: StrataDialog<App>, error: &Error, labels: &Labels) -> StrataDialog<App> {
@@ -268,9 +300,11 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .summary
         .clone()
         .unwrap_or_else(|| labels.summary.clone());
+    let stacked =
+        app.settings_dialog.is_open() || conflict_dialog::is_open(app) || drop_dialog::is_open(app);
     let built = StrataDialog::new("error", error.title.clone(), close)
         .open(dialog.open)
-        .stacked(app.settings_dialog.is_open())
+        .stacked(stacked)
         .subtitle(subtitle)
         .message(error.message.clone())
         .initial_focus(Focus::Primary)
@@ -303,8 +337,9 @@ pub(crate) fn shown_details(app: &App) -> Option<(IconName, Tone, &str, Option<&
 impl Part for ErrorDialog {
     const PLACE: Place<App> = Place::Dialogs(dialog);
 
-    fn new(_: &Setup<'_>) -> Self {
+    fn new(setup: &Setup<'_>) -> Self {
         Self {
+            later: setup.later.clone(),
             labels: Labels {
                 summary: tr("The operation could not be completed"),
                 close: tr("Close"),
@@ -312,6 +347,7 @@ impl Part for ErrorDialog {
                 close_dialog: tr("Close dialog"),
             },
             shown: None,
+            queued: VecDeque::new(),
             open: false,
         }
     }

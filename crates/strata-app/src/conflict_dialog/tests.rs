@@ -8,7 +8,7 @@ use strata_fs::{adapters::TransferTargetCollision, services::TransferConflict};
 
 use super::{
     ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, covered_by_answer,
-    initial_focus, is_open, prompt, toggle_apply_all,
+    initial_focus, is_open, prompt, shown_name_of_open, toggle_apply_all,
 };
 use crate::{
     App,
@@ -189,6 +189,74 @@ fn keyboard_navigation_apply_to_all_and_escape_dismissal_work_across_chained_pro
                 ]
             );
             assert!(!is_open(host.app()));
+        },
+    );
+}
+
+fn simple_prompt(name: &str) -> ConflictPrompt {
+    ConflictPrompt {
+        name: name.to_owned(),
+        explanation: "Already exists.".to_owned(),
+        apply_to_all_visible: false,
+        skip_visible: false,
+        actions: ConflictActions {
+            replace: true,
+            keep_both: true,
+            merge: false,
+            focus: ConflictFocus::Replace,
+        },
+    }
+}
+
+#[test]
+fn queued_conflict_prompts_preserve_open_prompt_and_keep_chained_prompts_together() {
+    hosted(
+        MODULE,
+        "queued_conflict_prompts_preserve_open_prompt_and_keep_chained_prompts_together",
+        |mut host| {
+            let log: Rc<RefCell<Vec<(&'static str, ConflictChoice)>>> = Rc::default();
+            let op1_log = log.clone();
+            let op2_log = log.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                let op1_chained = op1_log.clone();
+                prompt(app, simple_prompt("op1-a.txt"), move |app, choice, _| {
+                    op1_chained.borrow_mut().push(("op1-a", choice));
+                    let op1_b = op1_chained.clone();
+                    prompt(app, simple_prompt("op1-b.txt"), move |_, choice2, _| {
+                        op1_b.borrow_mut().push(("op1-b", choice2));
+                    });
+                });
+                prompt(app, simple_prompt("op2.txt"), move |_, choice, _| {
+                    op2_log.borrow_mut().push(("op2", choice));
+                });
+            });
+            while host.turn() {}
+            assert_eq!(shown_name_of_open(host.app()), Some("op1-a.txt"));
+
+            // Confirming op1-a opens op1-b before the separately queued op2.
+            press(&mut host, Key::Enter, false);
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_name_of_open(h.app()) == Some("op1-b.txt")
+            }));
+            while host.turn() {}
+
+            // Finishing op1-b advances to the queued op2 prompt.
+            press(&mut host, Key::Enter, false);
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_name_of_open(h.app()) == Some("op2.txt")
+            }));
+            while host.turn() {}
+
+            // Cancelling op2 closes the dialog without invoking op2's callback.
+            press(&mut host, Key::Escape, false);
+            assert!(!is_open(host.app()));
+            assert_eq!(
+                *log.borrow(),
+                vec![
+                    ("op1-a", ConflictChoice::Replace),
+                    ("op1-b", ConflictChoice::Replace),
+                ]
+            );
         },
     );
 }

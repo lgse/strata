@@ -8,14 +8,15 @@ use strata_components::contract::EntryId;
 use strata_core::model::Location;
 
 use super::{
-    Change, LocationSet, Selection, changed, complete_cut_transfer, fallback_text, has_files,
-    is_cut_match, marks, may_paste, offer_serial, paths, retain_untransferred, same_locations,
-    settled_since,
+    Change, CopyId, LocationSet, Lost, Selection, changed, complete_cut_transfer, fallback_text,
+    has_files, has_image, is_cut_match, marks, may_paste, offer_serial, paths,
+    retain_untransferred, same_locations, settled_since,
 };
 use crate::{
     App,
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
+    shell,
     test_support::{PATIENCE, fixture, hosted, send_key},
 };
 
@@ -527,6 +528,137 @@ fn offered_file_probes_coalesce_while_in_flight_and_accept_too_large_lists() {
             });
             assert!(has_files(host.app()));
             assert!(settled_since(host.app(), before));
+        },
+    );
+}
+
+#[test]
+fn offered_image_enables_paste_only_for_native_pasteable_locations() {
+    hosted(
+        MODULE,
+        "offered_image_enables_paste_only_for_native_pasteable_locations",
+        |mut host| {
+            let local = Location::local(Path::new("/tmp"));
+            let remote = Location::uri("sftp://host/share");
+            let trash = Location::uri("trash:///");
+            let recent = Location::uri("recent:///");
+
+            assert!(!has_image(host.app()));
+            assert!(!may_paste(host.app(), &local));
+
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["image/png".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            assert!(has_image(host.app()));
+            assert!(!has_files(host.app()));
+            assert!(may_paste(host.app(), &local));
+            assert!(!may_paste(host.app(), &remote));
+            assert!(!may_paste(host.app(), &trash));
+            assert!(!may_paste(host.app(), &recent));
+
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["text/plain".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            assert!(!has_image(host.app()));
+            assert!(!may_paste(host.app(), &local));
+
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["image/webp".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            assert!(has_image(host.app()));
+
+            host.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Emptied {
+                        selection: Selection::Clipboard,
+                    },
+                    tx,
+                );
+            });
+            assert!(!has_image(host.app()));
+        },
+    );
+}
+
+#[test]
+fn cut_pasted_in_another_window_clears_and_updates_source_window_cut_offer() {
+    hosted(
+        MODULE,
+        "cut_pasted_in_another_window_clears_and_updates_source_window_cut_offer",
+        |mut first| {
+            let (_folder, alpha_loc, beta_loc) = open_two_files(&mut first);
+            let alpha_id = entry_id(first.app(), "alpha file.txt");
+            let beta_id = entry_id(first.app(), "beta.txt");
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+
+            first.runtime().update(|app, _| {
+                assert!(
+                    app.clipboard
+                        .write_files(&[alpha_loc.clone(), beta_loc.clone()], true)
+                );
+                app.clipboard
+                    .set_marks(Vec::new(), vec![alpha_loc.clone(), beta_loc.clone()]);
+            });
+            assert!(has_files(first.app()));
+            assert!(marks(first.app(), alpha_id).cut);
+            assert!(marks(first.app(), beta_id).cut);
+
+            // Window B moves alpha: Window A updates its cut marks & offer to keep only beta.
+            let moved_alpha = alpha_loc.clone();
+            second.runtime().update(move |app, _| {
+                complete_cut_transfer(app, std::slice::from_ref(&moved_alpha));
+            });
+            while first.turn() {}
+            assert!(!marks(first.app(), alpha_id).cut);
+            assert!(marks(first.app(), beta_id).cut);
+            assert!(has_files(first.app()));
+            assert!(is_cut_match(first.app(), std::slice::from_ref(&beta_loc)));
+
+            // Window B moves beta: Window A clears its cut mark and its cut offer completely.
+            let moved_beta = beta_loc.clone();
+            second.runtime().update(move |app, _| {
+                complete_cut_transfer(app, std::slice::from_ref(&moved_beta));
+            });
+            while first.turn() {}
+            assert!(!marks(first.app(), beta_id).cut);
+            assert!(!has_files(first.app()));
+
+            // A sibling window notified that another window's copy was cleared also clears has_files.
+            second.runtime().update(|app, tx| {
+                app.clipboard.has_files = true;
+                changed(
+                    app,
+                    &Change::Lost {
+                        selection: Selection::Clipboard,
+                        copy: CopyId::from_raw(99),
+                        why: Lost::Cleared,
+                    },
+                    tx,
+                );
+            });
+            assert!(!has_files(second.app()));
         },
     );
 }

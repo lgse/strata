@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsStr, path::Path, rc::Rc};
+use std::{collections::VecDeque, ffi::OsStr, path::Path, rc::Rc};
 
 use rune::El;
 use rune_kit::Checkbox;
@@ -110,6 +110,12 @@ fn compact_native_path(path: &Path) -> String {
 
 type OnChoice = Rc<dyn Fn(&mut App, ConflictChoice, bool)>;
 
+struct Queued {
+    icon: IconName,
+    prompt: ConflictPrompt,
+    on_choice: OnChoice,
+}
+
 struct Shown {
     icon: IconName,
     prompt: ConflictPrompt,
@@ -121,7 +127,9 @@ struct Shown {
 pub(crate) struct ConflictDialog {
     later: Later<App>,
     shown: Option<Shown>,
+    queued: VecDeque<Queued>,
     open: bool,
+    in_callback: bool,
     opened: u64,
 }
 
@@ -133,7 +141,9 @@ impl Part for ConflictDialog {
         Self {
             later: setup.later.clone(),
             shown: None,
+            queued: VecDeque::new(),
             open: false,
+            in_callback: false,
             opened: 0,
         }
     }
@@ -143,6 +153,31 @@ impl Part for ConflictDialog {
             .open
             .then_some(Holds::Modal { field: false })
     }
+}
+
+fn open_prompt(dialog: &mut ConflictDialog, item: Queued) {
+    dialog.opened += 1;
+    let generation = dialog.opened;
+    dialog.shown = Some(Shown {
+        icon: item.icon,
+        prompt: item.prompt,
+        apply_to_all: false,
+        generation,
+        on_choice: Some(item.on_choice),
+    });
+    dialog.open = true;
+}
+
+fn open_next(app: &mut App) -> bool {
+    let dialog = &mut app.conflict_dialog;
+    if dialog.open {
+        return false;
+    }
+    let Some(next) = dialog.queued.pop_front() else {
+        return false;
+    };
+    open_prompt(dialog, next);
+    true
 }
 
 /// Opens a conflict prompt; cancelling abandons the operation without calling `on_choice`.
@@ -161,21 +196,37 @@ pub(crate) fn prompt_with_icon(
     on_choice: impl Fn(&mut App, ConflictChoice, bool) + 'static,
 ) {
     let dialog = &mut app.conflict_dialog;
-    dialog.opened += 1;
-    let generation = dialog.opened;
-    dialog.shown = Some(Shown {
+    let item = Queued {
         icon,
         prompt,
-        apply_to_all: false,
-        generation,
-        on_choice: Some(Rc::new(on_choice)),
-    });
-    dialog.open = true;
+        on_choice: Rc::new(on_choice),
+    };
+    if dialog.open || (!dialog.in_callback && !dialog.queued.is_empty()) {
+        dialog.queued.push_back(item);
+        if !dialog.open {
+            let later = dialog.later.clone();
+            later.then(|app, _| open_next(app));
+        }
+        return;
+    }
+    open_prompt(dialog, item);
+}
+
+pub(crate) fn is_open(app: &App) -> bool {
+    app.conflict_dialog.open
 }
 
 #[cfg(test)]
-pub(crate) fn is_open(app: &App) -> bool {
-    app.conflict_dialog.open
+pub(crate) fn shown_name_of_open(app: &App) -> Option<&str> {
+    app.conflict_dialog
+        .open
+        .then(|| {
+            app.conflict_dialog
+                .shown
+                .as_ref()
+                .map(|s| s.prompt.name.as_str())
+        })
+        .flatten()
 }
 
 fn toggle_apply_all(app: &mut App) {
@@ -194,7 +245,9 @@ fn dismiss(app: &mut App) {
     }
     let later = app.conflict_dialog.later.clone();
     later.then(|app, _| {
-        app.browser.focus_active();
+        if !app.conflict_dialog.open && !open_next(app) {
+            app.browser.focus_active();
+        }
         true
     });
 }
@@ -213,8 +266,10 @@ fn choose(app: &mut App, choice: ConflictChoice) {
     let apply_to_all = shown.apply_to_all;
     let later = app.conflict_dialog.later.clone();
     later.then(move |app, _| {
+        app.conflict_dialog.in_callback = true;
         on_choice(app, choice, apply_to_all);
-        if !app.conflict_dialog.open {
+        app.conflict_dialog.in_callback = false;
+        if !app.conflict_dialog.open && !open_next(app) {
             app.browser.focus_active();
         }
         true

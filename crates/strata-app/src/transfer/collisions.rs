@@ -15,6 +15,8 @@ use crate::{
         self, ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, compact_display_path,
         covered_by_answer, shown_name, unreplaceable_explanation,
     },
+    shell,
+    slots::TabKey,
 };
 
 pub(super) type TargetFacts = (Option<ShownName>, Option<TransferTargetCollision>, bool);
@@ -41,10 +43,12 @@ impl TransferCollision {
 /// The parts of a transfer that stay fixed while its collisions are resolved one by one.
 #[derive(Clone)]
 pub(super) struct TransferPlan {
+    pub(super) origin_tab: TabKey,
     pub(super) destination: Location,
     pub(super) move_sources: bool,
     pub(super) reveal: bool,
     pub(super) focus: ConflictFocus,
+    pub(super) navigate_if_unrevealed: bool,
 }
 
 /// Splits prepared targets into items that go straight through and those that collide.
@@ -191,6 +195,18 @@ fn apply_transfer_choice(
     (accepted, rest)
 }
 
+fn start_resolved_transfer(app: &mut App, plan: TransferPlan, accepted: Vec<PasteItem>) {
+    let destination = plan.destination;
+    let pending_navigate = plan.navigate_if_unrevealed.then(|| destination.clone());
+    shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
+        let before = browser.last_started_operation();
+        browser.transfer(destination, accepted, plan.move_sources, plan.reveal);
+        if browser.last_started_operation() != before {
+            transfer.pending_navigate = pending_navigate;
+        }
+    });
+}
+
 pub(super) fn resolve(
     app: &mut App,
     plan: TransferPlan,
@@ -199,8 +215,7 @@ pub(super) fn resolve(
 ) {
     if collisions.is_empty() {
         if !accepted.is_empty() {
-            app.browser
-                .transfer(plan.destination, accepted, plan.move_sources, plan.reveal);
+            start_resolved_transfer(app, plan, accepted);
         }
         return;
     }

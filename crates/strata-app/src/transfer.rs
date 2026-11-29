@@ -23,12 +23,13 @@ use crate::{
     conflict_dialog::ConflictFocus,
     error_dialog::{self, Error},
     filter, menus, shell,
-    slots::{Heard, Later, Listener, Part, Place, Scope, Setup},
+    slots::{Heard, Later, Listener, Part, Place, Scope, Setup, TabKey},
 };
 
 mod chosen;
 mod collisions;
 mod dock;
+mod image_paste;
 pub(crate) mod reveal;
 mod tenxer;
 #[cfg(test)]
@@ -41,11 +42,13 @@ pub(crate) use tenxer::{paste_preferring, start_in_place_transfer};
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {
+    origin_tab: TabKey,
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
     reveal: bool,
     focus: ConflictFocus,
+    navigate_if_unrevealed: bool,
 }
 
 pub(crate) struct Transfer {
@@ -54,6 +57,12 @@ pub(crate) struct Transfer {
     preparing: Vec<PreparingKey>,
     pending_reveal: Option<reveal::PendingReveal>,
     pending_navigate: Option<Location>,
+}
+
+impl Transfer {
+    pub(crate) fn has_preparing(&self) -> bool {
+        !self.preparing.is_empty()
+    }
 }
 
 pub(crate) struct TransferDialog;
@@ -176,6 +185,11 @@ fn queue_transfer_event(
             true
         }
         BrowserEvent::BackgroundOperation { request_id, event } => {
+            if let BrowserEvent::TransferFinished { moved_locations } = event.as_ref()
+                && !moved_locations.is_empty()
+            {
+                clipboard::broadcast_moved_locations(moved_locations);
+            }
             let request_id = *request_id;
             let inner = (**event).clone();
             heard.then(move |app, tx| dock::on_background_event(app, request_id, inner, tx));
@@ -249,6 +263,9 @@ fn queue_archive_event(
 fn queue_outcome_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) -> bool {
     match event {
         BrowserEvent::TransferFinished { moved_locations } => {
+            if !moved_locations.is_empty() {
+                clipboard::broadcast_moved_locations(moved_locations);
+            }
             let moved = moved_locations.clone();
             heard.then(move |app, _| {
                 dock::on_transfer_finished(app, None, &moved);
@@ -426,23 +443,19 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
         focus,
         on_empty,
     } = into;
-    let later = app.transfer.later.clone();
+    let origin_tab = shell::tabs::shown_tab(app);
     clipboard::read_files(
         app,
         move |app, decoded, tx| {
-            let Some((sources, foreign_cut)) = decoded else {
-                if let Some(on_empty) = on_empty {
-                    on_empty(app, tx);
-                }
-                return;
-            };
-            later.then(move |app, _| {
+            if let Some((sources, foreign_cut)) = decoded {
                 let move_sources = foreign_cut || clipboard::is_cut_match(app, &sources);
-                let request = TransferRequest::new(destination, sources, move_sources);
-                begin_transfer_request(app, request.focusing(focus));
-                false
-            });
-            shell::settle(app, tx);
+                let request =
+                    TransferRequest::new(destination, sources, move_sources).focusing(focus);
+                begin_transfer_request_for(app, origin_tab, request);
+                shell::settle(app, tx);
+                return;
+            }
+            image_paste::paste_image_into(app, origin_tab, destination, on_empty, tx);
         },
         tx,
     );
@@ -536,6 +549,7 @@ struct TransferRequest {
     move_sources: bool,
     reveal: bool,
     focus: ConflictFocus,
+    navigate_if_unrevealed: bool,
 }
 
 impl TransferRequest {
@@ -547,6 +561,7 @@ impl TransferRequest {
             move_sources,
             reveal: true,
             focus: ConflictFocus::Replace,
+            navigate_if_unrevealed: false,
         }
     }
 
@@ -557,6 +572,11 @@ impl TransferRequest {
 
     fn focusing(mut self, focus: ConflictFocus) -> Self {
         self.focus = focus;
+        self
+    }
+
+    fn navigating_if_unrevealed(mut self) -> Self {
+        self.navigate_if_unrevealed = true;
         self
     }
 }
@@ -598,12 +618,18 @@ fn begin_transfer(
 }
 
 fn begin_transfer_request(app: &mut App, req: TransferRequest) {
+    let origin_tab = shell::tabs::shown_tab(app);
+    begin_transfer_request_for(app, origin_tab, req);
+}
+
+fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRequest) {
     let TransferRequest {
         destination,
         sources,
         move_sources,
         reveal,
         focus,
+        navigate_if_unrevealed,
     } = req;
     if transfer_refused(&destination, &sources, move_sources) {
         return;
@@ -616,17 +642,25 @@ fn begin_transfer_request(app: &mut App, req: TransferRequest) {
         return;
     }
     let key = PreparingKey {
+        origin_tab,
         destination: destination.clone(),
         sources: sources.clone(),
         move_sources,
         reveal,
         focus,
+        navigate_if_unrevealed,
     };
-    if app.transfer.preparing.contains(&key) {
+    let registered = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
+        if transfer.preparing.contains(&key) {
+            return false;
+        }
+        transfer.preparing.push(key.clone());
+        true
+    });
+    if registered != Some(true) {
         return;
     }
-    app.transfer.preparing.push(key.clone());
-    let later = app.transfer.later.clone();
+    let later = shell::window_later(app);
     glib::MainContext::default().spawn_local(async move {
         let cancellable = gio::Cancellable::new();
         let result = transfer_targets(&destination, &sources, move_sources, &cancellable)
@@ -654,7 +688,14 @@ fn finish_preparing(
     result: Result<Vec<TargetTuple>, String>,
     tx: &mut Tx,
 ) {
-    app.transfer.preparing.retain(|active| active != key);
+    let origin_tab = key.origin_tab;
+    let alive = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
+        transfer.preparing.retain(|active| active != key);
+    })
+    .is_some();
+    if !alive {
+        return;
+    }
     let targets = match result {
         Ok(targets) => targets,
         Err(message) => {
@@ -668,12 +709,16 @@ fn finish_preparing(
         .unzip();
     let (accepted, collisions) = collisions::sort_transfer_targets(sources, facts);
     let plan = collisions::TransferPlan {
+        origin_tab,
         destination: key.destination.clone(),
         move_sources: key.move_sources,
         reveal: key.reveal,
         focus: key.focus,
+        navigate_if_unrevealed: key.navigate_if_unrevealed,
     };
-    shell::publish(app);
+    if origin_tab == shell::tabs::shown_tab(app) {
+        shell::publish(app);
+    }
     collisions::resolve(app, plan, collisions, accepted);
     shell::settle(app, tx);
 }
