@@ -54,7 +54,7 @@ pub(crate) fn kept_neighbour(
 }
 
 /// The browser marks no cursor and selects nothing.
-fn unplaced(marks: &Marks) -> bool {
+pub(crate) fn unplaced(marks: &Marks) -> bool {
     marks.cursor.is_none() && marks.selected.is_empty()
 }
 

@@ -87,8 +87,13 @@ impl Columns {
         // may have moved on, into a child still loading, in an event not applied here yet.
         let active = self.state.active();
         let moved = self.published_active.replace(active) != Some(active);
-        if moved && active < open && browser.active_depth() != Some(active) {
-            browser.set_active_column(active);
+        if moved && active < open {
+            if browser.active_depth() != Some(active) {
+                browser.set_active_column(active);
+            }
+            if self.state.awaits_first(active) {
+                browser.select_first_on_load(active);
+            }
         }
         self.follow(browser, input);
     }

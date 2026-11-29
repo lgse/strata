@@ -387,6 +387,7 @@ impl Columns {
                 hands.tx.animated();
             }
             self.state.truncate(len, hands.look, hands.tx);
+            self.published_active = Some(self.state.active());
         }
     }
 
@@ -428,6 +429,7 @@ impl Columns {
             self.state
                 .swap_from(depth, opening, focus, hands.look, hands.tx);
         }
+        self.published_active = Some(self.state.active());
         self.read_menu_keys(depth);
         self.held.push(self.held_now(depth));
         self.kept.push(Kept::default());
@@ -482,12 +484,19 @@ impl Columns {
 
     fn settle(&mut self, depth: usize, marks: &Marks, hands: &mut Hands<'_>) {
         let before = self.cursor(depth);
+        let unpublished = self.held.get(depth) != Some(&self.held_now(depth));
         self.sync_by(depth, handover::settle_rule, hands.tx);
         let placed = self
             .state
             .column(depth)
             .is_some_and(|column| handover::placed(before, &column.collection));
-        if !placed {
+        // An empty snapshot from a mirrored load must not clear a cursor the view just placed
+        // via `Pending::First` (or already handed to the browser) before `LoadFinished` drained.
+        let stale_empty = handover::unplaced(marks)
+            && before.is_some()
+            && self.cursor(depth) == before
+            && (unpublished || hands.browser.cursor_entry(depth).is_some());
+        if !placed && !stale_empty {
             let kept = self.kept_neighbour(depth, before, marks);
             self.adopt(depth, kept.as_ref().unwrap_or(marks));
             if let Some(slot) = self.kept.get_mut(depth) {
@@ -513,6 +522,7 @@ impl Columns {
             && active != self.state.active()
         {
             self.state.set_active(active, look, tx);
+            self.published_active = Some(active);
         }
     }
 
