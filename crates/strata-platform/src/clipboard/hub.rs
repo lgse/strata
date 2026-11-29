@@ -106,7 +106,7 @@ impl Posters {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|slot| !slot.pending.swap(true, Ordering::AcqRel))
+            .filter(|slot| !slot.pending.swap(true, Ordering::SeqCst))
             .map(|slot| slot.poster.clone())
             .collect();
         for p in due {
@@ -190,92 +190,118 @@ fn route_of(t: &Transfer) -> Result<(Route, Status), Error> {
     Ok((route, status))
 }
 
-pub(super) fn attach(
+pub(super) struct Attach<'a> {
+    pub(super) window: &'a WindowHandle,
+    pub(super) id: u64,
+    pub(super) sink: Weak<dyn Sink>,
+    pub(super) poster: Poster,
+    pub(super) pump_pending: Arc<AtomicBool>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) test: TestRoute,
+}
+
+fn resolve_route(t: &Transfer, key: &str) -> Result<(Route, Status), Error> {
+    match route_of(t) {
+        Ok(found) => Ok(found),
+        Err(e) => {
+            t.detach_for(key, windows::CLIPBOARD);
+            Err(e)
+        }
+    }
+}
+
+fn init_hub(
     window: &WindowHandle,
-    id: u64,
-    sink: Weak<dyn Sink>,
-    poster: Poster,
-    pump_pending: Arc<AtomicBool>,
     #[cfg(any(test, feature = "test-support"))] test: TestRoute,
-) -> Result<Status, Error> {
+) -> Result<Hub, Error> {
+    let wants = Wants {
+        #[cfg(any(test, feature = "test-support"))]
+        as_if_no_shared_display: test.as_if_no_shared_display,
+        #[cfg(any(test, feature = "test-support"))]
+        as_if_no_data_control: test.as_if_no_data_control,
+        // Where Wayland has no route, X11 selections through Xwayland.
+        x11_fallback: true,
+        ..Wants::default()
+    };
+    let (t, _) = Transfer::attach_for(window, wants, windows::CLIPBOARD)?;
+    let (route, status) = resolve_route(&t, window.key())?;
+    let posters = Posters::default();
+    let wake = posters.clone();
+    let sub = t.subscribe(move || wake.wake_all());
+    t.before_shutdown(Box::new(teardown));
+    let mut hub = Hub {
+        transfer: t.clone(),
+        sub,
+        route,
+        status,
+        book: Book::default(),
+        offers: HashMap::new(),
+        next_offer: 0,
+        inflight: Arc::default(),
+        specs: HashMap::new(),
+        sinks: Vec::new(),
+        window_keys: HashMap::new(),
+        posters,
+        failed: false,
+    };
+    // What the substrate heard before the subscription: the offers as they are now.
+    for selection in [Selection::Clipboard, Selection::Primary] {
+        if let Some(offer) = t.selection(selection.into(), route.transfer()) {
+            let mimes = offer.mimes().to_vec();
+            hub.next_offer += 1;
+            hub.offers.insert(selection, (hub.next_offer, offer));
+            hub.book.selection(selection, Some(mimes), &|_| false);
+        }
+    }
+    Ok(hub)
+}
+
+fn initial_changes(book: &Book) -> Vec<Change> {
+    [Selection::Clipboard, Selection::Primary]
+        .into_iter()
+        .filter_map(|selection| {
+            let o = book.offered(selection)?;
+            Some(match o.ours {
+                Some(copy) => Change::Holding { selection, copy },
+                None => Change::Offered {
+                    selection,
+                    mimes: o.mimes.clone(),
+                },
+            })
+        })
+        .collect()
+}
+
+pub(super) fn attach(req: Attach<'_>) -> Result<Status, Error> {
     let fresh = HUB.with(|h| h.borrow().is_none());
     if fresh {
-        let wants = Wants {
+        let hub = init_hub(
+            req.window,
             #[cfg(any(test, feature = "test-support"))]
-            as_if_no_shared_display: test.as_if_no_shared_display,
-            #[cfg(any(test, feature = "test-support"))]
-            as_if_no_data_control: test.as_if_no_data_control,
-            // Where Wayland has no route, X11 selections through Xwayland.
-            x11_fallback: true,
-            ..Wants::default()
-        };
-        let (t, _) = Transfer::attach_for(window, wants, windows::CLIPBOARD)?;
-        let (route, status) = route_of(&t)?;
-        let posters = Posters::default();
-        let wake = posters.clone();
-        let sub = t.subscribe(move || wake.wake_all());
-        t.before_shutdown(Box::new(teardown));
-        let mut hub = Hub {
-            transfer: t.clone(),
-            sub,
-            route,
-            status,
-            book: Book::default(),
-            offers: HashMap::new(),
-            next_offer: 0,
-            inflight: Arc::default(),
-            specs: HashMap::new(),
-            sinks: Vec::new(),
-            window_keys: HashMap::new(),
-            posters,
-            failed: false,
-        };
-        // What the substrate heard before the subscription: the offers as they are now.
-        for selection in [Selection::Clipboard, Selection::Primary] {
-            if let Some(offer) = t.selection(selection.into(), route.transfer()) {
-                let mimes = offer.mimes().to_vec();
-                hub.next_offer += 1;
-                hub.offers.insert(selection, (hub.next_offer, offer));
-                hub.book.selection(selection, Some(mimes), &|_| false);
-            }
-        }
+            req.test,
+        )?;
+        let t = hub.transfer.clone();
         HUB.with(|h| *h.borrow_mut() = Some(hub));
         // Events read while binding wait for a dispatch (winit's display).
         let _ = t.dispatch();
     } else {
-        let _ = Transfer::attach_for(window, Wants::default(), windows::CLIPBOARD);
+        let _ = Transfer::attach_for(req.window, Wants::default(), windows::CLIPBOARD);
     }
-    let window_key = window.key().to_owned();
+    let window_key = req.window.key().to_owned();
     let (status, now) = with(|hub| {
         prune_dead_sinks(hub);
-        hub.sinks.retain(|(i, _)| *i != id);
-        hub.sinks.push((id, sink.clone()));
-        hub.window_keys.insert(id, window_key);
-        hub.posters.set(id, poster.clone(), pump_pending.clone());
-        let now: Vec<Change> = [Selection::Clipboard, Selection::Primary]
-            .into_iter()
-            .filter_map(|selection| {
-                let o = hub.book.offered(selection)?;
-                Some(match o.ours {
-                    Some(copy) => Change::Holding { selection, copy },
-                    None => Change::Offered {
-                        selection,
-                        mimes: o.mimes.clone(),
-                    },
-                })
-            })
-            .collect();
-        (hub.status.clone(), now)
+        hub.sinks.retain(|(i, _)| *i != req.id);
+        hub.sinks.push((req.id, req.sink.clone()));
+        hub.window_keys.insert(req.id, window_key);
+        hub.posters.set(req.id, req.poster, req.pump_pending);
+        (hub.status.clone(), initial_changes(&hub.book))
     })
     .ok_or(Error::NotAttached)?;
     // A handle attached now hears what each selection offers.
-    if let Some(sink) = sink.upgrade() {
+    if let Some(sink) = req.sink.upgrade() {
         for c in now {
             sink.queue(c);
         }
-    }
-    if !pump_pending.swap(true, Ordering::AcqRel) {
-        poster(Job::Pump);
     }
     Ok(status)
 }
@@ -328,67 +354,85 @@ pub(super) fn status() -> Option<Status> {
     with(|hub| hub.status.clone())
 }
 
-pub(super) fn pump() {
-    let Some((changes, sinks, diagnostics)) = with(|hub| {
-        let mut changes = VecDeque::new();
-        let mut diagnostics = Vec::new();
-        for event in hub.sub.drain() {
-            match event {
-                transfer::Event::SelectionChanged {
-                    selection,
-                    route,
-                    offer,
-                } if route == hub.route.transfer() => {
-                    let selection = Selection::from(selection);
-                    let mimes = offer.as_ref().map(|o| o.mimes().to_vec());
-                    match offer {
-                        Some(o) => {
-                            hub.next_offer += 1;
-                            hub.offers.insert(selection, (hub.next_offer, o));
-                        }
-                        None => {
-                            hub.offers.remove(&selection);
-                        }
-                    }
-                    let t = &hub.transfer;
-                    for change in hub
-                        .book
-                        .selection(selection, mimes, &|c| t.owns(SourceId(c.0)))
-                    {
-                        coalesce_push(&mut changes, change);
-                    }
-                }
-                transfer::Event::SourceCancelled { source } => {
-                    let copy = CopyId(source.get());
-                    hub.specs.remove(&copy);
-                    let refused = hub.transfer.write_was_dropped(source);
-                    for change in hub.book.cancelled(copy, refused) {
-                        coalesce_push(&mut changes, change);
-                    }
-                }
-                transfer::Event::Failed { message } => {
-                    diagnostics.push(format!("the platform connection failed: {message}"));
-                    hub.failed = true;
-                    hub.specs.clear();
-                    hub.offers.clear();
-                    for change in hub.book.failed() {
-                        coalesce_push(&mut changes, change);
-                    }
-                }
-                _ => {}
+#[derive(Default)]
+struct PumpOut {
+    changes: VecDeque<Change>,
+    diagnostics: Vec<String>,
+}
+
+fn apply_selection_change(
+    hub: &mut Hub,
+    selection: Selection,
+    offer: Option<SelectionOffer>,
+    out: &mut PumpOut,
+) {
+    let mimes = offer.as_ref().map(|o| o.mimes().to_vec());
+    match offer {
+        Some(o) => {
+            hub.next_offer += 1;
+            hub.offers.insert(selection, (hub.next_offer, o));
+        }
+        None => {
+            hub.offers.remove(&selection);
+        }
+    }
+    let t = &hub.transfer;
+    for change in hub
+        .book
+        .selection(selection, mimes, &|c| t.owns(SourceId(c.0)))
+    {
+        coalesce_push(&mut out.changes, change);
+    }
+}
+
+fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
+    match event {
+        transfer::Event::SelectionChanged {
+            selection,
+            route,
+            offer,
+        } if route == hub.route.transfer() => {
+            apply_selection_change(hub, Selection::from(selection), offer, out);
+        }
+        transfer::Event::SourceCancelled { source } => {
+            let copy = CopyId(source.get());
+            hub.specs.remove(&copy);
+            let refused = hub.transfer.write_was_dropped(source);
+            for change in hub.book.cancelled(copy, refused) {
+                coalesce_push(&mut out.changes, change);
             }
+        }
+        transfer::Event::Failed { message } => {
+            out.diagnostics
+                .push(format!("the platform connection failed: {message}"));
+            hub.failed = true;
+            hub.specs.clear();
+            hub.offers.clear();
+            for change in hub.book.failed() {
+                coalesce_push(&mut out.changes, change);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn pump() {
+    let Some((out, sinks)) = with(|hub| {
+        let mut out = PumpOut::default();
+        for event in hub.sub.drain() {
+            apply_event(hub, event, &mut out);
         }
         prune_dead_sinks(hub);
         let sinks: Vec<Rc<dyn Sink>> = hub.sinks.iter().filter_map(|(_, s)| s.upgrade()).collect();
-        (changes, sinks, diagnostics)
+        (out, sinks)
     }) else {
         return;
     };
-    for message in diagnostics {
+    for message in out.diagnostics {
         diagnostic(&message);
     }
     for sink in sinks {
-        for c in &changes {
+        for c in &out.changes {
             sink.queue(c.clone());
         }
     }
@@ -446,22 +490,24 @@ pub(super) fn offered(selection: Selection) -> Option<Offered> {
     with(|hub| hub.book.offered(selection).cloned()).flatten()
 }
 
+struct RemoteOffer {
+    serial: u64,
+    offer: SelectionOffer,
+    inflight: Inflight,
+}
+
 /// Where a read's bytes come from.
 enum Src {
     /// Our own copy: its writers, in process.
     Ours(SourceSpec),
-    Theirs {
-        serial: u64,
-        offer: SelectionOffer,
-        inflight: Inflight,
-    },
+    Theirs(RemoteOffer),
 }
 
 impl Src {
     fn mimes(&self) -> Vec<String> {
         match self {
             Src::Ours(spec) => spec.mimes().map(str::to_owned).collect(),
-            Src::Theirs { offer, .. } => offer.mimes().to_vec(),
+            Src::Theirs(remote) => remote.offer.mimes().to_vec(),
         }
     }
 }
@@ -477,36 +523,32 @@ fn source_of(selection: Selection) -> Result<Option<Src>, ReadError> {
         {
             return Some(Src::Ours(spec));
         }
-        hub.offers
-            .get(&selection)
-            .map(|(serial, offer)| Src::Theirs {
+        hub.offers.get(&selection).map(|(serial, offer)| {
+            Src::Theirs(RemoteOffer {
                 serial: *serial,
                 offer: offer.clone(),
                 inflight: hub.inflight.clone(),
             })
+        })
     })
     .ok_or(ReadError::NotAttached)
 }
 
-fn read_theirs(
-    serial: u64,
-    offer: &SelectionOffer,
-    inflight: &Inflight,
-    mime: &str,
-    limits: Limits,
-    done: Done,
-) {
-    let key = (serial, mime.to_owned(), limits.max_bytes);
+fn read_theirs(remote: &RemoteOffer, mime: &str, limits: Limits, done: Done) {
+    let key = (remote.serial, mime.to_owned(), limits.max_bytes);
     {
-        let mut map = inflight.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = remote
+            .inflight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(waiters) = map.get_mut(&key) {
             waiters.push(done);
             return;
         }
         map.insert(key.clone(), vec![done]);
     }
-    let shared = inflight.clone();
-    offer.read(mime, limits.into(), move |r| {
+    let shared = remote.inflight.clone();
+    remote.offer.read(mime, limits.into(), move |r| {
         let waiters = shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -555,11 +597,7 @@ fn read_one(src: &Src, mime: &str, limits: Limits, done: Done) {
                 ))));
             }
         }
-        Src::Theirs {
-            serial,
-            offer,
-            inflight,
-        } => read_theirs(*serial, offer, inflight, mime, limits, done),
+        Src::Theirs(remote) => read_theirs(remote, mime, limits, done),
     }
 }
 

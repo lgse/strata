@@ -4,10 +4,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::clipboard::api::{Change, CopyId, Limits, Lost, ReadError, Selection};
-use crate::transfer::{self, SelectionOffer};
+use crate::clipboard::api::{Change, CopyId, Error, Limits, Lost, ReadError, Selection};
+use crate::transfer::{self, SelectionOffer, Status, Transfer, Unsupported, windows};
 
-use super::{Inflight, Job, Posters, coalesce_push, read_theirs};
+use super::{Inflight, Job, Posters, RemoteOffer, coalesce_push, read_theirs, resolve_route};
 
 const C: Selection = Selection::Clipboard;
 const P: Selection = Selection::Primary;
@@ -105,11 +105,44 @@ fn posters_coalesce_pump_wakeups_and_drop_detached_handles() {
     assert!(!posters.remove(2));
     assert_eq!(posters.len(), 1);
 
-    pending_a.store(false, Ordering::Release);
-    pending_b.store(false, Ordering::Release);
+    pending_a.store(false, Ordering::SeqCst);
+    pending_b.store(false, Ordering::SeqCst);
     posters.wake_all();
     assert_eq!(wakes_a.load(Ordering::Relaxed), 2);
     assert_eq!(wakes_b.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn failed_route_resolution_rolls_back_clipboard_transfer_owner() {
+    let app = rune::App::new(rune::AppSpec::new(
+        "clip-test",
+        (80.0, 60.0),
+        || (),
+        |_, _| rune::el(),
+    ));
+    let window = rune::open_window(rune::WindowSpec::from_app("clip-fail", app));
+    let transfer = Transfer::stub_for_test(Status {
+        backend: "wayland",
+        shared: false,
+        own: false,
+        data_control: None,
+        unsupported: Some(Unsupported::NoSharedDisplay),
+        x11: false,
+    });
+    transfer.attach_owner_unpruned(window.clone(), windows::DIRECT);
+    transfer.attach_owner_unpruned(window, windows::CLIPBOARD);
+    assert!(transfer.has_owner("clip-fail", windows::CLIPBOARD));
+
+    let err = resolve_route(&transfer, "clip-fail").expect_err("no route on stub");
+    assert!(matches!(err, Error::Unsupported(_)));
+    assert!(
+        !transfer.has_owner("clip-fail", windows::CLIPBOARD),
+        "failed route_of must roll back the CLIPBOARD owner bit"
+    );
+    assert!(
+        transfer.has_owner("clip-fail", windows::DIRECT),
+        "other owners on the same window stay intact"
+    );
 }
 
 struct GateOffer {
@@ -136,8 +169,11 @@ fn concurrent_reads_of_the_same_offer_and_limit_share_one_platform_read() {
         calls: AtomicUsize::new(0),
         pending: Mutex::new(Vec::new()),
     });
-    let offer = SelectionOffer(gate.clone());
-    let inflight: Inflight = Arc::default();
+    let remote = RemoteOffer {
+        serial: 7,
+        offer: SelectionOffer(gate.clone()),
+        inflight: Inflight::default(),
+    };
     let limits = Limits {
         max_bytes: 64 << 10,
         ..Limits::default()
@@ -147,9 +183,7 @@ fn concurrent_reads_of_the_same_offer_and_limit_share_one_platform_read() {
     for _ in 0..3 {
         let g = got.clone();
         read_theirs(
-            7,
-            &offer,
-            &inflight,
+            &remote,
             "text/uri-list",
             limits,
             Box::new(move |r| g.lock().expect("lock").push(r)),

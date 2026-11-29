@@ -183,3 +183,29 @@ fn detach_clears_queued_changes_and_pending_reads() {
     assert!(s.heard.is_empty());
     assert!(clip.0.reads.borrow().is_empty());
 }
+
+#[test]
+fn failed_attach_leaves_clipboard_handle_unattached() {
+    let app = rune::App::new(rune::AppSpec::new(
+        "clip-attach-fail",
+        (80.0, 60.0),
+        S::default,
+        |_, _| rune::el(),
+    ));
+    let app_handle = app.handle();
+    let window = rune::open_window(rune::WindowSpec::from_app("clip-closed", app));
+    let clip = Clipboard::<S>::new();
+
+    assert!(clip.attach(&window, &app_handle).is_err());
+    assert!(clip.0.window_key.borrow().is_none());
+    assert!(clip.0.poster.borrow().is_none());
+    assert_eq!(
+        clip.read(
+            Selection::Clipboard,
+            &["text/plain"],
+            Limits::default(),
+            |_, _, _| {}
+        ),
+        Err(Error::NotAttached)
+    );
+}

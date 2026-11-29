@@ -86,6 +86,7 @@ pub(crate) trait Sink {
 }
 
 struct Win {
+    id: u64,
     key: String,
     handle: WindowHandle,
     sink: Weak<dyn Sink>,
@@ -95,6 +96,7 @@ struct Win {
 /// The drag this process started.
 struct Out {
     id: u64,
+    win_id: u64,
     window: String,
     token: Option<String>,
     payload: Option<Rc<dyn Any>>,
@@ -104,20 +106,30 @@ struct Out {
     wl: wayland::OutState,
 }
 
+struct PosterSlot {
+    id: u64,
+    key: String,
+    poster: Poster,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct Posters(Arc<Mutex<Vec<(String, Poster)>>>);
+pub(crate) struct Posters(Arc<Mutex<Vec<PosterSlot>>>);
 
 impl Posters {
-    pub(crate) fn set(&self, key: &str, poster: Poster) {
+    pub(crate) fn set(&self, id: u64, key: &str, poster: Poster) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|(k, _)| k != key);
-        all.push((key.to_owned(), poster));
+        all.retain(|slot| slot.id != id && slot.key != key);
+        all.push(PosterSlot {
+            id,
+            key: key.to_owned(),
+            poster,
+        });
     }
 
-    pub(crate) fn remove(&self, key: &str) -> bool {
+    pub(crate) fn remove(&self, id: u64) -> bool {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let before = all.len();
-        all.retain(|(k, _)| k != key);
+        all.retain(|slot| slot.id != id);
         all.len() != before
     }
 
@@ -126,16 +138,16 @@ impl Posters {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .map(|(_, p)| p.clone())
+            .map(|slot| slot.poster.clone())
             .collect()
     }
 
-    /// The poster of window `key`: a window attached earlier may be closed, and never polls.
-    fn of(&self, key: &str) -> Option<Poster> {
+    /// The poster of handle `id`: a window attached earlier may be closed, and never polls.
+    fn of(&self, id: u64) -> Option<Poster> {
         let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.iter()
-            .find(|(attached, _)| attached == key)
-            .map(|(_, poster)| poster.clone())
+            .find(|slot| slot.id == id)
+            .map(|slot| slot.poster.clone())
     }
 
     fn wake_all(&self) {
@@ -197,108 +209,158 @@ pub struct TestRoute {
     pub as_if_no_data_control: bool,
 }
 
-pub(crate) fn attach(
-    window: &WindowHandle,
-    sink: Weak<dyn Sink>,
-    core: Weak<dyn Any>,
-    poster: Poster,
-    #[cfg(any(test, feature = "test-support"))] test: TestRoute,
-) -> Result<Status, Error> {
-    let fresh = HUB.with(|h| h.borrow().is_none());
-    if fresh {
-        let wants = Wants {
-            #[cfg(any(test, feature = "test-support"))]
-            as_if_no_shared_display: test.as_if_no_shared_display,
-            #[cfg(any(test, feature = "test-support"))]
-            as_if_no_data_control: test.as_if_no_data_control,
-            ..Wants::default()
-        };
-        let (t, _) = Transfer::attach_for(window, wants, windows::DND)?;
-        let posters = Posters::default();
-        let wake = posters.clone();
-        let sub = t.subscribe(move || wake.wake_all());
-        let x11 = match t.x11() {
-            Some(x) => {
-                let wake = posters.clone();
-                let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.wake_all());
-                Some(x11::install(&t, x, notify)?)
-            }
-            None => None,
-        };
-        if let Some(conn) = t.shared_conn() {
-            let wake = posters.clone();
-            wayland::set_notify(conn, Arc::new(move || wake.wake_all()));
-        }
-        t.before_shutdown(Box::new(|_| teardown()));
-        HUB.with(|h| {
-            *h.borrow_mut() = Some(Hub {
-                transfer: t,
-                sub,
-                wins: Vec::new(),
-                posters,
-                wl_in: None,
-                out: None,
-                x11,
-                next: 1,
-            });
-        });
+pub(crate) struct Attach<'a> {
+    pub(crate) window: &'a WindowHandle,
+    pub(crate) id: u64,
+    pub(crate) sink: Weak<dyn Sink>,
+    pub(crate) core: Weak<dyn Any>,
+    pub(crate) poster: Poster,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test: TestRoute,
+}
+
+fn finish_or_rollback<T>(t: &Transfer, key: &str, result: Result<T, Error>) -> Result<T, Error> {
+    if result.is_err() {
+        t.detach_for(key, windows::DND);
     }
-    let key = window.key().to_owned();
-    let xid = window
+    result
+}
+
+fn init_hub(
+    window: &WindowHandle,
+    #[cfg(any(test, feature = "test-support"))] test: TestRoute,
+) -> Result<Hub, Error> {
+    let wants = Wants {
+        #[cfg(any(test, feature = "test-support"))]
+        as_if_no_shared_display: test.as_if_no_shared_display,
+        #[cfg(any(test, feature = "test-support"))]
+        as_if_no_data_control: test.as_if_no_data_control,
+        ..Wants::default()
+    };
+    let (t, _) = Transfer::attach_for(window, wants, windows::DND)?;
+    let posters = Posters::default();
+    let wake = posters.clone();
+    let sub = t.subscribe(move || wake.wake_all());
+    let x11 = match t.x11() {
+        Some(x) => {
+            let wake = posters.clone();
+            let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.wake_all());
+            Some(finish_or_rollback(
+                &t,
+                window.key(),
+                x11::install(&t, x, notify),
+            )?)
+        }
+        None => None,
+    };
+    if let Some(conn) = t.shared_conn() {
+        let wake = posters.clone();
+        wayland::set_notify(conn, Arc::new(move || wake.wake_all()));
+    }
+    t.before_shutdown(Box::new(|_| teardown()));
+    Ok(Hub {
+        transfer: t,
+        sub,
+        wins: Vec::new(),
+        posters,
+        wl_in: None,
+        out: None,
+        x11,
+        next: 1,
+    })
+}
+
+fn window_xid(window: &WindowHandle) -> Option<u32> {
+    window
         .with_raw_handle(|h| match h.as_raw() {
             RawWindowHandle::Xlib(w) => Some(w.window as u32),
             RawWindowHandle::Xcb(w) => Some(w.window.get()),
             _ => None,
         })
         .ok()
-        .flatten();
-    with(|hub| {
-        // Rune recreates a window's native side (a Wayland hide and show): keep one entry.
-        hub.wins
-            .retain(|w| w.key != key && w.sink.strong_count() > 0);
-        hub.wins.push(Win {
-            key: key.clone(),
-            handle: window.clone(),
-            sink,
-            core,
-        });
-        hub.posters.set(&key, poster);
-        if !fresh {
-            let _ = Transfer::attach_for(window, Wants::default(), windows::DND);
-        }
-        if let (Some(x), Some(xid)) = (hub.transfer.x11(), xid) {
-            x11::add_window(x, &key, xid);
-        }
-        status(&hub.transfer)
-    })
-    .ok_or(Error::NotAttached)
+        .flatten()
 }
 
-pub(crate) fn detach(key: &str) -> bool {
-    with(|hub| detach_window(hub, key)).unwrap_or(false)
+fn register_window(hub: &mut Hub, req: Attach<'_>, xid: Option<u32>, fresh: bool) -> Status {
+    let key = req.window.key().to_owned();
+    prune_dead(hub);
+    // Rune recreates a window's native side (a Wayland hide and show): keep one entry.
+    hub.wins.retain(|w| w.id != req.id && w.key != key);
+    hub.wins.push(Win {
+        id: req.id,
+        key: key.clone(),
+        handle: req.window.clone(),
+        sink: req.sink,
+        core: req.core,
+    });
+    hub.posters.set(req.id, &key, req.poster);
+    if !fresh {
+        let _ = Transfer::attach_for(req.window, Wants::default(), windows::DND);
+    }
+    if let (Some(x), Some(xid)) = (hub.transfer.x11(), xid) {
+        x11::add_window(x, &key, xid);
+    }
+    status(&hub.transfer)
 }
 
-fn detach_window(hub: &mut Hub, key: &str) -> bool {
-    let before = hub.wins.len();
-    hub.wins.retain(|w| w.key != key);
-    let had_win = hub.wins.len() != before;
-    let had_poster = hub.posters.remove(key);
+pub(crate) fn attach(req: Attach<'_>) -> Result<Status, Error> {
+    let fresh = HUB.with(|h| h.borrow().is_none());
+    if fresh {
+        let hub = init_hub(
+            req.window,
+            #[cfg(any(test, feature = "test-support"))]
+            req.test,
+        )?;
+        HUB.with(|h| *h.borrow_mut() = Some(hub));
+    }
+    let xid = window_xid(req.window);
+    with(|hub| register_window(hub, req, xid, fresh)).ok_or(Error::NotAttached)
+}
+
+pub(crate) fn detach(id: u64, window_key: Option<&str>) -> bool {
+    with(|hub| detach_window(hub, id, window_key)).unwrap_or(false)
+}
+
+fn take_win(hub: &mut Hub, id: u64) -> Option<String> {
+    let pos = hub.wins.iter().position(|w| w.id == id)?;
+    Some(hub.wins.remove(pos).key)
+}
+
+fn stop_outgoing(transfer: &Transfer, out: &Out) {
+    if out.x11 {
+        if let Some(x) = transfer.x11() {
+            x11::cancel(x, out.id);
+        }
+    } else if let Some(conn) = transfer.shared_conn() {
+        wayland::end(conn, out.id);
+    }
+}
+
+fn detach_key_resources(hub: &mut Hub, key: &str) -> bool {
+    if hub.wins.iter().any(|w| w.key == key) {
+        return false;
+    }
     if hub.wl_in.as_ref().is_some_and(|(w, _)| w == key) {
         hub.wl_in = None;
-    }
-    if let Some(out) = hub.out.take_if(|o| o.window == key) {
-        if out.x11 {
-            if let Some(x) = hub.transfer.x11() {
-                x11::cancel(x, out.id);
-            }
-        } else if let Some(conn) = hub.transfer.shared_conn() {
-            wayland::end(conn, out.id);
-        }
     }
     if let Some(x) = hub.transfer.x11() {
         x11::remove_window(x, key);
     }
-    let had_transfer = hub.transfer.detach_for(key, windows::DND);
+    hub.transfer.detach_for(key, windows::DND)
+}
+
+fn detach_window(hub: &mut Hub, id: u64, window_key: Option<&str>) -> bool {
+    let removed_key = take_win(hub, id);
+    let had_win = removed_key.is_some();
+    let had_poster = hub.posters.remove(id);
+    if let Some(out) = hub.out.take_if(|o| o.win_id == id) {
+        stop_outgoing(&hub.transfer, &out);
+    }
+    let key = removed_key.as_deref().or(window_key);
+    let had_transfer = match key {
+        Some(k) if had_win || had_poster => detach_key_resources(hub, k),
+        _ => false,
+    };
     had_win || had_poster || had_transfer
 }
 
@@ -312,17 +374,14 @@ pub(crate) fn attached_count() -> usize {
 }
 
 fn prune_dead(hub: &mut Hub) {
-    let mut dead = Vec::new();
-    hub.wins.retain(|w| {
-        if w.sink.strong_count() > 0 {
-            true
-        } else {
-            dead.push(w.key.clone());
-            false
-        }
-    });
-    for key in dead {
-        detach_window(hub, &key);
+    let dead: Vec<(u64, String)> = hub
+        .wins
+        .iter()
+        .filter(|w| w.sink.strong_count() == 0)
+        .map(|w| (w.id, w.key.clone()))
+        .collect();
+    for (id, key) in dead {
+        detach_window(hub, id, Some(&key));
     }
 }
 
@@ -343,12 +402,12 @@ fn status(t: &Transfer) -> Status {
     }
 }
 
-/// The core of window `key`, if it is of state type `S`.
-pub(crate) fn core<C: 'static>(key: &str) -> Option<Rc<C>> {
+/// The core of handle `id`, if it is of state type `C`.
+pub(crate) fn core<C: 'static>(id: u64) -> Option<Rc<C>> {
     with(|hub| {
         hub.wins
             .iter()
-            .find(|w| w.key == key)
+            .find(|w| w.id == id)
             .and_then(|w| w.core.upgrade())
             .and_then(|c| c.downcast::<C>().ok())
     })
@@ -581,7 +640,12 @@ pub(crate) fn local_payload(mimes: &[String]) -> Option<(String, Rc<dyn Any>)> {
     .flatten()
 }
 
-pub(crate) fn start_drag(key: &str, item: DragItem, mods: Mods) -> Result<(u64, Release), Error> {
+pub(crate) fn start_drag(
+    win_id: u64,
+    key: &str,
+    item: DragItem,
+    mods: Mods,
+) -> Result<(u64, Release), Error> {
     if item.is_empty() {
         return Err(Error::Refused("a drag with nothing to carry"));
     }
@@ -600,7 +664,7 @@ pub(crate) fn start_drag(key: &str, item: DragItem, mods: Mods) -> Result<(u64, 
         let window = hub
             .wins
             .iter()
-            .find(|w| w.key == key)
+            .find(|w| w.id == win_id)
             .map(|w| w.handle.clone())
             .ok_or(Error::NotAttached)?;
         if let Some(x) = hub.transfer.x11() {
@@ -623,6 +687,7 @@ pub(crate) fn start_drag(key: &str, item: DragItem, mods: Mods) -> Result<(u64, 
     with(|hub| {
         hub.out = Some(Out {
             id,
+            win_id,
             window: key.to_owned(),
             token,
             payload: item.local.clone(),
@@ -635,9 +700,8 @@ pub(crate) fn start_drag(key: &str, item: DragItem, mods: Mods) -> Result<(u64, 
     if let Some(icon) = item.icon.clone()
         && let Some(posters) = with(|hub| hub.posters.clone())
     {
-        let window = key.to_owned();
         let done = Box::new(move |image| {
-            if let Some(p) = posters.of(&window) {
+            if let Some(p) = posters.of(win_id) {
                 p(Job::Icon { id, image });
             }
         });
@@ -677,18 +741,11 @@ pub(crate) fn released() {
 pub(crate) fn cancel_drag() {
     let ended = with(|hub| {
         let out = hub.out.take()?;
-        if out.x11 {
-            if let Some(x) = hub.transfer.x11() {
-                x11::cancel(x, out.id);
-            }
-        } else if let Some(conn) = hub.transfer.shared_conn() {
-            // Destroying the source ends the drag; its own events stop with it.
-            wayland::end(conn, out.id);
-        }
+        stop_outgoing(&hub.transfer, &out);
         let sink = hub
             .wins
             .iter()
-            .find(|w| w.key == out.window)
+            .find(|w| w.id == out.win_id)
             .and_then(|w| w.sink.upgrade())?;
         Some((sink, out.id))
     })
