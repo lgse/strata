@@ -166,7 +166,7 @@ fn code_preview_context_menu_copies_selects_and_dismisses_cleanly() {
                 vec![("copy".into(), false), ("select-all".into(), true)]
             );
 
-            click_key(&mut host, "menu-item1");
+            click_key(&mut host, "menu-item-select-all");
             assert!(!host.app().menu.state.is_open());
             assert_eq!(focused_key(&mut host).as_deref(), Some(CODE_KEY));
 
@@ -175,7 +175,7 @@ fn code_preview_context_menu_copies_selects_and_dismisses_cleanly() {
                 menu_items(&host),
                 vec![("copy".into(), true), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             assert!(!host.app().menu.state.is_open());
             assert_eq!(clipboard_text(&mem).as_deref(), Some(body));
             assert_eq!(focused_key(&mut host).as_deref(), Some(CODE_KEY));
@@ -256,7 +256,7 @@ fn code_preview_multiline_keyboard_selection_survives_context_menu() {
 
             // Right-click -> Copy copies the full two-line selection and preserves it.
             secondary_click_at(&mut host, cx, cy);
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             assert_eq!(clipboard_text(&mem).as_deref(), Some(expected));
             assert_eq!(code_keyboard_text(host.app()).as_deref(), Some(expected));
         },
@@ -334,7 +334,7 @@ fn code_preview_gutter_line_selection_copies_via_context_menu_and_shortcut() {
 
             // Right-click -> Copy copies lines 1..=3 cleanly and keeps the selection.
             secondary_click_at(&mut host, cx, cy);
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             assert_eq!(clipboard_text(&mem).as_deref(), Some(expected));
             assert_eq!(code_keyboard_text(host.app()).as_deref(), Some(expected));
         },
@@ -411,7 +411,7 @@ fn stale_preview_context_menu_ignores_switched_or_closed_preview() {
                 super::super::session::close(app, tx);
             });
             while host.turn() {}
-            click_key(&mut host, "menu-item1");
+            click_key(&mut host, "menu-item-select-all");
             assert!(!host.app().menu.state.is_open());
             assert!(!host.app().preview.enabled);
             assert!(!super::super::owns_focus(host.app()));
@@ -437,7 +437,7 @@ fn document_preview_context_menu_works_in_prose_and_tables() {
                 menu_items(&host),
                 vec![("copy".into(), false), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item1");
+            click_key(&mut host, "menu-item-select-all");
             assert_eq!(
                 focused_key(&mut host).as_deref(),
                 Some(document::DOCUMENT_KEY)
@@ -448,7 +448,7 @@ fn document_preview_context_menu_works_in_prose_and_tables() {
                 menu_items(&host),
                 vec![("copy".into(), true), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             let copied_all = clipboard_text(&mem).unwrap_or_default();
             assert!(copied_all.contains("Intro paragraph."));
             assert!(copied_all.contains("Alpha"));
@@ -477,7 +477,7 @@ fn document_preview_context_menu_works_in_prose_and_tables() {
                 menu_items(&host),
                 vec![("copy".into(), true), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             assert_eq!(clipboard_text(&mem).as_deref(), Some("Alpha"));
         },
     );
@@ -506,7 +506,7 @@ fn pdf_preview_context_menu_copies_and_selects_all() {
                 menu_items(&host),
                 vec![("copy".into(), false), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item1");
+            click_key(&mut host, "menu-item-select-all");
             assert_eq!(focused_key(&mut host).as_deref(), Some(pdf::PDF_KEY));
 
             secondary_click_at(&mut host, px, py);
@@ -514,7 +514,7 @@ fn pdf_preview_context_menu_copies_and_selects_all() {
                 menu_items(&host),
                 vec![("copy".into(), true), ("select-all".into(), true)]
             );
-            click_key(&mut host, "menu-item0");
+            click_key(&mut host, "menu-item-copy");
             assert_eq!(clipboard_text(&mem).as_deref(), Some("Hello PDF"));
         },
     );
@@ -807,7 +807,7 @@ fn document_preview_context_menu_keeps_drawer_focused_and_selection_visible() {
                 while_open.contains("First paragraph") && while_open.contains("Second paragraph")
             );
 
-            click_key_recording(&mut host, "menu-item0", &mut multi_trace);
+            click_key_recording(&mut host, "menu-item-copy", &mut multi_trace);
             let copied = clipboard_text(&mem).unwrap_or_default();
             assert!(copied.contains("First paragraph") && copied.contains("Second paragraph"));
             assert!(live_selected_text(&mut host).is_some());

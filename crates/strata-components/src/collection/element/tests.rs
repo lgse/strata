@@ -189,6 +189,13 @@ fn collection(s: &Host) -> Collection<Host> {
         |s: &Host| s.version,
     )
     .name("Files")
+    .announce(|_: &Host, a| {
+        if a.selected > 1 {
+            format!("{} items selected", a.selected)
+        } else {
+            String::new()
+        }
+    })
     .label(Slot::pure(move |_: &Host, rcx| {
         built.set(built.get() + 1);
         rune::text(rcx.entry.name.to_owned())
@@ -1616,6 +1623,38 @@ fn the_status_line_changes_with_the_selection_not_the_listing() {
         status(&rt),
         "20 items selected",
         "a listing change announces nothing"
+    );
+}
+
+#[test]
+fn collection_without_announce_emits_no_hardcoded_english() {
+    let host = Host::new(10);
+    let mut rt = Runtime::new(
+        host,
+        |s: &Host, _| {
+            Collection::new(
+                SCOPE,
+                |s: &Host| (&s.src, &s.coll),
+                |s: &mut Host| (&s.src, &mut s.coll),
+                |s: &Host| &s.look,
+                |s: &Host| s.version,
+            )
+            .build(s)
+        },
+        (400.0, 200.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        s.coll.selection.select_all(&s.src);
+    });
+    rt.frame(1.0 / 60.0);
+    let status = element(&rt, STATUS)
+        .and_then(|e| e.text)
+        .unwrap_or_default();
+    assert_eq!(
+        status, "",
+        "Collection must not synthesize hardcoded English when announce is unset"
     );
 }
 

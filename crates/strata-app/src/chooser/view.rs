@@ -2,13 +2,13 @@
 
 use std::rc::Rc;
 
-use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, col, el, icon, row, text, text_input};
+use rune::{El, KeyEvent, LiveRegion, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Spinner};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
     self, Keys as KeyLabels, Map,
-    bindings::{CHOOSE_FOLDER, ENTER, OPEN, RENAME},
+    bindings::{CHOOSE_FOLDER, ENTER, ESCAPE_ANY, OPEN, RENAME},
     label_in_map,
 };
 use strata_kit::{icons::IconName, look::Look};
@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     App, buttons,
+    commands::{self, Situation},
     location::labels::with_keys,
     portal::{ChooserKind, DestinationCheck},
     shell,
@@ -157,24 +158,24 @@ fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .active
         .as_ref()
         .is_some_and(|active| active.name.is_composing());
-    if composing || ev.mods != Mods::default() {
+    if composing {
         return false;
     }
-    match ev.key {
-        Key::Enter => {
-            if !tx.key_repeat() {
-                accept::accept(app, tx);
-            }
-            true
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at, tx).untyped();
+    if press.is(ENTER) {
+        if !tx.key_repeat() {
+            accept::accept(app, tx);
         }
-        Key::Escape => {
-            if !tx.key_repeat() {
-                escape_name(app, tx);
-            }
-            true
-        }
-        _ => false,
+        return true;
     }
+    if press.is(ESCAPE_ANY) {
+        if !tx.key_repeat() {
+            escape_name(app, tx);
+        }
+        return true;
+    }
+    false
 }
 
 fn escape_name(app: &mut App, tx: &mut Tx) {

@@ -1638,5 +1638,19 @@
   "Open and Save dialogs, with your familiar Strata views.": "Diálogos de Abrir y Guardar con las vistas habituales de Strata.",
   "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Solo afecta a las aplicaciones que usan el portal FileChooser del escritorio. Requiere xdg-desktop-portal. Cambiar este ajuste reinicia el servicio de portal; cierre antes cualquier diálogo de archivos abierto. Su gestor de archivos predeterminado y otros portales no cambian.",
   "Not now": "Ahora no",
-  "Configuring Strata and restarting the portal service…": "Configurando Strata y reiniciando el servicio de portal…"
+  "Configuring Strata and restarting the portal service…": "Configurando Strata y reiniciando el servicio de portal…",
+  "Back history": "Historial de retroceso",
+  "Context menu": "Menú contextual",
+  "DIMENSIONS": "DIMENSIONES",
+  "CAMERA": "CÁMARA",
+  "LENS": "OBJETIVO",
+  "FOCAL LENGTH": "DISTANCIA FOCAL",
+  "SHUTTER SPEED": "VELOCIDAD DE OBTURACIÓN",
+  "ISO": "ISO",
+  "GPS COORDINATES": "COORDENADAS GPS",
+  "N/A": "N/D",
+  "Accepted": "Aceptado",
+  "Rejected": "Rechazado",
+  "Partially accepted": "Aceptado parcialmente",
+  "Outcome unknown": "Resultado desconocido"
 }

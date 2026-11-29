@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
-use super::model::{ActionId, MenuModel};
+use super::model::{ActionId, MenuModel, Section, items};
 use crate::contract::{EntryId, Point};
 use crate::scroll::{Bar, BarMode};
 
@@ -129,15 +129,9 @@ impl ContextMenuState {
 
     pub fn update_model(&mut self, model: MenuModel) {
         if let Some(open) = &mut self.open {
-            let keep = (1..=open.submenu.len())
-                .take_while(|&n| {
-                    model
-                        .item_at(&open.submenu[..n])
-                        .is_some_and(|i| i.submenu.is_some())
-                })
-                .count();
-            open.submenu.truncate(keep);
-            open.drain_bars_past(keep);
+            let remapped = remap_submenu_path(&open.model.sections, &model.sections, &open.submenu);
+            open.drain_bars_past(remapped.len());
+            open.submenu = remapped;
             open.model = model;
         }
     }
@@ -246,4 +240,37 @@ impl ContextMenuState {
         }));
         width
     }
+}
+
+fn remap_submenu_path(
+    mut old_sections: &[Section],
+    mut new_sections: &[Section],
+    path: &[usize],
+) -> Vec<usize> {
+    let mut remapped = Vec::with_capacity(path.len());
+    for &old_index in path {
+        let Some(old_item) = items(old_sections).nth(old_index) else {
+            break;
+        };
+        let occurrence = items(old_sections)
+            .take(old_index)
+            .filter(|i| i.submenu.is_some() && i.action == old_item.action)
+            .count();
+        let found = items(new_sections)
+            .enumerate()
+            .filter(|(_, i)| i.submenu.is_some() && i.action == old_item.action)
+            .nth(occurrence);
+        let Some((new_index, new_item)) = found else {
+            break;
+        };
+        remapped.push(new_index);
+        let (Some(old_sub), Some(new_sub)) =
+            (old_item.submenu.as_deref(), new_item.submenu.as_deref())
+        else {
+            break;
+        };
+        old_sections = old_sub;
+        new_sections = new_sub;
+    }
+    remapped
 }

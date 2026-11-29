@@ -609,3 +609,64 @@ fn provider_descriptions_appear_on_entry_accesskit_nodes_and_clear_on_withdrawal
         },
     );
 }
+
+#[test]
+fn hub_messages_localize_outcomes_and_disconnects_in_french() {
+    crate::test_support::hosted_after(
+        "file_providers::tests",
+        "hub_messages_localize_outcomes_and_disconnects_in_french",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("settings dir")).expect("create dir");
+            std::fs::write(file, "language = \"fr\"\n").expect("write settings");
+        },
+        |_host| {
+            let empty = Reply::default();
+            assert_eq!(
+                activation_summary("cloud", empty.clone()),
+                rust_i18n::t!(
+                    "%{provider}: The provider did not report an outcome.",
+                    locale = "fr",
+                    provider = "cloud"
+                )
+            );
+
+            let unknown = Reply {
+                message: "details".to_owned(),
+                outcome: Some(
+                    serde_json::from_value(serde_json::json!({
+                        "status": "unknown",
+                        "accepted": 2,
+                        "total": 5,
+                        "job": "job-9"
+                    }))
+                    .expect("valid outcome"),
+                ),
+                ..empty
+            };
+            let summary = activation_summary("cloud", unknown);
+            let fr_unknown = rust_i18n::t!("Outcome unknown", locale = "fr");
+            let fr_job = rust_i18n::t!("Job: %{job}", locale = "fr", job = "job-9");
+            assert!(summary.contains(fr_unknown.as_ref()), "{summary}");
+            assert!(summary.contains(fr_job.as_ref()), "{summary}");
+            assert!(summary.contains("2/5"), "{summary}");
+
+            assert_eq!(
+                disconnected_message("cloud", true),
+                rust_i18n::t!(
+                    "%{provider}: The provider disconnected before this action was sent.",
+                    locale = "fr",
+                    provider = "cloud"
+                )
+            );
+            assert_eq!(
+                disconnected_message("cloud", false),
+                rust_i18n::t!(
+                    "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.",
+                    locale = "fr",
+                    provider = "cloud"
+                )
+            );
+        },
+    );
+}

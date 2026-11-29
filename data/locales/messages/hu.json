@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "Az %{escape} megszakítja, a %{backspace} pedig eltávolítja a művelet összes billentyűjét.",
   "“%{group}” has no key, so this action cannot run.": "A(z) „%{group}” nem rendelkezik billentyűvel, így ez a művelet nem futtatható.",
   "Custom action %{number}": "%{number}. egyéni művelet",
-  "Volume": "Hangerő"
+  "Volume": "Hangerő",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} mp",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: A fájlszolgáltató foglalt vagy nem érhető el. Ez a művelet nem lett elküldve.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (legalább %{accepted}/%{total} elfogadva)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Feladat: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: A szolgáltató nem jelentett eredményt.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: A szolgáltató bontotta a kapcsolatot, mielőtt ez a művelet elküldésre került.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: A szolgáltató bontotta a kapcsolatot. A műveletet lehet, hogy már elfogadta; ellenőrizze az állapotát, mielőtt újra megpróbálná."
 }

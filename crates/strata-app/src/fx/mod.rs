@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{
+    Color,
     compose::{Compositor, DeviceKey, Frame},
     render::{EffectPhase, EffectSite, Instance, KIND_EFFECT},
 };
 use rune_fx::{
     ElectricParams, ElectricStyle, FireParams, Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot,
-    Shape, rgb,
+    Rgb, Shape,
 };
+use rune_kit::syntax::Syntax;
+use strata_kit::look::Look;
 
 #[cfg(test)]
 mod tests;
@@ -96,22 +99,34 @@ impl SlotParams {
     }
 }
 
-pub(crate) struct FxCompositor {
+pub(crate) struct FxCompositor<S = crate::App> {
     gpu: Option<GpuFx>,
     active: bool,
     animating: bool,
+    look: Option<fn(&S) -> &Look>,
 }
 
-impl FxCompositor {
+impl<S> FxCompositor<S> {
+    #[cfg(test)]
     pub(crate) const fn new() -> Self {
         Self {
             gpu: None,
             active: false,
             animating: false,
+            look: None,
         }
     }
 
-    fn flush_on_idle<S: 'static>(&mut self, f: &Frame<'_, S>) {
+    pub(crate) const fn with_look(look: fn(&S) -> &Look) -> Self {
+        Self {
+            gpu: None,
+            active: false,
+            animating: false,
+            look: Some(look),
+        }
+    }
+
+    fn flush_on_idle(&mut self, f: &Frame<'_, S>) {
         if !self.active {
             return;
         }
@@ -170,9 +185,10 @@ impl FxCompositor {
     }
 }
 
-impl<S: 'static> Compositor<S> for FxCompositor {
+impl<S: 'static> Compositor<S> for FxCompositor<S> {
     fn render(&mut self, f: &mut Frame<'_, S>) {
-        let slots = collect_slots(&f.rt.instances, &f.rt.marks);
+        let look = self.look.map(|get| get(&f.rt.state));
+        let slots = collect_slots(&f.rt.instances, &f.rt.marks, look);
         if slots.is_empty() {
             self.flush_on_idle(f);
             self.active = false;
@@ -238,14 +254,18 @@ impl<S: 'static> Compositor<S> for FxCompositor {
 }
 
 /// Scans `instances` for recognized `KIND_EFFECT` slots and decodes them into `rune-fx` layers.
-pub(crate) fn collect_slots(instances: &[Instance], marks: &[u32]) -> Vec<DecodedSlot> {
+pub(crate) fn collect_slots(
+    instances: &[Instance],
+    marks: &[u32],
+    look: Option<&Look>,
+) -> Vec<DecodedSlot> {
     let mut out = Vec::new();
     for (idx, inst) in instances.iter().enumerate() {
         if inst.params[1] != KIND_EFFECT {
             continue;
         }
         let mark = decode_mark(inst, marks.get(idx).copied().unwrap_or(0));
-        let Some(layer) = decode_layer(mark, inst) else {
+        let Some(layer) = decode_layer(mark, inst, look) else {
             continue;
         };
         let placement = FxSlot::default()
@@ -276,9 +296,18 @@ fn decode_mark(inst: &Instance, fallback: u32) -> u32 {
 }
 
 /// Decodes one `KIND_EFFECT` instance into a `rune-fx` layer based on its `mark` and `effect_data`.
-pub(crate) fn decode_layer(mark: u32, inst: &Instance) -> Option<FxLayer> {
+pub(crate) fn decode_layer(mark: u32, inst: &Instance, look: Option<&Look>) -> Option<FxLayer> {
     let p = SlotParams::from_instance(inst)?;
-    let (fx, shape, seed_offset) = decode_plasma_electric_layer(mark, &p)?;
+    let fallback;
+    let look = match look {
+        Some(look) => look,
+        None => {
+            fallback = Look::fallback(!p.is_light);
+            &fallback
+        }
+    };
+    let palette = ElectricPalette::from_look(look, p.is_light);
+    let (fx, shape, seed_offset) = decode_plasma_electric_layer(mark, &p, palette)?;
     Some(
         fx.on(shape)
             .at(p.time)
@@ -287,7 +316,11 @@ pub(crate) fn decode_layer(mark: u32, inst: &Instance) -> Option<FxLayer> {
     )
 }
 
-fn decode_plasma_electric_layer(mark: u32, p: &SlotParams) -> Option<(Fx, Shape, u32)> {
+fn decode_plasma_electric_layer(
+    mark: u32,
+    p: &SlotParams,
+    palette: ElectricPalette,
+) -> Option<(Fx, Shape, u32)> {
     match mark {
         MARK_PLASMA_BORDER => Some((
             Fx::fire(plasma_border_params(p.intensity, p.is_light)),
@@ -295,12 +328,12 @@ fn decode_plasma_electric_layer(mark: u32, p: &SlotParams) -> Option<(Fx, Shape,
             37,
         )),
         MARK_ELECTRIC_BORDER => Some((
-            Fx::electric(electric_border_params(p.intensity, p.is_light)),
+            Fx::electric(electric_border_params(p.intensity, p.is_light, palette)),
             card_shape(p.rect, p.radius),
             41,
         )),
         MARK_ELECTRIC_CHARGED => Some((
-            Fx::electric(electric_charged_params(p.intensity, p.is_light)),
+            Fx::electric(electric_charged_params(p.intensity, p.is_light, palette)),
             inset_border_shape(p.rect, p.radius),
             43,
         )),
@@ -308,13 +341,50 @@ fn decode_plasma_electric_layer(mark: u32, p: &SlotParams) -> Option<(Fx, Shape,
         | MARK_ELECTRIC_ARC_SE => {
             let (a, b) = arc_endpoints(mark, p.rect);
             Some((
-                Fx::electric(electric_arc_params(a, b, p.intensity, p.is_light)),
+                Fx::electric(electric_arc_params(a, b, p.intensity, p.is_light, palette)),
                 Shape::rounded(p.rect[0], p.rect[1], p.rect[2], p.rect[3], 0.0),
                 47,
             ))
         }
         _ => None,
     }
+}
+
+/// Theme-derived colours for electric effects, reading only `Kit` and `Look` tokens.
+#[derive(Clone, Copy)]
+struct ElectricPalette {
+    border: Rgb,
+    arc: Rgb,
+    charged: Rgb,
+    core: Rgb,
+    cool: Rgb,
+}
+
+impl ElectricPalette {
+    fn from_look(look: &Look, is_light: bool) -> Self {
+        let c = &look.kit.c;
+        let accent = c.bg_accent;
+        let focus = c.border_focus;
+        let border = accent.mix(focus, 0.35);
+        let arc = focus.mix(accent, 0.25);
+        let core_mix = if is_light { 0.72 } else { 0.85 };
+        let core = border.mix(c.white, core_mix);
+        let cool = look
+            .syntax
+            .color(Syntax::Keyword)
+            .mix(look.glow.color, 0.35);
+        Self {
+            border: to_rgb(border),
+            arc: to_rgb(arc),
+            charged: to_rgb(accent),
+            core: to_rgb(core),
+            cool: to_rgb(cool),
+        }
+    }
+}
+
+fn to_rgb(color: Color) -> Rgb {
+    Rgb([color.r, color.g, color.b])
 }
 
 fn arc_endpoints(mark: u32, [x, y, w, h]: [f32; 4]) -> ([f32; 2], [f32; 2]) {
@@ -361,12 +431,16 @@ fn plasma_border_params(intensity: f32, is_light: bool) -> FireParams {
     }
 }
 
-fn electric_border_params(intensity: f32, is_light: bool) -> ElectricParams {
+fn electric_border_params(
+    intensity: f32,
+    is_light: bool,
+    palette: ElectricPalette,
+) -> ElectricParams {
     ElectricParams {
         style: ElectricStyle::Border,
-        color: rgb(0x3ea6ff),
-        core: rgb(0xf2fbff),
-        cool: rgb(0xb04cff),
+        color: palette.border,
+        core: palette.core,
+        cool: palette.cool,
         amplitude: 6.5,
         frequency: 2.6,
         speed: 3.8,
@@ -383,12 +457,18 @@ fn electric_border_params(intensity: f32, is_light: bool) -> ElectricParams {
     }
 }
 
-fn electric_arc_params(a: [f32; 2], b: [f32; 2], intensity: f32, is_light: bool) -> ElectricParams {
+fn electric_arc_params(
+    a: [f32; 2],
+    b: [f32; 2],
+    intensity: f32,
+    is_light: bool,
+    palette: ElectricPalette,
+) -> ElectricParams {
     ElectricParams {
         style: ElectricStyle::Arc { a, b },
-        color: rgb(0x38b4ff),
-        core: rgb(0xf5fcff),
-        cool: rgb(0xc44dff),
+        color: palette.arc,
+        core: palette.core,
+        cool: palette.cool,
         amplitude: 9.5,
         frequency: 2.5,
         speed: 4.4,
@@ -405,12 +485,16 @@ fn electric_arc_params(a: [f32; 2], b: [f32; 2], intensity: f32, is_light: bool)
     }
 }
 
-fn electric_charged_params(intensity: f32, is_light: bool) -> ElectricParams {
+fn electric_charged_params(
+    intensity: f32,
+    is_light: bool,
+    palette: ElectricPalette,
+) -> ElectricParams {
     let base = ElectricParams::charged();
     ElectricParams {
-        color: rgb(0x479eff),
-        core: rgb(0xedf7ff),
-        cool: rgb(0x9b5cff),
+        color: palette.charged,
+        core: palette.core,
+        cool: palette.cool,
         intensity: base.intensity * (if is_light { 1.25 } else { 1.0 }) * intensity,
         glow: base.glow * 1.15,
         occlusion: if is_light { 0.72 } else { 0.14 },

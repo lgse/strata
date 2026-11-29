@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Placement, TextInput, popover};
 use strata_components::{
     controls::{
@@ -13,11 +13,18 @@ use strata_components::{
     scroll::{Bar, BarLook, BarMode, anchor},
 };
 use strata_core::i18n::{count, tr};
-use strata_desktop::settings::Preferences;
+use strata_desktop::{
+    keys::bindings::{DOWN, END_KEY, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS, HOME_KEY, UP},
+    settings::Preferences,
+};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{PageId, responsive::ResponsiveLayout, search_index::translated};
-use crate::{App, buttons, shell};
+use crate::{
+    App, buttons,
+    commands::{self, Situation},
+    shell,
+};
 
 pub(super) const PAGE_SCROLL: &str = "settings-page";
 pub(super) const SCROLLBAR_EDGE_INSET: f32 = 2.0;
@@ -706,7 +713,9 @@ fn choice_menu_key(
     tx: &mut Tx,
     (stops, anchor): (&[String], &str),
 ) -> bool {
-    if ev.key == Key::Escape {
+    let at_ctx = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at_ctx, tx).untyped();
+    if press.is(ESCAPE_ANY) {
         close_choice(app);
         tx.focus(anchor.to_owned(), true);
         return true;
@@ -717,14 +726,16 @@ fn choice_menu_key(
     let at = tx
         .focused()
         .and_then(|focused| stops.iter().position(|stop| stop == focused));
-    let next = match ev.key {
-        Key::Down => at.map_or(0, |i| if i == last { 0 } else { i + 1 }),
-        Key::Up => at.map_or(last, |i| if i == 0 { last } else { i - 1 }),
-        Key::Tab if ev.mods.shift => at.map_or(last, |i| if i == 0 { last } else { i - 1 }),
-        Key::Tab => at.map_or(0, |i| if i == last { 0 } else { i + 1 }),
-        Key::Home => 0,
-        Key::End => last,
-        _ => return false,
+    let next = if press.is(DOWN) || press.is(FOCUS_NEXT) {
+        at.map_or(0, |i| if i == last { 0 } else { i + 1 })
+    } else if press.is(UP) || press.is(FOCUS_PREVIOUS) {
+        at.map_or(last, |i| if i == 0 { last } else { i - 1 })
+    } else if press.is(HOME_KEY) {
+        0
+    } else if press.is(END_KEY) {
+        last
+    } else {
+        return false;
     };
     tx.focus(stops[next].clone(), true);
     true

@@ -599,3 +599,49 @@ fn duplicate_label_filters_and_choices_resolve_by_index_in_ui() {
         },
     );
 }
+
+#[test]
+fn chooser_name_field_honors_structural_escape_alias() {
+    run_chooser(
+        "chooser_name_field_honors_structural_escape_alias",
+        "",
+        |dir| {
+            let root = dir.canonicalize().expect("canonical root");
+            let kind = ChooserKind::SaveFile {
+                current_name: Some("report.txt".into()),
+            };
+            (chooser_request(root, kind, Vec::new()), None)
+        },
+        |mut host, chosen, _folder| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    active.name.focused = true;
+                }
+                tx.focus(super::NAME_KEY, true);
+            });
+            idle(&mut host);
+
+            press(&mut host, Key::Text("[".into()), ctrl());
+            assert!(
+                matches!(chosen.borrow().as_ref(), Some(Err(_))),
+                "structural Escape alias in chooser name field cancels the chooser"
+            );
+        },
+    );
+}

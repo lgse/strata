@@ -235,6 +235,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     )
     .name(title::<V>(app))
     .description(described::<V>(app))
+    .announce(|_: &App, a| crate::footer::selection_announcement(a))
     .settings(live_keys(app, single))
     .settings(live_pointer::<V>(app))
     .settings(autoscroll_settings(app))
@@ -288,6 +289,7 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
         |app: &App| app.filter.pane.version(),
     ))
     .name(tr(filter::pane::SEARCH_RESULTS))
+    .announce(|_: &App, a| crate::footer::selection_announcement(a))
     .settings(live_keys(app, single))
     .settings(live_pointer::<V>(app).missing_anchor_stays(true))
     .settings(autoscroll_settings(app))

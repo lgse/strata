@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "按 %{escape} 取消，按 %{backspace} 移除此動作的所有按鍵。",
   "“%{group}” has no key, so this action cannot run.": "“%{group}”沒有按鍵，因此無法執行此操作。",
   "Custom action %{number}": "自訂動作 %{number}",
-  "Volume": "音量"
+  "Volume": "音量",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} 秒",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}：檔案提供者正忙或無法使用，未傳送此動作。",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status}（至少已接受 %{accepted}/%{total}）",
+  "%{status} (%{accepted}/%{total})": "%{status}（%{accepted}/%{total}）",
+  "Job: %{job}": "工作：%{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}：提供者未回報結果。",
+  "%{provider}: %{message}": "%{provider}：%{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}：在傳送此動作前提供者已中斷連線。",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}：提供者已中斷連線。動作可能已被接受，請先檢查狀態再重試。"
 }

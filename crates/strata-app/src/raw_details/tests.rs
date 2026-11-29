@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+
+use rune::{Env, Runtime};
+use strata_kit::look::Look;
+use strata_preview::sandbox::raw_metadata::RawMetadata;
+
+use super::{default_rows, rows, section_el};
+use crate::test_support::hosted_after;
+
+const MODULE: &str = "raw_details::tests";
+
+fn sample_metadata() -> RawMetadata {
+    RawMetadata {
+        dimensions: Some((6000, 4000)),
+        camera: Some("Strata Camera".into()),
+        lens: Some("50mm f/1.8".into()),
+        focal_length: Some(50.0),
+        shutter_speed: Some(0.004),
+        iso: Some(400.0),
+        gps: Some((47.497913, 19.040236)),
+    }
+}
+
+fn collect_names(node: &serde_json::Value, out: &mut Vec<String>) {
+    if let Some(name) = node["name"].as_str()
+        && !name.is_empty()
+    {
+        out.push(name.to_owned());
+    }
+    if let Some(children) = node["children"].as_array() {
+        for child in children {
+            collect_names(child, out);
+        }
+    }
+}
+
+#[test]
+fn raw_details_localizes_headings_units_and_fallback_in_french() {
+    hosted_after(
+        MODULE,
+        "raw_details_localizes_headings_units_and_fallback_in_french",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("settings dir")).expect("create dir");
+            std::fs::write(file, "language = \"fr\"\n").expect("write settings");
+        },
+        |_host| {
+            let empty = default_rows();
+            let fr_na = rust_i18n::t!("N/A", locale = "fr");
+            assert_ne!(fr_na, "N/A");
+            assert!(
+                empty.iter().all(|(_, value)| value == fr_na.as_ref()),
+                "missing metadata must use localized N/A: {empty:?}"
+            );
+
+            let populated = rows(&sample_metadata());
+            assert_eq!(
+                populated[0].1,
+                rust_i18n::t!(
+                    "%{width} × %{height} pixels",
+                    locale = "fr",
+                    width = 6000,
+                    height = 4000
+                )
+            );
+            assert_eq!(
+                populated[3].1,
+                rust_i18n::t!("%{length} mm", locale = "fr", length = "50")
+            );
+            assert_eq!(
+                populated[4].1,
+                rust_i18n::t!("%{seconds} s", locale = "fr", seconds = "1/250")
+            );
+
+            let mut rt = Runtime::new(
+                populated,
+                |rows, _| section_el(&Look::fallback(true), "raw-section", rows, 120.0),
+                (400.0, 300.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(1.0 / 60.0);
+            let mut names = Vec::new();
+            collect_names(&rt.accessibility_json(), &mut names);
+            for key in [
+                "DIMENSIONS",
+                "CAMERA",
+                "LENS",
+                "FOCAL LENGTH",
+                "SHUTTER SPEED",
+                "ISO",
+                "GPS COORDINATES",
+            ] {
+                let expected = rust_i18n::t!(key, locale = "fr").into_owned();
+                assert!(
+                    names.contains(&expected),
+                    "expected localized heading {expected:?} for {key:?} in {names:?}"
+                );
+            }
+        },
+    );
+}

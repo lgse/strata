@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} cancela, e %{backspace} remove todas as teclas desta ação.",
   "“%{group}” has no key, so this action cannot run.": "“%{group}” não tem tecla, então esta ação não pode ser executada.",
   "Custom action %{number}": "Ação personalizada %{number}",
-  "Volume": "Volume"
+  "Volume": "Volume",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} s",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: O provedor de arquivos está ocupado ou indisponível. Esta ação não foi enviada.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (pelo menos %{accepted}/%{total} aceitos)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Tarefa: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: O provedor não informou um resultado.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: O provedor desconectou antes que esta ação fosse enviada.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: O provedor desconectou. A ação pode já ter sido aceita; verifique o estado antes de tentar novamente."
 }

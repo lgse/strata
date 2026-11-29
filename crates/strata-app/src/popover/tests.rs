@@ -342,4 +342,53 @@ fn a_press_on_its_blank_parts_keeps_the_keyboard() {
     });
 }
 
+#[test]
+fn popover_keys_follow_structural_escape_alias_and_ignore_typed_arrows() {
+    let name = "popover_keys_follow_structural_escape_alias_and_ignore_typed_arrows";
+    hosted_in(MODULE, "icons", name, |mut host| {
+        use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+        host.runtime().update(|app: &mut App, _| {
+            crate::shell::saved(app).change(|s| {
+                s.keymap.set_bindings(
+                    Map::Default,
+                    ESCAPE,
+                    vec![
+                        Binding::plain(DesktopKey::Escape),
+                        Binding::ctrl(DesktopKey::bracketleft),
+                    ],
+                );
+            });
+        });
+        idle(&mut host);
+
+        let _folder = many(&mut host);
+        open_popover(&mut host);
+        press(&mut host, Key::Right, Mods::default());
+        assert!(host.run_until(PATIENCE, |host| drawn(host, MAKE_DEFAULT)));
+        press(&mut host, Key::Tab, Mods::default());
+        assert_eq!(focused(&mut host).as_deref(), Some(MAKE_DEFAULT));
+
+        // Plain 'j' must NOT move focus inside a popover (untyped()).
+        press(&mut host, Key::Text("j".into()), Mods::default());
+        assert_eq!(
+            focused(&mut host).as_deref(),
+            Some(MAKE_DEFAULT),
+            "plain 'j' must not move focus inside popover"
+        );
+
+        // Structural Escape alias (Ctrl+[) closes the popover via KeyPress::is(ESCAPE_ANY).
+        press(
+            &mut host,
+            Key::Text("[".into()),
+            Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        );
+        assert_closed_to_the_button(&mut host, "structural Escape alias closes popover");
+    });
+}
+
 mod nested;

@@ -27,7 +27,7 @@ use rune::{
 };
 use strata_kit::look::Look;
 
-pub use a11y::{Announcement, Roles, default_announcement};
+pub use a11y::{Announcement, Roles};
 pub use keys::{
     ICON, LABEL, ROWS, STATUS, STUCK, VIEWPORT, entry_path, header_key, part_path, row_key,
     row_path, viewport_path,
@@ -477,7 +477,7 @@ impl<S: 'static> Collection<S> {
         self
     }
 
-    /// The status line's wording for a selection change: `default_announcement` by default.
+    /// The status line's wording for a selection change; empty unless supplied by the host.
     pub fn announce(mut self, f: impl Fn(&S, &Announcement) -> String + 'static) -> Self {
         self.cfg.announce = Some(Rc::new(f));
         self
@@ -774,7 +774,7 @@ impl<S: 'static> Collection<S> {
         let announcement = st.announcement();
         let line = match &cfg.announce {
             Some(f) => f(s, &announcement),
-            None => default_announcement(&announcement),
+            None => String::new(),
         };
         root = root.child(a11y::status(&line));
         if let Some(on_drop) = &cfg.on_drop

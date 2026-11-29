@@ -50,7 +50,7 @@ fn collect_slots_ignores_non_effect_and_unknown_marks() {
         1.0,
         [0.5, 1.0, 1.0, 1.0],
     );
-    assert!(collect_slots(&[regular, unknown], &[0, 0xDEAD_BEEF]).is_empty());
+    assert!(collect_slots(&[regular, unknown], &[0, 0xDEAD_BEEF], None).is_empty());
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn decode_layer_rejects_non_finite_zero_size_and_non_positive_inputs() {
         for (label, rect, radius, scale, uv) in invalid_cases {
             let inst = effect_instance(mark, rect, radius, scale, uv);
             assert!(
-                decode_layer(mark, &inst).is_none(),
+                decode_layer(mark, &inst, None).is_none(),
                 "decode_layer must reject {label} for mark {mark:#x}"
             );
         }
@@ -142,6 +142,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             1.0,
             data,
         ),
+        None,
     )
     .expect("plasma border decodes");
     assert!(plasma.is_animating());
@@ -160,6 +161,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             1.0,
             data,
         ),
+        None,
     )
     .expect("electric overload border decodes");
     assert!(border.is_animating());
@@ -177,6 +179,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             1.0,
             data,
         ),
+        None,
     )
     .expect("charged window perimeter decodes");
     assert!(charged.is_animating());
@@ -202,6 +205,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
         let layer = decode_layer(
             expected_mark,
             &effect_instance(expected_mark, rect, 0.0, 1.0, data),
+            None,
         )
         .expect("arc decodes");
         assert!(layer.is_animating());
@@ -215,6 +219,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
         let scaled = collect_slots(
             &[effect_instance(expected_mark, scaled_rect, 0.0, 2.0, data)],
             &[expected_mark],
+            None,
         );
         assert_eq!(scaled.len(), 1);
         assert!(matches!(
@@ -237,6 +242,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             data,
         )],
         &[MARK_ELECTRIC_BORDER],
+        None,
     );
     assert_eq!(hidpi_border.len(), 1);
     assert_eq!(
@@ -259,6 +265,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             1.0,
             light_data,
         ),
+        None,
     )
     .expect("light plasma decodes");
     assert_eq!(light_plasma.seed, plasma.seed);
@@ -276,6 +283,7 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
             1.0,
             light_data,
         ),
+        None,
     )
     .expect("light electric border decodes");
     assert_eq!(light_border.seed, border.seed);
@@ -285,17 +293,59 @@ fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast(
     assert!(light_e.occlusion > dark_e.occlusion);
 }
 
+#[test]
+fn electric_colors_follow_look_tokens_across_themes() {
+    let inst = effect_instance(
+        MARK_ELECTRIC_BORDER,
+        [100.0, 100.0, 400.0, 400.0],
+        12.0,
+        1.0,
+        [0.5, 1.0, 1.0, 7.0],
+    );
+    let mut warm_look = Look::fallback(true);
+    warm_look.kit.c.bg_accent = hex("#ff6600").expect("warm accent");
+    warm_look.kit.c.border_focus = hex("#ffaa00").expect("warm focus");
+    let mut cool_look = Look::fallback(true);
+    cool_look.kit.c.bg_accent = hex("#0088ff").expect("cool accent");
+    cool_look.kit.c.border_focus = hex("#00ddff").expect("cool focus");
+
+    let Fx::Electric(warm) = decode_layer(MARK_ELECTRIC_BORDER, &inst, Some(&warm_look))
+        .expect("warm decodes")
+        .fx
+    else {
+        panic!("expected electric layer");
+    };
+    let Fx::Electric(cool) = decode_layer(MARK_ELECTRIC_BORDER, &inst, Some(&cool_look))
+        .expect("cool decodes")
+        .fx
+    else {
+        panic!("expected electric layer");
+    };
+    assert_ne!(
+        warm.color, cool.color,
+        "electric border must follow Look accent"
+    );
+    assert!(
+        warm.color.0[0] > warm.color.0[2],
+        "warm accent stays warm-shifted"
+    );
+    assert!(
+        cool.color.0[2] > cool.color.0[0],
+        "cool accent stays cool-shifted"
+    );
+}
+
 /// Wrapper that records `(draws_own, animating)` after every frame `FxCompositor` renders.
-struct SpyCompositor {
-    inner: FxCompositor,
+struct SpyCompositor<S> {
+    inner: FxCompositor<S>,
     history: Arc<Mutex<Vec<(bool, bool)>>>,
 }
 
-impl<S: 'static> Compositor<S> for SpyCompositor {
+impl<S: 'static> Compositor<S> for SpyCompositor<S> {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         self.inner.render(f);
-        let draws = <FxCompositor as Compositor<S>>::draws_own(&self.inner);
-        let anim = <FxCompositor as Compositor<S>>::animating(&self.inner);
+        let draws = <FxCompositor<S> as Compositor<S>>::draws_own(&self.inner);
+        let anim = <FxCompositor<S> as Compositor<S>>::animating(&self.inner);
         self.history
             .lock()
             .expect("history lock")
@@ -303,11 +353,11 @@ impl<S: 'static> Compositor<S> for SpyCompositor {
     }
 
     fn animating(&self) -> bool {
-        <FxCompositor as Compositor<S>>::animating(&self.inner)
+        <FxCompositor<S> as Compositor<S>>::animating(&self.inner)
     }
 
     fn draws_own(&self) -> bool {
-        <FxCompositor as Compositor<S>>::draws_own(&self.inner)
+        <FxCompositor<S> as Compositor<S>>::draws_own(&self.inner)
     }
 }
 

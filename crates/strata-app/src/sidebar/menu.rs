@@ -25,7 +25,7 @@ use crate::{
     shell,
 };
 
-/// The menu's key: its surface is `sidebar-menu-menu`, its rows `sidebar-menu-item<n>`.
+/// The menu's key: its surface is `sidebar-menu-menu`, its rows `sidebar-menu-item-<action>`.
 const KEY: &str = "sidebar-menu";
 
 const MIN_WIDTH: f32 = 230.0;
@@ -247,7 +247,7 @@ pub(super) fn element(app: &App, layer: &mut Vec<El>) -> El {
         |app: &App| &app.sidebar.menu,
         |app: &mut App| &mut app.sidebar.menu,
     )
-    .name(String::new())
+    .name(tr("Context menu"))
     .min_width(min_width(&app.look))
     .on_intent(chosen)
     .build(app, &app.look, layer)

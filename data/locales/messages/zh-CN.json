@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "按 %{escape} 取消，按 %{backspace} 移除此操作的所有按键。",
   "“%{group}” has no key, so this action cannot run.": "“%{group}”没有按键，因此无法执行此操作。",
   "Custom action %{number}": "自定义操作 %{number}",
-  "Volume": "音量"
+  "Volume": "音量",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} 秒",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}：文件提供程序正忙或不可用，未发送此操作。",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status}（至少已接受 %{accepted}/%{total}）",
+  "%{status} (%{accepted}/%{total})": "%{status}（%{accepted}/%{total}）",
+  "Job: %{job}": "任务：%{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}：提供程序未报告结果。",
+  "%{provider}: %{message}": "%{provider}：%{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}：在发送此操作前提供程序已断开连接。",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}：提供程序已断开连接。操作可能已被接受，请先检查状态再重试。"
 }

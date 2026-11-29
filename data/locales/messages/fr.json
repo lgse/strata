@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} annule, et %{backspace} retire toutes les touches de cette action.",
   "“%{group}” has no key, so this action cannot run.": "« %{group} » n’a pas de touche, donc cette action ne peut pas s’exécuter.",
   "Custom action %{number}": "Action personnalisée %{number}",
-  "Volume": "Volume"
+  "Volume": "Volume",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} s",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider} : le fournisseur de fichiers est occupé ou indisponible. Cette action n’a pas été envoyée.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (au moins %{accepted}/%{total} acceptés)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Tâche : %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider} : le fournisseur n’a signalé aucun résultat.",
+  "%{provider}: %{message}": "%{provider} : %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider} : le fournisseur s’est déconnecté avant l’envoi de cette action.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider} : le fournisseur s’est déconnecté. L’action a peut-être déjà été acceptée ; vérifiez son état avant de réessayer."
 }

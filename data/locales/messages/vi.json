@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} để hủy, và %{backspace} để gỡ mọi phím của hành động này.",
   "“%{group}” has no key, so this action cannot run.": "“%{group}” chưa có phím nào, nên không thể chạy thao tác này.",
   "Custom action %{number}": "Hành động tùy chỉnh %{number}",
-  "Volume": "Âm lượng"
+  "Volume": "Âm lượng",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} giây",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: Nhà cung cấp tệp đang bận hoặc không khả dụng. Hành động này chưa được gửi.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (ít nhất %{accepted}/%{total} được chấp nhận)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Tác vụ: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: Nhà cung cấp không báo cáo kết quả.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Nhà cung cấp đã ngắt kết nối trước khi gửi hành động này.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Nhà cung cấp đã ngắt kết nối. Hành động có thể đã được chấp nhận; hãy kiểm tra trạng thái trước khi thử lại."
 }

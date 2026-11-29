@@ -3,12 +3,12 @@
 //! Interactive Global Search Exclusions editor in General settings.
 
 use rune::{
-    Color, Cursor, El, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, TextEdit, Tx, col, icon, row,
-    text,
+    Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, icon, row, text,
 };
 use rune_kit::{Button, ButtonVariant, TextInput};
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
+use strata_desktop::keys::bindings::ENTER;
 use strata_fs::services::SearchExclusions;
 use strata_kit::{icons::IconName, look::Look};
 
@@ -19,7 +19,11 @@ use super::{
     },
     folder_picker, general_more,
 };
-use crate::{App, buttons, shell};
+use crate::{
+    App, buttons,
+    commands::{self, Situation},
+    shell,
+};
 
 #[cfg(test)]
 mod tests;
@@ -130,8 +134,9 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
         .on_change(|app: &mut App, _: &mut Tx| {
             app.settings_dialog.exclusions.error = None;
         })
-        .on_key(|app: &mut App, ev: &KeyEvent, _: &mut Tx| {
-            if ev.key == Key::Enter && ev.mods == Mods::default() {
+        .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            let at = Situation::of(app, tx);
+            if commands::read(app, ev, &at, tx).untyped().is(ENTER) {
                 add_exclusion(app);
                 return true;
             }

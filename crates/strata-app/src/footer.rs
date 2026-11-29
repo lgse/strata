@@ -22,6 +22,8 @@ mod count;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use count::selection_announcement;
+
 pub(crate) struct Footer {
     counted: count::Counted,
 }

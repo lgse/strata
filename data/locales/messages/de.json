@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} bricht ab, und %{backspace} entfernt alle Tasten dieser Aktion.",
   "“%{group}” has no key, so this action cannot run.": "„%{group}“ hat keine Taste, daher kann diese Aktion nicht ausgeführt werden.",
   "Custom action %{number}": "Benutzerdefinierte Aktion %{number}",
-  "Volume": "Lautstärke"
+  "Volume": "Lautstärke",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} s",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: Der Dateianbieter ist ausgelastet oder nicht verfügbar. Diese Aktion wurde nicht gesendet.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (mindestens %{accepted}/%{total} angenommen)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Auftrag: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: Der Anbieter hat kein Ergebnis gemeldet.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Der Anbieter hat die Verbindung getrennt, bevor diese Aktion gesendet wurde.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Der Anbieter hat die Verbindung getrennt. Die Aktion wurde möglicherweise bereits angenommen; prüfen Sie den Status, bevor Sie es erneut versuchen."
 }

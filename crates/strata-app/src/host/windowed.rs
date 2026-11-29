@@ -222,7 +222,7 @@ fn window(
         families: FAMILIES,
         ..AppSpec::new("Strata", SIZE, unused, shell::view)
     })
-    .compositor(crate::fx::FxCompositor::new())
+    .compositor(crate::fx::FxCompositor::with_look(|app: &App| &app.look))
     .on_close_request(on_close_request)
     .on_close(|app: &mut App, _: &mut Tx| {
         let id = shell::window_id(app);

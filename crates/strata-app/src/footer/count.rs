@@ -2,9 +2,12 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use strata_components::footer::{
-    Count, CountWords, DETAILED_SELECTION, FilterCounts, Listing, Selected, SelectionDetails,
-    SingleSelection, summary,
+use strata_components::{
+    collection::element::Announcement,
+    footer::{
+        Count, CountWords, DETAILED_SELECTION, FilterCounts, Listing, Selected, SelectionDetails,
+        SingleSelection, summary,
+    },
 };
 use strata_core::{
     i18n::{count, file_size, integer, list, tr},
@@ -279,5 +282,15 @@ fn words() -> CountWords {
             rust_i18n::t!(" (%{size} known; size incomplete)", size = size).into_owned()
         }),
         size_unavailable: tr(" (size unavailable)"),
+    }
+}
+
+/// Localized live-region announcement for multi-item selection changes in file listings.
+pub(crate) fn selection_announcement(a: &Announcement) -> String {
+    if a.selected > 1 {
+        let items = count("items", a.selected);
+        rust_i18n::t!("%{items} selected", items = items).into_owned()
+    } else {
+        String::new()
     }
 }

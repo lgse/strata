@@ -283,7 +283,7 @@ fn settings_tenxer_switch_triggers_plasma_splash_and_has_no_effect_picker() {
 
 fn active_fx_slots(host: &mut Offscreen) -> Vec<crate::fx::DecodedSlot> {
     let rt = host.runtime();
-    crate::fx::collect_slots(&rt.instances, &rt.marks)
+    crate::fx::collect_slots(&rt.instances, &rt.marks, Some(&rt.state.look))
 }
 
 #[test]

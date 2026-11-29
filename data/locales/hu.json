@@ -1638,5 +1638,19 @@
   "Open and Save dialogs, with your familiar Strata views.": "Megnyitás és Mentés párbeszédablakok a megszokott Strata nézetekkel.",
   "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Csak az asztali FileChooser portált használó alkalmazásokat érinti. Az xdg-desktop-portal szükséges hozzá. A beállítás módosítása újraindítja a portálszolgáltatást; előbb zárja be a nyitott fájlpárbeszédablakokat. Az alapértelmezett fájlkezelő és a többi portál változatlan marad.",
   "Not now": "Most nem",
-  "Configuring Strata and restarting the portal service…": "A Strata beállítása és a portálszolgáltatás újraindítása…"
+  "Configuring Strata and restarting the portal service…": "A Strata beállítása és a portálszolgáltatás újraindítása…",
+  "Back history": "Visszalépési előzmények",
+  "Context menu": "Környezeti menü",
+  "DIMENSIONS": "MÉRETEK",
+  "CAMERA": "FÉNYKÉPEZŐGÉP",
+  "LENS": "OBJEKTÍV",
+  "FOCAL LENGTH": "GYÚJTÓTÁVOLSÁG",
+  "SHUTTER SPEED": "ZÁRIDŐ",
+  "ISO": "ISO",
+  "GPS COORDINATES": "GPS-KOORDINÁTÁK",
+  "N/A": "Nincs adat",
+  "Accepted": "Elfogadva",
+  "Rejected": "Elutasítva",
+  "Partially accepted": "Részben elfogadva",
+  "Outcome unknown": "Ismeretlen eredmény"
 }

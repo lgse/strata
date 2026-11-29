@@ -290,11 +290,11 @@ fn an_empty_section_draws_no_separator_or_label() {
         .elements()
         .into_iter()
         .filter(|e| !e.exiting && e.path.contains("m-menu"))
-        .filter_map(|e| e.key.filter(|k| k.starts_with("sep")))
+        .filter_map(|e| e.key.filter(|k| k.starts_with("m-sep-")))
         .collect();
     assert_eq!(
         separators,
-        ["sep2", "sep5", "sep8"],
+        ["m-sep-header", "m-sep-section-send", "m-sep-section-Remove"],
         "after the header, then between the three non-empty sections"
     );
 }
@@ -321,14 +321,14 @@ fn a_model_update_keeps_a_submenu_that_is_still_there() {
 fn the_menu_opens_with_the_keyboard_on_its_first_action_and_is_named() {
     // browser/context-menu: "A menu opens with keyboard focus on its first visible action".
     let rt = opened();
-    assert_eq!(focused(&rt).as_deref(), Some("m-item3"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open"));
     let surface = live(&rt, "m-menu").expect("the menu");
     assert_eq!(
         (surface.role, surface.label.as_deref()),
         ("menu", Some("Notes.md"))
     );
     assert!(
-        !live(&rt, "m-item4").unwrap().focusable,
+        !live(&rt, "m-item-with").unwrap().focusable,
         "Open With… is insensitive"
     );
 }
@@ -402,19 +402,27 @@ fn model_with_header(first: &str) -> MenuModel {
 fn up_and_down_skip_insensitive_rows_and_wrap_home_and_end_jump() {
     let mut rt = opened();
     key(&mut rt, Key::Down);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item6"), "past Open With…");
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send"),
+        "past Open With…"
+    );
     key(&mut rt, Key::End);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item11"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-delete"));
     key(&mut rt, Key::Down);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item3"), "wraps to the top");
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-open"),
+        "wraps to the top"
+    );
     key(&mut rt, Key::Up);
     assert_eq!(
         focused(&rt).as_deref(),
-        Some("m-item11"),
+        Some("m-item-delete"),
         "wraps to the bottom"
     );
     key(&mut rt, Key::Home);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item3"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open"));
 }
 
 #[test]
@@ -455,7 +463,7 @@ fn ctrl_a_leaves_the_menu_open() {
         },
     );
     assert!(rt.state.menu.is_open());
-    assert_eq!(focused(&rt).as_deref(), Some("m-item3"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open"));
     assert!(
         !rt.state.selected_all,
         "the window's Select All didn't run under the menu"
@@ -476,17 +484,17 @@ fn a_press_outside_dismisses_the_menu() {
 #[test]
 fn a_click_on_a_row_runs_it() {
     let mut rt = opened();
-    tap(&mut rt, "m-item7");
+    tap(&mut rt, "m-item-copy");
     assert_eq!(rt.state.heard, ["copy Some(4)"]);
 }
 
 #[test]
 fn a_release_without_a_press_on_a_row_runs_nothing() {
     let mut rt = opened();
-    let [x, y, w, h] = live(&rt, "m-item7").unwrap().rect;
+    let [x, y, w, h] = live(&rt, "m-item-copy").unwrap().rect;
     rt.pointer_up(x + w / 2.0, y + h / 2.0);
     step(&mut rt);
-    let [sx, sy, sw, sh] = live(&rt, "m-item6").unwrap().rect;
+    let [sx, sy, sw, sh] = live(&rt, "m-item-send").unwrap().rect;
     rt.secondary_down(sx + sw / 2.0, sy + sh / 2.0);
     step(&mut rt);
     rt.pointer_move(x + w / 2.0, y + h / 2.0);
@@ -496,7 +504,7 @@ fn a_release_without_a_press_on_a_row_runs_nothing() {
     assert!(rt.state.heard.is_empty());
     assert!(rt.state.menu.is_open());
     // "After that, a full click on a menu row runs it."
-    tap(&mut rt, "m-item7");
+    tap(&mut rt, "m-item-copy");
     assert_eq!(rt.state.heard, ["copy Some(4)"]);
 }
 
@@ -507,26 +515,26 @@ fn right_opens_a_submenu_with_its_first_action_focused_and_left_returns_to_its_r
     for open in [Key::Right, Key::Enter, Key::Text(" ".into())] {
         let mut rt = opened();
         key(&mut rt, Key::Down);
-        assert_eq!(focused(&rt).as_deref(), Some("m-item6"));
-        assert_eq!(live(&rt, "m-item6").unwrap().expanded, Some(false));
+        assert_eq!(focused(&rt).as_deref(), Some("m-item-send"));
+        assert_eq!(live(&rt, "m-item-send").unwrap().expanded, Some(false));
         key(&mut rt, open.clone());
         assert_eq!(rt.state.menu.submenu(), [2], "{open:?}");
-        assert_eq!(live(&rt, "m-item6").unwrap().expanded, Some(true));
+        assert_eq!(live(&rt, "m-item-send").unwrap().expanded, Some(true));
         assert_eq!(
             focused(&rt).as_deref(),
-            Some("m-item6-sub-item0"),
+            Some("m-item-send-sub-item-desktop"),
             "{open:?}"
         );
         key(&mut rt, Key::Down);
-        assert_eq!(focused(&rt).as_deref(), Some("m-item6-sub-item1"));
+        assert_eq!(focused(&rt).as_deref(), Some("m-item-send-sub-item-mail"));
         key(&mut rt, Key::Left);
         assert!(rt.state.menu.submenu().is_empty());
         assert!(rt.state.menu.is_open(), "only the submenu closed");
-        assert_eq!(focused(&rt).as_deref(), Some("m-item6"));
+        assert_eq!(focused(&rt).as_deref(), Some("m-item-send"));
         key(&mut rt, Key::Down);
         assert_eq!(
             focused(&rt).as_deref(),
-            Some("m-item7"),
+            Some("m-item-copy"),
             "Down moves in the parent"
         );
     }
@@ -555,10 +563,10 @@ fn enter_in_a_submenu_runs_its_action_and_escape_closes_the_whole_menu() {
 #[test]
 fn a_click_opens_a_submenu_and_leaves_the_parents_rows_clickable() {
     let mut rt = opened();
-    tap(&mut rt, "m-item6");
+    tap(&mut rt, "m-item-send");
     assert_eq!(rt.state.menu.submenu(), [2]);
-    assert!(live(&rt, "m-item6-sub-item0").is_some());
-    tap(&mut rt, "m-item7");
+    assert!(live(&rt, "m-item-send-sub-item-desktop").is_some());
+    tap(&mut rt, "m-item-copy");
     assert_eq!(
         rt.state.heard,
         ["copy Some(4)"],
@@ -566,8 +574,8 @@ fn a_click_opens_a_submenu_and_leaves_the_parents_rows_clickable() {
     );
 
     let mut rt = opened();
-    tap(&mut rt, "m-item6");
-    tap(&mut rt, "m-item6-sub-item0");
+    tap(&mut rt, "m-item-send");
+    tap(&mut rt, "m-item-send-sub-item-desktop");
     assert_eq!(rt.state.heard, ["desktop Some(4)"]);
 }
 
@@ -578,7 +586,7 @@ fn layer_order_is_runekits() {
     key(&mut rt, Key::Right);
     let look = Look::fallback(false);
     let top = live(&rt, "m-menu").unwrap();
-    let sub = live(&rt, "m-item6-sub-menu").unwrap();
+    let sub = live(&rt, "m-item-send-sub-menu").unwrap();
     assert_eq!(top.label.as_deref(), Some("Notes.md"));
     assert_eq!(
         sub.label.as_deref(),
@@ -763,7 +771,7 @@ fn menu_and_shift_f10_in_a_focused_field_open_its_text_menu() {
         // Nothing is selected, so Cut and Copy are insensitive: Paste is the first action.
         assert_eq!(
             focused(&rt).as_deref(),
-            Some("f-item2"),
+            Some("f-item-paste"),
             "the menu has the keyboard"
         );
     }
@@ -775,7 +783,7 @@ fn select_all_then_copy_and_cut_write_the_clipboard_and_the_keyboard_returns() {
     rt.update(|s, _| s.edit.focused = true);
     step(&mut rt);
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item5"); // Select All, after the separator
+    tap(&mut rt, "f-item-select-all");
     assert_eq!(rt.state.edit.range(), (0, 11));
     assert_eq!(focused(&rt).as_deref(), Some("field"), "back on the field");
     assert_eq!(rt.state.closed, 1);
@@ -786,12 +794,12 @@ fn select_all_then_copy_and_cut_write_the_clipboard_and_the_keyboard_returns() {
         (0, 11),
         "the menu keeps the selection"
     );
-    tap(&mut rt, "f-item1"); // Copy
+    tap(&mut rt, "f-item-copy");
     assert_eq!(m.text().as_deref().map(String::as_str), Some("hello world"));
     assert_eq!(rt.state.changed, 0, "a copy changes nothing");
 
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item0"); // Cut
+    tap(&mut rt, "f-item-cut");
     assert_eq!(rt.state.edit.text, "");
     assert_eq!(rt.state.changed, 1);
 }
@@ -805,7 +813,7 @@ fn paste_pastes_the_clipboards_text_on_one_line() {
     });
     step(&mut rt);
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item2");
+    tap(&mut rt, "f-item-paste");
     step(&mut rt);
     assert_eq!(rt.state.edit.text, "twolines! world");
     assert_eq!(rt.state.changed, 1);
@@ -825,7 +833,7 @@ fn delete_removes_the_selection_and_a_secure_fields_text_is_never_copied() {
     rt.update(|s, _| s.edit.set_selection(0, 6));
     step(&mut rt);
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item3");
+    tap(&mut rt, "f-item-delete");
     assert_eq!(rt.state.edit.text, "world");
 
     rt.update(|s, _| s.secret.set_selection(0, 7));
@@ -856,15 +864,15 @@ fn undo_and_redo_show_only_when_asked_and_follow_the_history() {
         enabled(&rt)[..2],
         names(&[("Undo", false), ("Redo", false)])
     );
-    tap(&mut rt, "f-item6"); // Delete: Undo, Redo, separator, Cut, Copy, Paste, Delete
+    tap(&mut rt, "f-item-delete");
     assert_eq!(rt.state.edit.text, "world");
     secondary(&mut rt, "field");
     assert_eq!(enabled(&rt)[..2], names(&[("Undo", true), ("Redo", false)]));
-    tap(&mut rt, "f-item0");
+    tap(&mut rt, "f-item-undo");
     assert_eq!(rt.state.edit.text, "hello world");
     secondary(&mut rt, "field");
     assert_eq!(enabled(&rt)[..2], names(&[("Undo", false), ("Redo", true)]));
-    tap(&mut rt, "f-item1");
+    tap(&mut rt, "f-item-redo");
     assert_eq!(rt.state.edit.text, "world");
 }
 
@@ -909,8 +917,11 @@ fn with_a_keyboard_opened_submenu_a_parent_row_still_runs_on_a_click() {
     let mut rt = opened();
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Right);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item6-sub-item0"));
-    tap(&mut rt, "m-item7");
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send-sub-item-desktop")
+    );
+    tap(&mut rt, "m-item-copy");
     assert_eq!(rt.state.heard, ["copy Some(4)"], "the parent's Copy runs");
     assert!(!rt.state.menu.is_open());
 }
@@ -941,7 +952,7 @@ fn an_empty_fields_menu_has_select_all_insensitive() {
 fn paste_into_a_field_rune_never_edited_keeps_one_line() {
     let (mut rt, _) = with_clipboard(Some("two\nlines"));
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item2");
+    tap(&mut rt, "f-item-paste");
     step(&mut rt);
     assert_eq!(rt.state.edit.text, "hello worldtwolines");
 }
@@ -981,7 +992,7 @@ fn a_paste_lands_only_in_the_edit_it_was_asked_for() {
     // The field changed (a new rename in the same slot, say) while the clipboard read was out.
     let (mut rt, _) = with_clipboard(Some("pasted"));
     secondary(&mut rt, "field");
-    let [x, y, w, h] = live(&rt, "f-item2").unwrap().rect;
+    let [x, y, w, h] = live(&rt, "f-item-paste").unwrap().rect;
     rt.pointer_down(x + w / 2.0, y + h / 2.0);
     rt.frame(1.0 / 60.0);
     rt.pointer_up(x + w / 2.0, y + h / 2.0);
@@ -1080,17 +1091,17 @@ fn the_collections_menu_chords_that_open_nothing_stop_at_menu_keys() {
 fn a_model_update_that_replaces_a_row_in_place_keeps_the_keyboard_on_its_action() {
     let mut rt = opened();
     key(&mut rt, Key::Down);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item6"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send"));
     rt.update(|s, _| {
         let mut m = model();
         m.sections[0].items[1] = Item::new("with", "Open With…");
         s.menu.update_model(m);
     });
     step(&mut rt);
-    let row = live(&rt, "m-item6").unwrap();
+    let row = live(&rt, "m-item-send").unwrap();
     assert_eq!((row.focused, row.label.as_deref()), (true, Some("Send to")));
     assert!(
-        live(&rt, "m-item4").unwrap().focusable,
+        live(&rt, "m-item-with").unwrap().focusable,
         "Open With… is sensitive now"
     );
 }
@@ -1140,7 +1151,7 @@ fn right_on_a_submenu_with_no_sensitive_row_opens_it_and_keeps_the_keyboard_on_i
     key(&mut rt, Key::Down);
     assert_eq!(
         focused(&rt).as_deref(),
-        Some("m-item1-sub-item1"),
+        Some("m-item-send-sub-item-more"),
         "on More"
     );
     key(&mut rt, Key::Right);
@@ -1151,13 +1162,13 @@ fn right_on_a_submenu_with_no_sensitive_row_opens_it_and_keeps_the_keyboard_on_i
     );
     assert_eq!(
         focused(&rt).as_deref(),
-        Some("m-item1-sub-item1"),
+        Some("m-item-send-sub-item-more"),
         "the keyboard stays on More"
     );
     key(&mut rt, Key::Down);
     assert_eq!(
         focused(&rt).as_deref(),
-        Some("m-item1-sub-item2"),
+        Some("m-item-send-sub-item-mail"),
         "and moves on to Mail"
     );
 }
@@ -1169,9 +1180,12 @@ fn right_on_a_nested_submenu_with_sensitive_rows_moves_into_it() {
     key(&mut rt, Key::Right);
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Right);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1-sub-item1-sub-item0"));
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send-sub-item-more-sub-item-x")
+    );
     key(&mut rt, Key::Left);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1-sub-item1"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send-sub-item-more"));
     assert_eq!(rt.state.menu.submenu(), [1]);
 }
 
@@ -1181,11 +1195,14 @@ fn tab_inside_a_keyboard_opened_submenu_moves_as_down() {
     let mut rt = opened_with(nested(true));
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Right);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1-sub-item0"));
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send-sub-item-desktop")
+    );
     key(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1-sub-item1"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send-sub-item-more"));
     key(&mut rt, Key::Tab);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1-sub-item2"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send-sub-item-mail"));
 }
 
 #[test]
@@ -1203,7 +1220,7 @@ fn ctrl_tab_and_modified_arrows_leave_the_menu_alone() {
     press(&mut rt, Key::Tab, ctrl);
     assert_eq!(
         focused(&rt).as_deref(),
-        Some("m-item0"),
+        Some("m-item-open"),
         "Ctrl+Tab isn't a Down"
     );
     key(&mut rt, Key::Down);
@@ -1213,7 +1230,7 @@ fn ctrl_tab_and_modified_arrows_leave_the_menu_alone() {
         rt.state.menu.submenu().is_empty(),
         "Shift+Right and Ctrl+Enter open nothing"
     );
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send"));
 }
 
 #[test]
@@ -1222,7 +1239,7 @@ fn a_hosts_own_paste_gets_the_text_instead_of_the_field() {
     rt.update(|s, _| s.own_paste = Some(Vec::new()));
     step(&mut rt);
     secondary(&mut rt, "field");
-    tap(&mut rt, "f-item2");
+    tap(&mut rt, "f-item-paste");
     step(&mut rt);
     assert_eq!(
         rt.state.own_paste.as_deref(),
@@ -1287,7 +1304,7 @@ fn a_checked_row_takes_the_menus_first_focus() {
         Item::new("c", "Date").checked(false),
     ]));
     let rt = opened_with(m);
-    assert_eq!(focused(&rt).as_deref(), Some("m-item1"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-b"));
 }
 
 fn scroll_y(rt: &Runtime<Host>, key: &str) -> f64 {
@@ -1335,7 +1352,7 @@ fn a_scrolling_menu_shows_its_c24_scrollbar_and_scrolls_on_trough_press() {
         scroll_after > scroll_before + 10.0,
         "trough press scrolls viewport: before={scroll_before} after={scroll_after}"
     );
-    tap(&mut rt, "m-item23");
+    tap(&mut rt, "m-item-act-23");
     assert!(!rt.state.menu.is_open());
     assert_eq!(rt.state.heard, ["act-23 Some(4)"]);
 }
@@ -1396,18 +1413,18 @@ fn items_with_icons_and_danger_invoke_actions_and_keep_clean_accessibility() {
             .find(|n| n["key"] == k)
             .unwrap_or_else(|| panic!("missing a11y node {k}"))
     };
-    assert_eq!(by_key("m-item0")["name"], "Open");
-    assert_eq!(by_key("m-item0")["shortcut"], "Enter");
+    assert_eq!(by_key("m-item-open")["name"], "Open");
+    assert_eq!(by_key("m-item-open")["shortcut"], "Enter");
     assert!(
-        by_key("m-item0")["children"]
+        by_key("m-item-open")["children"]
             .as_array()
             .is_none_or(Vec::is_empty)
     );
-    assert_eq!(by_key("m-item1")["description"], "Looking for apps…");
-    assert_eq!(by_key("m-item2")["name"], "Permanently delete");
-    assert_eq!(by_key("m-item2")["shortcut"], "Shift+Delete");
+    assert_eq!(by_key("m-item-with")["description"], "Looking for apps…");
+    assert_eq!(by_key("m-item-delete")["name"], "Permanently delete");
+    assert_eq!(by_key("m-item-delete")["shortcut"], "Shift+Delete");
 
-    tap(&mut rt, "m-item2");
+    tap(&mut rt, "m-item-delete");
     assert!(!rt.state.menu.is_open());
     assert_eq!(rt.state.heard, ["delete Some(4)"]);
 }
@@ -1677,7 +1694,7 @@ fn keeps_text_selection_menu_traps_f6_shift_escape_and_disabled_page_scroll() {
             .into_iter()
             .find(|e| e.focused && !e.exiting)
             .and_then(|e| e.key);
-        assert_eq!(focused_key.as_deref(), Some("m-item0"));
+        assert_eq!(focused_key.as_deref(), Some("m-item-copy"));
         assert!(rt.state.menu.is_open());
     }
 
@@ -1725,4 +1742,113 @@ fn keeps_text_selection_menu_traps_f6_shift_escape_and_disabled_page_scroll() {
         "all-disabled non-modal menu must swallow PageDown/End/PageUp/Home"
     );
     assert!(rt.state.menu.is_open());
+}
+
+#[test]
+fn stable_row_keys_preserve_focus_and_open_submenus_across_insertions_and_reorders() {
+    let mut rt = opened();
+    // Move keyboard focus to "Send to" and open its submenu, focusing "Desktop".
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-send"));
+    key(&mut rt, Key::Right);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send-sub-item-desktop")
+    );
+
+    // Insert a new section above "Send to", add a new item inside the submenu before "Desktop",
+    // and reorder "Copy" ahead of "Send to".
+    rt.update(|s, _| {
+        let updated = MenuModel::new()
+            .header_line("Notes.md")
+            .section(Section::new([
+                Item::new("pin", "Pin"),
+                Item::new("open", "Open"),
+            ]))
+            .section(Section::new([
+                Item::new("copy", "Copy"),
+                Item::submenu(
+                    "send",
+                    "Send to",
+                    [Section::new([
+                        Item::new("phone", "Phone"),
+                        Item::new("desktop", "Desktop"),
+                        Item::new("mail", "Mail"),
+                    ])],
+                ),
+            ]))
+            .section(
+                Section::new([
+                    Item::new("dup", "Duplicate A"),
+                    Item::new("dup", "Duplicate B"),
+                ])
+                .labelled("Extra"),
+            );
+        s.menu.update_model(updated);
+    });
+    step(&mut rt);
+
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [3],
+        "open submenu index tracks the moved Send to branch"
+    );
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-send-sub-item-desktop"),
+        "focus stays on Desktop across parent and submenu insertions/reorders"
+    );
+    assert!(live(&rt, "m-item-send-sub-menu").is_some());
+    assert!(live(&rt, "m-item-dup").is_some());
+    assert!(
+        live(&rt, "m-item-dup#2").is_some(),
+        "duplicate action IDs receive collision-free stable keys"
+    );
+
+    // Activating the still-focused Desktop row invokes "desktop", not the newly inserted item.
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.heard, ["desktop Some(4)"]);
+}
+
+#[test]
+fn context_menu_without_explicit_name_emits_no_hardcoded_english() {
+    struct Minimal {
+        look: Look,
+        menu: ContextMenuState,
+    }
+    fn view(s: &Minimal, _: &mut Cx<Minimal>) -> El {
+        let mut layer = Vec::new();
+        let menu = ContextMenu::new(
+            "plain",
+            |s: &Minimal| &s.menu,
+            |s: &mut Minimal| &mut s.menu,
+        )
+        .build(s, &s.look, &mut layer);
+        rune_kit::root(col().size(W, H).child(menu), layer)
+    }
+    let mut rt = Runtime::new(
+        Minimal {
+            look: Look::fallback(false),
+            menu: ContextMenuState::new(),
+        },
+        view,
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    rt.update(|s, _| {
+        s.menu.open(
+            MenuTarget::Background,
+            Point::new(40.0, 40.0),
+            MenuModel::new().section(Section::new([Item::new("open", "Open")])),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let surface = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("plain-menu") && !e.exiting)
+        .expect("menu surface");
+    assert_eq!(surface.label.as_deref(), Some(""));
 }

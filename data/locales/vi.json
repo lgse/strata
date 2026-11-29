@@ -1638,5 +1638,19 @@
   "Open and Save dialogs, with your familiar Strata views.": "Hộp thoại Mở và Lưu với giao diện Strata quen thuộc của bạn.",
   "Only apps using the desktop FileChooser portal are affected. Requires xdg-desktop-portal. Changing this setting restarts the portal service; close any open file dialogs first. Your default file manager and other portals are unchanged.": "Chỉ ảnh hưởng đến các ứng dụng dùng cổng FileChooser của màn hình nền. Cần xdg-desktop-portal. Thay đổi cài đặt này sẽ khởi động lại dịch vụ cổng; hãy đóng các hộp thoại tệp đang mở trước. Trình quản lý tệp mặc định và các cổng khác không thay đổi.",
   "Not now": "Để sau",
-  "Configuring Strata and restarting the portal service…": "Đang cấu hình Strata và khởi động lại dịch vụ cổng…"
+  "Configuring Strata and restarting the portal service…": "Đang cấu hình Strata và khởi động lại dịch vụ cổng…",
+  "Back history": "Lịch sử quay lại",
+  "Context menu": "Trình đơn ngữ cảnh",
+  "DIMENSIONS": "KÍCH THƯỚC",
+  "CAMERA": "MÁY ẢNH",
+  "LENS": "ỐNG KÍNH",
+  "FOCAL LENGTH": "TIÊU CỰ",
+  "SHUTTER SPEED": "TỐC ĐỘ MÀN TRẬP",
+  "ISO": "ISO",
+  "GPS COORDINATES": "TỌA ĐỘ GPS",
+  "N/A": "Không có",
+  "Accepted": "Đã chấp nhận",
+  "Rejected": "Đã từ chối",
+  "Partially accepted": "Chấp nhận một phần",
+  "Outcome unknown": "Không rõ kết quả"
 }
