@@ -35,8 +35,16 @@ class RuneToolScriptTests(unittest.TestCase):
             ("--unknown", "--", "--list-scenes"),
             ("--dir", "docs", "--tree", "canonical", "--", "--list-scenes"),
             ("--dir", "/etc", "--", "--list-scenes"),
+            ("--dir", "/workspace/../../etc", "--", "--list-scenes"),
+            ("--dir", "/workspace/..", "--", "--list-scenes"),
             ("--wait-ready-ms", "0", "--", "--list-scenes"),
             ("--wait-ready-ms", "abc", "--", "--list-scenes"),
+            ("--wait-ready-ms", "600001", "--", "--list-scenes"),
+            ("--wait-ready-ms", "18446744073709551615", "--", "--list-scenes"),
+            ("--env", "INVALID", "--", "--list-scenes"),
+            ("--env", "-u=1", "--", "--list-scenes"),
+            ("--env", "--chdir=/", "--", "--list-scenes"),
+            ("--env", "FOO=bar\nbaz=1", "--", "--list-scenes"),
         ):
             with self.subTest(args=args):
                 result = self.run_script(*args)

@@ -111,12 +111,29 @@ fn wait_ready_controls_and_separator_are_parsed_before_forwarding() {
         }))
     );
 
+    assert_eq!(
+        parse(&args(&["--wait-ready-ms", "600000", "--snap", "out.png"])),
+        Ok(Action::Run(Invocation {
+            target: Target::CurrentDir,
+            wait_ready: Some(Duration::from_millis(600_000)),
+            system_dark: None,
+            rune_args: strings(&["--snap", "out.png"]),
+        }))
+    );
+
     for bad in [
         &["--wait-ready-ms"][..],
         &["--wait-ready-ms", "0", "--snap", "out.png"],
         &["--wait-ready-ms", "-5", "--snap", "out.png"],
         &["--wait-ready-ms", "abc", "--snap", "out.png"],
         &["--wait-ready-ms=0", "--snap", "out.png"],
+        &["--wait-ready-ms", "600001", "--snap", "out.png"],
+        &[
+            "--wait-ready-ms",
+            "18446744073709551615",
+            "--snap",
+            "out.png",
+        ],
     ] {
         assert!(
             matches!(parse(&args(bad)), Err(ParseError::Usage(_))),
@@ -179,6 +196,9 @@ fn headless_guard_accepts_headless_or_explicit_window_flags_and_rejects_bare_run
         &["--theme", "light"],
         &["--size", "1200x760", "--scale", "2"],
         &["--scene", "--snap"],
+        &["--native"],
+        &["--native", "--frames", "10"],
+        &["--native", "--script", "s.json"],
         &["--"],
     ] {
         assert!(

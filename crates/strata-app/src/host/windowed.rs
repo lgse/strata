@@ -380,7 +380,9 @@ fn wait_glib_slice(context: &glib::MainContext, limit: Duration) {
 
 #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
 fn wait_for_initial_listing(app: &mut App, budget: Duration) {
-    let deadline = Instant::now() + budget;
+    let Some(deadline) = Instant::now().checked_add(budget) else {
+        return;
+    };
     if app.browser.active_depth().is_none() {
         // `--plain` defers navigation to `start_plain` on frame 0's `settle`; finish in `poll`.
         PENDING_READY.with(|cell| cell.set(Some(deadline)));

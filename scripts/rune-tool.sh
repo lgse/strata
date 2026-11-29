@@ -30,6 +30,7 @@ shared=/workspace/target/rune-tool
 xdg_directories=(HOME=home XDG_CONFIG_HOME=config XDG_DATA_HOME=data XDG_CACHE_HOME=cache XDG_STATE_HOME=state)
 fixture_prefix=strata-rune-fixture-
 no_session_bus=no-session-bus
+max_wait_ready_ms=600000
 session_bus_config='<!DOCTYPE busconfig PUBLIC
  "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -66,11 +67,13 @@ session_variables() {
 
 resolve_dir() {
   local raw="$1" rel
-  if [[ "$raw" == /workspace || "$raw" == /workspace/* ]]; then
-    printf '%s\n' "$raw"
-    return
+  if [[ "$raw" == *$'\n'* ]]; then
+    echo "--dir cannot contain newlines" >&2
+    exit 2
   fi
-  if [[ "$raw" == /* ]]; then
+  if [[ "$raw" == /workspace || "$raw" == /workspace/* ]]; then
+    rel="$(realpath -m --relative-to=/workspace "$raw")"
+  elif [[ "$raw" == /* ]]; then
     rel="$(realpath -m --relative-to="$repository" "$raw")"
   else
     rel="$(realpath -m --relative-to="$repository" "$PWD/$raw")"
@@ -205,13 +208,20 @@ while (($#)); do
       if [[ "$pref_key" == "theme" ]]; then
         pref_theme_set=1
       elif [[ "$pref_key" == "mode" ]]; then
-        pref_mode_val="${pref_val%\"}"
+        pref_mode_val="${pref_val#"${pref_val%%[![:space:]]*}"}"
+        pref_mode_val="${pref_mode_val%"${pref_mode_val##*[![:space:]]}"}"
+        pref_mode_val="${pref_mode_val%\"}"
         pref_mode_val="${pref_mode_val#\"}"
       fi
       shift 2
       ;;
     --env)
-      extra_env+="${2:?--env needs NAME=VALUE}"$'\n'
+      entry="${2:?--env needs NAME=VALUE}"
+      if [[ ! "$entry" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || [[ "$entry" == *$'\n'* ]]; then
+        echo "--env needs NAME=VALUE with a valid variable name and no newlines: $entry" >&2
+        exit 2
+      fi
+      extra_env+="$entry"$'\n'
       shift 2
       ;;
     --tree)
@@ -240,8 +250,8 @@ while (($#)); do
       ;;
     --wait-ready-ms)
       wait_ms="${2:?--wait-ready-ms needs MS}"
-      if [[ ! "$wait_ms" =~ ^[1-9][0-9]*$ ]]; then
-        echo "--wait-ready-ms needs a positive integer, got $wait_ms" >&2
+      if [[ ! "$wait_ms" =~ ^[1-9][0-9]*$ ]] || ((${#wait_ms} > ${#max_wait_ready_ms} || 10#$wait_ms > max_wait_ready_ms)); then
+        echo "--wait-ready-ms must be an integer in 1..=$max_wait_ready_ms, got $wait_ms" >&2
         exit 2
       fi
       wait_mode="ms"

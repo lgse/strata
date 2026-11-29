@@ -23,17 +23,13 @@ const NO_WAIT_READY: &str = "--no-wait-ready";
 const WAIT_READY_MS: &str = "--wait-ready-ms";
 const WAIT_READY_MS_PREFIX: &str = "--wait-ready-ms=";
 const DEFAULT_WAIT_READY_MS: u64 = 10_000;
+const MAX_WAIT_READY_MS: u64 = 600_000;
 const PINNED_THEME_ENV: &str = "STRATA_RUNE_PINNED_THEME";
 
-const ALLOWED_MODE_FLAGS: &[&str] = &[
+const ALWAYS_HEADLESS_FLAGS: &[&str] = &[
     "--snap",
     "--tree",
     "--html",
-    "--script",
-    "--trace",
-    "--frames",
-    "--duration",
-    "--out",
     "--video",
     "--strip",
     "--list-scenes",
@@ -41,9 +37,9 @@ const ALLOWED_MODE_FLAGS: &[&str] = &[
     "--list-windows",
     "--desktop",
     "--snap-on-patch",
-    "--native",
-    "--window-script",
 ];
+
+const NON_NATIVE_HEADLESS_FLAGS: &[&str] = &["--script", "--frames", "--duration", "--out"];
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
@@ -74,9 +70,22 @@ enum ParseError {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct InspectedFlags {
-    allows_launch: bool,
+    has_always_headless: bool,
+    has_non_native_headless: bool,
+    has_trace: bool,
+    has_native: bool,
+    has_window_script: bool,
     wants_help: bool,
     system_dark: Option<bool>,
+}
+
+impl InspectedFlags {
+    fn allows_launch(&self) -> bool {
+        let headless = self.has_always_headless
+            || (!self.has_native && (self.has_non_native_headless || self.has_trace));
+        let windowed_tooling = self.has_window_script || (self.has_native && self.has_trace);
+        headless || windowed_tooling
+    }
 }
 
 /// Runs Rune's native tooling mode when the arguments start with `--rune`. `None` otherwise.
@@ -156,10 +165,10 @@ fn parse(arguments: &[OsString]) -> Result<Action, ParseError> {
     if inspected.wants_help {
         return Ok(Action::Help);
     }
-    if !inspected.allows_launch {
+    if !inspected.allows_launch() {
         return Err(ParseError::Usage(
             "pass a headless Rune flag such as --snap, --tree, --trace, --video, --strip, \
-             --script, or --list-scenes (or --native / --window-script for a window)"
+             --script, or --list-scenes (or --native --trace / --window-script for a window)"
                 .to_owned(),
         ));
     }
@@ -171,46 +180,90 @@ fn parse(arguments: &[OsString]) -> Result<Action, ParseError> {
     }))
 }
 
+enum LeadStep {
+    Advance(usize),
+    Separator,
+    Stop,
+}
+
+struct LeadState {
+    target: Option<Target>,
+    wait_ready: Option<Duration>,
+}
+
 fn parse_leading(arguments: &[OsString]) -> Result<(Target, Option<Duration>, usize), ParseError> {
-    let mut target: Option<Target> = None;
-    let mut wait_ready = Some(Duration::from_millis(DEFAULT_WAIT_READY_MS));
+    let mut state = LeadState {
+        target: None,
+        wait_ready: Some(Duration::from_millis(DEFAULT_WAIT_READY_MS)),
+    };
     let mut index = 0;
-    while let Some(arg) = arguments.get(index) {
-        match arg.to_str() {
-            Some("--") => {
-                return Ok((target.unwrap_or(Target::CurrentDir), wait_ready, index + 1));
-            }
-            Some(PLAIN) => {
-                if target.is_some() {
-                    return Err(ParseError::Usage(
-                        "--plain cannot be combined with a directory".to_owned(),
-                    ));
-                }
-                target = Some(Target::Plain);
+    while index < arguments.len() {
+        match step_leading(arguments, index, &mut state)? {
+            LeadStep::Advance(step) => index += step,
+            LeadStep::Separator => {
                 index += 1;
+                break;
             }
-            Some(NO_WAIT_READY) => {
-                wait_ready = None;
-                index += 1;
-            }
-            Some(WAIT_READY_MS) => {
-                wait_ready = Some(parse_wait_ms(arguments.get(index + 1))?);
-                index += 2;
-            }
-            Some(raw) if raw.starts_with(WAIT_READY_MS_PREFIX) => {
-                let value = &raw[WAIT_READY_MS_PREFIX.len()..];
-                wait_ready = Some(parse_wait_ms_str(value)?);
-                index += 1;
-            }
-            Some(text) if text.starts_with('-') && text != "-" => break,
-            _ if target.is_none() => {
-                target = Some(Target::Directory(arg.clone()));
-                index += 1;
-            }
-            _ => break,
+            LeadStep::Stop => break,
         }
     }
-    Ok((target.unwrap_or(Target::CurrentDir), wait_ready, index))
+    Ok((
+        state.target.unwrap_or(Target::CurrentDir),
+        state.wait_ready,
+        index,
+    ))
+}
+
+fn step_leading(
+    arguments: &[OsString],
+    index: usize,
+    state: &mut LeadState,
+) -> Result<LeadStep, ParseError> {
+    let arg = &arguments[index];
+    if let Some(step) = step_leading_flag(arguments, index, state)? {
+        return Ok(step);
+    }
+    let is_flag = arg
+        .to_str()
+        .is_some_and(|text| text.starts_with('-') && text != "-");
+    if is_flag || state.target.is_some() {
+        return Ok(LeadStep::Stop);
+    }
+    state.target = Some(Target::Directory(arg.clone()));
+    Ok(LeadStep::Advance(1))
+}
+
+fn step_leading_flag(
+    arguments: &[OsString],
+    index: usize,
+    state: &mut LeadState,
+) -> Result<Option<LeadStep>, ParseError> {
+    match arguments[index].to_str() {
+        Some("--") => Ok(Some(LeadStep::Separator)),
+        Some(PLAIN) => {
+            if state.target.is_some() {
+                return Err(ParseError::Usage(
+                    "--plain cannot be combined with a directory".to_owned(),
+                ));
+            }
+            state.target = Some(Target::Plain);
+            Ok(Some(LeadStep::Advance(1)))
+        }
+        Some(NO_WAIT_READY) => {
+            state.wait_ready = None;
+            Ok(Some(LeadStep::Advance(1)))
+        }
+        Some(WAIT_READY_MS) => {
+            state.wait_ready = Some(parse_wait_ms(arguments.get(index + 1))?);
+            Ok(Some(LeadStep::Advance(2)))
+        }
+        Some(raw) if raw.starts_with(WAIT_READY_MS_PREFIX) => {
+            let value = &raw[WAIT_READY_MS_PREFIX.len()..];
+            state.wait_ready = Some(parse_wait_ms_str(value)?);
+            Ok(Some(LeadStep::Advance(1)))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn parse_wait_ms(value: Option<&OsString>) -> Result<Duration, ParseError> {
@@ -226,9 +279,9 @@ fn parse_wait_ms_str(raw: &str) -> Result<Duration, ParseError> {
             "{WAIT_READY_MS} needs a positive integer, got {raw:?}"
         ))
     })?;
-    if millis == 0 {
+    if millis == 0 || millis > MAX_WAIT_READY_MS {
         return Err(ParseError::Usage(format!(
-            "{WAIT_READY_MS} must be greater than 0"
+            "{WAIT_READY_MS} must be in 1..={MAX_WAIT_READY_MS}, got {millis}"
         )));
     }
     Ok(Duration::from_millis(millis))
@@ -261,18 +314,23 @@ fn flag_step(flag: &FlagSpec, next: Option<&str>) -> usize {
 }
 
 fn record_flag(flag: &FlagSpec, next: Option<&str>, inspected: &mut InspectedFlags) {
-    if flag.name == "--help" {
-        inspected.wants_help = true;
-    }
-    if ALLOWED_MODE_FLAGS.contains(&flag.name) {
-        inspected.allows_launch = true;
-    }
-    if flag.name == "--theme" {
-        inspected.system_dark = match next {
-            Some("dark") => Some(true),
-            Some("light") => Some(false),
-            _ => inspected.system_dark,
-        };
+    match flag.name {
+        "--help" => inspected.wants_help = true,
+        "--trace" => inspected.has_trace = true,
+        "--native" => inspected.has_native = true,
+        "--window-script" => inspected.has_window_script = true,
+        "--theme" => {
+            inspected.system_dark = match next {
+                Some("dark") => Some(true),
+                Some("light") => Some(false),
+                _ => inspected.system_dark,
+            };
+        }
+        name if ALWAYS_HEADLESS_FLAGS.contains(&name) => inspected.has_always_headless = true,
+        name if NON_NATIVE_HEADLESS_FLAGS.contains(&name) => {
+            inspected.has_non_native_headless = true;
+        }
+        _ => {}
     }
 }
 
