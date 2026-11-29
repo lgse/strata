@@ -3,14 +3,16 @@
 use std::{
     cell::{OnceCell, RefCell},
     fs::File,
+    path::Path,
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
+use serde_json::Value;
 use strata_components::contract::EntryId;
 use strata_core::logging::criticals;
-use strata_qa::{Chord, ClipboardContent, Keymap, Modifier};
+use strata_qa::{Chord, ClipboardContent, EnvUpdate, Keymap, Modifier};
 
 use super::{
     Session, Target, block_on, guard,
@@ -310,5 +312,17 @@ impl Host for PortalSession {
             Ok(session) => session.read_clipboard(mime).await,
             Err(error) => Some(Err(error)),
         }
+    }
+
+    fn elements(&self, window: &Node) -> Result<Value, String> {
+        self.adopted()?.elements(window)
+    }
+
+    async fn snap(&self, window: &Node, path: &Path, scale: Option<f32>) -> Result<Value, String> {
+        self.adopted()?.snap(window, path, scale).await
+    }
+
+    async fn apply_env(&self, window: &Node, env: &EnvUpdate) -> Result<Value, String> {
+        self.adopted()?.apply_env(window, env).await
     }
 }

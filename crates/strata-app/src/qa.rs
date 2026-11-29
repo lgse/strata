@@ -2,6 +2,7 @@
 
 mod backend;
 mod compose;
+mod elements;
 mod field;
 mod filter;
 mod host;

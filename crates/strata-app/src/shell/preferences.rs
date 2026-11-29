@@ -202,6 +202,12 @@ pub(crate) fn themes(app: &App) -> &ThemeEngine {
     &app.window.themes
 }
 
+#[cfg(any(test, feature = "qa"))]
+pub(crate) fn set_system_dark(app: &mut App, dark: Option<bool>) {
+    app.window.themes.override_system_dark(dark);
+    follow_look(app);
+}
+
 pub(crate) fn reload_omarchy(app: &mut App) -> bool {
     let Window {
         themes, settings, ..

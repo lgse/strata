@@ -201,3 +201,60 @@ fn the_floating_chooser_comes_forward_and_closes_with_its_browser() {
         "the chooser closes with its browser, and the process exits"
     );
 }
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn the_session_host_captures_elements_and_screencopy_png() {
+    let s = Session::start();
+    let folder = s.runtime_dir().join("home").join("Projects");
+    std::fs::create_dir_all(&folder).expect("folder");
+    std::fs::write(folder.join("readme.md"), "# hello\n").expect("file");
+    let app = serve(&s, &folder);
+
+    let elements = passes(&app, &json!({ "query": "elements" }));
+    let list = elements["result"]["elements"]
+        .as_array()
+        .expect("elements array");
+    assert!(
+        !list.is_empty(),
+        "session query elements should be non-empty"
+    );
+    assert!(
+        elements["result"]["viewport"].is_array(),
+        "session query elements should include viewport: {elements}"
+    );
+
+    let shot = s.runtime_dir().join("shots").join("session.png");
+    let snapped = passes(&app, &json!({ "snap": shot }));
+    let width = snapped["result"]["width"].as_u64().expect("snap width");
+    let height = snapped["result"]["height"].as_u64().expect("snap height");
+    assert!(width > 0 && height > 0, "unexpected snap size: {snapped}");
+    let bytes = std::fs::read(&shot).expect("screencopy PNG exists");
+    assert!(
+        bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR",
+        "invalid PNG header"
+    );
+    let png_w = u64::from(u32::from_be_bytes([
+        bytes[16], bytes[17], bytes[18], bytes[19],
+    ]));
+    let png_h = u64::from(u32::from_be_bytes([
+        bytes[20], bytes[21], bytes[22], bytes[23],
+    ]));
+    assert_eq!((png_w, png_h), (width, height));
+
+    // Scale overrides and virtual-clock stepping are rejected clearly on the session host.
+    for rejected in [
+        json!({ "snap": { "path": s.runtime_dir().join("bad.png"), "scale": 3.0 } }),
+        json!({ "step_ms": 16 }),
+    ] {
+        let before = app.line_count();
+        app.send_line(&rejected.to_string());
+        let (_, reply) = app.wait_json_from(before, &format!("reply to {rejected}"), |r| {
+            r.get("ok").is_some()
+        });
+        assert_eq!(
+            reply["ok"], false,
+            "{rejected} should fail on session host: {reply}"
+        );
+    }
+}

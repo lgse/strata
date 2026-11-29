@@ -90,6 +90,10 @@ pub(crate) struct ThemeEngine {
     library: Library,
     omarchy: Option<OmarchyState>,
     system: SystemAppearance,
+    #[cfg(any(test, feature = "qa"))]
+    system_dark_override: Option<bool>,
+    #[cfg(any(test, feature = "qa"))]
+    animations_override: Option<bool>,
     _system_guard: SystemAppearanceGuard,
     watches: Vec<LoadHandle>,
     custom_watch_armed: bool,
@@ -129,6 +133,10 @@ impl ThemeEngine {
             library,
             omarchy,
             system,
+            #[cfg(any(test, feature = "qa"))]
+            system_dark_override: None,
+            #[cfg(any(test, feature = "qa"))]
+            animations_override: None,
             _system_guard: system_guard,
             watches,
             custom_watch_armed,
@@ -179,8 +187,42 @@ impl ThemeEngine {
         self.omarchy.as_ref().map(|state| state.slug.as_str())
     }
 
+    /// Overrides the detected light/dark polarity for headless/QA environment control.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn override_system_dark(&mut self, dark: Option<bool>) {
+        self.system_dark_override = dark;
+    }
+
+    /// Overrides the combined `animations_allowed && !saved.reduce_motion` look flag for QA `env`.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn override_animations(&mut self, animations: Option<bool>) {
+        self.animations_override = animations;
+    }
+
+    fn system_dark_override(&self) -> Option<bool> {
+        #[cfg(any(test, feature = "qa"))]
+        {
+            self.system_dark_override
+        }
+        #[cfg(not(any(test, feature = "qa")))]
+        {
+            None
+        }
+    }
+
+    fn animations_override(&self) -> Option<bool> {
+        #[cfg(any(test, feature = "qa"))]
+        {
+            self.animations_override
+        }
+        #[cfg(not(any(test, feature = "qa")))]
+        {
+            None
+        }
+    }
+
     fn omarchy_theme(&self, saved: &Preferences) -> Option<Theme> {
-        if saved.mode != "omarchy" {
+        if self.system_dark_override().is_some() || saved.mode != "omarchy" {
             return None;
         }
         let state = self.omarchy.as_ref()?;
@@ -188,6 +230,19 @@ impl ThemeEngine {
     }
 
     pub(crate) fn resolved_theme(&self, saved: &Preferences) -> Theme {
+        if let Some(dark) = self.system_dark_override() {
+            let paired = paired_theme_id(&saved.theme, dark);
+            let theme = self.library.resolve(Some(paired));
+            if theme.dark_background() == dark {
+                return theme.clone();
+            }
+            let fallback = if dark {
+                "classic-dark"
+            } else {
+                "classic-light"
+            };
+            return self.library.resolve(Some(fallback)).clone();
+        }
         if let Some(theme) = self.omarchy_theme(saved) {
             return theme;
         }
@@ -229,7 +284,9 @@ impl ThemeEngine {
             text_size,
             font: saved.interface_font.clone(),
             element_glow: saved.element_glow,
-            animations: ctx.animations_allowed && !saved.reduce_motion,
+            animations: self
+                .animations_override()
+                .unwrap_or(ctx.animations_allowed && !saved.reduce_motion),
             transparency,
             ..LookParams::default()
         };

@@ -585,3 +585,47 @@ fn non_system_startup_uses_async_only_and_shares_monitor_across_independent_stor
         },
     );
 }
+
+#[test]
+fn override_system_dark_switches_paired_and_unpaired_themes_live() {
+    with_empty_gnome_schemas(
+        "override_system_dark_switches_paired_and_unpaired_themes_live",
+        "mode = \"theme\"\ntheme = \"catppuccin-mocha\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let dark_bg = look_bg_of(&host, "catppuccin-mocha");
+            let light_bg = look_bg_of(&host, "catppuccin-latte");
+            assert_eq!(resolved_id(&host), "catppuccin-mocha");
+            assert_eq!(host.app().look.kit.c.bg_base, dark_bg);
+
+            shell::set_system_dark(host.app_mut(), Some(false));
+            assert_eq!(resolved_id(&host), "catppuccin-latte");
+            assert_eq!(host.app().look.kit.c.bg_base, light_bg);
+
+            shell::set_system_dark(host.app_mut(), Some(true));
+            assert_eq!(resolved_id(&host), "catppuccin-mocha");
+            assert_eq!(host.app().look.kit.c.bg_base, dark_bg);
+
+            // An unpaired dark theme falls back to classic-light under a light override and
+            // restores itself when switched back to dark or cleared.
+            let unpaired = Preferences {
+                mode: "theme".to_owned(),
+                theme: "tokyo-night".to_owned(),
+                ..Preferences::default()
+            };
+            shell::set_system_dark(host.app_mut(), Some(false));
+            assert_eq!(
+                shell::themes(host.app()).resolved_theme(&unpaired).id,
+                "classic-light"
+            );
+            shell::set_system_dark(host.app_mut(), Some(true));
+            assert_eq!(
+                shell::themes(host.app()).resolved_theme(&unpaired).id,
+                "tokyo-night"
+            );
+            shell::set_system_dark(host.app_mut(), None);
+            assert_eq!(resolved_id(&host), "catppuccin-mocha");
+        },
+    );
+}

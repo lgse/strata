@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde_json::Value;
 
@@ -8,42 +8,126 @@ use super::super::{Chord, DEFAULT_WAIT, Modifier, Predicate, StateName, Target};
 use super::{
     Accessor, ActivateFields, ActivateWindowFields, AdoptFields, ButtonDownFields, ButtonUpFields,
     COMMANDS, ClickFields, ClickResultRowsFields, ClipboardFields, ClipboardSetFields, Command,
-    DragFields, DuringCheck, DuringFields, ExpectFields, HoldsFields, KeepFields, KeyDownFields,
-    KeyFields, KeyUpFields, KeymapFields, KeysUntilFields, MoveByFields, MoveFields, NoteFields,
-    OpenMenuFields, PressCheck, PressStepFields, QueryFields, RememberFields, Repeat, ResizeFields,
-    RevealControlFields, RevealFields, RowStates, SelectFields, SelectWithKeyboardFields,
-    SetScrollbarFields, SettleFields, SleepFields, TypeFields, WaitFields, WheelDirection,
-    WheelFields,
+    DragFields, DuringCheck, DuringFields, EnvFields, ExpectFields, HoldsFields, KeepFields,
+    KeyDownFields, KeyFields, KeyUpFields, KeymapFields, KeysUntilFields, MoveByFields, MoveFields,
+    NoteFields, OpenMenuFields, PressCheck, PressStepFields, QueryFields, RememberFields, Repeat,
+    ResizeFields, RevealControlFields, RevealFields, RowStates, SelectFields,
+    SelectWithKeyboardFields, SetScrollbarFields, SettleFields, SleepFields, SnapFields, SnapSpec,
+    StepMsFields, StepMsSpec, TypeFields, WaitFields, WheelDirection, WheelFields,
 };
 
 fn modifiers(names: &[String]) -> Result<Vec<Modifier>, String> {
     names.iter().map(|name| Modifier::parse(name)).collect()
 }
 
-/// The steps the runner sends on its own account, which no scenario may write.
+/// The steps the runner or interactive drive sends, which no scenario may write.
 const KEYMAP: &str = "keymap";
 const INVARIANTS: &str = "invariants";
+const SNAP: &str = "snap";
+const ENV: &str = "env";
+const STEP_MS: &str = "step_ms";
+const MAX_SCALE: f32 = 8.0;
+const MAX_STEP_MS: u64 = 600_000;
+const MAX_STEP_FRAMES: u32 = 10_000;
 
 pub fn parse_request(line: &str) -> Result<Command, String> {
-    let sent: Option<Value> = serde_json::from_str(line).ok();
-    if let Some(sent) = sent.as_ref().filter(|sent| sent.get(INVARIANTS).is_some()) {
-        let alone = sent.as_object().is_some_and(|fields| fields.len() == 1);
-        return match sent.get(INVARIANTS) {
-            Some(Value::Object(fields)) if alone && fields.is_empty() => Ok(Command::Invariants),
-            _ => Err(format!(
-                "{INVARIANTS} is written {{\"{INVARIANTS}\":{{}}}}, alone"
-            )),
-        };
-    }
-    let Some(fields) = sent.filter(|sent| sent.get(KEYMAP).is_some()) else {
+    let Some(sent) = serde_json::from_str::<Value>(line).ok() else {
         return parse_command(line);
     };
-    let fields: KeymapFields = serde_json::from_value(fields)
+    if sent.get(INVARIANTS).is_some() {
+        return parse_invariants(&sent);
+    }
+    if sent.get(KEYMAP).is_some() {
+        return parse_keymap(sent);
+    }
+    if sent.get(SNAP).is_some() {
+        return parse_snap(sent);
+    }
+    if sent.get(ENV).is_some() {
+        return parse_env(sent);
+    }
+    if sent.get(STEP_MS).is_some() {
+        return parse_step_ms(sent);
+    }
+    parse_command(line)
+}
+
+fn parse_invariants(sent: &Value) -> Result<Command, String> {
+    let alone = sent.as_object().is_some_and(|fields| fields.len() == 1);
+    match sent.get(INVARIANTS) {
+        Some(Value::Object(fields)) if alone && fields.is_empty() => Ok(Command::Invariants),
+        _ => Err(format!(
+            "{INVARIANTS} is written {{\"{INVARIANTS}\":{{}}}}, alone"
+        )),
+    }
+}
+
+fn parse_keymap(sent: Value) -> Result<Command, String> {
+    let fields: KeymapFields = serde_json::from_value(sent)
         .map_err(|error| format!("invalid {KEYMAP} command: {error}"))?;
     if fields.keymap.layouts.is_empty() {
         return Err(format!("{KEYMAP} names at least one layout"));
     }
     Ok(Command::Keymap(fields.keymap))
+}
+
+fn validate_scale(command: &str, scale: f32) -> Result<f32, String> {
+    if scale.is_finite() && scale > 0.0 && scale <= MAX_SCALE {
+        Ok(scale)
+    } else {
+        Err(format!(
+            "{command} scale must be finite and in (0, {MAX_SCALE}], got {scale}"
+        ))
+    }
+}
+
+fn parse_snap(sent: Value) -> Result<Command, String> {
+    let fields: SnapFields =
+        serde_json::from_value(sent).map_err(|error| format!("invalid {SNAP} command: {error}"))?;
+    let (path, scale) = match fields.snap {
+        SnapSpec::Path(path) => (path, None),
+        SnapSpec::Options(options) => (options.path, options.scale),
+    };
+    if path.is_empty() {
+        return Err(format!("{SNAP} needs a non-empty output path"));
+    }
+    let scale = scale.map(|s| validate_scale(SNAP, s)).transpose()?;
+    Ok(Command::Snap {
+        path: PathBuf::from(path),
+        scale,
+    })
+}
+
+fn parse_env(sent: Value) -> Result<Command, String> {
+    let fields: EnvFields =
+        serde_json::from_value(sent).map_err(|error| format!("invalid {ENV} command: {error}"))?;
+    if fields.env.is_empty() {
+        return Err(format!(
+            "{ENV} needs at least one of theme, scale, reduced_motion, animations"
+        ));
+    }
+    if let Some(scale) = fields.env.scale {
+        validate_scale(ENV, scale)?;
+    }
+    Ok(Command::Env(fields.env))
+}
+
+fn parse_step_ms(sent: Value) -> Result<Command, String> {
+    let fields: StepMsFields = serde_json::from_value(sent)
+        .map_err(|error| format!("invalid {STEP_MS} command: {error}"))?;
+    let (ms, frames) = match fields.step_ms {
+        StepMsSpec::Ms(ms) => (ms, 1),
+        StepMsSpec::Options(options) => (options.ms, options.frames),
+    };
+    if ms > MAX_STEP_MS {
+        return Err(format!("{STEP_MS} ms must be <= {MAX_STEP_MS}, got {ms}"));
+    }
+    if frames == 0 || frames > MAX_STEP_FRAMES {
+        return Err(format!(
+            "{STEP_MS} frames must be in 1..={MAX_STEP_FRAMES}, got {frames}"
+        ));
+    }
+    Ok(Command::StepMs { ms, frames })
 }
 
 /// A step as a scenario writes it.

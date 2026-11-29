@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(test, feature = "qa"))]
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime, WindowOptions};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
 use crate::{App, commands, menus, settings::Saved, shell, slots::Entry, startup::UiThread};
+
+#[cfg(any(test, feature = "qa"))]
+pub(crate) mod snap;
 
 /// `AppSpec` needs a plain function; `App::init` supplies the state, so Rune never calls it.
 fn unused() -> App {
@@ -44,6 +49,8 @@ pub(crate) struct Offscreen {
     context: glib::MainContext,
     stepped: Instant,
     ui: UiThread,
+    #[cfg(any(test, feature = "qa"))]
+    gpu: Option<snap::OffscreenGpu>,
 }
 
 impl Offscreen {
@@ -85,6 +92,8 @@ impl Offscreen {
             context: glib::MainContext::default(),
             stepped: Instant::now(),
             ui,
+            #[cfg(any(test, feature = "qa"))]
+            gpu: None,
         }
     }
 
@@ -130,6 +139,68 @@ impl Offscreen {
     /// Rune's side of the host: where input goes in, and the tree comes out.
     pub(crate) fn runtime(&mut self) -> &mut Runtime<App> {
         &mut self.runtime
+    }
+
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn runtime_ref(&self) -> &Runtime<App> {
+        &self.runtime
+    }
+
+    /// Captures the current offscreen window to a PNG file, initializing the GPU lazily on first call.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn snap_png(
+        &mut self,
+        path: &Path,
+        scale_override: Option<f32>,
+    ) -> Result<snap::SnapMeta, String> {
+        snap::capture(&mut self.gpu, &mut self.runtime, path, scale_override)
+    }
+
+    /// Advances the virtual clock by `dt_secs` after pumping ready GLib callbacks, without
+    /// calling `settle_all()` or sleeping wall time. Returns whether Rune is still animating.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn step_virtual(&mut self, dt_secs: f64) -> bool {
+        shell::publish(&mut self.runtime.state);
+        let _ = self.dispatch_ready();
+        let animating = self.runtime.frame(dt_secs);
+        self.stepped = Instant::now();
+        animating
+    }
+
+    /// Pumps ready GLib callbacks and runs a zero-dt frame only when non-animation work is
+    /// pending (GLib sources, queued browser changes, or a due wake), without advancing virtual
+    /// time or calling `settle_all()`. Returns whether any such work ran or remains pending.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn turn_virtual_zero(&mut self) -> bool {
+        shell::publish(&mut self.runtime.state);
+        let dispatched = self.dispatch_ready();
+        let queued = self.runtime.state.has_queued_changes();
+        let due_before = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        if !(dispatched || queued || due_before) {
+            return false;
+        }
+        let _ = self.runtime.frame(0.0);
+        self.stepped = Instant::now();
+        let left = self.runtime.state.has_queued_changes();
+        let due_after = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        dispatched || queued || left || due_after
+    }
+
+    /// Blocks on GLib for up to `limit` without advancing or consulting wall-clock Rune timers.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn wait_glib(&mut self, limit: Duration) {
+        let timer = glib::timeout_source_new(limit, None, glib::Priority::DEFAULT, || {
+            glib::ControlFlow::Break
+        });
+        timer.attach(Some(&self.context));
+        self.context.iteration(true);
+        timer.destroy();
     }
 
     pub(crate) fn modifiers(&mut self, mods: Mods) {

@@ -189,5 +189,69 @@ class PreferenceValuesAreWrittenAsTheyWereGiven(unittest.TestCase):
             self.assertNotIn("text_size", settings)
 
 
+class ScreenshotArgumentsAreValidated(unittest.TestCase):
+    def test_auto_numbers_default_filename_and_builds_snap_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            name, command = qa_drive.parse_screenshot_args(directory, [])
+            self.assertEqual(name, "shot-001.png")
+            self.assertEqual(command, {"snap": f"{directory}/shot-001.png"})
+
+            (Path(directory) / "shot-001.png").write_bytes(b"")
+            (Path(directory) / "shot-004.png").write_bytes(b"")
+            name, command = qa_drive.parse_screenshot_args(directory, ["--scale", "2"])
+            self.assertEqual(name, "shot-005.png")
+            self.assertEqual(
+                command,
+                {"snap": {"path": f"{directory}/shot-005.png", "scale": 2.0}},
+            )
+
+    def test_accepts_explicit_filename_and_scale_in_either_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for args in (["view.png", "--scale", "1.5"], ["--scale", "1.5", "view.png"]):
+                with self.subTest(args=args):
+                    name, command = qa_drive.parse_screenshot_args(directory, args)
+                    self.assertEqual(name, "view.png")
+                    self.assertEqual(
+                        command,
+                        {"snap": {"path": f"{directory}/view.png", "scale": 1.5}},
+                    )
+
+    def test_rejects_traversal_non_png_and_bad_scale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for bad in (
+                ["../escape.png"],
+                ["/tmp/abs.png"],
+                ["sub/view.png"],
+                ["view.jpg"],
+                [".png"],
+                [".hidden.png"],
+                ["line\nbreak.png"],
+                ["carriage\rreturn.png"],
+                ["nul\x00byte.png"],
+                ["del\x7fchar.png"],
+                ["--scale"],
+                ["--scale", "0"],
+                ["--scale", "-2"],
+                ["--scale", "9"],
+                ["--scale", "nan"],
+                ["--scale", "abc"],
+                ["--scale", "1", "--scale", "2"],
+                ["--unknown"],
+                ["a.png", "b.png"],
+            ):
+                with self.subTest(args=bad), self.assertRaises(qa_drive.PreferenceError):
+                    qa_drive.parse_screenshot_args(directory, bad)
+
+    def test_rejects_symlink_target_inside_screenshots_dir(self):
+        with tempfile.TemporaryDirectory() as outer:
+            screenshots = Path(outer) / "screenshots"
+            screenshots.mkdir()
+            outside = Path(outer) / "outside.png"
+            outside.write_bytes(b"")
+            (screenshots / "link.png").symlink_to(outside)
+            with self.assertRaises(qa_drive.PreferenceError):
+                qa_drive.parse_screenshot_args(str(screenshots), ["link.png"])
+
+
 if __name__ == "__main__":
     unittest.main()
