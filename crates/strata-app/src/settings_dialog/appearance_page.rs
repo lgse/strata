@@ -147,6 +147,8 @@ fn follow_system_row(ctx: PageCtx<'_>, follows_system: bool) -> Option<El> {
         ),
         follows_system,
         |app, on, tx| {
+            app.settings_dialog.theme_editor.clear_preview_tracking();
+            shell::saved(app).clear_theme_preview();
             let mode = if on { "system" } else { "theme" };
             shell::saved(app).change(|s| s.mode = mode.to_owned());
             shell::follow_look_tx(app, tx);
@@ -170,6 +172,10 @@ fn follow_omarchy_rows(
         |app, on, tx| {
             if on {
                 theme_editor::dismiss(app, tx);
+                shell::saved(app).clear_theme_preview();
+            } else {
+                app.settings_dialog.theme_editor.clear_preview_tracking();
+                shell::saved(app).clear_theme_preview();
             }
             let mode = if on { "omarchy" } else { "theme" };
             shell::saved(app).change(|s| s.mode = mode.to_owned());
@@ -326,7 +332,15 @@ fn build_catalog_cards(
         let selected = !follows_omarchy && theme.id == effective_id;
         push_catalog_row(
             &mut rows,
-            theme_card(app, theme, (selected, follows_omarchy)),
+            theme_card(
+                app,
+                theme,
+                ThemeCardState {
+                    selected,
+                    disabled: follows_omarchy,
+                    paint_selected_fill: true,
+                },
+            ),
             divider,
         );
     }
@@ -379,9 +393,17 @@ fn custom_theme_row(app: &App, theme: &Theme, (selected, disabled): (bool, bool)
         .items_center()
         .fill(fill)
         .child(
-            theme_card(app, theme, (selected, disabled))
-                .grow(1.0)
-                .min_w(0.0),
+            theme_card(
+                app,
+                theme,
+                ThemeCardState {
+                    selected,
+                    disabled,
+                    paint_selected_fill: false,
+                },
+            )
+            .grow(1.0)
+            .min_w(0.0),
         )
         .child(
             row()
@@ -510,7 +532,14 @@ fn theme_matches(theme: &Theme, filter: ThemeFilter, query: &str) -> bool {
     mode_ok && name_ok
 }
 
-fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> El {
+#[derive(Clone, Copy)]
+struct ThemeCardState {
+    selected: bool,
+    disabled: bool,
+    paint_selected_fill: bool,
+}
+
+fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
     let look = &app.look;
     let kit = &look.kit;
     let c = &kit.c;
@@ -519,7 +548,7 @@ fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> E
     let swatch = theme_swatch(look, &theme.colors);
     let kind_text = tr(if theme.is_light() { "LIGHT" } else { "DARK" });
     let check = look.icon(IconName::Check);
-    let fill = if selected {
+    let fill = if state.selected && state.paint_selected_fill {
         kit.alpha(c.bg_accent, 0.10)
     } else {
         Color::TRANSPARENT
@@ -530,13 +559,13 @@ fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> E
             .color(c.text_muted)
             .a11y_hidden(),
     );
-    if selected {
+    if state.selected {
         right = right.child(icon(check, 14.0).color(c.icon_accent).a11y_hidden());
     }
     let mut card = row()
         .role("button")
         .label(name.clone())
-        .checked(selected)
+        .checked(state.selected)
         .w_full()
         .px(18.0)
         .py(14.0)
@@ -544,8 +573,8 @@ fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> E
         .items_center()
         .fill(fill)
         .focus_ring(2.0, -2.0, c.border_focus)
-        .focusable(!disabled)
-        .disabled(disabled)
+        .focusable(!state.disabled)
+        .disabled(state.disabled)
         .child(swatch)
         .child(
             text(name)
@@ -555,7 +584,7 @@ fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> E
                 .a11y_hidden(),
         )
         .child(right);
-    if !disabled {
+    if !state.disabled {
         card = card
             .cursor(Cursor::Pointer)
             .hover(kit.alpha(c.bg_accent, 0.10))

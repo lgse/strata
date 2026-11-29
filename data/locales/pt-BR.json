@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "data hora formato relativo longo absoluto modificado carimbo de data relógio aparência",
   "settings_keywords.default-directory": "inicialização iniciar pasta pessoal redefinir",
   "settings_keywords.default-sort": "navegação ordenação ordem nome tamanho modificado tipo crescente decrescente",
-  "settings_keywords.desktop": "configurar portal seletor de arquivos abrir salvar diálogo gerenciador de arquivos padrão criptografado",
+  "settings_keywords.desktop": "configurar portal seletor de arquivos abrir salvar diálogo gerenciador de arquivos padrão",
   "settings_keywords.file-icon-colors": "aparência ícones tipo arquivo marca paleta destaque tema monocromático catppuccin",
   "settings_keywords.folder-views": "navegação por pasta ordenação ordem tamanho miniaturas visualização lembrar",
   "settings_keywords.forget-folder-views": "navegação redefinir limpar por pasta ordenação tamanho miniaturas",

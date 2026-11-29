@@ -2,15 +2,14 @@
 
 //! The words assistive technology hears for the picker's parts. Strata translates them.
 
-#[derive(Clone, Copy, Debug)]
+use std::borrow::Cow;
+
+#[derive(Clone, Debug)]
 pub struct PickerWords {
-    pub plane: &'static str,
-    /// The hue strip's name: "Hue".
-    pub hue: &'static str,
-    /// The alpha strip's name: "Alpha".
-    pub alpha: &'static str,
-    /// The hex field's name: "Hex color".
-    pub hex: &'static str,
+    pub plane: Cow<'static, str>,
+    pub hue: Cow<'static, str>,
+    pub alpha: Cow<'static, str>,
+    pub hex: Cow<'static, str>,
     pub plane_value: fn(u32, u32) -> String,
     /// The hue strip's value text from whole degrees: "200°".
     pub hue_value: fn(u32) -> String,
@@ -21,11 +20,11 @@ pub struct PickerWords {
 impl Default for PickerWords {
     fn default() -> PickerWords {
         PickerWords {
-            plane: "Saturation and value",
-            hue: "Hue",
-            alpha: "Alpha",
-            hex: "Hex color",
-            plane_value: |s, v| format!("Saturation {s}%, value {v}%"),
+            plane: Cow::Borrowed(""),
+            hue: Cow::Borrowed(""),
+            alpha: Cow::Borrowed(""),
+            hex: Cow::Borrowed(""),
+            plane_value: |s, v| format!("{s}%, {v}%"),
             hue_value: |h| format!("{h}\u{b0}"),
             alpha_value: |a| format!("{a}%"),
         }

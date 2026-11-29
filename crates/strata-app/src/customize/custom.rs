@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use std::cell::RefCell;
-
 use rune::Tx;
 use strata_components::{
     controls::color_picker::{ColorPicker, ColorPickerState, PickerWords, Srgba},
@@ -123,33 +121,21 @@ pub(super) fn build(app: &App, item: &Item, frame: &mut Frame<'_, App>) {
     .build(&app.look, frame.layer);
 }
 
-thread_local! {
-    static WORDS: RefCell<Vec<(String, PickerWords)>> = const { RefCell::new(Vec::new()) };
-}
-
 /// The picker's words in the language now.
 fn words() -> PickerWords {
-    let locale = rust_i18n::locale().to_string();
-    WORDS.with_borrow_mut(|made| {
-        if let Some((_, words)) = made.iter().find(|(made, _)| *made == locale) {
-            return *words;
-        }
-        let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
-        let words = PickerWords {
-            plane: leak(tr("Saturation and value")),
-            hue: leak(tr("Hue")),
-            hex: leak(tr("Hex color")),
-            plane_value: |saturation, value| {
-                rust_i18n::t!(
-                    "Saturation %{saturation}%, value %{value}%",
-                    saturation = saturation,
-                    value = value
-                )
-                .into_owned()
-            },
-            ..PickerWords::default()
-        };
-        made.push((locale, words));
-        words
-    })
+    PickerWords {
+        plane: tr("Saturation and value").into(),
+        hue: tr("Hue").into(),
+        alpha: tr("Alpha").into(),
+        hex: tr("Hex color").into(),
+        plane_value: |saturation, value| {
+            rust_i18n::t!(
+                "Saturation %{saturation}%, value %{value}%",
+                saturation = saturation,
+                value = value
+            )
+            .into_owned()
+        },
+        ..PickerWords::default()
+    }
 }

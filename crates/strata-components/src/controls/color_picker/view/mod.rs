@@ -167,7 +167,7 @@ impl<S: 'static> ColorPicker<S> {
         self
     }
 
-    /// The parts' names and value texts, in place of the English ones.
+    /// The parts' accessible names and value texts.
     pub fn words(mut self, words: PickerWords) -> Self {
         self.words = words;
         self
@@ -211,6 +211,20 @@ impl<S: 'static> ColorPicker<S> {
             report: self.report.clone(),
             closed: self.closed.clone(),
         }
+    }
+
+    /// Closes the popover if open, reverting to its opening colour when `cancel` is true.
+    /// Returns true if the popover was open.
+    pub fn close_popover(&self, s: &mut S, cancel: bool, tx: &mut Tx) -> bool {
+        let w = self.wire();
+        if !w.st(s).is_open() {
+            return false;
+        }
+        if cancel {
+            tx.instant();
+        }
+        w.close(s, cancel, tx);
+        true
     }
 
     pub fn poll(&self, s: &mut S, tx: &mut Tx) -> bool {

@@ -267,7 +267,7 @@ const TARGETS: &[TargetDef] = &[
         "general",
         "desktop-integration",
         "System file manager",
-        "configure portal file chooser open save dialog default file manager encrypted udiskie",
+        "configure portal file chooser open save dialog default file manager",
     ),
     row!(
         "udiskie-unlock",

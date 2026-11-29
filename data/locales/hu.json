@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "dátum idő formátum relatív iso 8601 hosszú abszolút módosítás időbélyeg óra megjelenés",
   "settings_keywords.default-directory": "indítás elindítás saját mappa visszaállítás",
   "settings_keywords.default-sort": "tallózás rendezés sorrend név méret módosítva típus növekvő csökkenő",
-  "settings_keywords.desktop": "beállítás portál fájlválasztó megnyitás mentés párbeszédablak alapértelmezett fájlkezelő titkosított udiskie",
+  "settings_keywords.desktop": "beállítás portál fájlválasztó megnyitás mentés párbeszédablak alapértelmezett fájlkezelő",
   "settings_keywords.file-icon-colors": "megjelenés fájltípus ikonok márka paletta kiemelőszín téma monokróm catppuccin",
   "settings_keywords.folder-views": "tallózás mappánként rendezés sorrend bélyegkép méret nézet állapot",
   "settings_keywords.forget-folder-views": "tallózás visszaállítás törlés mappánként rendezés bélyegkép méret",

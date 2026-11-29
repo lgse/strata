@@ -453,6 +453,7 @@
   "Install %{package} or your distribution's equivalent.": "%{package} 또는 배포판의 해당 패키지를 설치하세요.",
   "Install Strata v%{value1}": "Strata v%{value1} 설치",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "Strata를 암호화된 볼륨 잠금 해제 처리기로 설치했습니다.\n구성: %{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "Strata를 사용자별 파일 선택기로 설치했습니다.\n구성: %{path}",
   "Installed by %{manager} as %{package}.": "%{manager}에서 %{package}(으)로 설치했습니다.",
   "Installed by %{manager}.": "%{manager}에서 설치했습니다.",
   "Installing update…": "업데이트 설치 중…",

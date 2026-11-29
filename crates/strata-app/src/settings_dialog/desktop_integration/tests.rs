@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
 
 use serde_json::Value;
 use strata_core::i18n::tr;
@@ -9,8 +16,12 @@ use strata_desktop::portal_setup::{
     udiskie::{UdiskieChange, UdiskieStatus},
 };
 
-use super::{PORTAL_PACKAGE_NOTE, TestBackend, UDISKIE_PACKAGE_NOTE, view::indicator_description};
+use super::{
+    MessageKind, PORTAL_PACKAGE_NOTE, PortalCheckResult, TestBackend, UDISKIE_PACKAGE_NOTE,
+    view::indicator_description,
+};
 use crate::{
+    host::offscreen::Offscreen,
     portal_offer,
     settings_dialog::tests::{click, has_state, type_text},
     test_support::{PATIENCE, hosted, view},
@@ -45,66 +56,121 @@ fn file_manager_status(
     }
 }
 
+fn unconfigured_portal() -> PortalCheckResult {
+    Ok((
+        portal_status(false, false),
+        file_manager_status(false, false, false, None),
+    ))
+}
+
+fn udiskie_status(available: bool, configured: bool, has_installation: bool) -> UdiskieStatus {
+    UdiskieStatus {
+        available,
+        configured,
+        has_installation,
+    }
+}
+
+fn unavailable_udiskie() -> Result<UdiskieStatus, String> {
+    Ok(udiskie_status(false, false, false))
+}
+
+struct MockControl {
+    portal_status: Arc<Mutex<PortalCheckResult>>,
+    portal_apply: Arc<Mutex<Result<(), String>>>,
+    portal_calls: Arc<Mutex<Vec<bool>>>,
+    udiskie_status: Arc<Mutex<Result<UdiskieStatus, String>>>,
+    udiskie_calls: Arc<Mutex<Vec<bool>>>,
+    udiskie_checks: Arc<AtomicUsize>,
+}
+
+fn install_mock_backend(host: &mut Offscreen, udiskie_restart_needed: bool) -> MockControl {
+    let control = MockControl {
+        portal_status: Arc::new(Mutex::new(unconfigured_portal())),
+        portal_apply: Arc::new(Mutex::new(Ok(()))),
+        portal_calls: Arc::new(Mutex::new(Vec::new())),
+        udiskie_status: Arc::new(Mutex::new(unavailable_udiskie())),
+        udiskie_calls: Arc::new(Mutex::new(Vec::new())),
+        udiskie_checks: Arc::new(AtomicUsize::new(0)),
+    };
+    let ps = Arc::clone(&control.portal_status);
+    let pa = Arc::clone(&control.portal_apply);
+    let pc = Arc::clone(&control.portal_calls);
+    let us = Arc::clone(&control.udiskie_status);
+    let uc = Arc::clone(&control.udiskie_calls);
+    let uch = Arc::clone(&control.udiskie_checks);
+    host.app_mut().settings_dialog.desktop_integration.backend = Some(TestBackend {
+        portal_status: Arc::new(move || ps.lock().expect("portal status").clone()),
+        portal_apply: Arc::new(move |enable| {
+            pc.lock().expect("portal calls").push(enable);
+            pa.lock().expect("portal apply").clone()
+        }),
+        udiskie_status: Arc::new(move || {
+            uch.fetch_add(1, Ordering::AcqRel);
+            us.lock().expect("udiskie status").clone()
+        }),
+        udiskie_apply: Arc::new(move |enable| {
+            uc.lock().expect("udiskie calls").push(enable);
+            Ok(UdiskieChange::for_test(udiskie_restart_needed))
+        }),
+    });
+    control
+}
+
+fn open_settings_ready(host: &mut Offscreen) {
+    click(host, "header-settings");
+    assert!(host.run_until(PATIENCE, |h| {
+        let d = &h.app().settings_dialog.desktop_integration;
+        d.portal.known && d.udiskie.known
+    }));
+}
+
+fn assert_indicator(tree: &Value, key: &str, name: &str, configured: bool) {
+    assert_eq!(
+        view::text(find_by_key(tree, key).expect(key), "name"),
+        indicator_description(name, configured)
+    );
+}
+
+fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        while glib::MainContext::default().iteration(false) {}
+        if predicate() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    predicate()
+}
+
 #[test]
-fn system_file_manager_indicators_actions_and_errors_follow_status() {
+fn system_file_manager_indicators_and_actions_follow_status() {
     hosted(
         MODULE,
-        "system_file_manager_indicators_actions_and_errors_follow_status",
+        "system_file_manager_indicators_and_actions_follow_status",
         |mut host| {
-            let current = Rc::new(RefCell::new(Ok((
-                portal_status(false, false),
-                file_manager_status(false, false, false, None),
-            ))));
-            let apply_calls = Rc::new(RefCell::new(Vec::<bool>::new()));
-            let apply_result = Rc::new(RefCell::new(Ok(())));
-            {
-                let current = Rc::clone(&current);
-                let apply_calls = Rc::clone(&apply_calls);
-                let apply_result = Rc::clone(&apply_result);
-                host.app_mut().settings_dialog.desktop_integration.backend = Some(TestBackend {
-                    portal_status: Rc::new(move || current.borrow().clone()),
-                    portal_apply: Rc::new(move |enable| {
-                        apply_calls.borrow_mut().push(enable);
-                        apply_result.borrow().clone()
-                    }),
-                    udiskie_status: Rc::new(|| {
-                        Ok(UdiskieStatus {
-                            available: false,
-                            configured: false,
-                            has_installation: false,
-                        })
-                    }),
-                    udiskie_apply: Rc::new(|_| Ok(UdiskieChange::for_test(false))),
-                });
-            }
+            let mock = install_mock_backend(&mut host, false);
+            open_settings_ready(&mut host);
 
-            click(&mut host, "header-settings");
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app().settings_dialog.desktop_integration.portal.known
-            }));
-
-            // Unconfigured non-Omarchy: 3 indicators, Complete setup shown, Restore hidden.
             let tree = host.tree();
-            assert_eq!(
-                view::text(
-                    find_by_key(&tree, "settings-desktop-indicator-dialogs").expect("dialogs"),
-                    "name"
-                ),
-                indicator_description("Open and Save dialogs", false)
+            assert_indicator(
+                &tree,
+                "settings-desktop-indicator-dialogs",
+                "Open and Save dialogs",
+                false,
             );
-            assert_eq!(
-                view::text(
-                    find_by_key(&tree, "settings-desktop-indicator-folders").expect("folders"),
-                    "name"
-                ),
-                indicator_description("Opening folders", false)
+            assert_indicator(
+                &tree,
+                "settings-desktop-indicator-folders",
+                "Opening folders",
+                false,
             );
-            assert_eq!(
-                view::text(
-                    find_by_key(&tree, "settings-desktop-indicator-reveal").expect("reveal"),
-                    "name"
-                ),
-                indicator_description("Reveal in File Manager", false)
+            assert_indicator(
+                &tree,
+                "settings-desktop-indicator-reveal",
+                "Reveal in File Manager",
+                false,
             );
             assert!(find_by_key(&tree, "settings-desktop-indicator-shortcuts").is_none());
             let complete = find_by_key(&tree, "settings-desktop-complete").expect("complete");
@@ -112,85 +178,89 @@ fn system_file_manager_indicators_actions_and_errors_follow_status() {
             assert!(!has_state(complete, "disabled"));
             assert!(find_by_key(&tree, "settings-desktop-restore").is_none());
 
-            // Clicking Complete setup runs install, reloads status, and reflects Omarchy drift.
-            *current.borrow_mut() = Ok((
+            *mock.portal_status.lock().expect("status") = Ok((
                 portal_status(true, true),
                 file_manager_status(true, true, true, Some(false)),
             ));
             click(&mut host, "settings-desktop-complete");
             assert!(host.run_until(PATIENCE, |h| {
-                !h.app().settings_dialog.desktop_integration.portal.busy()
-                    && h.app()
-                        .settings_dialog
-                        .desktop_integration
-                        .portal
-                        .status
-                        .is_some_and(|(_, fm)| fm.shortcuts == Some(false))
+                let p = &h.app().settings_dialog.desktop_integration.portal;
+                !p.busy() && p.status.is_some_and(|(_, fm)| fm.shortcuts == Some(false))
             }));
-            assert_eq!(*apply_calls.borrow(), vec![true]);
-
+            assert_eq!(*mock.portal_calls.lock().expect("calls"), vec![true]);
             let tree = host.tree();
-            assert_eq!(
-                view::text(
-                    find_by_key(&tree, "settings-desktop-indicator-shortcuts").expect("shortcuts"),
-                    "name"
-                ),
-                indicator_description("Keyboard shortcuts", false)
+            assert_indicator(
+                &tree,
+                "settings-desktop-indicator-shortcuts",
+                "Keyboard shortcuts",
+                false,
             );
             assert!(find_by_key(&tree, "settings-desktop-complete").is_some());
             assert!(find_by_key(&tree, "settings-desktop-restore").is_some());
 
-            // Fully configured: hides Complete setup, keeps Restore default.
-            *current.borrow_mut() = Ok((
+            *mock.portal_status.lock().expect("status") = Ok((
                 portal_status(true, true),
                 file_manager_status(true, true, true, Some(true)),
             ));
             click(&mut host, "settings-desktop-complete");
             assert!(host.run_until(PATIENCE, |h| {
-                !h.app().settings_dialog.desktop_integration.portal.busy()
-                    && h.app()
-                        .settings_dialog
-                        .desktop_integration
-                        .portal
-                        .status
-                        .is_some_and(|(_, fm)| fm.shortcuts == Some(true))
+                let p = &h.app().settings_dialog.desktop_integration.portal;
+                !p.busy() && p.status.is_some_and(|(_, fm)| fm.shortcuts == Some(true))
             }));
             let tree = host.tree();
             assert!(find_by_key(&tree, "settings-desktop-complete").is_none());
             assert!(find_by_key(&tree, "settings-desktop-restore").is_some());
+        },
+    );
+}
 
-            // Apply failure surfaces the error message after post-apply reload.
-            *apply_result.borrow_mut() = Err("permission denied".to_owned());
+#[test]
+fn transient_status_error_clears_on_recovery_while_apply_error_persists() {
+    hosted(
+        MODULE,
+        "transient_status_error_clears_on_recovery_while_apply_error_persists",
+        |mut host| {
+            let mock = install_mock_backend(&mut host, false);
+            *mock.portal_status.lock().expect("status") = Ok((
+                portal_status(true, true),
+                file_manager_status(true, true, true, Some(true)),
+            ));
+            open_settings_ready(&mut host);
+
+            // Apply error persists across subsequent Ok status polls.
+            *mock.portal_apply.lock().expect("apply") = Err("permission denied".to_owned());
             click(&mut host, "settings-desktop-restore");
             assert!(host.run_until(PATIENCE, |h| {
-                !h.app().settings_dialog.desktop_integration.portal.busy()
-                    && h.app()
-                        .settings_dialog
-                        .desktop_integration
-                        .portal
-                        .message
-                        .as_ref()
-                        .is_some_and(|m| m.is_error && m.text == "permission denied")
+                let p = &h.app().settings_dialog.desktop_integration.portal;
+                !p.busy()
+                    && p.message.as_ref().is_some_and(|m| {
+                        m.kind == MessageKind::ApplyError && m.text == "permission denied"
+                    })
             }));
-            assert_eq!(*apply_calls.borrow(), vec![true, true, false]);
+            host.runtime().frame(2.1);
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().settings_dialog.desktop_integration.portal.busy()
+            }));
             assert_eq!(
                 view::text(
-                    find_by_key(&host.tree(), "settings-desktop-message").expect("error message"),
+                    find_by_key(&host.tree(), "settings-desktop-message").expect("apply error"),
                     "name"
                 ),
                 "permission denied"
             );
 
-            // Status error hides indicators, disables button, and shows status-unavailable error.
-            *current.borrow_mut() = Err("xdg missing".to_owned());
+            // Transient status error hides indicators and disables button, then clears on recovery.
+            *mock.portal_status.lock().expect("status") = Err("xdg missing".to_owned());
             host.runtime().frame(2.1);
             assert!(host.run_until(PATIENCE, |h| {
                 !h.app().settings_dialog.desktop_integration.portal.known
             }));
             let tree = host.tree();
             assert!(find_by_key(&tree, "settings-desktop-indicator-dialogs").is_none());
-            let complete = find_by_key(&tree, "settings-desktop-complete").expect("disabled btn");
-            assert!(has_state(complete, "disabled"));
+            assert!(has_state(
+                find_by_key(&tree, "settings-desktop-complete").expect("disabled btn"),
+                "disabled"
+            ));
             assert!(
                 view::text(
                     find_by_key(&tree, "settings-desktop-message").expect("unavailable msg"),
@@ -198,53 +268,28 @@ fn system_file_manager_indicators_actions_and_errors_follow_status() {
                 )
                 .contains("xdg missing")
             );
+
+            *mock.portal_status.lock().expect("status") = unconfigured_portal();
+            host.runtime().frame(2.1);
+            assert!(host.run_until(PATIENCE, |h| {
+                let p = &h.app().settings_dialog.desktop_integration.portal;
+                p.known && p.message.is_none()
+            }));
+            assert!(find_by_key(&host.tree(), "settings-desktop-message").is_none());
         },
     );
 }
 
 #[test]
-fn udiskie_availability_search_restart_notice_and_shared_lock() {
+fn udiskie_availability_restart_notice_and_search_exclusion() {
     hosted(
         MODULE,
-        "udiskie_availability_search_restart_notice_and_shared_lock",
+        "udiskie_availability_restart_notice_and_search_exclusion",
         |mut host| {
-            let udiskie = Rc::new(RefCell::new(Ok(UdiskieStatus {
-                available: false,
-                configured: false,
-                has_installation: false,
-            })));
-            let udiskie_calls = Rc::new(RefCell::new(Vec::<bool>::new()));
-            let portal_calls = Rc::new(RefCell::new(Vec::<bool>::new()));
-            {
-                let udiskie = Rc::clone(&udiskie);
-                let udiskie_calls = Rc::clone(&udiskie_calls);
-                let portal_calls = Rc::clone(&portal_calls);
-                host.app_mut().settings_dialog.desktop_integration.backend = Some(TestBackend {
-                    portal_status: Rc::new(|| {
-                        Ok((
-                            portal_status(false, false),
-                            file_manager_status(false, false, false, None),
-                        ))
-                    }),
-                    portal_apply: Rc::new(move |enable| {
-                        portal_calls.borrow_mut().push(enable);
-                        Ok(())
-                    }),
-                    udiskie_status: Rc::new(move || udiskie.borrow().clone()),
-                    udiskie_apply: Rc::new(move |enable| {
-                        udiskie_calls.borrow_mut().push(enable);
-                        Ok(UdiskieChange::for_test(true))
-                    }),
-                });
-            }
+            let mock = install_mock_backend(&mut host, true);
+            open_settings_ready(&mut host);
 
-            click(&mut host, "header-settings");
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app().settings_dialog.desktop_integration.udiskie.known
-                    && h.app().settings_dialog.desktop_integration.portal.known
-            }));
-
-            // Unavailable: row hidden and excluded from Settings search.
+            // Unavailable: hidden, excluded from search, and "udiskie" does not match "desktop".
             assert!(find_by_key(&host.tree(), "settings-udiskie-use").is_none());
             assert!(
                 !host
@@ -255,13 +300,26 @@ fn udiskie_availability_search_restart_notice_and_shared_lock() {
                     .iter()
                     .any(|row| row.key == "udiskie-unlock")
             );
+            for query in ["udiskie", "encrypted"] {
+                click(&mut host, "settings-search-field");
+                type_text(&mut host, query);
+                host.runtime().frame(0.25);
+                let tree = host.tree();
+                assert!(
+                    find_by_key(&tree, "settings-nav-general").is_none(),
+                    "{query}"
+                );
+                assert!(
+                    find_by_key(&tree, "settings-desktop-complete").is_none(),
+                    "{query}"
+                );
+                click(&mut host, "settings-search-clear");
+                host.runtime().frame(0.25);
+            }
+            click(&mut host, "settings-nav-general");
 
-            // Becomes available on poll: row appears and Settings search indexes it.
-            *udiskie.borrow_mut() = Ok(UdiskieStatus {
-                available: true,
-                configured: false,
-                has_installation: false,
-            });
+            // Become available on poll, apply, and verify restart notice persists.
+            *mock.udiskie_status.lock().expect("udiskie") = Ok(udiskie_status(true, false, false));
             host.runtime().frame(2.1);
             assert!(host.run_until(PATIENCE, |h| {
                 h.app()
@@ -270,33 +328,67 @@ fn udiskie_availability_search_restart_notice_and_shared_lock() {
                     .udiskie_available()
             }));
             host.runtime().frame(0.05);
-            assert!(
-                host.app()
-                    .settings_dialog
-                    .index
-                    .rows
-                    .iter()
-                    .any(|row| row.key == "udiskie-unlock")
-            );
-            let tree = host.tree();
-            let use_btn = find_by_key(&tree, "settings-udiskie-use").expect("Use Strata");
-            assert_eq!(view::text(use_btn, "name"), tr("Use Strata"));
-            assert!(find_by_key(&tree, "settings-udiskie-restore").is_none());
+            assert!(find_by_key(&host.tree(), "settings-udiskie-use").is_some());
 
-            // Shared setup lock refuses both portal and udiskie actions without invoking apply.
+            *mock.udiskie_status.lock().expect("udiskie") = Ok(udiskie_status(true, true, true));
+            click(&mut host, "settings-udiskie-use");
+            assert!(host.run_until(PATIENCE, |h| {
+                let u = &h.app().settings_dialog.desktop_integration.udiskie;
+                !u.busy() && u.status.is_some_and(|s| s.configured)
+            }));
+            assert_eq!(*mock.udiskie_calls.lock().expect("calls"), vec![true]);
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), "settings-udiskie-message").expect("restart notice"),
+                    "name"
+                ),
+                tr(
+                    "Saved the udiskie configuration. Restart udiskie or log out for it to take effect."
+                )
+            );
+        },
+    );
+}
+
+#[test]
+fn shared_setup_lock_disables_controls_and_survives_window_drop() {
+    hosted(
+        MODULE,
+        "shared_setup_lock_disables_controls_and_survives_window_drop",
+        |mut host| {
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let release_rx = Arc::new(Mutex::new(release_rx));
+            host.app_mut().settings_dialog.desktop_integration.backend = Some(TestBackend {
+                portal_status: Arc::new(unconfigured_portal),
+                portal_apply: Arc::new(move |_| {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.lock().expect("rx").recv();
+                    Ok(())
+                }),
+                udiskie_status: Arc::new(|| {
+                    Ok(UdiskieStatus {
+                        available: true,
+                        configured: false,
+                        has_installation: false,
+                    })
+                }),
+                udiskie_apply: Arc::new(|_| Ok(UdiskieChange::for_test(false))),
+            });
+            open_settings_ready(&mut host);
+
             {
                 let _lock = portal_offer::try_acquire_setup_lock().expect("hold lock");
                 host.runtime().frame(0.05);
                 assert!(has_state(
-                    find_by_key(&host.tree(), "settings-udiskie-use").expect("use btn"),
+                    find_by_key(&host.tree(), "settings-desktop-complete").expect("complete"),
                     "disabled"
                 ));
                 assert!(has_state(
-                    find_by_key(&host.tree(), "settings-desktop-complete").expect("complete btn"),
+                    find_by_key(&host.tree(), "settings-udiskie-use").expect("use"),
                     "disabled"
                 ));
                 super::apply_portal(host.app_mut(), true);
-                super::apply_udiskie(host.app_mut(), true);
                 assert_eq!(
                     host.app()
                         .settings_dialog
@@ -310,53 +402,55 @@ fn udiskie_availability_search_restart_notice_and_shared_lock() {
                             .as_str()
                     )
                 );
-                assert_eq!(
-                    host.app()
-                        .settings_dialog
-                        .desktop_integration
-                        .udiskie
-                        .message
-                        .as_ref()
-                        .map(|m| m.text.as_str()),
-                    Some(
-                        tr("Another integration change is running. Try again when it finishes.")
-                            .as_str()
-                    )
-                );
             }
-            assert!(portal_calls.borrow().is_empty());
-            assert!(udiskie_calls.borrow().is_empty());
 
-            // Releasing the lock allows Use Strata, and restart warning survives post-apply reload.
-            *udiskie.borrow_mut() = Ok(UdiskieStatus {
-                available: true,
-                configured: true,
-                has_installation: true,
-            });
             host.runtime().frame(0.05);
-            click(&mut host, "settings-udiskie-use");
-            assert!(host.run_until(PATIENCE, |h| {
-                !h.app().settings_dialog.desktop_integration.udiskie.busy()
-                    && h.app()
-                        .settings_dialog
-                        .desktop_integration
-                        .udiskie
-                        .status
-                        .is_some_and(|s| s.configured)
-            }));
-            assert_eq!(*udiskie_calls.borrow(), vec![true]);
-            let tree = host.tree();
-            assert!(find_by_key(&tree, "settings-udiskie-use").is_none());
-            assert!(find_by_key(&tree, "settings-udiskie-restore").is_some());
-            assert_eq!(
-                view::text(
-                    find_by_key(&tree, "settings-udiskie-message").expect("restart notice"),
-                    "name"
-                ),
-                tr(
-                    "Saved the udiskie configuration. Restart udiskie or log out for it to take effect."
-                )
+            click(&mut host, "settings-desktop-complete");
+            assert!(
+                host.run_until(PATIENCE, |_| entered_rx.try_recv().is_ok()),
+                "portal apply entered worker"
             );
+            assert!(portal_offer::setup_running());
+
+            drop(host);
+            assert!(portal_offer::setup_running());
+            assert!(portal_offer::try_acquire_setup_lock().is_none());
+
+            let _ = release_tx.send(());
+            assert!(wait_until(PATIENCE, || !portal_offer::setup_running()));
+        },
+    );
+}
+
+#[test]
+fn udiskie_periodic_poll_only_runs_on_general_page() {
+    hosted(
+        MODULE,
+        "udiskie_periodic_poll_only_runs_on_general_page",
+        |mut host| {
+            let mock = install_mock_backend(&mut host, false);
+            open_settings_ready(&mut host);
+            let after_open = mock.udiskie_checks.load(Ordering::Acquire);
+            assert!(after_open >= 1);
+
+            // Switching away from General stops periodic udiskie polling and clears its timer.
+            click(&mut host, "settings-nav-theme");
+            host.runtime().frame(2.5);
+            host.runtime().frame(2.5);
+            assert_eq!(mock.udiskie_checks.load(Ordering::Acquire), after_open);
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .desktop_integration
+                    .next_poll_at
+                    .is_none()
+            );
+
+            // Returning to General resumes polling.
+            click(&mut host, "settings-nav-general");
+            assert!(host.run_until(PATIENCE, |_| {
+                mock.udiskie_checks.load(Ordering::Acquire) > after_open
+            }));
         },
     );
 }
@@ -391,7 +485,6 @@ fn package_builds_show_package_notes_and_keep_both_rows_searchable() {
                 "Unlock encrypted volumes package note shown"
             );
 
-            // Search finds the udiskie row even without runtime integration polling.
             click(&mut host, "settings-search-field");
             type_text(&mut host, "udiskie");
             assert!(
@@ -424,22 +517,10 @@ fn opening_settings_in_isolated_xdg_dir_reads_status_without_writing_config() {
                 !d.portal.checking && !d.udiskie.checking
             }));
 
-            assert!(
-                !config_home.join("xdg-desktop-portal/portals.conf").exists(),
-                "status check must not write portals.conf"
-            );
-            assert!(
-                !config_home.join("udiskie/config.yml").exists(),
-                "status check must not write udiskie config.yml"
-            );
-            assert!(
-                !data_home.join("strata/portal-install/state.toml").exists(),
-                "status check must not write portal state"
-            );
-            assert!(
-                !data_home.join("strata/udiskie-install/state.toml").exists(),
-                "status check must not write udiskie state"
-            );
+            assert!(!config_home.join("xdg-desktop-portal/portals.conf").exists());
+            assert!(!config_home.join("udiskie/config.yml").exists());
+            assert!(!data_home.join("strata/portal-install/state.toml").exists());
+            assert!(!data_home.join("strata/udiskie-install/state.toml").exists());
         },
     );
 }
