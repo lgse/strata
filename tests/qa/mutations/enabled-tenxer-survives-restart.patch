@@ -1,7 +1,7 @@
-diff --git a/crates/strata-app/src/shell.rs b/crates/strata-app/src/shell.rs
---- a/crates/strata-app/src/shell.rs
-+++ b/crates/strata-app/src/shell.rs
-@@ -1041,7 +1041,7 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
+diff --git a/crates/strata-app/src/shell/chrome.rs b/crates/strata-app/src/shell/chrome.rs
+--- a/crates/strata-app/src/shell/chrome.rs
++++ b/crates/strata-app/src/shell/chrome.rs
+@@ -329,7 +329,7 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
      let trailing = TRAILING
          .iter()
          .filter(|button| Some(button.key) != in_strip)

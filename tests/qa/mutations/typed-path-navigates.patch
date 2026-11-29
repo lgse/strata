@@ -1,13 +1,17 @@
 diff --git a/crates/strata-app/src/location/intents.rs b/crates/strata-app/src/location/intents.rs
 --- a/crates/strata-app/src/location/intents.rs
 +++ b/crates/strata-app/src/location/intents.rs
-@@ -85,8 +85,7 @@ fn submit(app: &mut App, text: &str, tx: &mut Tx) {
-     app.location.state.edit = TextEdit::new("");
+@@ -104,10 +104,9 @@ fn submit(app: &mut App, text: &str, tx: &mut Tx) {
      shell::publish(app);
+     let previous = app.browser.active_location();
      let browser = app.browser.clone();
--    let opened =
--        typed(text).and_then(|input| browser.navigate_input_located(&input, None).map(|_| input));
-+    let opened = typed(text).and_then(|_| Err::<String, _>(LocationValidationError::Missing));
-     app.location.typed = opened.as_ref().ok().cloned();
-     shell::settle(app, tx);
-     give_back(app, tx);
+-    let opened = credentials_from_location_input(text).and_then(|(input, credentials)| {
+-        browser
+-            .navigate_input_located(&input, None)
+-            .map(|target| (input, target, credentials))
++    let opened = credentials_from_location_input(text).and_then(|(_, _)| {
++        let _ = &browser;
++        Err(strata_fs::services::LocationValidationError::Missing)
+     });
+     match opened {
+         Ok((input, target, credentials)) => {
