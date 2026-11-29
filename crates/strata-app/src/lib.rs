@@ -21,6 +21,8 @@ mod pane;
 mod portal;
 #[cfg(feature = "qa")]
 mod qa;
+#[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
+mod rune_tool;
 mod settings;
 mod shell;
 mod single;

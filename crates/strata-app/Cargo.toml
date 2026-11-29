@@ -30,6 +30,8 @@ qa = [
     "dep:xkbcommon",
     "strata-core/qa",
 ]
+# Forward Rune's native headless CLI tooling (`strata --rune ...`). Never in a release build.
+rune-tooling = ["rune/tooling", "rune/keys-overlay"]
 # Exact but slow consistency checks; tests and QA builds turn them on.
 invariant-checks = ["strata-fs/invariant-checks"]
 # Test hooks and test-only items of the workspace crates.

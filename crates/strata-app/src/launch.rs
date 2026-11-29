@@ -5,7 +5,7 @@
 mod gvfs;
 mod setup;
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 use std::ffi::OsStr;
 use std::{
     env,
@@ -21,7 +21,7 @@ use strata_desktop::{
     tabs_session::{self, RestoredSession},
 };
 use strata_fs::adapters::list_archive_entries_direct;
-#[cfg(any(test, feature = "qa"))]
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 use strata_fs::adapters::location_for_file;
 use strata_platform::single_instance::{Activation, Claim, Launch};
 use strata_preview::sandbox_helper;
@@ -98,7 +98,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
     }
 }
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 pub(crate) fn location(argument: Option<&OsStr>) -> Option<Location> {
     match argument {
         Some(argument) => location_for_file(&gio::File::for_commandline_arg(argument)),
@@ -120,10 +120,13 @@ pub(crate) fn leave_launch_folder() {
 }
 
 pub(crate) enum Initial {
-    /// A test's or QA run's folder: opens that folder in one tab and leaves `tabs.toml` alone.
+    /// A test's, QA run's, or `--rune` run's folder: opens that folder in one tab and leaves `tabs.toml` alone.
     #[cfg_attr(
-        not(any(test, feature = "qa")),
-        expect(dead_code, reason = "only tests and QA runs open a folder this way")
+        not(any(test, feature = "qa", feature = "rune-tooling")),
+        expect(
+            dead_code,
+            reason = "only tests, QA runs, and Rune tooling runs open a folder this way"
+        )
     )]
     Explicit(Location),
     Plain(Option<RestoredSession>),
@@ -299,6 +302,10 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
     #[cfg(feature = "qa")]
     if let Some(code) = crate::qa::launch(&arguments) {
+        return code;
+    }
+    #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
+    if let Some(code) = crate::rune_tool::launch(&arguments) {
         return code;
     }
     match parse(arguments.iter().skip(1).cloned()) {
