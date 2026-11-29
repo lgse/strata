@@ -12,12 +12,35 @@ fn unused() -> App {
     unreachable!("the window's state comes from App::init")
 }
 
+#[inline(never)]
+fn build_runtime(app: Box<App>, size: (f32, f32)) -> Box<Runtime<App>> {
+    Box::new(
+        rune::App::new(AppSpec {
+            poll: Some(shell::poll),
+            on_key: Some(commands::on_key),
+            fonts: FONTS,
+            families: FAMILIES,
+            ..AppSpec::new("Strata", size, unused, shell::view)
+        })
+        .init(move || *app)
+        .on_field_menu(menus::open_field_menu)
+        .on_modifiers(shell::modifiers)
+        .on_visibility(shell::window_shown)
+        .window_options(WindowOptions {
+            borderless: true,
+            transparent: true,
+            ..WindowOptions::default()
+        })
+        .headless_runtime(size, Env::new(true, 1.0)),
+    )
+}
+
 /// The QA runner's offscreen viewport (1440x900): what the tests draw on.
 #[cfg(test)]
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
 pub(crate) struct Offscreen {
-    runtime: Runtime<App>,
+    runtime: Box<Runtime<App>>,
     context: glib::MainContext,
     stepped: Instant,
     ui: UiThread,
@@ -56,23 +79,7 @@ impl Offscreen {
     }
 
     pub(crate) fn from_app(ui: UiThread, app: App, size: (f32, f32)) -> Self {
-        let runtime = rune::App::new(AppSpec {
-            poll: Some(shell::poll),
-            on_key: Some(commands::on_key),
-            fonts: FONTS,
-            families: FAMILIES,
-            ..AppSpec::new("Strata", size, unused, shell::view)
-        })
-        .init(move || app)
-        .on_field_menu(menus::open_field_menu)
-        .on_modifiers(shell::modifiers)
-        .on_visibility(shell::window_shown)
-        .window_options(WindowOptions {
-            borderless: true,
-            transparent: true,
-            ..WindowOptions::default()
-        })
-        .headless_runtime(size, Env::new(true, 1.0));
+        let runtime = build_runtime(Box::new(app), size);
         Self {
             runtime,
             context: glib::MainContext::default(),
@@ -169,9 +176,13 @@ impl Offscreen {
         let now = Instant::now();
         let animating = self.runtime.frame((now - self.stepped).as_secs_f64());
         self.stepped = now;
-        // What a handler queued during the frame is work for the next turn.
+        // What a handler queued during the frame, or an immediately due wake, is work for the next turn.
         let left = self.runtime.state.has_queued_changes();
-        dispatched || queued || animating || left
+        let due = self
+            .runtime
+            .wake_deadline()
+            .is_some_and(|deadline| deadline <= self.runtime.clock);
+        dispatched || queued || animating || left || due
     }
 
     /// Blocks until GLib has work or Rune's next timer is due, and for `limit` at most.
