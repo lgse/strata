@@ -23,6 +23,7 @@ use strata_fs::{
 pub(crate) struct RemoteFileSource {
     mounted: Rc<RefCell<HashSet<String>>>,
     mountables: Rc<RefCell<HashSet<String>>>,
+    validation_errors: Rc<RefCell<HashMap<String, LocationValidationError>>>,
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
 }
 
@@ -32,11 +33,18 @@ impl RemoteFileSource {
     }
 
     pub(crate) fn mark_mounted(&self, uri: &str) {
-        self.mounted.borrow_mut().insert(normalize(uri));
+        let key = normalize(uri);
+        self.validation_errors.borrow_mut().remove(&key);
+        self.mounted.borrow_mut().insert(key);
     }
 
     pub(crate) fn mark_mountable(&self, uri: &str) {
         self.mountables.borrow_mut().insert(normalize(uri));
+    }
+
+    pub(crate) fn set_validation_error(&self, location: &Location, error: LocationValidationError) {
+        let key = normalize(location.uri_value().unwrap_or_default());
+        self.validation_errors.borrow_mut().insert(key, error);
     }
 
     pub(crate) fn set_listing(&self, uri: &str, entries: Vec<FileEntry>) {
@@ -44,13 +52,13 @@ impl RemoteFileSource {
     }
 }
 
-pub(crate) fn remote_directory_entry(uri: &str, name: &str) -> FileEntry {
+fn remote_entry(location: Location, name: &str, kind: EntryKind) -> FileEntry {
     FileEntry {
-        location: Location::uri(uri),
+        location,
         thumbnail_path: None,
         native_name: OsString::from(name),
         display_name: name.to_owned(),
-        kind: EntryKind::Directory,
+        kind,
         size: MetadataValue::Unavailable,
         modified_unix_seconds: MetadataValue::Unavailable,
         created_unix_seconds: MetadataValue::Unavailable,
@@ -65,6 +73,14 @@ pub(crate) fn remote_directory_entry(uri: &str, name: &str) -> FileEntry {
     }
 }
 
+pub(crate) fn remote_directory_entry(uri: &str, name: &str) -> FileEntry {
+    remote_entry(Location::uri(uri), name, EntryKind::Directory)
+}
+
+pub(crate) fn remote_file_entry(location: Location, name: &str) -> FileEntry {
+    remote_entry(location, name, EntryKind::File)
+}
+
 fn normalize(uri: &str) -> String {
     uri.trim_end_matches('/').to_owned()
 }
@@ -75,7 +91,9 @@ impl FileSource for RemoteFileSource {
             return LocalFileSource.validate_location(location);
         }
         let key = normalize(location.uri_value().unwrap_or_default());
-        if self.mounted.borrow().contains(&key) {
+        if let Some(error) = self.validation_errors.borrow().get(&key).cloned() {
+            Err(error)
+        } else if self.mounted.borrow().contains(&key) {
             Ok(())
         } else if self.mountables.borrow().contains(&key) {
             Err(LocationValidationError::Mountable(location.clone()))

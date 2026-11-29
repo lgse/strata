@@ -144,7 +144,7 @@ fn unmounted_and_mountable_locations_mount_and_open_on_success() {
                 let uri = location.uri_value().unwrap_or_default().to_owned();
                 recorded.borrow_mut().push((uri.clone(), strategy));
                 mount_source.mark_mounted(&uri);
-                Box::pin(async { Ok(()) })
+                Box::pin(async { Ok(None) })
             });
             host.runtime()
                 .update(move |app, _| set_mount_runner(app, Some(runner)));
@@ -227,7 +227,7 @@ fn auth_retry_runner(
                 op.password().map(String::from).unwrap_or_default(),
             )));
             source.mark_mounted(&uri);
-            Ok(())
+            Ok(None)
         })
     })
 }
@@ -362,6 +362,161 @@ fn mount_transport_failure_shows_error_dialog_and_cancel_is_quiet() {
                 host.app().browser().active_location().as_ref(),
                 Some(&start)
             );
+        },
+    );
+}
+
+fn redirect_or_stuck_runner(
+    source: RemoteFileSource,
+    attempts: Rc<RefCell<Vec<String>>>,
+) -> MountRunner {
+    Rc::new(move |location, _strategy, _op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        attempts.borrow_mut().push(uri.clone());
+        let resolved = match uri.as_str() {
+            "network://smb-nas-media" => {
+                source.mark_mounted("smb://nas.example/media");
+                Some(Location::uri("smb://nas.example/media"))
+            }
+            "network://smb-nas-docs" => {
+                source.mark_mounted("smb://nas.example/docs");
+                Some(Location::uri("smb://nas.example/docs"))
+            }
+            _ => None,
+        };
+        Box::pin(async move { Ok(resolved) })
+    })
+}
+
+fn setup_network_listing(host: &mut Offscreen, source: &RemoteFileSource) {
+    source.mark_mounted("network:///");
+    source.mark_mountable("network://smb-nas-media");
+    source.mark_mountable("network://smb-nas-docs");
+    source.mark_mountable("network://smb-stuck");
+    source.set_listing(
+        "network:///",
+        vec![
+            remote_directory_entry("network://smb-nas-media", "media"),
+            remote_directory_entry("network://smb-stuck", "stuck"),
+        ],
+    );
+    host.runtime().update(|app, _| {
+        app.browser
+            .navigate_location(Location::uri("network:///"), true)
+    });
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().with_column_entries(0, <[_]>::len) == Some(2)
+    }));
+}
+
+#[test]
+fn mountable_redirects_to_resolved_target_and_guards_against_remount_loops() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "mountable_redirects_to_resolved_target_and_guards_against_remount_loops",
+        move || Rc::new(source),
+        move |mut host| {
+            let attempts: Rc<RefCell<Vec<String>>> = Rc::default();
+            let runner = redirect_or_stuck_runner(test_source.clone(), Rc::clone(&attempts));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+            setup_network_listing(&mut host, &test_source);
+
+            host.runtime().update(|app, _| app.browser.activate(0, 0));
+            let resolved_media = Location::uri("smb://nas.example/media");
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().location_at(1).as_ref() == Some(&resolved_media)
+            }));
+
+            host.runtime().update(|app, _| app.browser.activate(0, 1));
+            let (title, labels) = shown(&mut host);
+            assert_eq!(title, "Unable to open directory");
+            assert!(labels.iter().any(|l| l.contains("mounted first")));
+            closes_on_return(&mut host);
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("network://smb-nas-docs"), true)
+            });
+            let resolved_docs = Location::uri("smb://nas.example/docs");
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&resolved_docs)
+            }));
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("smb://nas.example/stuck"), true)
+            });
+            let (title, labels) = shown(&mut host);
+            assert_eq!(title, "Unable to open location");
+            assert!(labels.iter().any(|l| l.contains("not mounted")));
+            closes_on_return(&mut host);
+
+            assert_eq!(
+                attempts.borrow().as_slice(),
+                &[
+                    "network://smb-nas-media",
+                    "network://smb-stuck",
+                    "network://smb-nas-docs",
+                    "smb://nas.example/stuck",
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = folder_of(&["note.txt"]);
+            let local = Location::local(folder.path());
+            let dropped = Rc::new(Cell::new(false));
+            let dropped_flag = Rc::clone(&dropped);
+            let runner: MountRunner = Rc::new(move |_location, _strategy, op| {
+                let flag = Rc::clone(&dropped_flag);
+                Box::pin(async move {
+                    struct DropFlag(Rc<Cell<bool>>);
+                    impl Drop for DropFlag {
+                        fn drop(&mut self) {
+                            self.0.set(true);
+                        }
+                    }
+                    let _guard = DropFlag(flag);
+                    let flags = gio::AskPasswordFlags::NEED_PASSWORD;
+                    op.emit_by_name::<()>(
+                        "ask-password",
+                        &[&"Password required", &"", &"", &flags],
+                    );
+                    std::future::pending::<()>().await;
+                    unreachable!()
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            host.runtime().update(|app, _| {
+                app.browser
+                    .navigate_location(Location::uri("sftp://hang.invalid/home"), true)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.password_form().is_some()
+            }));
+
+            host.app().open(local.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                dropped.get()
+                    && !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&local)
+            }));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
         },
     );
 }

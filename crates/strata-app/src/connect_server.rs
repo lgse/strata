@@ -200,29 +200,20 @@ pub(crate) fn is_waiting_for(app: &App, attempt_id: u64) -> bool {
     active_attempt(app).is_some_and(|(id, _)| id == attempt_id)
 }
 
-pub(crate) fn succeed_attempt(
-    app: &mut App,
-    attempt_id: u64,
-    location: Location,
-    tx: &mut Tx,
-) -> bool {
-    let pin = app
+pub(crate) fn retarget_attempt(app: &mut App, attempt_id: u64, location: Location) {
+    let Some(form) = app
         .connect_server
         .form
         .as_mut()
         .filter(|_| app.connect_server.open)
-        .and_then(|form| match form.pending.take() {
-            Some(Pending::Waiting { id, pin, .. }) if id == attempt_id => Some(pin),
-            other => {
-                form.pending = other;
-                None
-            }
-        });
-    let Some(pin) = pin else {
-        return false;
+    else {
+        return;
     };
-    complete_open(app, location, pin, tx);
-    true
+    if let Some(Pending::Waiting { id, target, .. }) = form.pending.as_mut()
+        && *id == attempt_id
+    {
+        *target = location;
+    }
 }
 
 pub(crate) fn fail_attempt(
@@ -277,15 +268,11 @@ pub(crate) fn fail_pending(app: &mut App, error: &LocationValidationError) -> bo
     true
 }
 
-fn same_location(a: &Location, b: &Location) -> bool {
-    match (a.uri_value(), b.uri_value()) {
-        (Some(a), Some(b)) => a.trim_end_matches('/') == b.trim_end_matches('/'),
-        _ => a == b,
-    }
-}
-
 fn target_reached(target: &Location, column: &Location) -> bool {
-    same_location(target, column)
+    open_failed::same_location(target, column)
+        || target
+            .parent()
+            .is_some_and(|parent| open_failed::same_location(&parent, column))
         || target
             .native_path()
             .zip(column.native_path())
@@ -374,45 +361,73 @@ pub(super) fn submit(app: &mut App, tx: &mut Tx) {
     let previous = app.browser.active_location();
     let browser = app.browser.clone();
     let result = credentials_from_location_input(&input).and_then(|(clean, credentials)| {
+        if credentials.is_some()
+            && let Some(form) = app.connect_server.form.as_mut()
+        {
+            form.address = TextEdit::new(&clean);
+        }
         browser
             .navigate_input_located(&clean, None)
             .map(|target| (target, credentials))
     });
     match result {
         Ok((target, credentials)) => {
-            let reopened = previous
-                .as_ref()
-                .is_some_and(|active| same_location(active, &target));
-            if reopened {
-                open_failed::clear_pending_credentials(app);
-                complete_open(app, target, pin, tx);
-            } else {
-                open_failed::set_pending_credentials(app, target.clone(), credentials);
-                app.connect_server.next_attempt += 1;
-                let id = app.connect_server.next_attempt;
-                if let Some(form) = app.connect_server.form.as_mut() {
-                    form.connecting = true;
-                    form.pending = Some(Pending::Waiting {
-                        id,
-                        target,
-                        pin,
-                        started_at: None,
-                        cancellable: gio::Cancellable::new(),
-                    });
-                }
-            }
+            finish_submit_ok(
+                app,
+                SubmitTarget {
+                    previous,
+                    target,
+                    credentials,
+                    pin,
+                },
+                tx,
+            );
         }
-        Err(error) => {
-            open_failed::clear_pending_credentials(app);
-            if let Some(form) = app.connect_server.form.as_mut() {
-                form.connecting = false;
-                form.error = Some(error.message());
-                form.attempt += 1;
-                form.address.focused = true;
-            }
-            tx.focus_when_shown(view::address_key(generation), false);
-        }
+        Err(error) => finish_submit_err(app, generation, &error, tx),
     }
+}
+
+struct SubmitTarget {
+    previous: Option<Location>,
+    target: Location,
+    credentials: Option<crate::mount_prompts::operation::MountCredentials>,
+    pin: bool,
+}
+
+fn finish_submit_ok(app: &mut App, submit: SubmitTarget, tx: &mut Tx) {
+    if submit
+        .previous
+        .as_ref()
+        .is_some_and(|active| open_failed::same_location(active, &submit.target))
+    {
+        open_failed::clear_pending_credentials(app);
+        complete_open(app, submit.target, submit.pin, tx);
+        return;
+    }
+    open_failed::set_pending_credentials(app, submit.target.clone(), submit.credentials);
+    app.connect_server.next_attempt += 1;
+    let id = app.connect_server.next_attempt;
+    if let Some(form) = app.connect_server.form.as_mut() {
+        form.connecting = true;
+        form.pending = Some(Pending::Waiting {
+            id,
+            target: submit.target,
+            pin: submit.pin,
+            started_at: None,
+            cancellable: gio::Cancellable::new(),
+        });
+    }
+}
+
+fn finish_submit_err(app: &mut App, generation: u64, error: &LocationValidationError, tx: &mut Tx) {
+    open_failed::clear_pending_credentials(app);
+    if let Some(form) = app.connect_server.form.as_mut() {
+        form.connecting = false;
+        form.error = Some(error.message());
+        form.attempt += 1;
+        form.address.focused = true;
+    }
+    tx.focus_when_shown(view::address_key(generation), false);
 }
 
 fn pin_label(location: &Location) -> String {

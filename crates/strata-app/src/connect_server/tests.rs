@@ -10,8 +10,9 @@ use std::{
 use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
-use strata_fs::adapters::bookmarks::{
-    parse_pinned_places, pinned_places_path, serialize_pinned_places,
+use strata_fs::{
+    adapters::bookmarks::{parse_pinned_places, pinned_places_path, serialize_pinned_places},
+    services::LocationValidationError,
 };
 
 use super::{ConnectServer, MIN_CONNECTING, normalized_location, pin_label, view};
@@ -24,7 +25,7 @@ use crate::{
     slots::Part,
     test_support::{
         PATIENCE, fixture, hosted, hosted_with_source,
-        remote::{RemoteFileSource, next_reply},
+        remote::{RemoteFileSource, next_reply, remote_file_entry},
         send_key,
         view::idle,
     },
@@ -424,7 +425,7 @@ fn credentials_runner(
                 op.password_save(),
             )));
             source.mark_mounted(&uri);
-            Ok(())
+            Ok(None)
         })
     })
 }
@@ -446,7 +447,7 @@ fn host_key_runner(source: RemoteFileSource) -> MountRunner {
             match reply.await {
                 gio::MountOperationResult::Handled if op.choice() == 0 => {
                     source.mark_mounted(&uri);
-                    Ok(())
+                    Ok(None)
                 }
                 _ => Err(glib::Error::new(
                     gio::IOErrorEnum::Failed,
@@ -638,6 +639,135 @@ fn connect_to_server_reports_mount_failure_inline_and_cancel_stops_pending_mount
             press(&mut host, Key::Escape, Mods::default());
             assert!(!host.app().connect_server.open);
             assert!(host.run_until(PATIENCE, |_| dropped_cancelled.get()));
+        },
+    );
+}
+
+fn post_mount_validation_runner(source: RemoteFileSource) -> MountRunner {
+    Rc::new(move |location, _strategy, _op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let source = source.clone();
+        Box::pin(async move {
+            if uri.ends_with("/missing") {
+                source.set_validation_error(&location, LocationValidationError::Missing);
+            } else if uri.ends_with("/report.pdf") {
+                source.mark_mounted("smb://nas.example/share");
+                source.set_listing(
+                    "smb://nas.example/share",
+                    vec![remote_file_entry(location.clone(), "report.pdf")],
+                );
+                source.set_validation_error(&location, LocationValidationError::NotDirectory);
+            }
+            Ok(None)
+        })
+    })
+}
+
+#[test]
+fn connect_to_server_defers_close_and_pin_until_post_mount_validation_and_handles_file_reveal() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_defers_close_and_pin_until_post_mount_validation_and_handles_file_reveal",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            let runner = post_mount_validation_runner(test_source);
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            let pins_before = std::fs::read_to_string(pinned_places_path()).unwrap_or_default();
+            select_all_and_type(&mut host, "smb://nas.example/share/missing");
+            click(&mut host, &view::pin_key(generation));
+            click(&mut host, &view::primary_key(generation));
+
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().connect_server.open
+                    && h.app()
+                        .connect_server
+                        .form
+                        .as_ref()
+                        .is_some_and(|form| !form.connecting && form.error.is_some())
+            }));
+            assert!(form_error(&host).is_some_and(|msg| msg.contains("does not exist")));
+            assert_eq!(
+                std::fs::read_to_string(pinned_places_path()).unwrap_or_default(),
+                pins_before
+            );
+
+            // Unmounted file URI mounts, opens its parent folder, reveals the file, and pins the parent.
+            select_all_and_type(&mut host, "smb://nas.example/share/report.pdf");
+            press(&mut host, Key::Enter, Mods::default());
+            let parent = Location::uri("smb://nas.example/share");
+            let file = Location::uri("smb://nas.example/share/report.pdf");
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().connect_server.open
+                    && h.app().browser().active_location().as_ref() == Some(&parent)
+                    && h.app()
+                        .browser()
+                        .focused_entry()
+                        .is_some_and(|entry| entry.location == file)
+            }));
+            assert!(host.run_until(PATIENCE, |_| {
+                let bookmarks = std::fs::read_to_string(pinned_places_path()).unwrap_or_default();
+                let pinned = parse_pinned_places(bookmarks.as_bytes());
+                pinned.iter().any(|(loc, _)| *loc == parent)
+                    && !pinned.iter().any(|(loc, _)| *loc == file)
+            }));
+        },
+    );
+}
+
+#[test]
+fn connect_to_server_scrubs_uri_password_from_address_input_immediately_on_submit() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_scrubs_uri_password_from_address_input_immediately_on_submit",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let dropped = Rc::new(Cell::new(false));
+            let runner = failing_or_hanging_runner(Rc::clone(&dropped));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            select_all_and_type(&mut host, "http://alice:topsecret@example.com/files");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(form_error(&host).is_some());
+            assert_eq!(
+                host.app()
+                    .connect_server
+                    .form
+                    .as_ref()
+                    .expect("form")
+                    .address
+                    .text,
+                "http://alice@example.com/files"
+            );
+            assert!(!host.tree().to_string().contains("topsecret"));
+
+            select_all_and_type(&mut host, "smb://alice:topsecret@hang.invalid/share");
+            press(&mut host, Key::Enter, Mods::default());
+            let form = host.app().connect_server.form.as_ref().expect("form");
+            assert!(form.connecting);
+            assert_eq!(form.address.text, "smb://alice@hang.invalid/share");
+            assert!(!host.tree().to_string().contains("topsecret"));
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.run_until(PATIENCE, |_| dropped.get()));
         },
     );
 }
