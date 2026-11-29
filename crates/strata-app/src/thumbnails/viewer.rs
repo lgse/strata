@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, path::PathBuf};
+use std::collections::HashMap;
 
 use rune::Tx;
 use strata_components::{
@@ -11,7 +11,7 @@ use strata_core::model::{Location, MetadataValue};
 use strata_fs::services::MetadataUpdate;
 use strata_preview::sandbox::{Cancellation, metadata::MediaMetadata};
 
-use super::{Job, Made, room, submit};
+use super::{Job, Made, Target, room, submit, target};
 use crate::{App, slots::Later};
 
 /// What a view's own state and the window's store are, borrowed together.
@@ -31,7 +31,7 @@ pub(crate) struct Viewer {
 struct Sent {
     ticket: Ticket,
     entry: EntryId,
-    path: PathBuf,
+    location: Location,
 }
 
 impl Viewer {
@@ -72,10 +72,10 @@ impl Viewer {
             (viewer.take_requests(store, now), viewer.locate)
         };
         for request in requests {
-            match file(app, locate, request.entry) {
-                Some(path) => {
+            match resolve(app, locate, request.entry) {
+                Some((location, target)) => {
                     let (viewer, _) = parts(app);
-                    viewer.send(parts, request, path);
+                    viewer.send(parts, request, (location, target));
                 }
                 None => {
                     let (_, store) = parts(app);
@@ -97,17 +97,17 @@ impl Viewer {
         std::iter::from_fn(|| store.pop(now)).take(room()).collect()
     }
 
-    fn send(&mut self, parts: Parts, request: Request, path: PathBuf) {
+    fn send(&mut self, parts: Parts, request: Request, (location, target): (Location, Target)) {
         let sent = Sent {
             ticket: request.ticket,
             entry: request.entry,
-            path: path.clone(),
+            location,
         };
         let cancellation = Cancellation::default();
         self.pending.insert(sent.ticket, cancellation.clone());
         let later = self.later.clone();
         submit(Job {
-            path,
+            target,
             edge: request.step.px(),
             cancellation,
             done: Box::new(move |made: Made| {
@@ -138,15 +138,17 @@ impl Viewer {
     }
 }
 
-/// The local file of entry `id`, through the browser or the active filter results.
-fn file(app: &App, locate: Locate, id: EntryId) -> Option<PathBuf> {
+/// The thumbnail target of entry `id`, through the browser or the active filter results.
+fn resolve(app: &App, locate: Locate, id: EntryId) -> Option<(Location, Target)> {
     if let Some((depth, position)) = locate(app, id)
         && let Some(entry) = app.browser.entry_at(depth, position)
-        && let Some(path) = entry.location.native_path()
     {
-        return Some(path.to_path_buf());
+        let resolved = target(&entry)?;
+        return Some((entry.location, resolved));
     }
-    crate::filter::native_path(app, id)
+    let entry = crate::filter::entry(app, id)?;
+    let resolved = target(entry)?;
+    Some((entry.location.clone(), resolved))
 }
 
 fn publish(app: &App, locate: Locate, sent: &Sent, metadata: &MediaMetadata) {
@@ -156,7 +158,7 @@ fn publish(app: &App, locate: Locate, sent: &Sent, metadata: &MediaMetadata) {
     let Some(entry) = app.browser.entry_at(depth, position) else {
         return;
     };
-    if entry.location.native_path() != Some(sent.path.as_path()) {
+    if entry.location != sent.location {
         return;
     }
     let update = update_of(entry.location, metadata);

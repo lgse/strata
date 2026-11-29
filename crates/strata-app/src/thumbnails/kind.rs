@@ -14,6 +14,7 @@ use strata_preview::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
+    Camera,
     Image,
     RawImage,
     Pdf,
@@ -26,7 +27,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     pub(crate) fn heavy(self) -> bool {
-        !matches!(self, Self::Image | Self::AppImage)
+        !matches!(self, Self::Camera | Self::Image | Self::AppImage)
     }
 }
 
@@ -100,6 +101,7 @@ pub(crate) fn render(
                 metadata: None,
             });
         }
+        Kind::Camera => return Err("Camera thumbnails require their preview icon".into()),
         Kind::Image => ParseOperation::ThumbnailImage,
         Kind::RawImage => ParseOperation::ThumbnailRaw,
         Kind::Pdf => ParseOperation::ThumbnailPdf,
