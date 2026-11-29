@@ -103,7 +103,10 @@ may only be used after the step that keeps it and may not hide a variable.
 
 These run inside `strata --qa` (`crates/strata-app/src/qa/`): offscreen on
 Rune's input layer by default, or in a real window (`STRATA_QA_WINDOW=1`) on
-private headless `sway` for `"host": "session"` runs.
+private headless `sway` for `"host": "session"` runs. Scenario-writable
+`strata_qa::COMMANDS` (`crates/strata-qa/src/command.rs`) is frozen at 35;
+do not add new scenario steps for Rune-native animation, `rune::motion_gate`,
+or rendering checks (put those in `mise run test` or `./scripts/rune-tool.sh`).
 
 ### Input
 
@@ -147,7 +150,7 @@ Pointer moves approach targets cleanly so enter and motion handlers run before c
 | `{"during":PREDICATE,"ms":1200,"every_ms":50,"message":"..."}` | Fails as soon as the predicate stops holding within `ms`. `"during":[{"check":P,"message":"..."},...]` checks several in order. |
 | `{"settle":TARGET,"timeout_ms":15000,"as":"entered"}` | Waits until the target's box repeats for three polls and keeps it (as the last settle, and under `as`), for `moved` and `kept`. |
 | `{"holds":PREDICATE}` | Replies `true` or `false` in `result`; never fails. |
-| `{"query":"state"}`, `"tree"`, `"prefs"` | The snapshot, the widget tree as text, or `settings.toml` as JSON in `result`. |
+| `{"query":"state"}`, `"tree"`, `"prefs"`, `"elements"` | The snapshot, the widget tree as text, `settings.toml` as JSON, or Rune's full `ElementInfo` JSON in `result`. |
 
 ### Memory and notes
 
@@ -180,7 +183,7 @@ These run in the runner (`drive` in `tests/qa/drive.rs`), between process comman
 | `{"proc":{"gone":"$pids"}}`, `{"proc":{"parent_is_app":"$pid"},"timeout_ms":0}`, `{"proc":{"kill":"$pid"}}`, `{"proc":{"app_cwd":"/"}}` | Waits until noted pids exit; checks a pid's parent is the app; SIGKILLs an app child (only); waits until the app's working folder is the path. |
 | `{"launch":["$fixture/requested-missing"],"percent_path":true}` | Runs another `strata` with arguments in the fixture directory (needs `session_bus`, 30 s limit); it hands them to the running app over the bus and exits. `percent_path` turns `%XX` into raw bytes. |
 | `{"dbus_send":["--print-reply","--dest=...","/path","iface.Method","array:string:file://..."]}` | `dbus-send --session` on the private bus (needs `session_bus`); fails on a non-zero exit. |
-| `{"screenshot":"hover.png"}` | Writes the accessibility tree snapshot at this step as `<name>.txt` (e.g., `hover.txt`) in the run's artifacts. |
+| `{"screenshot":"hover.png"}` | Captures a real PNG (`hover.png`) in the run's artifacts via `{"snap":...}` on both offscreen (lazy GPU) and `session` (`wlr-screencopy-unstable-v1`) hosts, falling back to an accessibility tree dump (`hover.txt`) on error. |
 
 ### Peers
 
@@ -446,10 +449,28 @@ pointer <x> <y> button <n> down|up
 Coordinates are window points and key names are the scenario's own names or
 `ctrl`, `shift`, `alt`, `altgr`.
 
-`{"keymap":{"layouts":"us,ru","variants":"","group":1,"caps_lock":false}}` is
-an internal runner request sent to the offscreen host after a `layout` step
-(scenarios cannot write it directly). `{"invariants":{}}` queries internal
-consistency invariants (`crates/strata-app/src/qa/invariants.rs`).
+Several commands are accepted only by `parse_request` (never in scenario files,
+keeping scenario-writable `strata_qa::COMMANDS` frozen at 35):
+
+- `{"keymap":{"layouts":"us,ru","variants":"","group":1,"caps_lock":false}}` —
+  sent by the runner to the offscreen host after a `layout` step.
+- `{"invariants":{}}` — queries internal consistency invariants
+  (`crates/strata-app/src/qa/invariants.rs`).
+- `{"snap":"/path/to/out.png"}` / `{"snap":{"path":"...","scale":2.0}}` —
+  captures a PNG via lazy GPU on offscreen hosts or `wlr-screencopy-unstable-v1`
+  on `session` hosts (used by `tests/qa/screen.rs` and
+  `./scripts/qa-drive.sh screenshot`; `scale` override is offscreen-only).
+- `{"env":{"theme":"light"|"dark","scale":2.0,"reduced_motion":false,"animations":true}}`
+  — live runtime overrides for `./scripts/qa-drive.sh` (`scale` and
+  `reduced_motion` are offscreen-only; `"animations":true` disables `Stage`
+  auto-settling).
+- `{"step_ms":16}` / `{"step_ms":{"ms":100,"frames":6}}` — deterministic
+  virtual-clock stepping on the offscreen host without sleeping or
+  auto-settling (`ms <= 600000`, `frames` in `1..=10000`).
+
+New Rune-native animation, `rune::motion_gate`, rendering, IME, and gesture
+tests belong in headless Rust tests (`mise run test`) or visual/motion checks
+via `./scripts/rune-tool.sh` rather than new scenario commands.
 
 A reply is `{"ok","app","changed","criticals","result","failures","error"}`:
 `ok` false with `error` stops the run; `failures` lists
@@ -517,8 +538,8 @@ A failed run, or every run with `STRATA_QA_KEEP_ARTIFACTS=1`, writes
 | `transcript.jsonl` | `{"command":..., "reply":...}` per step, starting with the `{"launch":true}` reply (and one per restart): the `app` snapshot after every step. |
 | `tree.txt` | The accessibility tree: `role#key role="..." name="..." description="..." (x,y wxh)`, headed by `focus: ...`. |
 | `state.json` | The snapshot after the last step, once two reads 250 ms apart agree (at most 5 s). |
-| `screenshot.txt` | Offscreen capture note referencing `tree.txt` (written by `tests/qa/screen.rs` on both offscreen and session hosts). |
+| `screenshot.png` (or `screenshot.txt`) | Final PNG captured by `tests/qa/screen.rs` on both offscreen (lazy GPU) and `session` (`wlr-screencopy-unstable-v1`) hosts while the app is responsive, falling back to `screenshot.txt` on capture error or when unresponsive. |
 | `strata.log`, `sway.log` | The app's log and, for session runs, the compositor's log. |
 | `input.log` | Every synthetic event, as above. |
 | `fixture.txt` | The fixture listing with sizes and link targets. |
-| `<name>.txt` | Explicit `screenshot` step captures (accessibility tree snapshot written under the step's `.png` stem). |
+| `<name>.png` (or `<name>.txt`) | Explicit `screenshot` step captures (PNG on offscreen and session hosts, falling back to `<name>.txt` accessibility tree dump on error). |

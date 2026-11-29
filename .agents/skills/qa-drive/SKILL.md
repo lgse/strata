@@ -4,10 +4,12 @@ description: >
   Drive Strata offscreen by hand in QA mode to verify your own UI or
   behaviour change: start a private session with ./scripts/qa-drive.sh, send
   `strata --qa` JSON commands one at a time, read each reply's widget state,
-  focus, selection, menus, dialogs, preferences and files, and inspect
-  accessible names and the accessibility tree. Use after changing UI, input
-  handling, focus, menus, dialogs, preferences or file operations; to
-  reproduce a bug; or to find targets and names before writing a QA scenario.
+  focus, selection, menus, dialogs, preferences and files, inspect accessible
+  names, the accessibility tree, and Rune `ElementInfo` JSON, step virtual
+  time or override theme/scale/motion, and capture PNG screenshots. Use after
+  changing UI, input handling, focus, menus, dialogs, preferences or file
+  operations; to reproduce a bug; or to find targets and names before writing
+  a QA scenario.
 ---
 
 # Drive Strata in QA mode
@@ -33,8 +35,8 @@ command, target, and predicate.
 - The scripts use Docker or Podman, whichever they select (Podman when it is
   installed); `STRATA_CONTAINER_ENGINE` overrides it.
 - One session per checkout. It shares `./scripts/qa.sh`'s build cache, so
-  `stop` it before running `qa.sh` or any other container script, and never
-  run two container scripts at once.
+  `stop` it before running `qa.sh`, `rune-tool.sh`, or any other container
+  script, and never run two container scripts at once.
 - A session is not test evidence. Report what you saw; a scenario run through
   `./scripts/qa.sh` is the evidence.
 
@@ -124,15 +126,16 @@ left the pane while it was open, and Escape gave focus back to `plan.txt` in
 | Command | Does |
 | --- | --- |
 | `send JSON...` | Sends each command in order and prints one reply line each. Exit 0 when a reply came back, whatever `ok` says; 1 when the app exited (with its log tail) or no reply came in 90 s (or the command's `timeout_ms` + 30 s), in which case that reply is skipped if it comes later; 2 for text that is not JSON. |
+| `screenshot [FILENAME.png] [--scale N]` | Captures a PNG of the current offscreen frame (via lazy GPU rendering) into `target/qa-drive/screenshots/` and prints the repo-relative path. Defaults to `shot-001.png`, `shot-002.png`, ...; `FILENAME.png` must be a plain `.png` basename and `--scale` is finite in `(0, 8]`. |
 | `restart [--pref K=V]... [--env N=V]...` | Closes the app's stdin, waits up to 10 s for it to quit, then signals its group; replaces those keys whole (arrays and tables too) in its saved `settings.toml`; relaunches on the same fixture and HOME and prints the launch reply. A value TOML cannot hold is refused before the app quits. |
 | `exec 'SHELL'` | Runs in the fixture directory with `$FIXTURE`, the session's `HOME`, `XDG_*_HOME`, `XDG_RUNTIME_DIR`, and `DBUS_SESSION_BUS_ADDRESS`, so `gio` and similar tools see the session. |
 | `log` | The application's log without colour codes. |
 | `stop` | Quits the app and removes the container. Safe to repeat. |
 
 Every exchange is appended to `target/qa-drive/transcript.jsonl` as
-`{"command":…,"reply":…}`. `target/qa-drive/` also holds `input.log` (every
-synthetic key and button event), `build.log`, and, after `stop`, `strata.log`.
-`start` empties the directory.
+`{"command":…,"reply":…}`. `target/qa-drive/` also holds `screenshots/` (PNG
+files from `screenshot`), `input.log` (every synthetic key and button event),
+`build.log`, and, after `stop`, `strata.log`. `start` empties the directory.
 
 ## Read a reply
 
@@ -190,7 +193,15 @@ Checks and queries:
 | `{"wait":PREDICATE,"message":"..."}` | Poll until it holds; `timeout_ms` defaults to 15000. Use after every input. |
 | `{"expect":[PREDICATE,...],"message":"..."}` | Check now and report every mismatch in `failures`. |
 | `{"holds":PREDICATE}` | `true` or `false` in `result`, never a failure. |
-| `{"query":"state"}`, `{"query":"prefs"}`, `{"query":"tree"}` | The snapshot, the saved `settings.toml` as JSON, or the widget tree as text. |
+| `{"query":"state"}`, `{"query":"prefs"}`, `{"query":"tree"}`, `{"query":"elements"}` | The snapshot, the saved `settings.toml` as JSON, the accessibility tree as text, or Rune's full `ElementInfo` JSON (`t`, `viewport`, `scale`, `dark_system`, `reduced_motion`, `animating`, `pointer`, and drawn elements with rects, colors, typography, scroll, hover, press, and motion fields). |
+
+Interactive-only (`parse_request` — valid in `qa-drive.sh`, rejected in scenario files):
+
+| Command | Meaning |
+| --- | --- |
+| `{"env":{"theme":"light","scale":2,"reduced_motion":false,"animations":true}}` | Live runtime overrides (pass any non-empty subset; `theme` is `"light"` or `"dark"`, `scale` is finite in `(0, 8]`). Setting `"animations":true` disables `Stage` auto-settling so virtual frames can be stepped. |
+| `{"step_ms":16}`, `{"step_ms":{"ms":100,"frames":6}}` | Pumps ready GLib callbacks and advances Rune's virtual clock deterministically by `ms` (`<= 600000`) across `frames` (`1..=10000`, default `1`) without sleeping or auto-settling; returns `{"t":…,"animating":…}`. |
+| `{"snap":"/path/to/out.png"}`, `{"snap":{"path":…,"scale":2}}` | Renders the current frame to a PNG via lazy GPU; prefer `./scripts/qa-drive.sh screenshot [FILENAME.png] [--scale N]` so outputs stay under `target/qa-drive/screenshots/`. |
 
 Targets: `{"entry":"a.txt","dir":"notes"}`, `{"pane":"notes"}`,
 `{"menu_item":"Copy"}`, `{"dialog_button":"Cancel"}`, `{"dialog":true}`,
@@ -213,9 +224,30 @@ Predicates: `{"entries":NAMES,"dir":...}`, `{"selected":NAMES,"dir":...}`,
 `{"all":[...]}`, `{"not":...}`. `NAMES` is an exact list in visual order or
 `{"contains":[...],"excludes":[...],"count":4}`.
 
-Runner-only steps (`fs`, `layout`, `restart`, `screenshot`, `log`, `proc`,
-`dbus_send`, and the rest) are not process commands; the app answers them
-with an `error`. Use the subcommands instead, or write a scenario.
+Runner-only steps (`fs`, `layout`, `restart`, `log`, `proc`, `dbus_send`, and
+the rest) are not process commands; the app answers them with an `error`. Use
+the `qa-drive.sh` subcommands (`exec`, `restart`, `screenshot`, `log`) instead,
+or write a scenario.
+
+## Screenshots, elements, and virtual time
+
+Capture real PNG screenshots and inspect Rune's drawn element tree or stepped
+animations inside a running session:
+
+```bash
+./scripts/qa-drive.sh screenshot                              # target/qa-drive/screenshots/shot-001.png
+./scripts/qa-drive.sh screenshot light-2x.png --scale 2       # target/qa-drive/screenshots/light-2x.png
+./scripts/qa-drive.sh send '{"query":"elements"}' | jq '{t: .result.t, count: (.result.elements | length)}'
+./scripts/qa-drive.sh send '{"env":{"theme":"light","scale":2,"animations":true}}'
+./scripts/qa-drive.sh send '{"step_ms":{"ms":100,"frames":6}}'
+```
+
+**When to use `./scripts/rune-tool.sh` instead:** reach for
+`./scripts/rune-tool.sh` (which forwards `strata --rune` inside the same pinned
+container) when you need contact-sheet filmstrips (`--strip`), recorded videos
+(`--video` with `--keys` and `--pointer` overlays), motion-lint JSONL traces
+(`--trace`), timestamped `--script` replays, `--first-pixels`, or `--cpu-boot`.
+See "Rune headless tooling (`--rune` mode)" in `docs/testing.md`.
 
 ## Check accessible names and focus
 
@@ -302,8 +334,8 @@ screen readers.
 - **A stuck session.** If `send` reports no reply, read `log`, then `restart`,
   or `stop` and `start`. If `start` was interrupted, `stop` clears the
   leftover container.
-- **Never run container scripts concurrently.** `stop` before `./scripts/qa.sh`
-  or `./scripts/quality.sh`.
+- **Never run container scripts concurrently.** `stop` before `./scripts/qa.sh`,
+  `./scripts/rune-tool.sh`, or `./scripts/quality.sh`.
 - **Quote JSON for the shell.** Wrap each command in single quotes; splice a
   variable with `'"$name"'`. A JSON line is one command; do not pretty-print it.
 - **Snapshot names are names.** `directory`, `panes[].name`, and
@@ -315,10 +347,14 @@ When the check guards behaviour worth keeping, write it as a scenario with the
 **qa-scenarios** skill. The transcript holds the steps:
 
 ```bash
-jq -c '.command | select(has("query") | not)' target/qa-drive/transcript.jsonl
+jq -c '.command | select((has("query") or has("snap") or has("env") or has("step_ms")) | not)' target/qa-drive/transcript.jsonl
 ```
 
-Each process command is already a valid step. Then:
+Each remaining process command is already a valid step (`snap`, `env`, and
+`step_ms` are interactive `parse_request`-only commands and are rejected in
+scenario files; scenario-writable `strata-qa` commands stay frozen at 35, so
+put new Rune-native animation, motion-gate, or rendering tests in `mise run test`
+or verify them with `./scripts/rune-tool.sh`). Then:
 
 - Put `--tree` into the header's `tree` and `--pref` into its `prefs`.
 - Replace the fixture name with `$root` and its path with `$fixture`.
