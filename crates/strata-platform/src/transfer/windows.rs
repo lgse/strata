@@ -58,19 +58,33 @@ impl<W: Window> Windows<W> {
     }
 
     pub(crate) fn attach_owner(&self, window: W, owner: u8) {
-        {
-            let mut entries = self.lock();
-            if let Some(existing) = entries.iter_mut().find(|e| e.window.key() == window.key()) {
-                existing.window = window;
-                existing.owners |= owner;
-            } else {
-                entries.push(Entry {
-                    window,
-                    owners: owner,
-                });
-            }
-        }
+        self.insert_owner(window, owner);
         self.prune();
+    }
+
+    fn insert_owner(&self, window: W, owner: u8) {
+        let mut entries = self.lock();
+        if let Some(existing) = entries.iter_mut().find(|e| e.window.key() == window.key()) {
+            existing.window = window;
+            existing.owners |= owner;
+        } else {
+            entries.push(Entry {
+                window,
+                owners: owner,
+            });
+        }
+    }
+
+    #[cfg(all(test, any(feature = "clipboard", feature = "dnd")))]
+    pub(crate) fn attach_owner_unpruned(&self, window: W, owner: u8) {
+        self.insert_owner(window, owner);
+    }
+
+    #[cfg(all(test, any(feature = "clipboard", feature = "dnd")))]
+    pub(crate) fn has_owner(&self, key: &str, owner: u8) -> bool {
+        self.lock()
+            .iter()
+            .any(|e| e.window.key() == key && (e.owners & owner) != 0)
     }
 
     #[cfg(test)]
