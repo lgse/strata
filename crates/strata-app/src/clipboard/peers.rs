@@ -117,5 +117,5 @@ pub(super) fn broadcast_cut_transfer(sender: Option<&Peer>, transferred: &[Locat
             consumed || reconcile_orphaned_cut(app, &moved)
         });
     }
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
