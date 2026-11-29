@@ -13,7 +13,7 @@ use strata_kit::{
     fonts::FAMILY,
     icons::IconName,
     look::Look,
-    theme::{Colors, Theme},
+    theme::{Colors, Source, Theme},
 };
 
 use super::controls::{
@@ -22,6 +22,7 @@ use super::controls::{
     search_field, section_heading, segmented_toggles, settings_bar_look, switch_row,
 };
 use super::slider_field::{SliderField, slider_field_access};
+use super::theme_editor;
 use crate::{App, buttons, shell};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -79,7 +80,7 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
     let blocks: Vec<Option<El>> = vec![
         first_section_heading(ctx, "theme-source", "THEME"),
         theme_source_section(ctx, menu_layer),
-        theme_library_section(ctx),
+        theme_library_section(ctx, menu_layer),
         section_heading(ctx, "text-group", "TEXT"),
         text_section(ctx, menu_layer),
         section_heading(ctx, "shape", "SHAPE"),
@@ -167,6 +168,9 @@ fn follow_omarchy_rows(
         ),
         follows_omarchy,
         |app, on, tx| {
+            if on {
+                theme_editor::dismiss(app, tx);
+            }
             let mode = if on { "omarchy" } else { "theme" };
             shell::saved(app).change(|s| s.mode = mode.to_owned());
             shell::follow_look_tx(app, tx);
@@ -270,7 +274,7 @@ fn current_theme_row(
     )
 }
 
-fn theme_library_section(ctx: PageCtx<'_>) -> Option<El> {
+fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
     let app = ctx.app;
     if !ctx.search.shows_row(app, "themes") {
         return None;
@@ -283,44 +287,108 @@ fn theme_library_section(ctx: PageCtx<'_>) -> Option<El> {
     let filter = app.settings_dialog.theme_filter;
 
     let look = &app.look;
-    let divider = look
-        .kit
-        .alpha(look.kit.c.std_border, look.kit.c.std_border.a * 0.45);
-    let cards: Vec<El> = themes
-        .library()
-        .themes()
-        .iter()
-        .filter(|theme| theme_matches(theme, filter, &query))
-        .enumerate()
-        .map(|(idx, theme)| {
-            let selected = !follows_omarchy && theme.id == effective_id;
-            let card = theme_card(app, theme, (selected, follows_omarchy));
-            if idx > 0 {
-                col()
-                    .w_full()
-                    .border_sides([1.0, 0.0, 0.0, 0.0], divider)
-                    .child(card)
-            } else {
-                card
-            }
-        })
-        .collect();
+    let cards = build_catalog_cards(app, (filter, &query), (&effective_id, follows_omarchy));
     let scroller = theme_catalog_scroller(app, cards);
-    let footer = text(tr("Custom themes live in ~/.config/strata/themes"))
-        .font(look.kit.ty.small)
-        .color(look.kit.c.text_muted)
-        .px(4.0);
+    let editor_blocks = theme_editor::build_footer_and_editor(ctx, follows_omarchy, menu_layer);
     let mut section = col()
         .w_full()
         .pt(24.0)
         .gap(10.0)
         .child(library_toolbar(ctx))
         .child(scroller)
-        .child(footer);
+        .children(editor_blocks);
     if follows_omarchy {
         section = section.inert().layer_opacity(0.45);
     }
     ctx.search.row(app, look, "themes", section)
+}
+
+fn build_catalog_cards(
+    app: &App,
+    (filter, query): (ThemeFilter, &str),
+    (effective_id, follows_omarchy): (&str, bool),
+) -> Vec<El> {
+    let look = &app.look;
+    let divider = look
+        .kit
+        .alpha(look.kit.c.std_border, look.kit.c.std_border.a * 0.45);
+    let matching: Vec<&Theme> = shell::themes(app)
+        .library()
+        .themes()
+        .iter()
+        .filter(|theme| theme_matches(theme, filter, query))
+        .collect();
+    let (custom, bundled): (Vec<&Theme>, Vec<&Theme>) = matching
+        .into_iter()
+        .partition(|theme| theme.source == Source::Custom);
+    let mut rows = Vec::new();
+    for theme in bundled {
+        let selected = !follows_omarchy && theme.id == effective_id;
+        push_catalog_row(
+            &mut rows,
+            theme_card(app, theme, (selected, follows_omarchy)),
+            divider,
+        );
+    }
+    if !custom.is_empty() {
+        let header = row()
+            .key("settings-your-themes-heading")
+            .w_full()
+            .px(18.0)
+            .pt(12.0)
+            .pb(6.0)
+            .child(
+                text(tr("Your themes"))
+                    .font(look.ty.heading)
+                    .color(look.kit.c.text_muted),
+            );
+        push_catalog_row(&mut rows, header, divider);
+        for theme in custom {
+            let selected = !follows_omarchy && theme.id == effective_id;
+            let row_el = custom_theme_row(app, theme, (selected, follows_omarchy));
+            push_catalog_row(&mut rows, row_el, divider);
+        }
+    }
+    rows
+}
+
+fn push_catalog_row(rows: &mut Vec<El>, item: El, divider: Color) {
+    if rows.is_empty() {
+        rows.push(item);
+    } else {
+        rows.push(
+            col()
+                .w_full()
+                .border_sides([1.0, 0.0, 0.0, 0.0], divider)
+                .child(item),
+        );
+    }
+}
+
+fn custom_theme_row(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> El {
+    let look = &app.look;
+    let fill = if selected {
+        look.kit.alpha(look.kit.c.bg_accent, 0.10)
+    } else {
+        Color::TRANSPARENT
+    };
+    row()
+        .key(format!("settings-theme-custom-row-{}", theme.id))
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .fill(fill)
+        .child(
+            theme_card(app, theme, (selected, disabled))
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            row()
+                .pr(14.0)
+                .items_center()
+                .child(theme_editor::custom_card_actions(look, theme, disabled)),
+        )
 }
 
 fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
@@ -498,6 +566,8 @@ fn theme_card(app: &App, theme: &Theme, (selected, disabled): (bool, bool)) -> E
 }
 
 fn select_theme_id(app: &mut App, id: &str, tx: &mut Tx) {
+    app.settings_dialog.theme_editor.clear_preview_tracking();
+    shell::saved(app).clear_theme_preview();
     let keep_system =
         shell::themes(app).system_available() && shell::preferences(app).mode == "system";
     let mode = if keep_system { "system" } else { "theme" };

@@ -34,6 +34,7 @@ mod menu;
 mod places;
 mod reorder;
 mod trash;
+pub(crate) mod update_notice;
 mod width;
 
 pub(crate) use devices::unlock_argument;
@@ -468,7 +469,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 }
 
 fn element(app: &App, look: &Look, data: SidebarData<'_>) -> El {
-    PlacesSidebar::new(
+    let mut sidebar = PlacesSidebar::new(
         &app.sidebar.state,
         |app: &mut App| &mut app.sidebar.state,
         data,
@@ -483,8 +484,11 @@ fn element(app: &App, look: &Look, data: SidebarData<'_>) -> El {
     .open_in_new_tab(!app.browser.is_chooser_mode() && commands::has(app, OPEN_IN_TAB.id))
     .tenxer(shell::preferences(app).tenxer_mode)
     .on_background_drag(crate::pointer::leading_origin_drag)
-    .on_intent(heard)
-    .build(look)
+    .on_intent(heard);
+    if let Some(notice) = update_notice::for_sidebar(app) {
+        sidebar = sidebar.footer(move |step| update_notice::build(look, &notice, step));
+    }
+    sidebar.build(look)
 }
 
 /// What the sidebar asked for.
