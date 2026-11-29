@@ -152,6 +152,9 @@ fn chrome_or_escape(
 }
 
 fn tenxer_sidebar(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if press.is(SIDEBAR_FOCUS) {
+        return None;
+    }
     let held = press.modifiers();
     if held.intersects(Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK) {
         return None;

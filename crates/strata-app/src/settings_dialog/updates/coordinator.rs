@@ -156,7 +156,7 @@ pub(crate) fn schedule_startup_check(app: &App) {
             maybe_run_due_check(app);
             false
         });
-        crate::host::windowed::wake_pending();
+        crate::host::queues::wake_pending();
     });
 }
 
@@ -194,7 +194,7 @@ fn on_daily_timer_tick() -> glib::ControlFlow {
         maybe_run_due_check(app);
         false
     });
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
     glib::ControlFlow::Continue
 }
 
@@ -320,7 +320,7 @@ fn dispatch_due_completion(weak_later: &WeakLater<App>, outcome: DueCheckOutcome
         return;
     };
     later.then(move |app, _| finish_due_check(app, outcome));
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
 
 fn finish_due_check(app: &mut App, outcome: DueCheckOutcome) -> bool {
@@ -520,7 +520,7 @@ fn notify_windows_sync() {
             true
         });
     }
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
 
 fn wake_windows_redraw() {
@@ -528,7 +528,7 @@ fn wake_windows_redraw() {
     for later in windows {
         later.then(|_, _| true);
     }
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
 
 #[cfg(test)]

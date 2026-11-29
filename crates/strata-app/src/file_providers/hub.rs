@@ -43,14 +43,14 @@ pub(super) struct Provider {
 pub(super) enum Pending {
     Query(usize, u64, Vec<String>),
     Menu(usize, u64, MenuKey),
-    Activate(usize),
+    Activate(usize, u64),
 }
 
 pub(super) struct Retiring {
     client: Client,
     id: String,
     name: String,
-    waiting: Vec<u64>,
+    waiting: HashMap<u64, u64>,
 }
 
 pub(super) struct Badge<'a> {
@@ -65,6 +65,12 @@ pub(super) struct Badge<'a> {
 pub(super) enum Effect {
     Dialog(String),
     Notice { heading: String, message: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TargetedEffect {
+    pub(super) owner: u64,
+    pub(super) effect: Effect,
 }
 
 pub(super) struct Hub {
@@ -99,13 +105,13 @@ impl Pending {
     fn generation(&self) -> u64 {
         match self {
             Self::Query(_, generation, _) | Self::Menu(_, generation, _) => *generation,
-            Self::Activate(_) => 0,
+            Self::Activate(_, _) => 0,
         }
     }
 
     fn provider(&self) -> usize {
         match self {
-            Self::Query(i, _, _) | Self::Menu(i, _, _) | Self::Activate(i) => *i,
+            Self::Query(i, _, _) | Self::Menu(i, _, _) | Self::Activate(i, _) => *i,
         }
     }
 }
@@ -263,14 +269,17 @@ impl Provider {
 }
 
 impl Retiring {
-    fn settle(&mut self, answered: &mut Vec<String>, effects: &mut Vec<Effect>) {
+    fn settle(&mut self, answered: &mut Vec<String>, effects: &mut Vec<TargetedEffect>) {
         let (updates, closed) = self.client.updates.drain();
         for update in updates {
             self.apply_update(update, answered, effects);
         }
         if closed {
-            for _ in self.waiting.drain(..) {
-                effects.push(Effect::Dialog(disconnected_message(&self.id, false)));
+            for (_, owner) in self.waiting.drain() {
+                effects.push(TargetedEffect {
+                    owner,
+                    effect: Effect::Dialog(disconnected_message(&self.id, false)),
+                });
             }
         }
     }
@@ -279,7 +288,7 @@ impl Retiring {
         &mut self,
         update: Update,
         answered: &mut Vec<String>,
-        effects: &mut Vec<Effect>,
+        effects: &mut Vec<TargetedEffect>,
     ) {
         match update {
             Update::Reply(reply) => self.settle_reply(*reply, answered, effects),
@@ -293,16 +302,14 @@ impl Retiring {
         &mut self,
         reply: protocol::Reply,
         answered: &mut Vec<String>,
-        effects: &mut Vec<Effect>,
+        effects: &mut Vec<TargetedEffect>,
     ) {
-        let Some(pos) = reply
-            .id
-            .and_then(|id| self.waiting.iter().position(|w| *w == id))
-        else {
+        let Some(owner) = reply.id.and_then(|id| self.waiting.remove(&id)) else {
             return;
         };
-        self.waiting.swap_remove(pos);
-        effects.extend(activation_effect(&self.id, &self.name, reply));
+        if let Some(effect) = activation_effect(&self.id, &self.name, reply) {
+            effects.push(TargetedEffect { owner, effect });
+        }
         answered.push(self.id.clone());
     }
 
@@ -310,15 +317,14 @@ impl Retiring {
         &mut self,
         unsent: &[u64],
         in_flight: Option<u64>,
-        effects: &mut Vec<Effect>,
+        effects: &mut Vec<TargetedEffect>,
     ) {
         for id in unsent.iter().copied().chain(in_flight) {
-            if let Some(pos) = self.waiting.iter().position(|w| *w == id) {
-                self.waiting.swap_remove(pos);
-                effects.push(Effect::Dialog(disconnected_message(
-                    &self.id,
-                    unsent.contains(&id),
-                )));
+            if let Some(owner) = self.waiting.remove(&id) {
+                effects.push(TargetedEffect {
+                    owner,
+                    effect: Effect::Dialog(disconnected_message(&self.id, unsent.contains(&id))),
+                });
             }
         }
     }
@@ -334,6 +340,14 @@ impl Hub {
             pending: HashMap::new(),
             serial: 0,
         }
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.discovery = None;
+        self.discovered = true;
+        self.providers.clear();
+        self.retiring.clear();
+        self.pending.clear();
     }
 
     pub(super) fn idle(&self) -> bool {
@@ -357,10 +371,13 @@ impl Hub {
         self.pending.clear();
     }
 
-    fn waiting_activations(&self, index: usize) -> Vec<u64> {
+    fn waiting_activations(&self, index: usize) -> HashMap<u64, u64> {
         self.pending
             .iter()
-            .filter_map(|(id, p)| matches!(p, Pending::Activate(i) if *i == index).then_some(*id))
+            .filter_map(|(id, p)| match p {
+                Pending::Activate(i, owner) if *i == index => Some((*id, *owner)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -369,7 +386,7 @@ impl Hub {
         provider: usize,
         mut req: Request,
         pending: Pending,
-    ) -> Option<Effect> {
+    ) -> Option<TargetedEffect> {
         self.serial += 1;
         req.id = self.serial;
         if self.providers[provider]
@@ -392,15 +409,19 @@ impl Hub {
             );
             entry.last_busy = Some(Instant::now());
         }
-        matches!(pending, Pending::Activate(_)).then(|| {
-            Effect::Dialog(format!(
-                "{}: The file provider is busy or unavailable. This action was not sent.",
-                entry.id
-            ))
-        })
+        match pending {
+            Pending::Activate(_, owner) => Some(TargetedEffect {
+                owner,
+                effect: Effect::Dialog(format!(
+                    "{}: The file provider is busy or unavailable. This action was not sent.",
+                    entry.id
+                )),
+            }),
+            Pending::Query(..) | Pending::Menu(..) => None,
+        }
     }
 
-    pub(super) fn drain(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn drain(&mut self, effects: &mut Vec<TargetedEffect>) {
         self.settle_retiring(effects);
         self.adopt_discovery();
         for index in 0..self.providers.len() {
@@ -408,7 +429,7 @@ impl Hub {
         }
     }
 
-    fn settle_retiring(&mut self, effects: &mut Vec<Effect>) {
+    fn settle_retiring(&mut self, effects: &mut Vec<TargetedEffect>) {
         let mut answered = Vec::new();
         for retiring in &mut self.retiring {
             retiring.settle(&mut answered, effects);
@@ -432,7 +453,7 @@ impl Hub {
         }
     }
 
-    fn drain_provider(&mut self, index: usize, effects: &mut Vec<Effect>) {
+    fn drain_provider(&mut self, index: usize, effects: &mut Vec<TargetedEffect>) {
         if self.providers[index].disconnected {
             return;
         }
@@ -446,7 +467,12 @@ impl Hub {
         }
     }
 
-    pub(super) fn apply_update(&mut self, index: usize, update: Update, effects: &mut Vec<Effect>) {
+    pub(super) fn apply_update(
+        &mut self,
+        index: usize,
+        update: Update,
+        effects: &mut Vec<TargetedEffect>,
+    ) {
         match update {
             Update::Offline { unsent, in_flight } => {
                 let affected: Vec<_> = unsent.iter().copied().chain(in_flight).collect();
@@ -463,7 +489,7 @@ impl Hub {
         }
     }
 
-    fn settle_reply(&mut self, index: usize, reply: protocol::Reply) -> Option<Effect> {
+    fn settle_reply(&mut self, index: usize, reply: protocol::Reply) -> Option<TargetedEffect> {
         let pending = reply.id.and_then(|id| self.pending.remove(&id))?;
         if pending.provider() != index {
             return None;
@@ -487,15 +513,20 @@ impl Hub {
                 }
                 None
             }
-            Pending::Activate(_) => {
+            Pending::Activate(_, owner) => {
                 let effect = activation_effect(&provider.id, &provider.name, reply);
                 provider.freshness.invalidate(None, None);
-                effect
+                effect.map(|effect| TargetedEffect { owner, effect })
             }
         }
     }
 
-    fn offline(&mut self, index: usize, unsent: &[u64], affected: Option<&[u64]>) -> Vec<Effect> {
+    fn offline(
+        &mut self,
+        index: usize,
+        unsent: &[u64],
+        affected: Option<&[u64]>,
+    ) -> Vec<TargetedEffect> {
         self.providers[index].freshness = Freshness::default();
         self.providers[index].cache.clear();
         self.providers[index].menus.clear();
@@ -508,11 +539,14 @@ impl Hub {
             .collect();
         let mut effects = Vec::new();
         for id in ids {
-            if let Some(Pending::Activate(_)) = self.pending.remove(&id) {
-                effects.push(Effect::Dialog(disconnected_message(
-                    &self.providers[index].id,
-                    unsent.contains(&id),
-                )));
+            if let Some(Pending::Activate(_, owner)) = self.pending.remove(&id) {
+                effects.push(TargetedEffect {
+                    owner,
+                    effect: Effect::Dialog(disconnected_message(
+                        &self.providers[index].id,
+                        unsent.contains(&id),
+                    )),
+                });
             }
         }
         effects
@@ -554,11 +588,7 @@ impl Hub {
         protocol::query_batch(missing)
     }
 
-    pub(super) fn request_missing_decorations(
-        &mut self,
-        visible: &[String],
-        effects: &mut Vec<Effect>,
-    ) {
+    pub(super) fn request_missing_decorations(&mut self, visible: &[String]) {
         for index in 0..self.providers.len() {
             if self.providers[index].disconnected {
                 continue;
@@ -567,7 +597,7 @@ impl Hub {
             if !missing.is_empty() {
                 let epoch = self.providers[index].freshness.generation();
                 let req = request("query", missing.clone(), false);
-                effects.extend(self.send(index, req, Pending::Query(index, epoch, missing)));
+                let _ = self.send(index, req, Pending::Query(index, epoch, missing));
             }
         }
     }
@@ -588,7 +618,7 @@ impl Hub {
             .any(|p| matches!(p, Pending::Menu(j, _, k) if *j == index && k == key))
     }
 
-    pub(super) fn menu(&mut self, key: &MenuKey, effects: &mut Vec<Effect>) -> MenuResult {
+    pub(super) fn menu(&mut self, key: &MenuKey) -> MenuResult {
         let mut out = Vec::new();
         for i in 0..self.providers.len() {
             let p = &self.providers[i];
@@ -601,7 +631,7 @@ impl Hub {
             if !p.has_fresh_menu(key) && !self.is_requesting_menu(i, key) {
                 let epoch = p.freshness.generation();
                 let req = request("menu", key.0.clone(), key.1);
-                effects.extend(self.send(i, req, Pending::Menu(i, epoch, key.clone())));
+                let _ = self.send(i, req, Pending::Menu(i, epoch, key.clone()));
             }
         }
         out

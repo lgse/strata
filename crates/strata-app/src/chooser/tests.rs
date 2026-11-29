@@ -440,3 +440,162 @@ fn confined_chooser_does_not_open_global_search() {
         },
     );
 }
+
+fn click_node_by_key(host: &mut Offscreen, key: &str) {
+    let tree = host.tree();
+    let matches = crate::test_support::view::all(&tree, &|node| node["key"] == key);
+    let node = matches
+        .first()
+        .unwrap_or_else(|| panic!("expected node with key {key:?}"));
+    let bounds = &node["bounds"];
+    let at = |index: usize| bounds[index].as_f64().expect("a bound");
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    let (x, y) = ((at(0) + at(2) / 2.0) as f32, (at(1) + at(3) / 2.0) as f32);
+    let runtime = host.runtime();
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    idle(host);
+}
+
+#[test]
+fn choice_control_selects_duplicate_label_options_by_index() {
+    let mut choices = build_choices(&[PortalChoice {
+        id: "enc".into(),
+        label: "Encoding".into(),
+        pairs: vec![
+            ("utf8-lf".into(), "Default".into()),
+            ("utf8-crlf".into(), "Default".into()),
+        ],
+        initial_selection: "utf8-lf".into(),
+    }]);
+    let control = &mut choices[0];
+    control.set_open(true);
+    control.choose_index(1);
+    assert!(!control.is_open());
+    assert_eq!(control.value(), ("enc".to_owned(), "utf8-crlf".to_owned()));
+
+    control.set_open(true);
+    control.choose_index(99);
+    assert!(!control.is_open());
+    assert_eq!(
+        control.value(),
+        ("enc".to_owned(), "utf8-crlf".to_owned()),
+        "out-of-bounds index closes the list without corrupting selection"
+    );
+}
+
+#[test]
+fn duplicate_label_filters_and_choices_resolve_by_index_in_ui() {
+    let png_filter = PortalFileFilter {
+        label: "Images".into(),
+        rules: vec![FilterRule::Pattern("*.png".into())],
+    };
+    let jpg_filter = PortalFileFilter {
+        label: "Images".into(),
+        rules: vec![FilterRule::Pattern("*.jpg".into())],
+    };
+    let jpg_expected = jpg_filter.clone();
+    run_chooser(
+        "duplicate_label_filters_and_choices_resolve_by_index_in_ui",
+        "",
+        |dir| {
+            std::fs::write(dir.join("photo.png"), "png").expect("png");
+            std::fs::write(dir.join("photo.jpg"), "jpg").expect("jpg");
+            let mut req = chooser_request(
+                dir.to_path_buf(),
+                ChooserKind::Open {
+                    directory: false,
+                    multiple: false,
+                },
+                vec![png_filter, jpg_filter],
+            );
+            req.choices = vec![PortalChoice {
+                id: "format".into(),
+                label: "Format".into(),
+                pairs: vec![
+                    ("fmt-a".into(), "Default".into()),
+                    ("fmt-b".into(), "Default".into()),
+                ],
+                initial_selection: "fmt-a".into(),
+            }];
+            (req, None)
+        },
+        |mut host, chosen, folder| {
+            // Initially filter 0 (*.png) is active.
+            assert_eq!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_selected,
+                Some(0)
+            );
+
+            // Open the filter dropdown and click the second "Images" option (option1 -> *.jpg).
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            assert!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open
+            );
+            click_node_by_key(&mut host, "option1");
+            assert_eq!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_selected,
+                Some(1),
+                "clicking second duplicate-label filter must select index 1"
+            );
+            let switched = host.run_until(PATIENCE, |host| {
+                let names = crate::test_support::view::drawn(host);
+                names.iter().any(|n| n == "photo.jpg") && !names.iter().any(|n| n == "photo.png")
+            });
+            assert!(
+                switched,
+                "selecting second duplicate-label filter must apply its *.jpg rules"
+            );
+
+            // Open the choice dropdown and click the second "Default" option (option1 -> fmt-b).
+            click_node_by_key(&mut host, "chooser-choice-0-format-trigger");
+            click_node_by_key(&mut host, "option1");
+            assert_eq!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .selected_choices(),
+                vec![("format".to_owned(), "fmt-b".to_owned())],
+                "clicking second duplicate-label choice option must select its option id"
+            );
+
+            // Select photo.jpg and accept to confirm Portal SelectedResult carries both values.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                let active = app.chooser.active.as_mut().expect("active");
+                active.name.replace_text("photo.jpg");
+                active.filename_edited = true;
+            });
+            idle(&mut host);
+            let uris = accept_uris(&mut host, &chosen);
+            assert_eq!(
+                uris,
+                vec![local_uri(&folder.path().join("photo.jpg")).expect("uri")]
+            );
+            let borrowed = chosen.borrow();
+            let result = borrowed.as_ref().expect("result").as_ref().expect("ok");
+            assert_eq!(result.current_filter.as_ref(), Some(&jpg_expected));
+            assert_eq!(
+                result.choices,
+                vec![("format".to_owned(), "fmt-b".to_owned())]
+            );
+        },
+    );
+}

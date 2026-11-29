@@ -198,7 +198,7 @@ pub(super) fn ensure_method_detected(app: &mut App) {
             }
             true
         });
-        crate::host::windowed::wake_pending();
+        crate::host::queues::wake_pending();
     });
 }
 

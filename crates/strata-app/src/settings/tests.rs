@@ -299,3 +299,358 @@ fn explicit_corner_roundness_overrides_default_at_startup() {
         },
     );
 }
+
+#[test]
+fn arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows() {
+    use rune::{Key, KeyEvent, Mods};
+    use strata_core::model::Location;
+
+    use crate::test_support::{fixture, send_key};
+
+    in_own_process(
+        &format!(
+            "{MODULE}::arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows"
+        ),
+        &[],
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            std::fs::write(
+                &path,
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\narrow_navigation_scoped = true\n",
+            )
+            .expect("write startup settings");
+
+            let folder = fixture();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, settings);
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+
+            for host in [&mut first, &mut second] {
+                assert!(
+                    shell::preferences(host.app()).arrow_navigation_scoped,
+                    "saved arrow_navigation_scoped loads before Settings opens"
+                );
+                host.app().open(Location::local(folder.path()));
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app().browser().column_entry_counts(0).is_some()
+                        && h.app().sidebar.is_started()
+                }));
+                host.runtime()
+                    .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+                while host.turn() {}
+            }
+
+            let left = KeyEvent {
+                key: Key::Left,
+                mods: Mods::default(),
+            };
+            let focused_key = |host: &mut Offscreen| {
+                let mut key = None;
+                host.runtime()
+                    .update(|_, tx| key = tx.focused().map(str::to_owned));
+                key
+            };
+
+            // With arrow_navigation_scoped = true at startup, Left stays in the file list.
+            for host in [&mut first, &mut second] {
+                send_key(host, left.clone());
+                while host.turn() {}
+                assert_eq!(
+                    focused_key(host).as_deref(),
+                    Some(crate::columns::VIEW),
+                    "Left stays in Columns when arrow_navigation_scoped is enabled at startup"
+                );
+            }
+
+            // Ctrl+\ in window 1 toggles arrow_navigation_scoped off and propagates live to window 2.
+            let ctrl_backslash = KeyEvent {
+                key: Key::Text("\\".to_owned()),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            };
+            send_key(&mut first, ctrl_backslash.clone());
+            while first.turn() {}
+            assert!(!shell::preferences(first.app()).arrow_navigation_scoped);
+            assert!(
+                reads(&mut second, |saved| !saved.arrow_navigation_scoped),
+                "second window adopts live ARROW_SCOPE toggle"
+            );
+
+            // Now Left in window 2 enters the sidebar.
+            send_key(&mut second, left.clone());
+            while second.turn() {}
+            assert!(
+                focused_key(&mut second)
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("sidebar-")),
+                "Left reaches the sidebar after ARROW_SCOPE disables scoping"
+            );
+
+            // Toggling back on in window 2 propagates to window 1 and persists.
+            send_key(&mut second, ctrl_backslash);
+            while second.turn() {}
+            assert!(reads(&mut first, |saved| saved.arrow_navigation_scoped));
+            send_key(&mut first, left);
+            while first.turn() {}
+            assert_eq!(
+                focused_key(&mut first).as_deref(),
+                Some(crate::columns::VIEW)
+            );
+
+            strata_core::storage::writer::flush_at_exit();
+            let text = std::fs::read_to_string(&path).expect("read persisted settings");
+            let saved: Preferences = toml::from_str(&text).expect("parse persisted settings");
+            assert!(saved.arrow_navigation_scoped);
+        },
+    );
+}
+
+#[test]
+fn view_mode_and_group_by_type_propagate_across_windows() {
+    use crate::commands::{self, On};
+    use strata_core::model::Location;
+
+    in_own_process(
+        &format!("{MODULE}::view_mode_and_group_by_type_propagate_across_windows"),
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, settings);
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for host in [&mut first, &mut second] {
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        h.app().browser().column_entry_counts(0).is_some()
+                    }),
+                    "folder listed"
+                );
+            }
+
+            first.runtime().update(|app, tx| {
+                commands::run(app, "view-list", On::Focus, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shell::shown_view(h.app()).is_some_and(|v| (v.shows)("list"))
+                }),
+                "second window switches live to List view"
+            );
+            assert!(!second.app().browser().shows_type_groups(0));
+
+            first.runtime().update(|app, tx| {
+                shell::saved(app).change(|saved| saved.group_by_type = true);
+                crate::filter::close_for_regroup(app, tx);
+                shell::regroup(app, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| h.app().browser().shows_type_groups(0)),
+                "second window enables type grouping live"
+            );
+
+            first.runtime().update(|app, tx| {
+                shell::saved(app).change(|saved| saved.group_by_type = false);
+                crate::filter::close_for_regroup(app, tx);
+                shell::regroup(app, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| !h.app().browser().shows_type_groups(0)),
+                "second window disables type grouping live"
+            );
+
+            first.runtime().update(|app, tx| {
+                commands::run(app, "view-icons", On::Focus, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shell::shown_view(h.app()).is_some_and(|v| (v.shows)("icons"))
+                }),
+                "second window switches live to Icons view"
+            );
+        },
+    );
+}
+
+#[test]
+fn columns_show_sizes_propagates_live_fills_across_windows() {
+    use strata_core::model::{Location, MetadataValue};
+
+    in_own_process(
+        &format!("{MODULE}::columns_show_sizes_propagates_live_fills_across_windows"),
+        &[],
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("config dir")).expect("config dir");
+            std::fs::write(
+                &path,
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\ncolumns_show_sizes = false\n",
+            )
+            .expect("write startup settings");
+
+            let folder = crate::test_support::fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let entry_named = |host: &Offscreen, name: &str| {
+                host.app()
+                    .browser()
+                    .with_column_entries(0, |entries| {
+                        entries.iter().find(|e| e.display_name == name).cloned()
+                    })
+                    .flatten()
+            };
+            for host in [&mut first, &mut second] {
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        entry_named(h, "documents").is_some_and(|e| {
+                            e.modified_unix_seconds != MetadataValue::Unknown
+                                && e.mode != MetadataValue::Unknown
+                        })
+                    }),
+                    "column rows filled"
+                );
+            }
+            assert_eq!(
+                entry_named(&second, "documents")
+                    .expect("documents")
+                    .child_count,
+                MetadataValue::Unknown,
+                "folder counts are not fetched while columns_show_sizes is false"
+            );
+
+            first.runtime().update(|app, _| {
+                shell::saved(app).change(|saved| saved.columns_show_sizes = true);
+                app.columns.show_sizes(true);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shell::preferences(h.app()).columns_show_sizes
+                        && entry_named(h, "documents")
+                            .is_some_and(|e| e.child_count != MetadataValue::Unknown)
+                }),
+                "second window starts fetching folder counts live when columns_show_sizes turns on"
+            );
+        },
+    );
+}
+
+#[test]
+fn sidebar_state_propagates_across_browser_windows_while_chooser_keeps_its_width() {
+    use crate::{
+        App,
+        chooser::source::ChooserFileSource,
+        commands::{self, On},
+        portal::{ChooserKind, ChooserRequest},
+    };
+    use strata_components::sidebar::Step;
+    use strata_core::model::Location;
+
+    in_own_process(
+        &format!(
+            "{MODULE}::sidebar_state_propagates_across_browser_windows_while_chooser_keeps_its_width"
+        ),
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let request = ChooserRequest {
+                token: "sidebar-chooser-test".into(),
+                kind: ChooserKind::Open {
+                    directory: false,
+                    multiple: false,
+                },
+                title: "Open".into(),
+                accept_label: "Open".into(),
+                modal: false,
+                parent: None,
+                initial_directory: folder.path().to_path_buf(),
+                filters: Vec::new(),
+                current_filter: None,
+                choices: Vec::new(),
+                parent_size_hint: None,
+            };
+            let chooser_app = App::new_chooser(
+                &ui,
+                shell::share_settings(first.app()),
+                (
+                    request,
+                    ChooserFileSource::new(None),
+                    None,
+                    Box::new(|_| {}),
+                ),
+            );
+            let mut chooser = Offscreen::from_app(ui, chooser_app, (1200.0, 800.0));
+            chooser.app().open(Location::local(folder.path()));
+
+            for host in [&mut first, &mut second, &mut chooser] {
+                assert!(
+                    host.run_until(PATIENCE, |h| h.app().sidebar.is_started()),
+                    "sidebar started"
+                );
+                assert_eq!(host.app().sidebar.step(), Step::Full);
+            }
+
+            // Full -> Rail in first window updates second browser window, not chooser width.
+            first.runtime().update(|app, tx| {
+                commands::run(app, "toggle-sidebar", On::Focus, tx);
+            });
+            assert_eq!(first.app().sidebar.step(), Step::Rail);
+            assert!(
+                second.run_until(PATIENCE, |h| h.app().sidebar.step() == Step::Rail),
+                "second browser window follows compact rail live"
+            );
+            assert!(
+                chooser.run_until(PATIENCE, |h| shell::preferences(h.app()).sidebar_compact),
+                "chooser follows settings notification"
+            );
+            assert_eq!(
+                chooser.app().sidebar.step(),
+                Step::Full,
+                "chooser keeps its own unsaved sidebar width step"
+            );
+
+            // Rail -> Hidden updates second browser window, still leaving chooser width intact.
+            first.runtime().update(|app, tx| {
+                commands::run(app, "toggle-sidebar", On::Focus, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| h.app().sidebar.step() == Step::Hidden),
+                "second browser window follows hidden sidebar live"
+            );
+            assert!(
+                chooser.run_until(PATIENCE, |h| !shell::preferences(h.app()).sidebar_expanded),
+                "chooser receives expanded=false notification"
+            );
+            assert_eq!(chooser.app().sidebar.step(), Step::Full);
+
+            // Collapsed sections and place visibility propagate across windows.
+            change(&mut first, |saved| {
+                saved.sidebar_pinned_collapsed = true;
+                saved.sidebar_devices_collapsed = true;
+                saved.sidebar_show_home = false;
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    h.app().sidebar.collapsed_sections() == (true, true)
+                        && !h.app().sidebar.places().iter().any(|p| p.id == "home")
+                }),
+                "second browser window follows collapsed sections and hidden Home live"
+            );
+            assert!(
+                chooser.run_until(PATIENCE, |h| {
+                    h.app().sidebar.collapsed_sections() == (true, true)
+                }),
+                "chooser follows shared collapsed sections live"
+            );
+        },
+    );
+}

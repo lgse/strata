@@ -1,8 +1,30 @@
 // SPDX-License-Identifier: MIT
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use crate::{App, settings::Saved, slots::Later};
+use rune::Tx;
+use strata_fs::app::Browser;
+
+use crate::{
+    App,
+    settings::Saved,
+    slots::{Later, WeakLater},
+};
+
+struct RegisteredWindow {
+    id: u64,
+    later: WeakLater<App>,
+    browsers: Vec<Weak<Browser>>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Vec<RegisteredWindow>> = const { RefCell::new(Vec::new()) };
+    static RESTART_IN_FLIGHT: Cell<bool> = const { Cell::new(false) };
+}
 
 /// A window id no other window of the process has.
 pub(super) fn next_id() -> u64 {
@@ -22,4 +44,82 @@ pub(crate) fn window_later(app: &App) -> Later<App> {
 /// The same settings for another window of the process ([`Saved::share`]).
 pub(crate) fn share_settings(app: &App) -> Saved {
     app.window.settings.share()
+}
+
+pub(super) fn register(id: u64, later: &Later<App>, browser: &Rc<Browser>) {
+    OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.id != id && window.later.is_live());
+        open.push(RegisteredWindow {
+            id,
+            later: later.downgrade(),
+            browsers: vec![Rc::downgrade(browser)],
+        });
+    });
+}
+
+pub(super) fn register_tab_browser(id: u64, browser: &Rc<Browser>) {
+    OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        if let Some(window) = open.iter_mut().find(|window| window.id == id) {
+            window.browsers.retain(|held| held.strong_count() > 0);
+            window.browsers.push(Rc::downgrade(browser));
+        }
+    });
+}
+
+pub(super) fn unregister(id: u64) {
+    let _ = OPEN.try_with(|open| {
+        let Ok(mut open) = open.try_borrow_mut() else {
+            return;
+        };
+        open.retain(|window| window.id != id && window.later.is_live());
+        if open.is_empty() {
+            let _ = RESTART_IN_FLIGHT.try_with(|flag| flag.set(false));
+        }
+    });
+}
+
+pub(super) fn any_other_window_busy(except_id: u64) -> bool {
+    OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        open.iter_mut()
+            .filter(|window| window.id != except_id)
+            .any(|window| {
+                window.browsers.retain(|held| held.strong_count() > 0);
+                window.browsers.iter().any(|held| {
+                    held.upgrade().is_some_and(|browser| {
+                        browser.has_background_operations() || browser.has_foreground_operation()
+                    })
+                })
+            })
+    })
+}
+
+pub(super) fn close_other_windows(except_id: u64) {
+    let targets: Vec<Later<App>> = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        open.iter()
+            .filter(|window| window.id != except_id)
+            .filter_map(|window| window.later.upgrade())
+            .collect()
+    });
+    for later in targets {
+        later.then(|app: &mut App, tx: &mut Tx| {
+            super::close_window_for_restart(app, tx);
+            false
+        });
+    }
+    crate::host::queues::wake_pending();
+}
+
+pub(super) fn begin_restart() -> bool {
+    RESTART_IN_FLIGHT.with(|flag| !flag.replace(true))
+}
+
+pub(super) fn cancel_restart() {
+    RESTART_IN_FLIGHT.with(|flag| flag.set(false));
 }

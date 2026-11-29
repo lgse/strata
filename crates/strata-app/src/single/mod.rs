@@ -531,9 +531,7 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         Intent::OpenInNew { id, window } => open_in_new::<V>(app, (depth, id), window, tx),
         Intent::Reveal { id } => reveal::<V>(app, (depth, id), tx),
         Intent::Edge(Direction::Left) => {
-            if !shell::preferences(app).tenxer_mode {
-                shell::leave_view_at_start(app, tx);
-            }
+            shell::leave_view_at_start(app, tx);
         }
         Intent::Other(other) if other.downcast_ref::<NothingToSelect>().is_some() => {
             crate::tenxer::flash_nothing_to_select(app, tx);

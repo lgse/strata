@@ -459,3 +459,74 @@ fn return_into_a_mirrored_column_still_loading_keeps_its_first_entry_across_empt
         },
     );
 }
+
+#[test]
+fn make_first_column_promotes_focused_column_preserves_right_panes_and_selection_and_records_history()
+ {
+    hosted(
+        "keys::make_first_column_promotes_focused_column_preserves_right_panes_and_selection_and_records_history",
+        |mut host| {
+            let folder = fixture();
+            let root = folder_name(folder.path());
+            let nested = folder.path().join("documents/nested");
+            std::fs::create_dir(&nested).expect("nested directory");
+            std::fs::write(nested.join("deep.txt"), "deep").expect("deep file");
+
+            open(&mut host, folder.path());
+
+            // Alt+Down at the first column does nothing.
+            press(&mut host, "alt+Down");
+            assert_eq!(super::seen(&host).pane_names(), [root.as_str()]);
+
+            // Descend into documents and mirror nested as column 2.
+            press(&mut host, "Down");
+            wait(&mut host, "documents mirrored", |seen| {
+                seen.focused.as_deref() == Some("documents")
+                    && seen.pane_names() == [root.as_str(), "documents"]
+            });
+            press(&mut host, "Right");
+            wait(&mut host, "nested mirrored", |seen| {
+                seen.focused.as_deref() == Some("nested")
+                    && seen.pane_names() == [root.as_str(), "documents", "nested"]
+            });
+            // Extend selection across nested + notes.txt in column 1 before promoting.
+            press(&mut host, "shift+Down");
+            wait(&mut host, "multi-selection in documents", |seen| {
+                seen.focused.as_deref() == Some("notes.txt")
+                    && seen.pane("documents").map(super::Pane::selected)
+                        == Some(vec!["nested", "notes.txt"])
+            });
+
+            // Alt+Down makes documents the first column while keeping nested open to its right
+            // and preserving the cursor and multi-selection.
+            press(&mut host, "alt+Down");
+            wait(&mut host, "documents promoted to first column", |seen| {
+                seen.pane_names() == ["documents", "nested"]
+                    && seen.focused.as_deref() == Some("notes.txt")
+                    && seen.pane("documents").map(super::Pane::selected)
+                        == Some(vec!["nested", "notes.txt"])
+            });
+            assert_browser_agrees(&host, "after Alt+Down promotion");
+
+            // Alt+Left restores the full prior strip from history.
+            press(&mut host, "alt+Left");
+            wait(&mut host, "Alt+Left restores original root strip", |seen| {
+                seen.pane_names() == [root.as_str(), "documents", "nested"]
+                    && seen.focused.as_deref() == Some("deep.txt")
+            });
+
+            // In 10xer mode, Alt+Down does nothing even in a non-root column.
+            host.runtime().update(|app: &mut crate::App, _| {
+                crate::shell::saved(app).change(|saved| saved.tenxer_mode = true);
+                crate::shell::live_keys(app).follow(crate::shell::preferences(app));
+            });
+            super::idle(&mut host);
+            press(&mut host, "alt+Down");
+            assert_eq!(
+                super::seen(&host).pane_names(),
+                [root.as_str(), "documents", "nested"],
+                "Alt+Down does nothing in 10xer mode"
+            );
+        },
+    );
+}

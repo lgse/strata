@@ -78,8 +78,8 @@ impl ChoiceControl {
         }
     }
 
-    /// A select's option labelled `chosen`, which closes its list.
-    pub(crate) fn choose(&mut self, chosen: &str) {
+    /// Selects a choice option by its stable index and closes the list.
+    pub(crate) fn choose_index(&mut self, index: usize) {
         if let Self::Select {
             options,
             selected,
@@ -87,8 +87,8 @@ impl ChoiceControl {
             ..
         } = self
         {
-            if let Some(position) = options.iter().position(|(_, text)| text == chosen) {
-                *selected = position;
+            if index < options.len() {
+                *selected = index;
             }
             *open = false;
         }

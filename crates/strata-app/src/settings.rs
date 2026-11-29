@@ -71,6 +71,8 @@ struct Store {
     preferences: Preferences,
     transparency: TransparencyPreferences,
     saving: Saving,
+    /// Shared desktop light/dark appearance state across windows of this process.
+    system_appearance: Option<crate::theme::SystemAppearance>,
     /// Moves with every change any window makes.
     version: u64,
     /// The windows reading the store, each by its [`Saved::id`], to be told of a change.
@@ -90,7 +92,7 @@ impl Store {
                 later.then(crate::shell::follow_another_window);
             }
         }
-        crate::host::windowed::wake_pending();
+        crate::host::queues::wake_pending();
     }
 }
 
@@ -122,6 +124,7 @@ impl Saved {
             preferences: preferences.clone(),
             transparency: rune.transparency,
             saving,
+            system_appearance: None,
             version: 0,
             windows: Vec::new(),
             next: 1,
@@ -158,6 +161,23 @@ impl Saved {
         store.windows.retain(|(id, _)| *id != self.id);
         store.windows.push((self.id, later.downgrade()));
         self.later = Some(later);
+    }
+
+    /// Returns the process-shared system appearance monitor and a guard keeping `later` registered.
+    pub(crate) fn system_appearance(
+        &mut self,
+        later: WeakLater<App>,
+    ) -> (
+        crate::theme::SystemAppearance,
+        crate::theme::SystemAppearanceGuard,
+    ) {
+        let mut store = self.store.borrow_mut();
+        let appearance = store
+            .system_appearance
+            .get_or_insert_with(crate::theme::SystemAppearance::load)
+            .clone();
+        let guard = appearance.listen(later);
+        (appearance, guard)
     }
 
     pub(crate) fn preferences(&self) -> &Preferences {

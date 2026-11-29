@@ -100,6 +100,7 @@ fn close_chooser(app: &mut App, tx: &mut Tx) {
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
     let chooser = shell::window_id(app);
+    super::queues::forget(chooser);
     OPEN.with(|open| open.borrow_mut().retain(|open| open.chooser != chooser));
 }
 
@@ -153,7 +154,7 @@ fn open(
         .set_image_cache(std::sync::Arc::new(rune::ImageCache::new(
             std::sync::Arc::new(move || wake.wake()),
         )));
-    super::windowed::follow_queue(&state, handle.clone());
+    super::queues::follow(&state, handle.clone());
     let attach = handle.clone();
     let app = app.on_window(move |window: &WindowHandle| {
         chooser_window::attach_window(window, &attach);

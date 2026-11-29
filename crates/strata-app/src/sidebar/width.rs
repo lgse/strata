@@ -44,6 +44,19 @@ fn stepped(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+/// Reveals a hidden sidebar to full width, persisting unless in chooser mode.
+pub(super) fn reveal_if_hidden(app: &mut App) -> bool {
+    if app.sidebar.state.width.shown() != Step::Hidden {
+        return false;
+    }
+    let step = app.sidebar.state.width.advance();
+    app.sidebar.state.scroll_bar.release();
+    if !app.browser.is_chooser_mode() {
+        shell::saved(app).change(|settings| save(settings, step));
+    }
+    true
+}
+
 fn save(settings: &mut Preferences, step: Step) {
     match step {
         Step::Full => {

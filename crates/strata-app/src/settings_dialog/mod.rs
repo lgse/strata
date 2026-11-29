@@ -230,6 +230,8 @@ pub(crate) struct SettingsDialog {
     diagnostics: diagnostics::DiagnosticsState,
     #[cfg(test)]
     folder_picker: Option<folder_picker::FolderPickerOverride>,
+    #[cfg(test)]
+    restart_hook: Option<std::rc::Rc<dyn Fn() -> bool>>,
 }
 
 impl SettingsDialog {
@@ -299,6 +301,8 @@ impl SettingsDialog {
             diagnostics: diagnostics::DiagnosticsState::new(later),
             #[cfg(test)]
             folder_picker: None,
+            #[cfg(test)]
+            restart_hook: None,
         }
     }
 
@@ -1065,22 +1069,41 @@ fn build_page_content(ctx: PageCtx<'_>, page: PageId, menu_layer: &mut Vec<El>) 
 }
 
 pub(super) fn restart_process(app: &mut App, tx: &mut Tx) {
-    #[cfg(not(test))]
-    spawn_relaunch_after_exit();
-    shell::close_window(app, tx);
+    #[cfg(test)]
+    let hook = app.settings_dialog.restart_hook.clone();
+    shell::restart_application(app, tx, move || {
+        #[cfg(test)]
+        if let Some(hook) = hook {
+            return hook();
+        }
+        #[cfg(not(test))]
+        {
+            spawn_relaunch_after_exit()
+        }
+        #[cfg(test)]
+        {
+            true
+        }
+    });
 }
 
 #[cfg(not(test))]
-fn spawn_relaunch_after_exit() {
+fn spawn_relaunch_after_exit() -> bool {
     use std::{
         os::unix::process::CommandExt,
         process::{Command, Stdio},
     };
-    let Ok(exe) = std::env::current_exe() else {
-        return;
+    let exe = match strata_desktop::services::installed_executable()
+        .or_else(|_| std::env::current_exe())
+    {
+        Ok(exe) => exe,
+        Err(error) => {
+            tracing::warn!(%error, "could not resolve executable path for restart");
+            return false;
+        }
     };
     let pid = std::process::id().to_string();
-    let _ = Command::new("/bin/sh")
+    match Command::new("/bin/sh")
         .args([
             "-c",
             "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$2\"",
@@ -1092,5 +1115,12 @@ fn spawn_relaunch_after_exit() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0)
-        .spawn();
+        .spawn()
+    {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "could not spawn restart relaunch waiter");
+            false
+        }
+    }
 }

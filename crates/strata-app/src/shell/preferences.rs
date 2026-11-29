@@ -155,13 +155,36 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
         .window
         .thumbnails_mut()
         .set_enabled(saved.show_thumbnails);
+    app.columns.show_sizes(saved.columns_show_sizes);
     app.list.sync_columns(&saved, app.browser.is_chooser_mode());
+    sync_folder_sorts(app);
     let sort = strata_desktop::settings::sort_preferences(&saved);
     sync_default_preferences(app, sort);
     sync_freshness(app);
     crate::settings_dialog::sync_update_preferences(app);
     super::refresh_worn(app);
+    sync_view_and_grouping(app, &saved.browser_mode, tx);
+    crate::sidebar::sync_preferences(app, tx);
     true
+}
+
+fn sync_view_and_grouping(app: &mut App, mode: &str, tx: &mut Tx) {
+    let shows_mode = shown_view(app).is_some_and(|view| (view.shows)(mode));
+    if !shows_mode {
+        let mut next = app.window.here.parts;
+        if next.show(mode) {
+            if let Some(leaving) = shown_view(app) {
+                (leaving.end_gestures)(app);
+            }
+            crate::rename::cancel(app, tx);
+            super::show_view(app, mode, tx);
+            return;
+        }
+    }
+    if super::grouping_changed(app) {
+        crate::filter::close_for_regroup(app, tx);
+        super::regroup(app, tx);
+    }
 }
 
 pub(crate) fn themes(app: &App) -> &ThemeEngine {
@@ -222,6 +245,14 @@ pub(crate) fn sync_default_preferences(app: &mut App, sort: ViewPreferences) {
     app.browser.resync_column_sorts();
     app.window.tabs.for_each_parked(|browser, _| {
         browser.apply_default_preferences(sort);
+        browser.resync_column_sorts();
+    });
+}
+
+/// Resyncs open columns' sorts across the active and parked tabs.
+pub(crate) fn resync_column_sorts(app: &mut App) {
+    app.browser.resync_column_sorts();
+    app.window.tabs.for_each_parked(|browser, _| {
         browser.resync_column_sorts();
     });
 }
