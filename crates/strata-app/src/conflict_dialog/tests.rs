@@ -260,3 +260,131 @@ fn queued_conflict_prompts_preserve_open_prompt_and_keep_chained_prompts_togethe
         },
     );
 }
+
+#[test]
+fn competing_prompt_in_callback_gap_stays_behind_chained_collision() {
+    hosted(
+        MODULE,
+        "competing_prompt_in_callback_gap_stays_behind_chained_collision",
+        |mut host| {
+            let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+            let op1_log = log.clone();
+            let op2_log = log.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                let op1_b_log = op1_log.clone();
+                prompt(app, simple_prompt("op1-a.txt"), move |app, _, _| {
+                    op1_log.borrow_mut().push("op1-a");
+                    let inner = op1_b_log.clone();
+                    prompt(app, simple_prompt("op1-b.txt"), move |_, _, _| {
+                        inner.borrow_mut().push("op1-b");
+                    });
+                });
+            });
+            while host.turn() {}
+            assert_eq!(shown_name_of_open(host.app()), Some("op1-a.txt"));
+
+            // Trigger choose() synchronously, then queue a competing op2 prompt BEFORE later.then runs.
+            host.runtime().update(move |app: &mut App, _| {
+                super::choose(app, ConflictChoice::Replace);
+                assert!(!is_open(app));
+                assert!(app.conflict_dialog.pending_callback);
+                prompt(app, simple_prompt("op2.txt"), move |_, _, _| {
+                    op2_log.borrow_mut().push("op2");
+                });
+                assert!(
+                    !is_open(app),
+                    "competing prompt must queue while choice callback is pending"
+                );
+            });
+            while host.turn() {}
+            assert_eq!(
+                shown_name_of_open(host.app()),
+                Some("op1-b.txt"),
+                "chained collision must open ahead of competing prompt from the callback gap"
+            );
+
+            press(&mut host, Key::Enter, false);
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_name_of_open(h.app()) == Some("op2.txt")
+            }));
+            while host.turn() {}
+
+            press(&mut host, Key::Enter, false);
+            assert!(host.run_until(PATIENCE, |h| !is_open(h.app())));
+            assert_eq!(*log.borrow(), vec!["op1-a", "op1-b", "op2"]);
+        },
+    );
+}
+
+#[test]
+fn concurrent_conflict_and_drop_dialogs_share_one_backdrop_and_preserve_modal_focus() {
+    use strata_components::dialog::BACKDROP_KEY;
+    use strata_core::model::Location;
+    use strata_fs::services::VolumeRelation;
+
+    use crate::{drop_dialog, error_dialog, settings_dialog};
+
+    hosted(
+        MODULE,
+        "concurrent_conflict_and_drop_dialogs_share_one_backdrop_and_preserve_modal_focus",
+        |mut host| {
+            let count_backdrops = |host: &mut Offscreen| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .filter(|el| !el.exiting && el.key.as_deref() == Some(BACKDROP_KEY))
+                    .count()
+            };
+            host.runtime().update(|app: &mut App, _| {
+                prompt(app, simple_prompt("collide.txt"), |_, _, _| {});
+                drop_dialog::prompt(
+                    app,
+                    Location::local("/tmp/dest"),
+                    vec![Location::local("/tmp/src.txt")],
+                    VolumeRelation::Different,
+                );
+            });
+            while host.turn() {}
+            assert!(is_open(host.app()));
+            assert!(drop_dialog::is_open(host.app()));
+
+            assert_eq!(
+                count_backdrops(&mut host),
+                1,
+                "concurrent conflict and drop dialogs must mount a single backdrop"
+            );
+
+            // Opening settings and an error dialog over conflict_dialog + drop_dialog must still
+            // mount a single backdrop, and dismissing conflict_dialog must not steal focus away
+            // from the error dialog.
+            host.runtime().update(|app: &mut App, tx| {
+                settings_dialog::open_settings_tx(app, tx);
+                error_dialog::show(app, error_dialog::Error::new("Failed", "Detail"));
+            });
+            while host.turn() {}
+            assert_eq!(
+                count_backdrops(&mut host),
+                1,
+                "concurrent conflict, settings, drop, and error dialogs must mount a single backdrop"
+            );
+            let focused_key = |host: &mut Offscreen| {
+                let mut key = None;
+                host.runtime()
+                    .update(|_: &mut App, tx| key = tx.focused().map(str::to_owned));
+                key
+            };
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
+
+            host.runtime().update(|app: &mut App, _| {
+                super::dismiss(app);
+            });
+            while host.turn() {}
+            assert!(!is_open(host.app()));
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("error-primary"),
+                "dismissing conflict_dialog must not steal focus from an open error dialog"
+            );
+        },
+    );
+}

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use rune::{AppHandle, El, Tx, WindowHandle};
 use strata_components::{collection::element::RowMarks, contract::EntryId};
@@ -11,18 +10,9 @@ use strata_desktop::keys::{
     bindings::{COPY, COPY_PATH, CUT},
 };
 use strata_platform::clipboard::{
-    self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, Data, Error, Files,
-    Limits, Lost, ReadError, Selection,
-    files::{GNOME_COPIED_FILES, URI_LIST},
+    self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, Error, Files,
+    Limits, Lost, Selection,
 };
-
-/// Bounded read used only to check whether an external file offer is non-empty.
-const OFFER_PROBE_LIMITS: Limits = Limits {
-    max_bytes: 64 << 10,
-    idle: Duration::from_secs(2),
-};
-
-const OFFER_PROBE_MIMES: [&str; 2] = [GNOME_COPIED_FILES, URI_LIST];
 
 /// Supported raster image clipboard formats, PNG first to avoid re-encoding.
 const IMAGE_MIMES: [&str; 5] = [
@@ -43,10 +33,12 @@ use crate::{
 mod matching;
 pub(crate) mod paths;
 mod peers;
+mod probe;
 #[cfg(test)]
 mod tests;
 
 use matching::{LocationSet, same_locations};
+use probe::{OFFER_PROBE_MIMES, OfferProbe};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Fallback {
@@ -60,15 +52,12 @@ enum Fallback {
 
 pub(crate) struct Clipboard {
     ids: Ids,
-    peer: peers::Peer,
+    _peer: peers::Peer,
     handle: PlatformClipboard<App>,
     owned: Option<CopyId>,
     has_files: bool,
     has_image: bool,
-    read_revision: u64,
-    offer_serial: u64,
-    pending_read: Option<u64>,
-    needs_probe: bool,
+    probe: OfferProbe,
     fallback: Fallback,
     copied: Vec<Location>,
     cut: Vec<Location>,
@@ -97,15 +86,12 @@ impl Part for Clipboard {
     fn new(setup: &Setup<'_>) -> Self {
         Self {
             ids: setup.ids.clone(),
-            peer: peers::Peer::join(setup.later),
+            _peer: peers::Peer::join(setup.later),
             handle: PlatformClipboard::new().on_change(changed),
             owned: None,
             has_files: false,
             has_image: false,
-            read_revision: 0,
-            offer_serial: 0,
-            pending_read: None,
-            needs_probe: false,
+            probe: OfferProbe::default(),
             fallback: Fallback::Empty,
             copied: Vec::new(),
             cut: Vec::new(),
@@ -159,9 +145,7 @@ impl Clipboard {
     }
 
     fn bump_revision(&mut self) -> u64 {
-        self.needs_probe = false;
-        self.read_revision = self.read_revision.wrapping_add(1);
-        self.read_revision
+        self.probe.bump_revision()
     }
 
     fn forget_owned(&mut self) -> u64 {
@@ -185,33 +169,10 @@ impl Clipboard {
         self.has_image = image;
     }
 
+    #[cfg(test)]
     fn apply_offered_read(&mut self, revision: u64, has_files: bool) {
-        if self.pending_read == Some(revision) {
-            self.pending_read = None;
-        }
-        if self.read_revision == revision {
+        if self.probe.apply_result(revision) {
             self.has_files = has_files;
-        }
-    }
-
-    fn start_offer_probe(&mut self, revision: u64, mimes: &[&str]) {
-        if self.pending_read.is_some() {
-            self.needs_probe = true;
-            return;
-        }
-        self.pending_read = Some(revision);
-        self.needs_probe = false;
-        if self
-            .handle
-            .read(
-                Selection::Clipboard,
-                mimes,
-                OFFER_PROBE_LIMITS,
-                move |app, result, _| finish_offer_probe(app, revision, result),
-            )
-            .is_err()
-        {
-            self.pending_read = None;
         }
     }
 
@@ -324,48 +285,6 @@ pub(crate) fn shutdown() {
     }
 }
 
-fn decode_probe_files(data: &Data) -> Option<Files> {
-    match data.mime.as_str() {
-        GNOME_COPIED_FILES => Files::decode(Some(&data.bytes), None, None),
-        URI_LIST => Files::decode(None, Some(&data.bytes), None),
-        _ => None,
-    }
-}
-
-fn finish_offer_probe(app: &mut App, revision: u64, result: Result<Data, ReadError>) {
-    if app.clipboard.pending_read == Some(revision) {
-        app.clipboard.pending_read = None;
-    }
-    if app.clipboard.read_revision != revision {
-        if app.clipboard.needs_probe {
-            let latest = app.clipboard.read_revision;
-            app.clipboard.start_offer_probe(latest, &OFFER_PROBE_MIMES);
-        }
-        return;
-    }
-    match result {
-        Ok(data) => {
-            let any = decode_probe_files(&data)
-                .is_some_and(|files| !paths::locations_from_files(&files).is_empty());
-            if !any
-                && data.mime == GNOME_COPIED_FILES
-                && app
-                    .clipboard
-                    .handle
-                    .offered(Selection::Clipboard)
-                    .is_some_and(|offer| offer.mimes.iter().any(|mime| mime == URI_LIST))
-            {
-                app.clipboard.start_offer_probe(revision, &[URI_LIST]);
-                return;
-            }
-            app.clipboard.apply_offered_read(revision, any);
-        }
-        // An offer larger than the probe cap still carries file URIs; paste reads with full limits.
-        Err(ReadError::TooLarge) => app.clipboard.apply_offered_read(revision, true),
-        Err(_) => app.clipboard.apply_offered_read(revision, false),
-    }
-}
-
 fn offers_image(mimes: &[String]) -> bool {
     mimes.iter().any(|mime| {
         IMAGE_MIMES
@@ -383,11 +302,9 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
         } => {
             peers::forget_orphaned_cut();
             let revision = app.clipboard.forget_owned();
-            app.clipboard.offer_serial = app.clipboard.offer_serial.wrapping_add(1);
             app.clipboard.has_image = offers_image(mimes);
-            if Files::offered(mimes) {
-                app.clipboard
-                    .start_offer_probe(revision, &OFFER_PROBE_MIMES);
+            if app.clipboard.probe.note_external_offer(mimes) {
+                probe::start(&mut app.clipboard, revision, &OFFER_PROBE_MIMES);
             }
         }
         Change::Emptied {
@@ -395,7 +312,7 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
         } => {
             peers::forget_orphaned_cut();
             app.clipboard.forget_owned();
-            app.clipboard.offer_serial = app.clipboard.offer_serial.wrapping_add(1);
+            app.clipboard.probe.note_offer_change();
         }
         Change::Lost {
             selection: Selection::Clipboard,
@@ -406,6 +323,7 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
                 app.clipboard.forget_owned();
                 app.clipboard.sync_another_window_offer();
             } else if matches!(why, Lost::Cleared | Lost::Refused | Lost::Failed) {
+                app.clipboard.bump_revision();
                 app.clipboard.sync_another_window_offer();
             }
         }
@@ -414,6 +332,7 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
             selection: Selection::Clipboard,
             copy,
         } if app.clipboard.owned != Some(*copy) => {
+            app.clipboard.bump_revision();
             if let Some((files, image)) = app.clipboard.another_window_offer() {
                 app.clipboard.has_files = files;
                 app.clipboard.has_image = image;
@@ -425,14 +344,12 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
 
 #[cfg(any(test, feature = "qa"))]
 pub(crate) fn offer_serial(app: &App) -> u64 {
-    app.clipboard.offer_serial
+    app.clipboard.probe.offer_serial()
 }
 
 #[cfg(any(test, feature = "qa"))]
 pub(crate) fn settled_since(app: &App, before: u64) -> bool {
-    app.clipboard.offer_serial > before
-        && app.clipboard.pending_read != Some(app.clipboard.read_revision)
-        && !app.clipboard.needs_probe
+    app.clipboard.probe.settled_since(before)
 }
 
 /// Whether the clipboard currently holds file URIs.
@@ -514,6 +431,7 @@ fn complete_local_cut_transfer(app: &mut App, transferred: &[Location]) -> bool 
 }
 
 /// Consumes moved cut items on this window and across sibling windows after a transfer finishes.
+#[cfg(test)]
 pub(crate) fn complete_cut_transfer(app: &mut App, transferred: &[Location]) {
     if transferred.is_empty() {
         return;
@@ -522,7 +440,7 @@ pub(crate) fn complete_cut_transfer(app: &mut App, transferred: &[Location]) {
     if !consumed_locally {
         peers::reconcile_orphaned_cut(app, transferred);
     }
-    peers::broadcast_cut_transfer(Some(&app.clipboard.peer), transferred);
+    peers::broadcast_cut_transfer(Some(&app.clipboard._peer), transferred);
 }
 
 /// Queues cut reconciliation across all live windows (used from browser listeners, including hidden tabs).

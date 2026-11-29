@@ -22,7 +22,7 @@ use strata_kit::icons::IconName;
 
 use super::words;
 use crate::{
-    App, archive, clipboard,
+    App, archive,
     conflict_dialog::shown_name,
     error_dialog::{self, Error},
     shell,
@@ -352,14 +352,7 @@ pub(super) fn on_flushing(app: &mut App, bg: Option<OperationRequestId>, tx: &mu
     app.transfer.ops.dock.progress(op_id, sample, now, tx)
 }
 
-pub(super) fn on_transfer_finished(
-    app: &mut App,
-    bg: Option<OperationRequestId>,
-    moved_locations: &[Location],
-) {
-    if !moved_locations.is_empty() {
-        clipboard::complete_cut_transfer(app, moved_locations);
-    }
+pub(super) fn on_transfer_finished(app: &mut App, bg: Option<OperationRequestId>) {
     if bg.is_none()
         && let Some(fg) = app.transfer.ops.foreground.take()
     {
@@ -803,8 +796,8 @@ pub(super) fn on_background_event(
         BrowserEvent::ArchiveCompleted { .. } => {
             on_archive_completed(app, Some(request_id), ArchiveEnd::of(&event), tx)
         }
-        BrowserEvent::TransferFinished { moved_locations } => {
-            on_transfer_finished(app, Some(request_id), &moved_locations);
+        BrowserEvent::TransferFinished { .. } => {
+            on_transfer_finished(app, Some(request_id));
             true
         }
         BrowserEvent::TransferCompleted => on_transfer_completed(app, Some(request_id), tx),
