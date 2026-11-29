@@ -10,7 +10,11 @@ use rune::{KeyEvent, Tx};
 use strata_components::collection::element::Collection;
 use strata_core::model::Location;
 use strata_desktop::{
-    keys::{self, Active, Command, Context, Digits, KeyPress, Keymap, Matcher, conflicts::Policy},
+    keys::{
+        self, Active, Command, Context, Digits, KeyPress, Keymap, Matcher,
+        bindings::{FOCUS_NEXT, FOCUS_PREVIOUS},
+        conflicts::Policy,
+    },
     settings::{KeymapOverrides, Preferences, report_keymap_conflicts, resolve_keymap},
 };
 
@@ -409,13 +413,24 @@ pub(crate) fn in_view_with(
     })
 }
 
+fn is_preview_focus_move(app: &App, event: &KeyEvent, tx: &Tx) -> bool {
+    if !crate::preview::is_open(app) {
+        return false;
+    }
+    let at = Situation::of(app, tx);
+    let press = read(app, event, &at, tx);
+    press.is(FOCUS_NEXT) || press.is(FOCUS_PREVIOUS)
+}
+
 fn dispatch_with_preview_wake(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     let was_in_preview = crate::preview::owns_focus(app);
     let handled = hear(app, event, heard, tx);
-    if was_in_preview
-        || crate::preview::owns_focus(app)
-        || (!handled && event.key == rune::Key::Tab && crate::preview::is_open(app))
-    {
+    let should_wake = if was_in_preview || crate::preview::owns_focus(app) {
+        true
+    } else {
+        !handled && is_preview_focus_move(app, event, tx)
+    };
+    if should_wake {
         tx.wake_after(std::time::Duration::ZERO);
     }
     handled

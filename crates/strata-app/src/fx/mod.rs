@@ -66,18 +66,10 @@ struct SlotParams {
 
 impl SlotParams {
     fn from_instance(inst: &Instance) -> Option<Self> {
-        let scale = inst.params[3];
-        if !scale.is_finite() || scale <= 0.0 {
-            return None;
-        }
+        let scale = valid_scale(inst.params[3])?;
         let rect = inst.rect.map(|v| v / scale);
         let [time, intensity, opacity, seed_f] = inst.uv;
-        let all_finite = rect.iter().all(|v| v.is_finite())
-            && inst.radii.iter().all(|v| v.is_finite())
-            && [time, intensity, opacity, seed_f]
-                .iter()
-                .all(|v| v.is_finite());
-        if !all_finite || opacity <= 0.0 || intensity <= 0.0 || rect[2] <= 0.0 || rect[3] <= 0.0 {
+        if !has_finite_values(inst, &rect) || !has_positive_bounds(&rect, intensity, opacity) {
             return None;
         }
         let radius = inst.radii.iter().fold(0.0_f32, |a, v| a.max(v.abs())) / scale;
@@ -97,6 +89,23 @@ impl SlotParams {
             is_light: seed_f < 0.0,
         })
     }
+}
+
+fn valid_scale(scale: f32) -> Option<f32> {
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+fn has_finite_values(inst: &Instance, rect: &[f32; 4]) -> bool {
+    rect.iter()
+        .chain(&inst.radii)
+        .chain(&inst.uv)
+        .all(|v| v.is_finite())
+}
+
+fn has_positive_bounds(rect: &[f32; 4], intensity: f32, opacity: f32) -> bool {
+    [opacity, intensity, rect[2], rect[3]]
+        .into_iter()
+        .all(|v| v > 0.0)
 }
 
 pub(crate) struct FxCompositor<S = crate::App> {
@@ -323,25 +332,25 @@ fn decode_plasma_electric_layer(
 ) -> Option<(Fx, Shape, u32)> {
     match mark {
         MARK_PLASMA_BORDER => Some((
-            Fx::fire(plasma_border_params(p.intensity, p.is_light)),
+            Fx::fire(plasma_border_params(p)),
             card_shape(p.rect, p.radius),
             37,
         )),
         MARK_ELECTRIC_BORDER => Some((
-            Fx::electric(electric_border_params(p.intensity, p.is_light, palette)),
+            Fx::electric(electric_border_params(p, palette)),
             card_shape(p.rect, p.radius),
             41,
         )),
         MARK_ELECTRIC_CHARGED => Some((
-            Fx::electric(electric_charged_params(p.intensity, p.is_light, palette)),
+            Fx::electric(electric_charged_params(p, palette)),
             inset_border_shape(p.rect, p.radius),
             43,
         )),
         MARK_ELECTRIC_ARC_NW | MARK_ELECTRIC_ARC_NE | MARK_ELECTRIC_ARC_SW
         | MARK_ELECTRIC_ARC_SE => {
-            let (a, b) = arc_endpoints(mark, p.rect);
+            let endpoints = arc_endpoints(mark, p.rect);
             Some((
-                Fx::electric(electric_arc_params(a, b, p.intensity, p.is_light, palette)),
+                Fx::electric(electric_arc_params(endpoints, p, palette)),
                 Shape::rounded(p.rect[0], p.rect[1], p.rect[2], p.rect[3], 0.0),
                 47,
             ))
@@ -387,15 +396,21 @@ fn to_rgb(color: Color) -> Rgb {
     Rgb([color.r, color.g, color.b])
 }
 
-fn arc_endpoints(mark: u32, [x, y, w, h]: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+struct ArcEndpoints {
+    a: [f32; 2],
+    b: [f32; 2],
+}
+
+fn arc_endpoints(mark: u32, [x, y, w, h]: [f32; 4]) -> ArcEndpoints {
     let x1 = x + w;
     let y1 = y + h;
-    match mark {
+    let (a, b) = match mark {
         MARK_ELECTRIC_ARC_NW => ([x1, y1], [x, y]),
         MARK_ELECTRIC_ARC_NE => ([x, y1], [x1, y]),
         MARK_ELECTRIC_ARC_SW => ([x1, y], [x, y1]),
         _ => ([x, y], [x1, y1]),
-    }
+    };
+    ArcEndpoints { a, b }
 }
 
 /// Slightly inset window rect so the outer charged perimeter band hugs inside the frame.
@@ -415,27 +430,23 @@ fn card_shape([x, y, w, h]: [f32; 4], radius: f32) -> Shape {
     Shape::rounded(x, y, w, h, safe_r)
 }
 
-fn plasma_border_params(intensity: f32, is_light: bool) -> FireParams {
+fn plasma_border_params(p: &SlotParams) -> FireParams {
     let base = FireParams::plasma();
     FireParams {
         height: 44.0,
         scale: 18.0,
         speed: 1.45,
-        intensity: (if is_light { 1.25 } else { 1.08 }) * intensity,
+        intensity: (if p.is_light { 1.25 } else { 1.08 }) * p.intensity,
         warp: 1.1,
         sides: 0.62,
         base_glow: 0.72,
-        occlusion: if is_light { 0.90 } else { 0.28 },
+        occlusion: if p.is_light { 0.90 } else { 0.28 },
         swirl: 0.95,
         ..base
     }
 }
 
-fn electric_border_params(
-    intensity: f32,
-    is_light: bool,
-    palette: ElectricPalette,
-) -> ElectricParams {
+fn electric_border_params(p: &SlotParams, palette: ElectricPalette) -> ElectricParams {
     ElectricParams {
         style: ElectricStyle::Border,
         color: palette.border,
@@ -445,27 +456,28 @@ fn electric_border_params(
         frequency: 2.6,
         speed: 3.8,
         core_width: 0.75,
-        intensity: (if is_light { 1.25 } else { 1.12 }) * intensity,
+        intensity: (if p.is_light { 1.25 } else { 1.12 }) * p.intensity,
         glow: 6.5,
         forks: 0.72,
         flicker: 0.55,
         strands: 2,
         gap: 3.5,
         fork_len: 28.0,
-        occlusion: if is_light { 0.88 } else { 0.18 },
+        occlusion: if p.is_light { 0.88 } else { 0.18 },
         zap: None,
     }
 }
 
 fn electric_arc_params(
-    a: [f32; 2],
-    b: [f32; 2],
-    intensity: f32,
-    is_light: bool,
+    endpoints: ArcEndpoints,
+    p: &SlotParams,
     palette: ElectricPalette,
 ) -> ElectricParams {
     ElectricParams {
-        style: ElectricStyle::Arc { a, b },
+        style: ElectricStyle::Arc {
+            a: endpoints.a,
+            b: endpoints.b,
+        },
         color: palette.arc,
         core: palette.core,
         cool: palette.cool,
@@ -473,31 +485,27 @@ fn electric_arc_params(
         frequency: 2.5,
         speed: 4.4,
         core_width: 0.8,
-        intensity: (if is_light { 1.3 } else { 1.15 }) * intensity,
+        intensity: (if p.is_light { 1.3 } else { 1.15 }) * p.intensity,
         glow: 7.0,
         forks: 0.78,
         flicker: 0.6,
         strands: 3,
         gap: 0.0,
         fork_len: 32.0,
-        occlusion: if is_light { 0.88 } else { 0.16 },
+        occlusion: if p.is_light { 0.88 } else { 0.16 },
         zap: None,
     }
 }
 
-fn electric_charged_params(
-    intensity: f32,
-    is_light: bool,
-    palette: ElectricPalette,
-) -> ElectricParams {
+fn electric_charged_params(p: &SlotParams, palette: ElectricPalette) -> ElectricParams {
     let base = ElectricParams::charged();
     ElectricParams {
         color: palette.charged,
         core: palette.core,
         cool: palette.cool,
-        intensity: base.intensity * (if is_light { 1.25 } else { 1.0 }) * intensity,
+        intensity: base.intensity * (if p.is_light { 1.25 } else { 1.0 }) * p.intensity,
         glow: base.glow * 1.15,
-        occlusion: if is_light { 0.72 } else { 0.14 },
+        occlusion: if p.is_light { 0.72 } else { 0.14 },
         ..base
     }
 }

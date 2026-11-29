@@ -589,3 +589,49 @@ fn managed_install_shows_banner_disables_channel_and_launches_managed_updater() 
         },
     );
 }
+
+#[test]
+fn updates_nav_badge_renders_in_compact_sidebar_mode() {
+    hosted(
+        MODULE,
+        "updates_nav_badge_renders_in_compact_sidebar_mode",
+        |mut host| {
+            host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::InPlace);
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(|_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                let (release, install) = sample_release("9.3.0", BuildKind::Stable, "");
+                tx.send(UpdateCheck::Available { release, install })
+                    .unwrap();
+                rx
+            }));
+            open_updates(&mut host);
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available { .. }
+                )
+            }));
+
+            let has_badge = |host: &mut Offscreen| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .any(|el| el.key.as_deref() == Some("settings-nav-updates-badge"))
+            };
+            assert!(
+                has_badge(&mut host),
+                "badge dot renders in wide sidebar mode"
+            );
+
+            host.runtime().set_viewport((600.0, 640.0), 1.0);
+            host.runtime().frame(0.016);
+            host.runtime().frame(0.016);
+            while host.turn() {}
+            assert!(
+                has_badge(&mut host),
+                "badge dot also renders in compact sidebar mode"
+            );
+        },
+    );
+}

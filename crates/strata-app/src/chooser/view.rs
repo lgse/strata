@@ -8,7 +8,7 @@ use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
     self, Keys as KeyLabels, Map,
-    bindings::{CHOOSE_FOLDER, ENTER, ESCAPE_ANY, OPEN, RENAME},
+    bindings::{CHOOSE_FOLDER, ENTER, ESCAPE_ANY_SHIFT, OPEN, RENAME},
     label_in_map,
 };
 use strata_kit::{icons::IconName, look::Look};
@@ -153,29 +153,29 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
 }
 
 fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let composing = app
-        .chooser
-        .active
-        .as_ref()
-        .is_some_and(|active| active.name.is_composing());
-    if composing {
+    if is_composing_name(app) {
         return false;
     }
     let at = Situation::of(app, tx);
     let press = commands::read(app, ev, &at, tx).untyped();
-    if press.is(ENTER) {
-        if !tx.key_repeat() {
-            accept::accept(app, tx);
-        }
-        return true;
+    let action: fn(&mut App, &mut Tx) = if press.is(ENTER) {
+        accept::accept
+    } else if press.is(ESCAPE_ANY_SHIFT) {
+        escape_name
+    } else {
+        return false;
+    };
+    if !tx.key_repeat() {
+        action(app, tx);
     }
-    if press.is(ESCAPE_ANY) {
-        if !tx.key_repeat() {
-            escape_name(app, tx);
-        }
-        return true;
-    }
-    false
+    true
+}
+
+fn is_composing_name(app: &App) -> bool {
+    app.chooser
+        .active
+        .as_ref()
+        .is_some_and(|active| active.name.is_composing())
 }
 
 fn escape_name(app: &mut App, tx: &mut Tx) {

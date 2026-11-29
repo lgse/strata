@@ -456,3 +456,46 @@ fn primary_tx_can_chain_a_dialog_with_the_focus_ring_cleared() {
         "return_focus restores opener"
     );
 }
+
+#[test]
+fn close_label_defaults_empty_and_uses_supplied_text() {
+    struct LabelCase {
+        close_label: Option<&'static str>,
+    }
+
+    fn view(s: &LabelCase, _cx: &mut Cx<LabelCase>) -> El {
+        let look = strata_kit::look::Look::fallback(false);
+        let mut layer = Vec::new();
+        let mut dialog = super::StrataDialog::new("d", "Title", |_: &mut LabelCase| {}).open(true);
+        if let Some(label) = s.close_label {
+            dialog = dialog.close_label(label);
+        }
+        dialog.build(&look, &mut layer);
+        rune_kit::root(col(), layer)
+    }
+
+    for (supplied, expected) in [
+        (None, ""),
+        (
+            Some("Fermer la boîte de dialogue"),
+            "Fermer la boîte de dialogue",
+        ),
+    ] {
+        let mut rt = Runtime::new(
+            LabelCase {
+                close_label: supplied,
+            },
+            view,
+            (600.0, 400.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.3);
+        let close = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("d-close"))
+            .expect("close button mounted");
+        assert_eq!(close.label.as_deref().unwrap_or(""), expected);
+    }
+}

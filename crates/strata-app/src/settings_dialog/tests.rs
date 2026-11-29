@@ -1202,3 +1202,67 @@ fn settings_dialog_choice_menu_honors_structural_escape_alias_and_ignores_typed_
         },
     );
 }
+
+#[test]
+fn inline_message_ignores_ctrl_escape_and_dismisses_on_plain_escape_and_alias() {
+    hosted(
+        MODULE,
+        "inline_message_ignores_ctrl_escape_and_dismisses_on_plain_escape_and_alias",
+        |mut host| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                });
+            });
+            while host.turn() {}
+
+            click(&mut host, "header-settings");
+            assert!(host.app().settings_dialog.is_open());
+            click(&mut host, "settings-nav-keyboard");
+
+            let open_inline = |host: &mut Offscreen| {
+                click(host, "settings-keymap-reset-all");
+                assert!(is_mounted(host, "settings-keymap-reset-all-dialog"));
+            };
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+
+            open_inline(&mut host);
+            press(&mut host, Key::Escape, ctrl);
+            assert!(
+                is_mounted(&host, "settings-keymap-reset-all-dialog"),
+                "Ctrl+Escape must not dismiss Settings inline message"
+            );
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                !is_mounted(&host, "settings-keymap-reset-all-dialog"),
+                "plain Escape dismisses Settings inline message"
+            );
+
+            open_inline(&mut host);
+            press(&mut host, Key::Text("[".into()), ctrl);
+            assert!(
+                !is_mounted(&host, "settings-keymap-reset-all-dialog"),
+                "structural Ctrl+[ Escape alias dismisses Settings inline message"
+            );
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "dismissing inline message keeps Settings open"
+            );
+        },
+    );
+}

@@ -189,38 +189,56 @@ fn keyed(
         close(app);
         return true;
     }
-    let at = tx
-        .focused()
-        .and_then(|focused| stops.iter().position(|stop| *stop == focused));
-    let last = stops.len().saturating_sub(1);
-    let next = if press.is(FOCUS_NEXT) || press.is(FOCUS_PREVIOUS) {
-        if stops.is_empty() {
-            return false;
-        }
-        match (at, press.is(FOCUS_PREVIOUS)) {
-            (Some(at), false) if at == last => 0,
-            (Some(at), false) => at + 1,
-            (Some(0), true) | (None, true) => last,
-            (Some(at), true) => at - 1,
-            (None, false) => 0,
-        }
-    } else if press.is(UP) || press.is(DOWN) {
-        let Some(at) = at else {
-            return false;
-        };
-        if own_arrows.contains(&stops[at]) {
-            return false;
-        }
-        if press.is(DOWN) {
-            (at + 1).min(last)
-        } else {
-            at.saturating_sub(1)
-        }
-    } else {
+    let Some(next) = dialog_next_stop(&press, tx.focused(), stops, own_arrows) else {
         return false;
     };
     tx.focus(stops[next], true);
     true
+}
+
+fn dialog_next_stop(
+    press: &KeyPress,
+    focused: Option<&str>,
+    stops: &[&str],
+    own_arrows: &[&str],
+) -> Option<usize> {
+    let last = stops.len().checked_sub(1)?;
+    let at = focused.and_then(|f| stops.iter().position(|stop| *stop == f));
+    if let Some(backward) = focus_tab_direction(press) {
+        return Some(wrap_stop(at, last, backward));
+    }
+    let at = at.filter(|&i| !own_arrows.contains(&stops[i]))?;
+    clamp_arrow_stop(press, at, last)
+}
+
+fn focus_tab_direction(press: &KeyPress) -> Option<bool> {
+    if press.is(FOCUS_NEXT) {
+        Some(false)
+    } else if press.is(FOCUS_PREVIOUS) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn wrap_stop(at: Option<usize>, last: usize, backward: bool) -> usize {
+    match (at, backward) {
+        (Some(i), false) if i == last => 0,
+        (Some(i), false) => i + 1,
+        (Some(0), true) | (None, true) => last,
+        (Some(i), true) => i - 1,
+        (None, false) => 0,
+    }
+}
+
+fn clamp_arrow_stop(press: &KeyPress, at: usize, last: usize) -> Option<usize> {
+    if press.is(DOWN) {
+        Some((at + 1).min(last))
+    } else if press.is(UP) {
+        Some(at.saturating_sub(1))
+    } else {
+        None
+    }
 }
 
 fn menu_keyed(
@@ -244,13 +262,11 @@ fn menu_keyed(
     let at = tx
         .focused()
         .and_then(|focused| stops.iter().position(|stop| *stop == focused));
-    let next = match (step, at) {
-        (MenuStep::First, _) | (MenuStep::Next, None) => 0,
-        (MenuStep::Last, _) | (MenuStep::Back, None) => last,
-        (MenuStep::Next, Some(at)) if at == last => 0,
-        (MenuStep::Next, Some(at)) => at + 1,
-        (MenuStep::Back, Some(0)) => last,
-        (MenuStep::Back, Some(at)) => at - 1,
+    let next = match step {
+        MenuStep::First => 0,
+        MenuStep::Last => last,
+        MenuStep::Next => wrap_stop(at, last, false),
+        MenuStep::Back => wrap_stop(at, last, true),
     };
     tx.focus(stops[next], true);
     true
