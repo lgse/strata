@@ -26,6 +26,22 @@ pub(crate) fn window_focused(app: &mut App, focused: bool, tx: &mut Tx) {
     intents::route(app, polled, tx);
 }
 
+pub(crate) fn end_edit(app: &mut App, tx: &mut Tx) {
+    if !app.location.state.entry_focused() {
+        return;
+    }
+    let ended = app.location.state.end_edit();
+    intents::route(app, ended, tx);
+    let dismissed = app.location.state.dismiss_completion();
+    intents::route(app, dismissed, tx);
+}
+
+impl Bar {
+    pub(crate) fn is_editing(&self) -> bool {
+        self.state.entry_focused()
+    }
+}
+
 /// The element key of the bar.
 const KEY: &str = "location";
 

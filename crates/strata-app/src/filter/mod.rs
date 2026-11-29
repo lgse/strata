@@ -891,6 +891,18 @@ fn empty_at(app: &mut App, depth: usize, tx: &mut Tx) {
     route(app, polled, tx);
 }
 
+pub(crate) fn is_open(app: &App) -> bool {
+    app.filter.state.is_open()
+}
+
+pub(crate) fn blur_field(app: &mut App) {
+    app.filter.state.edit.focused = false;
+}
+
+pub(crate) fn focus_field(app: &mut App) {
+    app.filter.state.focus_field();
+}
+
 pub(crate) fn close_for_regroup(app: &mut App, tx: &mut Tx) {
     let groups = shell::shown_view(app).is_some_and(|view| view.supports_type_grouping);
     if !groups || app.filter.open_in.is_none() {

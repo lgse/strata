@@ -5,12 +5,12 @@ use strata_core::model::Location;
 use strata_desktop::keys::{
     KeyPress, Map, Modifiers, SHORTCUT_MODIFIERS,
     bindings::{
-        BACKSPACE, ENTER, HIDDEN_FILES, HISTORY_BACK, HISTORY_FORWARD, HOME_FOLDER, PARENT_FOLDER,
-        REFRESH, SELECT_ALL,
+        ARROW_SCOPE, BACKSPACE, ENTER, HIDDEN_FILES, HISTORY_BACK, HISTORY_FORWARD, HOME_FOLDER,
+        MAKE_FIRST_COLUMN, PARENT_FOLDER, REFRESH, SELECT_ALL,
     },
 };
 
-use super::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage};
+use super::{Action, Call, Holds, Keys, On, Outcome, Reads, Situation, Stage};
 use crate::{
     App,
     appearance::{text_size, views},
@@ -114,6 +114,37 @@ fn from_the_listing(_: &App, at: &Situation) -> bool {
     at.in_view()
 }
 
+fn no_text(_: &App, at: &Situation) -> bool {
+    !at.text()
+}
+
+fn outside_menu(_: &App, at: &Situation) -> bool {
+    at.holds() != Some(Holds::Menu)
+}
+
+fn toggle_arrow_scope(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    shell::saved(app).change(|settings| {
+        settings.arrow_navigation_scoped = !settings.arrow_navigation_scoped;
+    });
+    Outcome::Ran
+}
+
+fn make_first_column(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    if !shell::shown_view(app).is_some_and(|view| (view.shows)("columns"))
+        || app.browser.is_chooser_mode()
+    {
+        return Outcome::Declined;
+    }
+    let Some(depth) = app.browser.active_depth().filter(|depth| *depth > 0) else {
+        return Outcome::Declined;
+    };
+    if app.browser.make_first_column(depth) {
+        Outcome::Ran
+    } else {
+        Outcome::Declined
+    }
+}
+
 fn home(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     app.browser
         .navigate(Location::local(crate::launch::home_directory()));
@@ -122,6 +153,20 @@ fn home(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 
 /// The ids are the menu rows' where a row runs the command (`menus::ROWS`).
 pub(super) const ACTIONS: &[Action<App>] = &[
+    Action::new("toggle-arrow-scope", toggle_arrow_scope)
+        .command(ARROW_SCOPE)
+        .keys(&[
+            Keys::at(
+                Stage::DirectCommands,
+                &[ARROW_SCOPE.ignoring(Modifiers::empty())],
+            )
+            .when(no_text),
+            Keys::at(
+                Stage::AfterYield,
+                &[ARROW_SCOPE.ignoring(Modifiers::empty())],
+            )
+            .when(outside_menu),
+        ]),
     Action::new("hidden", toggle_hidden)
         .command(HIDDEN_FILES)
         .keys(&[Keys::at(
@@ -134,6 +179,13 @@ pub(super) const ACTIONS: &[Action<App>] = &[
     ]),
     Action::new("open", open).command(ENTER),
     Action::new("select-all", select_all).command(SELECT_ALL),
+    Action::new("make-first-column", make_first_column)
+        .command(MAKE_FIRST_COLUMN)
+        .keys(&[Keys::at(
+            Stage::ItemNavigation,
+            &[MAKE_FIRST_COLUMN.ignoring(Modifiers::empty())],
+        )
+        .when(from_the_listing)]),
     Action::new("history-back", back)
         .command(HISTORY_BACK)
         .keys(&[Keys::at(

@@ -68,6 +68,8 @@ pub(crate) struct Sidebar {
     watch: Option<BookmarkWatch>,
     /// The element Up left for the header's toggle, which Down from the header comes back to.
     header_entry: Option<String>,
+    /// The element focused before entering the sidebar via `SIDEBAR_FOCUS`.
+    previous_focus: Option<String>,
     /// A row's context menu ([`menu`]).
     menu: ContextMenuState,
     /// What the Trash holds, for its menu ([`trash`]).
@@ -98,6 +100,7 @@ impl Part for Sidebar {
 
     const COMMANDS: &'static [Action<App>] = &[
         width::TOGGLE,
+        keys::FOCUS,
         keys::TO_LEFT,
         keys::TO_DOWN,
         keys::TO_UP,
@@ -117,6 +120,7 @@ impl Part for Sidebar {
             later: setup.later.clone(),
             watch: None,
             header_entry: None,
+            previous_focus: None,
             menu: ContextMenuState::default(),
             trash: trash::Probe::default(),
             foreign_pins: None,
@@ -145,6 +149,7 @@ impl Part for Sidebar {
     }
 
     fn tab_hidden(app: &mut App, _tx: &mut Tx) {
+        app.sidebar.previous_focus = None;
         app.sidebar.state.scroll_bar.release();
     }
 
@@ -282,6 +287,10 @@ impl Sidebar {
 
     pub(crate) fn is_started(&self) -> bool {
         self.started
+    }
+
+    pub(crate) fn clear_previous_focus(&mut self) {
+        self.previous_focus = None;
     }
 
     pub(crate) fn pin_state(&self, location: &Location) -> PinState {
@@ -538,6 +547,9 @@ fn open(app: &mut App, item: &ItemId, via: Via, tx: &mut Tx) {
     }
     shell::settle(app, tx);
     let moved = app.browser.active_location() != before;
+    if moved {
+        app.sidebar.previous_focus = None;
+    }
     if returns_focus_to_view(tenxer, via, moved)
         && let Some(view) = shell::view_focus(app)
     {

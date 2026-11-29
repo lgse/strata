@@ -299,3 +299,112 @@ fn explicit_corner_roundness_overrides_default_at_startup() {
         },
     );
 }
+
+#[test]
+fn arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows() {
+    use rune::{Key, KeyEvent, Mods};
+    use strata_core::model::Location;
+
+    use crate::test_support::{fixture, send_key};
+
+    in_own_process(
+        &format!(
+            "{MODULE}::arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows"
+        ),
+        &[],
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            std::fs::write(
+                &path,
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\narrow_navigation_scoped = true\n",
+            )
+            .expect("write startup settings");
+
+            let folder = fixture();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, settings);
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+
+            for host in [&mut first, &mut second] {
+                assert!(
+                    shell::preferences(host.app()).arrow_navigation_scoped,
+                    "saved arrow_navigation_scoped loads before Settings opens"
+                );
+                host.app().open(Location::local(folder.path()));
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app().browser().column_entry_counts(0).is_some()
+                        && h.app().sidebar.is_started()
+                }));
+                host.runtime()
+                    .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+                while host.turn() {}
+            }
+
+            let left = KeyEvent {
+                key: Key::Left,
+                mods: Mods::default(),
+            };
+            let focused_key = |host: &mut Offscreen| {
+                let mut key = None;
+                host.runtime()
+                    .update(|_, tx| key = tx.focused().map(str::to_owned));
+                key
+            };
+
+            // With arrow_navigation_scoped = true at startup, Left stays in the file list.
+            for host in [&mut first, &mut second] {
+                send_key(host, left.clone());
+                while host.turn() {}
+                assert_eq!(
+                    focused_key(host).as_deref(),
+                    Some(crate::columns::VIEW),
+                    "Left stays in Columns when arrow_navigation_scoped is enabled at startup"
+                );
+            }
+
+            // Ctrl+\ in window 1 toggles arrow_navigation_scoped off and propagates live to window 2.
+            let ctrl_backslash = KeyEvent {
+                key: Key::Text("\\".to_owned()),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            };
+            send_key(&mut first, ctrl_backslash.clone());
+            while first.turn() {}
+            assert!(!shell::preferences(first.app()).arrow_navigation_scoped);
+            assert!(
+                reads(&mut second, |saved| !saved.arrow_navigation_scoped),
+                "second window adopts live ARROW_SCOPE toggle"
+            );
+
+            // Now Left in window 2 enters the sidebar.
+            send_key(&mut second, left.clone());
+            while second.turn() {}
+            assert!(
+                focused_key(&mut second)
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("sidebar-")),
+                "Left reaches the sidebar after ARROW_SCOPE disables scoping"
+            );
+
+            // Toggling back on in window 2 propagates to window 1 and persists.
+            send_key(&mut second, ctrl_backslash);
+            while second.turn() {}
+            assert!(reads(&mut first, |saved| saved.arrow_navigation_scoped));
+            send_key(&mut first, left);
+            while first.turn() {}
+            assert_eq!(
+                focused_key(&mut first).as_deref(),
+                Some(crate::columns::VIEW)
+            );
+
+            strata_core::storage::writer::flush_at_exit();
+            let text = std::fs::read_to_string(&path).expect("read persisted settings");
+            let saved: Preferences = toml::from_str(&text).expect("parse persisted settings");
+            assert!(saved.arrow_navigation_scoped);
+        },
+    );
+}
