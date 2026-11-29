@@ -70,6 +70,18 @@ struct Daemon {
     ui: UiThread,
     inbox: PortalInbox,
     service: PortalService,
+    system_appearance: Option<crate::theme::SystemAppearance>,
+}
+
+impl Daemon {
+    fn new(ui: UiThread, inbox: PortalInbox, service: PortalService) -> Self {
+        Self {
+            ui,
+            inbox,
+            service,
+            system_appearance: None,
+        }
+    }
 }
 
 fn daemon_view(_: &Daemon, _: &mut Cx<Daemon>) -> El {
@@ -100,7 +112,12 @@ fn drain(daemon: &mut Daemon, tx: &mut Tx) {
                 request,
                 cancelled,
                 completion,
-            } => open_chooser_window(daemon.ui, *request, cancelled, completion),
+            } => {
+                open_chooser_window(daemon.ui, *request, cancelled, completion);
+                if daemon.system_appearance.is_none() {
+                    daemon.system_appearance = crate::theme::SystemAppearance::current();
+                }
+            }
             PortalEvent::Cancel(token) => cancel_chooser_window(&token),
             PortalEvent::Quit => tx.quit(),
         }
@@ -213,7 +230,7 @@ pub(crate) fn run_with(
 
     rune::fast_exit(strata_core::storage::writer::flush_at_exit);
     let ran = daemon_app
-        .init(move || Daemon { ui, inbox, service })
+        .init(move || Daemon::new(ui, inbox, service))
         .try_run();
     let _ = foreign_parent::shutdown();
     strata_core::storage::writer::flush_at_exit();

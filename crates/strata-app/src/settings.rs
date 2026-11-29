@@ -73,8 +73,6 @@ struct Store {
     preferences: Preferences,
     transparency: TransparencyPreferences,
     saving: Saving,
-    /// Shared desktop light/dark appearance state across windows of this process.
-    system_appearance: Option<crate::theme::SystemAppearance>,
     /// Live preview pushed from any window's custom theme editor.
     theme_preview: Option<ThemePreview>,
     theme_preview_generation: u64,
@@ -154,7 +152,6 @@ impl Saved {
             preferences: preferences.clone(),
             transparency: rune.transparency,
             saving,
-            system_appearance: None,
             theme_preview: None,
             theme_preview_generation: 0,
             custom_themes_version: 0,
@@ -200,17 +197,15 @@ impl Saved {
 
     /// Returns the process-shared system appearance monitor and a guard keeping `later` registered.
     pub(crate) fn system_appearance(
-        &mut self,
+        &self,
         later: WeakLater<App>,
     ) -> (
         crate::theme::SystemAppearance,
         crate::theme::SystemAppearanceGuard,
     ) {
-        let mut store = self.store.borrow_mut();
-        let appearance = store
-            .system_appearance
-            .get_or_insert_with(crate::theme::SystemAppearance::load)
-            .clone();
+        let startup =
+            crate::theme::SystemAppearanceStartup::from_saved_mode(&self.preferences.mode);
+        let appearance = crate::theme::SystemAppearance::load(startup);
         let guard = appearance.listen(later);
         (appearance, guard)
     }
