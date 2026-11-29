@@ -28,7 +28,9 @@ use crate::{App, settings::Saved, slots::Later};
 pub(crate) mod custom;
 mod system_appearance;
 
-pub(crate) use system_appearance::{SystemAppearance, SystemAppearanceGuard};
+pub(crate) use system_appearance::{
+    StartupMode as SystemAppearanceStartup, SystemAppearance, SystemAppearanceGuard,
+};
 
 #[cfg(test)]
 mod tests;
@@ -109,7 +111,6 @@ impl ThemeEngine {
             state.slug =
                 settings.mutate_in_place(|prefs| prefs.migrate_active_omarchy_theme(&state.slug));
         }
-        let (system, system_guard) = settings.system_appearance(later.downgrade());
         let omarchy_available = omarchy
             .as_ref()
             .and_then(|state| omarchy_theme_of(state, OmarchyVariant::default()))
@@ -119,6 +120,7 @@ impl ThemeEngine {
             settings_file_exists: settings_path().exists(),
         };
         settings.normalize_themes(|id| library.get(id).is_some(), available);
+        let (system, system_guard) = settings.system_appearance(later.downgrade());
         let custom_watch_armed = themes_directory().is_dir();
         let watches = install_watches(later.clone());
         Self {

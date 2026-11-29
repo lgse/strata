@@ -9,7 +9,10 @@ use strata_kit::theme::Library;
 
 use super::{
     SYSTEM_THEME_PAIRS, SystemAppearance, paired_theme_id,
-    system_appearance::{ColorScheme, PortalAvailability, parse_read_reply, parse_setting_changed},
+    system_appearance::{
+        ColorScheme, PortalAvailability, PortalReadError, ReadStep, StartupMode,
+        classify_legacy_read, classify_read_one, parse_read_reply, parse_setting_changed,
+    },
 };
 use crate::{
     host::offscreen::Offscreen,
@@ -205,26 +208,13 @@ fn portal_preference_precedence_and_gsettings_fallback_order() {
 
 #[test]
 fn missing_gnome_schema_preserves_saved_system_mode_and_follows_portal_live() {
-    let empty_schemas = tempfile::tempdir().expect("empty schema dir");
-    let empty = empty_schemas.path().as_os_str();
-    in_own_process(
-        &format!(
-            "{MODULE}::missing_gnome_schema_preserves_saved_system_mode_and_follows_portal_live"
-        ),
-        &[
-            ("GSETTINGS_SCHEMA_DIR", empty),
-            ("XDG_DATA_DIRS", empty),
-            ("GSETTINGS_BACKEND", OsStr::new("memory")),
-        ],
+    with_empty_gnome_schemas(
+        "missing_gnome_schema_preserves_saved_system_mode_and_follows_portal_live",
+        "mode = \"system\"\ntheme = \"onedark-dark\"\n",
         || {
             let path = settings_path();
-            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
-            fs::write(&path, "mode = \"system\"\ntheme = \"onedark-dark\"\n")
-                .expect("write system mode settings");
-
-            let settings = startup::load_settings();
             let ui = UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::new(ui, settings);
+            let mut host = Offscreen::new(ui, startup::load_settings());
 
             assert!(
                 !shell::themes(host.app())
@@ -240,40 +230,28 @@ fn missing_gnome_schema_preserves_saved_system_mode_and_follows_portal_live() {
             let dark_bg = look_bg_of(&host, "onedark-dark");
 
             appearance.set_portal_scheme(ColorScheme::PreferLight);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
-                }),
-                "portal PreferLight switches look to paired light theme"
-            );
+            assert!(host.run_until(PATIENCE, |h| {
+                resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
+            }));
 
             appearance.set_portal_scheme(ColorScheme::PreferDark);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
-                }),
-                "portal PreferDark switches look back to paired dark theme"
-            );
+            assert!(host.run_until(PATIENCE, |h| {
+                resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
+            }));
 
             appearance.set_portal_scheme(ColorScheme::NoPreference);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
-                }),
-                "portal NoPreference without GSettings resolves to light"
-            );
+            assert!(host.run_until(PATIENCE, |h| {
+                resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
+            }));
 
             // Losing the portal hides the toggle and falls back to saved.theme,
             // without rewriting saved mode = "system".
             appearance.set_portal_unavailable();
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    !shell::themes(h.app()).system_available()
-                        && resolved_id(h) == "onedark-dark"
-                        && h.app().look.kit.c.bg_base == dark_bg
-                }),
-                "unavailable portal falls back to saved theme without rewriting mode"
-            );
+            assert!(host.run_until(PATIENCE, |h| {
+                !shell::themes(h.app()).system_available()
+                    && resolved_id(h) == "onedark-dark"
+                    && h.app().look.kit.c.bg_base == dark_bg
+            }));
             assert_eq!(shell::preferences(host.app()).mode, "system");
 
             // Saving an unrelated setting must preserve mode = "system" in settings.toml.
@@ -292,26 +270,12 @@ fn missing_gnome_schema_preserves_saved_system_mode_and_follows_portal_live() {
 
 #[test]
 fn system_appearance_changes_propagate_across_open_windows_and_prune_closed_windows() {
-    let empty_schemas = tempfile::tempdir().expect("empty schema dir");
-    let empty = empty_schemas.path().as_os_str();
-    in_own_process(
-        &format!(
-            "{MODULE}::system_appearance_changes_propagate_across_open_windows_and_prune_closed_windows"
-        ),
-        &[
-            ("GSETTINGS_SCHEMA_DIR", empty),
-            ("XDG_DATA_DIRS", empty),
-            ("GSETTINGS_BACKEND", OsStr::new("memory")),
-        ],
+    with_empty_gnome_schemas(
+        "system_appearance_changes_propagate_across_open_windows_and_prune_closed_windows",
+        "mode = \"system\"\ntheme = \"catppuccin-mocha\"\n",
         || {
-            let path = settings_path();
-            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
-            fs::write(&path, "mode = \"system\"\ntheme = \"catppuccin-mocha\"\n")
-                .expect("write system mode settings");
-
-            let settings = startup::load_settings();
             let ui = UiThread::claim().expect("the UI thread");
-            let mut first = Offscreen::new(ui, settings);
+            let mut first = Offscreen::new(ui, startup::load_settings());
             let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
 
             let appearance = shell::themes(first.app()).system_appearance().clone();
@@ -322,24 +286,16 @@ fn system_appearance_changes_propagate_across_open_windows_and_prune_closed_wind
 
             appearance.set_portal_scheme(ColorScheme::PreferLight);
             for host in [&mut first, &mut second] {
-                assert!(
-                    host.run_until(PATIENCE, |h| {
-                        resolved_id(h) == "catppuccin-latte"
-                            && h.app().look.kit.c.bg_base == light_bg
-                    }),
-                    "all open windows switch live to light theme"
-                );
+                assert!(host.run_until(PATIENCE, |h| {
+                    resolved_id(h) == "catppuccin-latte" && h.app().look.kit.c.bg_base == light_bg
+                }));
             }
 
             appearance.set_portal_scheme(ColorScheme::PreferDark);
             for host in [&mut first, &mut second] {
-                assert!(
-                    host.run_until(PATIENCE, |h| {
-                        resolved_id(h) == "catppuccin-mocha"
-                            && h.app().look.kit.c.bg_base == dark_bg
-                    }),
-                    "all open windows switch live to dark theme"
-                );
+                assert!(host.run_until(PATIENCE, |h| {
+                    resolved_id(h) == "catppuccin-mocha" && h.app().look.kit.c.bg_base == dark_bg
+                }));
             }
 
             // Manual theme mode ignores system appearance transitions.
@@ -478,6 +434,154 @@ fn gsettings_fallback_updates_open_windows_live_when_portal_defers_or_is_unavail
                     }));
                 }
             }
+        },
+    );
+}
+
+fn with_empty_gnome_schemas(test_name: &str, settings_toml: &str, run: impl FnOnce()) {
+    let empty_schemas = tempfile::tempdir().expect("empty schema dir");
+    let empty = empty_schemas.path().as_os_str();
+    in_own_process(
+        &format!("{MODULE}::{test_name}"),
+        &[
+            ("GSETTINGS_SCHEMA_DIR", empty),
+            ("XDG_DATA_DIRS", empty),
+            ("GSETTINGS_BACKEND", OsStr::new("memory")),
+        ],
+        || {
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            fs::write(&path, settings_toml).expect("write settings");
+            run();
+        },
+    );
+}
+
+#[test]
+fn portal_read_classification_short_circuits_timeouts_and_unavailable_services() {
+    let read_one_dark = Some((1_u32.to_variant(),).to_variant());
+    assert_eq!(
+        classify_read_one(Ok(read_one_dark)),
+        ReadStep::Done(Ok(ColorScheme::PreferDark))
+    );
+    assert_eq!(
+        classify_read_one(Ok(None)),
+        ReadStep::Done(Err(PortalReadError::Unavailable))
+    );
+
+    let io_timeout = glib::Error::new(gio::IOErrorEnum::TimedOut, "timed out");
+    assert_eq!(
+        classify_read_one(Err(io_timeout)),
+        ReadStep::Done(Err(PortalReadError::TimedOut))
+    );
+
+    let remote_no_reply =
+        gio::DBusError::new_for_dbus_error("org.freedesktop.DBus.Error.NoReply", "no reply");
+    assert_eq!(
+        classify_read_one(Err(remote_no_reply)),
+        ReadStep::Done(Err(PortalReadError::TimedOut))
+    );
+
+    let service_unknown = gio::DBusError::new_for_dbus_error(
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "no portal",
+    );
+    assert_eq!(
+        classify_read_one(Err(service_unknown)),
+        ReadStep::Done(Err(PortalReadError::Unavailable))
+    );
+
+    let unknown_method = gio::DBusError::new_for_dbus_error(
+        "org.freedesktop.DBus.Error.UnknownMethod",
+        "legacy portal without ReadOne",
+    );
+    assert_eq!(
+        classify_read_one(Err(unknown_method)),
+        ReadStep::TryLegacyRead
+    );
+
+    let legacy_light = Some((2_u32.to_variant().to_variant(),).to_variant());
+    assert_eq!(
+        classify_legacy_read(Ok(legacy_light)),
+        Ok(ColorScheme::PreferLight)
+    );
+    assert_eq!(
+        classify_legacy_read(Err(glib::Error::new(gio::IOErrorEnum::TimedOut, "hung"))),
+        Err(PortalReadError::TimedOut)
+    );
+    assert_eq!(
+        classify_legacy_read(Err(gio::DBusError::new_for_dbus_error(
+            "org.freedesktop.DBus.Error.Failed",
+            "missing key",
+        ))),
+        Err(PortalReadError::Unavailable)
+    );
+}
+
+#[test]
+fn portal_recovers_live_when_setting_changed_arrives_after_unavailable() {
+    with_empty_gnome_schemas(
+        "portal_recovers_live_when_setting_changed_arrives_after_unavailable",
+        "mode = \"system\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let appearance = shell::themes(host.app()).system_appearance().clone();
+            assert_eq!(appearance.startup_mode(), StartupMode::WaitForInitial);
+
+            let dark_bg = look_bg_of(&host, "onedark-dark");
+            let light_bg = look_bg_of(&host, "one-light");
+
+            // Initial probe fails (portal not started yet): falls back to saved.theme.
+            appearance.apply_probe_result(None);
+            assert!(host.run_until(PATIENCE, |h| {
+                !shell::themes(h.app()).system_available()
+                    && resolved_id(h) == "onedark-dark"
+                    && h.app().look.kit.c.bg_base == dark_bg
+            }));
+            assert_eq!(appearance.prefers_dark(), None);
+
+            // Portal starts later and emits SettingChanged: recovers live without restarting.
+            appearance.set_portal_scheme(ColorScheme::PreferLight);
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::themes(h.app()).system_available()
+                    && resolved_id(h) == "one-light"
+                    && h.app().look.kit.c.bg_base == light_bg
+            }));
+            assert_eq!(appearance.prefers_dark(), Some(false));
+        },
+    );
+}
+
+#[test]
+fn non_system_startup_uses_async_only_and_shares_monitor_across_independent_stores() {
+    with_empty_gnome_schemas(
+        "non_system_startup_uses_async_only_and_shares_monitor_across_independent_stores",
+        "mode = \"theme\"\ntheme = \"onedark-dark\"\n",
+        || {
+            // Standalone test fixtures stay isolated from the process-wide shared monitor.
+            let isolated =
+                SystemAppearance::for_test(None, false, PortalAvailability::Probing, None);
+            assert!(SystemAppearance::current().is_none());
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let first = Offscreen::new(ui, startup::load_settings());
+            let first_appearance = shell::themes(first.app()).system_appearance().clone();
+            assert_eq!(first_appearance.startup_mode(), StartupMode::AsyncOnly);
+            assert!(!first_appearance.same_instance(&isolated));
+
+            // A second independent Saved store (as opened by sibling portal choosers) reuses it.
+            let second = Offscreen::new(ui, startup::load_settings());
+            let second_appearance = shell::themes(second.app()).system_appearance().clone();
+            assert!(first_appearance.same_instance(&second_appearance));
+            assert_eq!(first_appearance.listener_count(), 2);
+
+            // Dropping every strong holder releases the thread-local weak handle cleanly.
+            drop(first_appearance);
+            drop(second_appearance);
+            drop(first);
+            drop(second);
+            assert!(SystemAppearance::current().is_none());
         },
     );
 }
