@@ -837,6 +837,7 @@ fn paste_image_into_aborts_cleanly_when_origin_tab_is_closed() {
             let png_bytes = encoded_1x1_image(image::ImageFormat::Png);
             let on_empty_called = Rc::new(Cell::new(false));
             let flag = Rc::clone(&on_empty_called);
+            let non_native_flag = Rc::clone(&on_empty_called);
             host.runtime().update(move |app, tx| {
                 clipboard::write_test_image(app, png_bytes);
                 super::image_paste::paste_image_into(
@@ -845,6 +846,15 @@ fn paste_image_into_aborts_cleanly_when_origin_tab_is_closed() {
                         origin_tab: closed_tab,
                         destination: dest,
                         on_empty: Some(Rc::new(move |_, _| flag.set(true))),
+                    },
+                    tx,
+                );
+                super::image_paste::paste_image_into(
+                    app,
+                    super::image_paste::ImagePasteRequest {
+                        origin_tab: closed_tab,
+                        destination: Location::uri("sftp://example/dir"),
+                        on_empty: Some(Rc::new(move |_, _| non_native_flag.set(true))),
                     },
                     tx,
                 );

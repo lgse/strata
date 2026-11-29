@@ -35,6 +35,9 @@ pub(super) fn paste_image_into(app: &mut App, request: ImagePasteRequest, tx: &m
         destination,
         on_empty,
     } = request;
+    if shell::tabs::tab_browser(app, origin_tab).is_none() {
+        return;
+    }
     let Some(directory) = destination.native_path().map(PathBuf::from) else {
         if let Some(on_empty) = on_empty {
             on_empty(app, tx);
@@ -106,7 +109,9 @@ fn finish_image_paste(
         }
         Ok(None) => {
             tracing::warn!("clipboard image could not be decoded as a supported raster format");
-            if let Some(on_empty) = context.on_empty {
+            if shell::tabs::tab_browser(app, context.origin_tab).is_some()
+                && let Some(on_empty) = context.on_empty
+            {
                 on_empty(app, tx);
             }
             false
