@@ -252,6 +252,7 @@ fn window(ui: UiThread, settings: Saved, initial: launch::Initial) -> rune::App<
         }
     })
     .on_quit(|app: &mut App, _: &mut Tx| {
+        super::floating::close_with_browser(shell::window_id(app));
         folder_views::flush_at_exit(app);
         crate::dnd::detach(app);
         crate::clipboard::detach(app);

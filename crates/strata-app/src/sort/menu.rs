@@ -443,7 +443,7 @@ fn make_default(app: &mut App, tx: &mut Tx) {
     };
     let mut defaults = browser.preferences();
     defaults.set_sort_options(options);
-    browser.apply_default_preferences(defaults);
+    shell::sync_default_preferences(app, defaults);
     if let Some(prune) = prune {
         folder_views::change_sorts(app, |views| prune.apply(views), tx);
     }
