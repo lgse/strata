@@ -28,6 +28,8 @@ use crate::{App, settings::Saved, slots::Later};
 pub(crate) mod custom;
 mod system_appearance;
 
+#[cfg(test)]
+pub(crate) use system_appearance::ColorScheme;
 pub(crate) use system_appearance::{
     StartupMode as SystemAppearanceStartup, SystemAppearance, SystemAppearanceGuard,
 };
@@ -177,14 +179,17 @@ impl ThemeEngine {
         self.omarchy.as_ref().map(|state| state.slug.as_str())
     }
 
+    fn omarchy_theme(&self, saved: &Preferences) -> Option<Theme> {
+        if saved.mode != "omarchy" {
+            return None;
+        }
+        let state = self.omarchy.as_ref()?;
+        omarchy_theme_of(state, saved.omarchy_variant(Some(&state.slug)))
+    }
+
     pub(crate) fn resolved_theme(&self, saved: &Preferences) -> Theme {
-        if saved.mode == "omarchy"
-            && let Some(state) = &self.omarchy
-        {
-            let variant = saved.omarchy_variant(Some(&state.slug));
-            if let Some(theme) = omarchy_theme_of(state, variant) {
-                return theme;
-            }
+        if let Some(theme) = self.omarchy_theme(saved) {
+            return theme;
         }
         let selected = if saved.mode == "system"
             && let Some(dark) = self.system.prefers_dark()
@@ -197,9 +202,9 @@ impl ThemeEngine {
     }
 
     pub(crate) fn build_look(&self, saved: &Preferences, ctx: LookContext<'_>) -> Look {
-        let theme = ctx
-            .preview
-            .cloned()
+        let theme = self
+            .omarchy_theme(saved)
+            .or_else(|| ctx.preview.cloned())
             .unwrap_or_else(|| self.resolved_theme(saved));
         let dark_bg = theme.dark_background();
         let text_size = u16::try_from(saved.text_size.root_font_px()).unwrap_or(u16::MAX);

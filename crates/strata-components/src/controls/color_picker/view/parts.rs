@@ -114,7 +114,7 @@ impl<S: 'static> ColorPicker<S> {
         let mut plane = el()
             .key(key.clone())
             .role("slider")
-            .label(words.plane)
+            .label(words.plane.as_ref())
             .a11y_value((words.plane_value)(percent(hsv.s), percent(hsv.v)))
             .w_full()
             .h(m.plane_h)
@@ -189,8 +189,8 @@ impl<S: 'static> ColorPicker<S> {
         let tw = (width - 2.0 * m.margin).max(0.0);
         let words = &self.words;
         let (name, key) = match part {
-            Part::Alpha => (words.alpha, format!("{}-alpha", self.key)),
-            _ => (words.hue, format!("{}-hue", self.key)),
+            Part::Alpha => (words.alpha.as_ref(), format!("{}-alpha", self.key)),
+            _ => (words.hue.as_ref(), format!("{}-hue", self.key)),
         };
         let radius = m.track / 2.0;
         let track_y = (m.strip_h - m.track) / 2.0;
@@ -291,7 +291,7 @@ impl<S: 'static> ColorPicker<S> {
         let mut field = text_input(&st.edit, font)
             .single_line()
             .key(format!("{}-hex", self.key))
-            .label(self.words.hex)
+            .label(self.words.hex.as_ref())
             .w_full()
             .align(Align::Start)
             .color(ink)

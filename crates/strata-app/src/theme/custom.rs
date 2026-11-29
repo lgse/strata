@@ -2,13 +2,89 @@
 
 use std::{fmt::Write as _, fs, io, path::PathBuf};
 
-use strata_core::{i18n::tr, storage};
+use strata_core::storage;
 use strata_fs::services::io_error_detail;
 use strata_kit::theme::{Colors, SourceColors, Theme, syntax};
 
 use super::themes_directory;
 
 const FALLBACK_CUSTOM_THEME_ID: &str = "custom-theme";
+
+/// Validated, trimmed non-empty display name for a custom theme.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ThemeName(String);
+
+impl ThemeName {
+    /// Validates and trims a theme name, returning an English catalog key on failure.
+    pub(crate) fn parse(raw: &str) -> Result<Self, &'static str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("Enter a theme name");
+        }
+        Ok(Self(trimmed.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Validated custom theme file stem guaranteed to stay strictly inside `themes_directory()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CustomThemeId(String);
+
+impl CustomThemeId {
+    pub(crate) fn parse(raw: &str) -> io::Result<Self> {
+        let valid = !raw.is_empty()
+            && raw != "."
+            && raw != ".."
+            && !raw.contains('/')
+            && !raw.contains('\\')
+            && !raw.contains('\0');
+        if !valid {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid theme id",
+            ));
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn file_path(&self) -> PathBuf {
+        themes_directory().join(format!("{}.toml", self.0))
+    }
+}
+
+/// Validated custom theme contents ready to serialize or write to disk.
+#[derive(Clone, Debug)]
+pub(crate) struct ThemeDraft {
+    pub(crate) name: ThemeName,
+    pub(crate) colors: Colors,
+}
+
+/// Existing theme ids in the loaded library used to avoid collisions when creating a new theme.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TakenThemeIds(Vec<String>);
+
+impl TakenThemeIds {
+    pub(crate) fn from_iter(ids: impl IntoIterator<Item = String>) -> Self {
+        Self(ids.into_iter().collect())
+    }
+
+    fn contains(&self, candidate: &str) -> bool {
+        self.0.iter().any(|existing| existing == candidate)
+    }
+}
+
+/// Details of a failed custom theme deletion for error presentation.
+pub(crate) struct DeleteFailure<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) error: &'a io::Error,
+}
 
 /// Returns `theme`'s colors with every omitted syntax role resolved to its derived color.
 pub(crate) fn starter_colors(theme: &Theme) -> Colors {
@@ -25,34 +101,8 @@ pub(crate) fn starter_colors(theme: &Theme) -> Colors {
     }
 }
 
-/// Validates and trims a theme name, returning an English catalog key on failure.
-pub(crate) fn validate_theme_name(name: &str) -> Result<String, &'static str> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Enter a theme name");
-    }
-    Ok(trimmed.to_owned())
-}
-
-/// Ensures a custom theme file stem stays strictly inside `themes_directory()`.
-pub(crate) fn validate_custom_theme_id(id: &str) -> io::Result<()> {
-    let valid = !id.is_empty()
-        && id != "."
-        && id != ".."
-        && !id.contains('/')
-        && !id.contains('\\')
-        && !id.contains('\0');
-    if !valid {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid theme id",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn slugify(name: &str) -> String {
-    name.trim()
+pub(crate) fn slugify(name: &ThemeName) -> String {
+    name.as_str()
         .to_lowercase()
         .chars()
         .fold(String::new(), |mut slug, character| {
@@ -69,7 +119,7 @@ pub(crate) fn slugify(name: &str) -> String {
 
 /// Derives a unique file id from `name`, falling back to `custom-theme` when it has no
 /// ASCII letters or digits, and suffixing `-2`, `-3`, ... until `taken` returns false.
-pub(crate) fn custom_theme_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn custom_theme_id(name: &ThemeName, taken: impl Fn(&str) -> bool) -> String {
     let slug = slugify(name);
     let base = if slug.is_empty() {
         FALLBACK_CUSTOM_THEME_ID
@@ -107,11 +157,16 @@ fn escape_toml_basic_string(value: &str) -> String {
     out
 }
 
-/// Serializes `name` and `colors` (with resolved syntax roles) in Strata's custom theme TOML format.
-pub(crate) fn format_custom_theme_toml(name: &str, colors: &Colors) -> String {
+/// Serializes `draft` (with resolved syntax roles) in Strata's custom theme TOML format.
+pub(crate) fn format_custom_theme_toml(draft: &ThemeDraft) -> String {
+    let colors = &draft.colors;
     let syntax = syntax::resolve(colors);
     let mut out = String::new();
-    let _ = writeln!(out, "name = {}", escape_toml_basic_string(name));
+    let _ = writeln!(
+        out,
+        "name = {}",
+        escape_toml_basic_string(draft.name.as_str())
+    );
     for (key, value) in [
         ("background", colors.background),
         ("surface", colors.surface),
@@ -133,23 +188,16 @@ pub(crate) fn format_custom_theme_toml(name: &str, colors: &Colors) -> String {
     out
 }
 
-fn theme_file_path(id: &str) -> PathBuf {
-    themes_directory().join(format!("{id}.toml"))
-}
-
 /// Writes a new custom theme off the UI thread without replacing any existing theme id or file.
 pub(crate) fn save_new_custom_theme(
-    name: &str,
-    colors: Colors,
-    taken: &[String],
+    draft: &ThemeDraft,
+    taken: &TakenThemeIds,
 ) -> io::Result<String> {
-    let trimmed = validate_theme_name(name)
-        .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
-    let contents = format_custom_theme_toml(&trimmed, &colors);
+    let contents = format_custom_theme_toml(draft);
     let directory = themes_directory();
     fs::create_dir_all(&directory)?;
-    let id = custom_theme_id(&trimmed, |candidate| {
-        taken.iter().any(|existing| existing == candidate)
+    let id = custom_theme_id(&draft.name, |candidate| {
+        taken.contains(candidate)
             || fs::symlink_metadata(directory.join(format!("{candidate}.toml"))).is_ok()
     });
     storage::atomic_write_config(&directory.join(format!("{id}.toml")), contents.as_bytes())?;
@@ -158,52 +206,40 @@ pub(crate) fn save_new_custom_theme(
 
 /// Updates an existing custom theme file atomically off the UI thread (following user-owned symlinks).
 pub(crate) fn save_existing_custom_theme(
-    id: &str,
-    name: &str,
-    colors: Colors,
+    id: &CustomThemeId,
+    draft: &ThemeDraft,
 ) -> io::Result<String> {
-    validate_custom_theme_id(id)?;
-    let trimmed = validate_theme_name(name)
-        .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
-    let contents = format_custom_theme_toml(&trimmed, &colors);
+    let contents = format_custom_theme_toml(draft);
     let directory = themes_directory();
     fs::create_dir_all(&directory)?;
-    storage::atomic_write_config(&theme_file_path(id), contents.as_bytes())?;
-    Ok(id.to_owned())
+    storage::atomic_write_config(&id.file_path(), contents.as_bytes())?;
+    Ok(id.as_str().to_owned())
 }
 
 /// Removes a custom theme file (or symlink) from `themes_directory()` off the UI thread.
-pub(crate) fn delete_custom_theme(id: &str) -> io::Result<()> {
-    validate_custom_theme_id(id)?;
-    match fs::remove_file(theme_file_path(id)) {
+pub(crate) fn delete_custom_theme(id: &CustomThemeId) -> io::Result<()> {
+    match fs::remove_file(id.file_path()) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
 }
 
-/// Localized error text for a theme validation or save failure.
+/// Localized error text for a theme save failure.
 pub(crate) fn save_error_text(error: &io::Error) -> String {
-    let refused_destination = error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<storage::DestinationError>());
-    if error.kind() == io::ErrorKind::InvalidInput && !refused_destination {
-        tr(&error.to_string())
-    } else {
-        rust_i18n::t!(
-            "Could not save the theme: %{error}",
-            error = io_error_detail(error)
-        )
-        .into_owned()
-    }
+    rust_i18n::t!(
+        "Could not save the theme: %{error}",
+        error = io_error_detail(error)
+    )
+    .into_owned()
 }
 
 /// Localized error text for a theme deletion failure.
-pub(crate) fn delete_error_text(name: &str, error: &io::Error) -> String {
+pub(crate) fn delete_error_text(failure: DeleteFailure<'_>) -> String {
     rust_i18n::t!(
         "Could not delete “%{name}”: %{error}",
-        name = name,
-        error = io_error_detail(error)
+        name = failure.name,
+        error = io_error_detail(failure.error)
     )
     .into_owned()
 }
