@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, KeyEvent, Mods, Tx};
-use strata_components::sidebar::ItemId;
+use strata_components::sidebar::{ItemId, Step};
 use strata_desktop::keys::{
     Command, KeyPress, Modifiers,
-    bindings::{DOWN, LEFT, RIGHT, UP},
+    bindings::{DOWN, LEFT, RIGHT, SIDEBAR_FOCUS, UP},
 };
 
 use super::KEY;
@@ -24,6 +24,13 @@ pub(super) const PINNED_HEADING: &str = "sidebar-heading-pinned";
 
 /// The devices section's heading, the first element when no place or pin is shown.
 pub(super) const DEVICES_HEADING: &str = "sidebar-heading-devices";
+
+pub(super) const FOCUS: Action<App> = Action::new("focus-sidebar", toggle_focus)
+    .command(SIDEBAR_FOCUS)
+    .keys(&[Keys::at(
+        Stage::SidebarCommands,
+        &[SIDEBAR_FOCUS.ignoring(Modifiers::empty())],
+    )]);
 
 /// One arrow's keys at the stage: the arrow, and its other key as pressed.
 macro_rules! arrow {
@@ -70,10 +77,86 @@ fn up(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn right(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
-    if let Some(view) = shell::view_focus(app) {
-        tx.focus(view, true);
-    }
+    restore_focus(app, tx);
     Outcome::Ran
+}
+
+fn toggle_focus(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if app.chooser.is_confined() {
+        return Outcome::Ran;
+    }
+    if !app.sidebar.started {
+        super::start(app);
+    }
+    let tenxer = shell::preferences(app).tenxer_mode;
+    if tenxer && app.sidebar.state.width.shown() == Step::Hidden {
+        return Outcome::Ran;
+    }
+    if tx.focused().is_some_and(|key| key.starts_with(KEY)) {
+        restore_focus(app, tx);
+        return Outcome::Ran;
+    }
+    enter_from_shortcut(app, tx);
+    Outcome::Ran
+}
+
+fn enter_from_shortcut(app: &mut App, tx: &mut Tx) {
+    let previous = tx
+        .focused()
+        .filter(|key| Some(*key) != shell::view_focus(app))
+        .map(str::to_owned);
+    app.sidebar.previous_focus = previous;
+    blur_text_owner(app, tx);
+    let revealed = super::width::reveal_if_hidden(app);
+    if let Some(key) = app.sidebar.focus_key() {
+        if revealed {
+            tx.focus_when_shown(key, true);
+        } else {
+            tx.focus(key, true);
+        }
+    }
+}
+
+fn blur_text_owner(app: &mut App, tx: &mut Tx) {
+    if let Some(active) = app.chooser.active.as_mut() {
+        active.name.focused = false;
+    }
+    crate::filter::blur_field(app);
+    crate::location::end_edit(app, tx);
+}
+
+fn can_restore_focus(app: &App, key: &str) -> bool {
+    if key.starts_with("location") {
+        app.location.is_editing()
+    } else if key.starts_with("filter") {
+        crate::filter::is_open(app)
+    } else if key.starts_with("preview") {
+        crate::preview::is_visible(app)
+    } else if key.starts_with("chooser-") {
+        app.chooser.is_active()
+    } else {
+        true
+    }
+}
+
+fn restore_focus(app: &mut App, tx: &mut Tx) {
+    let target = app
+        .sidebar
+        .previous_focus
+        .take()
+        .filter(|key| can_restore_focus(app, key))
+        .or_else(|| shell::view_focus(app).map(str::to_owned));
+    let Some(key) = target else {
+        return;
+    };
+    if key == crate::chooser::NAME_KEY
+        && let Some(active) = app.chooser.active.as_mut()
+    {
+        active.name.focused = true;
+    } else if key.starts_with("filter") && crate::filter::is_open(app) {
+        crate::filter::focus_field(app);
+    }
+    tx.focus(key, true);
 }
 
 fn step(call: &Call<'_>, arrow: Command, key: Key, tx: &mut Tx) -> Outcome {

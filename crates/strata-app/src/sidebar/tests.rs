@@ -1199,3 +1199,143 @@ fn unpin_gives_the_keyboard_to_the_sidebars_first_row() {
         },
     );
 }
+
+#[test]
+fn sidebar_focus_toggles_between_sidebar_and_previous_control_and_reveals_hidden_sidebar() {
+    hosted(
+        MODULE,
+        "sidebar_focus_toggles_between_sidebar_and_previous_control_and_reveals_hidden_sidebar",
+        |mut host| {
+            let folder = fixture();
+            opened(folder.path(), &mut host);
+            shown(&mut host, "sidebar-place-home");
+
+            let ctrl_shift = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            let focus_sidebar = |host: &mut Offscreen| {
+                press(host, Key::Text("B".to_owned()), ctrl_shift);
+            };
+
+            // From the file list, Ctrl+Shift+B focuses the sidebar and toggles back.
+            host.runtime()
+                .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+            idle(&mut host);
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-place-home"));
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some(crate::columns::VIEW));
+
+            // From a header button, Ctrl+Shift+B remembers and restores that button.
+            host.runtime()
+                .update(|_, tx| tx.focus("header-search", true));
+            idle(&mut host);
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-place-home"));
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("header-search"));
+
+            // In default mode, Ctrl+Shift+B reveals a hidden sidebar and focuses it.
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            for _ in [Step::Rail, Step::Hidden] {
+                press(&mut host, Key::Text("b".to_owned()), ctrl);
+            }
+            assert_eq!(host.app().sidebar.state.width.shown(), Step::Hidden);
+            host.runtime()
+                .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+            idle(&mut host);
+
+            focus_sidebar(&mut host);
+            assert_eq!(host.app().sidebar.state.width.shown(), Step::Full);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    focused(&h.tree()).as_deref() == Some("sidebar-place-home")
+                }),
+                "revealed sidebar takes keyboard focus"
+            );
+
+            // In 10xer mode, Ctrl+Shift+B toggles focus when shown, but leaves a hidden sidebar hidden.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.tenxer_mode = true);
+                crate::shell::live_keys(app).follow(crate::shell::preferences(app));
+            });
+            idle(&mut host);
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some(crate::columns::VIEW));
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-place-home"));
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some(crate::columns::VIEW));
+
+            host.runtime().update(|app: &mut App, _| {
+                app.sidebar.state.width.choose(Step::Hidden);
+            });
+            idle(&mut host);
+            focus_sidebar(&mut host);
+            assert_eq!(
+                host.app().sidebar.state.width.shown(),
+                Step::Hidden,
+                "10xer mode keeps a hidden sidebar hidden on Ctrl+Shift+B"
+            );
+            assert_eq!(focused(&host.tree()).as_deref(), Some(crate::columns::VIEW));
+        },
+    );
+}
+
+#[test]
+fn keep_arrows_in_file_list_blocks_left_to_sidebar_in_columns_list_and_icons() {
+    hosted(
+        MODULE,
+        "keep_arrows_in_file_list_blocks_left_to_sidebar_in_columns_list_and_icons",
+        |mut host| {
+            let folder = fixture();
+            opened(folder.path(), &mut host);
+            shown(&mut host, "sidebar-place-home");
+
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            let modes = [
+                ("1", crate::columns::VIEW),
+                ("2", crate::icons::VIEW),
+                ("3", crate::list::VIEW),
+            ];
+
+            // Enable Keep arrows in file list via Ctrl+\.
+            press(&mut host, Key::Text("\\".to_owned()), ctrl);
+            assert!(crate::shell::preferences(host.app()).arrow_navigation_scoped);
+
+            for (digit, view_key) in modes {
+                press(&mut host, Key::Text(digit.to_owned()), ctrl);
+                assert!(host.run_until(PATIENCE, |h| {
+                    crate::shell::view_focus(h.app()) == Some(view_key)
+                }));
+                host.runtime().update(move |_, tx| tx.focus(view_key, true));
+                idle(&mut host);
+                press(&mut host, Key::Home, Mods::default());
+                press(&mut host, Key::Left, Mods::default());
+                assert_eq!(
+                    focused(&host.tree()).as_deref(),
+                    Some(view_key),
+                    "Left stays in {view_key} while arrow_navigation_scoped is true"
+                );
+            }
+
+            // Toggle off via Ctrl+\ and verify Left enters the sidebar again.
+            press(&mut host, Key::Text("\\".to_owned()), ctrl);
+            assert!(!crate::shell::preferences(host.app()).arrow_navigation_scoped);
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                focused(&host.tree()).as_deref(),
+                Some("sidebar-place-home"),
+                "Left reaches the sidebar once arrow_navigation_scoped is disabled"
+            );
+        },
+    );
+}

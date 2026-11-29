@@ -8,6 +8,7 @@ pub(crate) mod floating;
 #[cfg(any(test, feature = "qa"))]
 pub(crate) mod offscreen;
 pub(crate) mod portal;
+pub(crate) mod queues;
 pub(crate) mod windowed;
 
 pub(crate) const DISPATCH_BUDGET: Duration = Duration::from_millis(8);

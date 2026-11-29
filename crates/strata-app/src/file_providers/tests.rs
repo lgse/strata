@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, rc::Rc, time::Instant};
 
 use rune::Pixels;
 use strata_components::{
@@ -13,14 +13,30 @@ use strata_fs::services::file_providers::{
 };
 
 use super::{
-    FileProviders,
+    FileProviders, SHARED_HUB,
     freshness::Freshness,
     hub::{
-        Answer, Effect, Hub, Pending, Provider, activation_effect, activation_summary,
-        disconnected_message,
+        Answer, Effect, Hub, Pending, Provider, TargetedEffect, activation_effect,
+        activation_summary, disconnected_message,
     },
     menus::{OpenMenu, build_sections_and_leaves, splice_provider_sections},
+    next_slot_id, shared_hub,
 };
+
+fn test_window(inbox: &crate::slots::Inbox<crate::App>) -> FileProviders {
+    let slot_id = next_slot_id();
+    let shared = shared_hub();
+    shared
+        .borrow_mut()
+        .register_window(slot_id, inbox.later().downgrade());
+    FileProviders {
+        slot_id,
+        shared,
+        open_menu: OpenMenu::default(),
+        presented: HashMap::new(),
+        next_version: 0,
+    }
+}
 
 fn dummy_provider(id: &str, name: &str) -> Provider {
     let registration = Registration {
@@ -125,15 +141,8 @@ fn scoped_and_global_invalidations_gate_freshness_and_revisions() {
 
 #[test]
 fn badges_sort_by_priority_descending_then_provider_id_ascending() {
-    let mut state = FileProviders {
-        later: crate::slots::Inbox::new().later(),
-        started: true,
-        timer: None,
-        hub: Hub::new(),
-        open_menu: OpenMenu::default(),
-        presented: HashMap::new(),
-        next_version: 0,
-    };
+    let inbox = crate::slots::Inbox::new();
+    let mut state = test_window(&inbox);
     let mut example = dummy_provider("example", "Example Cloud");
     let mut beta = dummy_provider("beta", "beta");
     let path = "/work/todo.txt".to_owned();
@@ -152,7 +161,7 @@ fn badges_sort_by_priority_descending_then_provider_id_ascending() {
             },
         );
     }
-    state.hub.providers = vec![example, beta];
+    state.shared.borrow_mut().hub.providers = vec![example, beta];
 
     let entry_id = EntryId::new(7);
     assert!(state.update_presentations(&[(entry_id, path.clone())]));
@@ -176,15 +185,8 @@ fn badges_sort_by_priority_descending_then_provider_id_ascending() {
 
 #[test]
 fn presented_skips_undecorated_rows_and_prunes_unseen_entries() {
-    let mut state = FileProviders {
-        later: crate::slots::Inbox::new().later(),
-        started: true,
-        timer: None,
-        hub: Hub::new(),
-        open_menu: OpenMenu::default(),
-        presented: HashMap::new(),
-        next_version: 0,
-    };
+    let inbox = crate::slots::Inbox::new();
+    let mut state = test_window(&inbox);
     let mut provider = dummy_provider("example", "Example Cloud");
     let decorated_path = "/work/synced.txt".to_owned();
     provider.cache.insert(
@@ -200,7 +202,7 @@ fn presented_skips_undecorated_rows_and_prunes_unseen_entries() {
             },
         },
     );
-    state.hub.providers = vec![provider];
+    state.shared.borrow_mut().hub.providers = vec![provider];
 
     let plain: Vec<(EntryId, String)> = (1..=100)
         .map(|n| (EntryId::new(n), format!("/work/plain-{n}")))
@@ -310,7 +312,7 @@ fn partial_outcomes_and_disconnects_report_expected_feedback() {
     let mut hub = Hub::new();
     hub.providers
         .push(dummy_provider("example", "Example Cloud"));
-    hub.pending.insert(9, Pending::Activate(0));
+    hub.pending.insert(9, Pending::Activate(0, 77));
     let mut effects = Vec::new();
     hub.apply_update(
         0,
@@ -322,9 +324,12 @@ fn partial_outcomes_and_disconnects_report_expected_feedback() {
     );
     assert_eq!(
         effects,
-        vec![Effect::Dialog(
-            "example: The provider disconnected. The action may already have been accepted; check its state before retrying.".to_owned()
-        )]
+        vec![TargetedEffect {
+            owner: 77,
+            effect: Effect::Dialog(
+                "example: The provider disconnected. The action may already have been accepted; check its state before retrying.".to_owned()
+            ),
+        }]
     );
     assert!(hub.pending.is_empty());
 }
@@ -337,6 +342,7 @@ fn reload_retires_providers_with_waiting_activations_and_clears_presentations() 
         |mut host| {
             let entry_id = EntryId::new(1);
             host.runtime().update(|app, _| {
+                let owner = app.file_providers.slot_id;
                 app.file_providers.presented.insert(
                     entry_id,
                     super::Presented {
@@ -346,33 +352,48 @@ fn reload_retires_providers_with_waiting_activations_and_clears_presentations() 
                         description: "example: Available offline".to_owned(),
                     },
                 );
-                app.file_providers
-                    .hub
-                    .providers
-                    .push(dummy_provider("example", "Example Cloud"));
-                app.file_providers
-                    .hub
-                    .pending
-                    .insert(42, Pending::Activate(0));
+                {
+                    let mut shared = app.file_providers.shared.borrow_mut();
+                    shared
+                        .hub
+                        .providers
+                        .push(dummy_provider("example", "Example Cloud"));
+                    shared.hub.pending.insert(42, Pending::Activate(0, owner));
+                }
                 app.file_providers.ensure_started();
                 let first_token = app
                     .file_providers
+                    .shared
+                    .borrow()
                     .timer
                     .clone()
                     .expect("initial timer armed");
-                app.file_providers.stop_timer();
+                app.file_providers.shared.borrow_mut().stop_timer();
                 assert!(!first_token.get(), "stopped timer token is cancelled");
                 super::reload(app);
                 let second_token = app
                     .file_providers
+                    .shared
+                    .borrow()
                     .timer
                     .clone()
                     .expect("reload rearms timer");
                 assert!(second_token.get());
-                assert!(!std::rc::Rc::ptr_eq(&first_token, &second_token));
+                assert!(!Rc::ptr_eq(&first_token, &second_token));
             });
-            assert!(host.app().file_providers.hub.providers.is_empty());
-            assert_eq!(host.app().file_providers.hub.retiring.len(), 1);
+            assert!(
+                host.app()
+                    .file_providers
+                    .shared
+                    .borrow()
+                    .hub
+                    .providers
+                    .is_empty()
+            );
+            assert_eq!(
+                host.app().file_providers.shared.borrow().hub.retiring.len(),
+                1
+            );
             assert_eq!(
                 host.app().file_providers.presented[&entry_id].description,
                 ""
@@ -381,6 +402,155 @@ fn reload_retires_providers_with_waiting_activations_and_clears_presentations() 
                 host.app().file_providers.presented[&entry_id]
                     .badge
                     .is_none()
+            );
+        },
+    );
+}
+
+#[test]
+fn hub_is_shared_per_process_survives_sibling_close_and_tears_down_on_last_window() {
+    let inbox_a = crate::slots::Inbox::new();
+    let inbox_b = crate::slots::Inbox::new();
+    let window_a = test_window(&inbox_a);
+    let mut window_b = test_window(&inbox_b);
+
+    assert!(
+        Rc::ptr_eq(&window_a.shared, &window_b.shared),
+        "multiple windows must share one process-wide file-provider hub"
+    );
+
+    let path = "/work/shared.txt".to_owned();
+    let mut provider = dummy_provider("example", "Example Cloud");
+    provider.cache.insert(
+        path.clone(),
+        Answer {
+            at: Instant::now(),
+            generation: 0,
+            value: Decoration {
+                path: path.clone(),
+                badge: Some("badge".to_owned()),
+                description: "Synced".to_owned(),
+                priority: 1,
+            },
+        },
+    );
+    window_a.shared.borrow_mut().hub.providers.push(provider);
+    window_a.ensure_started();
+    let timer_token = window_a
+        .shared
+        .borrow()
+        .timer
+        .clone()
+        .expect("shared timer armed");
+
+    window_b.ensure_started();
+    assert!(
+        Rc::ptr_eq(
+            &timer_token,
+            window_b
+                .shared
+                .borrow()
+                .timer
+                .as_ref()
+                .expect("timer still armed")
+        ),
+        "a second window must reuse the running shared hub timer"
+    );
+    assert!(
+        window_b.update_presentations(&[(EntryId::new(10), path.clone())]),
+        "second window reads decorations cached in the shared hub"
+    );
+    assert_eq!(
+        window_b.presented[&EntryId::new(10)].description,
+        "example: Synced"
+    );
+
+    // Closing window A while window B stays open keeps the hub, providers, and timer alive.
+    drop(window_a);
+    drop(inbox_a);
+    assert!(
+        timer_token.get(),
+        "shared timer must stay active while another window remains open"
+    );
+    assert_eq!(
+        window_b.shared.borrow().hub.providers.len(),
+        1,
+        "shared providers must survive closing one window"
+    );
+    assert!(
+        SHARED_HUB.with(|cell| cell.borrow().upgrade().is_some()),
+        "shared hub stays registered while a window holds it"
+    );
+
+    // Closing the last window cancels the timer and drops the process-wide hub cleanly.
+    drop(window_b);
+    drop(inbox_b);
+    assert!(
+        !timer_token.get(),
+        "closing the last window must cancel the shared timer"
+    );
+    assert!(
+        SHARED_HUB.with(|cell| cell.borrow().upgrade().is_none()),
+        "shared hub must drop once the last window closes"
+    );
+}
+
+#[test]
+fn reload_clears_presentations_in_sibling_windows_and_activation_routes_to_owner() {
+    crate::test_support::hosted(
+        "file_providers::tests",
+        "reload_clears_presentations_in_sibling_windows_and_activation_routes_to_owner",
+        |mut host| {
+            let sibling_inbox = crate::slots::Inbox::new();
+            let sibling = test_window(&sibling_inbox);
+            assert!(
+                Rc::ptr_eq(&host.app().file_providers.shared, &sibling.shared),
+                "sibling shares the hosted window's hub"
+            );
+
+            // Activation reply targets only its originating window.
+            let owner_id = host.app().file_providers.slot_id;
+            let sibling_id = sibling.slot_id;
+            let live = host.app().file_providers.shared.borrow_mut().live_windows();
+            super::dispatch_effects(
+                vec![TargetedEffect {
+                    owner: owner_id,
+                    effect: Effect::Dialog("owner-only".to_owned()),
+                }],
+                &live,
+            );
+            assert!(
+                sibling_inbox.is_empty(),
+                "sibling window must not receive another window's activation feedback"
+            );
+
+            // Reload from the hosted window queues presentation clearing on the sibling window.
+            host.runtime().update(|app, _| {
+                super::reload(app);
+            });
+            assert!(
+                !sibling_inbox.is_empty(),
+                "reload must queue presentation clearing for open sibling windows"
+            );
+
+            // Activation feedback for a closed window is dropped rather than misrouted.
+            drop(sibling);
+            let live_after_close = host.app().file_providers.shared.borrow_mut().live_windows();
+            assert_eq!(live_after_close.len(), 1);
+            assert_eq!(live_after_close[0].0, owner_id);
+            while host.turn() {}
+            let owner_later = crate::shell::window_later(host.app()).downgrade();
+            assert!(!owner_later.is_pending());
+            super::dispatch_effects(
+                vec![TargetedEffect {
+                    owner: sibling_id,
+                    effect: Effect::Dialog("closed-owner".to_owned()),
+                }],
+                &live_after_close,
+            );
+            assert!(
+                !owner_later.is_pending(),
+                "feedback for a closed window must not be misrouted to a surviving window"
             );
         },
     );

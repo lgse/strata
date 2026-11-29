@@ -474,7 +474,7 @@ fn the_keyboard_leaves_the_view_for_the_sidebar_and_comes_back_to_the_view() {
             act(&mut host, back);
             assert_eq!(focused(&host.tree()).as_deref(), Some("made-files"));
 
-            let taken = act(&mut host, |app, tx| shell::leave_view_at_start(app, tx));
+            let taken = act(&mut host, shell::leave_view_at_start);
 
             assert!(taken, "the sidebar takes the keyboard");
             assert_eq!(focused(&host.tree()).as_deref(), Some("made-sidebar"));
@@ -496,7 +496,7 @@ fn the_keyboard_stays_in_the_view_when_no_sidebar_is_registered() {
                 tx.focus(view, false);
             });
 
-            let taken = act(&mut host, |app, tx| shell::leave_view_at_start(app, tx));
+            let taken = act(&mut host, shell::leave_view_at_start);
 
             assert!(!taken);
             assert_eq!(focused(&host.tree()).as_deref(), Some("made-files"));

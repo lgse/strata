@@ -82,7 +82,7 @@ impl Shared {
                 later.then(follow_others);
             }
         }
-        crate::host::windowed::wake_pending();
+        crate::host::queues::wake_pending();
     }
 }
 

@@ -8,6 +8,7 @@ pub(crate) mod image_conversion;
 mod keys;
 pub(crate) use keys::{declines_key, refuse_key};
 pub(crate) mod options;
+mod select;
 pub(crate) mod source;
 pub(crate) mod state;
 pub(crate) mod tenxer;
@@ -308,25 +309,18 @@ pub(crate) fn confirm_key_activation(
     true
 }
 
-pub(crate) fn choose_filter(app: &mut App, chosen_label: &str, _tx: &mut Tx) {
-    let selected = {
+pub(crate) fn choose_filter(app: &mut App, index: usize, _tx: &mut Tx) {
+    {
         let Some(active) = app.chooser.active.as_mut() else {
             return;
         };
-        let pos = active
-            .filters
-            .iter()
-            .position(|f| f.portal.label == chosen_label);
         active.filter_open = false;
-        let Some(pos) = pos else {
+        let Some(compiled) = active.filters.get(index).cloned() else {
             return;
         };
-        active.filter_selected = Some(pos);
-        let compiled = active.filters.get(pos).cloned();
-        active.source.set_filter(compiled);
-        pos
-    };
-    let _ = selected;
+        active.filter_selected = Some(index);
+        active.source.set_filter(Some(compiled));
+    }
     if let Some(last) = app.browser.active_depth() {
         for depth in 0..=last {
             app.browser.retry_column(depth);

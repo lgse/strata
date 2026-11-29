@@ -831,7 +831,15 @@ pub(crate) fn known_id(app: &App, location: &Location) -> Option<EntryId> {
     app.window.ids.known(location)
 }
 
-pub(crate) fn leave_view_at_start(app: &App, tx: &mut Tx) -> bool {
+pub(crate) fn arrows_scoped(app: &App) -> bool {
+    let saved = preferences(app);
+    saved.tenxer_mode || saved.arrow_navigation_scoped
+}
+
+pub(crate) fn leave_view_at_start(app: &mut App, tx: &mut Tx) -> bool {
+    if arrows_scoped(app) {
+        return false;
+    }
     let Some(key) = app
         .window
         .here
@@ -841,6 +849,7 @@ pub(crate) fn leave_view_at_start(app: &App, tx: &mut Tx) -> bool {
     else {
         return false;
     };
+    app.sidebar.clear_previous_focus();
     tx.focus(key, true);
     true
 }
