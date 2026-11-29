@@ -278,7 +278,7 @@ fn apply_change(inner: &Rc<RefCell<Inner>>, update: impl FnOnce(&mut Inner)) {
             follow_look || (availability_changed && app.settings_dialog.is_open())
         });
     }
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
 
 fn apply_gnome_dark(inner: &Rc<RefCell<Inner>>, dark: bool) {

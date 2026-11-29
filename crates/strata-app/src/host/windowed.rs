@@ -10,7 +10,7 @@
 //! `shell::close_guard` refuses closing so the window stays open in place.
 
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::OnceCell,
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -25,7 +25,6 @@ use crate::{
     App, application, commands, folder_views, launch, menus,
     settings::Saved,
     shell::{self, close_guard},
-    slots::WeakLater,
     startup::{APPLICATION_ID, UiThread},
 };
 
@@ -36,11 +35,7 @@ thread_local! {
     static GLIB: OnceCell<GlibLoop> = const { OnceCell::new() };
     /// The interface thread, for the windows opened after the first.
     static UI: OnceCell<UiThread> = const { OnceCell::new() };
-    static QUEUES: RefCell<Vec<Queue>> = const { RefCell::new(Vec::new()) };
 }
-
-/// A window's id, its queue and its handle ([`wake_pending`]).
-type Queue = (u64, WeakLater<App>, AppHandle<App>);
 
 /// The open windows' handles by window id, in the order they opened.
 static WINDOWS: Mutex<Vec<(u64, AppHandle<App>)>> = Mutex::new(Vec::new());
@@ -60,30 +55,9 @@ pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
         }
     });
     let settled = shell::settle(app, tx);
-    wake_pending();
+    super::queues::wake_pending();
     open_asked(app);
     settled
-}
-
-pub(super) fn follow_queue(app: &App, handle: AppHandle<App>) {
-    let (id, later) = (shell::window_id(app), shell::window_later(app).downgrade());
-    QUEUES.with(|queues| {
-        let mut queues = queues.borrow_mut();
-        queues.retain(|(open, ..)| *open != id);
-        queues.push((id, later, handle));
-    });
-}
-
-pub(crate) fn wake_pending() {
-    QUEUES.with(|queues| {
-        let Ok(mut queues) = queues.try_borrow_mut() else {
-            return;
-        };
-        queues.retain(|(_, later, _)| later.is_live());
-        for (_, _, handle) in queues.iter().filter(|(_, later, _)| later.is_pending()) {
-            handle.update_if(shell::settle);
-        }
-    });
 }
 
 fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -157,6 +131,7 @@ fn focused(app: &mut App, focused: bool, _: &mut Tx) {
 
 /// What the process holds for all its windows goes with the last.
 fn shut_down() {
+    crate::file_providers::shutdown();
     crate::dnd::shutdown();
     crate::clipboard::shutdown();
     application::release();
@@ -243,20 +218,24 @@ fn window(ui: UiThread, settings: Saved, initial: launch::Initial) -> rune::App<
     .compositor(crate::fx::FxCompositor::new())
     .on_close_request(on_close_request)
     .on_close(|app: &mut App, _: &mut Tx| {
-        super::floating::close_with_browser(shell::window_id(app));
+        let id = shell::window_id(app);
+        super::queues::forget(id);
+        super::floating::close_with_browser(id);
         folder_views::flush_at_exit(app);
         crate::dnd::detach(app);
         crate::clipboard::detach(app);
-        if closed(shell::window_id(app)) {
+        if closed(id) {
             shut_down();
         }
     })
     .on_quit(|app: &mut App, _: &mut Tx| {
-        super::floating::close_with_browser(shell::window_id(app));
+        let id = shell::window_id(app);
+        super::queues::forget(id);
+        super::floating::close_with_browser(id);
         folder_views::flush_at_exit(app);
         crate::dnd::detach(app);
         crate::clipboard::detach(app);
-        if closed(shell::window_id(app)) {
+        if closed(id) {
             shut_down();
         }
     })
@@ -283,7 +262,7 @@ fn window(ui: UiThread, settings: Saved, initial: launch::Initial) -> rune::App<
             .set_image_cache(std::sync::Arc::new(rune::ImageCache::new(
                 std::sync::Arc::new(move || wake.wake()),
             )));
-        follow_queue(&app, registered.clone());
+        super::queues::follow(&app, registered.clone());
         opened(shell::window_id(&app), registered);
         app.start(initial);
         app

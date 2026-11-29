@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -18,19 +19,134 @@ use crate::{
     error_dialog::{self, Error},
     pane::Pane,
     shell,
-    slots::{Later, Part, Place, Scope, Setup},
+    slots::{Later, Part, Place, Scope, Setup, WeakLater},
 };
 
 mod freshness;
 mod hub;
 pub(crate) mod menus;
 
-use hub::{Effect, Hub, Pending, Provider, request, spawn_discovery};
+use hub::{Effect, Hub, Pending, Provider, TargetedEffect, request, spawn_discovery};
 use menus::OpenMenu;
 
 const MAX_VISIBLE_SLOTS: usize = 1024;
 const NOTICE_SECONDS: f64 = 4.0;
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
+
+thread_local! {
+    /// Process-wide file-provider hub shared by every open window on the UI thread.
+    static SHARED_HUB: RefCell<Weak<RefCell<SharedHub>>> = const { RefCell::new(Weak::new()) };
+}
+
+fn next_slot_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn shared_hub() -> Rc<RefCell<SharedHub>> {
+    SHARED_HUB.with(|cell| {
+        if let Some(existing) = cell.borrow().upgrade() {
+            return existing;
+        }
+        let created = Rc::new(RefCell::new(SharedHub::new()));
+        *cell.borrow_mut() = Rc::downgrade(&created);
+        created
+    })
+}
+
+struct SharedHub {
+    started: bool,
+    timer: Option<Rc<Cell<bool>>>,
+    hub: Hub,
+    windows: Vec<(u64, WeakLater<App>)>,
+}
+
+impl Drop for SharedHub {
+    fn drop(&mut self) {
+        self.stop_timer();
+    }
+}
+
+impl SharedHub {
+    fn new() -> Self {
+        Self {
+            started: false,
+            timer: None,
+            hub: Hub::new(),
+            windows: Vec::new(),
+        }
+    }
+
+    fn register_window(&mut self, slot_id: u64, later: WeakLater<App>) {
+        self.windows
+            .retain(|(id, existing)| *id != slot_id && existing.is_live());
+        self.windows.push((slot_id, later));
+    }
+
+    fn unregister_window(&mut self, slot_id: u64) {
+        self.windows
+            .retain(|(id, later)| *id != slot_id && later.is_live());
+        if self.windows.is_empty() {
+            self.stop_timer();
+        }
+    }
+
+    fn stop_timer(&mut self) {
+        if let Some(token) = self.timer.take() {
+            token.set(false);
+        }
+    }
+
+    fn ensure_started(shared: &Rc<RefCell<Self>>) {
+        let should_arm = {
+            let mut state = shared.borrow_mut();
+            if !state.started {
+                state.started = true;
+                state.hub.discovery = Some(spawn_discovery());
+                true
+            } else {
+                !state.hub.idle() && state.timer.is_none()
+            }
+        };
+        if should_arm {
+            Self::start_timer(shared);
+        }
+    }
+
+    fn start_timer(shared: &Rc<RefCell<Self>>) {
+        let token = {
+            let mut state = shared.borrow_mut();
+            if state.timer.is_some() {
+                return;
+            }
+            let token = Rc::new(Cell::new(true));
+            state.timer = Some(token.clone());
+            token
+        };
+        let weak = Rc::downgrade(shared);
+        glib::timeout_add_local(TICK_INTERVAL, move || {
+            if !token.get() {
+                return glib::ControlFlow::Break;
+            }
+            let Some(shared) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if tick_shared(&shared) {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn live_windows(&mut self) -> Vec<(u64, Later<App>)> {
+        self.windows.retain(|(_, later)| later.is_live());
+        self.windows
+            .iter()
+            .filter_map(|(id, weak)| weak.upgrade().map(|later| (*id, later)))
+            .collect()
+    }
+}
 
 #[derive(Clone, Default)]
 struct Presented {
@@ -47,10 +163,8 @@ impl Presented {
 }
 
 pub(crate) struct FileProviders {
-    later: Later<App>,
-    started: bool,
-    timer: Option<Rc<Cell<bool>>>,
-    hub: Hub,
+    slot_id: u64,
+    shared: Rc<RefCell<SharedHub>>,
     open_menu: OpenMenu,
     presented: HashMap<EntryId, Presented>,
     next_version: u64,
@@ -58,39 +172,15 @@ pub(crate) struct FileProviders {
 
 impl Drop for FileProviders {
     fn drop(&mut self) {
-        self.stop_timer();
+        if let Ok(mut shared) = self.shared.try_borrow_mut() {
+            shared.unregister_window(self.slot_id);
+        }
     }
 }
 
 impl FileProviders {
-    fn ensure_started(&mut self) {
-        if !self.started {
-            self.started = true;
-            self.hub.discovery = Some(spawn_discovery());
-            self.start_timer();
-        }
-    }
-
-    fn stop_timer(&mut self) {
-        if let Some(token) = self.timer.take() {
-            token.set(false);
-        }
-    }
-
-    fn start_timer(&mut self) {
-        if self.timer.is_some() {
-            return;
-        }
-        let token = Rc::new(Cell::new(true));
-        self.timer = Some(token.clone());
-        let later = self.later.clone();
-        glib::timeout_add_local(TICK_INTERVAL, move || {
-            if !token.get() {
-                return glib::ControlFlow::Break;
-            }
-            later.then(tick);
-            glib::ControlFlow::Continue
-        });
+    fn ensure_started(&self) {
+        SharedHub::ensure_started(&self.shared);
     }
 
     fn clear_all_presentations(&mut self) -> bool {
@@ -111,39 +201,20 @@ impl FileProviders {
     fn update_presentations(&mut self, visible: &[(EntryId, String)]) -> bool {
         let mut changed = false;
         let mut seen_ids = HashSet::with_capacity(visible.len());
-        for (id, path) in visible {
-            seen_ids.insert(*id);
-            changed |= self.present_entry(*id, path);
+        {
+            let shared = self.shared.borrow();
+            for (id, path) in visible {
+                seen_ids.insert(*id);
+                changed |= present_entry(
+                    &shared.hub,
+                    &mut self.presented,
+                    &mut self.next_version,
+                    *id,
+                    path,
+                );
+            }
         }
         changed | self.clear_unseen(&seen_ids)
-    }
-
-    fn present_entry(&mut self, id: EntryId, path: &str) -> bool {
-        let badges = self.hub.badges(path);
-        let description = badges
-            .iter()
-            .map(|b| format!("{}: {}", b.provider, b.description))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let first = badges.first();
-        let badge_key = first.map(|b| (b.provider.to_owned(), b.icon_id.to_owned()));
-        let badge = first.map(|b| b.pixels.clone());
-        if badge_key.is_none() && description.is_empty() {
-            return self
-                .presented
-                .remove(&id)
-                .is_some_and(|entry| entry.is_decorated());
-        }
-        let entry = self.presented.entry(id).or_default();
-        if entry.badge_key == badge_key && entry.description == description {
-            return false;
-        }
-        self.next_version += 1;
-        entry.version = self.next_version;
-        entry.badge_key = badge_key;
-        entry.badge = badge;
-        entry.description = description;
-        true
     }
 
     fn clear_unseen(&mut self, seen_ids: &HashSet<EntryId>) -> bool {
@@ -161,31 +232,93 @@ impl FileProviders {
     }
 }
 
-fn tick(app: &mut App, tx: &mut Tx) -> bool {
-    if app.file_providers.timer.is_none() {
+fn present_entry(
+    hub: &Hub,
+    presented: &mut HashMap<EntryId, Presented>,
+    next_version: &mut u64,
+    id: EntryId,
+    path: &str,
+) -> bool {
+    let badges = hub.badges(path);
+    let description = badges
+        .iter()
+        .map(|b| format!("{}: {}", b.provider, b.description))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let first = badges.first();
+    let badge_key = first.map(|b| (b.provider.to_owned(), b.icon_id.to_owned()));
+    let badge = first.map(|b| b.pixels.clone());
+    if badge_key.is_none() && description.is_empty() {
+        return presented
+            .remove(&id)
+            .is_some_and(|entry| entry.is_decorated());
+    }
+    let entry = presented.entry(id).or_default();
+    if entry.badge_key == badge_key && entry.description == description {
         return false;
     }
-    let mut effects = Vec::new();
-    app.file_providers.hub.drain(&mut effects);
-    if app.file_providers.hub.idle() {
-        app.file_providers.stop_timer();
+    *next_version += 1;
+    entry.version = *next_version;
+    entry.badge_key = badge_key;
+    entry.badge = badge;
+    entry.description = description;
+    true
+}
+
+fn tick_shared(shared: &Rc<RefCell<SharedHub>>) -> bool {
+    let (idle, effects, windows) = {
+        let mut state = shared.borrow_mut();
+        if state.timer.is_none() {
+            return false;
+        }
+        let windows = state.live_windows();
+        if windows.is_empty() {
+            state.stop_timer();
+            return false;
+        }
+        let mut effects = Vec::new();
+        state.hub.drain(&mut effects);
+        let idle = state.hub.idle();
+        if idle {
+            state.stop_timer();
+        }
+        (idle, effects, windows)
+    };
+    dispatch_effects(effects, &windows);
+    for (_, later) in &windows {
+        later.then(move |app, tx| sync_window(app, idle, tx));
+    }
+    crate::host::queues::wake_pending();
+    !idle
+}
+
+fn dispatch_effects(effects: Vec<TargetedEffect>, windows: &[(u64, Later<App>)]) {
+    for TargetedEffect { owner, effect } in effects {
+        if let Some((_, later)) = windows.iter().find(|(id, _)| *id == owner) {
+            later.then(move |app, tx| apply_effects(app, vec![effect], tx));
+        }
+    }
+}
+
+fn sync_window(app: &mut App, idle: bool, _tx: &mut Tx) -> bool {
+    if idle {
         let cleared = app.file_providers.clear_all_presentations();
-        let menu_changed = refresh_open_menu(app, &mut effects);
-        let showed = apply_effects(app, effects, tx);
-        return cleared || menu_changed || showed;
+        let menu_changed = refresh_open_menu(app);
+        return cleared || menu_changed;
     }
     let visible = visible_native_entries(app);
     let paths: Vec<String> = visible.iter().map(|(_, p)| p.clone()).collect();
     app.file_providers
+        .shared
+        .borrow_mut()
         .hub
-        .request_missing_decorations(&paths, &mut effects);
+        .request_missing_decorations(&paths);
     let dec_changed = app.file_providers.update_presentations(&visible);
-    let menu_changed = refresh_open_menu(app, &mut effects);
-    let showed = apply_effects(app, effects, tx);
-    dec_changed || menu_changed || showed
+    let menu_changed = refresh_open_menu(app);
+    dec_changed || menu_changed
 }
 
-fn refresh_open_menu(app: &mut App, effects: &mut Vec<Effect>) -> bool {
+fn refresh_open_menu(app: &mut App) -> bool {
     if !app.menu.state.is_open() {
         app.file_providers.open_menu.clear();
         return false;
@@ -193,8 +326,11 @@ fn refresh_open_menu(app: &mut App, effects: &mut Vec<Effect>) -> bool {
     let Some(key) = app.file_providers.open_menu.key().cloned() else {
         return false;
     };
-    let result = app.file_providers.hub.menu(&key, effects);
-    let built = menus::build_sections_and_leaves(&app.file_providers.hub.providers, result);
+    let built = {
+        let mut shared = app.file_providers.shared.borrow_mut();
+        let result = shared.hub.menu(&key);
+        menus::build_sections_and_leaves(&shared.hub.providers, result)
+    };
     let slot = app.menu.provider_slot();
     app.file_providers
         .open_menu
@@ -290,19 +426,19 @@ pub(crate) fn begin_menu(
     app: &mut App,
     paths: Option<Vec<PathBuf>>,
     background: bool,
-    tx: &mut Tx,
+    _tx: &mut Tx,
 ) -> Vec<Section> {
     app.file_providers.ensure_started();
     let key = paths.and_then(|paths| menus::menu_key(&paths, background));
-    let mut effects = Vec::new();
-    let initial = match &key {
-        Some(k) => app.file_providers.hub.menu(k, &mut effects),
-        None => Vec::new(),
+    let built = {
+        let mut shared = app.file_providers.shared.borrow_mut();
+        let initial = match &key {
+            Some(k) => shared.hub.menu(k),
+            None => Vec::new(),
+        };
+        menus::build_sections_and_leaves(&shared.hub.providers, initial)
     };
-    let built = menus::build_sections_and_leaves(&app.file_providers.hub.providers, initial);
-    let sections = app.file_providers.open_menu.begin(key, built);
-    apply_effects(app, effects, tx);
-    sections
+    app.file_providers.open_menu.begin(key, built)
 }
 
 /// Dispatches an activated `"provider:<idx>:<id>"` item from the context menu.
@@ -310,26 +446,55 @@ pub(crate) fn activate_menu_action(app: &mut App, action: &str, tx: &mut Tx) {
     let Some(chosen) = app.file_providers.open_menu.take_activation(action) else {
         return;
     };
-    if chosen.provider >= app.file_providers.hub.providers.len() {
-        return;
+    let owner = app.file_providers.slot_id;
+    let immediate = {
+        let mut shared = app.file_providers.shared.borrow_mut();
+        if chosen.provider >= shared.hub.providers.len() {
+            return;
+        }
+        let mut req = request("activate", chosen.paths, chosen.background);
+        req.action = Some(chosen.action_id);
+        req.context = chosen.context;
+        shared.hub.send(
+            chosen.provider,
+            req,
+            Pending::Activate(chosen.provider, owner),
+        )
+    };
+    SharedHub::start_timer(&app.file_providers.shared);
+    if let Some(TargetedEffect { effect, .. }) = immediate {
+        apply_effects(app, vec![effect], tx);
     }
-    let mut req = request("activate", chosen.paths, chosen.background);
-    req.action = Some(chosen.action_id);
-    req.context = chosen.context;
-    let effect =
-        app.file_providers
-            .hub
-            .send(chosen.provider, req, Pending::Activate(chosen.provider));
-    app.file_providers.start_timer();
-    apply_effects(app, effect.into_iter().collect(), tx);
 }
 
 /// Stops running providers and rediscovers registrations under the providers config directory.
 pub(crate) fn reload(app: &mut App) {
     app.file_providers.ensure_started();
-    app.file_providers.hub.reload(spawn_discovery());
+    let self_id = app.file_providers.slot_id;
+    let others = {
+        let mut shared = app.file_providers.shared.borrow_mut();
+        shared.hub.reload(spawn_discovery());
+        shared.live_windows()
+    };
+    SharedHub::start_timer(&app.file_providers.shared);
     app.file_providers.clear_all_presentations();
-    app.file_providers.start_timer();
+    for (id, later) in others {
+        if id != self_id {
+            later.then(|other, _| other.file_providers.clear_all_presentations());
+        }
+    }
+    crate::host::queues::wake_pending();
+}
+
+/// Stops the shared hub's timer and provider clients when the process shuts down.
+pub(crate) fn shutdown() {
+    let existing = SHARED_HUB.with(|cell| cell.borrow().upgrade());
+    if let Some(shared) = existing
+        && let Ok(mut state) = shared.try_borrow_mut()
+    {
+        state.stop_timer();
+        state.hub.shutdown();
+    }
 }
 
 pub(crate) fn badge_version(app: &App, id: EntryId) -> u64 {
@@ -371,11 +536,14 @@ impl Part for FileProviders {
     const SCOPE: Scope = Scope::Window;
 
     fn new(setup: &Setup<'_>) -> Self {
+        let slot_id = next_slot_id();
+        let shared = shared_hub();
+        shared
+            .borrow_mut()
+            .register_window(slot_id, setup.later.downgrade());
         Self {
-            later: setup.later.clone(),
-            started: false,
-            timer: None,
-            hub: Hub::new(),
+            slot_id,
+            shared,
             open_menu: OpenMenu::default(),
             presented: HashMap::new(),
             next_version: 0,

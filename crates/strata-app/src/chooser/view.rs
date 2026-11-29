@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{
-    Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Placement, Select,
-    SelectAppearance, Spinner,
-};
+use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Spinner};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
@@ -19,6 +18,7 @@ use super::{
     download::DownloadProgress,
     image_conversion,
     options::ChoiceControl,
+    select::{IndexedSelect, SelectHandlers, build_indexed_select},
     state::{self, ActiveChooser},
 };
 use crate::{
@@ -225,34 +225,34 @@ fn build_filter_select(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>)
         .iter()
         .map(|f| f.portal.label.clone())
         .collect();
-    let current = active
-        .filter_selected
-        .and_then(|idx| labels.get(idx))
-        .map(String::as_str);
     let filter_title = tr("chooser.filter");
-    let select = Select::new("chooser-filter", &labels)
-        .appearance(SelectAppearance::Field)
-        .width(200.0)
-        .placement(Placement::TopStart)
-        .label(filter_title.clone())
-        .current(current)
-        .open(active.filter_open)
-        .on_toggle(|app: &mut App| {
-            if let Some(active) = app.chooser.active.as_mut() {
-                let next = !active.filter_open;
-                active.dismiss_dropdown();
-                active.filter_open = next;
-            }
-        })
-        .on_close(|app: &mut App| {
-            if let Some(active) = app.chooser.active.as_mut() {
-                active.filter_open = false;
-            }
-        })
-        .on_choose(|app: &mut App, chosen: &str, tx: &mut Tx| {
-            super::choose_filter(app, chosen, tx);
-        })
-        .build(&look.kit, layer);
+    let select = build_indexed_select(
+        IndexedSelect {
+            key: "chooser-filter".to_owned(),
+            label: filter_title.clone(),
+            width: 200.0,
+            options: &labels,
+            selected: active.filter_selected,
+            open: active.filter_open,
+        },
+        SelectHandlers {
+            on_toggle: Box::new(|app: &mut App| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    let next = !active.filter_open;
+                    active.dismiss_dropdown();
+                    active.filter_open = next;
+                }
+            }),
+            on_close: Rc::new(|app: &mut App| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    active.filter_open = false;
+                }
+            }),
+            on_choose: Rc::new(super::choose_filter),
+        },
+        &look.kit,
+        layer,
+    );
     Some(labeled_row(look, &filter_title, select))
 }
 
@@ -274,30 +274,35 @@ fn build_choice_control(
             open,
         } => {
             let labels: Vec<String> = options.iter().map(|(_, text)| text.clone()).collect();
-            let current = labels.get(*selected).map(String::as_str);
-            let select = Select::new(format!("chooser-choice-{id}"), &labels)
-                .appearance(SelectAppearance::Field)
-                .width(180.0)
-                .placement(Placement::TopStart)
-                .label(label.clone())
-                .current(current)
-                .open(*open)
-                .on_toggle(move |app: &mut App| {
-                    if let Some(active) = app.chooser.active.as_mut() {
-                        active.toggle_choice_list(idx);
-                    }
-                })
-                .on_close(move |app: &mut App| {
-                    if let Some(choice) = choice_at(app, idx) {
-                        choice.set_open(false);
-                    }
-                })
-                .on_choose(move |app: &mut App, chosen: &str, _tx: &mut Tx| {
-                    if let Some(choice) = choice_at(app, idx) {
-                        choice.choose(chosen);
-                    }
-                })
-                .build(&look.kit, layer);
+            let select = build_indexed_select(
+                IndexedSelect {
+                    key: format!("chooser-choice-{idx}-{id}"),
+                    label: label.clone(),
+                    width: 180.0,
+                    options: &labels,
+                    selected: Some(*selected),
+                    open: *open,
+                },
+                SelectHandlers {
+                    on_toggle: Box::new(move |app: &mut App| {
+                        if let Some(active) = app.chooser.active.as_mut() {
+                            active.toggle_choice_list(idx);
+                        }
+                    }),
+                    on_close: Rc::new(move |app: &mut App| {
+                        if let Some(choice) = choice_at(app, idx) {
+                            choice.set_open(false);
+                        }
+                    }),
+                    on_choose: Rc::new(move |app: &mut App, option_idx: usize, _tx: &mut Tx| {
+                        if let Some(choice) = choice_at(app, idx) {
+                            choice.choose_index(option_idx);
+                        }
+                    }),
+                },
+                &look.kit,
+                layer,
+            );
             labeled_row(look, label, select)
         }
     }
@@ -316,7 +321,7 @@ fn build_choice_check(idx: usize, (id, label, checked): (&str, &str, bool), look
             }
         })
         .build(&look.kit)
-        .key(format!("chooser-choice-{id}"))
+        .key(format!("chooser-choice-{idx}-{id}"))
 }
 
 fn labeled_row(look: &Look, title: &str, control: El) -> El {

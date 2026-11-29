@@ -113,7 +113,7 @@ pub(super) fn close_other_windows(except_id: u64) {
             false
         });
     }
-    crate::host::windowed::wake_pending();
+    crate::host::queues::wake_pending();
 }
 
 pub(super) fn begin_restart() -> bool {
