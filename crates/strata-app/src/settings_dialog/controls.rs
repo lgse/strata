@@ -720,25 +720,49 @@ fn choice_menu_key(
         tx.focus(anchor.to_owned(), true);
         return true;
     }
-    let Some(last) = stops.len().checked_sub(1) else {
-        return false;
-    };
-    let at = tx
-        .focused()
-        .and_then(|focused| stops.iter().position(|stop| stop == focused));
-    let next = if press.is(DOWN) || press.is(FOCUS_NEXT) {
-        at.map_or(0, |i| if i == last { 0 } else { i + 1 })
-    } else if press.is(UP) || press.is(FOCUS_PREVIOUS) {
-        at.map_or(last, |i| if i == 0 { last } else { i - 1 })
-    } else if press.is(HOME_KEY) {
-        0
-    } else if press.is(END_KEY) {
-        last
-    } else {
+    let Some(next) = next_choice_stop(&press, tx.focused(), stops) else {
         return false;
     };
     tx.focus(stops[next].clone(), true);
     true
+}
+
+fn next_choice_stop(
+    press: &strata_desktop::keys::KeyPress,
+    focused: Option<&str>,
+    stops: &[String],
+) -> Option<usize> {
+    let last = stops.len().checked_sub(1)?;
+    let count = stops.len();
+    let at = focused.and_then(|f| stops.iter().position(|stop| stop == f));
+    Some(match choice_step(press)? {
+        ChoiceStep::First => 0,
+        ChoiceStep::Last => last,
+        ChoiceStep::Next => at.map_or(0, |i| (i + 1) % count),
+        ChoiceStep::Back => at.map_or(last, |i| (i + last) % count),
+    })
+}
+
+#[derive(Clone, Copy)]
+enum ChoiceStep {
+    Next,
+    Back,
+    First,
+    Last,
+}
+
+fn choice_step(press: &strata_desktop::keys::KeyPress) -> Option<ChoiceStep> {
+    if press.is(DOWN) || press.is(FOCUS_NEXT) {
+        Some(ChoiceStep::Next)
+    } else if press.is(UP) || press.is(FOCUS_PREVIOUS) {
+        Some(ChoiceStep::Back)
+    } else if press.is(HOME_KEY) {
+        Some(ChoiceStep::First)
+    } else if press.is(END_KEY) {
+        Some(ChoiceStep::Last)
+    } else {
+        None
+    }
 }
 
 pub(super) struct SearchField {

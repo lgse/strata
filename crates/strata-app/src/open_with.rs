@@ -285,7 +285,7 @@ fn list_key_pressed(app: &mut App, index: usize, ev: &KeyEvent, tx: &mut Tx) -> 
     if press.is(UP) {
         return step_focused_row(app, index, false, tx);
     }
-    redirect_list_typing(app, &press, tx)
+    redirect_list_typing(app, &press, ev, tx)
 }
 
 fn handle_list_escape(app: &mut App, tx: &mut Tx) -> bool {
@@ -326,26 +326,47 @@ fn step_focused_row(app: &mut App, index: usize, down: bool, tx: &mut Tx) -> boo
     true
 }
 
-fn redirect_list_typing(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
+fn redirect_list_typing(app: &mut App, press: &KeyPress, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(form) = app.open_with.form.as_mut() else {
         return false;
     };
     let generation = form.generation;
-    if press.is(BACKSPACE.ignoring(Modifiers::SHIFT_MASK)) {
-        let mut next = form.search.text.clone();
-        next.pop();
-        form.search.replace_text(next);
-    } else if let Some(ch) = press.text() {
-        let mut next = form.search.text.clone();
-        next.push(ch);
-        form.search.replace_text(next);
-    } else {
+    if !apply_list_typing(&mut form.search.text, press, ev) {
         return false;
     }
+    let updated = form.search.text.clone();
+    form.search.replace_text(updated);
     form.search.focused = true;
     form.sync_selection();
     tx.focus(view::search_key(generation), true);
     true
+}
+
+fn apply_list_typing(text: &mut String, press: &KeyPress, ev: &KeyEvent) -> bool {
+    if press.is(BACKSPACE.ignoring(Modifiers::SHIFT_MASK)) {
+        text.pop();
+        return true;
+    }
+    if let Some(ch) = press.text() {
+        text.push(ch);
+        return true;
+    }
+    if let Some(committed) = committed_text(press, ev) {
+        text.push_str(committed);
+        return true;
+    }
+    false
+}
+
+fn committed_text<'a>(press: &KeyPress, ev: &'a KeyEvent) -> Option<&'a str> {
+    let command_mods = Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK;
+    if press.modifiers().intersects(command_mods) {
+        return None;
+    }
+    let rune::Key::Text(text) = &ev.key else {
+        return None;
+    };
+    (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text.as_str())
 }
 
 fn submit(app: &mut App, _: &mut Tx) {

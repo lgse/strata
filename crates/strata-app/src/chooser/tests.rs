@@ -637,6 +637,12 @@ fn chooser_name_field_honors_structural_escape_alias() {
             });
             idle(&mut host);
 
+            press(&mut host, Key::Escape, ctrl());
+            assert!(
+                chosen.borrow().is_none(),
+                "Ctrl+Escape in chooser name field must not cancel the chooser"
+            );
+
             press(&mut host, Key::Text("[".into()), ctrl());
             assert!(
                 matches!(chosen.borrow().as_ref(), Some(Err(_))),

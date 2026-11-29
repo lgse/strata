@@ -7,7 +7,10 @@ use strata_components::dialog::{
     keep_words_whole,
 };
 use strata_core::i18n::tr;
-use strata_desktop::keys::bindings::{ENTER_ANY_SHIFT, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS};
+use strata_desktop::keys::{
+    KeyPress,
+    bindings::{ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS},
+};
 use strata_kit::{icons::IconName, look::Look};
 
 use crate::{
@@ -172,10 +175,17 @@ impl MessageKeys {
         }
     }
 
+    fn should_dismiss(&self, press: &KeyPress) -> bool {
+        if press.is(ESCAPE_ANY_SHIFT) {
+            return true;
+        }
+        self.enter_dismisses && press.is(ENTER_ANY_SHIFT)
+    }
+
     fn handle(&self, app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
         let at = Situation::of(app, tx);
         let press = commands::read(app, event, &at, tx).untyped();
-        if press.is(ESCAPE_ANY) || (self.enter_dismisses && press.is(ENTER_ANY_SHIFT)) {
+        if self.should_dismiss(&press) {
             (self.dismiss)(app, tx);
         } else if press.is(FOCUS_NEXT) {
             self.cycle(false, tx);

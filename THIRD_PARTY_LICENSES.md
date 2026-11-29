@@ -128,10 +128,41 @@ The source distribution retains this notice for builds that enable RAR support.
 
 Strata's UI stack links `rune`, `rune-kit`, and `rune-fx` from this pinned git revision.
 `rune` also embeds PNG cursor images derived from Chromium's Windows cursor resources
-(<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`,
-Copyright 2015 The Chromium Authors, BSD-3-Clause), including the 11 middle-click
-autoscroll pan cursors compiled on Linux (`crates/rune/src/input/cursor/*.png`;
-full notice in Rune's `THIRD_PARTY_NOTICES.md`).
+(<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`),
+including the 11 middle-click autoscroll pan cursors compiled on Linux
+(`crates/rune/src/input/cursor/*.png`). Because binary release archives and packages
+ship this document rather than Rune's repository files, Chromium's BSD-3-Clause notice
+is reproduced in full below:
+
+```text
+Copyright 2015 The Chromium Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ### Patched upstream crates in Rune
 
@@ -186,17 +217,54 @@ crate starts from the published upstream version and applies the matching patch 
   <https://github.com/RazrFalcon/tiny-skia/tree/master/path>, Copyright 2011 Google
   Inc. and 2020 Yevhenii Reizner, BSD-3-Clause): pulled in by `rune-text`; restores
   Skia's conic splitting and stroker steps for icon coverage, and renames the package
-  so it does not collide with crates.io `tiny-skia-path` used by `resvg`.
+  so it does not collide with crates.io `tiny-skia-path` used by `resvg`. Full
+  BSD-3-Clause notice:
+
+```text
+Copyright (c) 2011 Google Inc. All rights reserved.
+Copyright (c) 2020 Yevhenii Reizner All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ### `@pierre/highlights` (via `rune-highlights`)
 
 - Package: `@pierre/highlights` 0.2.0 (`dist/highlights.wasm`)
 - Copyright: 2025 Pierre Computer Company
-- License: Apache License 2.0 (`rune-highlights` crate code is MIT; package metadata
-  declares `MIT AND Apache-2.0`)
+- License: Apache License, Version 2.0 (`rune-highlights` crate code is MIT; package
+  metadata declares `MIT AND Apache-2.0`; standard Apache-2.0 license text is also
+  in [`data/licenses/MathJax-Apache-2.0.txt`](data/licenses/MathJax-Apache-2.0.txt)
+  and at <https://www.apache.org/licenses/LICENSE-2.0>)
 - Vendored asset in Rune: `crates/rune-highlights/vendor/highlights.wasm` (SHA-256
-  `cf5fc4d83e7c1ddab19d163de096f787f87efe61504909aa469434f61ef51e2e`), with its full
-  license text in `crates/rune-highlights/vendor/LICENSE.md`
+  `cf5fc4d83e7c1ddab19d163de096f787f87efe61504909aa469434f61ef51e2e`), accompanied by
+  the Apache License 2.0 text and `Copyright 2025 Pierre Computer Company` notice in
+  Rune's `crates/rune-highlights/vendor/LICENSE.md`
 
 `rune-kit` enables its `syntax` feature by default, pulling in `rune-highlights`
 0.0.1. At build time, `crates/rune-highlights/build.rs` translates

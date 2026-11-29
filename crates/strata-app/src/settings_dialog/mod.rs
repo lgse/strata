@@ -239,6 +239,51 @@ pub(crate) struct SettingsDialog {
     restart_hook: Option<std::rc::Rc<dyn Fn() -> bool>>,
 }
 
+struct InitialFields {
+    workers: NumberFieldState,
+    video_start: NumberFieldState,
+    text_size: NumberFieldState,
+    roundness: NumberFieldState,
+    scrollbar_hover_width: slider_field::SliderFieldState,
+}
+
+impl InitialFields {
+    fn from_preferences(prefs: &Preferences) -> Self {
+        Self {
+            workers: NumberFieldState::new(
+                prefs.thumbnail_workers as f64,
+                Range::new(1.0, 16.0, 1.0),
+            ),
+            video_start: NumberFieldState::new(
+                f64::from(prefs.preview_video_start),
+                Range::new(0.0, f64::from(MAX_PREVIEW_VIDEO_START), 5.0),
+            ),
+            text_size: NumberFieldState::new(
+                f64::from(prefs.text_size.root_font_px()),
+                Range::new(f64::from(TextSize::MIN), f64::from(TextSize::MAX), 1.0),
+            ),
+            roundness: NumberFieldState::new(
+                f64::from(prefs.corner_roundness.percent()),
+                Range::new(
+                    f64::from(CornerRoundness::MIN),
+                    f64::from(CornerRoundness::MAX),
+                    f64::from(CornerRoundness::STEP),
+                ),
+            ),
+            scrollbar_hover_width: slider_field::SliderFieldState::new(
+                f64::from(prefs.scrollbar_hover_width.get()),
+                Range::new(
+                    f64::from(ScrollbarHoverWidth::MIN),
+                    f64::from(ScrollbarHoverWidth::MAX),
+                    1.0,
+                )
+                .page(4.0),
+                " px",
+            ),
+        }
+    }
+}
+
 impl SettingsDialog {
     fn from_preferences(prefs: &Preferences, later: crate::slots::Later<App>) -> Self {
         let locale = rust_i18n::locale().to_string();
@@ -248,34 +293,7 @@ impl SettingsDialog {
             udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
         };
         let index = search_index::build_index(1, avail);
-        let workers =
-            NumberFieldState::new(prefs.thumbnail_workers as f64, Range::new(1.0, 16.0, 1.0));
-        let video_start = NumberFieldState::new(
-            f64::from(prefs.preview_video_start),
-            Range::new(0.0, f64::from(MAX_PREVIEW_VIDEO_START), 5.0),
-        );
-        let text_size = NumberFieldState::new(
-            f64::from(prefs.text_size.root_font_px()),
-            Range::new(f64::from(TextSize::MIN), f64::from(TextSize::MAX), 1.0),
-        );
-        let roundness = NumberFieldState::new(
-            f64::from(prefs.corner_roundness.percent()),
-            Range::new(
-                f64::from(CornerRoundness::MIN),
-                f64::from(CornerRoundness::MAX),
-                f64::from(CornerRoundness::STEP),
-            ),
-        );
-        let scrollbar_hover_width = slider_field::SliderFieldState::new(
-            f64::from(prefs.scrollbar_hover_width.get()),
-            Range::new(
-                f64::from(ScrollbarHoverWidth::MIN),
-                f64::from(ScrollbarHoverWidth::MAX),
-                1.0,
-            )
-            .page(4.0),
-            " px",
-        );
+        let fields = InitialFields::from_preferences(prefs);
         Self {
             open: false,
             page: PageId::General,
@@ -285,11 +303,11 @@ impl SettingsDialog {
             search: SettingsSearchState::new(),
             index,
             indexed_locale: locale,
-            workers,
-            video_start,
-            text_size,
-            roundness,
-            scrollbar_hover_width,
+            workers: fields.workers,
+            video_start: fields.video_start,
+            text_size: fields.text_size,
+            roundness: fields.roundness,
+            scrollbar_hover_width: fields.scrollbar_hover_width,
             transparency: transparency_section::TransparencySliders::new(),
             theme_query: TextEdit::default(),
             theme_filter: appearance_page::ThemeFilter::All,
@@ -916,7 +934,7 @@ fn nav_button_body(
         .color(colors.icon)
         .a11y_hidden();
     if compact {
-        return el()
+        let mut body = el()
             .role("button")
             .label(tr(entry.accessible))
             .help(tr(entry.label))
@@ -924,6 +942,10 @@ fn nav_button_body(
             .size(40.0, 40.0)
             .center()
             .child(glyph);
+        if show_badge {
+            body = body.child(nav_badge_dot(kit, entry.key).pin(None, Some(6.0), Some(6.0), None));
+        }
+        return body;
     }
     let mut body = row()
         .role("button")
@@ -956,14 +978,17 @@ fn nav_button_body(
                 ),
         );
     if show_badge {
-        body = body.child(
-            el().size(6.0, 6.0)
-                .radius(3.0)
-                .fill(kit.c.icon_accent)
-                .a11y_hidden(),
-        );
+        body = body.child(nav_badge_dot(kit, entry.key));
     }
     body
+}
+
+fn nav_badge_dot(kit: &rune_kit::Kit, page_key: &str) -> El {
+    el().key(format!("settings-nav-{page_key}-badge"))
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .fill(kit.c.icon_accent)
+        .a11y_hidden()
 }
 
 fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {

@@ -315,12 +315,20 @@ fn window(g: &Gallery, look: &Look) -> El {
         .child(row().w_full().grow(1.0).child(listing).child(side))
 }
 
+fn gallery_dialog(
+    key: &str,
+    title: &str,
+    on_dismiss: impl Fn(&mut Gallery) + 'static,
+) -> StrataDialog<Gallery> {
+    StrataDialog::new(key, title, on_dismiss).close_label("Close dialog")
+}
+
 fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups: &mut Vec<El>) {
     let d = &g.c15;
     let open = d.open;
     let kit = &look.kit;
 
-    StrataDialog::new("c15-basic", "Connection lost", dismissed)
+    gallery_dialog("c15-basic", "Connection lost", dismissed)
         .open(open == Some(Open::Basic))
         .reduced_motion(reduced)
         .subtitle("smb://nas.local/projects")
@@ -333,7 +341,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .primary("Reconnect", |g: &mut Gallery| finish(g, "Reconnected"))
         .build(look, layer);
 
-    StrataDialog::new("c15-danger", "Permanently delete 3 items?", dismissed)
+    gallery_dialog("c15-danger", "Permanently delete 3 items?", dismissed)
         .open(open == Some(Open::Danger))
         .reduced_motion(reduced)
         .subtitle("3 items · 4.2 MB will be permanently deleted")
@@ -353,7 +361,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .initial_focus(Focus::Primary)
         .build(look, layer);
 
-    StrataDialog::new("c15-error", "Couldn't delete 1 item", dismissed)
+    gallery_dialog("c15-error", "Couldn't delete 1 item", dismissed)
         .open(open == Some(Open::Error))
         .reduced_motion(reduced)
         .subtitle("photo.raw")
@@ -366,7 +374,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
 
     form(d, look, open == Some(Open::Form), reduced, layer, popups);
 
-    StrataDialog::new("c15-conflict", "Replace photo.raw?", dismissed)
+    gallery_dialog("c15-conflict", "Replace photo.raw?", dismissed)
         .open(open == Some(Open::Conflict))
         .reduced_motion(reduced)
         .subtitle("A file with this name already exists in Pictures.")
@@ -377,7 +385,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .initial_focus(Focus::Secondary)
         .build(look, layer);
 
-    StrataDialog::new("c15-small", "Review leftovers", dismissed)
+    gallery_dialog("c15-small", "Review leftovers", dismissed)
         .open(open == Some(Open::Small))
         .reduced_motion(reduced)
         .subtitle("40 folders left by apps you removed")
@@ -395,7 +403,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         })
         .build(look, layer);
 
-    StrataDialog::new("c15-progress", "Copying 1,204 files", |g: &mut Gallery| {
+    gallery_dialog("c15-progress", "Copying 1,204 files", |g: &mut Gallery| {
         finish(g, "Moved to the dock")
     })
     .open(open == Some(Open::Progress))
@@ -435,7 +443,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         )
         .build(look, layer);
 
-    StrataDialog::new("c15-return", "Move 3 items to Trash?", dismissed)
+    gallery_dialog("c15-return", "Move 3 items to Trash?", dismissed)
         .open(open == Some(Open::Return))
         .reduced_motion(reduced)
         .subtitle("They can be restored from Trash.")
@@ -448,7 +456,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .return_focus("c15-cursor")
         .build(look, layer);
 
-    StrataDialog::new("c15-take", "Edit the path?", dismissed)
+    gallery_dialog("c15-take", "Edit the path?", dismissed)
         .open(open == Some(Open::Take))
         .reduced_motion(reduced)
         .message("The path field takes focus as this dialog closes.")
@@ -472,7 +480,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
             .build(kit)
             .key("c15-outer-permissions")
     };
-    StrataDialog::new("c15-outer", "Properties", dismissed)
+    gallery_dialog("c15-outer", "Properties", dismissed)
         .open(open == Some(Open::Outer))
         .reduced_motion(reduced)
         .subtitle("notes.md")
@@ -481,7 +489,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .secondary("Close", |g: &mut Gallery| finish(g, "Closed"))
         .build(look, layer);
 
-    StrataDialog::new("c15-inner", "Change permissions?", |g: &mut Gallery| {
+    gallery_dialog("c15-inner", "Change permissions?", |g: &mut Gallery| {
         g.c15.inner = false
     })
     .open(open == Some(Open::Outer) && d.inner)
@@ -530,7 +538,7 @@ fn form(
         n => format!("{n} lines"),
     };
 
-    StrataDialog::new("c15-form", "Connect to Server", dismissed)
+    gallery_dialog("c15-form", "Connect to Server", dismissed)
         .open(open)
         .reduced_motion(reduced)
         .subtitle("Browse files on another computer")

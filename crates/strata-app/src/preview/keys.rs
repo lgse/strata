@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Tx};
+use rune::{KeyEvent, Tx};
 use strata_components::contract::EntryId;
 use strata_core::model::FileEntry;
 use strata_desktop::keys::{
@@ -401,9 +401,9 @@ pub(super) fn find_keys_in(tenxer: bool) -> fn(&KeyEvent) -> bool {
 }
 
 fn default_find_key(ev: &KeyEvent) -> bool {
-    crate::commands::read_pressed_logically(ev).is(FIND_IN_PREVIEW)
+    crate::commands::read_pressed_logically(ev).is(FIND_IN_PREVIEW.in_map(Map::Default))
 }
 
 fn tenxer_find_key(ev: &KeyEvent) -> bool {
-    matches!(&ev.key, Key::Text(s) if s == "/") && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd
+    crate::commands::read_pressed_logically(ev).is(FIND_IN_PREVIEW.in_map(Map::Tenxer))
 }

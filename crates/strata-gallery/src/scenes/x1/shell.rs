@@ -243,6 +243,7 @@ fn volumes_dialog<S: 'static>(
     let mut dialog = StrataDialog::new("x1-volumes", "Mounted volumes", close)
         .open(w.volumes_open)
         .reduced_motion(reduced)
+        .close_label("Close dialog")
         .icon(IconName::Drive)
         .subtitle("Listed by GIO on the GLib bridge")
         .secondary("Refresh", move |s: &mut S| (hooks.on_volumes)(s))

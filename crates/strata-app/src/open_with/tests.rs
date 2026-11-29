@@ -433,3 +433,115 @@ fn open_with_keys_follow_structural_bindings_and_keep_typing_unaliased() {
         },
     );
 }
+
+fn focus_row0(host: &mut Offscreen) {
+    let row0 = super::view::row_key(
+        host.app().open_with.form.as_ref().expect("form").generation,
+        0,
+    );
+    let expected = row0.clone();
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        if let Some(form) = app.open_with.form.as_mut() {
+            form.search.focused = false;
+        }
+        tx.focus(row0, true);
+    });
+    while host.turn() {}
+    assert_eq!(
+        host.runtime().presented_focus_key(),
+        Some(expected.as_str()),
+        "row 0 holds focus before list typing"
+    );
+}
+
+fn search_text(host: &Offscreen) -> String {
+    host.app()
+        .open_with
+        .form
+        .as_ref()
+        .expect("form")
+        .search
+        .text
+        .clone()
+}
+
+#[test]
+fn list_typing_preserves_multi_codepoint_commits_and_ignores_modified_or_control_text() {
+    crate::test_support::hosted(
+        MODULE,
+        "list_typing_preserves_multi_codepoint_commits_and_ignores_modified_or_control_text",
+        |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            open_chooser_for_todo(&mut host, folder.path());
+
+            focus_row0(&mut host);
+            host.runtime().key(KeyEvent {
+                key: Key::Text("code".into()),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            });
+            while host.turn() {}
+            assert_eq!(
+                search_text(&host),
+                "",
+                "Ctrl-modified multi-codepoint text is ignored"
+            );
+
+            press_key(&mut host, Key::Text("a\nb".into()));
+            assert_eq!(
+                search_text(&host),
+                "",
+                "text containing control characters is ignored"
+            );
+
+            press_key(&mut host, Key::Text("日本語".into()));
+            assert_eq!(
+                search_text(&host),
+                "日本語",
+                "multi-codepoint IME commit redirects to search"
+            );
+
+            press_key(&mut host, Key::Escape);
+            assert_eq!(search_text(&host), "");
+            focus_row0(&mut host);
+            press_key(&mut host, Key::Text("e\u{0301}".into()));
+            assert_eq!(
+                search_text(&host),
+                "e\u{0301}",
+                "decomposed multi-scalar character redirects to search"
+            );
+        },
+    );
+}
+
+#[test]
+fn open_with_dialog_localizes_close_button_label() {
+    crate::test_support::hosted(
+        MODULE,
+        "open_with_dialog_localizes_close_button_label",
+        |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let previous_locale = rust_i18n::locale().to_string();
+            rust_i18n::set_locale("fr");
+            let expected = strata_core::i18n::tr("Close dialog");
+            open_chooser_for_todo(&mut host, folder.path());
+            let generation = host.app().open_with.form.as_ref().expect("form").generation;
+            let close_key = format!("{}-close", super::view::dialog_key(generation));
+            let close_label = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(close_key.as_str()))
+                .and_then(|el| el.label);
+            rust_i18n::set_locale(&previous_locale);
+
+            assert_ne!(expected, "Close dialog");
+            assert_eq!(close_label.as_deref(), Some(expected.as_str()));
+        },
+    );
+}

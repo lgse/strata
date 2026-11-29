@@ -576,6 +576,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
             g.c16.cancelled = None
         })
         .open(true)
+        .close_label("Close dialog")
         .icon(IconName::Info)
         .message(summary.clone())
         .primary("Close", |g: &mut Gallery| g.c16.cancelled = None)

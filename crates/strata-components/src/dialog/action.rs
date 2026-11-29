@@ -130,7 +130,7 @@ impl<S: 'static> StrataDialog<S> {
             default_button: true,
             expose_subtitle: false,
             loading: None,
-            close_label: "Close dialog".into(),
+            close_label: String::new(),
             closable: true,
             dismiss,
         }
