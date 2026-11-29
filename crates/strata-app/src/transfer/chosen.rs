@@ -2,7 +2,7 @@
 
 use strata_core::model::Location;
 
-use super::begin_transfer;
+use super::{TransferRequest, begin_transfer_request};
 use crate::App;
 
 /// Copies or moves `sources` into the folder chosen in the floating chooser.
@@ -12,8 +12,10 @@ pub(crate) fn transfer_to_chosen(
     sources: Vec<Location>,
     move_sources: bool,
 ) {
-    app.transfer.pending_navigate = Some(destination.clone());
-    begin_transfer(app, destination, sources, move_sources);
+    forget_navigation(app);
+    let request =
+        TransferRequest::new(destination, sources, move_sources).navigating_if_unrevealed();
+    begin_transfer_request(app, request);
 }
 
 /// A reveal, a failure, a cancellation or a move to the dock: no navigation follows.

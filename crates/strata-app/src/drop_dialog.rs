@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::collections::VecDeque;
+
 use rune::{El, Tx};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::{
@@ -29,6 +31,12 @@ pub(crate) fn cross_volume_drop_description(volume: VolumeRelation) -> &'static 
     }
 }
 
+struct Queued {
+    destination: Location,
+    sources: Vec<Location>,
+    volume: VolumeRelation,
+}
+
 struct Shown {
     destination: Location,
     sources: Vec<Location>,
@@ -40,6 +48,7 @@ struct Shown {
 pub(crate) struct DropDialog {
     later: Later<App>,
     shown: Option<Shown>,
+    queued: VecDeque<Queued>,
     open: bool,
     opened: u64,
 }
@@ -52,6 +61,7 @@ impl Part for DropDialog {
         Self {
             later: setup.later.clone(),
             shown: None,
+            queued: VecDeque::new(),
             open: false,
             opened: 0,
         }
@@ -62,6 +72,31 @@ impl Part for DropDialog {
             .open
             .then_some(Holds::Modal { field: false })
     }
+}
+
+fn open_prompt(dialog: &mut DropDialog, item: Queued) {
+    dialog.opened += 1;
+    let generation = dialog.opened;
+    dialog.shown = Some(Shown {
+        destination: item.destination,
+        sources: item.sources,
+        volume: item.volume,
+        generation,
+        pending: true,
+    });
+    dialog.open = true;
+}
+
+fn open_next(app: &mut App) -> bool {
+    let dialog = &mut app.drop_dialog;
+    if dialog.open {
+        return false;
+    }
+    let Some(next) = dialog.queued.pop_front() else {
+        return false;
+    };
+    open_prompt(dialog, next);
+    true
 }
 
 /// Opens the `"Copy or move?"` prompt for `sources` dropped onto `destination`.
@@ -75,21 +110,32 @@ pub(crate) fn prompt(
         return;
     }
     let dialog = &mut app.drop_dialog;
-    dialog.opened += 1;
-    let generation = dialog.opened;
-    dialog.shown = Some(Shown {
+    let item = Queued {
         destination,
         sources,
         volume,
-        generation,
-        pending: true,
-    });
-    dialog.open = true;
+    };
+    if dialog.open || !dialog.queued.is_empty() {
+        dialog.queued.push_back(item);
+        if !dialog.open {
+            let later = dialog.later.clone();
+            later.then(|app, _| open_next(app));
+        }
+        return;
+    }
+    open_prompt(dialog, item);
+}
+
+pub(crate) fn is_open(app: &App) -> bool {
+    app.drop_dialog.open
 }
 
 #[cfg(test)]
-pub(crate) fn is_open(app: &App) -> bool {
-    app.drop_dialog.open
+pub(crate) fn shown_destination(app: &App) -> Option<&Location> {
+    app.drop_dialog
+        .open
+        .then(|| app.drop_dialog.shown.as_ref().map(|s| &s.destination))
+        .flatten()
 }
 
 fn restore_listing_focus(app: &mut App, tx: &mut Tx) {
@@ -111,7 +157,9 @@ fn dismiss(app: &mut App) {
     }
     let later = app.drop_dialog.later.clone();
     later.then(|app, tx| {
-        restore_listing_focus(app, tx);
+        if !open_next(app) && !shell::modal_open(app) {
+            restore_listing_focus(app, tx);
+        }
         true
     });
 }
@@ -130,6 +178,7 @@ fn choose(app: &mut App, move_sources: bool) {
     let later = app.drop_dialog.later.clone();
     later.then(move |app, tx| {
         transfer::start_drop_transfer(app, destination, sources, move_sources);
+        let _ = open_next(app);
         if !shell::modal_open(app) {
             restore_listing_focus(app, tx);
         }

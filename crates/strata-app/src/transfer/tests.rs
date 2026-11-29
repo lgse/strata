@@ -14,7 +14,7 @@ use strata_kit::icons::IconName;
 use super::{
     begin_transfer,
     collisions::{TransferCollision, TransferPlan, transfer_conflict_text},
-    dock, paste_destination,
+    dock, paste_destination, transfer_to_chosen,
 };
 use crate::{
     clipboard,
@@ -23,6 +23,7 @@ use crate::{
     error_dialog,
     host::offscreen::Offscreen,
     shell,
+    slots::TabKey,
     test_support::{PATIENCE, hosted, hosted_after, send_key},
 };
 
@@ -358,10 +359,12 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             fixes_inside: true,
         },
         &TransferPlan {
+            origin_tab: TabKey(1),
             destination: local_dest.clone(),
             move_sources: true,
             reveal: true,
             focus: ConflictFocus::Replace,
+            navigate_if_unrevealed: false,
         },
         true,
     );
@@ -386,10 +389,12 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             fixes_inside: false,
         },
         &TransferPlan {
+            origin_tab: TabKey(1),
             destination: local_dest,
             move_sources: false,
             reveal: true,
             focus: ConflictFocus::Replace,
+            navigate_if_unrevealed: false,
         },
         false,
     );
@@ -410,10 +415,12 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             fixes_inside: false,
         },
         &TransferPlan {
+            origin_tab: TabKey(1),
             destination: admin_dest,
             move_sources: false,
             reveal: true,
             focus: ConflictFocus::Replace,
+            navigate_if_unrevealed: false,
         },
         false,
     );
@@ -523,18 +530,6 @@ fn present_report_distinguishes_info_renames_partial_failures_and_more_items() {
                 ],
                 ..TransferReport::default()
             };
-            host.runtime().update(move |app, tx| {
-                assert!(dock::present_report(app, &multi_cause, tx));
-            });
-            let (icon, tone, _, summary, body) =
-                error_dialog::shown_details(host.app()).expect("multi-cause dialog");
-            assert_eq!((icon, tone), (IconName::Info, Tone::Accent));
-            assert_eq!(summary, Some("Names changed for different reasons"));
-            assert!(
-                body.find("too long") < body.find("apart"),
-                "first-appearance order: {body}"
-            );
-
             let partial = TransferReport {
                 kept: vec![KeptItem {
                     location: Location::local(Path::new("/src/locked.txt")),
@@ -544,8 +539,40 @@ fn present_report_distinguishes_info_renames_partial_failures_and_more_items() {
                 ..TransferReport::default()
             };
             host.runtime().update(move |app, tx| {
+                assert!(dock::present_report(app, &multi_cause, tx));
                 assert!(dock::present_report(app, &partial, tx));
             });
+            while host.turn() {}
+            // Queued reports do not overwrite the dialog currently open; Escape advances FIFO.
+            assert_eq!(
+                error_dialog::shown_details(host.app()).map(|d| d.2),
+                Some("10 items were saved under new names")
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            while host.turn() {}
+            let (icon, tone, _, summary, body) =
+                error_dialog::shown_details(host.app()).expect("multi-cause dialog");
+            assert_eq!((icon, tone), (IconName::Info, Tone::Accent));
+            assert_eq!(summary, Some("Names changed for different reasons"));
+            assert!(
+                body.find("too long") < body.find("apart"),
+                "first-appearance order: {body}"
+            );
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            while host.turn() {}
             let (icon, tone, title, summary, body) =
                 error_dialog::shown_details(host.app()).expect("partial-failure dialog");
             assert_eq!((icon, tone), (IconName::Close, Tone::Danger));
@@ -553,6 +580,225 @@ fn present_report_distinguishes_info_renames_partial_failures_and_more_items() {
             assert_eq!(summary, Some("Some items could not be processed"));
             assert!(body.contains("Undo can’t move this item back"), "{body}");
             assert!(body.contains("• “dir”"), "{body}");
+        },
+    );
+}
+
+fn encoded_1x1_image(format: image::ImageFormat) -> Vec<u8> {
+    let pixel = image::RgbaImage::from_pixel(1, 1, image::Rgba([0x12, 0x34, 0x56, 0xff]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    pixel.write_to(&mut out, format).expect("encode test image");
+    out.into_inner()
+}
+
+#[test]
+fn pasting_clipboard_image_saves_png_numbers_collisions_and_converts_non_png() {
+    hosted(
+        MODULE,
+        "pasting_clipboard_image_saves_png_numbers_collisions_and_converts_non_png",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dest = Location::local(temp.path());
+            host.app().open(dest.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+
+            let png_bytes = encoded_1x1_image(image::ImageFormat::Png);
+            let png_for_clip = png_bytes.clone();
+            host.runtime().update(move |app, _| {
+                clipboard::write_test_image(app, png_for_clip);
+            });
+            assert!(clipboard::has_image(host.app()));
+            assert!(clipboard::may_paste(host.app(), &dest));
+            assert!(!clipboard::may_paste(
+                host.app(),
+                &Location::uri("trash:///")
+            ));
+            assert!(!clipboard::may_paste(
+                host.app(),
+                &Location::uri("sftp://host/share")
+            ));
+
+            ctrl_key(&mut host, 'v');
+            let first = temp.path().join("image.png");
+            wait_exists(&mut host, &first, true);
+            assert_eq!(std::fs::read(&first).expect("first png"), png_bytes);
+
+            ctrl_key(&mut host, 'v');
+            let second = temp.path().join("image (1).png");
+            wait_exists(&mut host, &second, true);
+            assert_eq!(std::fs::read(&second).expect("second png"), png_bytes);
+
+            let bmp_bytes = encoded_1x1_image(image::ImageFormat::Bmp);
+            host.runtime().update(move |app, _| {
+                clipboard::write_test_image(app, bmp_bytes);
+            });
+            ctrl_key(&mut host, 'v');
+            let third = temp.path().join("image (2).png");
+            wait_exists(&mut host, &third, true);
+            let converted = std::fs::read(&third).expect("converted png");
+            assert_eq!(
+                image::guess_format(&converted).expect("valid png"),
+                image::ImageFormat::Png
+            );
+        },
+    );
+}
+
+#[test]
+fn hidden_tab_transfer_preparation_completes_and_surfaces_conflicts_without_switching_back() {
+    hosted(
+        MODULE,
+        "hidden_tab_transfer_preparation_completes_and_surfaces_conflicts_without_switching_back",
+        |mut host| {
+            let dir1 = tempfile::tempdir().expect("dir1");
+            let dir2 = tempfile::tempdir().expect("dir2");
+            let note = dir1.path().join("note.txt");
+            let collide = dir1.path().join("collide.txt");
+            let dest1 = dir1.path().join("dest1");
+            let dest2 = dir2.path().join("dest2");
+            std::fs::write(&note, "from-tab1\n").expect("note");
+            std::fs::write(&collide, "new-content\n").expect("collide");
+            std::fs::create_dir(&dest1).expect("dest1");
+            std::fs::create_dir(&dest2).expect("dest2");
+            std::fs::write(dest1.join("collide.txt"), "old-content\n").expect("existing");
+
+            host.app().open(Location::local(dir1.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+            let tab1 = shell::tabs::shown_tab(host.app());
+
+            // Start preparation on tab 1, then immediately switch to a new tab 2 while preparing.
+            let note_loc = Location::local(&note);
+            let dest1_loc = Location::local(&dest1);
+            host.runtime().update(move |app, tx| {
+                begin_transfer(app, dest1_loc, vec![note_loc], false);
+                assert!(shell::tabs::is_busy(app, tab1));
+                assert_eq!(run(app, "tab-new", On::Focus, tx), Outcome::Ran);
+                assert!(shell::tabs::is_busy(app, tab1));
+            });
+            host.app().open(Location::local(dir2.path()));
+            assert_ne!(shell::tabs::shown_tab(host.app()), tab1);
+
+            // Without ever switching back to tab 1, preparation finishes and copies the file.
+            wait_exists(&mut host, &dest1.join("note.txt"), true);
+            assert_eq!(
+                std::fs::read_to_string(dest1.join("note.txt")).expect("copied"),
+                "from-tab1\n"
+            );
+            assert!(!dest2.join("note.txt").exists());
+
+            // Now start a colliding transfer on tab 1 and immediately switch back to tab 2.
+            let tab2 = shell::tabs::shown_tab(host.app());
+            let collide_loc = Location::local(&collide);
+            let dest1_loc = Location::local(&dest1);
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::show(app, tab1, tx));
+                begin_transfer(app, dest1_loc, vec![collide_loc], false);
+                assert!(shell::tabs::show(app, tab2, tx));
+            });
+            assert_eq!(shell::tabs::shown_tab(host.app()), tab2);
+            assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
+            while host.turn() {}
+
+            // Confirming Replace while still on tab 2 dispatches on tab 1's browser.
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(host.run_until(PATIENCE, |_| {
+                std::fs::read_to_string(dest1.join("collide.txt"))
+                    .ok()
+                    .as_deref()
+                    == Some("new-content\n")
+            }));
+            assert!(!dest2.join("collide.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn move_to_chosen_clears_navigation_target_when_no_transfer_starts() {
+    hosted(
+        MODULE,
+        "move_to_chosen_clears_navigation_target_when_no_transfer_starts",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let src = temp.path().join("src");
+            let dest = temp.path().join("dest");
+            let other_dest = temp.path().join("other");
+            std::fs::create_dir(&src).expect("src");
+            std::fs::create_dir(&dest).expect("dest");
+            std::fs::create_dir(&other_dest).expect("other");
+            let alpha = src.join("alpha.txt");
+            let beta = src.join("beta.txt");
+            std::fs::write(&alpha, "a\n").expect("alpha");
+            std::fs::write(&beta, "b\n").expect("beta");
+            std::fs::write(dest.join("alpha.txt"), "existing\n").expect("existing");
+
+            let src_loc = Location::local(&src);
+            host.app().open(src_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total == 2)
+            }));
+            while host.turn() {}
+
+            // 1. Same-folder move is a no-op: must not leave a pending navigation target.
+            let alpha_loc = Location::local(&alpha);
+            let same_dest = src_loc.clone();
+            let alpha_same = alpha_loc.clone();
+            host.runtime().update(move |app, _| {
+                transfer_to_chosen(app, same_dest, vec![alpha_same], true);
+            });
+            while host.turn() {}
+            assert_eq!(host.app().transfer.pending_navigate, None);
+
+            // 2. Refused destination (Trash): must not leave a pending navigation target.
+            let alpha_refused = alpha_loc.clone();
+            host.runtime().update(move |app, _| {
+                transfer_to_chosen(app, Location::uri("trash:///"), vec![alpha_refused], true);
+            });
+            while host.turn() {}
+            assert_eq!(host.app().transfer.pending_navigate, None);
+
+            // 3. Collision cancelled with Escape: must not leave a pending navigation target.
+            let dest_loc = Location::local(&dest);
+            let dest_cancel = dest_loc.clone();
+            let alpha_cancel = alpha_loc.clone();
+            host.runtime().update(move |app, _| {
+                transfer_to_chosen(app, dest_cancel, vec![alpha_cancel], true);
+            });
+            assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
+            while host.turn() {}
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            while host.turn() {}
+            assert!(!conflict_dialog::is_open(host.app()));
+            assert_eq!(host.app().transfer.pending_navigate, None);
+
+            // 4. Subsequent unrelated non-revealing transfer must not navigate to `dest`.
+            let beta_loc = Location::local(&beta);
+            let other_loc = Location::local(&other_dest);
+            host.runtime().update(move |app, _| {
+                super::move_into_group_folder(app, other_loc, vec![beta_loc]);
+            });
+            wait_exists(&mut host, &other_dest.join("beta.txt"), true);
+            assert_eq!(host.app().browser().active_location(), Some(src_loc));
         },
     );
 }

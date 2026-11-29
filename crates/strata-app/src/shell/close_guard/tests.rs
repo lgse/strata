@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use rune::{Key, KeyEvent, Mods};
 use strata_core::{model::Location, storage::config_directory};
 use strata_fs::services::{InvocationSource, JobRequest};
 
@@ -11,7 +12,7 @@ use crate::{
     host::offscreen::Offscreen,
     shell,
     startup::{self, UiThread},
-    test_support::{PATIENCE, fixture, held, hosted, in_own_process},
+    test_support::{PATIENCE, fixture, held, hosted, in_own_process, send_key},
 };
 
 const MODULE: &str = "shell::close_guard::tests";
@@ -212,6 +213,16 @@ fn restart_is_refused_when_any_window_or_job_is_busy_and_closes_all_windows_when
                     .is_some_and(|(_, _, title, _, _)| title.contains("File operations")),
                 "operations refusal shown on requesting window"
             );
+            while first.turn() {}
+            send_key(
+                &mut first,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            while first.turn() {}
+            assert_eq!(error_dialog::shown_details(first.app()), None);
 
             // Replace busy sibling with an idle sibling, then test active background job refusal.
             drop(second);

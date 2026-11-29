@@ -213,3 +213,54 @@ fn delete_failure_actions_run_once_and_escape_or_done_runs_nothing() {
         },
     );
 }
+
+#[test]
+fn queued_errors_do_not_overwrite_and_advance_in_fifo_order() {
+    hosted(
+        MODULE,
+        "queued_errors_do_not_overwrite_and_advance_in_fifo_order",
+        |mut host| {
+            thread_local! {
+                static FIRST_RAN: Cell<u32> = const { Cell::new(0) };
+                static SECOND_RAN: Cell<u32> = const { Cell::new(0) };
+            }
+            while host.turn() {}
+
+            host.runtime().update(|app: &mut App, _| {
+                let first_offer = Offer::new("Act 1", IconName::Lock, |_: &mut App| {
+                    FIRST_RAN.set(FIRST_RAN.get() + 1);
+                });
+                let second_offer = Offer::new("Act 2", IconName::Lock, |_: &mut App| {
+                    SECOND_RAN.set(SECOND_RAN.get() + 1);
+                });
+                show(app, Error::new("First", "Detail 1").offering(first_offer));
+                show(app, Error::new("Second", "Detail 2").offering(second_offer));
+                show(app, Error::new("Third", "Detail 3"));
+            });
+            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
+            while host.turn() {}
+            assert_eq!(shown_details(host.app()).map(|d| d.2), Some("First"));
+
+            // Return activates the first dialog's offer and advances to the second queued dialog.
+            press(&mut host, Key::Enter);
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_details(h.app()).map(|d| d.2) == Some("Second")
+            }));
+            while host.turn() {}
+            assert_eq!(FIRST_RAN.get(), 1);
+            assert_eq!(SECOND_RAN.get(), 0);
+
+            // Escape dismisses the second dialog without running its offer and advances to third.
+            press(&mut host, Key::Escape);
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_details(h.app()).map(|d| d.2) == Some("Third")
+            }));
+            while host.turn() {}
+            assert_eq!(SECOND_RAN.get(), 0);
+
+            press(&mut host, Key::Escape);
+            closed(&mut host, "third Escape");
+            assert_eq!(shown_details(host.app()), None);
+        },
+    );
+}

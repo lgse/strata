@@ -12,7 +12,7 @@ use strata_desktop::keys::{
 };
 use strata_platform::clipboard::{
     self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, Data, Error, Files,
-    Limits, ReadError, Selection,
+    Limits, Lost, ReadError, Selection,
     files::{GNOME_COPIED_FILES, URI_LIST},
 };
 
@@ -24,6 +24,15 @@ const OFFER_PROBE_LIMITS: Limits = Limits {
 
 const OFFER_PROBE_MIMES: [&str; 2] = [GNOME_COPIED_FILES, URI_LIST];
 
+/// Supported raster image clipboard formats, PNG first to avoid re-encoding.
+const IMAGE_MIMES: [&str; 5] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/bmp",
+    "image/gif",
+];
+
 use crate::{
     App,
     commands::{Action, Call, Keys, On, Outcome, Stage},
@@ -33,6 +42,7 @@ use crate::{
 
 mod matching;
 pub(crate) mod paths;
+mod peers;
 #[cfg(test)]
 mod tests;
 
@@ -43,14 +53,18 @@ enum Fallback {
     #[default]
     Empty,
     Files(Files),
+    #[cfg(test)]
+    Image(Vec<u8>),
     Text(String),
 }
 
 pub(crate) struct Clipboard {
     ids: Ids,
+    peer: peers::Peer,
     handle: PlatformClipboard<App>,
     owned: Option<CopyId>,
     has_files: bool,
+    has_image: bool,
     read_revision: u64,
     offer_serial: u64,
     pending_read: Option<u64>,
@@ -60,6 +74,16 @@ pub(crate) struct Clipboard {
     cut: Vec<Location>,
     copied_ids: HashSet<EntryId>,
     cut_ids: HashSet<EntryId>,
+}
+
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        if let Some(copy) = self.owned
+            && !self.cut.is_empty()
+        {
+            peers::remember_orphaned_cut(copy, std::mem::take(&mut self.cut));
+        }
+    }
 }
 
 fn nothing(_: &App, _: &mut Frame<'_, App>) -> Option<El> {
@@ -73,9 +97,11 @@ impl Part for Clipboard {
     fn new(setup: &Setup<'_>) -> Self {
         Self {
             ids: setup.ids.clone(),
+            peer: peers::Peer::join(setup.later),
             handle: PlatformClipboard::new().on_change(changed),
             owned: None,
             has_files: false,
+            has_image: false,
             read_revision: 0,
             offer_serial: 0,
             pending_read: None,
@@ -142,14 +168,21 @@ impl Clipboard {
         self.owned = None;
         self.clear_marks();
         self.has_files = false;
+        self.has_image = false;
         self.bump_revision()
     }
 
-    /// Whether another window of this process holds the clipboard with files, if one holds it.
-    fn another_window_files(&self) -> Option<bool> {
+    /// Whether another window of this process holds files or an image on the clipboard.
+    fn another_window_offer(&self) -> Option<(bool, bool)> {
         let offer = self.handle.offered(Selection::Clipboard)?;
         offer.ours.filter(|copy| Some(*copy) != self.owned)?;
-        Some(Files::offered(&offer.mimes))
+        Some((Files::offered(&offer.mimes), offers_image(&offer.mimes)))
+    }
+
+    fn sync_another_window_offer(&mut self) {
+        let (files, image) = self.another_window_offer().unwrap_or((false, false));
+        self.has_files = files;
+        self.has_image = image;
     }
 
     fn apply_offered_read(&mut self, revision: u64, has_files: bool) {
@@ -189,15 +222,19 @@ impl Clipboard {
         let content = files.add_to(Content::new().text(&text));
         match self.handle.copy(Selection::Clipboard, content) {
             Ok(copy_id) => {
+                peers::forget_orphaned_cut();
                 self.owned = Some(copy_id);
                 self.has_files = true;
+                self.has_image = false;
                 self.bump_revision();
                 true
             }
             Err(Error::NotAttached) => {
+                peers::forget_orphaned_cut();
                 self.owned = None;
                 self.fallback = Fallback::Files(files);
                 self.has_files = true;
+                self.has_image = false;
                 self.bump_revision();
                 true
             }
@@ -211,13 +248,17 @@ impl Clipboard {
     fn clear_files(&mut self) {
         if let Some(copy_id) = self.owned {
             if self.handle.clear(copy_id).unwrap_or(false) {
+                peers::forget_orphaned_cut();
                 self.owned = None;
                 self.has_files = false;
+                self.has_image = false;
                 self.bump_revision();
             }
         } else if matches!(self.fallback, Fallback::Files(_)) {
+            peers::forget_orphaned_cut();
             self.fallback = Fallback::Empty;
             self.has_files = false;
+            self.has_image = false;
             self.bump_revision();
         }
     }
@@ -240,14 +281,18 @@ impl Clipboard {
             .copy(Selection::Clipboard, Content::new().text(text))
         {
             Ok(copy_id) => {
+                peers::forget_orphaned_cut();
                 self.owned = Some(copy_id);
                 self.has_files = false;
+                self.has_image = false;
                 self.bump_revision();
             }
             Err(Error::NotAttached) => {
+                peers::forget_orphaned_cut();
                 self.owned = None;
                 self.fallback = Fallback::Text(text.to_owned());
                 self.has_files = false;
+                self.has_image = false;
                 self.bump_revision();
             }
             Err(error) => tracing::warn!(%error, "unable to write text to the clipboard"),
@@ -321,6 +366,14 @@ fn finish_offer_probe(app: &mut App, revision: u64, result: Result<Data, ReadErr
     }
 }
 
+fn offers_image(mimes: &[String]) -> bool {
+    mimes.iter().any(|mime| {
+        IMAGE_MIMES
+            .iter()
+            .any(|wanted| mime.eq_ignore_ascii_case(wanted))
+    })
+}
+
 /// Handles selection ownership and offer notifications from `strata_platform::clipboard`.
 pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
     match change {
@@ -328,8 +381,10 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
             selection: Selection::Clipboard,
             mimes,
         } => {
+            peers::forget_orphaned_cut();
             let revision = app.clipboard.forget_owned();
             app.clipboard.offer_serial = app.clipboard.offer_serial.wrapping_add(1);
+            app.clipboard.has_image = offers_image(mimes);
             if Files::offered(mimes) {
                 app.clipboard
                     .start_offer_probe(revision, &OFFER_PROBE_MIMES);
@@ -338,24 +393,30 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
         Change::Emptied {
             selection: Selection::Clipboard,
         } => {
+            peers::forget_orphaned_cut();
             app.clipboard.forget_owned();
             app.clipboard.offer_serial = app.clipboard.offer_serial.wrapping_add(1);
         }
         Change::Lost {
             selection: Selection::Clipboard,
             copy,
-            ..
-        } if app.clipboard.owned == Some(*copy) => {
-            app.clipboard.forget_owned();
-            app.clipboard.has_files = app.clipboard.another_window_files().unwrap_or(false);
+            why,
+        } => {
+            if app.clipboard.owned == Some(*copy) {
+                app.clipboard.forget_owned();
+                app.clipboard.sync_another_window_offer();
+            } else if matches!(why, Lost::Cleared | Lost::Refused | Lost::Failed) {
+                app.clipboard.sync_another_window_offer();
+            }
         }
         // A copy made in another window of this process is never `Offered`.
         Change::Holding {
             selection: Selection::Clipboard,
             copy,
         } if app.clipboard.owned != Some(*copy) => {
-            if let Some(files) = app.clipboard.another_window_files() {
+            if let Some((files, image)) = app.clipboard.another_window_offer() {
                 app.clipboard.has_files = files;
+                app.clipboard.has_image = image;
             }
         }
         _ => {}
@@ -379,11 +440,16 @@ pub(crate) fn has_files(app: &App) -> bool {
     app.clipboard.has_files
 }
 
+/// Whether the clipboard currently offers a supported raster image.
+pub(crate) fn has_image(app: &App) -> bool {
+    app.clipboard.has_image
+}
+
 #[cfg(test)]
 pub(crate) fn fallback_text(app: &App) -> Option<&str> {
     match &app.clipboard.fallback {
         Fallback::Text(text) => Some(text.as_str()),
-        Fallback::Empty | Fallback::Files(_) => None,
+        Fallback::Empty | Fallback::Files(_) | Fallback::Image(_) => None,
     }
 }
 
@@ -392,9 +458,22 @@ pub(crate) fn write_test_files(app: &mut App, locations: &[Location]) {
     let _ = app.clipboard.write_files(locations, false);
 }
 
+#[cfg(test)]
+pub(crate) fn write_test_image(app: &mut App, bytes: Vec<u8>) {
+    peers::forget_orphaned_cut();
+    app.clipboard.clear_marks();
+    app.clipboard.owned = None;
+    app.clipboard.fallback = Fallback::Image(bytes);
+    app.clipboard.has_files = false;
+    app.clipboard.has_image = true;
+    app.clipboard.bump_revision();
+}
+
 /// Whether Paste should be enabled for `location`.
 pub(crate) fn may_paste(app: &App, location: &Location) -> bool {
-    !paths::is_trash(location) && !location.is_recent_location() && has_files(app)
+    !paths::is_trash(location)
+        && !location.is_recent_location()
+        && (has_files(app) || (has_image(app) && location.native_path().is_some()))
 }
 
 /// Copy and cut marks for entry `id`.
@@ -418,20 +497,37 @@ fn retain_untransferred(cut: &mut Vec<Location>, transferred: &LocationSet<'_>) 
     cut.retain(|location| !transferred.contains(location));
 }
 
-/// Consumes moved cut items after a transfer finishes (`ViewState::complete_cut_transfer`).
-pub(crate) fn complete_cut_transfer(app: &mut App, transferred: &[Location]) {
+fn complete_local_cut_transfer(app: &mut App, transferred: &[Location]) -> bool {
     if app.clipboard.cut.is_empty() || transferred.is_empty() {
-        return;
+        return false;
     }
     let before = app.clipboard.cut.len();
     let mut remaining = std::mem::take(&mut app.clipboard.cut);
     retain_untransferred(&mut remaining, &LocationSet::new(transferred));
     if remaining.len() == before {
         app.clipboard.cut = remaining;
-        return;
+        return false;
     }
     app.clipboard.set_marks(Vec::new(), remaining.clone());
     app.clipboard.sync_cut_offer(&remaining);
+    true
+}
+
+/// Consumes moved cut items on this window and across sibling windows after a transfer finishes.
+pub(crate) fn complete_cut_transfer(app: &mut App, transferred: &[Location]) {
+    if transferred.is_empty() {
+        return;
+    }
+    let consumed_locally = complete_local_cut_transfer(app, transferred);
+    if !consumed_locally {
+        peers::reconcile_orphaned_cut(app, transferred);
+    }
+    peers::broadcast_cut_transfer(Some(&app.clipboard.peer), transferred);
+}
+
+/// Queues cut reconciliation across all live windows (used from browser listeners, including hidden tabs).
+pub(crate) fn broadcast_moved_locations(transferred: &[Location]) {
+    peers::broadcast_cut_transfer(None, transferred);
 }
 
 /// Reads file URIs and their cut marker from the clipboard, calling `deliver` on the UI thread.
@@ -461,9 +557,67 @@ pub(crate) fn read_files(
     {
         let decoded = match &app.clipboard.fallback {
             Fallback::Files(files) => decode(files),
+            #[cfg(test)]
+            Fallback::Image(_) => None,
             Fallback::Empty | Fallback::Text(_) => None,
         };
         cb(app, decoded, tx);
+    }
+}
+
+fn offered_image_mimes(app: &App) -> Vec<String> {
+    let Some(offered) = app.clipboard.handle.offered(Selection::Clipboard) else {
+        return IMAGE_MIMES.iter().map(|&mime| mime.to_owned()).collect();
+    };
+    let mut matched = Vec::new();
+    for wanted in IMAGE_MIMES {
+        if let Some(found) = offered
+            .mimes
+            .iter()
+            .find(|mime| mime.eq_ignore_ascii_case(wanted))
+        {
+            matched.push(found.clone());
+        }
+    }
+    if matched.is_empty() {
+        IMAGE_MIMES.iter().map(|&mime| mime.to_owned()).collect()
+    } else {
+        matched
+    }
+}
+
+/// Reads a raster image payload from the clipboard, calling `deliver` on the UI thread.
+pub(crate) fn read_image(
+    app: &mut App,
+    deliver: impl FnOnce(&mut App, Option<Vec<u8>>, &mut Tx) + 'static,
+    tx: &mut Tx,
+) {
+    let mimes = offered_image_mimes(app);
+    let mime_refs: Vec<&str> = mimes.iter().map(String::as_str).collect();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(deliver)));
+    let slot_async = slot.clone();
+    let read = app.clipboard.handle.read(
+        Selection::Clipboard,
+        &mime_refs,
+        Limits::default(),
+        move |app, result, tx| {
+            if let Some(cb) = slot_async.borrow_mut().take() {
+                let bytes = result.ok().map(|data| data.bytes).filter(|b| !b.is_empty());
+                cb(app, bytes, tx);
+            }
+        },
+    );
+    if matches!(read, Err(Error::NotAttached))
+        && let Some(cb) = slot.borrow_mut().take()
+    {
+        let bytes = match &app.clipboard.fallback {
+            #[cfg(test)]
+            Fallback::Image(bytes) if !bytes.is_empty() => Some(bytes.clone()),
+            #[cfg(test)]
+            Fallback::Image(_) => None,
+            Fallback::Empty | Fallback::Files(_) | Fallback::Text(_) => None,
+        };
+        cb(app, bytes, tx);
     }
 }
 

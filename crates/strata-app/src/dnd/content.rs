@@ -19,6 +19,7 @@ mod decode;
 mod tests;
 
 pub(crate) use classify::{Got, Reads, content_zone_takes, next_read, read};
+pub(crate) use decode::png_of;
 
 const FILE_CONTENTS: &str = "application/octet-stream";
 

@@ -10,7 +10,7 @@ const TEXT: &str = "text/plain";
 /// X11's name for UTF-8 text.
 const UTF8_STRING: &str = "UTF8_STRING";
 
-pub(super) fn png_of(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn png_of(bytes: &[u8]) -> Option<Vec<u8>> {
     if image::guess_format(bytes).ok()? == image::ImageFormat::Png {
         return Some(bytes.to_vec());
     }

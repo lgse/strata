@@ -15,7 +15,7 @@ pub(crate) fn paste_preferring(
     tx: &mut Tx,
 ) {
     shell::publish(app);
-    if !clipboard::has_files(app) {
+    if !clipboard::has_files(app) && !clipboard::has_image(app) {
         on_empty(app, tx);
         return;
     }
