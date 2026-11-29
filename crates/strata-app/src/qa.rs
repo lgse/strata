@@ -58,6 +58,18 @@ const SIZE: (f32, f32) = (1200.0, 760.0);
 /// The longest the idle loop sleeps without looking for a command again.
 const IDLE_WAIT: Duration = Duration::from_secs(1);
 
+/// Whether this process was launched in `--qa` mode.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(crate) fn set_active_for_test(active: bool) {
+    ACTIVE.store(active, Ordering::Release);
+}
+
 /// Runs the QA mode when the arguments ask for it. `None` for any other command line.
 pub(crate) fn launch(arguments: &[OsString]) -> Option<ExitCode> {
     if arguments.get(1).is_none_or(|option| option != OPTION) {
@@ -67,6 +79,7 @@ pub(crate) fn launch(arguments: &[OsString]) -> Option<ExitCode> {
         eprintln!("{USAGE}");
         return Some(ExitCode::from(2));
     };
+    ACTIVE.store(true, Ordering::Release);
     let served = if directory == PORTAL && session::wanted() {
         session::serve_portal()
     } else if directory == PORTAL {

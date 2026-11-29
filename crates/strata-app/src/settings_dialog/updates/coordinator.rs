@@ -26,12 +26,16 @@ use super::{
     messages::{effective_update_channel, offer_still_eligible},
 };
 use crate::{
-    App, shell,
+    App,
+    settings::Saved,
+    shell,
     slots::{Later, WeakLater},
 };
 
-/// Minimum interval between automatic background checks within one process.
+/// Minimum interval between successful automatic background checks within one process.
 pub(super) const UPDATE_DUE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+/// Backoff before retrying an automatic background check after a failed check.
+pub(super) const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(3600);
 
 static UPDATE_METHOD_CACHE: OnceLock<UpdateMethod> = OnceLock::new();
 
@@ -51,12 +55,14 @@ pub(super) struct CompletedCheck {
 
 #[derive(Default)]
 struct Coordinator {
-    last_completed: Option<Instant>,
+    last_succeeded: Option<Instant>,
+    next_due_at: Option<Instant>,
     check_in_flight: bool,
     in_flight_channel: Option<Channel>,
     generation: u64,
     current: Option<CompletedCheck>,
     revision: u64,
+    observed_prefs: Option<(bool, Channel)>,
     windows: Vec<WeakLater<App>>,
     daily_timer: Option<glib::SourceId>,
     #[cfg(test)]
@@ -65,6 +71,8 @@ struct Coordinator {
     test_method_override: Option<UpdateMethod>,
     #[cfg(test)]
     test_daily_interval: Option<Duration>,
+    #[cfg(test)]
+    test_due_interval: Option<Duration>,
     #[cfg(test)]
     test_now_offset: Duration,
 }
@@ -79,6 +87,36 @@ impl Coordinator {
         {
             Instant::now()
         }
+    }
+
+    fn due_interval(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(interval) = self.test_due_interval {
+            return interval;
+        }
+        UPDATE_DUE_INTERVAL
+    }
+
+    fn next_due_after(&self, result: &UpdateCheck, now: Instant) -> Instant {
+        let wait = match result {
+            UpdateCheck::Failed(_) => UPDATE_RETRY_INTERVAL,
+            UpdateCheck::UpToDate | UpdateCheck::Available { .. } => self.due_interval(),
+        };
+        now + wait
+    }
+
+    fn timer_delay(&self) -> Duration {
+        let now = self.now();
+        let remaining = match self.next_due_at {
+            Some(due) if due > now => ceil_millis(due.saturating_duration_since(now)),
+            Some(_) => Duration::from_millis(1),
+            None => self.due_interval(),
+        };
+        #[cfg(test)]
+        if let Some(cap) = self.test_daily_interval {
+            return remaining.min(cap).max(Duration::from_millis(1));
+        }
+        remaining
     }
 
     fn bump_generation(&mut self) -> u64 {
@@ -96,13 +134,42 @@ thread_local! {
     static COORDINATOR: RefCell<Coordinator> = RefCell::new(Coordinator::default());
 }
 
-pub(super) fn update_check_due(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|completed| now.duration_since(completed) >= UPDATE_DUE_INTERVAL)
+fn ceil_millis(duration: Duration) -> Duration {
+    let millis = duration.as_millis();
+    let rounded = if !duration.subsec_nanos().is_multiple_of(1_000_000) {
+        millis.saturating_add(1)
+    } else {
+        millis
+    };
+    Duration::from_millis(u64::try_from(rounded).unwrap_or(u64::MAX).max(1))
 }
 
-/// The first check of a session refreshes past the 6-hour on-disk cache (still using ETags).
-pub(super) fn force_due_update_check(last: Option<Instant>) -> bool {
-    last.is_none()
+fn qa_mode_active() -> bool {
+    #[cfg(feature = "qa")]
+    {
+        crate::qa::is_active()
+    }
+    #[cfg(not(feature = "qa"))]
+    {
+        false
+    }
+}
+
+fn auto_updates_supported() -> bool {
+    updater_enabled() && !qa_mode_active()
+}
+
+fn auto_updates_supported_for(app: &App) -> bool {
+    auto_updates_supported() && !app.browser.is_chooser_mode()
+}
+
+pub(super) fn update_check_due(next_due_at: Option<Instant>, now: Instant) -> bool {
+    next_due_at.is_none_or(|due| now >= due)
+}
+
+/// The first successful check of a session refreshes past the 6-hour on-disk cache (still using ETags).
+pub(super) fn force_due_update_check(last_succeeded: Option<Instant>) -> bool {
+    last_succeeded.is_none()
 }
 
 pub(super) fn cached_method() -> Option<UpdateMethod> {
@@ -143,10 +210,12 @@ pub(crate) fn register_window(later: Later<App>) {
 }
 
 pub(crate) fn schedule_startup_check(app: &App) {
-    if app.browser.is_chooser_mode() || !updater_enabled() {
+    if !auto_updates_supported_for(app) {
         return;
     }
-    ensure_daily_timer();
+    if shell::preferences(app).check_for_updates {
+        ensure_daily_timer();
+    }
     let weak = shell::window_later(app).downgrade();
     glib::idle_add_local_once(move || {
         let Some(later) = weak.upgrade() else {
@@ -161,45 +230,111 @@ pub(crate) fn schedule_startup_check(app: &App) {
 }
 
 pub(super) fn ensure_daily_timer() {
-    if !updater_enabled() {
-        return;
-    }
     let already_running = COORDINATOR.with(|c| c.borrow().daily_timer.is_some());
     if already_running {
         return;
     }
-    let interval = {
-        #[cfg(test)]
-        {
-            COORDINATOR
-                .with(|c| c.borrow().test_daily_interval)
-                .unwrap_or(UPDATE_DUE_INTERVAL)
+    reschedule_daily_timer();
+}
+
+fn reschedule_daily_timer() {
+    let previous = COORDINATOR.with(|c| c.borrow_mut().daily_timer.take());
+    if let Some(id) = previous {
+        id.remove();
+    }
+    if !auto_updates_supported() {
+        return;
+    }
+    let delay = COORDINATOR.with(|c| {
+        let mut coord = c.borrow_mut();
+        if coord.observed_prefs.is_some_and(|(auto, _)| !auto) || coord.live_windows().is_empty() {
+            return None;
         }
-        #[cfg(not(test))]
-        {
-            UPDATE_DUE_INTERVAL
-        }
+        Some(coord.timer_delay())
+    });
+    let Some(delay) = delay else {
+        return;
     };
-    let source = glib::timeout_add_local(interval, on_daily_timer_tick);
+    let source = glib::timeout_add_local_once(delay, on_daily_timer_tick);
     COORDINATOR.with(|c| c.borrow_mut().daily_timer = Some(source));
 }
 
-fn on_daily_timer_tick() -> glib::ControlFlow {
-    let first = first_live_window();
-    let Some(later) = first else {
-        COORDINATOR.with(|c| c.borrow_mut().daily_timer = None);
-        return glib::ControlFlow::Break;
+enum TickAction {
+    None,
+    Reschedule,
+    RunDueCheck,
+}
+
+struct PendingTick {
+    ran: bool,
+}
+
+impl PendingTick {
+    fn mark_ran(&mut self) {
+        self.ran = true;
+    }
+}
+
+impl Drop for PendingTick {
+    fn drop(&mut self) {
+        if self.ran {
+            return;
+        }
+        let retry = COORDINATOR
+            .try_with(|c| {
+                let Ok(mut coord) = c.try_borrow_mut() else {
+                    return false;
+                };
+                coord.daily_timer.is_none()
+                    && !coord.check_in_flight
+                    && coord.observed_prefs.is_none_or(|(auto, _)| auto)
+                    && !coord.live_windows().is_empty()
+            })
+            .unwrap_or(false);
+        if retry {
+            glib::idle_add_local_once(on_daily_timer_tick);
+        }
+    }
+}
+
+fn on_daily_timer_tick() {
+    COORDINATOR.with(|c| c.borrow_mut().daily_timer = None);
+    let Some(later) = first_live_window() else {
+        return;
     };
-    later.then(|app, _| {
-        maybe_run_due_check(app);
-        false
+    let action = COORDINATOR.with(|c| {
+        let coord = c.borrow();
+        if coord.check_in_flight || !auto_updates_supported() {
+            return TickAction::None;
+        }
+        if !update_check_due(coord.next_due_at, coord.now()) {
+            return TickAction::Reschedule;
+        }
+        TickAction::RunDueCheck
     });
-    crate::host::queues::wake_pending();
-    glib::ControlFlow::Continue
+    match action {
+        TickAction::None => {}
+        TickAction::Reschedule => reschedule_daily_timer(),
+        TickAction::RunDueCheck => {
+            let mut pending = PendingTick { ran: false };
+            later.then(move |app, _| {
+                pending.mark_ran();
+                maybe_run_due_check(app);
+                false
+            });
+            crate::host::queues::wake_pending();
+        }
+    }
 }
 
 pub(crate) fn shutdown() {
-    let timer = COORDINATOR.with(|c| c.borrow_mut().daily_timer.take());
+    let timer = COORDINATOR.with(|c| {
+        let mut coord = c.borrow_mut();
+        coord.bump_generation();
+        coord.check_in_flight = false;
+        coord.in_flight_channel = None;
+        coord.daily_timer.take()
+    });
     if let Some(id) = timer {
         id.remove();
     }
@@ -210,39 +345,41 @@ pub(super) fn maybe_run_due_check(app: &mut App) {
     if due_check_blocked(app) {
         return;
     }
-    let (last_completed, now) = COORDINATOR.with(|c| {
+    let (last_succeeded, next_due_at, now) = COORDINATOR.with(|c| {
         let coord = c.borrow();
-        (coord.last_completed, coord.now())
+        (coord.last_succeeded, coord.next_due_at, coord.now())
     });
-    if !update_check_due(last_completed, now) {
+    if !update_check_due(next_due_at, now) {
+        ensure_daily_timer();
         return;
     }
-    let force = force_due_update_check(last_completed);
+    let force = force_due_update_check(last_succeeded);
     let requested_channel = shell::preferences(app).release_channel();
     let generation = begin_due_check(requested_channel);
-    let weak_later = shell::window_later(app).downgrade();
+    let guard = InFlightGuard::new(generation);
+    let settings = shell::share_settings(app);
 
     resolve_update_method_async(move |method| {
+        let mut guard = guard;
         if is_superseded(generation) {
+            guard.disarm();
             return;
         }
         let channel = effective_update_channel(requested_channel, method);
         let receiver = spawn_due_check(channel, method, force);
-        let due = DueCheck {
-            weak_later,
+        let mut due = DueCheck {
+            settings,
             requested_channel,
             method,
             generation,
+            guard,
         };
         glib::timeout_add_local(POLL_INTERVAL, move || due.poll(&receiver));
     });
 }
 
 fn due_check_blocked(app: &App) -> bool {
-    if !updater_enabled() || app.browser.is_chooser_mode() {
-        return true;
-    }
-    if !shell::preferences(app).check_for_updates {
+    if !auto_updates_supported_for(app) || !shell::preferences(app).check_for_updates {
         return true;
     }
     COORDINATOR.with(|c| {
@@ -276,11 +413,39 @@ fn spawn_due_check(channel: Channel, method: UpdateMethod, force: bool) -> Recei
     check_for_updates(channel, version, method, force)
 }
 
+/// Ensures an abandoned or dropped due check releases `check_in_flight` on drop.
+struct InFlightGuard {
+    generation: u64,
+    armed: bool,
+}
+
+impl InFlightGuard {
+    fn new(generation: u64) -> Self {
+        Self {
+            generation,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            finish_in_flight(self.generation);
+        }
+    }
+}
+
 struct DueCheck {
-    weak_later: WeakLater<App>,
+    settings: Saved,
     requested_channel: Channel,
     method: UpdateMethod,
     generation: u64,
+    guard: InFlightGuard,
 }
 
 struct DueCheckOutcome {
@@ -291,8 +456,9 @@ struct DueCheckOutcome {
 }
 
 impl DueCheck {
-    fn poll(&self, receiver: &Receiver<UpdateCheck>) -> glib::ControlFlow {
+    fn poll(&mut self, receiver: &Receiver<UpdateCheck>) -> glib::ControlFlow {
         if is_superseded(self.generation) {
+            self.guard.disarm();
             return glib::ControlFlow::Break;
         }
         let result = match receiver.try_recv() {
@@ -300,8 +466,9 @@ impl DueCheck {
             Err(TryRecvError::Disconnected) => UpdateCheck::Failed(tr(UNEXPECTED_SYSTEM_ERROR)),
             Ok(result) => result,
         };
-        dispatch_due_completion(
-            &self.weak_later,
+        self.guard.disarm();
+        complete_due_check(
+            &mut self.settings,
             DueCheckOutcome {
                 requested_channel: self.requested_channel,
                 method: self.method,
@@ -313,24 +480,15 @@ impl DueCheck {
     }
 }
 
-fn dispatch_due_completion(weak_later: &WeakLater<App>, outcome: DueCheckOutcome) {
-    let target = weak_later.upgrade().or_else(first_live_window);
-    let Some(later) = target else {
-        finish_in_flight(outcome.generation);
-        return;
-    };
-    later.then(move |app, _| finish_due_check(app, outcome));
-    crate::host::queues::wake_pending();
-}
-
-fn finish_due_check(app: &mut App, outcome: DueCheckOutcome) -> bool {
+fn complete_due_check(settings: &mut Saved, outcome: DueCheckOutcome) {
     if is_superseded(outcome.generation) {
-        return false;
+        return;
     }
-    let prefs = shell::preferences(app);
+    settings.follow();
+    let prefs = settings.preferences();
     if !prefs.check_for_updates || prefs.release_channel() != outcome.requested_channel {
         finish_in_flight(outcome.generation);
-        return false;
+        return;
     }
     let channel = effective_update_channel(outcome.requested_channel, outcome.method);
     let completed = CompletedCheck {
@@ -339,18 +497,34 @@ fn finish_due_check(app: &mut App, outcome: DueCheckOutcome) -> bool {
         result: outcome.result,
     };
     publish_completed(completed, outcome.generation, true);
-    super::sync_from_coordinator(app);
-    true
 }
 
 fn finish_in_flight(generation: u64) {
-    COORDINATOR.with(|c| {
-        let mut coord = c.borrow_mut();
-        if coord.generation == generation {
-            coord.check_in_flight = false;
-            coord.in_flight_channel = None;
-        }
-    });
+    let cleared = COORDINATOR
+        .try_with(|c| {
+            let Ok(mut coord) = c.try_borrow_mut() else {
+                return false;
+            };
+            if coord.generation == generation {
+                coord.check_in_flight = false;
+                coord.in_flight_channel = None;
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false);
+    if !cleared {
+        return;
+    }
+    let should_reschedule = COORDINATOR
+        .try_with(|c| {
+            c.try_borrow()
+                .is_ok_and(|coord| coord.next_due_at.is_none_or(|due| due > coord.now()))
+        })
+        .unwrap_or(false);
+    if should_reschedule {
+        ensure_daily_timer();
+    }
 }
 
 /// Starts a row-initiated check, superseding any earlier check and hiding stale notices
@@ -405,43 +579,104 @@ pub(super) fn abandon_row_check(channel: Channel, method: UpdateMethod, generati
 }
 
 pub(super) fn cancel_row_check(generation: u64) {
-    COORDINATOR.with(|c| {
-        let mut coord = c.borrow_mut();
-        if coord.generation == generation {
-            coord.check_in_flight = false;
-            coord.in_flight_channel = None;
-            coord.bump_generation();
-        }
-    });
+    let cancelled = COORDINATOR
+        .try_with(|c| {
+            let Ok(mut coord) = c.try_borrow_mut() else {
+                return false;
+            };
+            if coord.generation == generation {
+                coord.check_in_flight = false;
+                coord.in_flight_channel = None;
+                coord.bump_generation();
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false);
+    if cancelled {
+        ensure_daily_timer();
+    }
 }
 
 fn publish_completed(check: CompletedCheck, generation: u64, record_timestamp: bool) {
-    COORDINATOR.with(|c| {
+    let published = COORDINATOR.with(|c| {
         let mut coord = c.borrow_mut();
         if coord.generation != generation {
-            return;
+            return false;
         }
         coord.check_in_flight = false;
         coord.in_flight_channel = None;
         if record_timestamp {
-            coord.last_completed = Some(coord.now());
+            let now = coord.now();
+            if !matches!(check.result, UpdateCheck::Failed(_)) {
+                coord.last_succeeded = Some(now);
+            }
+            coord.next_due_at = Some(coord.next_due_after(&check.result, now));
         }
         coord.current = Some(check);
         coord.revision = coord.revision.saturating_add(1);
+        true
     });
+    if !published {
+        return;
+    }
+    reschedule_daily_timer();
     notify_windows_sync();
+}
+
+pub(super) fn seed_observed_preferences(initial: (bool, Channel)) {
+    COORDINATOR.with(|c| {
+        c.borrow_mut().observed_prefs.get_or_insert(initial);
+    });
+}
+
+pub(super) fn record_observed_preferences(current: (bool, Channel)) {
+    COORDINATOR.with(|c| {
+        c.borrow_mut().observed_prefs = Some(current);
+    });
+}
+
+/// Applies process-wide preference transitions once across all windows.
+pub(super) fn observe_preferences(current: (bool, Channel)) -> bool {
+    let previous = COORDINATOR.with(|c| {
+        let mut coord = c.borrow_mut();
+        let prev = coord.observed_prefs;
+        coord.observed_prefs = Some(current);
+        prev
+    });
+    let Some(previous) = previous else {
+        return false;
+    };
+    if previous == current {
+        return false;
+    }
+    if previous.0 && !current.0 {
+        clear_for_auto_disabled();
+        return true;
+    }
+    if !previous.0 && current.0 {
+        ensure_daily_timer();
+    }
+    if previous.1 != current.1 {
+        clear_for_channel(current.1);
+    }
+    true
 }
 
 /// Clears cached notices and supersedes any in-flight check when automatic checks are turned off.
 pub(super) fn clear_for_auto_disabled() {
-    COORDINATOR.with(|c| {
+    let timer = COORDINATOR.with(|c| {
         let mut coord = c.borrow_mut();
         coord.check_in_flight = false;
         coord.in_flight_channel = None;
         coord.bump_generation();
         coord.current = None;
         coord.revision = coord.revision.saturating_add(1);
+        coord.daily_timer.take()
     });
+    if let Some(id) = timer {
+        id.remove();
+    }
     notify_windows_sync();
 }
 
@@ -552,8 +787,23 @@ pub(super) fn set_test_daily_interval(interval: Option<Duration>) {
 }
 
 #[cfg(test)]
+pub(super) fn set_test_due_interval(interval: Option<Duration>) {
+    COORDINATOR.with(|c| c.borrow_mut().test_due_interval = interval);
+}
+
+#[cfg(test)]
 pub(super) fn advance_test_clock(delta: Duration) {
     COORDINATOR.with(|c| c.borrow_mut().test_now_offset += delta);
+}
+
+#[cfg(test)]
+pub(super) fn is_check_in_flight() -> bool {
+    COORDINATOR.with(|c| c.borrow().check_in_flight)
+}
+
+#[cfg(test)]
+pub(super) fn daily_timer_active() -> bool {
+    COORDINATOR.with(|c| c.borrow().daily_timer.is_some())
 }
 
 #[cfg(test)]
