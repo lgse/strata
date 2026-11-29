@@ -322,6 +322,11 @@ impl SettingsDialog {
         self.open
     }
 
+    /// Whether either the Settings dialog or its standalone save-failure notice is open.
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.open || self.notice.is_open()
+    }
+
     pub(super) fn select_page(&mut self, page: PageId, tenxer_mode: bool) -> bool {
         let changed = self.page != page;
         self.set_page(page);
@@ -654,9 +659,11 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     {
         stack = stack.child(overlay);
     }
+    let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
     let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
         .on_dismiss_tx(dismiss_settings_or_notice)
         .open(true)
+        .stacked(stacked)
         .fade_only()
         .reduced_motion(frame.cx.is_reduced_motion())
         .width(DIALOG_WIDTH)

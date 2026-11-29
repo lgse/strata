@@ -14,6 +14,7 @@ use crate::{
     commands::Holds,
     shell,
     slots::{Frame, Later, Part, Place, Scope, Setup},
+    transfer,
 };
 
 #[cfg(test)]
@@ -130,6 +131,7 @@ pub(crate) struct ConflictDialog {
     queued: VecDeque<Queued>,
     open: bool,
     in_callback: bool,
+    pending_callback: bool,
     opened: u64,
 }
 
@@ -144,6 +146,7 @@ impl Part for ConflictDialog {
             queued: VecDeque::new(),
             open: false,
             in_callback: false,
+            pending_callback: false,
             opened: 0,
         }
     }
@@ -153,6 +156,10 @@ impl Part for ConflictDialog {
             .open
             .then_some(Holds::Modal { field: false })
     }
+}
+
+fn should_queue(dialog: &ConflictDialog) -> bool {
+    dialog.open || (!dialog.in_callback && (dialog.pending_callback || !dialog.queued.is_empty()))
 }
 
 fn open_prompt(dialog: &mut ConflictDialog, item: Queued) {
@@ -170,7 +177,7 @@ fn open_prompt(dialog: &mut ConflictDialog, item: Queued) {
 
 fn open_next(app: &mut App) -> bool {
     let dialog = &mut app.conflict_dialog;
-    if dialog.open {
+    if dialog.open || dialog.pending_callback {
         return false;
     }
     let Some(next) = dialog.queued.pop_front() else {
@@ -201,9 +208,9 @@ pub(crate) fn prompt_with_icon(
         prompt,
         on_choice: Rc::new(on_choice),
     };
-    if dialog.open || (!dialog.in_callback && !dialog.queued.is_empty()) {
+    if should_queue(dialog) {
         dialog.queued.push_back(item);
-        if !dialog.open {
+        if !dialog.open && !dialog.pending_callback {
             let later = dialog.later.clone();
             later.then(|app, _| open_next(app));
         }
@@ -235,6 +242,15 @@ fn toggle_apply_all(app: &mut App) {
     }
 }
 
+fn advance_or_refocus(app: &mut App) {
+    if app.conflict_dialog.open || open_next(app) {
+        return;
+    }
+    if !shell::modal_open(app) {
+        app.browser.focus_active();
+    }
+}
+
 fn dismiss(app: &mut App) {
     if !app.conflict_dialog.open {
         return;
@@ -245,9 +261,7 @@ fn dismiss(app: &mut App) {
     }
     let later = app.conflict_dialog.later.clone();
     later.then(|app, _| {
-        if !app.conflict_dialog.open && !open_next(app) {
-            app.browser.focus_active();
-        }
+        advance_or_refocus(app);
         true
     });
 }
@@ -264,16 +278,30 @@ fn choose(app: &mut App, choice: ConflictChoice) {
         return;
     };
     let apply_to_all = shown.apply_to_all;
+    app.conflict_dialog.pending_callback = true;
     let later = app.conflict_dialog.later.clone();
     later.then(move |app, _| {
-        app.conflict_dialog.in_callback = true;
-        on_choice(app, choice, apply_to_all);
-        app.conflict_dialog.in_callback = false;
-        if !app.conflict_dialog.open && !open_next(app) {
-            app.browser.focus_active();
-        }
+        run_choice_callback(app, on_choice, choice, apply_to_all);
         true
     });
+}
+
+fn run_choice_callback(
+    app: &mut App,
+    on_choice: OnChoice,
+    choice: ConflictChoice,
+    apply_to_all: bool,
+) {
+    app.conflict_dialog.in_callback = true;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        on_choice(app, choice, apply_to_all);
+    }));
+    app.conflict_dialog.in_callback = false;
+    app.conflict_dialog.pending_callback = false;
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+    advance_or_refocus(app);
 }
 
 /// A prompt without Replace starts on Keep Both, or on Cancel when it offers neither.
@@ -314,8 +342,10 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let shown = state.shown.as_ref()?;
     let prompt = &shown.prompt;
     let key = format!("conflict-{}", shown.generation);
+    let stacked = transfer::dialog_open(app);
     let mut dialog = StrataDialog::new(key.clone(), tr("File already exists"), dismiss)
         .open(state.open)
+        .stacked(stacked)
         .subtitle(prompt.name.clone())
         .icon(shown.icon)
         .tone(Tone::Danger);

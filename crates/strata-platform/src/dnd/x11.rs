@@ -88,8 +88,13 @@ impl Inbox {
     }
 }
 
-/// What the UI asks of the actor thread.
-enum Cmd {
+struct ReadCmd {
+    serial: u64,
+    mime: String,
+    done: Done,
+}
+
+enum TargetCmd {
     AddWindow {
         key: String,
         xid: Window,
@@ -102,15 +107,14 @@ enum Cmd {
         accept: bool,
         action: Option<DragAction>,
     },
-    Read {
-        serial: u64,
-        mime: String,
-        done: Done,
-    },
+    Read(ReadCmd),
     Finish {
         serial: u64,
         action: Option<DragAction>,
     },
+}
+
+enum SourceCmd {
     Start {
         id: u64,
         spec: SourceSpec,
@@ -126,6 +130,12 @@ enum Cmd {
     Released {
         id: u64,
     },
+}
+
+/// What the UI asks of the actor thread.
+enum Cmd {
+    Target(TargetCmd),
+    Source(SourceCmd),
 }
 
 /// Posts commands to the actor, from any thread.
@@ -144,7 +154,7 @@ impl Handle {
     }
 
     pub(crate) fn icon(&self, id: u64, image: Option<DragImage>) {
-        self.post(Cmd::Icon { id, image });
+        self.post(Cmd::Source(SourceCmd::Icon { id, image }));
     }
 }
 
@@ -173,20 +183,24 @@ pub(crate) fn install(
 }
 
 pub(crate) fn add_window(x: &X11, key: &str, xid: Window) {
-    x.post_hook(Box::new(Cmd::AddWindow {
+    x.post_hook(Box::new(Cmd::Target(TargetCmd::AddWindow {
         key: key.to_owned(),
         xid,
-    }));
+    })));
 }
 
 pub(crate) fn remove_window(x: &X11, key: &str) {
-    x.post_hook(Box::new(Cmd::RemoveWindow {
+    x.post_hook(Box::new(Cmd::Target(TargetCmd::RemoveWindow {
         key: key.to_owned(),
-    }));
+    })));
 }
 
 pub(crate) fn start(x: &X11, id: u64, spec: SourceSpec, actions: Actions) -> Result<(), Error> {
-    if x.post_hook(Box::new(Cmd::Start { id, spec, actions })) {
+    if x.post_hook(Box::new(Cmd::Source(SourceCmd::Start {
+        id,
+        spec,
+        actions,
+    }))) {
         Ok(())
     } else {
         Err(Error::Platform("the X11 connection is gone".into()))
@@ -194,11 +208,11 @@ pub(crate) fn start(x: &X11, id: u64, spec: SourceSpec, actions: Actions) -> Res
 }
 
 pub(crate) fn released(x: &X11, id: u64) {
-    x.post_hook(Box::new(Cmd::Released { id }));
+    x.post_hook(Box::new(Cmd::Source(SourceCmd::Released { id })));
 }
 
 pub(crate) fn cancel(x: &X11, id: u64) {
-    x.post_hook(Box::new(Cmd::Cancel { id }));
+    x.post_hook(Box::new(Cmd::Source(SourceCmd::Cancel { id })));
 }
 
 /// A drag over one of the app's windows, as the UI answers it.
@@ -209,19 +223,19 @@ pub(crate) struct XIn {
 
 impl InPort for XIn {
     fn status(&self, accept: Option<&str>, action: Option<DragAction>) {
-        self.handle.post(Cmd::Status {
+        self.handle.post(Cmd::Target(TargetCmd::Status {
             serial: self.serial,
             accept: accept.is_some() && action.is_some(),
             action,
-        });
+        }));
     }
 
     fn read(&self, mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
-        self.handle.post(Cmd::Read {
+        self.handle.post(Cmd::Target(TargetCmd::Read(ReadCmd {
             serial: self.serial,
             mime: mime.to_owned(),
             done,
-        });
+        })));
     }
 
     fn dropped_action(&self, chosen: DragAction) -> DragAction {
@@ -229,10 +243,10 @@ impl InPort for XIn {
     }
 
     fn finish(&self, action: Option<DragAction>) {
-        self.handle.post(Cmd::Finish {
+        self.handle.post(Cmd::Target(TargetCmd::Finish {
             serial: self.serial,
             action,
-        });
+        }));
     }
 }
 
@@ -763,6 +777,106 @@ impl Xdnd {
         }
         self.motion(cx, &a, CURRENT_TIME, true);
     }
+
+    fn add_window(&mut self, cx: &mut HookCx<'_>, key: String, xid: Window) {
+        let Some(a) = self.atoms else {
+            return;
+        };
+        let _ = cx.conn().change_property32(
+            PropMode::REPLACE,
+            xid,
+            a.XdndProxy,
+            AtomEnum::WINDOW,
+            &[cx.win()],
+        );
+        self.windows.retain(|_, k| *k != key);
+        self.windows.insert(xid, key);
+    }
+
+    fn remove_window(&mut self, cx: &mut HookCx<'_>, a: &Atoms, key: &str) {
+        let mut removed = Vec::new();
+        self.windows.retain(|xid, k| {
+            if k == key {
+                removed.push(*xid);
+                false
+            } else {
+                true
+            }
+        });
+        for xid in removed {
+            let _ = cx.conn().delete_property(xid, a.XdndProxy);
+        }
+        if let Some(inc) = self.incoming.take_if(|i| i.key == key)
+            && inc.drop_time.is_some()
+        {
+            Self::message(
+                cx,
+                inc.source,
+                inc.source,
+                a.XdndFinished,
+                [inc.target, 0, 0, 0, 0],
+            );
+        }
+    }
+
+    fn read_incoming(&self, cx: &mut HookCx<'_>, cmd: ReadCmd) {
+        let Some(a) = self.atoms else {
+            return (cmd.done)(Err(ReadError::Gone));
+        };
+        match self.incoming.as_ref().filter(|i| i.serial == cmd.serial) {
+            Some(inc) => {
+                let time = inc.drop_time.unwrap_or(inc.time);
+                cx.read(
+                    a.XdndSelection,
+                    &cmd.mime,
+                    time,
+                    ReadLimits::default(),
+                    cmd.done,
+                );
+            }
+            None => (cmd.done)(Err(ReadError::Gone)),
+        }
+    }
+
+    fn target_command(&mut self, cx: &mut HookCx<'_>, a: &Atoms, cmd: TargetCmd) {
+        match cmd {
+            TargetCmd::AddWindow { key, xid } => self.add_window(cx, key, xid),
+            TargetCmd::RemoveWindow { key } => self.remove_window(cx, a, &key),
+            TargetCmd::Status {
+                serial,
+                accept,
+                action,
+            } => self.status(cx, a, serial, accept, action),
+            TargetCmd::Read(cmd) => self.read_incoming(cx, cmd),
+            TargetCmd::Finish { serial, action } => self.finish(cx, a, serial, action),
+        }
+    }
+
+    fn source_command(&mut self, cx: &mut HookCx<'_>, a: &Atoms, cmd: SourceCmd) {
+        match cmd {
+            SourceCmd::Start { id, spec, actions } => self.start(cx, a, id, spec, actions),
+            SourceCmd::Icon { id, image } => {
+                if let Some(image) = image {
+                    self.icon(cx, id, &image);
+                }
+            }
+            SourceCmd::Cancel { id } => {
+                if self.outgoing.as_ref().is_some_and(|o| o.id == id) {
+                    // The UI has told the window already.
+                    self.end(cx, a, None);
+                }
+            }
+            SourceCmd::Released { id } => {
+                if self
+                    .outgoing
+                    .as_ref()
+                    .is_some_and(|o| o.id == id && !o.dropped)
+                {
+                    self.release(cx, a, CURRENT_TIME);
+                }
+            }
+        }
+    }
 }
 
 fn hub_note(message: &str) {
@@ -992,80 +1106,8 @@ impl Hook for Xdnd {
             return;
         };
         match *cmd {
-            Cmd::AddWindow { key, xid } => {
-                let _ = cx.conn().change_property32(
-                    PropMode::REPLACE,
-                    xid,
-                    a.XdndProxy,
-                    AtomEnum::WINDOW,
-                    &[cx.win()],
-                );
-                self.windows.retain(|_, k| *k != key);
-                self.windows.insert(xid, key);
-                cx.flush();
-            }
-            Cmd::RemoveWindow { key } => {
-                let mut removed = Vec::new();
-                self.windows.retain(|xid, k| {
-                    if *k == key {
-                        removed.push(*xid);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                for xid in removed {
-                    let _ = cx.conn().delete_property(xid, a.XdndProxy);
-                }
-                if let Some(inc) = self.incoming.take_if(|i| i.key == key)
-                    && inc.drop_time.is_some()
-                {
-                    Self::message(
-                        cx,
-                        inc.source,
-                        inc.source,
-                        a.XdndFinished,
-                        [inc.target, 0, 0, 0, 0],
-                    );
-                }
-                cx.flush();
-            }
-            Cmd::Status {
-                serial,
-                accept,
-                action,
-            } => self.status(cx, &a, serial, accept, action),
-            Cmd::Read { serial, mime, done } => {
-                match self.incoming.as_ref().filter(|i| i.serial == serial) {
-                    Some(inc) => {
-                        let time = inc.drop_time.unwrap_or(inc.time);
-                        cx.read(a.XdndSelection, &mime, time, ReadLimits::default(), done);
-                    }
-                    None => done(Err(ReadError::Gone)),
-                }
-            }
-            Cmd::Finish { serial, action } => self.finish(cx, &a, serial, action),
-            Cmd::Start { id, spec, actions } => self.start(cx, &a, id, spec, actions),
-            Cmd::Icon { id, image } => {
-                if let Some(image) = image {
-                    self.icon(cx, id, &image);
-                }
-            }
-            Cmd::Cancel { id } => {
-                if self.outgoing.as_ref().is_some_and(|o| o.id == id) {
-                    // The UI has told the window already.
-                    self.end(cx, &a, None);
-                }
-            }
-            Cmd::Released { id } => {
-                if self
-                    .outgoing
-                    .as_ref()
-                    .is_some_and(|o| o.id == id && !o.dropped)
-                {
-                    self.release(cx, &a, CURRENT_TIME);
-                }
-            }
+            Cmd::Target(cmd) => self.target_command(cx, &a, cmd),
+            Cmd::Source(cmd) => self.source_command(cx, &a, cmd),
         }
         cx.flush();
     }

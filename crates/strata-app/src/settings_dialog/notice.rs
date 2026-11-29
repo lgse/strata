@@ -102,8 +102,10 @@ pub(super) fn standalone_dialog(app: &App, frame: &mut Frame<'_, App>) {
         .font(look.kit.ty.small)
         .color(look.kit.c.text_muted)
         .wrap();
+    let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
     StrataDialog::new("settings-save-notice", notice.title.clone(), dismiss)
         .open(true)
+        .stacked(stacked)
         .icon(IconName::Close)
         .tone(Tone::Danger)
         .subtitle(notice.summary.clone())

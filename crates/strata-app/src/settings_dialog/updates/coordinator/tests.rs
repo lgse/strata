@@ -7,20 +7,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rune::{Key, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::disable_updater_for_test,
     services::{
-        BuildKind, Channel, InstallRequest, ReleaseMetadata, UpdateCheck, UpdateMethod, Version,
+        BuildKind, Channel, InstallRequest, ReleaseMetadata, UpdateCheck, UpdateInstall,
+        UpdateMethod, Version,
     },
     settings::settings_path,
 };
 
 use super::{
-    UPDATE_DUE_INTERVAL, advance_test_clock, available_update, force_due_update_check,
-    maybe_run_due_check, schedule_startup_check, set_test_check_hook, set_test_daily_interval,
-    set_test_method_override, update_check_due,
+    UPDATE_DUE_INTERVAL, UPDATE_RETRY_INTERVAL, advance_test_clock, available_update,
+    daily_timer_active, force_due_update_check, is_check_in_flight, maybe_run_due_check,
+    schedule_startup_check, set_test_check_hook, set_test_daily_interval, set_test_due_interval,
+    set_test_method_override, shutdown, update_check_due,
 };
 use crate::{
     App,
@@ -30,7 +33,7 @@ use crate::{
     portal::{ChooserKind, ChooserRequest},
     settings_dialog::{
         PageId,
-        tests::click,
+        tests::{click, press},
         updates::{
             UpdatePhase,
             view::{ACTION_BUTTON_KEY, STATUS_TITLE_KEY},
@@ -107,13 +110,11 @@ fn pump_briefly(host: &mut Offscreen, duration: Duration) {
 #[test]
 fn due_check_respects_24h_ttl_and_forces_first_session_check() {
     let start = Instant::now();
+    let due = start + UPDATE_DUE_INTERVAL;
     assert!(update_check_due(None, start));
-    assert!(!update_check_due(Some(start), start));
-    assert!(!update_check_due(
-        Some(start),
-        start + UPDATE_DUE_INTERVAL - Duration::from_secs(1)
-    ));
-    assert!(update_check_due(Some(start), start + UPDATE_DUE_INTERVAL));
+    assert!(!update_check_due(Some(due), start));
+    assert!(!update_check_due(Some(due), due - Duration::from_secs(1)));
+    assert!(update_check_due(Some(due), due));
 
     assert!(force_due_update_check(None));
     assert!(!force_due_update_check(Some(start)));
@@ -486,6 +487,405 @@ fn disabling_auto_updates_discards_in_flight_check_and_channel_change_clears_ine
                     find_by_key(&h.tree(), update_notice::KEY).is_none()
                 }),
                 "reverting channel to Stable must clear an ineligible RC sidebar notice"
+            );
+        },
+    );
+}
+
+fn pump_glib_until(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {
+    let context = glib::MainContext::default();
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        while context.iteration(false) {}
+        if predicate() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while context.iteration(false) {}
+    predicate()
+}
+
+fn send_available(tx: &mpsc::Sender<UpdateCheck>, version: &str, kind: BuildKind) {
+    let (release, install) = sample_release(version, kind);
+    tx.send(UpdateCheck::Available { release, install })
+        .unwrap();
+}
+
+fn start_paired_windows() -> (UiThread, Offscreen, Offscreen) {
+    let settings = startup::load_settings();
+    let ui = UiThread::claim().expect("the UI thread");
+    let mut first = Offscreen::new(ui, settings);
+    let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+    first.start(Initial::Plain(None));
+    second.start(Initial::Plain(None));
+    (ui, first, second)
+}
+
+fn assert_shutdown_clears_coordinator() {
+    shutdown();
+    assert!(!daily_timer_active());
+    assert!(!is_check_in_flight());
+}
+
+#[test]
+fn daily_timer_reschedules_from_completion_without_skipping_tick_after_startup_latency() {
+    in_own_process(
+        &format!(
+            "{MODULE}::daily_timer_reschedules_from_completion_without_skipping_tick_after_startup_latency"
+        ),
+        &[],
+        || {
+            let interval = Duration::from_millis(250);
+            let calls = install_hook(UpdateMethod::InPlace);
+            set_test_due_interval(Some(interval));
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+            host.start(Initial::Plain(None));
+
+            assert!(host.run_until(PATIENCE, |_| calls.borrow().len() == 1));
+            // Startup latency shifts completion past the first t=0 period without masking a 2x skip.
+            pump_briefly(&mut host, Duration::from_millis(30));
+            let sent_at = Instant::now();
+            calls.borrow()[0].4.send(UpdateCheck::UpToDate).unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(h.app().settings_dialog.updates.phase, UpdatePhase::UpToDate)
+            }));
+            assert!(daily_timer_active());
+
+            // Must fire after ~1x interval (250ms), well before a skipped 2x repeating tick (~470ms).
+            let second_fired =
+                host.run_until(Duration::from_millis(370), |_| calls.borrow().len() == 2);
+            let elapsed = sent_at.elapsed();
+            assert!(
+                second_fired,
+                "second check should fire after one interval from completion, not skip to 2x"
+            );
+            assert!(
+                elapsed >= Duration::from_millis(230),
+                "second check must not fire prematurely before the due interval elapsed"
+            );
+
+            // An external channel change while an overdue check is in flight must re-arm the timer.
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| {
+                    let _ = s.set_release_channel(Channel::Preview);
+                });
+            });
+            assert!(
+                host.run_until(PATIENCE, |_| calls.borrow().len() == 3),
+                "cancelling an overdue check on channel change must keep the timer firing for the new channel"
+            );
+            assert_eq!(calls.borrow()[2].0, Channel::Preview);
+            assert_shutdown_clears_coordinator();
+        },
+    );
+}
+
+#[test]
+fn closing_target_window_during_due_check_does_not_wedge_or_drop_completion() {
+    in_own_process(
+        &format!(
+            "{MODULE}::closing_target_window_during_due_check_does_not_wedge_or_drop_completion"
+        ),
+        &[],
+        || {
+            let calls = install_hook(UpdateMethod::InPlace);
+            let (ui, mut first, mut second) = start_paired_windows();
+            assert!(first.run_until(PATIENCE, |_| calls.borrow().len() == 1));
+            assert!(is_check_in_flight());
+
+            // Drop the window that started the due check before the network result lands.
+            drop(first);
+            let (release, install) = sample_release("9.8.5", BuildKind::Stable);
+            calls.borrow()[0]
+                .4
+                .send(UpdateCheck::Available { release, install })
+                .unwrap();
+
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    !is_check_in_flight() && find_by_key(&h.tree(), update_notice::KEY).is_some()
+                }),
+                "surviving window should receive completion and check_in_flight must clear"
+            );
+
+            // Start a second due check, then drop the last remaining window while it is in flight.
+            let shared = shell::share_settings(second.app());
+            advance_test_clock(UPDATE_DUE_INTERVAL);
+            second.runtime().update(|app, _| maybe_run_due_check(app));
+            assert!(second.run_until(PATIENCE, |_| calls.borrow().len() == 2));
+            assert!(is_check_in_flight());
+
+            drop(second);
+            calls.borrow()[1].4.send(UpdateCheck::UpToDate).unwrap();
+            assert!(
+                pump_glib_until(PATIENCE, || !is_check_in_flight()),
+                "closing all windows during an in-flight due check must not wedge check_in_flight"
+            );
+            assert!(
+                !daily_timer_active(),
+                "no daily timer may remain armed after all windows close"
+            );
+
+            // A later window can run subsequent due checks once the interval elapses.
+            advance_test_clock(UPDATE_DUE_INTERVAL);
+            let mut third = Offscreen::new(ui, shared);
+            third.start(Initial::Plain(None));
+            assert!(
+                third.run_until(PATIENCE, |_| calls.borrow().len() == 3),
+                "subsequent checks must run once check_in_flight is clear"
+            );
+            calls.borrow()[2].4.send(UpdateCheck::UpToDate).unwrap();
+            assert!(third.run_until(PATIENCE, |_| !is_check_in_flight()));
+
+            // Dropping the last window while Settings is running a manual check (after the
+            // daily timer fired while busy) must clear check_in_flight without re-arming mid-drop.
+            click(&mut third, "header-settings");
+            click(&mut third, "settings-nav-updates");
+            click(&mut third, ACTION_BUTTON_KEY);
+            super::on_daily_timer_tick();
+            assert_eq!(calls.borrow().len(), 4);
+            assert!(is_check_in_flight());
+            assert!(!daily_timer_active());
+            drop(third);
+            assert!(!is_check_in_flight());
+            assert!(
+                !pump_glib_until(Duration::from_millis(60), daily_timer_active),
+                "dropping the last window during a manual check must not re-arm the daily timer"
+            );
+        },
+    );
+}
+
+#[test]
+fn cross_window_sync_does_not_cancel_manual_check_after_disabling_auto_updates() {
+    in_own_process(
+        &format!(
+            "{MODULE}::cross_window_sync_does_not_cancel_manual_check_after_disabling_auto_updates"
+        ),
+        &[],
+        || {
+            let calls = install_hook(UpdateMethod::InPlace);
+            let (ui, mut first, mut second) = start_paired_windows();
+            let mut third = Offscreen::new(ui, shell::share_settings(first.app()));
+            third.start(Initial::Plain(None));
+
+            assert!(first.run_until(PATIENCE, |_| calls.borrow().len() == 1));
+            send_available(&calls.borrow()[0].4, "9.7.0", BuildKind::Stable);
+            for host in [&mut first, &mut second, &mut third] {
+                assert!(host.run_until(PATIENCE, |h| {
+                    find_by_key(&h.tree(), update_notice::KEY).is_some()
+                }));
+            }
+
+            // Window 1 disables auto-updates and immediately starts a manual check before siblings poll.
+            click(&mut first, update_notice::KEY);
+            click(&mut first, "settings-switch-auto-updates");
+            assert!(!shell::preferences(first.app()).check_for_updates);
+            click(&mut first, ACTION_BUTTON_KEY);
+            assert_eq!(calls.borrow().len(), 2);
+            assert!(calls.borrow()[1].3, "manual Check now should force");
+
+            // Even if Window 2 runs a due-check callback before following Window 1's settings
+            // change, it must read the live store and NOT cancel Window 1's manual check.
+            second.runtime().update(|app, _| maybe_run_due_check(app));
+            pump_briefly(&mut second, Duration::from_millis(60));
+            first.turn();
+            assert!(
+                matches!(
+                    first.app().settings_dialog.updates.phase,
+                    UpdatePhase::Checking { .. }
+                ),
+                "sibling window polling must not cancel Window 1's in-flight manual check"
+            );
+            assert!(is_check_in_flight());
+
+            // Complete Window 1's manual check BEFORE Window 3 has polled.
+            send_available(&calls.borrow()[1].4, "9.9.5", BuildKind::Stable);
+            assert!(first.run_until(PATIENCE, |h| {
+                available_update(h.app()).is_some_and(|update| update.release.version == "9.9.5")
+            }));
+
+            // Window 3 finally polls and observes check_for_updates = false; it must preserve 9.9.5.
+            pump_briefly(&mut third, Duration::from_millis(60));
+            first.turn();
+            second.turn();
+            assert!(matches!(
+                &first.app().settings_dialog.updates.phase,
+                UpdatePhase::Available { release, .. } if release.version == "9.9.5"
+            ));
+            press(&mut first, Key::Escape, Mods::default());
+            for host in [&mut first, &mut second, &mut third] {
+                assert!(host.run_until(PATIENCE, |h| {
+                    find_by_key(&h.tree(), update_notice::KEY)
+                        .is_some_and(|node| view::text(node, "description").contains("9.9.5"))
+                }));
+            }
+        },
+    );
+}
+
+#[test]
+fn sync_from_coordinator_applies_deferred_snapshot_after_install_ends() {
+    in_own_process(
+        &format!("{MODULE}::sync_from_coordinator_applies_deferred_snapshot_after_install_ends"),
+        &[],
+        || {
+            let calls = install_hook(UpdateMethod::InPlace);
+            let (_ui, mut first, mut second) = start_paired_windows();
+            assert!(first.run_until(PATIENCE, |_| calls.borrow().len() == 1));
+            let (v1_release, v1_install) = sample_release("9.1.0", BuildKind::Stable);
+            calls.borrow()[0]
+                .4
+                .send(UpdateCheck::Available {
+                    release: v1_release,
+                    install: v1_install,
+                })
+                .unwrap();
+            assert!(first.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), update_notice::KEY).is_some()
+            }));
+
+            // Window 1 begins installing v9.1.0.
+            let install_senders: Rc<RefCell<Vec<mpsc::Sender<UpdateInstall>>>> =
+                Rc::new(RefCell::new(Vec::new()));
+            let captured_installs = Rc::clone(&install_senders);
+            first.app_mut().settings_dialog.updates.install_hook = Some(Rc::new(move |_, _| {
+                let (tx, rx) = mpsc::channel();
+                captured_installs.borrow_mut().push(tx);
+                rx
+            }));
+            click(&mut first, update_notice::KEY);
+            click(&mut first, ACTION_BUTTON_KEY);
+            assert!(matches!(
+                first.app().settings_dialog.updates.phase,
+                UpdatePhase::Installing { .. }
+            ));
+
+            // While Window 1 is installing, Window 2 triggers a newer check resolving to v9.2.0.
+            click(&mut second, update_notice::KEY);
+            click(&mut second, "settings-switch-auto-updates");
+            click(&mut second, ACTION_BUTTON_KEY);
+            assert_eq!(calls.borrow().len(), 2);
+            let (v2_release, v2_install) = sample_release("9.2.0", BuildKind::Stable);
+            calls.borrow()[1]
+                .4
+                .send(UpdateCheck::Available {
+                    release: v2_release,
+                    install: v2_install,
+                })
+                .unwrap();
+            assert!(second.run_until(PATIENCE, |h| {
+                available_update(h.app()).is_some_and(|u| u.release.version == "9.2.0")
+            }));
+
+            // Window 1 polls during install: stays Installing without consuming the new revision.
+            pump_briefly(&mut first, Duration::from_millis(60));
+            assert!(matches!(
+                first.app().settings_dialog.updates.phase,
+                UpdatePhase::Installing { .. }
+            ));
+
+            // Once Window 1's install is cancelled, it must pick up the deferred v9.2.0 snapshot.
+            install_senders.borrow()[0]
+                .send(UpdateInstall::Cancelled)
+                .unwrap();
+            assert!(
+                first.run_until(PATIENCE, |h| {
+                    matches!(
+                        &h.app().settings_dialog.updates.phase,
+                        UpdatePhase::Available { release, .. } if release.version == "9.2.0"
+                    )
+                }),
+                "cancelled install must apply coordinator snapshot received during install"
+            );
+        },
+    );
+}
+
+#[test]
+fn failed_startup_check_retries_after_backoff_without_tight_loop() {
+    in_own_process(
+        &format!("{MODULE}::failed_startup_check_retries_after_backoff_without_tight_loop"),
+        &[],
+        || {
+            let calls = install_hook(UpdateMethod::InPlace);
+            set_test_daily_interval(Some(Duration::from_millis(20)));
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+            host.start(Initial::Plain(None));
+
+            assert!(host.run_until(PATIENCE, |_| calls.borrow().len() == 1));
+            calls.borrow()[0]
+                .4
+                .send(UpdateCheck::Failed("offline".to_owned()))
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::CheckFailed { .. }
+                )
+            }));
+
+            // Opening Updates or letting timer ticks fire before the retry backoff must not loop.
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+            pump_briefly(&mut host, Duration::from_millis(80));
+            assert_eq!(calls.borrow().len(), 1);
+
+            advance_test_clock(UPDATE_RETRY_INTERVAL - Duration::from_secs(60));
+            pump_briefly(&mut host, Duration::from_millis(60));
+            assert_eq!(calls.borrow().len(), 1);
+
+            // Reaching the 1h retry backoff runs a retry well before the 24h TTL.
+            advance_test_clock(Duration::from_secs(60));
+            assert!(
+                host.run_until(PATIENCE, |_| calls.borrow().len() == 2),
+                "failed startup check should retry after retry backoff rather than 24h"
+            );
+            calls.borrow()[1].4.send(UpdateCheck::UpToDate).unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(h.app().settings_dialog.updates.phase, UpdatePhase::UpToDate)
+            }));
+
+            // After a check succeeds, the full 24h interval applies again.
+            advance_test_clock(UPDATE_RETRY_INTERVAL);
+            pump_briefly(&mut host, Duration::from_millis(60));
+            assert_eq!(calls.borrow().len(), 2);
+
+            advance_test_clock(UPDATE_DUE_INTERVAL);
+            assert!(host.run_until(PATIENCE, |_| calls.borrow().len() == 3));
+            assert!(!calls.borrow()[2].3);
+        },
+    );
+}
+
+#[cfg(feature = "qa")]
+#[test]
+fn qa_mode_suppresses_startup_check_and_daily_timer() {
+    in_own_process(
+        &format!("{MODULE}::qa_mode_suppresses_startup_check_and_daily_timer"),
+        &[],
+        || {
+            crate::qa::set_active_for_test(true);
+            let calls = install_hook(UpdateMethod::InPlace);
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+            host.start(Initial::Plain(None));
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+            pump_briefly(&mut host, Duration::from_millis(80));
+            assert!(
+                calls.borrow().is_empty(),
+                "QA mode must not trigger automatic update checks"
+            );
+            assert!(
+                !daily_timer_active(),
+                "QA mode must not arm the automatic daily update timer"
             );
         },
     );

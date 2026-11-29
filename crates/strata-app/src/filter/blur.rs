@@ -15,19 +15,24 @@ fn in_filtered_column(app: &App, depth: usize, focused: Option<&str>) -> bool {
         || (focused == Some(crate::columns::VIEW) && app.columns.active() == depth)
 }
 
-/// Overlays and transitions that keep a Columns filter open while focus is outside its column.
-fn keeps_filter_open(app: &App, tx: &Tx) -> bool {
-    if app.filter.refocus_field
-        || app.filter.state.tenxer()
-        || app.sort.holds_focus()
-        || app.menu.holds_focus(tx.clock())
-    {
-        return true;
-    }
+fn filter_holds_itself_open(app: &App) -> bool {
+    app.filter.refocus_field || app.filter.state.tenxer()
+}
+
+fn overlay_holds_focus(app: &App, tx: &Tx) -> bool {
+    app.sort.holds_focus() || app.menu.holds_focus(tx.clock())
+}
+
+fn situation_holds_focus(app: &App, tx: &Tx) -> bool {
     matches!(
         Situation::of(app, tx).holds(),
         Some(Holds::Modal { .. } | Holds::Menu | Holds::Edit | Holds::Prompt)
     )
+}
+
+/// Overlays and transitions that keep a Columns filter open while focus is outside its column.
+fn keeps_filter_open(app: &App, tx: &Tx) -> bool {
+    filter_holds_itself_open(app) || overlay_holds_focus(app, tx) || situation_holds_focus(app, tx)
 }
 
 pub(super) fn follow(app: &mut App, tx: &mut Tx) -> bool {
@@ -46,7 +51,10 @@ pub(super) fn follow(app: &mut App, tx: &mut Tx) -> bool {
         app.filter.seen_in_column = true;
         return false;
     }
-    if !app.filter.seen_in_column || focused.is_none() || keeps_filter_open(app, tx) {
+    if !app.filter.seen_in_column || focused.is_none() {
+        return false;
+    }
+    if keeps_filter_open(app, tx) {
         return false;
     }
     let polled = app.filter.state.close();

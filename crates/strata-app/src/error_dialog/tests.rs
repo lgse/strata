@@ -264,3 +264,52 @@ fn queued_errors_do_not_overwrite_and_advance_in_fifo_order() {
         },
     );
 }
+
+#[test]
+fn advancing_queued_error_resets_focus_to_primary_button() {
+    hosted(
+        MODULE,
+        "advancing_queued_error_resets_focus_to_primary_button",
+        |mut host| {
+            thread_local! {
+                static FIRST_RAN: Cell<u32> = const { Cell::new(0) };
+                static SECOND_RAN: Cell<u32> = const { Cell::new(0) };
+            }
+            while host.turn() {}
+
+            host.runtime().update(|app: &mut App, _| {
+                let first_offer = Offer::new("Act 1", IconName::Lock, |_: &mut App| {
+                    FIRST_RAN.set(FIRST_RAN.get() + 1);
+                });
+                let second_offer = Offer::new("Act 2", IconName::Lock, |_: &mut App| {
+                    SECOND_RAN.set(SECOND_RAN.get() + 1);
+                });
+                show(app, Error::new("First", "Detail 1").offering(first_offer));
+                show(app, Error::new("Second", "Detail 2").offering(second_offer));
+            });
+            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
+            while host.turn() {}
+
+            // Dismiss First via its secondary Close button so focus leaves error-primary.
+            click(&mut host, "error-secondary");
+            assert!(host.run_until(PATIENCE, |h| {
+                shown_details(h.app()).map(|d| d.2) == Some("Second")
+            }));
+            while host.turn() {}
+            assert_eq!(FIRST_RAN.get(), 0);
+            let mut focused = None;
+            host.runtime()
+                .update(|_: &mut App, tx| focused = tx.focused().map(str::to_owned));
+            assert_eq!(
+                focused.as_deref(),
+                Some("error-primary"),
+                "advancing to the next queued error must reset focus to its primary button"
+            );
+
+            // Pressing Return must activate Second's primary offer, not Close.
+            press(&mut host, Key::Enter);
+            closed(&mut host, "Return on Second");
+            assert_eq!(SECOND_RAN.get(), 1);
+        },
+    );
+}

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::{cell::Cell, rc::Rc};
+
 use gio::prelude::*;
 use rune::Tx;
 use strata_core::{
@@ -55,6 +57,7 @@ pub(crate) struct Transfer {
     later: Later<App>,
     ops: dock::Ops,
     preparing: Vec<PreparingKey>,
+    preparing_count: Rc<Cell<usize>>,
     pending_reveal: Option<reveal::PendingReveal>,
     pending_navigate: Option<Location>,
 }
@@ -63,6 +66,28 @@ impl Transfer {
     pub(crate) fn has_preparing(&self) -> bool {
         !self.preparing.is_empty()
     }
+
+    pub(crate) fn preparing_count(&self) -> &Rc<Cell<usize>> {
+        &self.preparing_count
+    }
+
+    fn push_preparing(&mut self, key: PreparingKey) -> bool {
+        if self.preparing.contains(&key) {
+            return false;
+        }
+        self.preparing.push(key);
+        self.preparing_count.set(self.preparing.len());
+        true
+    }
+
+    fn remove_preparing(&mut self, key: &PreparingKey) {
+        self.preparing.retain(|active| active != key);
+        self.preparing_count.set(self.preparing.len());
+    }
+}
+
+pub(crate) fn dialog_open(app: &App) -> bool {
+    app.transfer.ops.dialog_holds_keyboard()
 }
 
 pub(crate) struct TransferDialog;
@@ -76,6 +101,7 @@ impl Part for Transfer {
             later: setup.later.clone(),
             ops: dock::Ops::default(),
             preparing: Vec::new(),
+            preparing_count: Rc::new(Cell::new(0)),
             pending_reveal: None,
             pending_navigate: None,
         }
@@ -266,9 +292,8 @@ fn queue_outcome_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) -> bool
             if !moved_locations.is_empty() {
                 clipboard::broadcast_moved_locations(moved_locations);
             }
-            let moved = moved_locations.clone();
-            heard.then(move |app, _| {
-                dock::on_transfer_finished(app, None, &moved);
+            heard.then(|app, _| {
+                dock::on_transfer_finished(app, None);
                 true
             });
             true
@@ -455,7 +480,15 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
                 shell::settle(app, tx);
                 return;
             }
-            image_paste::paste_image_into(app, origin_tab, destination, on_empty, tx);
+            image_paste::paste_image_into(
+                app,
+                image_paste::ImagePasteRequest {
+                    origin_tab,
+                    destination,
+                    on_empty,
+                },
+                tx,
+            );
         },
         tx,
     );
@@ -651,11 +684,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         navigate_if_unrevealed,
     };
     let registered = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
-        if transfer.preparing.contains(&key) {
-            return false;
-        }
-        transfer.preparing.push(key.clone());
-        true
+        transfer.push_preparing(key.clone())
     });
     if registered != Some(true) {
         return;
@@ -690,7 +719,7 @@ fn finish_preparing(
 ) {
     let origin_tab = key.origin_tab;
     let alive = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
-        transfer.preparing.retain(|active| active != key);
+        transfer.remove_preparing(key);
     })
     .is_some();
     if !alive {
