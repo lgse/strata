@@ -1288,3 +1288,215 @@ fn video_ambient_glow_lights_on_frames_skips_non_video_and_clears_on_switch_or_c
         },
     );
 }
+
+fn send_suspend(host: &mut Offscreen, suspended: bool) {
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        super::super::on_intent(
+            app,
+            strata_components::preview_drawer::DrawerIntent::Suspend(suspended),
+            tx,
+        );
+    });
+    host.turn();
+}
+
+#[test]
+fn suspending_drawer_pauses_active_media_and_resumes_cleanly_without_leaking() {
+    hosted(
+        MODULE,
+        "media::suspending_drawer_pauses_active_media_and_resumes_cleanly_without_leaking",
+        |mut host| {
+            decode_with(ten_seconds_video_with_sound);
+            let (provider, folder) = open(
+                &mut host,
+                &[("alpha.mp4", MP4), ("beta.mp4", MP4)],
+                "alpha.mp4",
+                "video/mp4",
+            );
+            shows(&mut host, MediaState::has_frame, "video ready");
+
+            play_pause(&mut host);
+            shows(&mut host, MediaState::playing, "playing before suspend");
+            shows(
+                &mut host,
+                |s| s.position() >= Duration::from_millis(150),
+                "clock advances while playing",
+            );
+
+            // Suspending for lack of room pauses playback immediately and freezes position.
+            send_suspend(&mut host, true);
+            shows(&mut host, |s| !s.playing(), "paused when drawer suspends");
+            let frozen_at = state(&host).expect("media state").position();
+            dwell(&mut host, Duration::from_millis(160));
+            assert!(
+                state(&host).is_some_and(|s| !s.playing() && s.position() == frozen_at),
+                "playback stays paused and position does not advance while suspended"
+            );
+
+            // Unsuspending resumes playback from where it paused.
+            send_suspend(&mut host, false);
+            shows(&mut host, MediaState::playing, "resumed on unsuspend");
+            shows(
+                &mut host,
+                |s| s.position() > frozen_at + Duration::from_millis(100),
+                "clock advances again after unsuspend",
+            );
+
+            // Manually paused media stays paused across suspend/unsuspend.
+            play_pause(&mut host);
+            shows(&mut host, |s| !s.playing(), "manually paused");
+            send_suspend(&mut host, true);
+            send_suspend(&mut host, false);
+            dwell(&mut host, Duration::from_millis(100));
+            assert!(
+                state(&host).is_some_and(|s| !s.playing()),
+                "manually paused media does not start playing on unsuspend"
+            );
+
+            // Switching files while suspended drops the old viewer without leaking playback.
+            play_pause(&mut host);
+            shows(&mut host, MediaState::playing, "playing again");
+            send_suspend(&mut host, true);
+            shows(&mut host, |s| !s.playing(), "paused on second suspend");
+            select(&mut host, &Location::local(folder.path().join("beta.mp4")));
+            provider.wait_for(&mut host, 1);
+            provider.answer_as(1, "video/mp4", sandboxed(folder.path().join("beta.mp4")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "beta.mp4" && s.has_frame(),
+                "beta loaded",
+            );
+            send_suspend(&mut host, false);
+            dwell(&mut host, Duration::from_millis(100));
+            assert!(
+                state(&host).is_some_and(|s| !s.playing()),
+                "unsuspending a replaced file does not leak prior playback"
+            );
+        },
+    );
+}
+
+thread_local! {
+    static SEEK_SPAWNS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    static BUSY_GATE: AtomicBool = const { AtomicBool::new(false) };
+}
+
+fn recording_sixty_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    SEEK_SPAWNS.with_borrow_mut(|ticks| ticks.push(start_tick));
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: false,
+        duration_us: 60_000_000,
+        start_tick,
+    })
+}
+
+fn gated_busy_ten_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    if BUSY_GATE.with(|gate| gate.load(Ordering::Acquire)) {
+        return Err(strata_preview::sandbox::media::BUSY_ERROR.to_owned());
+    }
+    ten_seconds_inner(start_tick)
+}
+
+fn ten_seconds_inner(start_tick: u32) -> Result<Session, String> {
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: false,
+        duration_us: 10_000_000,
+        start_tick,
+    })
+}
+
+#[test]
+fn rapid_seek_key_repeats_coalesce_into_one_decoder_restart() {
+    hosted(
+        MODULE,
+        "media::rapid_seek_key_repeats_coalesce_into_one_decoder_restart",
+        |mut host| {
+            SEEK_SPAWNS.with_borrow_mut(Vec::clear);
+            decode_with(recording_sixty_seconds);
+            let (_provider, _folder) =
+                open(&mut host, &[("long.mp4", MP4)], "long.mp4", "video/mp4");
+            shows(
+                &mut host,
+                |s| s.has_frame() && s.duration() == Some(Duration::from_secs(60)),
+                "initial frame ready",
+            );
+            // Let any initial viewport DecodeSize settle before measuring seek spawns.
+            dwell(&mut host, Duration::from_millis(300));
+            SEEK_SPAWNS.with_borrow_mut(Vec::clear);
+
+            // Focus player, then fire rapid seek-forward key repeats (8 x +5s = 40s).
+            press(&mut host, Key::Right, Mods::default());
+            assert!(in_player(&mut host));
+            for _ in 0..8 {
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Right,
+                        mods: Mods::default(),
+                    },
+                );
+                host.turn();
+            }
+
+            let target_tick = strata_preview::media::seek_tick(40_000_000, 60_000_000);
+            let settled = host.run_until(PATIENCE, |_| {
+                SEEK_SPAWNS.with_borrow(|ticks| ticks.last().copied() == Some(target_tick))
+            });
+            assert!(settled, "coalesced seek spawns decoder at final target");
+            let spawns = SEEK_SPAWNS.with_borrow(Clone::clone);
+            assert_eq!(
+                spawns,
+                vec![target_tick],
+                "8 rapid seek key repeats coalesce into 1 decoder restart at the final target"
+            );
+        },
+    );
+}
+
+#[test]
+fn transient_busy_error_recovers_instead_of_latching() {
+    hosted(
+        MODULE,
+        "media::transient_busy_error_recovers_instead_of_latching",
+        |mut host| {
+            BUSY_GATE.with(|gate| gate.store(false, Ordering::Release));
+            decode_with(gated_busy_ten_seconds);
+            let (_provider, _folder) =
+                open(&mut host, &[("clip.mp4", MP4)], "clip.mp4", "video/mp4");
+            shows(
+                &mut host,
+                |s| s.has_frame() && s.duration() == Some(Duration::from_secs(10)),
+                "initial frame ready",
+            );
+
+            // Simulate all four worker slots busy during a seek.
+            BUSY_GATE.with(|gate| gate.store(true, Ordering::Release));
+            press(&mut host, Key::Right, Mods::default());
+            press(&mut host, Key::Right, Mods::default());
+            shows(
+                &mut host,
+                |s| {
+                    s.error()
+                        .is_some_and(|e| e.detail.contains("Media previews are busy"))
+                },
+                "busy error surfaced after retry window",
+            );
+
+            // Once a worker slot frees up, the player clears the error and recovers cleanly.
+            BUSY_GATE.with(|gate| gate.store(false, Ordering::Release));
+            shows(
+                &mut host,
+                |s| s.error().is_none() && s.position() >= Duration::from_secs(5),
+                "busy error clears and seek lands on retry",
+            );
+
+            // Playback works normally after recovery.
+            play_pause(&mut host);
+            shows(&mut host, MediaState::playing, "plays after busy recovery");
+        },
+    );
+}

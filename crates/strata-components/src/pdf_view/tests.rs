@@ -823,15 +823,15 @@ fn page_texts_index_finds_unrendered_pages_without_text_only_and_upgrades_on_pag
     );
 
     // Single-pass index arrives with matches on unrendered pages 3 and 4.
-    assert!(st.set_page_texts(vec![
+    let texts = vec![
         Some("intro text\n".into()),
         Some("intro text\n".into()),
         None,
         Some("line one\nline two\nfound TREASURE here\n".into()),
         Some("second treasure on last page\n".into()),
-    ]));
-    assert_eq!(st.busy(), None);
-    assert!(!st.needs_text_index());
+    ];
+    assert!(st.set_page_texts(texts, false));
+    assert!(!st.find_partial() && st.busy().is_none() && !st.needs_text_index());
     assert!(
         st.pop().is_none(),
         "no TextOnly requests after single-pass index is loaded"
@@ -882,4 +882,43 @@ fn page_texts_index_finds_unrendered_pages_without_text_only_and_upgrades_on_pag
         "refined reveal targets the matched line instead of page top: {:?}",
         refined.at
     );
+}
+
+fn rendered_prefix_state(pages: usize, text: &str) -> PdfState {
+    let mut st = state(pages);
+    st.set_searchable(true);
+    for _ in 0..2 {
+        let req = st.pop().expect("initial page render");
+        st.complete(req.ticket, reply(500, Some(text)));
+    }
+    st
+}
+
+#[test]
+fn failed_or_truncated_text_index_suppresses_text_lane_and_reports_partial() {
+    let mut failed = rendered_prefix_state(4, "alpha");
+    failed.find("alpha");
+    failed.set_text_index_loading(Some("Loading…".into()));
+    assert!(failed.set_text_index_failed());
+    assert!(
+        failed.busy().is_none() && !failed.needs_text_index() && failed.find_partial(),
+        "failed index clears busy, stops retrying, and marks find results partial"
+    );
+    assert!(failed.pop().is_none(), "no TextOnly fan-out after failure");
+
+    failed.set_visible(2..4);
+    for expected in [2, 3] {
+        let req = failed.pop().expect("visible page render");
+        assert_eq!((req.page, req.kind), (expected, RenderKind::Page));
+        failed.complete(req.ticket, reply(500, Some("alpha")));
+    }
+    assert!(!failed.find_partial());
+
+    let mut truncated = rendered_prefix_state(4, "intro");
+    truncated.find("needle");
+    truncated.set_text_index_loading(Some("Loading…".into()));
+    assert!(truncated.set_page_texts(vec![Some("intro".into()), Some("needle".into())], true));
+    assert!(truncated.find_partial() && truncated.pop().is_none());
+    truncated.find_end();
+    assert!(!truncated.find_partial());
 }

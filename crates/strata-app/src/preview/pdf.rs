@@ -316,16 +316,16 @@ fn on_text_index(
     match result {
         Ok(index) => {
             pdf.text_index = TextIndexState::Loaded;
-            pdf.state.set_page_texts(index.pages);
+            pdf.state.set_page_texts(index.pages, index.truncated);
             let _ = pdf.state.flush(tx);
         }
         Err(error) => {
             tracing::debug!(
                 %error,
-                "single-pass PDF text extraction failed; falling back to per-page text"
+                "single-pass PDF text extraction failed; searching rendered pages only"
             );
             pdf.text_index = TextIndexState::Failed;
-            pdf.state.set_text_index_loading(None);
+            pdf.state.set_text_index_failed();
         }
     }
     pump(app);
