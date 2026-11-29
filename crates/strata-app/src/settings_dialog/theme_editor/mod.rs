@@ -544,7 +544,9 @@ fn finish_save(
     if generation != app.settings_dialog.theme_editor.save_generation {
         if outcome.is_ok() {
             app.window.themes_mut().ensure_custom_watch();
-            app.window.themes_mut().reload_custom();
+            if app.window.themes_mut().reload_custom() {
+                shell::follow_look_tx(app, tx);
+            }
             shell::saved(app).notify_custom_themes_changed();
             return true;
         }

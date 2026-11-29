@@ -837,7 +837,7 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
                 !shell::saved_previewing(h.app()) && h.app().look.kit.c.bg_accent == omarchy_accent
             }));
 
-            // Even if a preview exists directly on LookContext, mode = "omarchy" ignores it.
+            // Even if a preview exists directly on LookContext, active Omarchy mode ignores it.
             let mut preview_theme = shell::themes(first.app())
                 .library()
                 .resolve(Some("azure-glow"))
@@ -853,6 +853,27 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
                 },
             );
             assert_eq!(look.kit.c.bg_accent, omarchy_accent);
+
+            // If Omarchy disappears at runtime while mode stays "omarchy", preview works again.
+            fs::remove_dir_all(crate::launch::home_directory().join(".local/state/omarchy"))
+                .expect("remove fake omarchy");
+            first.runtime().update(|app: &mut App, _| {
+                assert!(shell::reload_omarchy(app));
+            });
+            idle(&mut first);
+            let fallback_look = shell::themes(first.app()).build_look(
+                shell::preferences(first.app()),
+                LookContext {
+                    transparency: shell::transparency(first.app()),
+                    animations_allowed: false,
+                    window_active: true,
+                    preview: Some(&preview_theme),
+                },
+            );
+            assert_eq!(
+                fallback_look.kit.c.bg_accent,
+                Rgba8::rgb(0xde, 0x11, 0x99).color()
+            );
         },
     );
 }
@@ -948,10 +969,17 @@ fn stale_async_save_completion_after_dismiss_or_reopen_does_not_clobber_editor()
             host.runtime().update(open_create);
             set_name(&mut host, "Fresh Draft");
 
+            write_custom_theme_file("stale-theme", "Stale Theme", "#12aa88");
             host.runtime().update(move |app, tx| {
                 finish_save(app, stale_generation, Ok("stale-theme".to_owned()), tx);
             });
             idle(&mut host);
+            assert!(
+                shell::themes(host.app())
+                    .custom_theme("stale-theme")
+                    .is_some(),
+                "stale successful save still reloads disk theme into the library"
+            );
             assert!(host.app().settings_dialog.theme_editor.is_open());
             assert_eq!(
                 host.app().settings_dialog.theme_editor.name.text,
