@@ -58,6 +58,11 @@ const KEY: &str = "sidebar";
 /// The sidebar's list: what takes the keyboard from the view while no row is open.
 const LIST: &str = "sidebar-list";
 
+/// How long `SIDEBAR_FOCUS` waits for a hidden or freshly started sidebar to mount and take focus
+/// before dropping a pending `previous_focus` (covers disclosure animation and avoids sticking if
+/// Rune drops `focus_when_shown` on intervening input).
+pub(super) const REVEAL_FOCUS_GRACE_SECONDS: f64 = 1.0;
+
 pub(crate) struct Sidebar {
     state: SidebarState,
     listed: Listed,
@@ -72,8 +77,8 @@ pub(crate) struct Sidebar {
     header_entry: Option<String>,
     /// The element focused before entering the sidebar via `SIDEBAR_FOCUS`.
     previous_focus: Option<String>,
-    /// True after `SIDEBAR_FOCUS` reveals/mounts the sidebar until focus lands inside it.
-    awaiting_reveal: bool,
+    /// Deadline (`Tx::clock`) until which `SIDEBAR_FOCUS` waits for a reveal/mount to take focus.
+    awaiting_reveal_until: Option<f64>,
     /// A row's context menu ([`menu`]).
     menu: ContextMenuState,
     /// What the Trash holds, for its menu ([`trash`]).
@@ -125,7 +130,7 @@ impl Part for Sidebar {
             watch: None,
             header_entry: None,
             previous_focus: None,
-            awaiting_reveal: false,
+            awaiting_reveal_until: None,
             menu: ContextMenuState::default(),
             trash: trash::Probe::default(),
             foreign_pins: None,
@@ -167,12 +172,12 @@ impl Part for Sidebar {
         relist(app);
     }
 
-    fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
+    fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if !app.sidebar.started {
             start(app);
             return true;
         }
-        sync_previous_focus(app, tx);
+        sync_previous_focus(app, clock, tx);
         false
     }
 }
@@ -181,23 +186,30 @@ fn focus_in_sidebar(tx: &Tx) -> bool {
     tx.focused().is_some_and(|key| key.starts_with(KEY))
 }
 
-fn sync_previous_focus(app: &mut App, tx: &Tx) {
+fn sync_previous_focus(app: &mut App, clock: f64, tx: &Tx) {
     if app.sidebar.previous_focus.is_none() {
-        app.sidebar.awaiting_reveal = false;
+        app.sidebar.awaiting_reveal_until = None;
         return;
     }
-    if app.sidebar.state.width.shown() == Step::Hidden {
+    if app.sidebar.state.width.shown() == Step::Hidden || app.chooser.is_confined() {
         app.sidebar.clear_previous_focus();
         return;
     }
-    let Some(focused) = tx.focused() else {
+    let focused = tx.focused();
+    if focused.is_some_and(|key| key.starts_with(KEY)) {
+        app.sidebar.awaiting_reveal_until = None;
         return;
-    };
-    if focused.starts_with(KEY) {
-        app.sidebar.awaiting_reveal = false;
-    } else if !app.sidebar.awaiting_reveal {
-        app.sidebar.previous_focus = None;
     }
+    if !awaiting_reveal(&app.sidebar, focused, clock) {
+        app.sidebar.clear_previous_focus();
+    }
+}
+
+fn awaiting_reveal(sidebar: &Sidebar, focused: Option<&str>, clock: f64) -> bool {
+    let Some(until) = sidebar.awaiting_reveal_until else {
+        return focused.is_none();
+    };
+    clock < until && focused.is_none_or(|key| Some(key) == sidebar.previous_focus.as_deref())
 }
 
 pub(super) fn leave_hidden_sidebar(app: &mut App, tx: &mut Tx) {
@@ -343,7 +355,7 @@ impl Sidebar {
 
     pub(crate) fn clear_previous_focus(&mut self) {
         self.previous_focus = None;
-        self.awaiting_reveal = false;
+        self.awaiting_reveal_until = None;
     }
 
     pub(crate) fn pin_state(&self, location: &Location) -> PinState {
@@ -541,12 +553,7 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
         SidebarIntent::Unlock(id) => devices::unlock(app, &id),
         SidebarIntent::Lock(id) => devices::lock(app, &id),
         SidebarIntent::Eject(id) => devices::release(app, &id, tx),
-        SidebarIntent::LeaveToFiles => {
-            app.sidebar.clear_previous_focus();
-            if let Some(view) = shell::view_focus(app) {
-                tx.focus(view, true);
-            }
-        }
+        SidebarIntent::LeaveToFiles => restore_focus(app, tx),
         SidebarIntent::MovePlace { from, landing, .. } => reorder::move_place(app, from, landing),
         SidebarIntent::MovePin { from, landing, .. } => reorder::move_pin(app, from, landing),
         SidebarIntent::DropInto { item, dropped } => drops::drop_into(app, &item, dropped, tx),

@@ -163,24 +163,26 @@ fn leaving_sidebar_via_up_or_outside_focus_clears_stale_previous_focus() {
     );
 }
 
+fn hide_sidebar(host: &mut Offscreen) {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    while host.app().sidebar.state.width.shown() != Step::Hidden {
+        press(host, Key::Text("b".to_owned()), ctrl);
+    }
+}
+
 #[test]
-fn revealing_hidden_sidebar_preserves_previous_focus_until_restored_and_tenxer_leave_clears_it() {
+fn revealing_hidden_sidebar_preserves_and_expires_previous_focus() {
     hosted(
         MODULE,
-        "revealing_hidden_sidebar_preserves_previous_focus_until_restored_and_tenxer_leave_clears_it",
+        "revealing_hidden_sidebar_preserves_and_expires_previous_focus",
         |mut host| {
             let _folder = open_fixture(&mut host);
             wait_key(&mut host, "header-search");
 
-            // Hide the sidebar, focus header-search, then reveal with Ctrl+Shift+B.
-            let ctrl = Mods {
-                ctrl: true,
-                ..Mods::default()
-            };
-            for _ in [Step::Rail, Step::Hidden] {
-                press(&mut host, Key::Text("b".to_owned()), ctrl);
-            }
-            assert_eq!(host.app().sidebar.state.width.shown(), Step::Hidden);
+            hide_sidebar(&mut host);
             focus_key(&mut host, "header-search");
             focus_sidebar(&mut host);
             assert!(host.run_until(PATIENCE, |h| {
@@ -193,18 +195,74 @@ fn revealing_hidden_sidebar_preserves_previous_focus_until_restored_and_tenxer_l
                 "previous_focus survives awaiting a hidden sidebar reveal"
             );
 
-            // In 10xer mode, leaving the sidebar via Left restores/clears previous_focus cleanly.
+            // While awaiting a reveal within the grace window, staying on previous_focus keeps it;
+            // moving focus elsewhere clears both immediately.
+            focus_key(&mut host, "header-search");
+            host.runtime().update(|app: &mut App, tx| {
+                app.sidebar.previous_focus = Some("header-search".to_owned());
+                app.sidebar.awaiting_reveal_until =
+                    Some(tx.clock() + super::super::REVEAL_FOCUS_GRACE_SECONDS);
+            });
+            host.turn();
+            assert_eq!(
+                host.app().sidebar.previous_focus.as_deref(),
+                Some("header-search"),
+                "previous_focus stays while awaiting reveal on the original control"
+            );
+            focus_key(&mut host, crate::columns::VIEW);
+            assert!(host.app().sidebar.previous_focus.is_none());
+            assert!(host.app().sidebar.awaiting_reveal_until.is_none());
+
+            // If focus never reaches the sidebar (e.g. focus_when_shown dropped on input),
+            // advancing past the reveal grace expires both.
+            focus_key(&mut host, "header-search");
+            host.runtime().update(|app: &mut App, tx| {
+                app.sidebar.previous_focus = Some("header-search".to_owned());
+                app.sidebar.awaiting_reveal_until =
+                    Some(tx.clock() + super::super::REVEAL_FOCUS_GRACE_SECONDS);
+            });
+            host.runtime()
+                .frame(super::super::REVEAL_FOCUS_GRACE_SECONDS + 0.1);
+            assert!(
+                host.app().sidebar.previous_focus.is_none()
+                    && host.app().sidebar.awaiting_reveal_until.is_none(),
+                "pending reveal grace must expire if sidebar never takes focus"
+            );
+        },
+    );
+}
+
+#[test]
+fn tenxer_leaving_sidebar_restores_previous_focus_or_returns_to_files() {
+    hosted(
+        MODULE,
+        "tenxer_leaving_sidebar_restores_previous_focus_or_returns_to_files",
+        |mut host| {
+            let _folder = open_fixture(&mut host);
             host.runtime().update(|app: &mut App, _| {
                 crate::shell::saved(app).change(|saved| saved.tenxer_mode = true);
                 crate::shell::live_keys(app).follow(crate::shell::preferences(app));
             });
             idle(&mut host);
-            host.runtime().update(|app: &mut App, _| {
-                app.sidebar.previous_focus = Some("stale-control".to_owned());
-            });
-            focus_key(&mut host, "sidebar-place-home");
+            wait_key(&mut host, "location-copy");
+
+            // Entering via Ctrl+Shift+B from location-copy and leaving via Left restores location-copy.
+            focus_key(&mut host, "location-copy");
+            assert_eq!(focused(&host.tree()).as_deref(), Some("location-copy"));
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-place-home"));
+            assert!(host.app().sidebar.previous_focus.is_some());
             press(&mut host, Key::Left, Mods::default());
+            assert_eq!(focused(&host.tree()).as_deref(), Some("location-copy"));
             assert!(host.app().sidebar.previous_focus.is_none());
+
+            // Entering from the file list leaves no previous_focus, so Left returns to the file list.
+            focus_key(&mut host, crate::columns::VIEW);
+            focus_sidebar(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-place-home"));
+            assert!(host.app().sidebar.previous_focus.is_none());
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(focused(&host.tree()).as_deref(), Some(crate::columns::VIEW));
         },
     );
 }

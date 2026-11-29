@@ -112,7 +112,8 @@ fn enter_from_shortcut(app: &mut App, started_now: bool, tx: &mut Tx) {
     blur_text_owner(app, tx);
     let needs_mount = super::width::reveal_if_hidden(app) || started_now;
     if let Some(key) = app.sidebar.focus_key() {
-        app.sidebar.awaiting_reveal = needs_mount;
+        app.sidebar.awaiting_reveal_until = (needs_mount && app.sidebar.previous_focus.is_some())
+            .then(|| tx.clock() + super::REVEAL_FOCUS_GRACE_SECONDS);
         if needs_mount {
             tx.focus_when_shown(key, true);
         } else {
@@ -148,7 +149,7 @@ fn can_restore_focus(app: &App, key: &str) -> bool {
 }
 
 pub(crate) fn restore_focus(app: &mut App, tx: &mut Tx) {
-    app.sidebar.awaiting_reveal = false;
+    app.sidebar.awaiting_reveal_until = None;
     let target = app
         .sidebar
         .previous_focus
