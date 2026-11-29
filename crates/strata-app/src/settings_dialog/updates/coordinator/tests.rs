@@ -522,6 +522,12 @@ fn start_paired_windows() -> (UiThread, Offscreen, Offscreen) {
     (ui, first, second)
 }
 
+fn assert_shutdown_clears_coordinator() {
+    shutdown();
+    assert!(!daily_timer_active());
+    assert!(!is_check_in_flight());
+}
+
 #[test]
 fn daily_timer_reschedules_from_completion_without_skipping_tick_after_startup_latency() {
     in_own_process(
@@ -530,7 +536,7 @@ fn daily_timer_reschedules_from_completion_without_skipping_tick_after_startup_l
         ),
         &[],
         || {
-            let interval = Duration::from_millis(120);
+            let interval = Duration::from_millis(250);
             let calls = install_hook(UpdateMethod::InPlace);
             set_test_due_interval(Some(interval));
             let settings = startup::load_settings();
@@ -539,28 +545,40 @@ fn daily_timer_reschedules_from_completion_without_skipping_tick_after_startup_l
             host.start(Initial::Plain(None));
 
             assert!(host.run_until(PATIENCE, |_| calls.borrow().len() == 1));
-            // Simulate startup network latency Δ > 0 before the first check finishes.
-            pump_briefly(&mut host, Duration::from_millis(50));
+            // Startup latency shifts completion past the first t=0 period without masking a 2x skip.
+            pump_briefly(&mut host, Duration::from_millis(30));
+            let sent_at = Instant::now();
             calls.borrow()[0].4.send(UpdateCheck::UpToDate).unwrap();
             assert!(host.run_until(PATIENCE, |h| {
                 matches!(h.app().settings_dialog.updates.phase, UpdatePhase::UpToDate)
             }));
-            let completed_at = Instant::now();
             assert!(daily_timer_active());
 
-            // The second check must fire right after 1x interval (~120ms), not 2x (240ms).
+            // Must fire after ~1x interval (250ms), well before a skipped 2x repeating tick (~470ms).
+            let second_fired =
+                host.run_until(Duration::from_millis(370), |_| calls.borrow().len() == 2);
+            let elapsed = sent_at.elapsed();
             assert!(
-                host.run_until(Duration::from_millis(210), |_| calls.borrow().len() == 2),
+                second_fired,
                 "second check should fire after one interval from completion, not skip to 2x"
             );
             assert!(
-                completed_at.elapsed() >= Duration::from_millis(100),
+                elapsed >= Duration::from_millis(230),
                 "second check must not fire prematurely before the due interval elapsed"
             );
 
-            shutdown();
-            assert!(!daily_timer_active());
-            assert!(!is_check_in_flight());
+            // An external channel change while an overdue check is in flight must re-arm the timer.
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| {
+                    let _ = s.set_release_channel(Channel::Preview);
+                });
+            });
+            assert!(
+                host.run_until(PATIENCE, |_| calls.borrow().len() == 3),
+                "cancelling an overdue check on channel change must keep the timer firing for the new channel"
+            );
+            assert_eq!(calls.borrow()[2].0, Channel::Preview);
+            assert_shutdown_clears_coordinator();
         },
     );
 }
@@ -619,6 +637,24 @@ fn closing_target_window_during_due_check_does_not_wedge_or_drop_completion() {
                 third.run_until(PATIENCE, |_| calls.borrow().len() == 3),
                 "subsequent checks must run once check_in_flight is clear"
             );
+            calls.borrow()[2].4.send(UpdateCheck::UpToDate).unwrap();
+            assert!(third.run_until(PATIENCE, |_| !is_check_in_flight()));
+
+            // Dropping the last window while Settings is running a manual check (after the
+            // daily timer fired while busy) must clear check_in_flight without re-arming mid-drop.
+            click(&mut third, "header-settings");
+            click(&mut third, "settings-nav-updates");
+            click(&mut third, ACTION_BUTTON_KEY);
+            super::on_daily_timer_tick();
+            assert_eq!(calls.borrow().len(), 4);
+            assert!(is_check_in_flight());
+            assert!(!daily_timer_active());
+            drop(third);
+            assert!(!is_check_in_flight());
+            assert!(
+                !pump_glib_until(Duration::from_millis(60), daily_timer_active),
+                "dropping the last window during a manual check must not re-arm the daily timer"
+            );
         },
     );
 }
@@ -652,7 +688,9 @@ fn cross_window_sync_does_not_cancel_manual_check_after_disabling_auto_updates()
             assert_eq!(calls.borrow().len(), 2);
             assert!(calls.borrow()[1].3, "manual Check now should force");
 
-            // Window 2 polls and observes check_for_updates = false; it must NOT cancel Window 1's manual check.
+            // Even if Window 2 runs a due-check callback before following Window 1's settings
+            // change, it must read the live store and NOT cancel Window 1's manual check.
+            second.runtime().update(|app, _| maybe_run_due_check(app));
             pump_briefly(&mut second, Duration::from_millis(60));
             first.turn();
             assert!(

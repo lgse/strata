@@ -214,6 +214,16 @@ impl Saved {
         &self.preferences
     }
 
+    /// Current process-wide `(check_for_updates, release_channel)` from the shared store,
+    /// without advancing this window's `follow()` version.
+    pub(crate) fn live_update_preferences(&self) -> (bool, strata_desktop::services::Channel) {
+        let store = self.store.borrow();
+        (
+            store.preferences.check_for_updates,
+            store.preferences.release_channel(),
+        )
+    }
+
     pub(crate) fn transparency(&self) -> TransparencyPreferences {
         self.transparency
     }

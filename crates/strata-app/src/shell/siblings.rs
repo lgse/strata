@@ -46,6 +46,11 @@ pub(crate) fn share_settings(app: &App) -> Saved {
     app.window.settings.share()
 }
 
+/// The process-wide `(check_for_updates, release_channel)` from the shared settings store.
+pub(crate) fn live_update_preferences(app: &App) -> (bool, strata_desktop::services::Channel) {
+    app.window.settings.live_update_preferences()
+}
+
 pub(super) fn register(id: u64, later: &Later<App>, browser: &Rc<Browser>) {
     OPEN.with(|open| {
         let mut open = open.borrow_mut();

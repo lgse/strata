@@ -213,7 +213,7 @@ pub(crate) fn schedule_startup_check(app: &App) {
     if !auto_updates_supported_for(app) {
         return;
     }
-    if shell::preferences(app).check_for_updates {
+    if shell::live_update_preferences(app).0 {
         ensure_daily_timer();
     }
     let weak = shell::window_later(app).downgrade();
@@ -354,7 +354,7 @@ pub(super) fn maybe_run_due_check(app: &mut App) {
         return;
     }
     let force = force_due_update_check(last_succeeded);
-    let requested_channel = shell::preferences(app).release_channel();
+    let requested_channel = shell::live_update_preferences(app).1;
     let generation = begin_due_check(requested_channel);
     let guard = InFlightGuard::new(generation);
     let settings = shell::share_settings(app);
@@ -379,7 +379,7 @@ pub(super) fn maybe_run_due_check(app: &mut App) {
 }
 
 fn due_check_blocked(app: &App) -> bool {
-    if !auto_updates_supported_for(app) || !shell::preferences(app).check_for_updates {
+    if !auto_updates_supported_for(app) || !shell::live_update_preferences(app).0 {
         return true;
     }
     COORDINATOR.with(|c| {
@@ -487,6 +487,8 @@ fn complete_due_check(settings: &mut Saved, outcome: DueCheckOutcome) {
     settings.follow();
     let prefs = settings.preferences();
     if !prefs.check_for_updates || prefs.release_channel() != outcome.requested_channel {
+        let current = (prefs.check_for_updates, prefs.release_channel());
+        observe_preferences(current);
         finish_in_flight(outcome.generation);
         return;
     }
@@ -579,22 +581,26 @@ pub(super) fn abandon_row_check(channel: Channel, method: UpdateMethod, generati
 }
 
 pub(super) fn cancel_row_check(generation: u64) {
-    let cancelled = COORDINATOR
+    let next_generation = COORDINATOR
         .try_with(|c| {
             let Ok(mut coord) = c.try_borrow_mut() else {
-                return false;
+                return None;
             };
             if coord.generation == generation {
                 coord.check_in_flight = false;
                 coord.in_flight_channel = None;
-                coord.bump_generation();
-                return true;
+                return Some(coord.bump_generation());
             }
-            false
+            None
         })
-        .unwrap_or(false);
-    if cancelled {
-        ensure_daily_timer();
+        .unwrap_or(None);
+    if let Some(next_generation) = next_generation {
+        // Defer re-arming so a dropping window finishes releasing its queue before liveness is checked.
+        glib::idle_add_local_once(move || {
+            if !is_superseded(next_generation) {
+                ensure_daily_timer();
+            }
+        });
     }
 }
 
@@ -636,8 +642,15 @@ pub(super) fn record_observed_preferences(current: (bool, Channel)) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ObservedTransition {
+    Unchanged,
+    AutoDisabled,
+    Updated,
+}
+
 /// Applies process-wide preference transitions once across all windows.
-pub(super) fn observe_preferences(current: (bool, Channel)) -> bool {
+pub(super) fn observe_preferences(current: (bool, Channel)) -> ObservedTransition {
     let previous = COORDINATOR.with(|c| {
         let mut coord = c.borrow_mut();
         let prev = coord.observed_prefs;
@@ -645,14 +658,14 @@ pub(super) fn observe_preferences(current: (bool, Channel)) -> bool {
         prev
     });
     let Some(previous) = previous else {
-        return false;
+        return ObservedTransition::Unchanged;
     };
     if previous == current {
-        return false;
+        return ObservedTransition::Unchanged;
     }
     if previous.0 && !current.0 {
         clear_for_auto_disabled();
-        return true;
+        return ObservedTransition::AutoDisabled;
     }
     if !previous.0 && current.0 {
         ensure_daily_timer();
@@ -660,7 +673,7 @@ pub(super) fn observe_preferences(current: (bool, Channel)) -> bool {
     if previous.1 != current.1 {
         clear_for_channel(current.1);
     }
-    true
+    ObservedTransition::Updated
 }
 
 /// Clears cached notices and supersedes any in-flight check when automatic checks are turned off.
@@ -682,9 +695,10 @@ pub(super) fn clear_for_auto_disabled() {
 
 /// Clears cached notices and in-flight checks that belong to a different release channel.
 pub(super) fn clear_for_channel(new_channel: Channel) {
-    let changed = COORDINATOR.with(|c| {
+    let (changed, cancelled_in_flight) = COORDINATOR.with(|c| {
         let mut coord = c.borrow_mut();
         let mut changed = false;
+        let mut cancelled_in_flight = false;
         let current_mismatch = coord.current.as_ref().is_some_and(|check| {
             check.channel != effective_update_channel(new_channel, check.method)
         });
@@ -698,9 +712,13 @@ pub(super) fn clear_for_channel(new_channel: Channel) {
             coord.in_flight_channel = None;
             coord.bump_generation();
             changed = true;
+            cancelled_in_flight = true;
         }
-        changed
+        (changed, cancelled_in_flight)
     });
+    if cancelled_in_flight {
+        ensure_daily_timer();
+    }
     if changed {
         notify_windows_sync();
     }
@@ -722,7 +740,7 @@ pub(crate) fn available_update(app: &App) -> Option<AvailableUpdate> {
     if app.browser.is_chooser_mode() || !updater_enabled() {
         return None;
     }
-    let selected = shell::preferences(app).release_channel();
+    let selected = shell::live_update_preferences(app).1;
     COORDINATOR.with(|c| {
         let coord = c.borrow();
         let check = coord.current.as_ref()?;
