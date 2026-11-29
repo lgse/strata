@@ -44,7 +44,7 @@ pub(crate) use preferences::{
     sync_live_preferences, themes,
 };
 pub(crate) use presence::window_shown;
-pub(crate) use siblings::{share_settings, window_id, window_later};
+pub(crate) use siblings::{live_update_preferences, share_settings, window_id, window_later};
 use tabs::{Here, Tabs};
 
 /// What the window keeps for itself, beside the parts' state.

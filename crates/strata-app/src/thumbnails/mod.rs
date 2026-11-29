@@ -424,20 +424,38 @@ fn uri_is_gphoto2(uri: &str) -> bool {
 }
 
 async fn render_camera(uri: String, edge: u32, cancellation: Cancellation) -> Made {
-    let _preview_turn = uri_is_gphoto2(&uri).then(|| camera_preview::begin(&uri));
-    let rendered = camera::render(&uri, &cancellation).await;
+    let fetched = {
+        let _preview_turn = uri_is_gphoto2(&uri).then(|| camera_preview::begin(&uri));
+        camera::fetch(&uri, &cancellation).await
+    };
     if cancellation.is_cancelled() {
         return Outcome::Stopped.into();
     }
-    match rendered {
-        Ok(png) => gio::spawn_blocking(move || decode(&png, edge).into())
-            .await
-            .unwrap_or_else(|_| Outcome::Failed.into()),
+    let bytes = match fetched {
+        Ok(bytes) => bytes,
         Err(error) => {
             tracing::debug!(%error, "no camera thumbnail");
-            Outcome::Failed.into()
+            return Outcome::Failed.into();
         }
-    }
+    };
+    gio::spawn_blocking(move || {
+        if cancellation.is_cancelled() {
+            return Outcome::Stopped.into();
+        }
+        let rendered = camera::render_bytes(&bytes, &cancellation);
+        if cancellation.is_cancelled() {
+            return Outcome::Stopped.into();
+        }
+        match rendered {
+            Ok(png) => decode(&png, edge).into(),
+            Err(error) => {
+                tracing::debug!(%error, "no camera thumbnail");
+                Outcome::Failed.into()
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| Outcome::Failed.into())
 }
 
 /// `path`'s thumbnail from the shared cache, at most `edge` pixels on its long side.

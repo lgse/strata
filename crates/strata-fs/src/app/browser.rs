@@ -694,6 +694,10 @@ impl Browser {
         self.state.borrow().active_location()
     }
 
+    pub fn preview_revealed_location(&self) -> Option<Location> {
+        self.preview_revealed_location.borrow().clone()
+    }
+
     pub fn navigation_generation(&self) -> u64 {
         self.validation_generation.get()
     }

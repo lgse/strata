@@ -102,6 +102,7 @@ fn open_in_new(app: &mut App, id: &str, command: &str, tx: &mut Tx) {
 fn submit(app: &mut App, text: &str, tx: &mut Tx) {
     app.location.state.edit = TextEdit::new("");
     shell::publish(app);
+    let previous = app.browser.active_location();
     let browser = app.browser.clone();
     let opened = credentials_from_location_input(text).and_then(|(input, credentials)| {
         browser
@@ -110,8 +111,16 @@ fn submit(app: &mut App, text: &str, tx: &mut Tx) {
     });
     match opened {
         Ok((input, target, credentials)) => {
-            open_failed::set_pending_credentials(app, target, credentials);
-            app.location.typed = Some(input);
+            let reopened = previous
+                .as_ref()
+                .is_some_and(|active| open_failed::same_location(active, &target));
+            if reopened {
+                open_failed::clear_pending_credentials(app);
+                app.location.typed = None;
+            } else {
+                open_failed::set_pending_credentials(app, target, credentials);
+                app.location.typed = Some(input);
+            }
             shell::settle(app, tx);
             give_back(app, tx);
         }

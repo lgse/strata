@@ -2,6 +2,7 @@
 
 mod mounting;
 
+use gio::prelude::CancellableExt;
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     app::{Browser, BrowserEvent},
@@ -12,10 +13,30 @@ use strata_kit::icons::IconName;
 use crate::{
     App,
     error_dialog::{self, Error, Offer},
-    mount_prompts::operation::MountCredentials,
+    mount_prompts::{operation::MountCredentials, withdraw_prompt},
     shell,
-    slots::{Frame, Later, Listener, Part, Place, Setup},
+    slots::{Frame, Later, Listener, Part, Place, Setup, WeakLater},
 };
+
+struct ActiveMount {
+    cancellable: gio::Cancellable,
+    retry_prompt: Option<(u64, WeakLater<App>)>,
+}
+
+struct MountedAttempt {
+    generation: u64,
+    locations: Vec<Location>,
+}
+
+impl MountedAttempt {
+    fn contains(&self, generation: u64, target: &Location) -> bool {
+        self.generation == generation
+            && self
+                .locations
+                .iter()
+                .any(|location| same_location(location, target))
+    }
+}
 
 /// The reports' texts, from the catalogs once, plus one-shot location credentials.
 pub(crate) struct OpenFailed {
@@ -25,8 +46,27 @@ pub(crate) struct OpenFailed {
     connect_failed: String,
     later: Later<App>,
     pending_credentials: Option<(Location, MountCredentials)>,
+    active_mount: Option<ActiveMount>,
+    mounted_attempt: Option<MountedAttempt>,
     #[cfg(test)]
     mount_runner: Option<mounting::MountRunner>,
+}
+
+impl Drop for OpenFailed {
+    fn drop(&mut self) {
+        let Some(active) = self.active_mount.take() else {
+            return;
+        };
+        active.cancellable.cancel();
+        if let Some((id, window_later)) = active.retry_prompt
+            && let Some(strong) = window_later.upgrade()
+        {
+            strong.then(move |app: &mut App, _| {
+                withdraw_prompt(app, id);
+                true
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +75,14 @@ enum Opened {
     ByPath,
 }
 
-fn same_location(a: &Location, b: &Location) -> bool {
+struct Rejection {
+    opened: Opened,
+    generation: u64,
+    error: LocationValidationError,
+    reported: Option<Option<Location>>,
+}
+
+pub(crate) fn same_location(a: &Location, b: &Location) -> bool {
     match (a.uri_value(), b.uri_value()) {
         (Some(a), Some(b)) => a.trim_end_matches('/') == b.trim_end_matches('/'),
         _ => a == b,
@@ -54,9 +101,88 @@ pub(crate) fn clear_pending_credentials(app: &mut App) {
     app.open_failed.pending_credentials = None;
 }
 
+#[cfg(test)]
+pub(crate) fn has_pending_credentials(app: &App) -> bool {
+    app.open_failed.pending_credentials.is_some()
+}
+
 fn take_pending_credentials(app: &mut App, target: &Location) -> Option<MountCredentials> {
     let (stored, credentials) = app.open_failed.pending_credentials.take()?;
     same_location(&stored, target).then_some(credentials)
+}
+
+pub(crate) fn cancel_active_mount(app: &mut App) {
+    if let Some(active) = app.open_failed.active_mount.take() {
+        active.cancellable.cancel();
+        if let Some((id, _)) = active.retry_prompt {
+            withdraw_prompt(app, id);
+        }
+    }
+}
+
+pub(super) fn replace_active_mount(app: &mut App) -> gio::Cancellable {
+    cancel_active_mount(app);
+    let cancellable = gio::Cancellable::new();
+    app.open_failed.active_mount = Some(ActiveMount {
+        cancellable: cancellable.clone(),
+        retry_prompt: None,
+    });
+    cancellable
+}
+
+pub(super) fn clear_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
+    if app
+        .open_failed
+        .active_mount
+        .as_ref()
+        .is_some_and(|active| &active.cancellable == cancellable)
+    {
+        app.open_failed.active_mount = None;
+    }
+}
+
+pub(super) fn set_active_mount_retry_prompt(
+    app: &mut App,
+    cancellable: &gio::Cancellable,
+    prompt_id: u64,
+) {
+    let window_later = shell::window_later(app).downgrade();
+    if let Some(active) = app.open_failed.active_mount.as_mut()
+        && &active.cancellable == cancellable
+    {
+        active.retry_prompt = Some((prompt_id, window_later));
+    }
+}
+
+pub(super) fn clear_active_mount_retry_prompt(app: &mut App, cancellable: &gio::Cancellable) {
+    if let Some(active) = app.open_failed.active_mount.as_mut()
+        && &active.cancellable == cancellable
+    {
+        active.retry_prompt = None;
+    }
+}
+
+pub(super) fn record_mounted_attempt(
+    app: &mut App,
+    generation: u64,
+    original: &Location,
+    resolved: &Location,
+) {
+    let mut locations = vec![original.clone()];
+    if !same_location(original, resolved) {
+        locations.push(resolved.clone());
+    }
+    app.open_failed.mounted_attempt = Some(MountedAttempt {
+        generation,
+        locations,
+    });
+}
+
+fn already_mounted(app: &App, generation: u64, target: &Location) -> bool {
+    app.open_failed
+        .mounted_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.contains(generation, target))
 }
 
 #[cfg(test)]
@@ -126,25 +252,35 @@ fn start_mount(app: &mut App, opened: Opened, target: Location, strategy: MountS
     }
 }
 
-fn handle_rejection(
-    app: &mut App,
-    opened: Opened,
-    error: &LocationValidationError,
-    reported: Option<Option<Location>>,
-) {
-    if let Some((target, strategy)) = mount_target(error) {
-        start_mount(app, opened, target, strategy);
+fn try_mount_rejection(app: &mut App, rejection: &Rejection) -> Option<Option<Location>> {
+    let Some((target, strategy)) = mount_target(&rejection.error) else {
+        return rejection.reported.clone();
+    };
+    if already_mounted(app, rejection.generation, &target) {
+        app.open_failed.mounted_attempt = None;
+        return Some(None);
+    }
+    start_mount(app, rejection.opened, target, strategy);
+    None
+}
+
+fn fail_by_path_rejection(app: &mut App, error: &LocationValidationError) -> bool {
+    clear_pending_credentials(app);
+    app.browser.cancel_deferred_reveal();
+    crate::connect_server::fail_pending(app, error)
+}
+
+fn handle_rejection(app: &mut App, rejection: Rejection) {
+    let mount_requested = mount_target(&rejection.error).is_some();
+    let reported = try_mount_rejection(app, &rejection);
+    if mount_requested && reported.is_none() {
         return;
     }
-    if matches!(opened, Opened::ByPath) {
-        clear_pending_credentials(app);
-        app.browser.cancel_deferred_reveal();
-        if crate::connect_server::fail_pending(app, error) {
-            return;
-        }
+    if matches!(rejection.opened, Opened::ByPath) && fail_by_path_rejection(app, &rejection.error) {
+        return;
     }
     if let Some(admin) = reported {
-        report(app, opened, error, admin);
+        report(app, rejection.opened, &rejection.error, admin);
     }
 }
 
@@ -164,6 +300,8 @@ impl Part for OpenFailed {
             connect_failed: tr("Unable to connect"),
             later: setup.later.clone(),
             pending_credentials: None,
+            active_mount: None,
+            mounted_attempt: None,
             #[cfg(test)]
             mount_runner: None,
         }
@@ -174,6 +312,8 @@ impl Part for OpenFailed {
             BrowserEvent::Reset => {
                 heard.then(|app: &mut App, _| {
                     clear_pending_credentials(app);
+                    cancel_active_mount(app);
+                    app.open_failed.mounted_attempt = None;
                     false
                 });
             }
@@ -182,21 +322,28 @@ impl Part for OpenFailed {
                 location,
                 error,
             } => {
-                let opened = Opened::FromListing {
-                    parent_depth: *parent_depth,
+                let rejection = Rejection {
+                    opened: Opened::FromListing {
+                        parent_depth: *parent_depth,
+                    },
+                    generation: browser.navigation_generation(),
+                    reported: reported(browser, location, error),
+                    error: error.clone(),
                 };
-                let reported = reported(browser, location, error);
-                let error = error.clone();
                 heard.then(move |app: &mut App, _| {
-                    handle_rejection(app, opened, &error, reported);
+                    handle_rejection(app, rejection);
                     true
                 });
             }
             BrowserEvent::LocationNavigationRejected { location, error } => {
-                let reported = reported(browser, location, error);
-                let error = error.clone();
+                let rejection = Rejection {
+                    opened: Opened::ByPath,
+                    generation: browser.navigation_generation(),
+                    reported: reported(browser, location, error),
+                    error: error.clone(),
+                };
                 heard.then(move |app: &mut App, _| {
-                    handle_rejection(app, Opened::ByPath, &error, reported);
+                    handle_rejection(app, rejection);
                     true
                 });
             }
