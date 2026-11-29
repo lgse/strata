@@ -372,6 +372,9 @@ pub(in crate::settings_dialog) fn on_page_selected(app: &mut App, page: PageId) 
     if page != PageId::General || !app.settings_dialog.desktop_integration.runtime_enabled() {
         return;
     }
+    let state = &mut app.settings_dialog.desktop_integration;
+    state.next_poll_at = None;
+    state.last_setup_running = portal_offer::setup_running();
     reload::<PortalPair>(app, None);
     reload::<UdiskieStatus>(app, None);
 }
@@ -381,13 +384,17 @@ pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -
     if !state.runtime_enabled() {
         return false;
     }
+    if app.settings_dialog.page != PageId::General {
+        state.next_poll_at = None;
+        return false;
+    }
     let setup_running = portal_offer::setup_running();
     let changed = state.last_setup_running != setup_running;
     state.last_setup_running = setup_running;
     if !advance_poll_timer(state, clock, tx) {
         return changed;
     }
-    if !setup_running && app.settings_dialog.page == PageId::General {
+    if !setup_running {
         reload::<PortalPair>(app, None);
         reload::<UdiskieStatus>(app, None);
     }

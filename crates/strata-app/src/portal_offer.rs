@@ -189,12 +189,12 @@ fn spawn_check(app: &mut App) {
             Err(error) => Err(format!("{error:?}")),
         };
         if let Some(later) = weak.upgrade() {
-            later.then(move |app, _| finish_check(app, result));
+            later.then(move |app, tx| finish_check(app, result, tx));
         }
     });
 }
 
-fn finish_check(app: &mut App, result: Result<bool, String>) -> bool {
+fn finish_check(app: &mut App, result: Result<bool, String>, tx: &mut Tx) -> bool {
     if !matches!(app.portal_offer.phase, Phase::Checking) {
         return false;
     }
@@ -205,6 +205,7 @@ fn finish_check(app: &mut App, result: Result<bool, String>) -> bool {
                 true
             } else {
                 app.portal_offer.phase = Phase::PendingPrompt;
+                tx.wake_after(Duration::from_secs_f64(OFFER_DELAY_SECS));
                 false
             }
         }

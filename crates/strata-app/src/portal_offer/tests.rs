@@ -38,7 +38,7 @@ fn prompt_marker_path() -> PathBuf {
         .join("strata/portal-opt-in-v1")
 }
 
-fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) -> bool {
+fn wait_until(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         while glib::MainContext::default().iteration(false) {}
@@ -318,12 +318,20 @@ fn finish_check_defers_to_pending_prompt_when_modal_opens_mid_check() {
                 "check started on worker"
             );
 
-            // User opens Settings while `take_prompt_offer` is in flight.
+            // User opens Settings while `take_prompt_offer` is in flight, then switches away
+            // from General so no Settings poll timer is armed before `finish_check` runs.
             click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-theme");
+            host.runtime().frame(0.05);
             let _ = release_tx.send(());
-            assert!(host.run_until(PATIENCE, |h| {
-                matches!(h.app().portal_offer.phase, Phase::PendingPrompt)
+            assert!(wait_until(PATIENCE, || {
+                let _ = host.runtime().update_if(crate::shell::settle);
+                matches!(host.app().portal_offer.phase, Phase::PendingPrompt)
             }));
+            assert!(
+                host.runtime().wake_deadline().is_some(),
+                "PendingPrompt must arm a wake timer from finish_check"
+            );
             assert!(find_by_key(&host.tree(), "portal-offer-dialog").is_none());
 
             // Closing Settings transitions PendingPrompt -> Prompt without re-running check.

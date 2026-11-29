@@ -433,11 +433,18 @@ fn udiskie_periodic_poll_only_runs_on_general_page() {
             let after_open = mock.udiskie_checks.load(Ordering::Acquire);
             assert!(after_open >= 1);
 
-            // Switching away from General stops periodic udiskie polling.
+            // Switching away from General stops periodic udiskie polling and clears its timer.
             click(&mut host, "settings-nav-theme");
             host.runtime().frame(2.5);
             host.runtime().frame(2.5);
             assert_eq!(mock.udiskie_checks.load(Ordering::Acquire), after_open);
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .desktop_integration
+                    .next_poll_at
+                    .is_none()
+            );
 
             // Returning to General resumes polling.
             click(&mut host, "settings-nav-general");
