@@ -351,16 +351,15 @@ fn apply_list_typing(text: &mut String, press: &KeyPress, ev: &KeyEvent) -> bool
         text.push(ch);
         return true;
     }
-    if let Some(committed) = committed_text(press, ev) {
+    if let Some(committed) = committed_text(ev) {
         text.push_str(committed);
         return true;
     }
     false
 }
 
-fn committed_text<'a>(press: &KeyPress, ev: &'a KeyEvent) -> Option<&'a str> {
-    let command_mods = Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK;
-    if press.modifiers().intersects(command_mods) {
+fn committed_text(ev: &KeyEvent) -> Option<&str> {
+    if [ev.mods.ctrl, ev.mods.alt, ev.mods.cmd, ev.mods.logo].contains(&true) {
         return None;
     }
     let rune::Key::Text(text) = &ev.key else {

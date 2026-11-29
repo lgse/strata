@@ -465,29 +465,55 @@ fn search_text(host: &Offscreen) -> String {
         .clone()
 }
 
+fn press_ctrl_text(host: &mut Offscreen, text: &str) {
+    host.runtime().key(KeyEvent {
+        key: Key::Text(text.into()),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    while host.turn() {}
+}
+
 #[test]
 fn list_typing_preserves_multi_codepoint_commits_and_ignores_modified_or_control_text() {
     crate::test_support::hosted(
         MODULE,
         "list_typing_preserves_multi_codepoint_commits_and_ignores_modified_or_control_text",
         |mut host| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::LEFT};
+
             let folder = fixture();
             open_fixture(&mut host, folder.path());
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        LEFT,
+                        vec![
+                            Binding::plain(DesktopKey::Left),
+                            Binding::ctrl(DesktopKey::h),
+                        ],
+                    );
+                });
+            });
+            while host.turn() {}
             open_chooser_for_todo(&mut host, folder.path());
 
             focus_row0(&mut host);
-            host.runtime().key(KeyEvent {
-                key: Key::Text("code".into()),
-                mods: Mods {
-                    ctrl: true,
-                    ..Mods::default()
-                },
-            });
-            while host.turn() {}
+            press_ctrl_text(&mut host, "code");
             assert_eq!(
                 search_text(&host),
                 "",
                 "Ctrl-modified multi-codepoint text is ignored"
+            );
+
+            press_ctrl_text(&mut host, "h");
+            assert_eq!(
+                search_text(&host),
+                "",
+                "Ctrl-modified structural alias does not type into search"
             );
 
             press_key(&mut host, Key::Text("a\nb".into()));

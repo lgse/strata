@@ -629,20 +629,29 @@ fn chooser_name_field_honors_structural_escape_alias() {
             });
             idle(&mut host);
 
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                if let Some(active) = app.chooser.active.as_mut() {
-                    active.name.focused = true;
-                }
-                tx.focus(super::NAME_KEY, true);
-            });
-            idle(&mut host);
+            let focus_name = |host: &mut Offscreen| {
+                host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                    if let Some(active) = app.chooser.active.as_mut() {
+                        active.name.focused = true;
+                    }
+                    tx.focus(super::NAME_KEY, true);
+                });
+                idle(host);
+                assert_eq!(
+                    host.runtime().presented_focus_key(),
+                    Some(super::NAME_KEY),
+                    "chooser name field holds focus"
+                );
+            };
 
+            focus_name(&mut host);
             press(&mut host, Key::Escape, ctrl());
             assert!(
                 chosen.borrow().is_none(),
                 "Ctrl+Escape in chooser name field must not cancel the chooser"
             );
 
+            focus_name(&mut host);
             press(&mut host, Key::Text("[".into()), ctrl());
             assert!(
                 matches!(chosen.borrow().as_ref(), Some(Err(_))),

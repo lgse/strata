@@ -802,12 +802,23 @@ fn handled_shortcut_leaving_focused_preview_restores_active_column_indicator() {
     );
 }
 
+fn text_key(s: &str, mods: Mods) -> KeyEvent {
+    KeyEvent {
+        key: Key::Text(s.into()),
+        mods,
+    }
+}
+
 #[test]
 fn find_keys_in_matches_preview_catalog_for_default_and_tenxer() {
     hosted(
         MODULE,
         "find_keys_in_matches_preview_catalog_for_default_and_tenxer",
-        |_host| {
+        |mut host| {
+            use strata_desktop::keys::{
+                Binding, Key as DesktopKey, Map, bindings::FIND_IN_PREVIEW,
+            };
+
             let default_find = super::keys::find_keys_in(false);
             let tenxer_find = super::keys::find_keys_in(true);
             let ctrl = Mods {
@@ -818,33 +829,46 @@ fn find_keys_in_matches_preview_catalog_for_default_and_tenxer() {
                 shift: true,
                 ..Mods::default()
             };
-
-            let ctrl_f = KeyEvent {
-                key: Key::Text("f".into()),
-                mods: ctrl,
-            };
-            let slash = KeyEvent {
-                key: Key::Text("/".into()),
-                mods: Mods::default(),
-            };
-            let shifted_slash = KeyEvent {
-                key: Key::Text("/".into()),
-                mods: shift,
-            };
-            let ctrl_slash = KeyEvent {
-                key: Key::Text("/".into()),
-                mods: ctrl,
-            };
+            let ctrl_f = text_key("f", ctrl);
+            let ctrl_g = text_key("g", ctrl);
+            let slash = text_key("/", Mods::default());
 
             assert!(default_find(&ctrl_f), "default map matches Ctrl+F");
             assert!(!default_find(&slash), "default map rejects plain /");
             assert!(tenxer_find(&slash), "10xer map matches plain /");
             assert!(
-                tenxer_find(&shifted_slash),
+                tenxer_find(&text_key("/", shift)),
                 "10xer map matches shifted / from non-US layouts"
             );
-            assert!(!tenxer_find(&ctrl_slash), "10xer map rejects Ctrl+/");
+            assert!(
+                !tenxer_find(&text_key("/", ctrl)),
+                "10xer map rejects Ctrl+/"
+            );
             assert!(!tenxer_find(&ctrl_f), "10xer map rejects Ctrl+F");
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|s| {
+                    for map in [Map::Default, Map::Tenxer] {
+                        s.keymap.set_bindings(
+                            map,
+                            FIND_IN_PREVIEW,
+                            vec![Binding::ctrl(DesktopKey::g)],
+                        );
+                    }
+                });
+            });
+            while host.turn() {}
+
+            assert!(default_find(&ctrl_g), "default map honors rebound Ctrl+G");
+            assert!(
+                !default_find(&ctrl_f),
+                "default map stops matching replaced Ctrl+F"
+            );
+            assert!(tenxer_find(&ctrl_g), "10xer map honors rebound Ctrl+G");
+            assert!(
+                !tenxer_find(&slash),
+                "10xer map stops matching replaced plain /"
+            );
         },
     );
 }

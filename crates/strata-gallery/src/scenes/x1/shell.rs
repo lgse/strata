@@ -238,7 +238,6 @@ fn volumes_dialog<S: 'static>(
     layer: &mut Vec<El>,
 ) {
     let at = hooks.at;
-    let k = &look.kit;
     let close = move |s: &mut S| at(s).volumes_open = false;
     let mut dialog = StrataDialog::new("x1-volumes", "Mounted volumes", close)
         .open(w.volumes_open)
@@ -265,42 +264,45 @@ fn volumes_dialog<S: 'static>(
                 .role("list")
                 .label("Mounted volumes")
                 .gap(look.space.xs)
-                .children(list.iter().enumerate().map(|(i, v)| {
-                    row()
-                        .key(format!("x1-volume-{i}"))
-                        .role("listitem")
-                        .label(v.name.clone())
-                        .gap(look.space.md)
-                        .items_center()
-                        .child(
-                            rune::icon(look.icon(IconName::Drive), look.icon_size.md)
-                                .color(k.c.icon_muted)
-                                .a11y_hidden(),
-                        )
-                        .child(
-                            col()
-                                .min_w(0.0)
-                                .child(
-                                    text(v.name.clone())
-                                        .font(k.ty.ui)
-                                        .color(k.c.text_base)
-                                        .max_lines(1)
-                                        .a11y_hidden(),
-                                )
-                                .child(
-                                    text(v.detail.clone())
-                                        .font(k.ty.small)
-                                        .color(k.c.text_muted)
-                                        .max_lines(1),
-                                ),
-                        )
-                })),
+                .children(list.iter().enumerate().map(|(i, v)| volume_row(look, i, v))),
         ),
     };
     if let Some(body) = body {
         dialog = dialog.child(body);
     }
     dialog.build(look, layer);
+}
+
+fn volume_row(look: &Look, index: usize, volume: &Volume) -> El {
+    let k = &look.kit;
+    row()
+        .key(format!("x1-volume-{index}"))
+        .role("listitem")
+        .label(volume.name.clone())
+        .gap(look.space.md)
+        .items_center()
+        .child(
+            rune::icon(look.icon(IconName::Drive), look.icon_size.md)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .min_w(0.0)
+                .child(
+                    text(volume.name.clone())
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .max_lines(1)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(volume.detail.clone())
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .max_lines(1),
+                ),
+        )
 }
 
 fn dialog_text(look: &Look, key: &str, content: String) -> El {
