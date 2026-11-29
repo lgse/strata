@@ -1036,3 +1036,101 @@ fn compact_rail_collapses_on_narrow_window_and_popover_search_filters_and_dismis
         },
     );
 }
+
+#[test]
+fn language_restart_now_respects_sibling_close_guard_and_closes_all_windows() {
+    use std::{
+        rc::Rc,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use strata_core::{i18n::Language, model::Location};
+
+    use crate::{
+        error_dialog,
+        startup::{self, UiThread},
+        test_support::{fixture, held, in_own_process},
+    };
+
+    in_own_process(
+        &format!(
+            "{MODULE}::language_restart_now_respects_sibling_close_guard_and_closes_all_windows"
+        ),
+        &[],
+        || {
+            let folder = fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for host in [&mut first, &mut second] {
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        h.app()
+                            .browser()
+                            .with_column_entries(0, |entries| {
+                                entries.iter().any(|e| e.display_name == "todo.txt")
+                            })
+                            .unwrap_or(false)
+                    }),
+                    "folder listed"
+                );
+            }
+
+            let spawns = Arc::new(AtomicUsize::new(0));
+            let hook_spawns = Arc::clone(&spawns);
+            first.app_mut().settings_dialog.restart_hook = Some(Rc::new(move || {
+                hook_spawns.fetch_add(1, Ordering::SeqCst);
+                true
+            }));
+
+            // Open Settings in window 1 and pick a non-startup language so "Restart now" appears.
+            click(&mut first, "header-settings");
+            first.runtime().update(|app, _| {
+                shell::saved(app).change(|saved| saved.language = Language::French);
+            });
+            idle(&mut first);
+            assert!(shell::language_restart_required(first.app()));
+
+            // With an active file operation in sibling window 2, clicking "Restart now" aborts cleanly.
+            second.runtime().update(|app, _| {
+                held::busy(&app.browser, "todo.txt");
+            });
+            click(&mut first, "settings-language-restart");
+            assert_eq!(
+                spawns.load(Ordering::SeqCst),
+                0,
+                "relaunch waiter must not start when a sibling window refuses close"
+            );
+            assert!(!shell::close_requested(first.app()));
+            assert!(!shell::close_requested(second.app()));
+            assert!(
+                error_dialog::shown_details(first.app()).is_some(),
+                "refusal notice shown over Settings"
+            );
+
+            // Dismiss error dialog, replace the busy sibling with an idle one, and click "Restart now".
+            press(&mut first, Key::Escape, Mods::default());
+            assert!(error_dialog::shown_details(first.app()).is_none());
+            drop(second);
+            let mut sibling = Offscreen::new(ui, shell::share_settings(first.app()));
+            sibling.app().open(Location::local(folder.path()));
+            assert!(sibling.run_until(PATIENCE, |h| h.app().sidebar.is_started()));
+
+            click(&mut first, "settings-language-restart");
+            assert_eq!(
+                spawns.load(Ordering::SeqCst),
+                1,
+                "relaunch waiter started once"
+            );
+            assert!(shell::close_requested(first.app()));
+            assert!(
+                sibling.run_until(PATIENCE, |h| shell::close_requested(h.app())),
+                "sibling window closes when Restart now succeeds"
+            );
+        },
+    );
+}

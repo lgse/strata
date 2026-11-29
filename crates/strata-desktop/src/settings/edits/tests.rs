@@ -10,7 +10,7 @@ use super::{
 };
 
 #[test]
-fn theme_selection_repair_falls_back_or_adopts_omarchy_on_first_run() {
+fn theme_selection_repair_preserves_system_mode_and_adopts_omarchy_on_first_run() {
     let mut prefs = Preferences {
         mode: "system".to_owned(),
         theme: "unknown-id".to_owned(),
@@ -19,19 +19,43 @@ fn theme_selection_repair_falls_back_or_adopts_omarchy_on_first_run() {
     prefs.normalize_theme_selection(
         |id| id == "azure-glow",
         ThemeAvailability {
-            system: false,
             omarchy: true,
             settings_file_exists: true,
         },
     );
     assert_eq!(prefs.theme, "azure-glow");
-    assert_eq!(prefs.mode, "theme");
+    assert_eq!(prefs.mode, "system");
+
+    let mut unavailable_omarchy = Preferences {
+        mode: "omarchy".to_owned(),
+        ..Preferences::default()
+    };
+    unavailable_omarchy.normalize_theme_selection(
+        |_| true,
+        ThemeAvailability {
+            omarchy: false,
+            settings_file_exists: true,
+        },
+    );
+    assert_eq!(unavailable_omarchy.mode, "theme");
+
+    let mut invalid = Preferences {
+        mode: "bogus".to_owned(),
+        ..Preferences::default()
+    };
+    invalid.normalize_theme_selection(
+        |_| true,
+        ThemeAvailability {
+            omarchy: false,
+            settings_file_exists: true,
+        },
+    );
+    assert_eq!(invalid.mode, "theme");
 
     let mut fresh = Preferences::default();
     fresh.normalize_theme_selection(
         |_| true,
         ThemeAvailability {
-            system: false,
             omarchy: true,
             settings_file_exists: false,
         },

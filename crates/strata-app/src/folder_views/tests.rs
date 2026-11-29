@@ -249,3 +249,114 @@ fn the_windows_of_a_process_share_one_store() {
         },
     );
 }
+
+#[test]
+fn remember_folder_views_and_per_folder_sorts_propagate_across_windows_and_parked_tabs() {
+    use crate::{
+        host::offscreen::Offscreen,
+        shell::{self, tabs},
+        startup::{self, UiThread},
+        test_support::in_own_process,
+    };
+
+    let size_down = (SortKey::Size, SortDirection::Descending, Default::default());
+    in_own_process(
+        "folder_views::tests::remember_folder_views_and_per_folder_sorts_propagate_across_windows_and_parked_tabs",
+        &[],
+        || {
+            make_sorted_folder();
+            seed_folder_sort(&sorted_folder(), size_down);
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let target = Location::local(sorted_folder());
+
+            for host in [&mut first, &mut second] {
+                host.app().open(target.clone());
+                assert!(
+                    host.run_until(PATIENCE, |h| listed(h, 0) == ["c.txt", "b.txt", "a.txt"]),
+                    "folder opens with saved per-folder sort"
+                );
+            }
+
+            // Open a second tab in `second` so tab 1 (showing `sorted_folder`) becomes parked.
+            let parked_tab = tabs::shown_tab(second.app());
+            second.runtime().update({
+                let target = target.clone();
+                move |app, tx| {
+                    tabs::open(app, Some(target), 1, tx);
+                }
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| listed(h, 0) == ["c.txt", "b.txt", "a.txt"]),
+                "new active tab opens with saved per-folder sort"
+            );
+
+            let parked_listed = |host: &Offscreen| -> Vec<String> {
+                let browser = tabs::tab_browser(host.app(), parked_tab).expect("parked tab");
+                (0..)
+                    .map_while(|pos| browser.entry_at(0, pos))
+                    .map(|entry| entry.display_name)
+                    .collect()
+            };
+
+            // Turning remember_folder_views off in first window detaches the folder-sort resolver
+            // in the sibling window's active and parked tabs (reopening the folder uses the default).
+            first.runtime().update(|app, tx| {
+                super::set_remember(app, false, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    !shell::preferences(h.app()).remember_folder_views
+                }),
+                "sibling window receives remember_folder_views = false"
+            );
+            let other = Location::local(sorted_folder().parent().expect("parent folder"));
+            second.app().open(other.clone());
+            tabs::tab_browser(second.app(), parked_tab)
+                .expect("parked tab")
+                .navigate(other);
+            second.app().open(target.clone());
+            tabs::tab_browser(second.app(), parked_tab)
+                .expect("parked tab")
+                .navigate(target.clone());
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    listed(h, 0) == ["a.txt", "b.txt", "c.txt"]
+                        && parked_listed(h) == ["a.txt", "b.txt", "c.txt"]
+                }),
+                "with remember_folder_views off, sibling active and parked tabs ignore saved per-folder sort"
+            );
+
+            // Turning remember_folder_views back on restores saved per-folder sort live in active and parked tabs.
+            first.runtime().update(|app, tx| {
+                super::set_remember(app, true, tx);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shell::preferences(h.app()).remember_folder_views
+                        && listed(h, 0) == ["c.txt", "b.txt", "a.txt"]
+                        && parked_listed(h) == ["c.txt", "b.txt", "a.txt"]
+                }),
+                "re-enabling remember_folder_views restores active and parked tabs in sibling window"
+            );
+
+            // Changing per-folder sort in first window updates both active and parked tabs in second window.
+            first
+                .app()
+                .browser
+                .set_sort(0, SortKey::Size, SortDirection::Ascending);
+            assert!(
+                first.run_until(PATIENCE, |h| listed(h, 0) == ["a.txt", "b.txt", "c.txt"]),
+                "first window adopts new per-folder sort"
+            );
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    listed(h, 0) == ["a.txt", "b.txt", "c.txt"]
+                        && parked_listed(h) == ["a.txt", "b.txt", "c.txt"]
+                }),
+                "per-folder sort change propagates live to active and parked tabs in sibling window"
+            );
+        },
+    );
+}
