@@ -32,27 +32,30 @@ installs missing native libraries (prompting for `sudo`) when needed:
 mise run start-dev
 ```
 
-Project coding-agent skills are listed in `skills-lock.json`. After cloning,
-restore them into the gitignored `.agents/` directory (requires Node.js for
-`npx`):
+Project coding-agent skills are split between four committed skills under
+`.agents/skills/` (`qa-scenarios`, `qa-drive`, `qa-quality`, `pr-review`,
+symlinked from `.claude/skills/`) and third-party skills tracked in
+`skills-lock.json`. After cloning, restore third-party skills into the
+gitignored portion of `.agents/skills/` (requires Node.js for `npx`):
 
 ```bash
 npx skills experimental_install
 ```
 
-Commit `skills-lock.json` when adding or updating skills with `npx skills add`
-or `npx skills update`. Do not commit `.agents/`.
+Commit `skills-lock.json` when adding or updating third-party skills with
+`npx skills add` or `npx skills update`. Do not vendor third-party skill files
+under `.agents/`.
 
 ## Branching and pull requests
 
-All changes to `main` go through a pull request. The normal process is:
+All changes to `main` and `strata-next` go through a pull request. The normal process is:
 
 1. Create or select a GitHub issue and assign it before starting work.
-2. Update local `main`, then create a branch from it.
+2. Update your local integration branch (`main` or `strata-next`), then create a branch from it.
 3. Name the branch `<type>/<issue-number>-<short-kebab-description>`, such as `feat/6-sandbox-previews` or `fix/42-preview-timeout`.
 4. Make focused Conventional Commits and push the branch.
 5. Open a pull request that references the issue and wait for CI.
-6. The maintainer tests the pull request before it is merged. Do not push directly to `main`.
+6. The maintainer tests the pull request before it is merged. Do not push directly to `main` or `strata-next`.
 
 Use the Conventional Commit form for commit messages and pull request titles:
 
@@ -97,9 +100,9 @@ See [`docs/workspace.md`](docs/workspace.md) for the crate layering enforced by 
 
 CI additionally runs:
 
-- `cargo-deny` for security advisories, dependency licenses, duplicate versions, and unapproved sources
+- `cargo-deny` (`--all-features --workspace`) for security advisories, dependency licenses, duplicate versions, and unapproved sources
 - `typos` for spelling
-- Compilation with the latest stable Rust release
+- Critical-path QA smoke scenarios (`./scripts/qa.sh --smoke`) and Python script tests (`mise run scripts`)
 
 `mise install` provides `cargo-deny` and `typos`. Without mise, install them with:
 
@@ -114,6 +117,7 @@ cargo install --locked typos-cli
 
 ```bash
 ./scripts/qa.sh                       # every scenario
+./scripts/qa.sh --smoke               # critical-path smoke set
 ./scripts/qa.sh copy-leaves-source    # one scenario
 ```
 
