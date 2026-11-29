@@ -871,9 +871,9 @@ The parent independently checks:
   duration before audio output;
 - end timestamp/lengths, no trailing output, and successful helper exit.
 
-Lengths are checked **before allocation**. Helper buffers cannot mutate textures:
-pipe reads create owned buffers, and the texture owns its `glib::Bytes` until its
-last reference is released. There is no shared writable memory.
+Lengths are checked **before allocation**. Helper buffers cannot mutate GPU textures:
+pipe reads create owned RGBA pixel buffers (`Vec<u8>`) that Rune uploads to the GPU
+via `Pixels`, with no shared writable memory between the helper and the UI process.
 
 The worker-to-UI queue holds three records, the presentation queue three frames,
 and a worker may hold one pending frame. Including the displayed CPU frame,
@@ -932,7 +932,7 @@ plateau for every toolkit/driver.
 
 Every sandbox, pooled decode, media session and in-process read registers the
 file it reads, by the path it was given and by its real path, in
-`services/file_activity.rs` before it opens anything. Before a delete, Trash,
+`crates/strata-core/src/file_activity.rs` before it opens anything. Before a delete, Trash,
 move, rename, Replace, Merge, undo, restore, Empty Trash or unmount changes an
 item, the operation stops every registered read of the item and of anything
 inside it and waits, at most 2 seconds, until they have ended; reads that would

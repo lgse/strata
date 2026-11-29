@@ -1,16 +1,8 @@
 # Theme data
 
-`catalog.toml` is Strata's bundled theme catalogue: 95 themes, each with nine interface
-colours and five syntax colours. strata-kit compiles it in (`src/theme/catalog.rs`) and maps
-each theme onto a `Look` (`src/theme/map.rs`).
-
-## Source
-
-| | |
-| --- | --- |
-| File | `data/themes/catalog.toml` in [lgse/strata](https://github.com/lgse/strata) |
-| Revision | `35ee677ab0a633d5d49055464f2946fcf4995ae7` |
-| Changes | A four-line header naming the source. The rest is byte for byte. |
+`catalog.toml` is the canonical in-repo source for Strata's bundled theme catalogue: 95
+themes, each with nine interface colours and five syntax colours. `strata-kit` compiles it
+in (`src/theme/catalog.rs`) and maps each theme onto a `Look` (`src/theme/map.rs`).
 
 ## Licences and credits
 
@@ -24,11 +16,11 @@ that embeds it:
   scheme authors named in the upstream files. The Base16 palettes derive from them. Full
   text: [`LICENSE-Tinted-Theming.txt`](LICENSE-Tinted-Theming.txt).
 
-## Refreshing
+## Updating themes
 
-Copy the file from a newer Strata revision and keep the header, with the new revision in it
-and in the table above. Then run `mise run test theme::` and `mise run test k1::`. The
-catalogue tests check that every theme parses and meets Strata's contrast floors, and the
-k1 goldens show three of them.
+Edit `catalog.toml` directly (and update the upstream revision above and
+`THIRD_PARTY_LICENSES.md` if refreshing Base16 palettes from Tinted Theming). Then run
+`mise run test theme::` and `mise run test k1::`. The catalogue tests check that every theme
+parses and meets Strata's contrast floors, and the `k1` tests check theme mapping.
 
 The repository's `typos.toml` accepts the one theme name the spell checker would correct.

@@ -14,7 +14,7 @@ This document records boundaries and constraints, not a frozen class hierarchy. 
 8. **Preserve native paths.** Internal paths must not assume valid UTF-8.
 9. **Make observability part of the design.** Slow requests, cancellation, operation failures, and provider errors should be traceable.
 
-## Proposed layers
+## Layers
 
 ```text
 UI
@@ -131,21 +131,21 @@ A pending request identity prevents late focus after cancellation or navigation.
 temporary creation rows; both new and existing items use the same validation and rename path.
 
 Every local operation that puts an item at a name goes through `placement::place` in
-`adapters/local_operations/placement.rs`, a no-clobber ladder that adapts to what the mount
+`crates/strata-fs/src/adapters/local_operations/placement.rs`, a no-clobber ladder that adapts to what the mount
 supports. Its syscalls go through the `FsOps` seam in `fs_ops.rs`, and what each mount supports is
-cached in `adapters/volume/mount_capabilities.rs`. See
+cached in `crates/strata-fs/src/adapters/volume/mount_capabilities.rs`. See
 [Filesystem compatibility](filesystem-compatibility.md).
 
 The names a mount stores are derived from mountinfo, udev and `statfs` in
-`adapters/volume/names.rs` and `mounts.rs`, and cached with its capabilities;
-`adapters/local_operations/mount_profile.rs` reads them once per operation, so its planner and
+`crates/strata-fs/src/adapters/volume/names.rs` and `mounts.rs`, and cached with its capabilities;
+`crates/strata-fs/src/adapters/local_operations/mount_profile.rs` reads them once per operation, so its planner and
 workers agree. Its sibling `names.rs` fixes, plans and numbers names by those rules for copies,
 moves, merges and extraction; `transfer_targets.rs` works out, off the main thread, the name each
 pasted item will get and whether something has it, for the conflict prompt; and `typed_names.rs`
 refuses a typed name the location would store as another.
 
 Copies between native paths, including moves across filesystems, merges, Replace stages and
-restore copies, go through `adapters/local_operations/copy_engine.rs`. It copies through
+restore copies, go through `crates/strata-fs/src/adapters/local_operations/copy_engine.rs`. It copies through
 descriptors on worker threads, on the queue `work_queue.rs` shares with deletions, and records
 what a move read so that only unchanged sources are deleted. `owed.rs` batches the deletions a
 paste owes behind one durability barrier per destination filesystem, and the completion report
@@ -155,12 +155,12 @@ modules. `native_fs` owns shared descriptor primitives, the per-mount identity r
 and `Pinned`, the `O_PATH` hold for items nothing else proves; the syscall seam composes
 `FsEnvironment` for Trash, mount-table, udev and `/proc` holder queries without a second injection
 registry. Identities that outlive an operation (Trash items, saved views of trashed items, a
-folder's load stamp) are `services/item_identity.rs`'s `ItemIdentity`, which carries its mount's
+folder's load stamp) are `crates/strata-fs/src/services/item_identity.rs`'s `ItemIdentity`, which carries its mount's
 traits and compares without I/O.
 
 Every mutating `OperationProvider` entry, Empty Trash and a drive's unmount hold an
-`ActiveOperation` (`adapters/local_operations/release.rs`) until their final event. It registers
-the operation in `services/file_activity.rs`, the in-memory registry of Strata's own reads and
+`ActiveOperation` (`crates/strata-fs/src/adapters/local_operations/release.rs`) until their final event. It registers
+the operation in `crates/strata-core/src/file_activity.rs`, the in-memory registry of Strata's own reads and
 running operations, and releases what the operation changes: it fences those paths against new
 reads, stops the registered reads under them (previews, thumbnails, sandboxes, metadata probes and
 background listings) and waits for them within a budget. Readers register at the funnels they
@@ -170,19 +170,19 @@ already share, and preview drawers and thumbnails follow the registry's notices 
 [Files that are still open](filesystem-compatibility.md#files-that-are-still-open).
 
 Every hidden name Strata creates in a user's folder, and every one earlier builds created, is in
-the pure table `model/hidden_names.rs`, which adapters take their names from and which classifies a
-listed name by its whole form. `app/browser/leftovers.rs` classifies a settled column's names in
+the pure table `crates/strata-core/src/model/hidden_names.rs`, which adapters take their names from and which classifies a
+listed name by its whole form. `crates/strata-fs/src/app/browser/leftovers.rs` classifies a settled column's names in
 memory, hides them while `file_activity` shows an operation in that folder, and emits
 `LeftoversChanged` for the pane button and the once-per-session dock card. The review dialog
 in `strata-app` reads the items through `OperationProvider::review_leftovers`, and
-`adapters/local_operations/leftovers.rs` restores originals (`recover`, behind the same
+`crates/strata-fs/src/adapters/local_operations/leftovers.rs` restores originals (`recover`, behind the same
 `ActiveOperation` as every operation) and sweeps stale probes; see
 [Leftovers after a crash or unplug](filesystem-compatibility.md#leftovers-after-a-crash-or-unplug).
 
-Filesystem work for Trash lives in `adapters/trash.rs`. Measurement shares one entry/time budget
+Filesystem work for Trash lives in `crates/strata-fs/src/adapters/trash.rs`. Measurement shares one entry/time budget
 across root and descendant batches; depth truncation and unreadable descendants remain branch-local.
 Deleting Trash streams its own batches, independently of any incomplete measurement. Native path
-and GIO URI conversion lives in `adapters/gio_location.rs`, shared by files, operations, preview and
+and GIO URI conversion lives in `crates/strata-fs/src/adapters/gio_location.rs`, shared by files, operations, preview and
 browser presentation. It preserves native bytes, keeps GLib's normalized percent-encoding (so names
 that are not valid UTF-8 and encoded slashes survive), and sanitizes credentials on inbound GIO
 locations. `Location::display_name` names headings, breadcrumbs, tab labels and the window title.
@@ -190,7 +190,7 @@ GVfs reports "/" as the leaf name of a mount root, even an SMB share's, so such 
 from its URI: the percent-decoded last path segment, or the host at a server root. Only the shown
 name is decoded; the URI used for I/O is unchanged.
 
-Local archive operations live under `adapters/local_operations/archive/`:
+Local archive operations live under `crates/strata-fs/src/adapters/local_operations/archive/`:
 
 | Responsibility | Owner |
 | --- | --- |
@@ -258,13 +258,13 @@ thread](filesystem-compatibility.md#off-the-interface-thread). `strata_core::ui_
 thread, and the syscall seam, `FsEnvironment`, the probes, `MountTable::current()` and the settings
 writer's file calls assert that they run elsewhere; only named, scoped exceptions (the reads that
 build the first window, the exit flush) let them through. The interface asks instead:
-`adapters/local_operations/probes.rs` for presence, folder checks, writable destinations and
-typed-path listings; `adapters/volume/mount_watch.rs`, a thread that keeps the mount table published
-for readers that do no I/O; `adapters/volume/mount_lanes.rs`, which bounds the folder loads, probes,
+`crates/strata-fs/src/adapters/local_operations/probes.rs` for presence, folder checks, writable destinations and
+typed-path listings; `crates/strata-fs/src/adapters/volume/mount_watch.rs`, a thread that keeps the mount table published
+for readers that do no I/O; `crates/strata-fs/src/adapters/volume/mount_lanes.rs`, which bounds the folder loads, probes,
 monitors and other requests it admits to a mount that stops answering;
-`adapters/local_files/monitors.rs`, the one worker that creates and cancels file monitors;
-`adapters/gio_close.rs`, which closes the enumerators and streams the interface lets go of in the
-background (GLib still closes a GVfs stream whose open succeeded just as it was cancelled); and `storage/writer.rs`, the background writer for Strata's own settings and state. See
+`crates/strata-fs/src/adapters/local_files/monitors.rs`, the one worker that creates and cancels file monitors;
+`crates/strata-fs/src/adapters/gio_close.rs`, which closes the enumerators and streams the interface lets go of in the
+background (GLib still closes a GVfs stream whose open succeeded just as it was cancelled); and `crates/strata-core/src/storage/writer.rs`, the background writer for Strata's own settings and state. See
 [Unresponsive mounts](filesystem-compatibility.md#unresponsive-mounts) and the [main-thread I/O
 audit](testing.md#main-thread-io-audit).
 
@@ -275,7 +275,7 @@ refactored independently of browser composition. Investigation and scope decisio
 
 ### Browser directory-event routing
 
-`app/browser/loading.rs` dispatches provider events through an owned open-load target:
+`crates/strata-fs/src/app/browser/loading.rs` dispatches provider events through an owned open-load target:
 native batches stage for sorting/publication, while remote batches keep the first-batch
 and coalesced-tail paths. Completion carries truncation and both filesystem capabilities
 together. Requests outside the open-load gate retain their existing peek/failure handling;
@@ -283,7 +283,7 @@ stale work is still checked against the owning directory or peek request.
 
 A load's `DirectoryEvent::Stamp` arrives before its first batch: it requests the column's change
 monitor, which `directory_changes.rs` checks once it is live, and becomes the column's baseline for
-`app/browser/freshness.rs` when the listing is shown. That scheduler checks the visible folders that
+`crates/strata-fs/src/app/browser/freshness.rs` when the listing is shown. That scheduler checks the visible folders that
 other writers can change, or that have no live monitor, through `FileSource::check_stamps`, one
 background job per mount, and re-lists a moved one through a background request that keeps the
 listing if it fails or falls short. A check that finds the folder gone or replaced feeds the same
@@ -349,7 +349,7 @@ a burst does not scroll the listing back to the cursor.
 
 ### Browser staged publication
 
-`app/browser/publication.rs` owns staged row publication on the same `Browser`, not a
+`crates/strata-fs/src/app/browser/publication.rs` owns staged row publication on the same `Browser`, not a
 second controller. A `PublicationPlan` captures request identity, row count, selection,
 and terminal payload; only the separate progress cursor advances while tails stream.
 Sort paths capture the plan before notifying preference observers.
@@ -367,7 +367,7 @@ workers, remote coalescing, and operation callbacks are separate responsibilitie
 
 ### Window composition and sidebar
 
-`crates/strata-app/src/startup/` and `crates/strata-app/src/host/` own application startup:
+`crates/strata-app/src/startup.rs`, `crates/strata-app/src/launch.rs`, and `crates/strata-app/src/host/` own application startup:
 claiming the UI thread, loading saved preferences and themes, mounting the shell and its parts,
 starting the embedded GLib loop, and scheduling initial navigation, portal integration, and due
 update checks.
@@ -406,7 +406,7 @@ presentation.
 
 ### File source
 
-Enumerates locations, retrieves metadata, watches changes, identifies folders across renames, and reports supported actions. Every load reports the folder's change stamp (`DirectoryEvent::Stamp`) before its first batch and a digest of the listed names before it finishes; `probe_stamp` and `check_stamps` read a stamp again on request, `check_stamps` as background work grouped per mount, and `responsiveness` says, without I/O, whether a location's mount still answers. Begin with local files. Avoid designing a universal remote filesystem API before a second backend exists.
+Enumerates locations, retrieves metadata, watches changes, identifies folders across renames, and reports supported actions. Every load reports the folder's change stamp (`DirectoryEvent::Stamp`) before its first batch and a digest of the listed names before it finishes; `probe_stamp` and `check_stamps` read a stamp again on request, `check_stamps` as background work grouped per mount, and `responsiveness` says, without I/O, whether a location's mount still answers. `LocalFileSource` serves both native Linux paths and GIO/GVfs remote and device backends (such as SFTP, SMB, FTP, WebDAV, MTP, AFC, and cameras) through URI-native `Location` values, degrading cleanly to local-only operation when GVfs is unavailable.
 
 ### Operation service
 
@@ -473,7 +473,7 @@ crates/
 ├── strata-fs/            # file source, operations, trash, volumes, search, browser state
 ├── strata-desktop/       # portal, D-Bus, updater, settings, tabs session, key catalog
 ├── strata-qa/            # toolkit-free `--qa` protocol and session engine
-├── strata-platform/      # Rune Linux shims (Wayland/X11, D-Bus, GLib loop, PCM audio)
+├── strata-platform/      # Rune Linux shims (Wayland/X11, D-Bus, GLib loop)
 ├── strata-kit/           # theme mapping, icons, fonts, transparency, overrides.toml
 ├── strata-components/    # pure accessor-driven Rune UI components
 ├── strata-gallery/       # component showcase scenes and integration demos
@@ -482,7 +482,3 @@ crates/
 ```
 
 See [Workspace crates](workspace.md) for layering and `deny.toml` enforcement.
-
-## Decision records
-
-Significant decisions should be captured as short ADRs under `docs/adr/`, including context, decision, consequences, and status. Appropriate subjects include extension isolation, configuration format, preview sandboxing, and indexed search.

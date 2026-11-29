@@ -58,7 +58,7 @@ again. Dispatch itself stays GLib's: the UI thread calls `MainContext::iteration
 
 If glib-rs binds `query` with a safe poll, this exception should be removed.
 
-### Platform transfer, drag-and-drop, and PCM audio shims
+### Platform transfer and drag-and-drop shims
 
 Locations:
 
@@ -67,11 +67,10 @@ Locations:
 - `crates/strata-platform/src/dnd/wayland.rs` (`memfd_create` for drag-icon shared memory)
 
 Reason: these Linux platform shims bridge raw Wayland display handles, non-blocking
-transfer pipes, drag-icon shared-memory buffers, and runtime-loaded PulseAudio/PipeWire
-and ALSA PCM sinks without pulling C audio/media runtimes into the hard link set. Every
-symbol lookup checks for null, validates handles and buffer lengths, and falls back
-cleanly (for example, to the silent clock sink when neither PulseAudio nor ALSA is
-available).
+transfer pipes, and drag-icon shared-memory buffers that Rune does not yet expose.
+Each raw descriptor is wrapped in `OwnedFd` immediately on success, Wayland handles
+are validated before use, and pipe operations are confined to private helper wrappers.
+(Linux PCM audio playback uses `rune::AudioOutput` directly, not a `strata-platform` shim.)
 
 ### Verified Trash result
 
@@ -110,17 +109,21 @@ reports `EINTR`; retrying could close a descriptor another thread has since reus
 The copy and archive regressions inject delayed close errors and require publication
 to fail without deleting originals.
 
-### Background close of enumerators and streams
+### Background close of enumerators and streams, and icon-stream loading
 
-Location: `crates/strata-fs/src/adapters/gio_close.rs::Closable::close_in_background`
+Locations:
+
+- `crates/strata-fs/src/adapters/gio_close.rs::Closable::close_in_background`
+- `crates/strata-fs/src/adapters/gio_close.rs::load_icon_stream`
 
 Reason: GLib closes an enumerator or stream still open at its last unref in place, so one
 the UI thread lets go of would close there, waiting on a dead NFS or SMB server, a stopped
-FUSE daemon or a GVfs backend. Strata starts the close with `g_file_enumerator_close_async`
-or `g_input_stream_close_async`, which run it on GLib's worker pool or, for GVfs, without
-blocking. gio-rs requires a Rust callback, which glib-rs binds to the thread that started the
-close; a close that outlives a test would then abort the next test that dispatches the default
-main context. Strata passes no callback, which GIO annotates as allowed.
+FUSE daemon or a GVfs backend. `close_in_background` starts the close with
+`g_file_enumerator_close_async` or `g_input_stream_close_async`, which run it on GLib's worker
+pool or, for GVfs, without blocking. gio-rs requires a Rust callback, which glib-rs binds to
+the thread that started the close; a close that outlives a test would then abort the next test
+that dispatches the default main context. `close_in_background` passes no callback (`None`),
+which GIO annotates as allowed.
 
 The object is alive for the call, and GLib holds its own reference until the close ends. The
 cancellable, callback and user data are null. The calls run only on the UI thread, and only
@@ -130,6 +133,22 @@ whose open succeeded just as it was cancelled never reaches Strata: GLib frees i
 in place (see [Off the interface thread](filesystem-compatibility.md#off-the-interface-thread)).
 The regression test closes a probe enumerator and stream let go after and during a call, and
 requires each close to run off the UI thread.
+
+In the same file, `load_icon_stream` calls `g_loadable_icon_load_async` with a single-shot
+`completed` C callback and `g_loadable_icon_load_finish` with a null content-type output
+pointer. `gio` 0.22 binds `load_finish`'s optional content type as a non-null `GString`,
+whereas GVfs camera/device preview icons may return a stream without a content type. The
+boxed `GioFutureResult` transfers once to `completed`, and any returned stream or `GError`
+is adopted with `from_glib_full`.
+
+### Raw `GError` bytes for non-UTF-8 delete-blocker paths
+
+Location: `crates/strata-fs/src/adapters/delete_blocker.rs::error_bytes`
+
+Reason: `glib::Error::message()` converts via UTF-8 and truncates a GIO path at the first
+non-UTF-8 byte. To extract the blocking path accurately on native Linux filesystems,
+`error_bytes` reads `(*ptr).message` from the borrowed `GError` pointer and views the
+NUL-terminated message as raw bytes via `CStr::from_ptr` for the lifetime of `&glib::Error`.
 
 ### File and folder monitors made off the UI thread
 
@@ -156,20 +175,21 @@ leaked rather than cancelled on the UI thread.
 
 ### Browser sandbox fork boundary
 
-Location: `crates/strata-preview/src/sandbox/browser/process.rs::{fork,namespaces}`
+Location: `crates/strata-preview/src/sandbox/browser/process.rs::{fork,namespaces,exit_with_status}`
 
 Reason: reusing a codec-free supervisor's process image avoids per-file helper
 exec and namespace-tool startup while keeping native decoders disposable and
 isolated per file.
-Neither libc fork nor descriptor-sensitive namespace unshare has a suitable safe
-API for this use. The two calls are individually scoped behind private interfaces.
+Neither `libc::fork`, descriptor-sensitive namespace unshare, nor `libc::_exit`
+has a suitable safe API for this use. The three calls are individually scoped
+behind private interfaces.
 
 Only the separate bubblewrap supervisor and its trusted setup child call them,
-never the main application or an initialized decoder. Both reject anything other
-than one task in `/proc/self/task`; no caller starts threads, owns shared mappings
-or external locks, or initializes codec/RNG state before this boundary. libc fork
-runs atfork handlers and resets libc's threading state. Namespace unshare uses
-only user/mount/PID/IPC flags, never `CLONE_FILES`.
+never the main application or an initialized decoder. Both `fork` and `namespaces`
+reject anything other than one task in `/proc/self/task`; no caller starts threads,
+owns shared mappings or external locks, or initializes codec/RNG state before this
+boundary. `libc::fork` runs atfork handlers and resets libc's threading state.
+Namespace unshare uses only user/mount/PID/IPC flags, never `CLONE_FILES`.
 
 Children replace stdin/stdout and close inherited control descriptors before
 setup. The one exception is the supervisor's startup probe child, which only
@@ -179,10 +199,10 @@ write-only pipe directly to the application; the supervisor never buffers media
 bytes or metadata, including previous thumbnails, that a subsequent fork could
 expose. A second fork enters the new PID namespace;
 its PID 1 installs a private proc mount, scratch mounts and input protections
-before decoding. Children exit
-through `exit_group`, without inherited atexit handlers or supervisor-buffer
-flushes. The supervisor reaps the setup child, and the parent application's
-absolute deadline tears down the entire bubblewrap namespace on failure.
+before decoding. Children exit through `exit_with_status` (`libc::_exit`),
+without running inherited atexit handlers or flushing supervisor buffers. The
+supervisor reaps the setup child, and the parent application's absolute deadline
+tears down the entire bubblewrap namespace on failure.
 
 Coverage includes rejecting multithreaded callers, descriptor ownership and
 hostile framing, read-only source mutation attempts, decoder operation under the
@@ -208,3 +228,9 @@ Reason: `unrar`'s safe wrapper cannot stream member bytes without writing to dis
 Location: `crates/strata-preview/src/sandbox_helper/pdf.rs::pdf_text_layer`
 
 Reason: `poppler-rs` does not bind `poppler_page_get_text_layout`. Inside the sandboxed preview helper, Strata calls `poppler::ffi::poppler_page_get_text_layout` on a valid `poppler::Page`, reads the returned `g_malloc`'d rectangle array through `std::slice::from_raw_parts`, maps coordinates into scaled glyph boxes, and frees the buffer exactly once with `glib::ffi::g_free`.
+
+### Test-only GLib default-context task cleanup
+
+Location: `crates/strata-test-support/src/lib.rs::{source_at,task_at}`
+
+Reason: dev-dependency only (never compiled into shipped binaries). When a test holding `ASYNC_MAIN_CONTEXT_DEFAULT` panics, `MainContextGuard::drop` scans source IDs created during that test to destroy leaked async tasks before the next test iterates the default `MainContext`. `glib-rs` neither enumerates a context's sources nor distinguishes async task sources from other sources, so `source_at` converts each nonzero `u32` ID via `glib::translate::from_glib` and `task_at` reads `(*source.as_ptr()).source_funcs` from a live `glib::Source` to match glib-rs's task `GSourceFuncs` table.

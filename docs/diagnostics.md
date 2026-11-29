@@ -56,16 +56,18 @@ before posting.
 
 ## Adding a check
 
-1. Add a `CheckId` and place it in `services::diagnostics::GROUPS`; a check that
+1. Add a `CheckId` and place it in `GROUPS` in
+   `crates/strata-app/src/settings_dialog/diagnostics/checks.rs`; a check that
    is not in a group never gets a row and is reported as not run.
-2. Probe in `preview_checks`, `system_checks`, or `network_checks`, or on the UI
+2. Probe in `preview_checks`, `system_checks`, or `network_checks` in
+   `crates/strata-app/src/settings_dialog/diagnostics/runner.rs`, or on the UI
    thread in `crates/strata-app/src/settings_dialog/diagnostics/` when needed.
-   Keep the decision in a pure function that takes the probe's result, and cover
-   it with a table test.
+   Keep the decision in a pure function in `checks.rs` that takes the probe's
+   result, and cover it with a table test in `tests.rs`.
 3. Return language-neutral data: a `Finding`, the `packages` that fix it, and
    untranslated library text in `detail`. Add the title and message in
-   `crates/strata-app/src/settings_dialog/diagnostics/` and translate them in
-   every catalog (see [Internationalization](internationalization.md)).
+   `crates/strata-app/src/settings_dialog/diagnostics/format.rs` and translate
+   them in every catalog (see [Internationalization](internationalization.md)).
 
 Tests inject the background checks so page tests never start sandboxes or
 contact the network. Probes that need the real Strata executable, such as the

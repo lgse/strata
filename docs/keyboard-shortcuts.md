@@ -123,8 +123,10 @@ Shortcuts follow the key's label first, then its physical position:
   and the 10xer **f** prompt, **/** enters a matching folder. It is the
   one exception to recognizing commands from key presses, never from typed
   text: the key goes to the field's input method like any other, and a lone `/`
-  it commits is taken from the field's `insert-text` before it reaches the
-  query (`browser::connect_path_separator`). A Zhuyin, Array30 or Boshiamy code
+  it commits is detected from the edited text diff in
+  `crates/strata-app/src/filter/descent.rs::slash_over` (called from
+  `crates/strata-app/src/filter/mod.rs` and `crates/strata-app/src/tenxer/prompts.rs`)
+  before it updates the query. A Zhuyin, Array30 or Boshiamy code
   that starts with `/` therefore still composes, and a layout that types `/`
   with Shift, such as German **Shift+7**, enters the folder too. Longer
   committed text holding `/`, such as a pasted path, is typed; a lone pasted
@@ -180,9 +182,11 @@ such bindings, struck through, with the reason beside them.
 
 `strata_desktop::keys` (`crates/strata-desktop/src/keys/`) owns the key catalog,
 `KeyPress`, layout fallback via `xkbcommon` (`Xkb`), conflict auditing, and
-localized shortcut label formatting. `crates/strata-app/src/window_keys/`
-translates Rune `KeyEvent`s into `KeyPress` values and dispatches them through
-ordered window, modal, 10xer, chooser, and text-field stages.
+localized shortcut label formatting. `crates/strata-app/src/commands.rs`
+(with `crates/strata-app/src/commands/press.rs` and `crates/strata-app/src/window_keys.rs`)
+translates Rune `KeyEvent`s into `KeyPress` values, rewrites structural aliases
+via `strata_desktop::keys::rewrite`, and dispatches them through ordered window,
+modal, 10xer, chooser, and text-field stages.
 
 Shortcut recording for Settings (`crates/strata-app/src/settings_dialog/keyboard.rs`)
 captures the next non-modifier key press before aliases are applied, validates it
@@ -243,7 +247,8 @@ and Home, End and the page keys outside the file listing) stay fixed `Binding`
 constants.
 
 A command one map ships no key for usually has no stage there either. The
-window's direct stage (`window/keyboard/direct.rs`) gives some of them one,
+window's direct stage (`Stage::DirectCommands` in `crates/strata-app/src/commands.rs`,
+with handlers registered by each owning part) gives some of them one,
 listed in `keys::DIRECT_IN_DEFAULT` and `keys::DIRECT_IN_TENXER`: in the
 default map Open with, Move to, Copy to, Restore, invert selection, search
 subfolders, the visited and recent folder jumps, half-page paging, and the Sort,
@@ -272,7 +277,8 @@ table binds by default. Slot N runs the Nth action of `ActionCatalog::actions`,
 the order **Settings → Actions** lists, disabled ones included, so a slot keeps
 its action when another is turned off. `ActionCatalog::listed` returns it only
 when it is enabled, runnable and matches the selection; the key then runs it
-through `run_numbered_action`, as the 10xer Action chord does. Otherwise
+through `run_listed_action` in `crates/strata-app/src/custom_actions/slots.rs`,
+as the 10xer Action chord does. Otherwise
 nothing runs and the footer says **No action N** for an empty slot or
 **No matching actions**. 10xer keeps its chord, so the slots are `NoPath`
 there.
@@ -316,10 +322,11 @@ only its primary:
 `ESCAPE`, `ENTER`, `FOCUS_NEXT`, `FOCUS_PREVIOUS` and the arrows `UP`, `DOWN`,
 `LEFT` and `RIGHT` are structural commands. The first default binding of each is
 its canonical key, and its other bindings are aliases: **h j k l** for the
-arrows in both maps. `on_press` reads a press that matches an alias exactly as
-the canonical key before calling the handler, so `press.is(DOWN)` matches **j**
-and every surface sees the same press; `modifiers()` reports what the canonical
-key holds, so **Ctrl+J** standing in for ↓ reads as plain ↓, while `text()`
+arrows in both maps. `crates/strata-app/src/commands.rs` passes each `KeyPress`
+through `strata_desktop::keys::rewrite` before dispatching stages, reading a
+press that matches an alias exactly as the canonical key so `press.is(DOWN)`
+matches **j** and every surface sees the same press; `modifiers()` reports what
+the canonical key holds, so **Ctrl+J** standing in for ↓ reads as plain ↓, while `text()`
 keeps what was typed. A canonical key, with any modifiers, is never read as
 another, and physical Escape matches `ESCAPE` even when a table leaves it out.
 A plain printable alias is not rewritten while a text field or popover has
@@ -380,12 +387,11 @@ included; a file chooser declines those in 10xer. The chooser's handler, which
 reads some window commands before and after its folder accept, is listed in
 that order. So are the commands that act in
 text fields and the modifiers each command's surfaces tolerate. These tables
-copy the dispatchers' stage order by hand, so a change to where or in what order
-a stage reads its keys must update `conflicts.rs` in the same change;
-`window::tests::keyboard_dispatch::keymap_conflicts` and
-`chooser::tests::keyboard::folder_accept_order_matches_the_conflict_check`
-drive the real dispatchers with a row per table and fail when `check` and the
-dispatcher disagree.
+mirror the dispatchers' stage order in `crates/strata-app/src/commands.rs` and
+`crates/strata-app/src/chooser/keys.rs` by hand, so a change to where or in what
+order a stage reads its keys must update `crates/strata-desktop/src/keys/conflicts.rs`
+in the same change (verified by unit tests under `keys::conflicts::`,
+`crates/strata-app/src/commands/tests/`, and `crates/strata-app/src/chooser/tests.rs`).
 
 ### Settings keyboard page
 
@@ -428,12 +434,12 @@ renders a given language, `label_in_map` a given map for a hint built once and
 shown in one map only, `modifiers_label` held modifiers alone (**hold
 Ctrl+Shift**), and `digit_label` one member of a digit range. Key names come from
 one translated table (`keys.name.*` in every catalog). Context templates such as
-`%{keys} in header` stay translatable and receive the formatted label;
-`shortcut_reference::with_keys` fills one, as tooltips and accessible names do.
-Text built once, such as a tooltip or keycap, renders through
-`shortcut_reference::follow_keys` (or `follow_tooltip` / `follow_description`),
-which re-renders it when 10xer mode or a keymap override changes; the F1
-reference rebuilds itself and leaves out rows whose keys are unbound.
+`%{keys} in header` stay translatable and receive the formatted label through
+`crates/strata-app/src/location/labels.rs::with_keys`, which omits the key suffix
+when unbound. Because Rune views rebuild reactively from current state, tooltips,
+accessible names, keycaps, and the F1 reference (`crates/strata-app/src/shortcuts/`)
+automatically re-render when 10xer mode or a keymap override changes, leaving out
+rows whose keys are unbound.
 
 Alternatives that share their modifiers write them once (**Ctrl+Alt+← / →**)
 unless a key is a letter (**Ctrl+U / Ctrl+D**). Minus is shown as **−**.
@@ -466,7 +472,8 @@ across menus, tooltips, footer hints, Settings, and the F1 reference.
 
 Search (**Ctrl+K**), jump to folder (**Ctrl+Shift+K**), open terminal
 (**Ctrl+Alt+T**), refresh (**F5**), and arrow scope (**Ctrl+\\**) are dispatched
-by `crates/strata-app/src/window_keys/` after modal and inline-edit guards.
+through `crates/strata-app/src/commands/` (and `crates/strata-app/src/window_keys.rs`)
+after modal and inline-edit guards.
 Each runs wherever the active map binds it (open terminal stays out of text
 fields in 10xer mode).
 

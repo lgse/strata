@@ -6,21 +6,21 @@ stack live in layered crates under `crates/`.
 
 ## Crate layering
 
-| Crate | Holds | Depends on |
-| --- | --- | --- |
-| `strata-core` | Model, localization (`data/locales`), storage, I/O error text, logging, trusted commands, the UI-thread guard, file-activity tracking | `gio`, `glib` |
-| `strata-preview` | Sandbox launcher, the preview helper it runs, document parsers, preview types | `strata-core` |
-| `strata-fs` | Listing, file operations, trash, volumes, search, jobs, actions, the browser's state (`app`) | `strata-core`, `strata-preview` |
-| `strata-desktop` | Portal and D-Bus setup, the updater, integrations, build information, saved settings and per-folder views (`settings`), tab sessions (`tabs_session`), and the key catalog with `KeyPress`, key labels, and `xkbcommon` layout resolution (`keys`) | `strata-core`, `strata-preview`, `strata-fs` |
-| `strata-qa` | The `--qa` protocol (steps, targets, predicates and their parsers) and the engine that runs a session through its `Backend` trait | none |
-| `strata-test-support` | Test helpers that need no UI toolkit (dev-dependency) | `glib` |
-| `strata-platform` | Linux shims for what Rune does not yet ship: drag and drop, clipboard, foreign parenting, single instance, the GLib bridge, and the GLib loop. One cargo feature per shim | `rune` |
-| `strata-kit` | Strata's look on `rune-kit`: theme mapping, Lucide and Catppuccin icon catalogs, density, text size, transparency, `overrides.toml` token overrides, and bundled JetBrains Mono font | `rune`, `rune-kit` |
-| `strata-components` | Pure, accessor-driven file-manager UI components: collections, views (Columns, Icons, List), chrome, previews, dialogs, and controls | `rune`, `rune-kit`, `strata-kit` |
-| `strata-gallery` | Component showcase scenes and integration demos | `rune`, `rune-kit`, `strata-kit`, `strata-components`, `strata-platform` |
-| `strata-test-peer` | Second process for compositor session tests (`crates/strata-platform/tests/support/strata-test-peer`) | none |
-| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `rune`, `rune-kit`, `rune-fx`, `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, and optionally `strata-qa` |
-| `strata` (root) | The `strata` binary (`src/main.rs`), integration QA runner (`tests/qa.rs`), and windowed session tests (`tests/window.rs`) | `strata-app` |
+| Crate | Holds | Workspace dependencies | Key external dependencies |
+| --- | --- | --- | --- |
+| `strata-core` | Model, localization (`data/locales`), storage, I/O error text, logging, trusted commands, the UI-thread guard, file-activity tracking | none (`strata-test-support` dev) | `gio`, `glib` |
+| `strata-preview` | Sandbox launcher, the preview helper it runs, document parsers, preview types | `strata-core` (`strata-test-support` dev) | `gio`, `glib`, `poppler`, `gdk-pixbuf` |
+| `strata-fs` | Listing, file operations, trash, volumes, search, jobs, actions, the browser's state (`app`) | `strata-core`, `strata-preview`, optional `strata-test-support` (`test-support` feature / dev) | `gio`, `glib`, `gdk-pixbuf`, `pango` |
+| `strata-desktop` | Portal and D-Bus setup, the updater, integrations, build information, saved settings and per-folder views (`settings`), tab sessions (`tabs_session`), and the key catalog with `KeyPress`, key labels, and `xkbcommon` layout resolution (`keys`) | `strata-core`, `strata-preview`, `strata-fs` (`strata-test-support` dev) | `gio`, `glib`, `xkbcommon` |
+| `strata-qa` | The `--qa` protocol (steps, targets, predicates and their parsers) and the engine that runs a session through its `Backend` trait | none | none (toolkit- and GLib-free) |
+| `strata-test-support` | Test helpers that need no UI toolkit (dev-dependency) | none | `glib`, `rustix`, `tempfile`, `tracing` |
+| `strata-platform` | Linux shims for what Rune does not yet ship: drag and drop, clipboard, foreign parenting, single instance, the GLib bridge, and the GLib loop. One cargo feature per shim | none (`strata-test-peer` dev) | `rune` (plus feature-gated Linux/GLib/Wayland/X11/D-Bus crates) |
+| `strata-kit` | Strata's look on `rune-kit`: theme mapping, Lucide and Catppuccin icon catalogs, density, text size, transparency, `overrides.toml` token overrides, and bundled JetBrains Mono font | none | `rune`, `rune-kit`, `syntect` |
+| `strata-components` | Pure, accessor-driven file-manager UI components: collections, views (Columns, Icons, List), chrome, previews, dialogs, and controls | `strata-kit` | `rune`, `rune-kit`, `syntect` |
+| `strata-gallery` | Component showcase scenes and integration demos | `strata-kit`, `strata-components` (`strata-platform`, `strata-test-peer` dev) | `rune`, `rune-kit` |
+| `strata-test-peer` | Second process for compositor session tests (`crates/strata-platform/tests/support/strata-test-peer`) | none | `wayland-client`, `x11rb`, `xkbcommon` |
+| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `gio`, `glib`, `wgpu`, `xkbcommon` |
+| `strata` (root) | The `strata` binary (`src/main.rs`), integration QA runner (`tests/qa.rs`), and windowed session tests (`tests/window.rs`) | `strata-app` (`strata-qa`, `strata-test-peer` dev) | — |
 
 `cargo deny --workspace check` (`deny.toml`) enforces the layering and bans `gtk4`, `gdk4`,
 `gdk4-wayland`, `gdk4-x11`, `sourceview5`, `gstreamer`, and `gstreamer-app` workspace-wide:
@@ -37,10 +37,12 @@ stack live in layered crates under `crates/`.
 - **`strata-app` is the single crate that joins both sides**, and only the root `strata`
   package depends on it.
 - **`strata-qa` stays free of any UI toolkit and of GLib.**
-- **Per-crate `clippy.toml`:** `strata-platform`, `strata-kit`, `strata-components`, and
-  `strata-gallery` each keep a crate-local `clippy.toml` where their lint rules differ from
-  the root `clippy.toml` (for example, `strata-platform`'s GLib bridge owns a private GLib
-  context intentionally).
+- **Per-crate `clippy.toml`:** `crates/strata-app/clippy.toml`, `strata-platform`, `strata-kit`,
+  `strata-components`, and `strata-gallery` each keep a crate-local `clippy.toml` where their
+  lint rules differ from the root `clippy.toml` (for example, `strata-platform`'s GLib bridge
+  owns a private GLib context intentionally). Because Clippy reads only the nearest
+  `clippy.toml`, `crates/strata-app/clippy.toml` repeats the root `disallowed-methods` ban on
+  `glib::MainContext::new` and `glib::MainContext::with_flags`.
 
 ## Parts of the Rune interface
 
