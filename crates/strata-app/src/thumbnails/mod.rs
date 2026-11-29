@@ -442,8 +442,11 @@ async fn render_camera(uri: String, edge: u32, cancellation: Cancellation) -> Ma
         if cancellation.is_cancelled() {
             return Outcome::Stopped.into();
         }
-        match camera::render_bytes(&bytes, &cancellation) {
-            Ok(_) if cancellation.is_cancelled() => Outcome::Stopped.into(),
+        let rendered = camera::render_bytes(&bytes, &cancellation);
+        if cancellation.is_cancelled() {
+            return Outcome::Stopped.into();
+        }
+        match rendered {
             Ok(png) => decode(&png, edge).into(),
             Err(error) => {
                 tracing::debug!(%error, "no camera thumbnail");
