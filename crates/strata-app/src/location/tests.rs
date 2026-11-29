@@ -2,6 +2,8 @@
 
 //! The bar on the offscreen host: where the keyboard goes when an edit ends.
 
+use std::rc::Rc;
+
 use gio::prelude::FileExt;
 use rune::{Cursor, Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
@@ -10,8 +12,10 @@ use crate::{
     App,
     commands::{self, On, Outcome},
     host::offscreen::Offscreen,
-    shell,
-    test_support::{PATIENCE, folder_of, hosted, send_key, view},
+    open_failed, shell,
+    test_support::{
+        PATIENCE, folder_of, hosted, hosted_with_source, remote::RemoteFileSource, send_key, view,
+    },
 };
 
 const MODULE: &str = "location::tests";
@@ -403,6 +407,30 @@ fn pasted_shell_paths_and_file_uris_open_from_the_location_bar() {
             submit(&mut host, "file://other-host/tmp");
             dismiss(&mut host);
             assert_eq!(host.app().location.shown.as_ref(), Some(&target_loc));
+        },
+    );
+}
+
+#[test]
+fn reopening_active_location_from_location_bar_clears_pending_credentials() {
+    let source = RemoteFileSource::new();
+    let share_uri = "smb://alice@nas.example/share";
+    source.mark_mounted(share_uri);
+    hosted_with_source(
+        MODULE,
+        "reopening_active_location_from_location_bar_clears_pending_credentials",
+        move || Rc::new(source),
+        move |mut host| {
+            let share = Location::uri(share_uri);
+            host.app().open(share.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().location.shown.as_ref() == Some(&share)
+            }));
+            idle(&mut host);
+
+            submit(&mut host, "smb://alice:secret@nas.example/share");
+            assert!(!open_failed::has_pending_credentials(host.app()));
+            assert!(!reopened(&mut host).contains("secret"));
         },
     );
 }

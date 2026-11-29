@@ -10,6 +10,7 @@ use gio::prelude::*;
 use rune::Tx;
 use strata_components::mount_prompts::{
     Choice, MountRequest, MountResponse, PasswordRequest, QuestionRequest, Remember, Secret,
+    looks_like_rejection,
 };
 use strata_core::{
     i18n::{list, tr},
@@ -346,7 +347,7 @@ fn connect_ask_password(
             on_open();
         }
         let retry = state.already_prompted.replace(true);
-        let request = info.password_request(retry, None);
+        let request = info.password_request(retry, state.attempted.borrow().as_ref());
         let op = op.clone();
         let attempted = Rc::clone(&state.attempted);
         let on_submitted = state.on_submitted.clone();
@@ -376,6 +377,51 @@ struct QuestionState {
     declined: Rc<Cell<bool>>,
 }
 
+const GVFS_REJECTION_LABELS: [&str; 7] = [
+    "Cancel",
+    "Cancel Login",
+    "No",
+    "Reject",
+    "Deny",
+    "Abort",
+    "Disconnect",
+];
+
+fn gvfs_choice_rejects(label: &str) -> bool {
+    if looks_like_rejection(label) {
+        return true;
+    }
+    let normalized = label.trim().to_lowercase();
+    GVFS_REJECTION_LABELS.iter().any(|&english| {
+        let translated = glib::dgettext(Some("gvfs"), english).trim().to_lowercase();
+        !translated.is_empty()
+            && (normalized == translated || normalized.starts_with(&format!("{translated} ")))
+    })
+}
+
+fn mark_default_host_key_rejection(choices: &mut [Choice]) {
+    if choices.len() != 2 {
+        return;
+    }
+    if !choices.iter().any(|choice| choice.rejects) {
+        choices[1].rejects = true;
+    }
+}
+
+fn question_choices(raw: &glib::StrV, host_key: bool) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = raw
+        .iter()
+        .map(|label| Choice {
+            label: label.as_str().to_owned(),
+            rejects: gvfs_choice_rejects(label.as_str()),
+        })
+        .collect();
+    if host_key {
+        mark_default_host_key_rejection(&mut choices);
+    }
+    choices
+}
+
 fn connect_ask_question(
     operation: &gio::MountOperation,
     later: WeakLater<App>,
@@ -390,10 +436,7 @@ fn connect_ask_question(
             op.reply(gio::MountOperationResult::Unhandled);
             return None;
         }
-        let choices: Vec<Choice> = choices
-            .iter()
-            .map(|choice| Choice::new(choice.as_str()))
-            .collect();
+        let choices = question_choices(&choices, state.host_key);
         let rejects: Vec<bool> = choices.iter().map(|choice| choice.rejects).collect();
         let message = if state.host_key {
             sanitize_failure_message(&message)
@@ -494,7 +537,7 @@ pub(crate) fn show_retry_prompt(
     previous: Option<&RetryDefaults>,
     on_submit: impl FnOnce(MountCredentials) + 'static,
     on_cancel: impl FnOnce() + 'static,
-) {
+) -> u64 {
     let retry = previous.is_some();
     let defaults = previous
         .cloned()
@@ -510,6 +553,7 @@ pub(crate) fn show_retry_prompt(
         }
     });
     open_prompt(app, MountRequest::Password(request), ticket);
+    id
 }
 
 /// Applies `credentials` onto a [`gio::MountOperation`] before replying `Handled`.
@@ -562,3 +606,6 @@ pub(crate) fn authentication_retry_message(
         .into_owned()
     }
 }
+
+#[cfg(test)]
+mod tests;
