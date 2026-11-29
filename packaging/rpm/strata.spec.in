@@ -25,7 +25,6 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
-BuildRequires:  /usr/bin/glib-compile-resources
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(fontconfig)
@@ -54,8 +53,10 @@ Recommends:     ffmpegthumbnailer
 Recommends:     gvfs-smb
 Recommends:     ImageMagick
 Recommends:     libX11
+Recommends:     libxcb
 Recommends:     libXcursor
 Recommends:     libXi
+Recommends:     libXrandr
 Recommends:     libxkbcommon-x11
 Recommends:     pulseaudio-libs
 Recommends:     vulkan-loader

@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use strata_preview::sandbox::Cancellation;
+use strata_test_support::PrivateContext;
 
 use super::{download_icon, fetch, fetch_icon_bytes, read_icon, render_bytes};
 
@@ -17,7 +18,7 @@ fn sample_png() -> Vec<u8> {
 
 #[test]
 fn read_icon_enforces_the_byte_limit() {
-    let context = glib::MainContext::new();
+    let context = PrivateContext::new();
     context
         .with_thread_default(|| {
             let within =
@@ -39,7 +40,7 @@ fn read_icon_enforces_the_byte_limit() {
 
 #[test]
 fn cancelled_camera_thumbnail_stops_before_touching_gio_or_sandbox() {
-    let context = glib::MainContext::new();
+    let context = PrivateContext::new();
     context
         .with_thread_default(|| {
             let cancellation = Cancellation::default();
@@ -65,7 +66,7 @@ fn cancelled_camera_thumbnail_stops_before_touching_gio_or_sandbox() {
 
 #[test]
 fn missing_preview_icon_falls_back_cleanly() {
-    let context = glib::MainContext::new();
+    let context = PrivateContext::new();
     context
         .with_thread_default(|| {
             let directory = tempfile::tempdir().expect("tempdir");

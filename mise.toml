@@ -1,9 +1,9 @@
 min_version = "2026.9.0"
 
 [tools]
-# Keep in lockstep with tests/container/Dockerfile (RUSTUP_TOOLCHAIN).
+# Keep in lockstep with tests/container/Dockerfile (RUSTUP_TOOLCHAIN) and Cargo.toml (rust-version).
 rust = { version = "1.99.1", components = ["clippy", "rustfmt", "rust-analyzer"] }
-python = { version = "3.14", postinstall = "python -m pip install --upgrade pycairo PyGObject" }
+python = "3.14"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
 "aqua:crate-ci/typos" = "1.50.1"
 "github:watchexec/cargo-watch" = "8.5.3"
@@ -31,47 +31,29 @@ run = "cargo clippy --workspace --all-targets --all-features --locked -- -D warn
 description = "Run the workspace's Rust tests headless, never on the desktop display"
 raw_args = true
 run = '''
+#!/usr/bin/env bash
+set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-headless() {
-  env -u DISPLAY -u WAYLAND_SOCKET WAYLAND_DISPLAY=strata-test-no-wayland \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/strata-test-no-bus \
-    GIO_USE_VFS=local \
-    CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
-    RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-    HOME="$tmp" \
-    XDG_CONFIG_HOME="$tmp/config" \
-    XDG_DATA_HOME="$tmp/data" \
-    XDG_CACHE_HOME="$tmp/cache" \
-    XDG_STATE_HOME="$tmp/state" \
-    CARGO_PROFILE_DEV_DEBUG=0 \
-    cargo test --workspace --all-targets --all-features --locked "$@"
-}
-headless
+env -u DISPLAY -u WAYLAND_SOCKET -u XDG_RUNTIME_DIR \
+  WAYLAND_DISPLAY=strata-test-no-wayland \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/strata-test-no-bus \
+  NO_AT_BRIDGE=1 \
+  GIO_USE_VFS=local \
+  CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+  RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+  HOME="$tmp" \
+  XDG_CONFIG_HOME="$tmp/config" \
+  XDG_DATA_HOME="$tmp/data" \
+  XDG_CACHE_HOME="$tmp/cache" \
+  XDG_STATE_HOME="$tmp/state" \
+  cargo test --workspace --all-targets --all-features --locked "$@"
 '''
 
 [tasks.test-rune]
 description = "Alias for `mise run test` (kept for compatibility)"
 raw_args = true
-run = '''
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-headless() {
-  env -u DISPLAY -u WAYLAND_SOCKET WAYLAND_DISPLAY=strata-test-no-wayland \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/strata-test-no-bus \
-    GIO_USE_VFS=local \
-    CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
-    RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-    HOME="$tmp" \
-    XDG_CONFIG_HOME="$tmp/config" \
-    XDG_DATA_HOME="$tmp/data" \
-    XDG_CACHE_HOME="$tmp/cache" \
-    XDG_STATE_HOME="$tmp/state" \
-    CARGO_PROFILE_DEV_DEBUG=0 \
-    cargo test --workspace --all-targets --all-features --locked "$@"
-}
-headless
-'''
+run = "mise run test"
 
 # Each strata-platform feature alone, so no shim leans on another's dependencies. The list is
 # read from the crate's [features] table.
@@ -97,24 +79,27 @@ done
 # tests. x2 and x3 stay here, run on demand.
 [tasks.test-platform]
 description = "Run the compositor tests (strata-platform's, the gallery's x2 and x3, and strata's window), each in a private headless sway session"
-usage = '''
-arg "[args]..." help="libtest arguments: a filter (w3::, p2::), --test-threads=1, --nocapture" var=#true
-'''
+raw_args = true
 run = '''
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 # The harness refuses a session display that is the desktop's, so tell it what they were.
 export STRATA_OUTER_DISPLAY="${DISPLAY:-}" STRATA_OUTER_WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
 export STRATA_OUTER_XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
 unset DISPLAY WAYLAND_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK I3SOCK DBUS_SESSION_BUS_ADDRESS
-export WAYLAND_DISPLAY=strata-test-no-wayland CARGO_PROFILE_DEV_DEBUG=0
+export WAYLAND_DISPLAY=strata-test-no-wayland
 # Every wait is 10 s times this. At 1 the task fails on a machine that is building something
 # else: it starts a sway and an Xwayland for each test, as many at once as there are cores.
 export STRATA_TEST_TIMEOUT_SCALE="${STRATA_TEST_TIMEOUT_SCALE:-3}"
-cargo build -p strata-test-peer -p strata-platform --bins --examples --all-features --locked
+cargo build -p strata-test-peer --bins --locked
+if [[ "${1:-}" == window::* || "${1:-}" == qa::* ]]; then
+  cargo test -p strata --test window --all-features --locked -- --ignored "$@"
+  exit 0
+fi
+cargo build -p strata-platform --bins --examples --all-features --locked
 # The drag-and-drop and clipboard demos, which the gallery's session tests (tests/x2.rs,
 # tests/x3.rs) drive against the peer.
 cargo build -p strata-gallery --example dnd_wiring --example clipboard_wiring --all-features --locked
-eval "set -- ${usage_args:-}"
 cargo test -p strata-platform --all-targets --all-features --locked -- --ignored "$@"
 cargo test -p strata-gallery --test x2 --all-features --locked -- --ignored "$@"
 cargo test -p strata-gallery --test x3 --all-features --locked -- --ignored "$@"
@@ -128,7 +113,7 @@ run = "python3 -m unittest discover -s scripts -p 'test_*.py'"
 
 [tasks.deny]
 description = "Check advisories, licenses, bans, and sources"
-run = "cargo deny --workspace check"
+run = "cargo deny --all-features --workspace check"
 
 [tasks.typos]
 description = "Check spelling"
@@ -141,7 +126,7 @@ run = "./scripts/qa.sh"
 
 [tasks.check]
 description = "Local pre-push quality checks"
-depends = ["fmt", "compile", "compile-features", "clippy", "test", "deny", "typos"]
+depends = ["fmt", "compile-features", "clippy", "test", "deny", "typos"]
 
 [tasks.start-dev]
 description = "Rebuild and restart as files change"
@@ -184,7 +169,6 @@ gtk-update-icon-cache -qtf "$data_home/icons/hicolor" 2>/dev/null || true
 
 [tasks.install-file-manager]
 description = "Install the per-user FileManager1 D-Bus service"
-depends = ["build"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
