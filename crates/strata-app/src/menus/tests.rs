@@ -722,6 +722,76 @@ fn filter_menus_keep_field_focus_on_background_and_focus_view_on_result_row() {
 }
 
 #[test]
+fn choosing_new_file_from_columns_background_menu_clears_hiding_filter_without_closing_it() {
+    hosted(
+        "menus::tests",
+        "choosing_new_file_from_columns_background_menu_clears_hiding_filter_without_closing_it",
+        |mut host| {
+            let folder = fixture();
+            listed(&mut host, folder.path(), 5);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("f".to_owned()),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            while host.turn() {}
+            for ch in "no-matching-entry".chars() {
+                host.runtime().key(KeyEvent {
+                    key: Key::Text(ch.to_string()),
+                    mods: Mods::default(),
+                });
+            }
+            let hidden = host.run_until(PATIENCE, |host| {
+                host.app().columns.shows_hits(0)
+                    && crate::filter::targets::selected_with_depth(host.app())
+                        .is_some_and(|(selected, depth)| depth == 0 && selected.is_empty())
+            });
+            assert!(hidden, "filter hid every entry");
+
+            opened(&mut host, None);
+            let new_file_key = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find_map(|el| {
+                    let key = el.key?;
+                    (el.label.as_deref() == Some("New File") && key.starts_with("menu-"))
+                        .then_some(key)
+                })
+                .expect("New File menu item");
+            let (x, y) = center_of(&mut host, &new_file_key);
+            host.runtime().pointer_move(x, y);
+            host.runtime().pointer_down(x, y);
+            host.runtime().pointer_up(x, y);
+
+            let created = host.run_until(PATIENCE, |host| {
+                folder.path().join("new file").exists() && host.app().rename.state.is_open()
+            });
+            assert!(created, "new file created and rename editor opened");
+            fn find_field(node: &serde_json::Value, name: &str) -> Option<String> {
+                if node["role"] == "text-input" && node["name"] == name {
+                    return Some(node["value"].as_str().unwrap_or_default().to_owned());
+                }
+                node["children"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|child| find_field(child, name))
+            }
+            assert_eq!(
+                find_field(&host.tree(), "Filter this pane (Ctrl+F)").as_deref(),
+                Some(""),
+                "choosing New File from the background menu must clear the hiding filter without closing it"
+            );
+        },
+    );
+}
+
+#[test]
 fn tenxer_rows_hint_the_tenxer_verbs() {
     hosted(
         "menus::tests",
