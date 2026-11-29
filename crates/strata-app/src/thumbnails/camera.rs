@@ -12,13 +12,12 @@ const MAX_ICON_BYTES: usize = 1024 * 1024;
 const ICON_TIMEOUT: Duration = Duration::from_secs(15);
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
-pub(super) async fn render(uri: &str, cancellation: &Cancellation) -> Result<Vec<u8>, String> {
+pub(super) async fn fetch(uri: &str, cancellation: &Cancellation) -> Result<Vec<u8>, String> {
     if cancellation.is_cancelled() {
         return Err("Camera thumbnail cancelled".into());
     }
     let file = gio::File::for_uri(uri);
-    let bytes = fetch_icon_bytes(&file, cancellation).await?;
-    decode_in_sandbox(bytes, cancellation.clone()).await
+    fetch_icon_bytes(&file, cancellation).await
 }
 
 async fn fetch_icon_bytes(
@@ -87,22 +86,18 @@ async fn read_icon(stream: &impl IsA<gio::InputStream>, limit: usize) -> Result<
     }
 }
 
-async fn decode_in_sandbox(bytes: Vec<u8>, cancellation: Cancellation) -> Result<Vec<u8>, String> {
+pub(super) fn render_bytes(bytes: &[u8], cancellation: &Cancellation) -> Result<Vec<u8>, String> {
     // Camera preview icons are compressed, untrusted inputs too. Only the
     // sandbox's normalized PNG is decoded for display, never the raw icon bytes.
-    gio::spawn_blocking(move || {
-        if cancellation.is_cancelled() {
-            return Err("Camera thumbnail cancelled".into());
-        }
-        let mut input = tempfile::Builder::new()
-            .prefix("strata-camera-thumbnail-")
-            .tempfile()
-            .map_err(|error| error.to_string())?;
-        input.write_all(&bytes).map_err(|error| error.to_string())?;
-        kind::render(input.path(), Kind::Image, &cancellation).map(|thumbnail| thumbnail.png)
-    })
-    .await
-    .map_err(|_| "Camera thumbnail worker failed".to_owned())?
+    if cancellation.is_cancelled() {
+        return Err("Camera thumbnail cancelled".into());
+    }
+    let mut input = tempfile::Builder::new()
+        .prefix("strata-camera-thumbnail-")
+        .tempfile()
+        .map_err(|error| error.to_string())?;
+    input.write_all(bytes).map_err(|error| error.to_string())?;
+    kind::render(input.path(), Kind::Image, cancellation).map(|thumbnail| thumbnail.png)
 }
 
 #[cfg(test)]
