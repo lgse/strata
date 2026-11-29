@@ -48,6 +48,7 @@ mod search_index;
 mod slider_field;
 #[cfg(test)]
 mod tests;
+mod theme_editor;
 mod transparency_section;
 mod updates;
 
@@ -207,6 +208,7 @@ pub(crate) struct SettingsDialog {
     transparency: transparency_section::TransparencySliders,
     theme_query: TextEdit,
     theme_filter: appearance_page::ThemeFilter,
+    theme_editor: theme_editor::ThemeEditorState,
     page_bar: Bar,
     rail_bar: Bar,
     theme_bar: Bar,
@@ -276,6 +278,7 @@ impl SettingsDialog {
             transparency: transparency_section::TransparencySliders::new(),
             theme_query: TextEdit::default(),
             theme_filter: appearance_page::ThemeFilter::All,
+            theme_editor: theme_editor::ThemeEditorState::new(later.clone()),
             page_bar: controls::settings_bar(),
             rail_bar: controls::settings_bar(),
             theme_bar: controls::settings_bar(),
@@ -340,10 +343,11 @@ impl SettingsDialog {
         self.roundness.hold(held);
         self.scrollbar_hover_width.hold(held);
         self.transparency.hold(held);
+        self.theme_editor.hold_fields(held);
     }
 
-    fn text_field_focused(&self) -> bool {
-        let number_focused = [
+    fn numeric_field_focused(&self) -> bool {
+        [
             &self.workers,
             &self.video_start,
             &self.text_size,
@@ -352,11 +356,19 @@ impl SettingsDialog {
         .iter()
         .any(|field| field.edit().focused)
             || self.scrollbar_hover_width.focused()
-            || self.transparency.has_focused_field();
+            || self.transparency.has_focused_field()
+    }
+
+    fn appearance_field_focused(&self) -> bool {
+        self.theme_query.focused
+            || (self.page == PageId::Appearance && self.theme_editor.has_focused_field())
+    }
+
+    fn text_field_focused(&self) -> bool {
         self.search.edit().focused
-            || self.theme_query.focused
+            || self.appearance_field_focused()
             || self.exclusions.focused()
-            || number_focused
+            || self.numeric_field_focused()
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
     }
@@ -367,7 +379,10 @@ impl SettingsDialog {
     }
 
     fn popover_open(&self) -> bool {
-        self.choice_menu_open() || (self.open && self.actions.popover_open())
+        self.choice_menu_open()
+            || (self.open
+                && (self.actions.popover_open()
+                    || (self.page == PageId::Appearance && self.theme_editor.popover_open())))
     }
 
     fn modal_field_active(&self) -> bool {
@@ -375,7 +390,7 @@ impl SettingsDialog {
     }
 
     fn message_open(&self) -> bool {
-        self.notice.is_open() || self.keyboard.confirm_open()
+        self.notice.is_open() || self.keyboard.confirm_open() || self.theme_editor.confirm_open()
     }
 }
 
@@ -433,6 +448,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn close_settings(app: &mut App) {
+    theme_editor::closed(app);
     let state = &mut app.settings_dialog;
     state.open = false;
     state.open_choice = None;
@@ -457,6 +473,13 @@ fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
     }
     if app.settings_dialog.keyboard.confirm_open() {
         keyboard::reset_all::dismiss(app, tx);
+        return;
+    }
+    if app.settings_dialog.theme_editor.confirm_open() {
+        theme_editor::dismiss_delete(app, tx);
+        return;
+    }
+    if app.settings_dialog.page == PageId::Appearance && theme_editor::close_open_popover(app, tx) {
         return;
     }
     if app.settings_dialog.search_popover_open {
@@ -506,6 +529,12 @@ impl Part for SettingsDialog {
         changed |= appearance_page::text_size_field().poll(app, tx);
         changed |= appearance_page::roundness_field().poll(app, tx);
         changed |= appearance_page::scrollbar_hover_width_field().poll(app, tx);
+        if app.settings_dialog.page != PageId::Appearance
+            && app.settings_dialog.theme_editor.popover_open()
+        {
+            changed |= theme_editor::close_open_popover(app, tx);
+        }
+        changed |= theme_editor::poll(app, tx);
         changed |= transparency_section::poll(app, tx);
         changed |= actions::poll(app, tx);
         changed |= keyboard::poll(app, tx);
@@ -578,7 +607,9 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .grow(1.0)
         .min_h(0.0)
         .child(body);
-    if let Some(overlay) = notice::inline_overlay(app).or_else(|| keyboard::reset_all_overlay(app))
+    if let Some(overlay) = notice::inline_overlay(app)
+        .or_else(|| keyboard::reset_all_overlay(app))
+        .or_else(|| theme_editor::delete_overlay(app))
     {
         stack = stack.child(overlay);
     }

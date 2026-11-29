@@ -10,10 +10,12 @@ use strata_desktop::settings::{
     store_sort,
 };
 use strata_fs::services::io_error_detail;
+use strata_kit::theme::Theme;
 
 use crate::{
     App,
     slots::{Later, WeakLater},
+    theme::ThemePreview,
 };
 
 /// A save or startup-read notice waiting to be shown once per failure streak.
@@ -73,6 +75,11 @@ struct Store {
     saving: Saving,
     /// Shared desktop light/dark appearance state across windows of this process.
     system_appearance: Option<crate::theme::SystemAppearance>,
+    /// Live preview pushed from any window's custom theme editor.
+    theme_preview: Option<ThemePreview>,
+    theme_preview_generation: u64,
+    /// Bumps whenever a window saves, edits, or deletes a custom theme file.
+    custom_themes_version: u64,
     /// Moves with every change any window makes.
     version: u64,
     /// The windows reading the store, each by its [`Saved::id`], to be told of a change.
@@ -96,6 +103,28 @@ impl Store {
     }
 }
 
+/// Lightweight handle allowing a dropped window's theme editor to cancel its own preview.
+#[derive(Clone)]
+pub(crate) struct ThemePreviewHandle {
+    store: Rc<RefCell<Store>>,
+    window_id: u64,
+}
+
+impl ThemePreviewHandle {
+    pub(crate) fn cancel_from(&self, generation: u64) {
+        if let Ok(mut store) = self.store.try_borrow_mut()
+            && store
+                .theme_preview
+                .as_ref()
+                .is_some_and(|preview| preview.generation == generation)
+        {
+            store.theme_preview = None;
+            store.version += 1;
+            store.tell_others(self.window_id);
+        }
+    }
+}
+
 pub(crate) struct Saved {
     store: Rc<RefCell<Store>>,
     /// This window's place among the store's windows.
@@ -103,6 +132,7 @@ pub(crate) struct Saved {
     /// The values as of `version`.
     preferences: Preferences,
     transparency: TransparencyPreferences,
+    custom_themes_version: u64,
     version: u64,
     later: Option<Later<App>>,
     notices: NoticeStreaks,
@@ -125,6 +155,9 @@ impl Saved {
             transparency: rune.transparency,
             saving,
             system_appearance: None,
+            theme_preview: None,
+            theme_preview_generation: 0,
+            custom_themes_version: 0,
             version: 0,
             windows: Vec::new(),
             next: 1,
@@ -134,6 +167,7 @@ impl Saved {
             id: 0,
             preferences,
             transparency: rune.transparency,
+            custom_themes_version: 0,
             version: 0,
             later: None,
             notices: NoticeStreaks::default(),
@@ -150,6 +184,7 @@ impl Saved {
             id,
             preferences: store.preferences.clone(),
             transparency: store.transparency,
+            custom_themes_version: store.custom_themes_version,
             version: store.version,
             later: None,
             notices: NoticeStreaks::default(),
@@ -186,6 +221,86 @@ impl Saved {
 
     pub(crate) fn transparency(&self) -> TransparencyPreferences {
         self.transparency
+    }
+
+    pub(crate) fn theme_preview(&self) -> Option<Theme> {
+        self.store
+            .borrow()
+            .theme_preview
+            .as_ref()
+            .map(|preview| preview.theme.clone())
+    }
+
+    pub(crate) fn preview_handle(&self) -> ThemePreviewHandle {
+        ThemePreviewHandle {
+            store: Rc::clone(&self.store),
+            window_id: self.id,
+        }
+    }
+
+    /// Starts or updates the process-wide theme preview and notifies other open windows.
+    pub(crate) fn set_theme_preview(&mut self, theme: Theme) -> u64 {
+        let mut store = self.store.borrow_mut();
+        store.theme_preview_generation = store.theme_preview_generation.wrapping_add(1);
+        let generation = store.theme_preview_generation;
+        store.theme_preview = Some(ThemePreview { generation, theme });
+        store.version += 1;
+        self.version = store.version;
+        store.tell_others(self.id);
+        generation
+    }
+
+    /// Clears any active process-wide theme preview and notifies other open windows.
+    pub(crate) fn clear_theme_preview(&mut self) -> bool {
+        let mut store = self.store.borrow_mut();
+        if store.theme_preview.take().is_none() {
+            return false;
+        }
+        store.version += 1;
+        self.version = store.version;
+        store.tell_others(self.id);
+        true
+    }
+
+    /// Cancels the process-wide preview only if no newer preview has replaced `generation`.
+    pub(crate) fn cancel_theme_preview_from(&mut self, generation: u64) -> bool {
+        let mut store = self.store.borrow_mut();
+        if !store
+            .theme_preview
+            .as_ref()
+            .is_some_and(|preview| preview.generation == generation)
+        {
+            return false;
+        }
+        store.theme_preview = None;
+        store.version += 1;
+        self.version = store.version;
+        store.tell_others(self.id);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_theme_previewing(&self) -> bool {
+        self.store.borrow().theme_preview.is_some()
+    }
+
+    /// Notifies other open windows to reload custom themes from disk immediately.
+    pub(crate) fn notify_custom_themes_changed(&mut self) {
+        let mut store = self.store.borrow_mut();
+        store.custom_themes_version += 1;
+        self.custom_themes_version = store.custom_themes_version;
+        store.version += 1;
+        self.version = store.version;
+        store.tell_others(self.id);
+    }
+
+    pub(crate) fn take_custom_themes_reload(&mut self) -> bool {
+        let store = self.store.borrow();
+        if store.custom_themes_version == self.custom_themes_version {
+            return false;
+        }
+        self.custom_themes_version = store.custom_themes_version;
+        true
     }
 
     pub(crate) fn change_transparency(

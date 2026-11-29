@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Larghezza in pixel al passaggio del puntatore su una barra di scorrimento.",
   "Expanded scrollbar width in pixels": "Larghezza espansa della barra di scorrimento in pixel",
   "settings_keywords.scrollbar-expand-on-hover": "aspetto barre scorrimento allarga espandi passaggio puntatore spessore afferrare accessibilità",
-  "settings_keywords.scrollbar-hover-width": "aspetto barre scorrimento larghezza spessore dimensione pixel passaggio"
+  "settings_keywords.scrollbar-hover-width": "aspetto barre scorrimento larghezza spessore dimensione pixel passaggio",
+  "Your themes": "I tuoi temi",
+  "Edit theme": "Modifica tema",
+  "Delete this theme?": "Eliminare questo tema?",
+  "The theme file is removed from your themes directory.": "Il file del tema viene rimosso dalla directory dei temi.",
+  "Unable to delete the theme": "Impossibile eliminare il tema"
 }

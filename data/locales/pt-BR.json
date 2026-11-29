@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Largura em pixels ao passar o cursor sobre uma barra de rolagem.",
   "Expanded scrollbar width in pixels": "Largura expandida da barra de rolagem em pixels",
   "settings_keywords.scrollbar-expand-on-hover": "aparência barras rolagem alargar expandir passar cursor espessura arrastar acessibilidade",
-  "settings_keywords.scrollbar-hover-width": "aparência barras rolagem largura espessura tamanho pixels cursor"
+  "settings_keywords.scrollbar-hover-width": "aparência barras rolagem largura espessura tamanho pixels cursor",
+  "Your themes": "Seus temas",
+  "Edit theme": "Editar tema",
+  "Delete this theme?": "Excluir este tema?",
+  "The theme file is removed from your themes directory.": "O arquivo do tema é removido do seu diretório de temas.",
+  "Unable to delete the theme": "Não foi possível excluir o tema"
 }

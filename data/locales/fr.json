@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Largeur en pixels lors du survol d’une barre de défilement.",
   "Expanded scrollbar width in pixels": "Largeur de barre élargie en pixels",
   "settings_keywords.scrollbar-expand-on-hover": "apparence barres défilement élargir agrandir survol épais saisir accessibilité",
-  "settings_keywords.scrollbar-hover-width": "apparence barres défilement largeur épaisseur taille pixels survol"
+  "settings_keywords.scrollbar-hover-width": "apparence barres défilement largeur épaisseur taille pixels survol",
+  "Your themes": "Vos thèmes",
+  "Edit theme": "Modifier le thème",
+  "Delete this theme?": "Supprimer ce thème ?",
+  "The theme file is removed from your themes directory.": "Le fichier de thème est supprimé de votre dossier de thèmes.",
+  "Unable to delete the theme": "Impossible de supprimer le thème"
 }

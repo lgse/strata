@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Ширина в пикселях при наведении указателя на полосу прокрутки.",
   "Expanded scrollbar width in pixels": "Ширина расширенной полосы прокрутки в пикселях",
   "settings_keywords.scrollbar-expand-on-hover": "внешний вид полосы прокрутки скроллбар расширять увеличивать наведение толщина захват доступность",
-  "settings_keywords.scrollbar-hover-width": "внешний вид полосы прокрутки скроллбар ширина толщина размер пиксели наведение"
+  "settings_keywords.scrollbar-hover-width": "внешний вид полосы прокрутки скроллбар ширина толщина размер пиксели наведение",
+  "Your themes": "Ваши темы",
+  "Edit theme": "Изменить тему",
+  "Delete this theme?": "Удалить эту тему?",
+  "The theme file is removed from your themes directory.": "Файл темы будет удалён из каталога тем.",
+  "Unable to delete the theme": "Не удалось удалить тему"
 }

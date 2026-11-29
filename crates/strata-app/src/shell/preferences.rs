@@ -77,11 +77,15 @@ fn follow_power_saver(later: Later<App>) -> (bool, Option<PowerMonitorGuard>) {
     )
 }
 
-fn look_context(window: &Window) -> LookContext {
+fn look_context<'a>(
+    window: &Window,
+    preview: Option<&'a strata_kit::theme::Theme>,
+) -> LookContext<'a> {
     LookContext {
         transparency: window.settings.transparency(),
         animations_allowed: window.animations_allowed,
         window_active: window.active,
+        preview,
     }
 }
 
@@ -110,7 +114,8 @@ pub(super) fn sync_window_backdrop_tx(app: &App, tx: &mut Tx) {
 
 pub(crate) fn follow_look(app: &mut App) {
     let App { look, window, .. } = app;
-    let ctx = look_context(window);
+    let preview = window.settings.theme_preview();
+    let ctx = look_context(window, preview.as_ref());
     window
         .themes
         .apply(look, window.settings.preferences(), ctx);
@@ -120,7 +125,8 @@ pub(crate) fn follow_look(app: &mut App) {
 /// Updates the look with colour motion and font family switching on `tx`.
 pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
     let App { look, window, .. } = app;
-    let ctx = look_context(window);
+    let preview = window.settings.theme_preview();
+    let ctx = look_context(window, preview.as_ref());
     let next = window.themes.build_look(window.settings.preferences(), ctx);
     window.themes.apply_tx(look, next, tx);
     sync_window_backdrop_tx(app, tx);
@@ -141,7 +147,12 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
-    if !app.window.settings.follow() {
+    let reload_custom = app.window.settings.take_custom_themes_reload();
+    if reload_custom {
+        app.window.themes.ensure_custom_watch();
+        app.window.themes.reload_custom();
+    }
+    if !app.window.settings.follow() && !reload_custom {
         return false;
     }
     tracing::trace!(

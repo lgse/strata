@@ -1628,5 +1628,10 @@
   "Width in pixels when hovering over a scrollbar.": "Breite in Pixeln beim Überfahren einer Bildlaufleiste.",
   "Expanded scrollbar width in pixels": "Verbreiterte Bildlaufleistenbreite in Pixeln",
   "settings_keywords.scrollbar-expand-on-hover": "erscheinungsbild bildlaufleisten scrollbalken verbreitern erweitern überfahren hover dick greifen barrierefreiheit",
-  "settings_keywords.scrollbar-hover-width": "erscheinungsbild bildlaufleisten scrollbalken breite stärke größe pixel überfahren hover"
+  "settings_keywords.scrollbar-hover-width": "erscheinungsbild bildlaufleisten scrollbalken breite stärke größe pixel überfahren hover",
+  "Your themes": "Ihre Themes",
+  "Edit theme": "Theme bearbeiten",
+  "Delete this theme?": "Dieses Theme löschen?",
+  "The theme file is removed from your themes directory.": "Die Theme-Datei wird aus Ihrem Themes-Verzeichnis entfernt.",
+  "Unable to delete the theme": "Theme konnte nicht gelöscht werden"
 }
