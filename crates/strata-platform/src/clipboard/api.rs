@@ -206,6 +206,7 @@ impl From<transfer::Error> for Error {
 pub struct CopyId(pub(crate) u64);
 
 impl CopyId {
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn from_raw(n: u64) -> CopyId {
         CopyId(n)

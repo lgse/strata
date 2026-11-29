@@ -217,7 +217,7 @@ impl State {
             pipe::spawn_write(fd, writer.clone());
         }
         self.events.push(Event::SourceAsked {
-            source: SourceId::from_raw(id),
+            source: SourceId(id),
             mime,
         });
     }
@@ -227,7 +227,7 @@ impl State {
             s.proxy.destroy();
         }
         self.events.push(Event::SourceCancelled {
-            source: SourceId::from_raw(id),
+            source: SourceId(id),
         });
     }
 
@@ -291,9 +291,13 @@ impl Conn {
         windows: Arc<Windows>,
         subs: Subscribers,
         data_control: Option<Prefer>,
-        as_if_old: bool,
+        #[cfg(any(test, feature = "test-support"))] as_if_old: bool,
     ) -> Result<Arc<Conn>, Error> {
-        let display = display::winit_display(window, as_if_old)?;
+        let display = display::winit_display(
+            window,
+            #[cfg(any(test, feature = "test-support"))]
+            as_if_old,
+        )?;
         let backend = display::foreign_backend(display);
         let conn = Connection::from_backend(backend);
         Conn::bind(Kind::Shared, conn, windows, subs, data_control)
@@ -302,10 +306,13 @@ impl Conn {
     pub(crate) fn own(
         subs: Subscribers,
         prefer: Prefer,
-        as_if_none: bool,
+        #[cfg(any(test, feature = "test-support"))] as_if_none: bool,
     ) -> Result<Arc<Conn>, Error> {
         let conn = Connection::connect_to_env().map_err(|e| Error::Connection(e.to_string()))?;
+        #[cfg(any(test, feature = "test-support"))]
         let control = (!as_if_none).then_some(prefer);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let control = Some(prefer);
         Conn::bind(Kind::Own, conn, Arc::default(), subs, control)
     }
 
@@ -485,6 +492,7 @@ impl Conn {
         Some(f(globals.as_ref()?, &self.qh, &mut state))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn provoke_protocol_error(&self) -> bool {
         if self.home.ui.is_some() {
             return false;

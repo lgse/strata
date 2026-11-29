@@ -60,6 +60,7 @@ impl Imports {
 }
 
 /// Test switches, for strata-platform's own tests.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Test {
     pub(super) as_if_no_shared_display: bool,
@@ -70,16 +71,18 @@ pub(super) fn apply(
     window: &WindowHandle,
     handle: &WaylandHandle,
     lost: Option<Lost>,
-    test: Test,
+    #[cfg(any(test, feature = "test-support"))] test: Test,
 ) -> Outcome {
     let wants = Wants {
+        #[cfg(any(test, feature = "test-support"))]
         as_if_no_shared_display: test.as_if_no_shared_display,
         ..Wants::default()
     };
-    let transfer = match Transfer::attach(window, wants) {
-        Ok((t, _)) => t,
-        Err(e) => return attach_failed(&e),
-    };
+    let transfer =
+        match Transfer::attach_for(window, wants, crate::transfer::windows::FOREIGN_PARENT) {
+            Ok((t, _)) => t,
+            Err(e) => return attach_failed(&e),
+        };
     let Some(conn) = transfer.shared_conn() else {
         return no_shared_conn(transfer.status());
     };

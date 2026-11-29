@@ -28,3 +28,31 @@ fn a_window_attached_again_keeps_one_poster() {
     }
     assert_eq!(posters.len(), 2);
 }
+
+#[test]
+fn removing_a_window_drops_only_its_poster() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let posters = Posters::default();
+    let main_wakes = Arc::new(AtomicUsize::new(0));
+    let second_wakes = Arc::new(AtomicUsize::new(0));
+    let m = main_wakes.clone();
+    posters.set(
+        "main",
+        Arc::new(move |_: Job| {
+            m.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    let s = second_wakes.clone();
+    posters.set(
+        "second",
+        Arc::new(move |_: Job| {
+            s.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    assert!(posters.remove("second"));
+    assert!(!posters.remove("second"));
+    assert_eq!(posters.len(), 1);
+    posters.wake_all();
+    assert_eq!(main_wakes.load(Ordering::Relaxed), 1);
+    assert_eq!(second_wakes.load(Ordering::Relaxed), 0);
+}

@@ -225,6 +225,7 @@ fn lost_parent(app: &mut App, tx: &mut Tx) {
 fn close_chooser(app: &mut App, tx: &mut Tx) {
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
+    crate::dnd::detach(app);
     let Some(token) = app.chooser.token() else {
         return;
     };

@@ -153,23 +153,12 @@ impl Part for Sidebar {
         app.sidebar.state.scroll_bar.release();
     }
 
-    fn tab_shown(app: &mut App, _tx: &mut Tx) {
+    fn tab_shown(app: &mut App, tx: &mut Tx) {
         if !app.sidebar.started {
             start(app);
             return;
         }
-        let saved = shell::preferences(app);
-        let step = saved_step(saved.sidebar_expanded, saved.sidebar_compact);
-        let collapsed = (
-            saved.sidebar_pinned_collapsed,
-            saved.sidebar_devices_collapsed,
-        );
-        let state = &mut app.sidebar.state;
-        if state.width.chosen() != step {
-            state.width.choose(step);
-            state.scroll_bar.release();
-        }
-        (state.pinned_collapsed, state.devices_collapsed) = collapsed;
+        sync_preferences(app, tx);
         relist(app);
     }
 
@@ -179,6 +168,36 @@ impl Part for Sidebar {
         }
         start(app);
         true
+    }
+}
+
+/// Applies shared sidebar width and collapsed-section settings to an already started sidebar.
+/// Choosers keep their own unsaved width step (`docs/preferences.md`).
+pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
+    if !app.sidebar.started {
+        return;
+    }
+    let saved = shell::preferences(app);
+    let step = saved_step(saved.sidebar_expanded, saved.sidebar_compact);
+    let collapsed = (
+        saved.sidebar_pinned_collapsed,
+        saved.sidebar_devices_collapsed,
+    );
+    let chooser = app.browser.is_chooser_mode();
+    let state = &mut app.sidebar.state;
+    let hid_sidebar = if !chooser && state.width.chosen() != step {
+        state.width.choose(step);
+        state.scroll_bar.release();
+        step == Step::Hidden
+    } else {
+        false
+    };
+    (state.pinned_collapsed, state.devices_collapsed) = collapsed;
+    if hid_sidebar
+        && tx.focused().is_some_and(|key| key.starts_with(KEY))
+        && let Some(view) = shell::view_focus(app)
+    {
+        tx.focus(view, true);
     }
 }
 
@@ -400,6 +419,14 @@ impl Sidebar {
 
     pub(crate) fn first_place_location(&self) -> Location {
         self.listed.rows[0].location.clone()
+    }
+
+    pub(crate) fn step(&self) -> Step {
+        self.state.width.shown()
+    }
+
+    pub(crate) fn collapsed_sections(&self) -> (bool, bool) {
+        (self.state.pinned_collapsed, self.state.devices_collapsed)
     }
 }
 

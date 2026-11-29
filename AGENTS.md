@@ -345,9 +345,13 @@ the files changed against `origin/main`. It needs `CS_ACCESS_TOKEN`.
 
 ## Tooltips
 
-- Only icon-only buttons may have tooltips. Do not add them to text buttons,
-  menu items, labels, entries, file rows, status indicators, or other widgets,
-  even when their text is truncated.
+- By default, only icon-only buttons may have tooltips. Do not add tooltips to
+  text buttons, menu items, labels, entries, status indicators, or other
+  controls, even when their text is truncated.
+- Exception (1.x parity): file rows (List and Columns views) and icon tiles
+  (Icons view) may show item detail tooltips on hover with the item name and
+  modified date (omitting the date in List view when the Modified column is
+  visible, and showing the full name when truncated).
 - For controls that switch between icon-only and labelled modes, enable tooltips
   only in icon-only mode and clear them when the label is shown.
 - Keep important help, errors, and status information visible; use explicit

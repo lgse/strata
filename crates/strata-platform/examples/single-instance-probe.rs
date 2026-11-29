@@ -149,6 +149,7 @@ mod probe {
             service: flag("PROBE_SERVICE"),
             file_manager1: flag("PROBE_FILE_MANAGER1"),
             actions: vec!["go".into(), "quit".into()],
+            #[cfg(feature = "test-support")]
             file_manager1_name: std::env::var("PROBE_FILE_MANAGER1_NAME").ok(),
             ..Options::default()
         };

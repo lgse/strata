@@ -49,7 +49,8 @@ pub(crate) use held::{held_modifiers, modifiers};
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
     follow_another_window, follow_look, follow_look_tx, language_restart_required, reload_omarchy,
-    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences, themes,
+    resync_column_sorts, sync_default_preferences, sync_folder_sorts, sync_freshness,
+    sync_live_preferences, themes,
 };
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{share_settings, window_id, window_later};
@@ -323,6 +324,18 @@ impl App {
     pub(crate) fn over(parts: &'static [Entry<App>], _ui: &UiThread, settings: Saved) -> Self {
         let browser = browser_for(settings.preferences());
         Self::over_browser(parts, settings, (browser, title_for(None)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_source(
+        source: Rc<dyn strata_fs::services::FileSource>,
+        _ui: &UiThread,
+        settings: Saved,
+    ) -> Self {
+        let browser = Browser::with_preferences(source, sort_preferences(settings.preferences()));
+        browser.set_publication_chunks(RUNE_TAIL_PUBLISH_CHUNK, RUNE_TAIL_PUBLISH_CHUNK);
+        browser.set_operation_provider(Rc::new(LocalOperationProvider));
+        Self::over_browser(PARTS, settings, (browser, title_for(None)))
     }
 
     fn over_browser(
@@ -633,8 +646,10 @@ impl Window {
                 window_active: true,
             },
         );
+        let id = siblings::next_id();
+        siblings::register(id, &events.later(), browser);
         let window = Self {
-            id: siblings::next_id(),
+            id,
             settings,
             events,
             here: first.here,
@@ -697,6 +712,12 @@ impl Window {
 
     pub(crate) fn themes_mut(&mut self) -> &mut crate::theme::ThemeEngine {
         &mut self.themes
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        siblings::unregister(self.id);
     }
 }
 
@@ -874,6 +895,49 @@ pub(crate) fn close_window(app: &mut App, tx: &mut Tx) {
     }
     tx.close_window();
     tracing::debug!("window closed");
+}
+
+pub(super) fn close_window_for_restart(app: &mut App, tx: &mut Tx) {
+    #[cfg(test)]
+    {
+        app.window.close_requested = true;
+    }
+    #[cfg(not(test))]
+    let _ = app;
+    tx.close_window();
+}
+
+/// Checks close guards across every open window before arming the relaunch waiter and
+/// closing all windows cleanly. Returns `true` when the restart started.
+pub(crate) fn restart_application(
+    app: &mut App,
+    tx: &mut Tx,
+    spawn_relaunch: impl FnOnce() -> bool,
+) -> bool {
+    if let Some(refusal) = close_guard::application_refusal(app) {
+        close_guard::tell(app, refusal);
+        tracing::debug!(
+            ?refusal,
+            window = window_id(app),
+            "application restart was refused"
+        );
+        return false;
+    }
+    if !siblings::begin_restart() {
+        return false;
+    }
+    if !spawn_relaunch() {
+        siblings::cancel_restart();
+        return false;
+    }
+    siblings::close_other_windows(window_id(app));
+    #[cfg(test)]
+    {
+        app.window.close_requested = true;
+    }
+    tx.quit();
+    tracing::debug!(window = window_id(app), "application restart started");
+    true
 }
 
 struct Button {

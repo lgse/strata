@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub(crate) mod held;
+pub(crate) mod remote;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;
@@ -78,6 +79,20 @@ pub(crate) fn hosted_after(
 
 pub(crate) fn hosted(module: &str, name: &str, run: impl FnOnce(Offscreen)) {
     hosted_after(module, name, || {}, run);
+}
+
+pub(crate) fn hosted_with_source(
+    module: &str,
+    name: &str,
+    source: impl FnOnce() -> std::rc::Rc<dyn strata_fs::services::FileSource>,
+    run: impl FnOnce(Offscreen),
+) {
+    hosted_on(
+        (module, name, &[]),
+        || {},
+        |ui, settings| Offscreen::with_source(source(), ui, settings),
+        run,
+    );
 }
 
 pub(crate) fn hosted_with_env(

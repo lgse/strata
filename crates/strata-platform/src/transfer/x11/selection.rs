@@ -234,6 +234,7 @@ impl Actor {
             Cmd::HandOff { deadline, reply } => self.start_hand_off(deadline, reply),
             Cmd::Ready { request, bytes } => self.answer(request, bytes),
             Cmd::MultiReady { key, target, bytes } => self.multi_ready(key, target, bytes),
+            #[cfg(any(test, feature = "test-support"))]
             Cmd::KillSelf => {
                 // KillClient on a resource of ours closes our own connection.
                 let _ = self.conn.kill_client(self.win);

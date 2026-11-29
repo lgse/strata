@@ -21,9 +21,11 @@ mod probe {
 
     use rune::{App, AppHandle, AppSpec, Cx, El, Tx, WindowHandle, WindowSpec, col, text};
     use serde_json::{Value, json};
+    #[cfg(feature = "test-support")]
+    use strata_platform::transfer::SourceId;
     use strata_platform::transfer::{
-        Action, DataControl, DragOffer, Event, Prefer, ReadLimits, Route, Selection, SourceId,
-        SourceSpec, Transfer, Wants, Writer,
+        Action, DataControl, DragOffer, Event, Prefer, ReadLimits, Route, Selection, SourceSpec,
+        Transfer, Wants, Writer,
     };
     use strata_test_peer::protocol::{self, Offer, Via, fnv1a64};
 
@@ -337,6 +339,7 @@ mod probe {
                     None => log("read-error", json!({ "mime": mime, "error": "no offer" })),
                 }
             }
+            #[cfg(feature = "test-support")]
             "owns" => {
                 let source = cmd["source"].as_u64().unwrap_or_default();
                 log(
@@ -344,10 +347,12 @@ mod probe {
                     json!({ "source": source, "owns": t.owns(SourceId::from_raw(source)) }),
                 );
             }
+            #[cfg(feature = "test-support")]
             "break-x11" => log(
                 "broke-x11",
                 json!({ "ok": t.provoke_x11_connection_failure() }),
             ),
+            #[cfg(feature = "test-support")]
             "break-own" => log(
                 "broke-own",
                 json!({ "ok": t.provoke_protocol_error_on_own_connection() }),
@@ -477,7 +482,9 @@ mod probe {
                 _ => Prefer::Ext,
             },
             x11_fallback: flag("--x11-fallback"),
+            #[cfg(feature = "test-support")]
             as_if_no_shared_display: flag("--as-if-no-shared-display"),
+            #[cfg(feature = "test-support")]
             as_if_no_data_control: flag("--as-if-no-data-control"),
         };
         rune::tooling::set_app_id("strata-transfer-probe");

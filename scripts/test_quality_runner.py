@@ -79,12 +79,38 @@ class QualityRunnerTests(unittest.TestCase):
         self.assertIn("STRATA_QUALITY_TASK: shard", shard)
         self.assertIn("run: ./scripts/quality.sh test --jobs 3", shard)
         self.assertNotIn("cargo test", shard)
-        gate = workflow.split("\n  quality:\n", 1)[1].split("\n  release-scripts:", 1)[0]
+        gate = workflow.split("\n  quality:\n", 1)[1].split("\n  # QA scenarios", 1)[0]
         self.assertIn("name: Format, lint, and test", gate)
-        self.assertIn("needs: [quality-build, quality-shard]", gate)
+        self.assertIn("needs: [quality-build, quality-shard, qa-smoke]", gate)
         self.assertIn("always()", gate)
-        self.assertIn('test "$BUILD_RESULT" = success && test "$SHARD_RESULT" = success', gate)
+        self.assertIn("QA_SMOKE_RESULT: ${{ needs.qa-smoke.result }}", gate)
         self.assertIn("python3 scripts/quality_ci.py verify", gate)
+        step = gate.split("- name: Require successful compilation, lint, shards, and QA smoke", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        for event, build, shard_result, smoke, expected in (
+            ("pull_request", "success", "success", "success", 0),
+            ("pull_request", "success", "success", "failure", 1),
+            ("pull_request", "success", "success", "cancelled", 1),
+            ("pull_request", "success", "success", "skipped", 1),
+            ("pull_request", "success", "failure", "success", 1),
+            ("pull_request", "failure", "skipped", "skipped", 1),
+            ("workflow_dispatch", "success", "success", "skipped", 0),
+            ("workflow_dispatch", "success", "success", "failure", 1),
+        ):
+            with self.subTest(event=event, build=build, shard=shard_result, smoke=smoke):
+                result = subprocess.run(
+                    ["bash", "-eu", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "EVENT_NAME": event,
+                        "BUILD_RESULT": build,
+                        "SHARD_RESULT": shard_result,
+                        "QA_SMOKE_RESULT": smoke,
+                    },
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_post_merge_skips_test_execution_but_keeps_trusted_cache_build(self):
         workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()

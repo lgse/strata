@@ -17,7 +17,6 @@ use super::{UpdatePhase, UpdatesState};
 use crate::{
     App,
     settings_dialog::install_command,
-    shell,
     terminal::{Emulator, no_terminal_message},
 };
 
@@ -223,38 +222,12 @@ fn set_managed_status(app: &mut App, generation: u64, status: String) -> bool {
 
 pub(super) fn restart_after_install(app: &mut App, tx: &mut Tx) {
     #[cfg(test)]
-    if let Some(hook) = &app.settings_dialog.updates.restart_hook {
-        hook();
+    if let Some(hook) = app.settings_dialog.updates.restart_hook.clone() {
+        crate::shell::restart_application(app, tx, move || {
+            hook();
+            true
+        });
         return;
     }
-    #[cfg(not(test))]
-    spawn_installed_relaunch();
-    shell::close_window(app, tx);
-}
-
-#[cfg(not(test))]
-fn spawn_installed_relaunch() {
-    use std::{
-        os::unix::process::CommandExt,
-        process::{Command, Stdio},
-    };
-    let Ok(exe) =
-        strata_desktop::services::installed_executable().or_else(|_| std::env::current_exe())
-    else {
-        return;
-    };
-    let pid = std::process::id().to_string();
-    let _ = Command::new("/bin/sh")
-        .args([
-            "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$2\"",
-            "strata-restart",
-        ])
-        .arg(pid)
-        .arg(exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+    crate::settings_dialog::restart_process(app, tx);
 }

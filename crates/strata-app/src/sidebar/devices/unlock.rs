@@ -370,6 +370,7 @@ fn spawn_device_mount(
         window_later.clone(),
         OperationOptions {
             encrypted,
+            host_key: false,
             supplied: credentials,
             on_prompt_open: Some(Rc::new(move || {
                 dismiss_unlock_progress(&dismiss_later, &dismiss_keys);

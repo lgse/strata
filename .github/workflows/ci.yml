@@ -232,16 +232,25 @@ jobs:
 
   quality:
     name: Format, lint, and test
-    needs: [quality-build, quality-shard]
+    needs: [quality-build, quality-shard, qa-smoke]
     if: ${{ always() && github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require successful compilation, lint, and every shard
+      - name: Require successful compilation, lint, shards, and QA smoke
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BUILD_RESULT: ${{ needs.quality-build.result }}
           SHARD_RESULT: ${{ needs.quality-shard.result }}
-        run: test "$BUILD_RESULT" = success && test "$SHARD_RESULT" = success
+          QA_SMOKE_RESULT: ${{ needs.qa-smoke.result }}
+        run: |
+          test "$BUILD_RESULT" = success
+          test "$SHARD_RESULT" = success
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            test "$QA_SMOKE_RESULT" = skipped
+          else
+            test "$QA_SMOKE_RESULT" = success
+          fi
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
