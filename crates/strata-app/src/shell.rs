@@ -37,7 +37,7 @@ pub(crate) use chrome::header_commands;
 pub(crate) use chrome::{Face, close_window, header_last, restart_application, view};
 use chrome::{Labels, close_window_for_restart};
 pub(crate) use held::{held_modifiers, modifiers};
-#[cfg(any(test, feature = "qa"))]
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 pub(crate) use preferences::set_system_dark;
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
@@ -404,7 +404,10 @@ impl App {
     pub(crate) fn title(&self) -> &str {
         &self.window.title
     }
+}
 
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
+impl App {
     /// Whether the browser has sent something `poll` has not applied.
     pub(crate) fn has_queued_changes(&self) -> bool {
         !self.window.events.is_empty()

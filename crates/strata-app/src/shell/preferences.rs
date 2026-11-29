@@ -202,7 +202,7 @@ pub(crate) fn themes(app: &App) -> &ThemeEngine {
     &app.window.themes
 }
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 pub(crate) fn set_system_dark(app: &mut App, dark: Option<bool>) {
     app.window.themes.override_system_dark(dark);
     follow_look(app);

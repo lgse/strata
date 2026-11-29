@@ -90,7 +90,7 @@ pub(crate) struct ThemeEngine {
     library: Library,
     omarchy: Option<OmarchyState>,
     system: SystemAppearance,
-    #[cfg(any(test, feature = "qa"))]
+    #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
     system_dark_override: Option<bool>,
     #[cfg(any(test, feature = "qa"))]
     animations_override: Option<bool>,
@@ -133,7 +133,7 @@ impl ThemeEngine {
             library,
             omarchy,
             system,
-            #[cfg(any(test, feature = "qa"))]
+            #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
             system_dark_override: None,
             #[cfg(any(test, feature = "qa"))]
             animations_override: None,
@@ -188,7 +188,7 @@ impl ThemeEngine {
     }
 
     /// Overrides the detected light/dark polarity for headless/QA environment control.
-    #[cfg(any(test, feature = "qa"))]
+    #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
     pub(crate) fn override_system_dark(&mut self, dark: Option<bool>) {
         self.system_dark_override = dark;
     }
@@ -200,11 +200,11 @@ impl ThemeEngine {
     }
 
     fn system_dark_override(&self) -> Option<bool> {
-        #[cfg(any(test, feature = "qa"))]
+        #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
         {
             self.system_dark_override
         }
-        #[cfg(not(any(test, feature = "qa")))]
+        #[cfg(not(any(test, feature = "qa", feature = "rune-tooling")))]
         {
             None
         }
