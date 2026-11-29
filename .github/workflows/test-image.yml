@@ -3,7 +3,7 @@ name: Publish the pinned test image
 on:
   workflow_dispatch:
   push:
-    branches: [main, strata-next]
+    branches: [main]
     paths:
       - Cargo.toml
       - Cargo.lock

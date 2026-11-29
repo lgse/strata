@@ -153,6 +153,8 @@ mod probe {
         }
         let parent = parse(key, parent);
         let title: &'static str = Box::leak(format!("chooser {key}").into_boxed_str());
+        let visible = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty());
         let app = App::new(AppSpec::new(
             title,
             (420.0, 300.0),
@@ -160,7 +162,7 @@ mod probe {
             chooser_view,
         ))
         .window_options(WindowOptions {
-            visible: false,
+            visible,
             ..WindowOptions::default()
         })
         .on_close(on_close);
@@ -172,7 +174,9 @@ mod probe {
             .on_window(move |w| {
                 let outcome = foreign_parent::apply(w, &handle, &parent, options);
                 applied(&k, &outcome);
-                w.show();
+                if !visible {
+                    w.show();
+                }
             })
             .on_ready({
                 let k = key.to_owned();
