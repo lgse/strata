@@ -453,6 +453,7 @@
   "Install %{package} or your distribution's equivalent.": "Cài đặt %{package} hoặc gói tương đương của bản phân phối.",
   "Install Strata v%{value1}": "Cài đặt Strata v%{value1}",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "Đã cài đặt Strata làm trình xử lý mở khóa phân vùng được mã hóa.\nCấu hình: %{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "Đã cài đặt Strata làm trình chọn tệp cho người dùng hiện tại.\nCấu hình: %{path}",
   "Installed by %{manager} as %{package}.": "Được cài đặt bởi %{manager} dưới dạng %{package}.",
   "Installed by %{manager}.": "Được cài đặt bởi %{manager}.",
   "Installing update…": "Đang cài đặt bản cập nhật…",

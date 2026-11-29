@@ -49,16 +49,18 @@ pub(crate) fn setup_running() -> bool {
 }
 
 #[cfg(test)]
-type OfferCheckHook = std::rc::Rc<dyn Fn() -> Result<bool, String>>;
+type OfferCheckHook = std::sync::Arc<dyn Fn() -> Result<bool, String> + Send + Sync>;
 #[cfg(test)]
-type OfferInstallHook = std::rc::Rc<dyn Fn() -> Result<String, String>>;
+type OfferInstallHook =
+    std::sync::Arc<dyn Fn() -> Result<portal_setup::PortalInstallOutcome, String> + Send + Sync>;
 
 enum Phase {
     Idle,
     Armed { due_at: Option<f64> },
     Checking,
+    PendingPrompt,
     Prompt { error: Option<String> },
-    Installing { _lock: SetupLock },
+    Installing,
     Succeeded { message: String },
     Done,
 }
@@ -67,12 +69,12 @@ impl Phase {
     fn dialog_open(&self) -> bool {
         matches!(
             self,
-            Self::Prompt { .. } | Self::Installing { .. } | Self::Succeeded { .. }
+            Self::Prompt { .. } | Self::Installing | Self::Succeeded { .. }
         )
     }
 
     fn busy(&self) -> bool {
-        matches!(self, Self::Installing { .. })
+        matches!(self, Self::Installing)
     }
 }
 
@@ -148,6 +150,10 @@ fn dismiss(app: &mut App) {
     }
 }
 
+fn can_show_prompt(app: &App) -> bool {
+    shell::window_active(app) && !shell::modal_open(app)
+}
+
 fn accept(app: &mut App) {
     if !matches!(app.portal_offer.phase, Phase::Prompt { .. }) {
         return;
@@ -160,26 +166,25 @@ fn accept(app: &mut App) {
         };
         return;
     };
-    app.portal_offer.phase = Phase::Installing { _lock: lock };
-    spawn_install(app);
+    app.portal_offer.phase = Phase::Installing;
+    spawn_install(app, lock);
 }
 
 fn spawn_check(app: &mut App) {
     app.portal_offer.phase = Phase::Checking;
-    #[cfg(test)]
-    if let Some(hook) = app.portal_offer.check_hook.clone() {
-        let weak = app.portal_offer.later.downgrade();
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook();
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_check(app, result));
-            }
-        });
-        return;
-    }
     let weak = app.portal_offer.later.downgrade();
+    #[cfg(test)]
+    let hook = app.portal_offer.check_hook.clone();
     glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(portal_setup::take_prompt_offer).await {
+        let result = match gio::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(hook) = hook {
+                return hook();
+            }
+            portal_setup::take_prompt_offer()
+        })
+        .await
+        {
             Ok(outcome) => outcome,
             Err(error) => Err(format!("{error:?}")),
         };
@@ -195,8 +200,13 @@ fn finish_check(app: &mut App, result: Result<bool, String>) -> bool {
     }
     match result {
         Ok(true) if !app.browser.is_chooser_mode() => {
-            app.portal_offer.phase = Phase::Prompt { error: None };
-            true
+            if can_show_prompt(app) {
+                app.portal_offer.phase = Phase::Prompt { error: None };
+                true
+            } else {
+                app.portal_offer.phase = Phase::PendingPrompt;
+                false
+            }
         }
         Ok(_) => {
             app.portal_offer.phase = Phase::Done;
@@ -210,21 +220,21 @@ fn finish_check(app: &mut App, result: Result<bool, String>) -> bool {
     }
 }
 
-fn spawn_install(app: &mut App) {
-    #[cfg(test)]
-    if let Some(hook) = app.portal_offer.install_hook.clone() {
-        let weak = app.portal_offer.later.downgrade();
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook();
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_install(app, result));
-            }
-        });
-        return;
-    }
+fn spawn_install(app: &App, lock: SetupLock) {
     let weak = app.portal_offer.later.downgrade();
+    #[cfg(test)]
+    let hook = app.portal_offer.install_hook.clone();
     glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(portal_setup::install).await {
+        let result = match gio::spawn_blocking(move || {
+            let _lock = lock;
+            #[cfg(test)]
+            if let Some(hook) = hook {
+                return hook();
+            }
+            portal_setup::install_outcome()
+        })
+        .await
+        {
             Ok(outcome) => outcome,
             Err(error) => Err(rust_i18n::t!(
                 "Integration change failed: %{error}",
@@ -238,14 +248,18 @@ fn spawn_install(app: &mut App) {
     });
 }
 
-fn finish_install(app: &mut App, result: Result<String, String>) -> bool {
-    if !matches!(app.portal_offer.phase, Phase::Installing { .. }) {
+fn finish_install(
+    app: &mut App,
+    result: Result<portal_setup::PortalInstallOutcome, String>,
+) -> bool {
+    if !matches!(app.portal_offer.phase, Phase::Installing) {
         return false;
     }
-    // Replacing the phase drops `SetupLock`, releasing `SETUP_RUNNING`.
     match result {
-        Ok(message) => {
-            app.portal_offer.phase = Phase::Succeeded { message };
+        Ok(outcome) => {
+            app.portal_offer.phase = Phase::Succeeded {
+                message: outcome.localized_message(),
+            };
         }
         Err(error) => {
             app.portal_offer.phase = Phase::Prompt { error: Some(error) };
@@ -254,10 +268,7 @@ fn finish_install(app: &mut App, result: Result<String, String>) -> bool {
     true
 }
 
-fn poll_armed(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    let Phase::Armed { due_at } = app.portal_offer.phase else {
-        return false;
-    };
+fn poll_armed(app: &mut App, due_at: Option<f64>, clock: f64, tx: &mut Tx) -> bool {
     let target = match due_at {
         Some(target) => target,
         None => {
@@ -273,7 +284,7 @@ fn poll_armed(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_secs_f64((target - clock).max(0.01)));
         return false;
     }
-    if !shell::window_active(app) || shell::modal_open(app) {
+    if !can_show_prompt(app) {
         let next = clock + OFFER_DELAY_SECS;
         app.portal_offer.phase = Phase::Armed { due_at: Some(next) };
         tx.wake_after(Duration::from_secs_f64(OFFER_DELAY_SECS));
@@ -281,6 +292,19 @@ fn poll_armed(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     spawn_check(app);
     false
+}
+
+fn poll_pending_prompt(app: &mut App, tx: &mut Tx) -> bool {
+    if app.browser.is_chooser_mode() {
+        app.portal_offer.phase = Phase::Done;
+        return false;
+    }
+    if !can_show_prompt(app) {
+        tx.wake_after(Duration::from_secs_f64(OFFER_DELAY_SECS));
+        return false;
+    }
+    app.portal_offer.phase = Phase::Prompt { error: None };
+    true
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
@@ -326,7 +350,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
                 );
             }
         }
-        Phase::Installing { .. } => {
+        Phase::Installing => {
             dialog = dialog
                 .message(tr("Configuring Strata and restarting the portal service…"))
                 .blocking(true)
@@ -345,7 +369,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
                 .primary(tr("Done"), dismiss)
                 .initial_focus(Focus::Primary);
         }
-        Phase::Idle | Phase::Armed { .. } | Phase::Checking | Phase::Done => return None,
+        _ => return None,
     }
 
     dialog.build(look, frame.layer);
@@ -368,6 +392,10 @@ impl Part for PortalOffer {
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        poll_armed(app, clock, tx)
+        match app.portal_offer.phase {
+            Phase::Armed { due_at } => poll_armed(app, due_at, clock, tx),
+            Phase::PendingPrompt => poll_pending_prompt(app, tx),
+            _ => false,
+        }
     }
 }

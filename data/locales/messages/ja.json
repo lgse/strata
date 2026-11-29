@@ -453,6 +453,7 @@
   "Install %{package} or your distribution's equivalent.": "%{package} またはディストリビューションの同等のパッケージをインストールしてください。",
   "Install Strata v%{value1}": "Strata v%{value1} をインストール",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "Strata を暗号化ボリュームのロック解除ハンドラーとしてインストールしました。\n設定: %{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "Strata を現在のユーザー向けのファイル選択ダイアログとしてインストールしました。\n設定: %{path}",
   "Installed by %{manager} as %{package}.": "%{manager}により %{package} としてインストールされています。",
   "Installed by %{manager}.": "%{manager}によりインストールされています。",
   "Installing update…": "更新をインストール中…",

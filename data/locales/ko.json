@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "날짜 시간 형식 상대 긴 절대 수정 타임스탬프 시계 모양",
   "settings_keywords.default-directory": "시작 실행 홈 폴더 초기화",
   "settings_keywords.default-sort": "탐색 정렬 순서 이름 크기 수정 종류 오름차순 내림차순",
-  "settings_keywords.desktop": "구성 포털 파일 선택기 열기 저장 대화 상자 기본 파일 관리자 암호화",
+  "settings_keywords.desktop": "구성 포털 파일 선택기 열기 저장 대화 상자 기본 파일 관리자",
   "settings_keywords.file-icon-colors": "외관 파일 아이콘 브랜드 팔레트 강조 테마 단색 catppuccin",
   "settings_keywords.folder-views": "탐색 폴더별 정렬 순서 썸네일 크기 보기 기억",
   "settings_keywords.forget-folder-views": "탐색 초기화 지우기 폴더별 정렬 썸네일 크기",

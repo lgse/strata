@@ -33,14 +33,19 @@ const POLL_INTERVAL_SECS: f64 = 2.0;
 pub(super) const PORTAL_PACKAGE_NOTE: &str = "The package that installed this build provides the file chooser portal and the file manager service. Enable them in your system configuration as the package documentation describes.";
 pub(super) const UDISKIE_PACKAGE_NOTE: &str = "The package that installed this build provides the udiskie unlock hook. Configure udiskie in your system configuration as the package documentation describes.";
 
-type PortalCheckResult = Result<(PortalStatus, FileManagerStatus), String>;
+pub(super) type PortalPair = (PortalStatus, FileManagerStatus);
+#[cfg(test)]
+type PortalCheckResult = Result<PortalPair, String>;
+type BlockingWork<T> = Box<dyn FnOnce() -> Result<T, String> + Send>;
 
 #[cfg(test)]
 pub(super) struct TestBackend {
-    pub(super) portal_status: std::rc::Rc<dyn Fn() -> PortalCheckResult>,
-    pub(super) portal_apply: std::rc::Rc<dyn Fn(bool) -> Result<(), String>>,
-    pub(super) udiskie_status: std::rc::Rc<dyn Fn() -> Result<UdiskieStatus, String>>,
-    pub(super) udiskie_apply: std::rc::Rc<dyn Fn(bool) -> Result<UdiskieChange, String>>,
+    pub(super) portal_status: std::sync::Arc<dyn Fn() -> PortalCheckResult + Send + Sync>,
+    pub(super) portal_apply: std::sync::Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    pub(super) udiskie_status:
+        std::sync::Arc<dyn Fn() -> Result<UdiskieStatus, String> + Send + Sync>,
+    pub(super) udiskie_apply:
+        std::sync::Arc<dyn Fn(bool) -> Result<UdiskieChange, String> + Send + Sync>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,88 +54,107 @@ pub(super) enum Applying {
     Disable,
 }
 
-pub(super) struct InlineMessage {
-    pub(super) text: String,
-    pub(super) is_error: bool,
+impl Applying {
+    fn from_enable(enable: bool) -> Self {
+        if enable { Self::Enable } else { Self::Disable }
+    }
 }
 
-#[derive(Default)]
-pub(super) struct PortalRowState {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MessageKind {
+    StatusError,
+    ApplyError,
+    RestartNotice,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InlineMessage {
+    pub(super) text: String,
+    pub(super) kind: MessageKind,
+}
+
+impl InlineMessage {
+    pub(super) fn new(text: String, kind: MessageKind) -> Self {
+        Self { text, kind }
+    }
+
+    pub(super) fn is_error(&self) -> bool {
+        matches!(
+            self.kind,
+            MessageKind::StatusError | MessageKind::ApplyError
+        )
+    }
+}
+
+pub(super) struct RowState<T> {
     pub(super) checking: bool,
     pub(super) applying: Option<Applying>,
-    _lock: Option<SetupLock>,
     pub(super) known: bool,
-    pub(super) status: Option<(PortalStatus, FileManagerStatus)>,
+    pub(super) status: Option<T>,
     pub(super) message: Option<InlineMessage>,
     check_generation: u64,
 }
 
-impl PortalRowState {
-    pub(super) fn busy(&self) -> bool {
-        self.checking || self.applying.is_some()
-    }
-
-    pub(super) fn has_error(&self) -> bool {
-        self.message.as_ref().is_some_and(|m| m.is_error)
-    }
-
-    fn set_message(&mut self, text: String, is_error: bool) {
-        self.message = (!text.is_empty()).then_some(InlineMessage { text, is_error });
-    }
-
-    fn show_result(&mut self, result: PortalCheckResult) {
-        match result {
-            Ok((chooser, manager)) => {
-                self.known = true;
-                self.status = Some((chooser, manager));
-                if !self.has_error() {
-                    self.message = None;
-                }
-            }
-            Err(error) => {
-                self.known = false;
-                self.status = None;
-                self.set_message(
-                    rust_i18n::t!("Integration status unavailable: %{error}", error = error)
-                        .into_owned(),
-                    true,
-                );
-            }
+impl<T> Default for RowState<T> {
+    fn default() -> Self {
+        Self {
+            checking: false,
+            applying: None,
+            known: false,
+            status: None,
+            message: None,
+            check_generation: 0,
         }
     }
 }
 
-#[derive(Default)]
-pub(super) struct UdiskieRowState {
-    pub(super) checking: bool,
-    pub(super) applying: Option<Applying>,
-    _lock: Option<SetupLock>,
-    pub(super) known: bool,
-    pub(super) available: bool,
-    pub(super) status: Option<UdiskieStatus>,
-    pub(super) message: Option<InlineMessage>,
-    check_generation: u64,
-}
-
-impl UdiskieRowState {
+impl<T> RowState<T> {
     pub(super) fn busy(&self) -> bool {
         self.checking || self.applying.is_some()
     }
 
     pub(super) fn has_error(&self) -> bool {
-        self.message.as_ref().is_some_and(|m| m.is_error)
+        self.message.as_ref().is_some_and(InlineMessage::is_error)
     }
 
-    fn set_message(&mut self, text: String, is_error: bool) {
-        self.message = (!text.is_empty()).then_some(InlineMessage { text, is_error });
+    fn can_apply(&self, runtime_enabled: bool) -> bool {
+        runtime_enabled && !self.busy() && self.known
     }
 
-    fn show_result(&mut self, result: Result<UdiskieStatus, String>) {
+    fn set_message(&mut self, text: String, kind: MessageKind) {
+        self.message = (!text.is_empty()).then_some(InlineMessage::new(text, kind));
+    }
+
+    fn clear_status_error(&mut self) {
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|message| message.kind == MessageKind::StatusError)
+        {
+            self.message = None;
+        }
+    }
+
+    fn start_check(&mut self) -> Option<u64> {
+        if self.busy() {
+            return None;
+        }
+        self.checking = true;
+        self.check_generation = self.check_generation.saturating_add(1);
+        Some(self.check_generation)
+    }
+
+    fn cancel_check(&mut self) {
+        self.checking = false;
+        self.check_generation = self.check_generation.saturating_add(1);
+    }
+
+    fn show_result(&mut self, result: Result<T, String>) {
         match result {
-            Ok(status) => {
-                self.available = status.available;
+            Ok(value) => {
                 self.known = true;
-                self.status = Some(status);
+                self.status = Some(value);
+                self.clear_status_error();
             }
             Err(error) => {
                 self.known = false;
@@ -138,17 +162,153 @@ impl UdiskieRowState {
                 self.set_message(
                     rust_i18n::t!("Integration status unavailable: %{error}", error = error)
                         .into_owned(),
-                    true,
+                    MessageKind::StatusError,
                 );
             }
+        }
+    }
+
+    fn finish_check(
+        &mut self,
+        generation: u64,
+        result: Result<T, String>,
+        post_message: Option<InlineMessage>,
+    ) -> bool {
+        if self.check_generation != generation {
+            return false;
+        }
+        self.checking = false;
+        self.show_result(result);
+        if let Some(message) = post_message {
+            self.set_message(message.text, message.kind);
+        }
+        true
+    }
+
+    fn begin_apply(&mut self, runtime_enabled: bool, enable: bool) -> Option<SetupLock> {
+        if !self.can_apply(runtime_enabled) {
+            return None;
+        }
+        let Some(lock) = portal_offer::try_acquire_setup_lock() else {
+            self.set_message(
+                tr("Another integration change is running. Try again when it finishes."),
+                MessageKind::ApplyError,
+            );
+            return None;
+        };
+        self.applying = Some(Applying::from_enable(enable));
+        self.message = None;
+        Some(lock)
+    }
+}
+
+trait IntegrationRow: Sized + Send + 'static {
+    type ApplyOutput: Send + 'static;
+
+    fn row(state: &mut DesktopIntegrationState) -> &mut RowState<Self>;
+    fn check_work(state: &DesktopIntegrationState) -> BlockingWork<Self>;
+    fn apply_work(state: &DesktopIntegrationState, enable: bool)
+    -> BlockingWork<Self::ApplyOutput>;
+    fn on_status_ok(_state: &mut DesktopIntegrationState, _value: &Self) {}
+    fn apply_notice(result: Result<Self::ApplyOutput, String>) -> Option<InlineMessage>;
+}
+
+impl IntegrationRow for PortalPair {
+    type ApplyOutput = ();
+
+    fn row(state: &mut DesktopIntegrationState) -> &mut RowState<Self> {
+        &mut state.portal
+    }
+
+    fn check_work(state: &DesktopIntegrationState) -> BlockingWork<Self> {
+        #[cfg(test)]
+        if let Some(hook) = state.backend.as_ref().map(|b| b.portal_status.clone()) {
+            return Box::new(move || hook());
+        }
+        let _ = state;
+        Box::new(|| {
+            Ok((
+                portal_setup::status()?,
+                portal_setup::file_manager_status()?,
+            ))
+        })
+    }
+
+    fn apply_work(state: &DesktopIntegrationState, enable: bool) -> BlockingWork<()> {
+        #[cfg(test)]
+        if let Some(hook) = state.backend.as_ref().map(|b| b.portal_apply.clone()) {
+            return Box::new(move || hook(enable));
+        }
+        let _ = state;
+        Box::new(move || {
+            if enable {
+                portal_setup::install()?;
+                portal_setup::install_file_manager()?;
+            } else {
+                portal_setup::uninstall_file_manager()?;
+                portal_setup::uninstall()?;
+            }
+            Ok(())
+        })
+    }
+
+    fn apply_notice(result: Result<(), String>) -> Option<InlineMessage> {
+        result
+            .err()
+            .map(|error| InlineMessage::new(error, MessageKind::ApplyError))
+    }
+}
+
+impl IntegrationRow for UdiskieStatus {
+    type ApplyOutput = UdiskieChange;
+
+    fn row(state: &mut DesktopIntegrationState) -> &mut RowState<Self> {
+        &mut state.udiskie
+    }
+
+    fn check_work(state: &DesktopIntegrationState) -> BlockingWork<Self> {
+        #[cfg(test)]
+        if let Some(hook) = state.backend.as_ref().map(|b| b.udiskie_status.clone()) {
+            return Box::new(move || hook());
+        }
+        let _ = state;
+        Box::new(udiskie::status)
+    }
+
+    fn apply_work(state: &DesktopIntegrationState, enable: bool) -> BlockingWork<UdiskieChange> {
+        #[cfg(test)]
+        if let Some(hook) = state.backend.as_ref().map(|b| b.udiskie_apply.clone()) {
+            return Box::new(move || hook(enable));
+        }
+        let _ = state;
+        Box::new(move || {
+            if enable {
+                udiskie::install()
+            } else {
+                udiskie::uninstall()
+            }
+        })
+    }
+
+    fn on_status_ok(state: &mut DesktopIntegrationState, value: &Self) {
+        state.udiskie_available = value.available;
+    }
+
+    fn apply_notice(result: Result<UdiskieChange, String>) -> Option<InlineMessage> {
+        match result {
+            Ok(change) => change
+                .restart_warning()
+                .map(|warning| InlineMessage::new(warning, MessageKind::RestartNotice)),
+            Err(error) => Some(InlineMessage::new(error, MessageKind::ApplyError)),
         }
     }
 }
 
 pub(in crate::settings_dialog) struct DesktopIntegrationState {
     later: Later<App>,
-    pub(super) portal: PortalRowState,
-    pub(super) udiskie: UdiskieRowState,
+    pub(super) portal: RowState<PortalPair>,
+    pub(super) udiskie: RowState<UdiskieStatus>,
+    pub(super) udiskie_available: bool,
     next_poll_at: Option<f64>,
     last_setup_running: bool,
     #[cfg(test)]
@@ -161,8 +321,9 @@ impl DesktopIntegrationState {
     pub(in crate::settings_dialog) fn new(later: Later<App>) -> Self {
         Self {
             later,
-            portal: PortalRowState::default(),
-            udiskie: UdiskieRowState::default(),
+            portal: RowState::default(),
+            udiskie: RowState::default(),
+            udiskie_available: false,
             next_poll_at: None,
             last_setup_running: false,
             #[cfg(test)]
@@ -184,15 +345,13 @@ impl DesktopIntegrationState {
         if !self.runtime_enabled() {
             return true;
         }
-        self.udiskie.available
+        self.udiskie_available
     }
 
     pub(in crate::settings_dialog) fn closed(&mut self) {
         self.next_poll_at = None;
-        self.portal.checking = false;
-        self.portal.check_generation = self.portal.check_generation.saturating_add(1);
-        self.udiskie.checking = false;
-        self.udiskie.check_generation = self.udiskie.check_generation.saturating_add(1);
+        self.portal.cancel_check();
+        self.udiskie.cancel_check();
     }
 }
 
@@ -203,9 +362,9 @@ pub(in crate::settings_dialog) fn on_open(app: &mut App) {
     let state = &mut app.settings_dialog.desktop_integration;
     state.next_poll_at = None;
     state.last_setup_running = portal_offer::setup_running();
-    reload_udiskie(app, None);
+    reload::<UdiskieStatus>(app, None);
     if app.settings_dialog.page == PageId::General {
-        reload_portal(app, None);
+        reload::<PortalPair>(app, None);
     }
 }
 
@@ -213,10 +372,8 @@ pub(in crate::settings_dialog) fn on_page_selected(app: &mut App, page: PageId) 
     if page != PageId::General || !app.settings_dialog.desktop_integration.runtime_enabled() {
         return;
     }
-    let portal = &app.settings_dialog.desktop_integration.portal;
-    if !portal.busy() {
-        reload_portal(app, None);
-    }
+    reload::<PortalPair>(app, None);
+    reload::<UdiskieStatus>(app, None);
 }
 
 pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -227,276 +384,122 @@ pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -
     let setup_running = portal_offer::setup_running();
     let changed = state.last_setup_running != setup_running;
     state.last_setup_running = setup_running;
-    let target = match state.next_poll_at {
-        Some(target) => target,
-        None => {
-            state.next_poll_at = Some(clock + POLL_INTERVAL_SECS);
-            tx.wake_after(Duration::from_secs_f64(POLL_INTERVAL_SECS));
-            return changed;
-        }
-    };
-    if clock < target {
-        tx.wake_after(Duration::from_secs_f64((target - clock).max(0.01)));
+    if !advance_poll_timer(state, clock, tx) {
         return changed;
     }
-    state.next_poll_at = Some(clock + POLL_INTERVAL_SECS);
-    tx.wake_after(Duration::from_secs_f64(POLL_INTERVAL_SECS));
-    if !setup_running {
-        if app.settings_dialog.page == PageId::General {
-            reload_portal(app, None);
-        }
-        reload_udiskie(app, None);
+    if !setup_running && app.settings_dialog.page == PageId::General {
+        reload::<PortalPair>(app, None);
+        reload::<UdiskieStatus>(app, None);
     }
     changed
 }
 
-pub(super) fn apply_portal(app: &mut App, enable: bool) {
-    let state = &mut app.settings_dialog.desktop_integration;
-    if !state.runtime_enabled() || state.portal.busy() || !state.portal.known {
-        return;
-    }
-    let Some(lock) = portal_offer::try_acquire_setup_lock() else {
-        state.portal.set_message(
-            tr("Another integration change is running. Try again when it finishes."),
-            true,
-        );
-        return;
+fn advance_poll_timer(state: &mut DesktopIntegrationState, clock: f64, tx: &mut Tx) -> bool {
+    let Some(target) = state.next_poll_at else {
+        state.next_poll_at = Some(clock + POLL_INTERVAL_SECS);
+        tx.wake_after(Duration::from_secs_f64(POLL_INTERVAL_SECS));
+        return false;
     };
-    state.portal.applying = Some(if enable {
-        Applying::Enable
-    } else {
-        Applying::Disable
-    });
-    state.portal._lock = Some(lock);
-    state.portal.message = None;
-    spawn_portal_apply(app, enable);
+    if clock < target {
+        tx.wake_after(Duration::from_secs_f64((target - clock).max(0.01)));
+        return false;
+    }
+    state.next_poll_at = Some(clock + POLL_INTERVAL_SECS);
+    tx.wake_after(Duration::from_secs_f64(POLL_INTERVAL_SECS));
+    true
+}
+
+pub(super) fn apply_portal(app: &mut App, enable: bool) {
+    apply::<PortalPair>(app, enable);
 }
 
 pub(super) fn apply_udiskie(app: &mut App, enable: bool) {
+    apply::<UdiskieStatus>(app, enable);
+}
+
+fn reload<R: IntegrationRow>(app: &mut App, post_message: Option<InlineMessage>) {
     let state = &mut app.settings_dialog.desktop_integration;
-    if !state.runtime_enabled() || state.udiskie.busy() || !state.udiskie.known {
-        return;
-    }
-    let Some(lock) = portal_offer::try_acquire_setup_lock() else {
-        state.udiskie.set_message(
-            tr("Another integration change is running. Try again when it finishes."),
-            true,
-        );
+    let Some(generation) = R::row(state).start_check() else {
         return;
     };
-    state.udiskie.applying = Some(if enable {
-        Applying::Enable
-    } else {
-        Applying::Disable
-    });
-    state.udiskie._lock = Some(lock);
-    state.udiskie.message = None;
-    spawn_udiskie_apply(app, enable);
-}
-
-fn reload_portal(app: &mut App, failure: Option<String>) {
-    let state = &mut app.settings_dialog.desktop_integration;
-    if state.portal.busy() {
-        return;
-    }
-    state.portal.checking = true;
-    state.portal.check_generation = state.portal.check_generation.saturating_add(1);
-    let generation = state.portal.check_generation;
-    let weak = state.later.downgrade();
-    #[cfg(test)]
-    if let Some(hook) = state.backend.as_ref().map(|b| b.portal_status.clone()) {
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook();
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_portal_check(app, generation, result, failure));
-            }
-        });
-        return;
-    }
-    glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(|| {
-            Ok::<_, String>((
-                portal_setup::status()?,
-                portal_setup::file_manager_status()?,
-            ))
-        })
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => Err(rust_i18n::t!(
-                "Could not check integration status: %{error}",
-                error = format!("{error:?}")
-            )
-            .into_owned()),
-        };
-        if let Some(later) = weak.upgrade() {
-            later.then(move |app, _| finish_portal_check(app, generation, result, failure));
-        }
+    let work = R::check_work(state);
+    spawn_blocking_work(&state.later, work, check_join_error, move |app, result| {
+        finish_check::<R>(app, generation, result, post_message)
     });
 }
 
-fn finish_portal_check(
+fn finish_check<R: IntegrationRow>(
     app: &mut App,
     generation: u64,
-    result: PortalCheckResult,
-    failure: Option<String>,
+    result: Result<R, String>,
+    post_message: Option<InlineMessage>,
 ) -> bool {
-    let portal = &mut app.settings_dialog.desktop_integration.portal;
-    if portal.check_generation != generation {
-        return false;
-    }
-    portal.checking = false;
-    portal.show_result(result);
-    if let Some(error) = failure {
-        portal.set_message(error, true);
-    }
-    true
-}
-
-fn spawn_portal_apply(app: &App, enable: bool) {
-    let state = &app.settings_dialog.desktop_integration;
-    let weak = state.later.downgrade();
-    #[cfg(test)]
-    if let Some(hook) = state.backend.as_ref().map(|b| b.portal_apply.clone()) {
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook(enable);
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_portal_apply(app, result));
-            }
-        });
-        return;
-    }
-    glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(move || {
-            if enable {
-                portal_setup::install()?;
-                portal_setup::install_file_manager()?;
-            } else {
-                portal_setup::uninstall_file_manager()?;
-                portal_setup::uninstall()?;
-            }
-            Ok::<_, String>(())
-        })
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => Err(rust_i18n::t!(
-                "Integration change failed: %{error}",
-                error = format!("{error:?}")
-            )
-            .into_owned()),
-        };
-        if let Some(later) = weak.upgrade() {
-            later.then(move |app, _| finish_portal_apply(app, result));
-        }
-    });
-}
-
-fn finish_portal_apply(app: &mut App, result: Result<(), String>) -> bool {
-    let portal = &mut app.settings_dialog.desktop_integration.portal;
-    portal.applying = None;
-    portal._lock = None;
-    let failure = result.err();
-    reload_portal(app, failure);
-    true
-}
-
-fn reload_udiskie(app: &mut App, notice: Option<(String, bool)>) {
     let state = &mut app.settings_dialog.desktop_integration;
-    if state.udiskie.busy() {
-        return;
-    }
-    state.udiskie.checking = true;
-    state.udiskie.check_generation = state.udiskie.check_generation.saturating_add(1);
-    let generation = state.udiskie.check_generation;
-    let weak = state.later.downgrade();
-    #[cfg(test)]
-    if let Some(hook) = state.backend.as_ref().map(|b| b.udiskie_status.clone()) {
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook();
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_udiskie_check(app, generation, result, notice));
-            }
-        });
-        return;
-    }
-    glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(udiskie::status).await {
-            Ok(outcome) => outcome,
-            Err(error) => Err(rust_i18n::t!(
-                "Could not check integration status: %{error}",
-                error = format!("{error:?}")
-            )
-            .into_owned()),
-        };
-        if let Some(later) = weak.upgrade() {
-            later.then(move |app, _| finish_udiskie_check(app, generation, result, notice));
-        }
-    });
-}
-
-fn finish_udiskie_check(
-    app: &mut App,
-    generation: u64,
-    result: Result<UdiskieStatus, String>,
-    notice: Option<(String, bool)>,
-) -> bool {
-    let udiskie = &mut app.settings_dialog.desktop_integration.udiskie;
-    if udiskie.check_generation != generation {
+    if R::row(state).check_generation != generation {
         return false;
     }
-    udiskie.checking = false;
-    udiskie.show_result(result);
-    if let Some((text, is_error)) = notice {
-        udiskie.set_message(text, is_error);
+    if let Ok(value) = &result {
+        R::on_status_ok(state, value);
     }
-    true
+    R::row(state).finish_check(generation, result, post_message)
 }
 
-fn spawn_udiskie_apply(app: &App, enable: bool) {
-    let state = &app.settings_dialog.desktop_integration;
-    let weak = state.later.downgrade();
-    #[cfg(test)]
-    if let Some(hook) = state.backend.as_ref().map(|b| b.udiskie_apply.clone()) {
-        glib::MainContext::default().spawn_local(async move {
-            let result = hook(enable);
-            if let Some(later) = weak.upgrade() {
-                later.then(move |app, _| finish_udiskie_apply(app, result));
-            }
-        });
+fn apply<R: IntegrationRow>(app: &mut App, enable: bool) {
+    let state = &mut app.settings_dialog.desktop_integration;
+    let runtime = state.runtime_enabled();
+    let Some(lock) = R::row(state).begin_apply(runtime, enable) else {
         return;
-    }
-    glib::MainContext::default().spawn_local(async move {
-        let result = match gio::spawn_blocking(move || {
-            if enable {
-                udiskie::install()
-            } else {
-                udiskie::uninstall()
-            }
-        })
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => Err(rust_i18n::t!(
-                "Integration change failed: %{error}",
-                error = format!("{error:?}")
-            )
-            .into_owned()),
-        };
-        if let Some(later) = weak.upgrade() {
-            later.then(move |app, _| finish_udiskie_apply(app, result));
-        }
-    });
-}
-
-fn finish_udiskie_apply(app: &mut App, result: Result<UdiskieChange, String>) -> bool {
-    let udiskie = &mut app.settings_dialog.desktop_integration.udiskie;
-    udiskie.applying = None;
-    udiskie._lock = None;
-    let notice = match result {
-        Ok(change) => change.restart_warning().map(|warning| (warning, false)),
-        Err(error) => Some((error, true)),
     };
-    reload_udiskie(app, notice);
+    let work = R::apply_work(state, enable);
+    spawn_blocking_work(
+        &state.later,
+        move || {
+            let _lock = lock;
+            work()
+        },
+        apply_join_error,
+        finish_apply::<R>,
+    );
+}
+
+fn finish_apply<R: IntegrationRow>(app: &mut App, result: Result<R::ApplyOutput, String>) -> bool {
+    let state = &mut app.settings_dialog.desktop_integration;
+    R::row(state).applying = None;
+    let notice = R::apply_notice(result);
+    reload::<R>(app, notice);
     true
+}
+
+fn spawn_blocking_work<R, F, OnDone>(
+    later: &Later<App>,
+    work: F,
+    on_join_error: fn(String) -> String,
+    on_done: OnDone,
+) where
+    R: Send + 'static,
+    F: FnOnce() -> Result<R, String> + Send + 'static,
+    OnDone: FnOnce(&mut App, Result<R, String>) -> bool + 'static,
+{
+    let weak = later.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let result = match gio::spawn_blocking(work).await {
+            Ok(outcome) => outcome,
+            Err(error) => Err(on_join_error(format!("{error:?}"))),
+        };
+        if let Some(later) = weak.upgrade() {
+            later.then(move |app, _| on_done(app, result));
+        }
+    });
+}
+
+fn check_join_error(error: String) -> String {
+    rust_i18n::t!(
+        "Could not check integration status: %{error}",
+        error = error
+    )
+    .into_owned()
+}
+
+fn apply_join_error(error: String) -> String {
+    rust_i18n::t!("Integration change failed: %{error}", error = error).into_owned()
 }

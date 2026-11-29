@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "date time format relative iso 8601 long absolute modified timestamp clock appearance",
   "settings_keywords.default-directory": "startup launch home folder reset",
   "settings_keywords.default-sort": "browsing sort order name size modified type ascending descending",
-  "settings_keywords.desktop": "configure portal file chooser open save dialog default file manager encrypted udiskie",
+  "settings_keywords.desktop": "configure portal file chooser open save dialog default file manager",
   "settings_keywords.file-icon-colors": "appearance file type icons brand palette accent theme monochrome catppuccin",
   "settings_keywords.folder-views": "browsing per folder sort order thumbnail size view state",
   "settings_keywords.forget-folder-views": "browsing reset clear per folder sort thumbnail size",
