@@ -90,9 +90,9 @@ set, because `sshd` can only check a password against a real system account.
 Run these against the fixture. OpenSSH may bypass host-key checks for
 `127.0.0.1`; use a locally restricted non-loopback relay and isolated
 `known_hosts` for trust cases, never an unrestricted LAN listener. Each row is
-a user-visible behaviour that has no automated coverage, because the crate is
-a binary with no library target for integration tests and mounting through
-GVfs needs a live session bus.
+a user-visible behaviour that is verified manually here, because end-to-end
+SFTP mounting through GVfs requires a live session bus and an OpenSSH server
+outside the headless unit-test environment.
 
 | Case | How | Expected |
 | --- | --- | --- |

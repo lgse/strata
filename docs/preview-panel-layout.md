@@ -48,15 +48,15 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
 
 | Rule | Value |
 | --- | --- |
-| Standard column width | 300 px (`COLUMN_WIDTH`, user-resizable per column) |
+| Standard column width | 300 px (`DrawerRules::STRATA.standard_column`, user-resizable per column) |
 | Column maximum | the visible browser area: the preview split minus its divider and the sidebar at full width (even while railed), never below the standard width; bounds drags, autofit, new columns, text-size changes, and widths restored from settings, but a window resize does not narrow open columns |
-| Columns preview minimum | one standard column, 300 px (`COLUMN_WIDTH`) |
-| Icons and List preview minimum | 240 px (`MIN_WIDTH`) |
-| Narrow-window hide threshold | 240 px (`MIN_SPLIT_PREVIEW_WIDTH`) |
-| Manual width minimum | one standard column, 300 px |
-| Icons and List automatic maximum | 3000 px (`MAX_WIDTH`) |
-| Image, 3D model, video, PDF, and rendered document content maximum | 1280 px (`media_layout::MAX_CONTENT_WIDTH`), centered in wider previews; PDF zoom scales from it |
-| Sidebar rail hysteresis | 24 px (`RAIL_RELEASE_MARGIN`) |
+| Columns preview minimum | one standard column, 300 px (`DrawerRules::STRATA.standard_column`) |
+| Icons and List preview minimum | 240 px (`DrawerRules::STRATA.auto_min`) |
+| Narrow-window hide threshold | 240 px (`DrawerRules::STRATA.hide_below`) |
+| Manual width minimum | one standard column, 300 px (`DrawerRules::STRATA.manual_min`) |
+| Icons and List automatic maximum | 3000 px (`DrawerRules::STRATA.auto_max`) |
+| Image, 3D model, video, PDF, and rendered document content maximum | 1280 px (`preview_drawer::CONTENT_MAX_WIDTH` and `viewers::layout::MAX_CONTENT_WIDTH`), centered in wider previews; PDF zoom scales from it |
+| Sidebar rail hysteresis | 24 px (`RAIL_RELEASE_MARGIN` in `crates/strata-app/src/preview/layout.rs`) |
 | Peek sliver of earlier columns | never reserved; whatever the focused column and preview leave |
 
 - **Automatic width in Columns** fills the free space right of the navigated

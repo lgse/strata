@@ -132,6 +132,7 @@ fn merging_recurses_into_subdirectories_shared_by_both_sides() -> Result<(), Box
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn a_merge_from_a_location_without_paths_does_not_claim_provenance_for_undo()
 -> Result<(), Box<dyn Error>> {
@@ -160,6 +161,7 @@ fn a_merge_from_a_location_without_paths_does_not_claim_provenance_for_undo()
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn a_merge_from_a_location_without_paths_keeps_unproven_copies_during_no_trash_undo()
 -> Result<(), Box<dyn Error>> {

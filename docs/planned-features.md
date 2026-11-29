@@ -1,5 +1,7 @@
 # Strata planned features
 
+> **Note:** Every feature currently listed on this page has been implemented. Future planned features will be tracked here as they are scoped.
+
 Features and enhancements tracked for Strata on Rune, alongside the optimization
 work recorded in [performance/large-directory-open.md](performance/large-directory-open.md)
 and [performance-baseline.md](performance-baseline.md).

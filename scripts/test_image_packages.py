@@ -66,11 +66,11 @@ class PinnedPackageTests(unittest.TestCase):
 
     def test_install_upgrades_the_snapshot_as_one_signed_transaction(self):
         self.run_installer("indexes", create_indexes=True)
-        result, calls = self.run_installer("install", "gtk4", "python-gobject")
+        result, calls = self.run_installer("install", "sway", "python-gobject")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             calls[-1],
-            ["-Su", "--noconfirm", "--needed", "gtk4", "python-gobject"],
+            ["-Su", "--noconfirm", "--needed", "sway", "python-gobject"],
         )
 
     def test_install_requires_the_exact_mirror_and_both_repository_indexes(self):
@@ -83,7 +83,7 @@ class PinnedPackageTests(unittest.TestCase):
         ):
             with self.subTest(setup=setup):
                 setup()
-                result, calls = self.run_installer("install", "gtk4")
+                result, calls = self.run_installer("install", "sway")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(calls and calls[-1][:1] == ["-Su"])
                 if (sync / "core.db").exists():
@@ -106,12 +106,12 @@ class PinnedPackageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 73)
         self.assertEqual(len(calls), 1)
         self.run_installer("indexes", create_indexes=True)
-        result, calls = self.run_installer("install", "gtk4", status=74)
+        result, calls = self.run_installer("install", "sway", status=74)
         self.assertEqual(result.returncode, 74)
         self.assertEqual(calls[-1][0], "-Su")
 
     def test_modes_reject_missing_or_unexpected_package_arguments(self):
-        for arguments in ((), ("indexes", "gtk4"), ("install",), ("unknown",)):
+        for arguments in ((), ("indexes", "sway"), ("install",), ("unknown",)):
             with self.subTest(arguments=arguments):
                 result, _ = self.run_installer(*arguments)
                 self.assertNotEqual(result.returncode, 0)

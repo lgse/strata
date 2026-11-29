@@ -3,8 +3,25 @@
 use serde_json::json;
 
 use crate::protocol::{
-    Command, Event, Message, Payload, Request, Selection, Via, chord_keys, fnv1a64, pattern,
+    Action, Command, Event, Message, Offer, Payload, Request, Selection, Via, chord_keys, fnv1a64,
+    pattern,
 };
+
+#[test]
+fn drag_on_press_round_trips_wire_form() {
+    let req = Request {
+        id: 4,
+        command: Command::DragOnPress {
+            offers: vec![Offer::text("text/uri-list", "file:///tmp/a\r\n")],
+            actions: vec![Action::Copy],
+        },
+    };
+    let encoded = serde_json::to_string(&req).expect("serialize");
+    assert_eq!(
+        serde_json::from_str::<Request>(&encoded).expect("parse"),
+        req
+    );
+}
 
 #[test]
 fn a_request_reads_from_its_wire_form() {

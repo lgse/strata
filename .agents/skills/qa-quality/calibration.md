@@ -8,9 +8,11 @@ scenario files; whoever applies the rubric writes those fields.
 Re-check an anchor's evidence before relying on it after the code or the
 corpus changes. The re-score triggers in SKILL.md apply to anchors too.
 
-Anchors 9 and 10, and `permanent-delete-confirmation`, were later removed from
-the suite for their low score per unit of cost; they stay here as scoring
-examples at that revision.
+Anchors 8, 9, and 10, and `permanent-delete-confirmation`, were later removed
+from the suite (visual baselines were retired with the Rune rewrite, and #9/#10
+were dropped for low score per unit of cost); they stay here as historical
+scoring examples at that revision. Blind-score anchors #1–#7 against the live
+files in `tests/qa/scenarios/`.
 
 | # | Scenario | I | C | K | D | Score | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -20,7 +22,7 @@ examples at that revision.
 | 4 | `dialogs_and_menus/modal-dialog-blocks-window-shortcuts` | 3 | 4 | 4 | 5 | 54 | window shortcuts stay blocked over a modal; added by a fix, no unit or other scenario covers it |
 | 5 | `copy_conflicts/keep-both-then-undo` | 4 | 2 | 4 | 3 | 17 | Keep Both by click, then undo; every assertion repeated by keep-both-then-undo-remaining |
 | 6 | `accessibility/toolbar-controls-named` | 3 | 3 | 3 | 5 | 31 | toolbar buttons expose names; Search and Toggle sidebar names checked nowhere else |
-| 7 | `view_switching/appearance-menu-switches-view` | 3 | 2 | 3 | 4 | 14 | Icons switch via Appearance menu persists; appearance-menu-switches-view-list covers the same path for List |
+| 7 | `view_switching/appearance-menu-switches-view` | 3 | 2 | 2 | 4 | 12 | Icons switch via Appearance menu persists; appearance-menu-switches-view-list covers the same path for List |
 | 8 | `visual_baselines/icons-hover-baseline` | 2 | 2 | 3 | 1 | 7 | hovered Icons tile rendering; only hover capture, fixture shared with icons-view-baseline |
 | 9 | `filter_results/filter-selection-uses-theme` | 2 | 2 | 3 | 3 | 10 | filter text selection uses the theme accent; unique but cosmetic, added with fix #778 |
 | 10 | `column_headers/column-header-titles-bounded` | 2 | 1 | 2 | 2 | 0 | column title bounds and centring; geometry-only assertions |
@@ -28,7 +30,7 @@ examples at that revision.
 I = impact, C = coverage, K = criticality, D = diagnostic. Scores follow
 `(50*(C-1)*P + 32) // 64` with `P = 3*(I-1) + 3*(K-1) + 2*(D-1)`.
 
-By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
+By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 12, #9 10, #8 7,
 #10 0.
 
 ## 1. dismissing-conflict-preserves-both: 5 / 5 / 4 / 4 → 84
@@ -137,12 +139,12 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
   present and Toggle sidebar are checked only here. No unit test asserts
   these names.
 - **Criticality 3:** names are built from key-binding labels
-  (`shortcut_reference::with_keys`), which the #1576 key catalog feeds; the
+  (`crates/strata-app/src/location/labels.rs::with_keys`), which the #1576 key catalog feeds; the
   sidebar toggle was added in fix #1606. A plausible refactor regression, but
   simple code.
 - **Diagnostic 5:** each failure reads `'<name>' is unnamed`.
 
-## 7. appearance-menu-switches-view: 3 / 2 / 3 / 4 → 14
+## 7. appearance-menu-switches-view: 3 / 2 / 2 / 4 → 12
 
 - **Behaviour:** choose Icons from the Appearance menu; the view switches, the
   location is kept and `browser_mode = "icons"` is saved.
@@ -153,7 +155,7 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
   cover the checked state. Only the `icons` value is unique. `similar` misses
   this pair (2 of 7 steps shared), because one value differs: grep for
   `"radio menu item","name":"Icons"` and `browser_mode` instead.
-- **Criticality 3:** view-mode switching had high churn, though the menu-to-mode wiring is simple.
+- **Criticality 2:** view-mode menu-to-mode wiring is straightforward and stable.
 - **Diagnostic 4:** seven steps. A failure says that the view did not switch,
   the location was lost, or the preference was not written.
 

@@ -19,8 +19,6 @@ IMAGE_INPUTS = (
     "tests/container/Dockerfile",
     "tests/container/install-packages.sh",
     "tests/container/stub-workspace.py",
-    "tests/container/gtk/coordinate-probe.py",
-    "tests/container/gtk/gtk-4.22-accessible-bounds.patch",
 )
 
 

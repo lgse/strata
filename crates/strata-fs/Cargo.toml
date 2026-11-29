@@ -2,6 +2,7 @@
 name = "strata-fs"
 version = "0.0.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -19,6 +20,7 @@ rar = ["strata-core/rar", "strata-preview/rar"]
 invariant-checks = []
 # Test hooks and test-only items that other crates' tests use. Never in a release build.
 test-support = [
+    "dep:glib-build-tools",
     "dep:strata-test-support",
     "strata-core/test-support",
     "strata-preview/test-support",
@@ -54,7 +56,7 @@ ureq.workspace = true
 zip.workspace = true
 
 [build-dependencies]
-glib-build-tools.workspace = true
+glib-build-tools = { workspace = true, optional = true }
 
 [dev-dependencies]
 strata-core = { workspace = true, features = ["test-support"] }

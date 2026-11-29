@@ -149,7 +149,7 @@ syntax_type = "#ffa657"
 syntax_preprocessor = "#d2a8ff"
 ```
 
-Recognized source languages keep syntax highlighting (via `syntect`) regardless of the loaded text's byte count, line count, or individual line length. Source text still loads incrementally, and the separate 1 MiB preview-read cap remains in effect. Large plain-text files without a recognized language use virtualized rendering.
+Recognized source languages keep incremental background `syntect` syntax highlighting (`crates/strata-components/src/code_view/highlight/mod.rs`) regardless of total byte count or line count within the 1 MiB preview-read cap; individual lines longer than 16 KiB (`LONG_LINE`) fall back to plain text to keep highlighting responsive, and long logical lines are split into contiguous 2 KiB virtual rows. Large plain-text files without a recognized language use virtualized rendering.
 
 These fields accept hex (`#rrggbb` / `#rrggbbaa`) and standard CSS color formats. Omitted fields retain the previous accent/text-derived colors, so existing files remain valid. The editor initializes omitted fields from those derived colors when creating a theme. Invalid colors cause a custom file to be excluded at startup. Preview schemes canonicalize colors to opaque `#rrggbb`.
 

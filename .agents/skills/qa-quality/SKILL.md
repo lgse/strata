@@ -247,7 +247,6 @@ keep/drop verdict.
    python3 .agents/skills/qa-quality/quality.py similar tests/qa/scenarios/<folder>/<name>.jsonl
    grep -lF '"name":"Keep Both"' tests/qa/scenarios/*/*.jsonl          # same control
    grep -l '"key":"shift+Delete"' tests/qa/scenarios/*/*.jsonl         # same chord
-   grep -l '"accent_pixels"' tests/qa/scenarios/*/*.jsonl              # same predicate
    grep -l '"pref":{"key":"browser_mode"' tests/qa/scenarios/*/*.jsonl # same preference
    grep -l '"symlink"' tests/qa/scenarios/*/*.jsonl                    # same fixture shape
    grep -l '"session_bus":true' tests/qa/scenarios/*/*.jsonl           # same environment
@@ -298,20 +297,22 @@ keep/drop verdict.
    other byte of the file stays as it was. Editing by hand is allowed under the same rule:
    change only the `quality` value on line 1.
 9. **Have an independent grader check it.** When an agent wrote or changed
-   the scenario, a separate subagent on a cheap model (Haiku) grades it blind
-   with this rubric: tell it to ignore the existing `quality` field, to cite
-   the overlapping tests, churn and fix commits behind each dimension, and to
-   edit nothing. Compare its four dimensions with yours. Re-read the anchors
-   and settle any dimension that differs by 2 or more, or a `score` that
-   differs by more than 10; rewrite the field if you change your mind. Report
-   both gradings in the handoff or PR, not in the note.
+   the scenario, launch a separate blind subagent (using a lighter/faster
+   model when available) to grade it with this rubric: tell it to ignore the
+   existing `quality` field, to cite the overlapping tests, churn and fix
+   commits behind each dimension, and to edit nothing. Compare its four
+   dimensions with yours. Re-read the anchors and settle any dimension that
+   differs by 2 or more, or a `score` that differs by more than 10; rewrite
+   the field if you change your mind. Report both gradings in the handoff or
+   PR, not in the note.
 
 ## Applying the rubric to the whole corpus
 
-1. **Calibrate first.** Score the ten scenarios in calibration.md blind, then
-   compare. Discuss any dimension that differs by 2 or more, or any `score`
-   off by more than 10, and re-read the anchors before going on. Every agent
-   or reviewer taking part calibrates separately.
+1. **Calibrate first.** Score the live anchor scenarios (#1–#7 in
+   calibration.md) blind, read #8–#10 as historical examples, then compare.
+   Discuss any dimension that differs by 2 or more, or any `score` off by more
+   than 10, and re-read the anchors before going on. Every agent or reviewer
+   taking part calibrates separately.
 2. **Score folder by folder.** Read every file in a folder before scoring any
    of them; most duplicates sit in the same folder (`*-remaining` names are
    usually a split of one behaviour). Settle duplicate pairs inside the folder

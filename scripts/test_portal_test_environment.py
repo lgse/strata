@@ -13,11 +13,10 @@ class PortalTestEnvironmentTests(unittest.TestCase):
     def test_isolated_backend_disables_host_accessibility_bus_discovery(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with mock.patch.dict(os.environ, {"GTK_A11Y": "atspi"}):
+            with mock.patch.dict(os.environ, {"NO_AT_BRIDGE": "0"}):
                 environment = isolated_process_environment(root)
 
-        self.assertEqual(environment["GTK_A11Y"], "none")
-        self.assertEqual(environment["GDK_DEBUG"], "no-portals")
+        self.assertEqual(environment["NO_AT_BRIDGE"], "1")
         self.assertEqual(environment["GIO_USE_VFS"], "local")
         self.assertEqual(environment["XDG_CONFIG_HOME"], str(root / "config"))
         self.assertEqual(environment["XDG_DATA_HOME"], str(root / "data"))

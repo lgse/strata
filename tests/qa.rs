@@ -172,14 +172,13 @@ const XDG_DIRECTORIES: [(&str, &str); 5] = [
     ("XDG_CACHE_HOME", "cache"),
     ("XDG_STATE_HOME", "state"),
 ];
-const RUNNER_OWNED_ENVIRONMENT: [&str; 8] = [
+const RUNNER_OWNED_ENVIRONMENT: [&str; 7] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
     wayland::SWAY_SOCKET_VARIABLE,
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_RUNTIME_DIR",
     "STRATA_INPUT_LOG",
-    "STRATA_STATE_DUMP",
     SHADER_CACHE_VARIABLE,
 ];
 /// No AT-SPI: the process reads its own widget tree.
