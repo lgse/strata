@@ -322,12 +322,19 @@ fn concurrent_conflict_and_drop_dialogs_share_one_backdrop_and_preserve_modal_fo
     use strata_core::model::Location;
     use strata_fs::services::VolumeRelation;
 
-    use crate::{drop_dialog, error_dialog};
+    use crate::{drop_dialog, error_dialog, settings_dialog};
 
     hosted(
         MODULE,
         "concurrent_conflict_and_drop_dialogs_share_one_backdrop_and_preserve_modal_focus",
         |mut host| {
+            let count_backdrops = |host: &mut Offscreen| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .filter(|el| !el.exiting && el.key.as_deref() == Some(BACKDROP_KEY))
+                    .count()
+            };
             host.runtime().update(|app: &mut App, _| {
                 prompt(app, simple_prompt("collide.txt"), |_, _, _| {});
                 drop_dialog::prompt(
@@ -341,23 +348,25 @@ fn concurrent_conflict_and_drop_dialogs_share_one_backdrop_and_preserve_modal_fo
             assert!(is_open(host.app()));
             assert!(drop_dialog::is_open(host.app()));
 
-            let backdrops = host
-                .runtime()
-                .elements()
-                .into_iter()
-                .filter(|el| !el.exiting && el.key.as_deref() == Some(BACKDROP_KEY))
-                .count();
             assert_eq!(
-                backdrops, 1,
+                count_backdrops(&mut host),
+                1,
                 "concurrent conflict and drop dialogs must mount a single backdrop"
             );
 
-            // Opening an error dialog over conflict_dialog: dismissing conflict_dialog must not
-            // steal focus away from the error dialog.
-            host.runtime().update(|app: &mut App, _| {
+            // Opening settings and an error dialog over conflict_dialog + drop_dialog must still
+            // mount a single backdrop, and dismissing conflict_dialog must not steal focus away
+            // from the error dialog.
+            host.runtime().update(|app: &mut App, tx| {
+                settings_dialog::open_settings_tx(app, tx);
                 error_dialog::show(app, error_dialog::Error::new("Failed", "Detail"));
             });
             while host.turn() {}
+            assert_eq!(
+                count_backdrops(&mut host),
+                1,
+                "concurrent conflict, settings, drop, and error dialogs must mount a single backdrop"
+            );
             let focused_key = |host: &mut Offscreen| {
                 let mut key = None;
                 host.runtime()

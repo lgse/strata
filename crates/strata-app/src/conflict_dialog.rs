@@ -342,7 +342,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let shown = state.shown.as_ref()?;
     let prompt = &shown.prompt;
     let key = format!("conflict-{}", shown.generation);
-    let stacked = app.settings_dialog.is_open() || transfer::dialog_open(app);
+    let stacked = transfer::dialog_open(app);
     let mut dialog = StrataDialog::new(key.clone(), tr("File already exists"), dismiss)
         .open(state.open)
         .stacked(stacked)

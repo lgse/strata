@@ -301,10 +301,10 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .summary
         .clone()
         .unwrap_or_else(|| labels.summary.clone());
-    let stacked = app.settings_dialog.is_open()
+    let stacked = crate::transfer::dialog_open(app)
         || conflict_dialog::is_open(app)
-        || drop_dialog::is_open(app)
-        || crate::transfer::dialog_open(app);
+        || app.settings_dialog.dialog_open()
+        || drop_dialog::is_open(app);
     let built = StrataDialog::new("error", error.title.clone(), close)
         .open(dialog.open)
         .stacked(stacked)
