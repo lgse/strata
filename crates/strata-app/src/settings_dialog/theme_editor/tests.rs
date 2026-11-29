@@ -10,20 +10,27 @@ use strata_desktop::settings::{TextSize, settings_path};
 use strata_kit::theme::{DEFAULT_ID, Rgba8, Source, parse_custom};
 
 use super::{
-    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, NAME_KEY, SAVE_KEY, ask_delete,
-    confirm_delete, dismiss, on_color_change, open_create, open_edit, save,
+    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, EditorError, NAME_KEY, SAVE_KEY,
+    ask_delete, confirm_delete, dismiss, finish_save, on_color_change, open_create, open_edit,
+    save,
 };
 use crate::{
     App,
     host::offscreen::Offscreen,
-    settings_dialog::{PageId, close_settings, open_settings_tx, tests::click},
+    settings_dialog::{
+        PageId, close_settings, dismiss_settings_or_notice, open_settings_tx, tests::click,
+    },
     shell,
     startup::{self, UiThread},
     test_support::{
         PATIENCE, hosted, in_own_process, send_key,
         view::{self, idle},
     },
-    theme::{custom, themes_directory},
+    theme::{
+        ColorScheme, LookContext,
+        custom::{self, CustomThemeId, ThemeDraft, ThemeName},
+        themes_directory,
+    },
 };
 
 const MODULE: &str = "settings_dialog::theme_editor::tests";
@@ -84,19 +91,31 @@ fn two_window_setup(run: impl FnOnce(Offscreen, Offscreen)) {
 
 #[test]
 fn slugify_unique_id_and_toml_round_trip_follow_rules() {
-    assert_eq!(custom::slugify("Ocean Blue"), "ocean-blue");
-    assert_eq!(custom::slugify("  Tokyo -- Night!  "), "tokyo-night");
-    assert_eq!(custom::slugify("日本語"), "");
+    let name = |raw: &str| ThemeName::parse(raw).expect("valid theme name");
+    assert_eq!(custom::slugify(&name("Ocean Blue")), "ocean-blue");
+    assert_eq!(custom::slugify(&name("  Tokyo -- Night!  ")), "tokyo-night");
+    assert_eq!(custom::slugify(&name("日本語")), "");
 
     assert_eq!(
-        custom::custom_theme_id("Ocean Blue", |_| false),
+        custom::custom_theme_id(&name("Ocean Blue"), |_| false),
         "ocean-blue"
     );
-    assert_eq!(custom::custom_theme_id("日本語", |_| false), "custom-theme");
     assert_eq!(
-        custom::custom_theme_id("Dracula", |id| id == "dracula" || id == "dracula-2"),
+        custom::custom_theme_id(&name("日本語"), |_| false),
+        "custom-theme"
+    );
+    assert_eq!(
+        custom::custom_theme_id(&name("Dracula"), |id| id == "dracula" || id == "dracula-2"),
         "dracula-3"
     );
+
+    for bad_id in ["", ".", "..", "a/b", "a\\b", "bad\0id"] {
+        let err = CustomThemeId::parse(bad_id).expect_err("reject unsafe theme id");
+        assert!(
+            custom::save_error_text(&err).starts_with("Could not save the theme:"),
+            "invalid theme id uses localized save error template for {bad_id:?}"
+        );
+    }
 
     let mut colors = strata_kit::theme::Library::default()
         .resolve(Some("azure-glow"))
@@ -108,7 +127,11 @@ fn slugify_unique_id_and_toml_round_trip_follow_rules() {
         a: 0xcc,
     };
     let tricky_name = "Midnight \"Pro\" \\ 日本語";
-    let toml = custom::format_custom_theme_toml(tricky_name, &colors);
+    let draft = ThemeDraft {
+        name: name(tricky_name),
+        colors,
+    };
+    let toml = custom::format_custom_theme_toml(&draft);
     let parsed = parse_custom("midnight-pro", &toml).expect("round-trip custom TOML");
     assert_eq!(parsed.name, tricky_name);
     assert_eq!(parsed.colors.background, colors.background);
@@ -278,6 +301,27 @@ fn add_theme_previews_live_across_windows_cancels_cleanly_and_saves_all_tokens()
     );
 }
 
+fn name_input_invalid(host: &mut Offscreen) -> bool {
+    let tree = host.tree();
+    let inputs = view::all(&tree, &|node| {
+        node["role"] == "text-input" && view::text(node, "name") == "Theme name"
+    });
+    assert_eq!(inputs.len(), 1, "expected one Theme name text-input");
+    inputs[0]["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|state| state == "invalid"))
+}
+
+fn assert_validation_rejected(host: &mut Offscreen, expected: EditorError, invalid_name: bool) {
+    let actual = (
+        host.app().settings_dialog.theme_editor.is_open(),
+        host.app().settings_dialog.theme_editor.error.clone(),
+        name_input_invalid(host),
+        themes_directory().exists(),
+    );
+    assert_eq!(actual, (true, Some(expected), invalid_name, false));
+}
+
 #[test]
 fn validation_rejects_blank_name_and_invalid_hex_without_writing_files() {
     hosted(
@@ -287,17 +331,16 @@ fn validation_rejects_blank_name_and_invalid_hex_without_writing_files() {
             open_appearance_settings(&mut host);
             click(&mut host, ADD_THEME_KEY);
 
-            // Blank name rejected.
+            // Blank name rejected and marks name input invalid.
             set_name(&mut host, "   ");
             click(&mut host, SAVE_KEY);
-            assert!(host.app().settings_dialog.theme_editor.is_open());
-            assert_eq!(
-                host.app().settings_dialog.theme_editor.error.as_deref(),
-                Some("Enter a theme name")
+            assert_validation_rejected(
+                &mut host,
+                EditorError::Name("Enter a theme name".to_owned()),
+                true,
             );
-            assert!(!themes_directory().exists());
 
-            // Invalid hex in a color picker rejected.
+            // Invalid hex in a color picker rejected without marking name input invalid.
             set_name(&mut host, "Valid Name");
             host.runtime().update(|app: &mut App, _| {
                 let picker =
@@ -307,12 +350,11 @@ fn validation_rejects_blank_name_and_invalid_hex_without_writing_files() {
             });
             idle(&mut host);
             click(&mut host, SAVE_KEY);
-            assert!(host.app().settings_dialog.theme_editor.is_open());
-            assert_eq!(
-                host.app().settings_dialog.theme_editor.error.as_deref(),
-                Some("Every color must be a valid CSS color")
+            assert_validation_rejected(
+                &mut host,
+                EditorError::Other("Every color must be a valid CSS color".to_owned()),
+                false,
             );
-            assert!(!themes_directory().exists());
         },
     );
 }
@@ -680,6 +722,304 @@ fn editing_and_deleting_symlinked_custom_theme_preserves_link_on_edit_and_target
             );
             assert!(fs::symlink_metadata(&link).is_err());
             assert!(target.is_file(), "dotfile target stays intact");
+        },
+    );
+}
+
+#[test]
+fn saving_hashless_hex_commits_and_clamps_syntax_alpha() {
+    hosted(
+        MODULE,
+        "saving_hashless_hex_commits_and_clamps_syntax_alpha",
+        |mut host| {
+            open_appearance_settings(&mut host);
+            click(&mut host, ADD_THEME_KEY);
+            set_name(&mut host, "Hashless Theme");
+
+            host.runtime().update(|app: &mut App, _| {
+                let accent =
+                    &mut app.settings_dialog.theme_editor.pickers[ColorField::Accent.index()];
+                accent.edit_mut().replace_text("ff00aa");
+                accent.edited();
+                assert!(!accent.invalid());
+
+                let keyword = &mut app.settings_dialog.theme_editor.pickers
+                    [ColorField::SyntaxKeyword.index()];
+                keyword.edit_mut().replace_text("11223380");
+                keyword.edited();
+                assert!(!keyword.invalid());
+            });
+            idle(&mut host);
+            click(&mut host, SAVE_KEY);
+
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    !h.app().settings_dialog.theme_editor.is_open()
+                        && shell::preferences(h.app()).theme == "hashless-theme"
+                }),
+                "hashless hex saves without error"
+            );
+            let source = fs::read_to_string(themes_directory().join("hashless-theme.toml"))
+                .expect("saved theme file");
+            let parsed = parse_custom("hashless-theme", &source).expect("valid TOML");
+            assert_eq!(parsed.colors.accent, Rgba8::rgb(0xff, 0x00, 0xaa));
+            assert_eq!(
+                parsed.colors.syntax.keyword,
+                Some(Rgba8::rgb(0x11, 0x22, 0x33))
+            );
+        },
+    );
+}
+
+fn write_fake_omarchy_state() {
+    let dir = crate::launch::home_directory().join(".local/state/omarchy/current");
+    fs::create_dir_all(dir.join("theme")).expect("omarchy theme dir");
+    fs::write(dir.join("theme.name"), "test-omarchy\n").expect("omarchy theme name");
+    fs::write(
+        dir.join("theme/colors.toml"),
+        "background = \"#0b1020\"\nforeground = \"#eef4ff\"\naccent = \"#44dd88\"\n",
+    )
+    .expect("omarchy colors");
+}
+
+#[test]
+fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
+    in_own_process(
+        &format!("{MODULE}::mode_switches_clear_and_override_live_theme_preview_across_windows"),
+        &[],
+        || {
+            write_fake_omarchy_state();
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            fs::write(&path, "mode = \"theme\"\ntheme = \"catppuccin-mocha\"\n")
+                .expect("write settings");
+
+            let ui = UiThread::claim().expect("ui thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            shell::themes(first.app())
+                .system_appearance()
+                .set_portal_scheme(ColorScheme::PreferLight);
+            assert!(first.run_until(PATIENCE, |h| shell::themes(h.app()).system_available()));
+
+            open_appearance_settings(&mut first);
+            open_appearance_settings(&mut second);
+            first.runtime().update(open_create);
+            idle(&mut first);
+
+            let preview_accent = Srgba::rgb(0xde, 0x11, 0x99);
+            set_picker_color(&mut first, ColorField::Accent, preview_accent);
+            assert!(shell::saved_previewing(first.app()));
+
+            // Toggling Follow system light/dark mode clears the active preview across windows.
+            click(&mut first, "settings-switch-system-light-dark-mode");
+            let latte_accent = shell::themes(first.app())
+                .library()
+                .resolve(Some("catppuccin-latte"))
+                .look()
+                .kit
+                .c
+                .bg_accent;
+            assert!(!shell::saved_previewing(first.app()));
+            assert_eq!(first.app().look.kit.c.bg_accent, latte_accent);
+            assert!(second.run_until(PATIENCE, |h| {
+                !shell::saved_previewing(h.app()) && h.app().look.kit.c.bg_accent == latte_accent
+            }));
+
+            // Starting a preview in Window 1 and toggling Follow Omarchy in Window 2 clears preview.
+            set_picker_color(&mut first, ColorField::Accent, preview_accent);
+            assert!(second.run_until(PATIENCE, |h| shell::saved_previewing(h.app())));
+            click(&mut second, "settings-switch-omarchy");
+            let omarchy_accent = Rgba8::rgb(0x44, 0xdd, 0x88).color();
+            assert!(!shell::saved_previewing(second.app()));
+            assert_eq!(second.app().look.kit.c.bg_accent, omarchy_accent);
+            assert!(first.run_until(PATIENCE, |h| {
+                !shell::saved_previewing(h.app()) && h.app().look.kit.c.bg_accent == omarchy_accent
+            }));
+
+            // Even if a preview exists directly on LookContext, mode = "omarchy" ignores it.
+            let mut preview_theme = shell::themes(first.app())
+                .library()
+                .resolve(Some("azure-glow"))
+                .clone();
+            preview_theme.colors.accent = Rgba8::rgb(0xde, 0x11, 0x99);
+            let look = shell::themes(first.app()).build_look(
+                shell::preferences(first.app()),
+                LookContext {
+                    transparency: shell::transparency(first.app()),
+                    animations_allowed: false,
+                    window_active: true,
+                    preview: Some(&preview_theme),
+                },
+            );
+            assert_eq!(look.kit.c.bg_accent, omarchy_accent);
+        },
+    );
+}
+
+#[test]
+fn name_key_ignores_ime_composition_and_accepts_ctrl_bracket_escape() {
+    in_own_process(
+        &format!("{MODULE}::name_key_ignores_ime_composition_and_accepts_ctrl_bracket_escape"),
+        &[],
+        || {
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            fs::write(
+                &path,
+                "mode = \"theme\"\ntheme = \"azure-glow\"\n\
+                 [keymap.default]\nescape = [\"Escape\", \"<Control>bracketleft\"]\n",
+            )
+            .expect("write settings");
+            let ui = UiThread::claim().expect("ui thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+
+            open_appearance_settings(&mut host);
+            host.runtime().update(open_create);
+            idle(&mut host);
+            host.runtime()
+                .update(|_: &mut App, tx| tx.focus(NAME_KEY, true));
+            idle(&mut host);
+
+            // While IME preedit is active, Enter and Escape do not save or dismiss the editor.
+            host.runtime()
+                .ime(rune::Ime::Preedit("あ".into(), Some((0, 3)), Vec::new()));
+            idle(&mut host);
+            assert!(host.app().settings_dialog.theme_editor.name.is_composing());
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+            assert!(host.app().settings_dialog.theme_editor.error.is_none());
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+
+            // Clearing preedit lets structural Escape alias Ctrl+[ dismiss the editor.
+            host.runtime()
+                .ime(rune::Ime::Preedit(String::new(), None, Vec::new()));
+            idle(&mut host);
+            assert!(!host.app().settings_dialog.theme_editor.name.is_composing());
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('['),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            idle(&mut host);
+            assert!(!host.app().settings_dialog.theme_editor.is_open());
+        },
+    );
+}
+
+#[test]
+fn stale_async_save_completion_after_dismiss_or_reopen_does_not_clobber_editor() {
+    hosted(
+        MODULE,
+        "stale_async_save_completion_after_dismiss_or_reopen_does_not_clobber_editor",
+        |mut host| {
+            open_appearance_settings(&mut host);
+            host.runtime().update(open_create);
+            idle(&mut host);
+            let stale_generation = host.app().settings_dialog.theme_editor.save_generation;
+            let initial_theme = shell::preferences(host.app()).theme.clone();
+
+            // Dismissing and reopening creates a new generation with a fresh draft.
+            host.runtime().update(dismiss);
+            host.runtime().update(open_create);
+            set_name(&mut host, "Fresh Draft");
+
+            host.runtime().update(move |app, tx| {
+                finish_save(app, stale_generation, Ok("stale-theme".to_owned()), tx);
+            });
+            idle(&mut host);
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+            assert_eq!(
+                host.app().settings_dialog.theme_editor.name.text,
+                "Fresh Draft"
+            );
+            assert_eq!(shell::preferences(host.app()).theme, initial_theme);
+
+            // A stale save error also leaves the active form error untouched.
+            host.runtime().update(move |app, tx| {
+                finish_save(
+                    app,
+                    stale_generation,
+                    Err(std::io::Error::other("stale failure")),
+                    tx,
+                );
+            });
+            idle(&mut host);
+            assert!(host.app().settings_dialog.theme_editor.error.is_none());
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+        },
+    );
+}
+
+#[test]
+fn escape_via_dialog_dismiss_cancels_open_color_picker_instead_of_committing() {
+    hosted(
+        MODULE,
+        "escape_via_dialog_dismiss_cancels_open_color_picker_instead_of_committing",
+        |mut host| {
+            open_appearance_settings(&mut host);
+            click(&mut host, ADD_THEME_KEY);
+            let opening_color = host
+                .app()
+                .settings_dialog
+                .theme_editor
+                .picker(ColorField::Accent)
+                .value();
+
+            click(&mut host, "settings-theme-color-accent-button");
+            assert!(host.app().settings_dialog.theme_editor.popover_open());
+
+            let edited = Srgba::rgb(0xee, 0x22, 0x77);
+            set_picker_color(&mut host, ColorField::Accent, edited);
+            assert_eq!(
+                host.app()
+                    .settings_dialog
+                    .theme_editor
+                    .picker(ColorField::Accent)
+                    .value(),
+                edited
+            );
+
+            host.runtime().update(dismiss_settings_or_notice);
+            idle(&mut host);
+
+            let state = &host.app().settings_dialog.theme_editor;
+            assert!(!state.popover_open() && state.is_open());
+            assert!(host.app().settings_dialog.is_open());
+            assert_eq!(state.picker(ColorField::Accent).value(), opening_color);
+            let expected_look = Rgba8 {
+                r: opening_color.r,
+                g: opening_color.g,
+                b: opening_color.b,
+                a: opening_color.a,
+            }
+            .color();
+            assert_eq!(host.app().look.kit.c.bg_accent, expected_look);
+            assert!(!state.recent.contains(&edited));
         },
     );
 }

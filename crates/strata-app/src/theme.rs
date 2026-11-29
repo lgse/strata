@@ -28,6 +28,8 @@ use crate::{App, settings::Saved, slots::Later};
 pub(crate) mod custom;
 mod system_appearance;
 
+#[cfg(test)]
+pub(crate) use system_appearance::ColorScheme;
 pub(crate) use system_appearance::{
     StartupMode as SystemAppearanceStartup, SystemAppearance, SystemAppearanceGuard,
 };
@@ -197,10 +199,13 @@ impl ThemeEngine {
     }
 
     pub(crate) fn build_look(&self, saved: &Preferences, ctx: LookContext<'_>) -> Look {
-        let theme = ctx
-            .preview
-            .cloned()
-            .unwrap_or_else(|| self.resolved_theme(saved));
+        let theme = if saved.mode == "omarchy" {
+            self.resolved_theme(saved)
+        } else {
+            ctx.preview
+                .cloned()
+                .unwrap_or_else(|| self.resolved_theme(saved))
+        };
         let dark_bg = theme.dark_background();
         let text_size = u16::try_from(saved.text_size.root_font_px()).unwrap_or(u16::MAX);
         let roundness = u16::try_from(saved.corner_roundness.percent()).unwrap_or(u16::MAX);

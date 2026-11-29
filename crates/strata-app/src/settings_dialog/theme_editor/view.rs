@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use std::cell::RefCell;
-
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
 use strata_components::controls::color_picker::{PickerWords, Swatch, SwatchRow};
 use strata_core::i18n::tr;
-use strata_desktop::keys::bindings::{ENTER, ESCAPE};
+use strata_desktop::keys::bindings::{ENTER, ESCAPE_ANY_SHIFT};
 use strata_kit::{icons::IconName, look::Look, theme::Theme};
 
 use super::{
-    ColorField, EditorMode, ask_delete, confirm_delete, dismiss, dismiss_delete, open_create,
-    open_edit, picker, save,
+    ColorField, EditorError, EditorMode, ask_delete, confirm_delete, dismiss, dismiss_delete,
+    open_create, open_edit, picker, save,
 };
 use crate::{
-    App, buttons, commands,
+    App, buttons,
+    commands::{self, Situation},
     settings_dialog::{
         controls::{PageCtx, card_surface, panel_border},
         message::{MessageButton, MessageSpec, inline_message},
@@ -99,9 +98,10 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
         )
         .child(name_input(app, disabled))
         .child(color_fields_grid(ctx, disabled, menu_layer));
-    if let Some(error) = &state.error {
+    if let Some(error) = state.error.as_ref() {
+        let (EditorError::Name(message) | EditorError::Other(message)) = error;
         panel = panel.child(
-            text(error.clone())
+            text(message.clone())
                 .key(ERROR_KEY)
                 .role("alert")
                 .live_region(LiveRegion::Assertive)
@@ -115,30 +115,38 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
 
 fn name_input(app: &App, disabled: bool) -> El {
     let state = &app.settings_dialog.theme_editor;
+    let name_error = match state.error.as_ref() {
+        Some(EditorError::Name(message)) => Some(message.as_str()),
+        _ => None,
+    };
     let mut input = TextInput::new(&state.name)
         .label(tr("Theme name"))
         .placeholder(tr("Theme name"))
         .width(None)
         .disabled(disabled || state.saving)
-        .invalid(state.error.is_some())
+        .invalid(name_error.is_some())
         .on_edit(|app: &mut App| &mut app.settings_dialog.theme_editor.name)
         .on_change(|app: &mut App, _| {
             app.settings_dialog.theme_editor.error = None;
         })
         .on_key(handle_name_key);
-    if let Some(error) = &state.error {
-        input = input.description(error.clone());
+    if let Some(error) = name_error {
+        input = input.description(error.to_owned());
     }
     input.build(&app.look.kit).key(NAME_KEY).w_full().min_w(0.0)
 }
 
 fn handle_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let press = commands::read_pressed(ev, tx);
+    if app.settings_dialog.theme_editor.name.is_composing() {
+        return false;
+    }
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at, tx).untyped();
     if press.is(ENTER) {
         save(app, tx);
         return true;
     }
-    if press.is(ESCAPE) {
+    if press.is(ESCAPE_ANY_SHIFT) {
         dismiss(app, tx);
         return true;
     }
@@ -370,33 +378,20 @@ pub(in crate::settings_dialog) fn delete_overlay(app: &App) -> Option<El> {
     ))
 }
 
-thread_local! {
-    static PICKER_WORDS: RefCell<Vec<(String, PickerWords)>> = const { RefCell::new(Vec::new()) };
-}
-
 pub(super) fn picker_words() -> PickerWords {
-    let locale = rust_i18n::locale().to_string();
-    PICKER_WORDS.with_borrow_mut(|cache| {
-        if let Some((_, words)) = cache.iter().find(|(saved, _)| *saved == locale) {
-            return *words;
-        }
-        let leak = |value: String| -> &'static str { Box::leak(value.into_boxed_str()) };
-        let words = PickerWords {
-            plane: leak(tr("Saturation and value")),
-            hue: leak(tr("Hue")),
-            alpha: leak(tr("Alpha")),
-            hex: leak(tr("Hex color")),
-            plane_value: |saturation, value| {
-                rust_i18n::t!(
-                    "Saturation %{saturation}%, value %{value}%",
-                    saturation = saturation,
-                    value = value
-                )
-                .into_owned()
-            },
-            ..PickerWords::default()
-        };
-        cache.push((locale, words));
-        words
-    })
+    PickerWords {
+        plane: tr("Saturation and value").into(),
+        hue: tr("Hue").into(),
+        alpha: tr("Alpha").into(),
+        hex: tr("Hex color").into(),
+        plane_value: |saturation, value| {
+            rust_i18n::t!(
+                "Saturation %{saturation}%, value %{value}%",
+                saturation = saturation,
+                value = value
+            )
+            .into_owned()
+        },
+        ..PickerWords::default()
+    }
 }

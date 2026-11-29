@@ -21,8 +21,9 @@ use crate::{
     shell,
     slots::Later,
     theme::custom::{
-        delete_custom_theme, delete_error_text, save_error_text, save_existing_custom_theme,
-        save_new_custom_theme, starter_colors, validate_theme_name,
+        CustomThemeId, DeleteFailure, TakenThemeIds, ThemeDraft, ThemeName, delete_custom_theme,
+        delete_error_text, save_error_text, save_existing_custom_theme, save_new_custom_theme,
+        starter_colors,
     },
 };
 
@@ -180,14 +181,21 @@ pub(super) struct DeleteConfirm {
     pub(super) name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum EditorError {
+    Name(String),
+    Other(String),
+}
+
 pub(super) struct ThemeEditorState {
     open: bool,
     mode: EditorMode,
     name: TextEdit,
     pickers: [ColorPickerState; 14],
     recent: Vec<Srgba>,
-    error: Option<String>,
+    error: Option<EditorError>,
     saving: bool,
+    save_generation: u64,
     preview_generation: Option<u64>,
     preview_handle: Option<ThemePreviewHandle>,
     delete_confirm: Option<DeleteConfirm>,
@@ -216,6 +224,7 @@ impl ThemeEditorState {
             recent: Vec::new(),
             error: None,
             saving: false,
+            save_generation: 0,
             preview_generation: None,
             preview_handle: None,
             delete_confirm: None,
@@ -251,6 +260,10 @@ impl ThemeEditorState {
 
     pub(super) fn picker(&self, field: ColorField) -> &ColorPickerState {
         &self.pickers[field.index()]
+    }
+
+    fn bump_save_generation(&mut self) {
+        self.save_generation = self.save_generation.wrapping_add(1);
     }
 
     fn load_colors(&mut self, colors: &Colors) {
@@ -328,6 +341,7 @@ pub(super) fn open_create(app: &mut App, tx: &mut Tx) {
     cancel_own_preview(app, Some(tx));
     let colors = shell::themes(app).starter_colors(shell::preferences(app));
     let state = &mut app.settings_dialog.theme_editor;
+    state.bump_save_generation();
     state.mode = EditorMode::Create;
     state.name.replace_text("");
     state.load_colors(&colors);
@@ -345,6 +359,7 @@ pub(super) fn open_edit(app: &mut App, id: &str, tx: &mut Tx) {
     cancel_own_preview(app, Some(tx));
     let colors = starter_colors(&theme);
     let state = &mut app.settings_dialog.theme_editor;
+    state.bump_save_generation();
     state.mode = EditorMode::Edit { id: theme.id };
     state.name.replace_text(theme.name);
     state.load_colors(&colors);
@@ -357,6 +372,7 @@ pub(super) fn open_edit(app: &mut App, id: &str, tx: &mut Tx) {
 /// Discards the draft and any live preview started by this editor, and collapses the panel.
 pub(super) fn dismiss(app: &mut App, tx: &mut Tx) {
     cancel_own_preview(app, Some(tx));
+    app.settings_dialog.theme_editor.bump_save_generation();
     app.settings_dialog.theme_editor.reset_form();
     app.settings_dialog.theme_editor.delete_confirm = None;
 }
@@ -364,19 +380,22 @@ pub(super) fn dismiss(app: &mut App, tx: &mut Tx) {
 /// Called when Settings closes without a `Tx`, discarding any unsaved preview and form state.
 pub(super) fn closed(app: &mut App) {
     cancel_own_preview(app, None);
+    app.settings_dialog.theme_editor.bump_save_generation();
     app.settings_dialog.theme_editor.reset_form();
     app.settings_dialog.theme_editor.delete_confirm = None;
 }
 
 /// Closes any open color picker popover inside the editor. Returns true if one was open.
-pub(super) fn close_open_popover(app: &mut App, tx: &mut Tx) -> bool {
+/// When `cancel` is true, reverts the color to its opening value.
+pub(super) fn close_open_popover(app: &mut App, cancel: bool, tx: &mut Tx) -> bool {
     if !app.settings_dialog.theme_editor.popover_open() {
         return false;
     }
     for field in ColorField::ALL {
-        if app.settings_dialog.theme_editor.picker(field).is_open() {
-            picker(field).disabled(true).poll(app, tx);
-            tx.focus(format!("{}-button", field.element_key()), true);
+        if picker(field).close_popover(app, cancel, tx) {
+            if cancel {
+                tx.focus(format!("{}-button", field.element_key()), true);
+            }
             return true;
         }
     }
@@ -457,13 +476,13 @@ fn validate_and_commit_picker(
     if text == picker.value().hex() {
         return Ok(());
     }
-    let parsed = Rgba8::parse(&text).ok_or("Every color must be a valid CSS color")?;
-    let rgba = if field.has_alpha() {
+    let parsed = Srgba::parse_hex(&text).ok_or("Every color must be a valid CSS color")?;
+    let color = if field.has_alpha() {
         parsed
     } else {
         parsed.opaque()
     };
-    picker.set_value(srgba_of(rgba));
+    picker.set_value(color);
     Ok(())
 }
 
@@ -473,30 +492,37 @@ pub(super) fn save(app: &mut App, _tx: &mut Tx) {
         return;
     }
     if let Err(key) = validate_and_commit_pickers(&mut app.settings_dialog.theme_editor) {
-        app.settings_dialog.theme_editor.error = Some(tr(key));
+        app.settings_dialog.theme_editor.error = Some(EditorError::Other(tr(key)));
         return;
     }
-    let name = match validate_theme_name(&app.settings_dialog.theme_editor.name.text) {
+    let name = match ThemeName::parse(&app.settings_dialog.theme_editor.name.text) {
         Ok(name) => name,
         Err(key) => {
-            app.settings_dialog.theme_editor.error = Some(tr(key));
+            app.settings_dialog.theme_editor.error = Some(EditorError::Name(tr(key)));
             return;
         }
     };
-    let colors = app.settings_dialog.theme_editor.draft_colors();
+    let draft = ThemeDraft {
+        name,
+        colors: app.settings_dialog.theme_editor.draft_colors(),
+    };
     let mode = app.settings_dialog.theme_editor.mode.clone();
-    let taken: Vec<String> = shell::themes(app)
-        .library()
-        .themes()
-        .iter()
-        .map(|theme| theme.id.clone())
-        .collect();
+    let taken = TakenThemeIds::from_iter(
+        shell::themes(app)
+            .library()
+            .themes()
+            .iter()
+            .map(|theme| theme.id.clone()),
+    );
     app.settings_dialog.theme_editor.saving = true;
     app.settings_dialog.theme_editor.error = None;
+    let generation = app.settings_dialog.theme_editor.save_generation;
     let weak = app.settings_dialog.theme_editor.later.downgrade();
     let job = storage::writer::run(move || match mode {
-        EditorMode::Create => save_new_custom_theme(&name, colors, &taken),
-        EditorMode::Edit { id } => save_existing_custom_theme(&id, &name, colors),
+        EditorMode::Create => save_new_custom_theme(&draft, &taken),
+        EditorMode::Edit { id } => {
+            CustomThemeId::parse(&id).and_then(|id| save_existing_custom_theme(&id, &draft))
+        }
     });
     glib::MainContext::default().spawn_local(async move {
         let outcome = job
@@ -505,14 +531,25 @@ pub(super) fn save(app: &mut App, _tx: &mut Tx) {
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, tx| {
-            finish_save(app, outcome, tx);
-            true
-        });
+        later.then(move |app, tx| finish_save(app, generation, outcome, tx));
     });
 }
 
-fn finish_save(app: &mut App, outcome: std::io::Result<String>, tx: &mut Tx) {
+fn finish_save(
+    app: &mut App,
+    generation: u64,
+    outcome: std::io::Result<String>,
+    tx: &mut Tx,
+) -> bool {
+    if generation != app.settings_dialog.theme_editor.save_generation {
+        if outcome.is_ok() {
+            app.window.themes_mut().ensure_custom_watch();
+            app.window.themes_mut().reload_custom();
+            shell::saved(app).notify_custom_themes_changed();
+            return true;
+        }
+        return false;
+    }
     app.settings_dialog.theme_editor.saving = false;
     match outcome {
         Ok(id) => {
@@ -525,9 +562,11 @@ fn finish_save(app: &mut App, outcome: std::io::Result<String>, tx: &mut Tx) {
             app.settings_dialog.theme_editor.reset_form();
         }
         Err(error) => {
-            app.settings_dialog.theme_editor.error = Some(save_error_text(&error));
+            app.settings_dialog.theme_editor.error =
+                Some(EditorError::Other(save_error_text(&error)));
         }
     }
+    true
 }
 
 fn select_saved_theme(app: &mut App, id: &str, tx: &mut Tx) {
@@ -543,7 +582,7 @@ fn select_saved_theme(app: &mut App, id: &str, tx: &mut Tx) {
 }
 
 pub(super) fn ask_delete(app: &mut App, id: String, name: String, tx: &mut Tx) {
-    close_open_popover(app, tx);
+    close_open_popover(app, false, tx);
     app.settings_dialog.theme_editor.delete_confirm = Some(DeleteConfirm { id, name });
     tx.focus_when_shown(DELETE_CONFIRM_KEY, tx.focus_visible() || tx.by_keys());
 }
@@ -566,7 +605,9 @@ pub(super) fn confirm_delete(app: &mut App, _tx: &mut Tx) {
     };
     let weak = app.settings_dialog.theme_editor.later.downgrade();
     let id = confirm.id.clone();
-    let job = storage::writer::run(move || delete_custom_theme(&id));
+    let job = storage::writer::run(move || {
+        CustomThemeId::parse(&id).and_then(|id| delete_custom_theme(&id))
+    });
     glib::MainContext::default().spawn_local(async move {
         let outcome = job
             .await
@@ -605,7 +646,10 @@ fn finish_delete(app: &mut App, confirm: DeleteConfirm, outcome: std::io::Result
                 app,
                 Error::new(
                     tr("Unable to delete the theme"),
-                    delete_error_text(&confirm.name, &error),
+                    delete_error_text(DeleteFailure {
+                        name: &confirm.name,
+                        error: &error,
+                    }),
                 ),
             );
         }

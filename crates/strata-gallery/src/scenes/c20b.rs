@@ -4,7 +4,8 @@ use rune::{Cx, El, KeyEvent, Tx, col, icon, row, text};
 use strata_components::context_menu::{FieldMenu, FieldMenuState};
 use strata_components::contract::Point;
 use strata_components::controls::color_picker::{
-    ColorChange, ColorPicker, ColorPickerState, RECENT_MAX, Srgba, Swatch, SwatchRow, remember,
+    ColorChange, ColorPicker, ColorPickerState, PickerWords, RECENT_MAX, Srgba, Swatch, SwatchRow,
+    remember,
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -193,6 +194,17 @@ fn heard(g: &mut Gallery, line: String) {
 type Get = fn(&Gallery) -> &ColorPickerState;
 type GetMut = fn(&mut Gallery) -> &mut ColorPickerState;
 
+fn words() -> PickerWords {
+    PickerWords {
+        plane: "Saturation and value".into(),
+        hue: "Hue".into(),
+        alpha: "Alpha".into(),
+        hex: "Hex color".into(),
+        plane_value: |s, v| format!("Saturation {s}%, value {v}%"),
+        ..PickerWords::default()
+    }
+}
+
 /// The picker for `p`, as the view and the poll both build it.
 fn picker(p: Pick) -> ColorPicker<Gallery> {
     let (get, get_mut): (Get, GetMut) = match p {
@@ -205,6 +217,7 @@ fn picker(p: Pick) -> ColorPicker<Gallery> {
     };
     ColorPicker::new(p.key(), get, get_mut)
         .label(p.name())
+        .words(words())
         .on_change(move |g: &mut Gallery, c: Srgba, change: ColorChange, _| {
             // A popover's Cancel undoes the Commits before it: the host saves it as well.
             if change != ColorChange::Live {

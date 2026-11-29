@@ -518,7 +518,9 @@ fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
         theme_editor::dismiss_delete(app, tx);
         return;
     }
-    if app.settings_dialog.page == PageId::Appearance && theme_editor::close_open_popover(app, tx) {
+    if app.settings_dialog.page == PageId::Appearance
+        && theme_editor::close_open_popover(app, true, tx)
+    {
         return;
     }
     if app.settings_dialog.search_popover_open {
@@ -569,7 +571,7 @@ impl Part for SettingsDialog {
         if app.settings_dialog.page != PageId::Appearance
             && app.settings_dialog.theme_editor.popover_open()
         {
-            changed |= theme_editor::close_open_popover(app, tx);
+            changed |= theme_editor::close_open_popover(app, false, tx);
         }
         changed |= theme_editor::poll(app, tx);
         changed |= transparency_section::poll(app, tx);
