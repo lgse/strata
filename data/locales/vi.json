@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "ngày giờ định dạng tương đối dài tuyệt đối sửa đổi dấu thời gian đồng hồ giao diện",
   "settings_keywords.default-directory": "khởi động mở thư mục chính đặt lại",
   "settings_keywords.default-sort": "duyệt sắp xếp thứ tự tên kích thước sửa đổi loại tăng dần giảm dần",
-  "settings_keywords.desktop": "cấu hình cổng chọn tệp mở lưu hộp thoại trình quản lý tệp mặc định mã hóa",
+  "settings_keywords.desktop": "cấu hình cổng chọn tệp mở lưu hộp thoại trình quản lý tệp mặc định",
   "settings_keywords.file-icon-colors": "giao diện biểu tượng loại tệp thương hiệu bảng màu màu nhấn chủ đề đơn sắc catppuccin",
   "settings_keywords.folder-views": "duyệt từng thư mục sắp xếp thứ tự kích thước ảnh thu nhỏ hiển thị ghi nhớ",
   "settings_keywords.forget-folder-views": "duyệt đặt lại xóa từng thư mục sắp xếp kích thước ảnh thu nhỏ",

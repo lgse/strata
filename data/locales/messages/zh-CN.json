@@ -453,6 +453,7 @@
   "Install %{package} or your distribution's equivalent.": "安装 %{package} 或发行版中的对应软件包。",
   "Install Strata v%{value1}": "安装 Strata v%{value1}",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "已将 Strata 设为加密卷解锁处理程序。\n配置：%{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "已将 Strata 设为当前用户的文件选择器。\n配置：%{path}",
   "Installed by %{manager} as %{package}.": "由 %{manager} 安装（软件包：%{package}）。",
   "Installed by %{manager}.": "由 %{manager} 安装。",
   "Installing update…": "正在安装更新…",

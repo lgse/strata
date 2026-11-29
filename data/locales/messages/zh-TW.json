@@ -437,6 +437,7 @@
   "Increase / decrease / reset text size": "增大 / 減小 / 重設文字大小",
   "Install Strata v%{value1}": "安裝 Strata v%{value1}",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "已將 Strata 設為加密磁碟區解鎖處理程式。\n設定：%{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "已將 Strata 設為目前使用者的檔案選擇器。\n設定：%{path}",
   "Installed by %{manager} as %{package}.": "由 %{manager} 以 %{package} 安裝。",
   "Installed by %{manager}.": "由 %{manager} 安裝。",
   "Installing update…": "正在安裝更新…",

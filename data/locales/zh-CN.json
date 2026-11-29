@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "日期 时间 格式 相对时间 iso 8601 长格式 绝对时间 修改时间 时间戳 时钟 外观 日期格式 时间格式",
   "settings_keywords.default-directory": "启动 打开 主文件夹 默认 文件夹 重置 默认目录",
   "settings_keywords.default-sort": "浏览 排序 顺序 名称 大小 修改时间 类型 升序 降序",
-  "settings_keywords.desktop": "配置 门户 文件选择器 打开 保存 对话框 默认 文件管理器 加密 udiskie 桌面集成",
+  "settings_keywords.desktop": "配置 门户 文件选择器 打开 保存 对话框 默认 文件管理器 桌面集成",
   "settings_keywords.file-icon-colors": "外观 文件类型 图标 品牌 配色 强调色 主题 单色 catppuccin",
   "settings_keywords.folder-views": "浏览 每个文件夹 单独 排序 顺序 缩略图 大小 视图 状态 记住",
   "settings_keywords.forget-folder-views": "浏览 重置 清除 忘记 每个文件夹 排序 缩略图 大小",

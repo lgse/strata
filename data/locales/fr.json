@@ -1210,7 +1210,7 @@
   "settings_keywords.date-format": "date heure format relatif long absolu modifié horodatage horloge apparence",
   "settings_keywords.default-directory": "démarrage lancement dossier personnel réinitialiser répertoire",
   "settings_keywords.default-sort": "navigation tri ordre nom taille modification type croissant décroissant",
-  "settings_keywords.desktop": "configurer portail sélecteur de fichiers ouvrir enregistrer boîte de dialogue gestionnaire de fichiers par défaut chiffré",
+  "settings_keywords.desktop": "configurer portail sélecteur de fichiers ouvrir enregistrer boîte de dialogue gestionnaire de fichiers par défaut",
   "settings_keywords.file-icon-colors": "apparence icônes type fichier marque palette accentuation thème monochrome catppuccin",
   "settings_keywords.folder-views": "navigation par dossier tri ordre taille miniatures affichage mémoriser",
   "settings_keywords.forget-folder-views": "navigation réinitialiser effacer par dossier tri taille miniatures",

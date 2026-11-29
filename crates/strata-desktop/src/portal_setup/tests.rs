@@ -725,3 +725,25 @@ fn file_manager_uninstall_removes_service_and_state() {
             .exists()
     );
 }
+
+#[test]
+fn portal_install_outcome_preserves_cli_report_format() {
+    let config = PathBuf::from("/tmp/portals.conf");
+    let clean = super::PortalInstallOutcome {
+        config: config.clone(),
+        restart_needed: false,
+    };
+    assert_eq!(
+        clean.cli_report(),
+        "Installed Strata as the per-user file chooser.\nConfiguration: /tmp/portals.conf"
+    );
+
+    let warned = super::PortalInstallOutcome {
+        config,
+        restart_needed: true,
+    };
+    assert_eq!(
+        warned.cli_report(),
+        "Installed Strata as the per-user file chooser.\nConfiguration: /tmp/portals.conf\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."
+    );
+}

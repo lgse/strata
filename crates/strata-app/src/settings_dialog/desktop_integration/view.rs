@@ -4,11 +4,12 @@ use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::dialog::keep_words_whole;
 use strata_core::i18n::tr;
+use strata_desktop::portal_setup::udiskie::UdiskieStatus;
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    Applying, DesktopIntegrationState, InlineMessage, PORTAL_PACKAGE_NOTE, PortalRowState,
-    UDISKIE_PACKAGE_NOTE, UdiskieRowState, apply_portal, apply_udiskie,
+    Applying, DesktopIntegrationState, InlineMessage, PORTAL_PACKAGE_NOTE, PortalPair, RowState,
+    UDISKIE_PACKAGE_NOTE, apply_portal, apply_udiskie,
 };
 use crate::{
     App, buttons, portal_offer,
@@ -17,6 +18,46 @@ use crate::{
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
 const UDISKIE_DESCRIPTION: &str = "When you plug in an encrypted drive, open Strata with the password prompt instead of udiskie's dialog. On Omarchy this edits `~/.config/udiskie/config.yml` and restarts udiskie.";
+
+struct ActionButton {
+    key: &'static str,
+    label: String,
+    variant: ButtonVariant,
+    disabled: bool,
+    on_press: fn(&mut App, &mut Tx),
+}
+
+struct ActionConfig {
+    restore_key: &'static str,
+    enable_key: &'static str,
+    enable_idle: &'static str,
+    enable_busy: &'static str,
+    on_restore: fn(&mut App, &mut Tx),
+    on_enable: fn(&mut App, &mut Tx),
+}
+
+struct RowFlags {
+    configured: bool,
+    installed: bool,
+}
+
+const PORTAL_ACTIONS: ActionConfig = ActionConfig {
+    restore_key: "settings-desktop-restore",
+    enable_key: "settings-desktop-complete",
+    enable_idle: "Complete setup",
+    enable_busy: "Completing setup…",
+    on_restore: |app, _| apply_portal(app, false),
+    on_enable: |app, _| apply_portal(app, true),
+};
+
+const UDISKIE_ACTIONS: ActionConfig = ActionConfig {
+    restore_key: "settings-udiskie-restore",
+    enable_key: "settings-udiskie-use",
+    enable_idle: "Use Strata",
+    enable_busy: "Using Strata…",
+    on_restore: |app, _| apply_udiskie(app, false),
+    on_enable: |app, _| apply_udiskie(app, true),
+};
 
 pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>) -> Option<El> {
     let state = &ctx.app.settings_dialog.desktop_integration;
@@ -68,7 +109,7 @@ fn row_container(ctx: PageCtx<'_>, title: &str, description: &str) -> El {
         )
 }
 
-fn portal_row(ctx: PageCtx<'_>, state: &PortalRowState) -> Option<El> {
+fn portal_row(ctx: PageCtx<'_>, state: &RowState<PortalPair>) -> Option<El> {
     if !ctx.search.shows_row(ctx.app, "desktop") {
         return None;
     }
@@ -102,61 +143,17 @@ fn portal_row(ctx: PageCtx<'_>, state: &PortalRowState) -> Option<El> {
     if let Some(message) = &state.message {
         content = content.child(inline_message(look, "settings-desktop-message", message));
     }
-    content = content.child(portal_actions(look, state));
+    content = content.child(row_actions(
+        look,
+        state,
+        portal_flags(state.status),
+        &PORTAL_ACTIONS,
+    ));
     ctx.search.row(ctx.app, look, "desktop", content)
 }
 
-fn portal_actions(look: &Look, state: &PortalRowState) -> El {
-    let (configured, installed) = match state.status {
-        Some((chooser, manager)) => (
-            chooser.configured
-                && manager.default
-                && manager.has_service
-                && manager.shortcuts != Some(false),
-            chooser.configured
-                || chooser.has_installation
-                || manager.default
-                || manager.has_installation
-                || manager.shortcuts == Some(true),
-        ),
-        None => (false, false),
-    };
-    let disabled = !state.known || state.busy() || portal_offer::setup_running();
-    let complete_label = match state.applying {
-        Some(Applying::Enable) => tr("Completing setup…"),
-        _ if !state.known && !state.has_error() => tr("Checking status…"),
-        _ => tr("Complete setup"),
-    };
-    let restore_label = match state.applying {
-        Some(Applying::Disable) => tr("Restoring defaults…"),
-        _ => tr("Restore default"),
-    };
-    let mut buttons_bar = actions_bar(look);
-    if state.known && installed {
-        buttons_bar = buttons_bar.child(action_button(
-            look,
-            "settings-desktop-restore",
-            restore_label,
-            ButtonVariant::Neutral,
-            disabled,
-            |app, _| apply_portal(app, false),
-        ));
-    }
-    if !configured || !state.known {
-        buttons_bar = buttons_bar.child(action_button(
-            look,
-            "settings-desktop-complete",
-            complete_label,
-            ButtonVariant::Submit,
-            disabled,
-            |app, _| apply_portal(app, true),
-        ));
-    }
-    buttons_bar
-}
-
 fn udiskie_row(ctx: PageCtx<'_>, state: &DesktopIntegrationState) -> Option<El> {
-    if !state.udiskie.available || !ctx.search.shows_row(ctx.app, "udiskie-unlock") {
+    if !state.udiskie_available || !ctx.search.shows_row(ctx.app, "udiskie-unlock") {
         return None;
     }
     let look = &ctx.app.look;
@@ -173,47 +170,108 @@ fn udiskie_row(ctx: PageCtx<'_>, state: &DesktopIntegrationState) -> Option<El> 
     if let Some(message) = &udiskie.message {
         content = content.child(inline_message(look, "settings-udiskie-message", message));
     }
-    content = content.child(udiskie_actions(look, udiskie));
+    content = content.child(row_actions(
+        look,
+        udiskie,
+        udiskie_flags(udiskie.status),
+        &UDISKIE_ACTIONS,
+    ));
     ctx.search.row(ctx.app, look, "udiskie-unlock", content)
 }
 
-fn udiskie_actions(look: &Look, state: &UdiskieRowState) -> El {
-    let (configured, installed) = match state.status {
-        Some(status) => (status.configured, status.has_installation),
-        None => (false, false),
+fn portal_flags(status: Option<PortalPair>) -> RowFlags {
+    let Some((chooser, manager)) = status else {
+        return RowFlags {
+            configured: false,
+            installed: false,
+        };
     };
-    let disabled = !state.known || state.busy() || portal_offer::setup_running();
-    let use_label = match state.applying {
-        Some(Applying::Enable) => tr("Using Strata…"),
-        _ if !state.known && !state.has_error() => tr("Checking status…"),
-        _ => tr("Use Strata"),
-    };
-    let restore_label = match state.applying {
-        Some(Applying::Disable) => tr("Restoring defaults…"),
-        _ => tr("Restore default"),
-    };
-    let mut buttons_bar = actions_bar(look);
-    if state.known && installed {
-        buttons_bar = buttons_bar.child(action_button(
+    let configured = [
+        chooser.configured,
+        manager.default,
+        manager.has_service,
+        manager.shortcuts != Some(false),
+    ]
+    .into_iter()
+    .all(|ok| ok);
+    let installed = [
+        chooser.configured,
+        chooser.has_installation,
+        manager.default,
+        manager.has_installation,
+        manager.shortcuts == Some(true),
+    ]
+    .into_iter()
+    .any(|flag| flag);
+    RowFlags {
+        configured,
+        installed,
+    }
+}
+
+fn udiskie_flags(status: Option<UdiskieStatus>) -> RowFlags {
+    match status {
+        Some(status) => RowFlags {
+            configured: status.configured,
+            installed: status.has_installation,
+        },
+        None => RowFlags {
+            configured: false,
+            installed: false,
+        },
+    }
+}
+
+fn enable_button_label<T>(state: &RowState<T>, idle: &str, busy: &str) -> String {
+    if state.applying == Some(Applying::Enable) {
+        return tr(busy);
+    }
+    if !state.known && !state.has_error() {
+        return tr("Checking status…");
+    }
+    tr(idle)
+}
+
+fn restore_button_label<T>(state: &RowState<T>) -> String {
+    if state.applying == Some(Applying::Disable) {
+        tr("Restoring defaults…")
+    } else {
+        tr("Restore default")
+    }
+}
+
+fn row_disabled<T>(state: &RowState<T>) -> bool {
+    !state.known || state.busy() || portal_offer::setup_running()
+}
+
+fn row_actions<T>(look: &Look, state: &RowState<T>, flags: RowFlags, config: &ActionConfig) -> El {
+    let disabled = row_disabled(state);
+    let mut bar = actions_bar(look);
+    if state.known && flags.installed {
+        bar = bar.child(action_button(
             look,
-            "settings-udiskie-restore",
-            restore_label,
-            ButtonVariant::Neutral,
-            disabled,
-            |app, _| apply_udiskie(app, false),
+            ActionButton {
+                key: config.restore_key,
+                label: restore_button_label(state),
+                variant: ButtonVariant::Neutral,
+                disabled,
+                on_press: config.on_restore,
+            },
         ));
     }
-    if !configured || !state.known {
-        buttons_bar = buttons_bar.child(action_button(
+    if !flags.configured || !state.known {
+        bar = bar.child(action_button(
             look,
-            "settings-udiskie-use",
-            use_label,
-            ButtonVariant::Submit,
-            disabled,
-            |app, _| apply_udiskie(app, true),
+            ActionButton {
+                key: config.enable_key,
+                label: enable_button_label(state, config.enable_idle, config.enable_busy),
+                variant: ButtonVariant::Submit,
+                disabled,
+                on_press: config.on_enable,
+            },
         ));
     }
-    buttons_bar
+    bar
 }
 
 fn indicator_list(look: &Look, items: &[(&'static str, &'static str, Option<bool>)]) -> El {
@@ -277,7 +335,7 @@ pub(super) fn indicator_description(name: &str, configured: bool) -> String {
 
 fn inline_message(look: &Look, key: &'static str, message: &InlineMessage) -> El {
     let kit = &look.kit;
-    let color = if message.is_error {
+    let color = if message.is_error() {
         kit.c.danger.fg
     } else {
         kit.c.text_muted
@@ -303,18 +361,11 @@ fn actions_bar(look: &Look) -> El {
         .items_center()
 }
 
-fn action_button(
-    look: &Look,
-    key: &'static str,
-    label: String,
-    variant: ButtonVariant,
-    disabled: bool,
-    on_press: fn(&mut App, &mut Tx),
-) -> El {
-    let button = Button::new(label)
-        .variant(variant)
-        .disabled(disabled)
-        .on_press_tx(on_press)
+fn action_button(look: &Look, spec: ActionButton) -> El {
+    let button = Button::new(spec.label)
+        .variant(spec.variant)
+        .disabled(spec.disabled)
+        .on_press_tx(spec.on_press)
         .build(&look.kit);
-    buttons::on_return(key, button)
+    buttons::on_return(spec.key, button)
 }

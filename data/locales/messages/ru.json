@@ -453,6 +453,7 @@
   "Install %{package} or your distribution's equivalent.": "Установите %{package} или аналогичный пакет вашего дистрибутива.",
   "Install Strata v%{value1}": "Установить Strata v%{value1}",
   "Installed Strata as the encrypted-volume unlock handler.\nConfiguration: %{path}": "Strata установлен как обработчик разблокировки зашифрованных томов.\nКонфигурация: %{path}",
+  "Installed Strata as the per-user file chooser.\nConfiguration: %{path}": "Strata установлен как средство выбора файлов для текущего пользователя.\nКонфигурация: %{path}",
   "Installed by %{manager} as %{package}.": "Установлено через %{manager} как %{package}.",
   "Installed by %{manager}.": "Установлено через %{manager}.",
   "Installing update…": "Установка обновления…",

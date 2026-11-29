@@ -39,6 +39,40 @@ const FILE_MANAGER_STATE_FILE: &str = "state.toml";
 const INODE_DIRECTORY: &str = "inode/directory";
 
 pub const PACKAGE_PROVIDED: &str = "The package that installed this build provides its desktop integrations. Configure them in your system configuration instead.";
+const PORTAL_RESTART_WARNING: &str = "Could not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing.";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PortalInstallOutcome {
+    pub config: PathBuf,
+    pub restart_needed: bool,
+}
+
+impl PortalInstallOutcome {
+    pub fn localized_message(&self) -> String {
+        let summary = rust_i18n::t!(
+            "Installed Strata as the per-user file chooser.\nConfiguration: %{path}",
+            path = self.config.display()
+        )
+        .into_owned();
+        if self.restart_needed {
+            format!("{summary}\n{}", crate::i18n::tr(PORTAL_RESTART_WARNING))
+        } else {
+            summary
+        }
+    }
+
+    fn cli_report(&self) -> String {
+        let mut report = format!(
+            "Installed Strata as the per-user file chooser.\nConfiguration: {}",
+            self.config.display()
+        );
+        if self.restart_needed {
+            report.push('\n');
+            report.push_str(PORTAL_RESTART_WARNING);
+        }
+        report
+    }
+}
 
 fn require_runtime_integrations() -> Result<(), String> {
     if crate::build_info::runtime_integrations_enabled() {
@@ -48,7 +82,7 @@ fn require_runtime_integrations() -> Result<(), String> {
     }
 }
 
-pub fn install() -> Result<String, String> {
+pub fn install_outcome() -> Result<PortalInstallOutcome, String> {
     require_runtime_integrations()?;
     let executable = crate::services::installed_executable().map_err(|error| {
         rust_i18n::t!(
@@ -60,12 +94,15 @@ pub fn install() -> Result<String, String> {
     let context = SetupContext::from_environment()?;
     let config = install_at(&context, &executable)?;
     dismiss_prompt_at(&context)?;
-    let restart_warning = refresh_portals();
-    Ok(format!(
-        "Installed Strata as the per-user file chooser.\nConfiguration: {}{}",
-        config.display(),
-        restart_warning
-    ))
+    let restart_needed = !refresh_portals().is_empty();
+    Ok(PortalInstallOutcome {
+        config,
+        restart_needed,
+    })
+}
+
+pub fn install() -> Result<String, String> {
+    install_outcome().map(|outcome| outcome.cli_report())
 }
 
 pub fn uninstall() -> Result<String, String> {
@@ -1259,13 +1296,15 @@ fn path_error(action: &str, path: &Path, error: io::Error) -> String {
 }
 
 fn refresh_portals() -> &'static str {
-    let backend_stopped = run_trusted("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]);
-    let dbus_reloaded = reload_dbus_config();
-    let portal_restarted = run_trusted(
-        "systemctl",
-        &["--user", "restart", "xdg-desktop-portal.service"],
-    );
-    if backend_stopped && dbus_reloaded && portal_restarted {
+    let steps = [
+        run_trusted("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]),
+        reload_dbus_config(),
+        run_trusted(
+            "systemctl",
+            &["--user", "restart", "xdg-desktop-portal.service"],
+        ),
+    ];
+    if steps.into_iter().all(|ok| ok) {
         ""
     } else {
         "\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."
