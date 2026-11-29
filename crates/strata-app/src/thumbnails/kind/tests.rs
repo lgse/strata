@@ -30,7 +30,8 @@ fn a_file_gets_the_renderer_its_extension_names() {
 }
 
 #[test]
-fn only_plain_images_and_appimages_are_light() {
+fn only_camera_plain_images_and_appimages_are_light() {
+    assert!(!Kind::Camera.heavy());
     assert!(!Kind::Image.heavy());
     assert!(!Kind::AppImage.heavy());
     for kind in [Kind::Pdf, Kind::Video, Kind::RenderedModel, Kind::RawImage] {

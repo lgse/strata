@@ -4,20 +4,25 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     hash::{BuildHasher, Hasher, RandomState},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::OnceLock,
-    time::UNIX_EPOCH,
 };
 
+use gio::prelude::FileExt;
 use strata_components::{contract::ThumbKey, thumbnails::Outcome};
 use strata_core::model::FileEntry;
 use strata_fs::adapters::thumbnail_cache;
-use strata_preview::sandbox::{
-    Cancellation,
-    browser::{self, Thumbnail},
-    metadata::MediaMetadata,
+use strata_preview::{
+    sandbox::{
+        Cancellation,
+        browser::{self, Thumbnail},
+        metadata::MediaMetadata,
+    },
+    services::camera_preview,
 };
 
+mod camera;
 mod kind;
 mod viewer;
 
@@ -26,22 +31,112 @@ use kind::Kind;
 use crate::listing::known;
 pub(crate) use viewer::Viewer;
 
-pub(crate) fn classify(entry: &FileEntry) -> (Option<ThumbKey>, bool) {
-    if entry.is_directory() {
-        return (None, false);
+/// How a file's thumbnail is produced, if it can have one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Source {
+    /// A local path: native file, physical Trash file, or GVfs FUSE mirror.
+    File(PathBuf),
+    /// A camera or MTP URI whose thumbnail is fetched through GIO's `preview::icon`.
+    Camera(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Target {
+    pub(crate) source: Source,
+    pub(crate) kind: Kind,
+}
+
+pub(crate) fn target(entry: &FileEntry) -> Option<Target> {
+    resolve_target(entry, remote_mirror_path)
+}
+
+fn remote_mirror_path(uri: &str) -> Option<PathBuf> {
+    gio::File::for_uri(uri).path()
+}
+
+fn resolve_target(
+    entry: &FileEntry,
+    mirror: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<Target> {
+    // Directories never get thumbnails, and a thumbnail of a root-only file
+    // would persist in the user's shared cache.
+    if entry.is_directory() || entry.location.is_administrator() {
+        return None;
     }
-    let Some(path) = entry.location.native_path() else {
+    if let Some(path) = entry.local_thumbnail_path() {
+        let name = entry
+            .location
+            .native_path()
+            .unwrap_or_else(|| Path::new(&entry.display_name));
+        let kind = kind::of(name)?;
+        return Some(Target {
+            source: Source::File(path.to_path_buf()),
+            kind,
+        });
+    }
+    remote_target(entry, mirror)
+}
+
+fn remote_target(
+    entry: &FileEntry,
+    mirror: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<Target> {
+    let uri = entry.location.uri_value()?;
+    let backend = entry.location.backend_name();
+    if backend == "gphoto2" {
+        let supported =
+            kind::of(Path::new(&entry.native_name)).is_some_and(|kind| kind != Kind::RenderedModel);
+        return supported.then(|| Target {
+            source: Source::Camera(uri.to_owned()),
+            kind: Kind::Camera,
+        });
+    }
+    // Trash entries without a validated local `thumbnail_path` stay on their fallback icon.
+    if backend == "trash" {
+        return None;
+    }
+    // GVfs FUSE paths are render inputs only; navigation retains the URI identity.
+    let kind = kind::of(Path::new(&entry.display_name))?;
+    if kind == Kind::RenderedModel {
+        return None;
+    }
+    if let Some(path) = mirror(uri) {
+        return Some(Target {
+            source: Source::File(path),
+            kind,
+        });
+    }
+    (backend == "mtp").then(|| Target {
+        source: Source::Camera(uri.to_owned()),
+        kind: Kind::Camera,
+    })
+}
+
+pub(crate) fn classify(entry: &FileEntry) -> (Option<ThumbKey>, bool) {
+    classify_with(entry, remote_mirror_path)
+}
+
+fn classify_with(
+    entry: &FileEntry,
+    mirror: impl FnOnce(&str) -> Option<PathBuf>,
+) -> (Option<ThumbKey>, bool) {
+    let Some(target) = resolve_target(entry, mirror) else {
         return (None, false);
     };
-    let Some(kind) = kind::of(path) else {
-        return (None, false);
+    let (tag, identity) = match entry.location.native_path() {
+        Some(path) => (0_u8, path.as_os_str().as_encoded_bytes()),
+        None => (
+            1_u8,
+            entry.location.uri_value().unwrap_or_default().as_bytes(),
+        ),
     };
     let key = hash_thumb_key(
-        path.as_os_str().as_encoded_bytes(),
+        tag,
+        identity,
         known(&entry.modified_unix_seconds),
         known(&entry.size),
     );
-    (Some(ThumbKey::new(key)), kind == Kind::RenderedModel)
+    (Some(ThumbKey::new(key)), target.kind == Kind::RenderedModel)
 }
 
 fn thumb_seed() -> u64 {
@@ -49,11 +144,11 @@ fn thumb_seed() -> u64 {
     *SEED.get_or_init(|| RandomState::new().build_hasher().finish())
 }
 
-/// Fast word-at-a-time 64-bit hash over raw path bytes plus optional `(mtime, size)`.
-fn hash_thumb_key(path_bytes: &[u8], modified: Option<i64>, size: Option<u64>) -> u64 {
+/// Fast word-at-a-time 64-bit hash over location bytes plus optional `(mtime, size)`.
+fn hash_thumb_key(tag: u8, identity: &[u8], modified: Option<i64>, size: Option<u64>) -> u64 {
     const K: u64 = 0x517cc1b727220a95;
-    let mut h = thumb_seed();
-    let (chunks, rem) = path_bytes.as_chunks::<8>();
+    let mut h = (thumb_seed().rotate_left(5) ^ u64::from(tag)).wrapping_mul(K);
+    let (chunks, rem) = identity.as_chunks::<8>();
     for &chunk in chunks {
         let word = u64::from_ne_bytes(chunk);
         h = (h.rotate_left(5) ^ word).wrapping_mul(K);
@@ -83,7 +178,7 @@ fn hash_thumb_key(path_bytes: &[u8], modified: Option<i64>, size: Option<u64>) -
 
 /// One thumbnail to make.
 pub(crate) struct Job {
-    pub(crate) path: PathBuf,
+    pub(crate) target: Target,
     /// The long edge, in pixels, the result may have at most.
     pub(crate) edge: u32,
     pub(crate) cancellation: Cancellation,
@@ -110,7 +205,6 @@ const QUEUED: usize = 64;
 
 struct Queued {
     job: Job,
-    kind: Kind,
     modified: Option<i64>,
 }
 
@@ -135,6 +229,19 @@ thread_local! {
 }
 
 impl Pool {
+    fn enqueue(&mut self, job: Job) {
+        let is_camera = matches!(job.target.source, Source::Camera(_));
+        let queued = Queued {
+            job,
+            modified: None,
+        };
+        if is_camera {
+            self.renders.push_back(queued);
+        } else {
+            self.reads.push_back(queued);
+        }
+    }
+
     fn next(&mut self, limit: usize) -> Option<Start> {
         self.next_read()
             .map(Start::Read)
@@ -166,11 +273,11 @@ impl Pool {
             .retain(|queued| !queued.job.cancellation.is_cancelled());
         let heavy_room = self.heavy < limit.saturating_sub(1).max(1);
         let index = self.renders.iter().position(|queued| {
-            (queued.kind != Kind::RenderedModel || !self.model)
-                && (!queued.kind.heavy() || heavy_room)
+            let kind = queued.job.target.kind;
+            (kind != Kind::RenderedModel || !self.model) && (!kind.heavy() || heavy_room)
         })?;
         let queued = self.renders.remove(index)?;
-        self.count(queued.kind, true);
+        self.count(queued.job.target.kind, true);
         Some(queued)
     }
 
@@ -202,18 +309,9 @@ pub(crate) fn room() -> usize {
     POOL.with_borrow(|pool| pool.room(limit))
 }
 
-/// Queues `job`, and starts what the limits allow. A file no renderer takes fails at once.
+/// Queues `job`, and starts what the limits allow.
 pub(crate) fn submit(job: Job) {
-    let Some(kind) = kind::of(&job.path) else {
-        (job.done)(Outcome::Failed.into());
-        return;
-    };
-    let queued = Queued {
-        job,
-        kind,
-        modified: None,
-    };
-    POOL.with_borrow_mut(|pool| pool.reads.push_back(queued));
+    POOL.with_borrow_mut(|pool| pool.enqueue(job));
     start();
 }
 
@@ -237,7 +335,12 @@ enum Looked {
 }
 
 async fn read(mut queued: Queued) {
-    let path = queued.job.path.clone();
+    let Source::File(path) = &queued.job.target.source else {
+        POOL.with_borrow_mut(|pool| pool.read(Some(queued)));
+        start();
+        return;
+    };
+    let path = path.clone();
     let edge = queued.job.edge;
     let cancellation = queued.job.cancellation.clone();
     let looked = gio::spawn_blocking(move || look_up(&path, edge, &cancellation))
@@ -256,33 +359,85 @@ async fn read(mut queued: Queued) {
     start();
 }
 
+struct FileRender {
+    path: PathBuf,
+    kind: Kind,
+    modified: Option<i64>,
+    edge: u32,
+    cancellation: Cancellation,
+}
+
 async fn render(queued: Queued) {
-    let Queued {
-        job,
-        kind,
-        modified,
-    } = queued;
+    let Queued { job, modified } = queued;
     let Job {
-        path,
+        target,
         edge,
         cancellation,
         done,
     } = job;
-    let made = gio::spawn_blocking(move || {
+    let kind = target.kind;
+    let made = match target.source {
+        Source::File(path) => {
+            render_file(FileRender {
+                path,
+                kind,
+                modified,
+                edge,
+                cancellation,
+            })
+            .await
+        }
+        Source::Camera(uri) => render_camera(uri, edge, cancellation).await,
+    };
+    POOL.with_borrow_mut(|pool| pool.count(kind, false));
+    done(made);
+    start();
+}
+
+async fn render_file(request: FileRender) -> Made {
+    let FileRender {
+        path,
+        kind,
+        modified,
+        edge,
+        cancellation,
+    } = request;
+    gio::spawn_blocking(move || {
         if cancellation.is_cancelled() {
             return Outcome::Stopped.into();
         }
         let rendered = kind::render(&path, kind, &cancellation);
+        if cancellation.is_cancelled() {
+            return Outcome::Stopped.into();
+        }
         if let (Ok(rendered), Some(mtime)) = (&rendered, modified) {
             thumbnail_cache::store(&path, mtime, &rendered.png);
         }
         made(rendered, edge)
     })
     .await
-    .unwrap_or_else(|_| Outcome::Failed.into());
-    POOL.with_borrow_mut(|pool| pool.count(kind, false));
-    done(made);
-    start();
+    .unwrap_or_else(|_| Outcome::Failed.into())
+}
+
+fn uri_is_gphoto2(uri: &str) -> bool {
+    glib::Uri::parse_scheme(uri).is_some_and(|scheme| scheme.eq_ignore_ascii_case("gphoto2"))
+}
+
+async fn render_camera(uri: String, edge: u32, cancellation: Cancellation) -> Made {
+    let _preview_turn = uri_is_gphoto2(&uri).then(|| camera_preview::begin(&uri));
+    let rendered = camera::render(&uri, &cancellation).await;
+    if cancellation.is_cancelled() {
+        return Outcome::Stopped.into();
+    }
+    match rendered {
+        Ok(png) => gio::spawn_blocking(move || decode(&png, edge).into())
+            .await
+            .unwrap_or_else(|_| Outcome::Failed.into()),
+        Err(error) => {
+            tracing::debug!(%error, "no camera thumbnail");
+            Outcome::Failed.into()
+        }
+    }
 }
 
 /// `path`'s thumbnail from the shared cache, at most `edge` pixels on its long side.
@@ -290,11 +445,7 @@ fn look_up(path: &Path, edge: u32, cancellation: &Cancellation) -> Looked {
     if cancellation.is_cancelled() {
         return Looked::Done(Outcome::Stopped);
     }
-    let modified = std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_secs()).ok());
+    let modified = std::fs::metadata(path).ok().map(|meta| meta.mtime());
     match modified.and_then(|mtime| thumbnail_cache::lookup(path, mtime)) {
         Some(png) => {
             tracing::debug!("browser thumbnail disk hit");

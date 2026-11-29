@@ -478,14 +478,9 @@ pub(crate) fn limits(preferences: &strata_desktop::settings::Preferences) -> Sea
     }
 }
 
-/// The local path of filter result `id`, for thumbnails of hits not in an open browser column.
-pub(crate) fn native_path(app: &App, id: EntryId) -> Option<PathBuf> {
-    app.filter
-        .found
-        .get(&id)?
-        .location
-        .native_path()
-        .map(std::path::Path::to_path_buf)
+/// The entry for filter result `id`, for thumbnails of hits not in an open browser column.
+pub(crate) fn entry(app: &App, id: EntryId) -> Option<&FileEntry> {
+    app.filter.found.get(&id)
 }
 
 fn build_hits(

@@ -6,8 +6,10 @@ use strata_components::{
 };
 use strata_preview::sandbox::Cancellation;
 
-use super::{Job, Kind, Pool, Queued, READERS, Start, Viewer, decode, made};
+use super::{Job, Kind, Pool, Queued, READERS, Source, Start, Target, Viewer, decode, made};
 use crate::slots::Inbox;
+
+mod non_native;
 
 fn photo() -> ListSource {
     let mut entry = ListEntry::new(EntryId::new(1), "photo.png", EntryKind::File, "");
@@ -95,14 +97,17 @@ fn a_failed_render_leaves_the_icon_and_is_not_asked_again() {
 }
 
 fn queued(kind: Kind) -> Queued {
+    let source = match kind {
+        Kind::Camera => Source::Camera("gphoto2://camera/DCIM/IMG_0001.JPG".into()),
+        _ => Source::File("file".into()),
+    };
     Queued {
         job: Job {
-            path: "file".into(),
+            target: Target { source, kind },
             edge: 64,
             cancellation: Cancellation::default(),
             done: Box::new(|_| {}),
         },
-        kind,
         modified: None,
     }
 }
@@ -249,7 +254,7 @@ fn the_pool_starts_what_its_limits_allow() {
         assert_eq!(pool.room(case.limit), case.room, "{}: room", case.name);
         let started = pool.next(case.limit).map(|start| match start {
             Start::Read(_) => Started::Read,
-            Start::Render(queued) => Started::Render(queued.kind),
+            Start::Render(queued) => Started::Render(queued.job.target.kind),
         });
         assert_eq!(started, case.starts, "{}", case.name);
     }
