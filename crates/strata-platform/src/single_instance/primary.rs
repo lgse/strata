@@ -34,6 +34,7 @@ pub struct Options {
     pub file_manager1: bool,
     pub actions: Vec<String>,
     /// Tests only: the name to ask for instead of `org.freedesktop.FileManager1`.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub file_manager1_name: Option<String>,
 }
@@ -46,6 +47,7 @@ impl Default for Options {
             service: false,
             file_manager1: false,
             actions: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
             file_manager1_name: None,
         }
     }
@@ -186,12 +188,15 @@ fn serve(
         }
     };
     runtime.block_on(async move {
+        #[cfg(any(test, feature = "test-support"))]
         let extra = options.file_manager1.then(|| {
             options
                 .file_manager1_name
                 .clone()
                 .unwrap_or_else(|| FILE_MANAGER1.to_owned())
         });
+        #[cfg(not(any(test, feature = "test-support")))]
+        let extra = options.file_manager1.then(|| FILE_MANAGER1.to_owned());
         let in_flight = Arc::new(InFlight::default());
         let setup = tokio::time::timeout(
             options.bus_timeout,

@@ -2,8 +2,10 @@
 
 //! Foreign parenting shim for XDG portal dialogs (`wayland:<xdg-foreign>` / `x11:<xid>`).
 //!
-//! Rune lacks transient-for parenting, a pre-map native window hook (on X11, windows must be
-//! created hidden and shown from `on_window`), and `xdg_toplevel` access for Wayland modality.
+//! Rune lacks transient-for parenting to another app's exported window handle, a pre-map native
+//! window hook (on X11, windows must be created hidden and shown from `on_window`), and
+//! `xdg_toplevel` access for Wayland modality
+//! ([anomalyco/rune#524](https://github.com/anomalyco/rune/issues/524)).
 //!
 //! Call [`release`] from `on_close` and [`shutdown`] on the UI thread before the event loop
 //! ends (or from `App::on_display_close`) so `zxdg_imported_v2` handles tear down while winit's
@@ -27,6 +29,7 @@ pub use parent::{MAX_WAYLAND_HANDLE, Parent, ParseError, WaylandHandle, Xid};
 pub struct Options<S> {
     modal: bool,
     on_lost: Option<fn(&mut S, &mut Tx)>,
+    #[cfg(any(test, feature = "test-support"))]
     test: wayland::Test,
 }
 
@@ -36,6 +39,7 @@ impl<S> Options<S> {
         Options {
             modal: true,
             on_lost: None,
+            #[cfg(any(test, feature = "test-support"))]
             test: wayland::Test::default(),
         }
     }
@@ -50,6 +54,7 @@ impl<S> Options<S> {
         self
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn as_if_no_shared_display(mut self) -> Self {
         self.test.as_if_no_shared_display = true;
@@ -106,7 +111,13 @@ pub fn apply<S: 'static>(
                 let app = app.clone();
                 Box::new(move || app.update(f)) as wayland::Lost
             });
-            wayland::apply(window, handle, lost, options.test)
+            wayland::apply(
+                window,
+                handle,
+                lost,
+                #[cfg(any(test, feature = "test-support"))]
+                options.test,
+            )
         }
         Parent::X11(_) => {
             wayland::release(window.key());
@@ -122,7 +133,7 @@ pub fn apply<S: 'static>(
 pub fn release(window_key: &str) -> bool {
     let had = wayland::release(window_key);
     if let Some(t) = crate::transfer::Transfer::current() {
-        t.detach(window_key);
+        t.detach_for(window_key, crate::transfer::windows::FOREIGN_PARENT);
     }
     had
 }

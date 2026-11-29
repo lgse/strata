@@ -114,6 +114,7 @@ impl Control {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn provoke_protocol_error(&self, qh: &QueueHandle<State>) {
         match self {
             Control::Ext(m, d) => {

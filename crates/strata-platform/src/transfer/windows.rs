@@ -4,6 +4,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rune::WindowHandle;
 
+/// Bitmask of shims holding an entry for a window key.
+pub(crate) const DIRECT: u8 = 1 << 0;
+#[cfg(feature = "dnd")]
+pub(crate) const DND: u8 = 1 << 1;
+#[cfg(feature = "clipboard")]
+pub(crate) const CLIPBOARD: u8 = 1 << 2;
+#[cfg(feature = "foreign-parent")]
+pub(crate) const FOREIGN_PARENT: u8 = 1 << 3;
+
 /// What the list needs of a window: [`WindowHandle`], or a test's stand-in.
 pub(crate) trait Window: Clone + Send + 'static {
     fn key(&self) -> &str;
@@ -21,8 +30,13 @@ impl Window for WindowHandle {
     }
 }
 
+struct Entry<W> {
+    window: W,
+    owners: u8,
+}
+
 pub(crate) struct Windows<W: Window = WindowHandle> {
-    entries: Mutex<Vec<W>>,
+    entries: Mutex<Vec<Entry<W>>>,
 }
 
 impl<W: Window> Default for Windows<W> {
@@ -34,32 +48,52 @@ impl<W: Window> Default for Windows<W> {
 }
 
 impl<W: Window> Windows<W> {
-    fn lock(&self) -> MutexGuard<'_, Vec<W>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<Entry<W>>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(test)]
     pub(crate) fn attach(&self, window: W) {
+        self.attach_owner(window, DIRECT);
+    }
+
+    pub(crate) fn attach_owner(&self, window: W, owner: u8) {
         {
             let mut entries = self.lock();
-            entries.retain(|w| w.key() != window.key());
-            entries.push(window);
+            if let Some(existing) = entries.iter_mut().find(|e| e.window.key() == window.key()) {
+                existing.window = window;
+                existing.owners |= owner;
+            } else {
+                entries.push(Entry {
+                    window,
+                    owners: owner,
+                });
+            }
         }
         self.prune();
     }
 
-    /// Drops the window keyed `key`: it closed. True if it was attached.
-    #[cfg_attr(
-        not(any(test, feature = "foreign-parent")),
-        expect(dead_code, reason = "P4 detaches a window as it closes")
-    )]
+    #[cfg(test)]
     pub(crate) fn detach(&self, key: &str) -> bool {
+        self.detach_owner(key, DIRECT)
+    }
+
+    /// Drops `owner`'s claim on `key`, removing the window once no owner holds it.
+    pub(crate) fn detach_owner(&self, key: &str, owner: u8) -> bool {
         let mut entries = self.lock();
-        let before = entries.len();
-        entries.retain(|w| w.key() != key);
-        entries.len() != before
+        let Some(pos) = entries.iter().position(|e| e.window.key() == key) else {
+            return false;
+        };
+        let had = entries[pos].owners & owner != 0;
+        entries[pos].owners &= !owner;
+        if entries[pos].owners == 0 {
+            entries.remove(pos);
+        }
+        had
     }
 
     /// The windows currently tracked.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn len(&self) -> usize {
         self.lock().len()
     }
@@ -68,12 +102,12 @@ impl<W: Window> Windows<W> {
     pub(crate) fn find(&self, f: impl Fn(&W) -> bool) -> Option<String> {
         self.lock()
             .iter()
-            .find(|w| f(w))
-            .map(|w| w.key().to_owned())
+            .find(|e| f(&e.window))
+            .map(|e| e.window.key().to_owned())
     }
 
     pub(crate) fn prune(&self) {
-        self.lock().retain(Window::is_open);
+        self.lock().retain(|e| e.window.is_open());
     }
 }
 

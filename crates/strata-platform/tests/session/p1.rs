@@ -1189,3 +1189,62 @@ fn wayland_without_any_route_dnd_alone_stays_unsupported() {
     let error = v["error"].as_str().unwrap_or_default();
     assert!(error.contains("unsupported"), "{v}");
 }
+
+// ---- window detach on close ----
+
+fn closing_second_window_detaches_from_dnd_and_transfer(display: Display) {
+    let s = Session::start();
+    let demo = Demo::start(&s, display, true);
+    let mark = demo.app.line_count();
+    demo.app
+        .send_line(&json!({ "cmd": "counts", "window": "main" }).to_string());
+    let (_, counts) = demo.wait(mark, "counts", |v| v["ev"] == "counts");
+    assert_eq!(counts["dnd_windows"], 2, "{counts}");
+    assert_eq!(counts["p0_windows"], 2, "{counts}");
+
+    let second = demo.window(&s, "second");
+    let mark = demo.app.line_count();
+    s.sway_command(&format!("[con_id={}] kill", second.id));
+    let (_, closed) = demo.wait(mark, "the second window detaching", |v| {
+        v["ev"] == "closed" && v["window"] == "second"
+    });
+    assert_eq!(closed["detached"], true, "{closed}");
+    assert_eq!(closed["dnd_windows"], 1, "{closed}");
+    assert_eq!(closed["p0_windows"], 1, "{closed}");
+
+    // The remaining window still receives drops cleanly after the second closed.
+    let (peer, from) = peer_beside(&s, display, &demo);
+    demo.zone(Some("main"), json!({ "mimes": [URI_LIST] }));
+    press_on_peer(&s, &peer, &from);
+    let drop_mark = demo.app.line_count();
+    peer.drag_start(
+        &[Offer::text(URI_LIST, "file:///tmp/p1/after-close\r\n")],
+        &[Action::Copy],
+    );
+    s.input().path(demo.at(&s, "main", "zone", 0.5, 0.5));
+    demo.wait(drop_mark, "main hovered", |v| {
+        v["ev"] == "hover" && v["window"] == "main" && v["state"] != "left"
+    });
+    s.input().button(false);
+    let (_, dropped) = demo.wait(drop_mark, "main dropped", |v| {
+        v["ev"] == "drop" && v["window"] == "main"
+    });
+    assert_eq!(
+        dropped["items"][0]["fnv1a64"],
+        fnv1a64(b"file:///tmp/p1/after-close\r\n"),
+        "{dropped}"
+    );
+    demo.quit();
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn wayland_closing_a_window_detaches_from_dnd_and_transfer() {
+    closing_second_window_detaches_from_dnd_and_transfer(Display::Wayland);
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn x11_closing_a_window_detaches_from_dnd_and_transfer() {
+    closing_second_window_detaches_from_dnd_and_transfer(Display::X11);
+}

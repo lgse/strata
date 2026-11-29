@@ -21,6 +21,7 @@ mod probe {
     use rune::{col, text};
     use serde_json::{Value, json};
     use strata_platform::foreign_parent::{self, Options, Outcome, Parent};
+    #[cfg(feature = "test-support")]
     use strata_platform::transfer::Transfer;
 
     static AS_IF_OLD: AtomicBool = AtomicBool::new(false);
@@ -66,7 +67,14 @@ mod probe {
     }
 
     fn p0_windows() -> Option<usize> {
-        Transfer::current().map(|t| t.attached_windows())
+        #[cfg(feature = "test-support")]
+        {
+            Transfer::current().map(|t| t.attached_windows())
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            None
+        }
     }
 
     /// The outcome's variant names, for the tests to match on.
@@ -119,6 +127,7 @@ mod probe {
 
     fn options(modal: bool) -> Options<Chooser> {
         let options = Options::new().modal(modal).on_lost(on_lost);
+        #[cfg(feature = "test-support")]
         if AS_IF_OLD.load(Ordering::Relaxed) {
             return options.as_if_no_shared_display();
         }

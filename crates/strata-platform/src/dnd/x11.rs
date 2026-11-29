@@ -94,6 +94,9 @@ enum Cmd {
         key: String,
         xid: Window,
     },
+    RemoveWindow {
+        key: String,
+    },
     Status {
         serial: u64,
         accept: bool,
@@ -173,6 +176,12 @@ pub(crate) fn add_window(x: &X11, key: &str, xid: Window) {
     x.post_hook(Box::new(Cmd::AddWindow {
         key: key.to_owned(),
         xid,
+    }));
+}
+
+pub(crate) fn remove_window(x: &X11, key: &str) {
+    x.post_hook(Box::new(Cmd::RemoveWindow {
+        key: key.to_owned(),
     }));
 }
 
@@ -993,6 +1002,32 @@ impl Hook for Xdnd {
                 );
                 self.windows.retain(|_, k| *k != key);
                 self.windows.insert(xid, key);
+                cx.flush();
+            }
+            Cmd::RemoveWindow { key } => {
+                let mut removed = Vec::new();
+                self.windows.retain(|xid, k| {
+                    if *k == key {
+                        removed.push(*xid);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for xid in removed {
+                    let _ = cx.conn().delete_property(xid, a.XdndProxy);
+                }
+                if let Some(inc) = self.incoming.take_if(|i| i.key == key)
+                    && inc.drop_time.is_some()
+                {
+                    Self::message(
+                        cx,
+                        inc.source,
+                        inc.source,
+                        a.XdndFinished,
+                        [inc.target, 0, 0, 0, 0],
+                    );
+                }
                 cx.flush();
             }
             Cmd::Status {
