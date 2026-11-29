@@ -264,6 +264,13 @@ fn close_chooser(app: &mut App, tx: &mut Tx) {
     hooks(|hooks| hooks.closed.as_ref().map(|closed| closed(&token)));
 }
 
+/// Wayland has no hidden toplevel: Rune (`#2839`) defers `visible: false` creation until `show()`,
+/// which would never run `on_window`. X11 still starts hidden so `WM_TRANSIENT_FOR` lands pre-map.
+fn starts_visible() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
+}
+
 /// The chooser's own app over `state`, which shows its window once it is parented.
 fn chooser_app(request: &ChooserRequest, state_size: (f32, f32), dnd: Dnd<App>) -> rune::App<App> {
     let parent = request
@@ -272,9 +279,10 @@ fn chooser_app(request: &ChooserRequest, state_size: (f32, f32), dnd: Dnd<App>) 
         .and_then(|raw| Parent::parse(raw).ok())
         .unwrap_or(Parent::None);
     let modal = request.modal;
+    let visible = starts_visible();
     let app = super::chooser_window::chooser_app(ChooserWindow {
         size: state_size,
-        visible: false,
+        visible,
         poll: chooser_poll,
         on_close: close_chooser,
     });
@@ -284,7 +292,9 @@ fn chooser_app(request: &ChooserRequest, state_size: (f32, f32), dnd: Dnd<App>) 
         crate::dnd::attach(&dnd, window, &handle);
         let options = Options::new().modal(modal).on_lost(lost_parent);
         let _ = foreign_parent::apply(window, &handle, &parent, options);
-        window.show();
+        if !visible {
+            window.show();
+        }
     })
 }
 
