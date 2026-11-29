@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{
-    Color, Cursor, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text,
-};
+use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover};
 use strata_components::{
     controls::{
@@ -15,7 +13,10 @@ use strata_components::{
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::updater_enabled,
-    keys::{Modifiers, bindings::SETTINGS},
+    keys::{
+        Modifiers,
+        bindings::{ESCAPE_ANY, SETTINGS},
+    },
     settings::{
         CornerRoundness, MAX_PREVIEW_VIDEO_START, Preferences, ScrollbarHoverWidth, TextSize,
     },
@@ -24,7 +25,7 @@ use strata_kit::icons::IconName;
 
 use crate::{
     App, buttons,
-    commands::{Action, Call, Holds, Keys, Outcome as CommandOutcome, Situation, Stage},
+    commands::{self, Action, Call, Holds, Keys, Outcome as CommandOutcome, Situation, Stage},
     shell,
     slots::{Frame, Part, Place, Scope, Setup},
 };
@@ -820,7 +821,8 @@ fn build_compact_search_popover(
         .padding(look.space.sm)
         .focus_return(COMPACT_SEARCH_KEY)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-            if ev.key == Key::Escape {
+            let at = Situation::of(app, tx);
+            if commands::read(app, ev, &at, tx).untyped().is(ESCAPE_ANY) {
                 app.settings_dialog.search_popover_open = false;
                 tx.focus(COMPACT_SEARCH_KEY, true);
                 return true;

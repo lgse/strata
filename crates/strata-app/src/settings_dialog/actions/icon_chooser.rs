@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Color, Cursor, El, Key, KeyEvent, Tx, col, icon, row};
+use rune::{Color, Cursor, El, KeyEvent, Tx, col, icon, row};
 use rune_kit::{Placement, popover};
 use strata_core::i18n::tr;
+use strata_desktop::keys::bindings::ESCAPE_ANY;
 use strata_kit::{icons::IconName, look::Look};
 
 use super::editor::EditorSession;
 use crate::{
     App, buttons,
+    commands::{self, Situation},
     custom_actions::{ACTION_ICON_SLUGS, action_icon_glyph, is_known_action_icon},
 };
 
@@ -67,7 +69,8 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
         .gap(6.0)
         .focus_return(MORE_ICONS_BTN_KEY)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-            if ev.key == Key::Escape {
+            let at = Situation::of(app, tx);
+            if commands::read(app, ev, &at, tx).untyped().is(ESCAPE_ANY) {
                 close_popover(app, tx);
                 true
             } else {

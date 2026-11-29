@@ -247,6 +247,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         |app: &App| &app.pane_header.menu,
         |app: &mut App| &mut app.pane_header.menu,
     )
+    .name(tr("Back history"))
     .on_intent(chosen)
     .on_dismiss(|app: &mut App, _| closed(app))
     .build(app, &app.look, frame.layer);

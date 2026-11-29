@@ -992,14 +992,14 @@ fn right_clicking_a_dialog_text_field_opens_the_in_window_field_menu_and_resolve
                 "in-window field menu opens over modal dialog"
             );
             // Select All (item 3: Cut, Copy, Paste, Select All) then Copy (item 1).
-            click_element(&mut host, "field-menu-item3");
+            click_element(&mut host, "field-menu-item-select-all");
             assert!(host.runtime().find("field-menu-menu").is_none());
 
             send_key(&mut host, KeyEvent::from(Key::ContextMenu));
             host.turn();
             host.turn();
             assert!(host.runtime().find("field-menu-menu").is_some());
-            click_element(&mut host, "field-menu-item1");
+            click_element(&mut host, "field-menu-item-copy");
             assert!(
                 host.runtime().find("field-menu-menu").is_none(),
                 "Copy was enabled and closed the menu"
@@ -1010,12 +1010,12 @@ fn right_clicking_a_dialog_text_field_opens_the_in_window_field_menu_and_resolve
                 Some("smb://nas/docs")
             );
 
-            // Open again via ContextMenu key (preserving selection) and pick Cut (item 0).
+            // Open again via ContextMenu key (preserving selection) and pick Cut.
             send_key(&mut host, KeyEvent::from(Key::ContextMenu));
             host.turn();
             host.turn();
             assert!(host.runtime().find("field-menu-menu").is_some());
-            click_element(&mut host, "field-menu-item0");
+            click_element(&mut host, "field-menu-item-cut");
             assert!(
                 host.runtime().find("field-menu-menu").is_none(),
                 "Cut was enabled and closed the menu"
@@ -1026,9 +1026,9 @@ fn right_clicking_a_dialog_text_field_opens_the_in_window_field_menu_and_resolve
                 Some("smb://nas/docs")
             );
 
-            // Reopen and pick Paste (item 2) to restore the text from clipboard.
+            // Reopen and pick Paste to restore the text from clipboard.
             right_click_element(&mut host, &key);
-            click_element(&mut host, "field-menu-item2");
+            click_element(&mut host, "field-menu-item-paste");
             host.turn();
             assert_eq!(element_text(&mut host, &key), "smb://nas/docs");
 
@@ -1082,8 +1082,8 @@ fn right_clicking_the_location_bar_keeps_editing_open_and_resolves_actions() {
                 "opening the field menu did not cancel location bar editing"
             );
 
-            // Select All (item 3) then Cut (item 0) keeps editing open and moves the path to clipboard.
-            click_element(&mut host, "field-menu-item3");
+            // Select All then Cut keeps editing open and moves the path to clipboard.
+            click_element(&mut host, "field-menu-item-select-all");
             assert!(host.runtime().find("field-menu-menu").is_none());
             assert!(host.app().location.state().editing());
 
@@ -1092,7 +1092,7 @@ fn right_clicking_the_location_bar_keeps_editing_open_and_resolves_actions() {
             host.turn();
             assert!(host.runtime().find("field-menu-menu").is_some());
             assert!(host.app().location.state().editing());
-            click_element(&mut host, "field-menu-item0");
+            click_element(&mut host, "field-menu-item-cut");
             assert!(host.runtime().find("field-menu-menu").is_none());
             assert!(host.app().location.state().editing());
             assert_eq!(host.app().location.state().edit.text, "");
@@ -1101,10 +1101,10 @@ fn right_clicking_the_location_bar_keeps_editing_open_and_resolves_actions() {
                 Some(original.as_str())
             );
 
-            // Paste (item 2) restores the path and keeps editing open.
+            // Paste restores the path and keeps editing open.
             right_click_element(&mut host, "location-field");
             assert!(host.runtime().find("field-menu-menu").is_some());
-            click_element(&mut host, "field-menu-item2");
+            click_element(&mut host, "field-menu-item-paste");
             host.turn();
             assert!(host.app().location.state().editing());
             assert_eq!(host.app().location.state().edit.text, original);

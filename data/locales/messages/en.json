@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} cancels, and %{backspace} removes every key of this action.",
   "“%{group}” has no key, so this action cannot run.": "“%{group}” has no key, so this action cannot run.",
   "Custom action %{number}": "Custom action %{number}",
-  "Volume": "Volume"
+  "Volume": "Volume",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} s",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: The file provider is busy or unavailable. This action was not sent.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (at least %{accepted}/%{total} accepted)",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Job: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: The provider did not report an outcome.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: The provider disconnected before this action was sent.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying."
 }

@@ -17,7 +17,7 @@ use crate::{
     slots::{Frame, Part, Place, Setup},
 };
 
-/// The menu's key: its surface is `palette-menu-menu`, its row `palette-menu-item0`.
+/// The menu's key: its surface is `palette-menu-menu`, its row `palette-menu-item-open-containing-folder`.
 const KEY: &str = "palette-menu";
 
 /// The row's action.
@@ -58,7 +58,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         |app: &App| &app.palette.menu,
         |app: &mut App| &mut app.palette.menu,
     )
-    .name(String::new())
+    .name(tr("Context menu"))
     .on_intent(chosen)
     .build(app, &app.look, frame.layer);
     Some(menu)

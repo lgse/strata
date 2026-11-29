@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} でキャンセル、%{backspace} でこの操作のキーをすべて削除します。",
   "“%{group}” has no key, so this action cannot run.": "「%{group}」にキーがないため、この操作は実行できません。",
   "Custom action %{number}": "カスタムアクション %{number}",
-  "Volume": "音量"
+  "Volume": "音量",
+  "%{length} mm": "%{length} mm",
+  "%{seconds} s": "%{seconds} 秒",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: ファイルプロバイダーがビジー状態か利用できません。この操作は送信されませんでした。",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status}（少なくとも %{accepted}/%{total} 件を受理）",
+  "%{status} (%{accepted}/%{total})": "%{status}（%{accepted}/%{total}）",
+  "Job: %{job}": "ジョブ: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: プロバイダーから結果が報告されませんでした。",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: この操作を送信する前にプロバイダーとの接続が切れました。",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: プロバイダーとの接続が切れました。操作はすでに受理されている可能性があるため、再試行する前に状態を確認してください。"
 }

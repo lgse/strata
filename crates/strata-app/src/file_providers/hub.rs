@@ -7,6 +7,7 @@ use std::{
 };
 
 use rune::Pixels;
+use strata_core::i18n::tr;
 use strata_fs::services::file_providers::{
     self as protocol, Client, Decoration, Feedback, MenuAction, OutcomeStatus, Registration,
     Request, Update,
@@ -412,10 +413,13 @@ impl Hub {
         match pending {
             Pending::Activate(_, owner) => Some(TargetedEffect {
                 owner,
-                effect: Effect::Dialog(format!(
-                    "{}: The file provider is busy or unavailable. This action was not sent.",
-                    entry.id
-                )),
+                effect: Effect::Dialog(
+                    rust_i18n::t!(
+                        "%{provider}: The file provider is busy or unavailable. This action was not sent.",
+                        provider = entry.id
+                    )
+                    .into_owned(),
+                ),
             }),
             Pending::Query(..) | Pending::Menu(..) => None,
         }
@@ -653,21 +657,34 @@ pub(super) fn request(method: &str, paths: Vec<String>, background: bool) -> Req
 fn outcome_status(reply: &protocol::Reply) -> Option<String> {
     let outcome = reply.outcome.as_ref()?;
     let mut status = match outcome.status {
-        OutcomeStatus::Accepted => "Accepted",
-        OutcomeStatus::Rejected => "Rejected",
-        OutcomeStatus::Partial => "Partially accepted",
-        OutcomeStatus::Unknown => "Outcome unknown",
-    }
-    .to_owned();
+        OutcomeStatus::Accepted => tr("Accepted"),
+        OutcomeStatus::Rejected => tr("Rejected"),
+        OutcomeStatus::Partial => tr("Partially accepted"),
+        OutcomeStatus::Unknown => tr("Outcome unknown"),
+    };
     if let Some((accepted, total)) = outcome.accepted.zip(outcome.total) {
-        if outcome.status == OutcomeStatus::Unknown {
-            status.push_str(&format!(" (at least {accepted}/{total} accepted)"));
+        status = if outcome.status == OutcomeStatus::Unknown {
+            rust_i18n::t!(
+                "%{status} (at least %{accepted}/%{total} accepted)",
+                status = status,
+                accepted = accepted,
+                total = total
+            )
+            .into_owned()
         } else {
-            status.push_str(&format!(" ({accepted}/{total})"));
-        }
+            rust_i18n::t!(
+                "%{status} (%{accepted}/%{total})",
+                status = status,
+                accepted = accepted,
+                total = total
+            )
+            .into_owned()
+        };
     }
     if let Some(job) = &outcome.job {
-        status.push_str(&format!("\nJob: {job}"));
+        let job_line = rust_i18n::t!("Job: %{job}", job = job);
+        status.push('\n');
+        status.push_str(&job_line);
     }
     Some(status)
 }
@@ -677,23 +694,36 @@ pub(super) fn activation_summary(provider: &str, reply: protocol::Reply) -> Stri
         Some(status) => format!("{status}\n\n{}", reply.message),
         None => reply.message,
     };
-    format!(
-        "{provider}: {}",
-        if message.is_empty() {
-            "The provider did not report an outcome."
-        } else {
-            &message
-        }
-    )
+    if message.is_empty() {
+        rust_i18n::t!(
+            "%{provider}: The provider did not report an outcome.",
+            provider = provider
+        )
+        .into_owned()
+    } else {
+        rust_i18n::t!(
+            "%{provider}: %{message}",
+            provider = provider,
+            message = message
+        )
+        .into_owned()
+    }
 }
 
 pub(super) fn disconnected_message(provider_id: &str, unsent: bool) -> String {
-    let message = if unsent {
-        "The provider disconnected before this action was sent."
+    if unsent {
+        rust_i18n::t!(
+            "%{provider}: The provider disconnected before this action was sent.",
+            provider = provider_id
+        )
+        .into_owned()
     } else {
-        "The provider disconnected. The action may already have been accepted; check its state before retrying."
-    };
-    format!("{provider_id}: {message}")
+        rust_i18n::t!(
+            "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.",
+            provider = provider_id
+        )
+        .into_owned()
+    }
 }
 
 pub(super) fn activation_effect(

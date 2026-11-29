@@ -12,14 +12,17 @@ mod tests;
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{KeyEvent, Tx};
 use strata_core::i18n::tr;
-use strata_desktop::keys::{Map, bindings::OPEN_WITH};
+use strata_desktop::keys::{
+    KeyPress, Map, Modifiers,
+    bindings::{BACKSPACE, DOWN, ENTER, ESCAPE_ANY, OPEN_WITH, UP},
+};
 use strata_fs::app::BrowserEvent;
 
 use crate::{
     App,
-    commands::{Action, Holds, Keys, Stage},
+    commands::{self, Action, Holds, Keys, Situation, Stage},
     error_dialog::{self, Error},
     shell,
     slots::{Later, Listener, Part, Place, Setup},
@@ -203,17 +206,27 @@ fn search_changed(app: &mut App) {
 }
 
 fn search_key_pressed(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let composing = app
+        .open_with
+        .form
+        .as_ref()
+        .is_some_and(|form| form.search.is_composing());
+    if composing {
+        return false;
+    }
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at, tx).untyped();
     let Some(form) = app.open_with.form.as_mut() else {
         return false;
     };
-    if form.search.is_composing() {
-        return false;
-    }
-    if ev.key == Key::Escape {
+    if press.is(ESCAPE_ANY) {
         return handle_search_escape(form, tx);
     }
-    if ev.mods == Mods::default() && matches!(ev.key, Key::Down | Key::Up) {
-        return step_from_search(form, ev.key == Key::Down, tx);
+    if press.is(DOWN) {
+        return step_from_search(form, true, tx);
+    }
+    if press.is(UP) {
+        return step_from_search(form, false, tx);
     }
     false
 }
@@ -255,20 +268,24 @@ fn activate_row(app: &mut App, index: usize) {
 }
 
 fn list_key_pressed(app: &mut App, index: usize, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let plain = ev.mods == Mods::default();
-    if ev.key == Key::Enter && plain {
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at, tx).untyped();
+    if press.is(ENTER) {
         if !tx.key_repeat() {
             submit(app, tx);
         }
         return true;
     }
-    if ev.key == Key::Escape {
+    if press.is(ESCAPE_ANY) {
         return handle_list_escape(app, tx);
     }
-    if plain && matches!(ev.key, Key::Up | Key::Down) {
-        return step_focused_row(app, index, ev.key == Key::Down, tx);
+    if press.is(DOWN) {
+        return step_focused_row(app, index, true, tx);
     }
-    redirect_list_typing(app, ev, tx)
+    if press.is(UP) {
+        return step_focused_row(app, index, false, tx);
+    }
+    redirect_list_typing(app, &press, tx)
 }
 
 fn handle_list_escape(app: &mut App, tx: &mut Tx) -> bool {
@@ -309,32 +326,21 @@ fn step_focused_row(app: &mut App, index: usize, down: bool, tx: &mut Tx) -> boo
     true
 }
 
-fn has_command_modifier(mods: Mods) -> bool {
-    [mods.ctrl, mods.cmd, mods.alt, mods.logo]
-        .into_iter()
-        .any(|held| held)
-}
-
-fn redirect_list_typing(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if has_command_modifier(ev.mods) {
-        return false;
-    }
+fn redirect_list_typing(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
     let Some(form) = app.open_with.form.as_mut() else {
         return false;
     };
     let generation = form.generation;
-    match &ev.key {
-        Key::Backspace => {
-            let mut next = form.search.text.clone();
-            next.pop();
-            form.search.replace_text(next);
-        }
-        Key::Text(ch) if !ch.chars().any(char::is_control) => {
-            let mut next = form.search.text.clone();
-            next.push_str(ch);
-            form.search.replace_text(next);
-        }
-        _ => return false,
+    if press.is(BACKSPACE.ignoring(Modifiers::SHIFT_MASK)) {
+        let mut next = form.search.text.clone();
+        next.pop();
+        form.search.replace_text(next);
+    } else if let Some(ch) = press.text() {
+        let mut next = form.search.text.clone();
+        next.push(ch);
+        form.search.replace_text(next);
+    } else {
+        return false;
     }
     form.search.focused = true;
     form.sync_selection();

@@ -123,3 +123,67 @@ fn each_button_goes_where_gtks_does_and_a_held_back_leaves_the_next_click_alone(
         shows(&mut host, &root, "Space on Back after the held press");
     });
 }
+
+#[test]
+fn localized_selection_announcement_and_menu_names_propagate_in_french() {
+    crate::test_support::view::hosted_with(
+        MODULE,
+        "icons",
+        "language = \"fr\"\n".to_owned(),
+        "localized_selection_announcement_and_menu_names_propagate_in_french",
+        |mut host| {
+            let folder = crate::test_support::fixture();
+            let root = Location::local(folder.path());
+            let docs = Location::local(folder.path().join("documents"));
+            host.app().open(docs.clone());
+            shows(&mut host, &docs, "documents");
+            host.app().open(root.clone());
+            shows(&mut host, &root, "root");
+
+            // Select all entries and verify Collection's live-region status uses French, not English.
+            host.app().browser().select_all(0);
+            idle(&mut host);
+            let count = host.app().browser().selected_entries().len();
+            assert!(count > 1, "expected multiple entries selected");
+            let expected_status = rust_i18n::t!(
+                "%{items} selected",
+                locale = "fr",
+                items = strata_core::i18n::count("items", count)
+            )
+            .into_owned();
+            assert!(
+                !expected_status.contains("items selected"),
+                "French translation must differ from English: {expected_status}"
+            );
+            let status_text = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("status") && !e.exiting)
+                .and_then(|e| e.text)
+                .unwrap_or_default();
+            assert_eq!(status_text, expected_status);
+
+            // Hold Back to open the back-history menu and verify its localized accessible name.
+            let (x, y) = centre(&mut host, "icons-back");
+            host.runtime().pointer_move(x, y);
+            host.runtime().pointer_down(x, y);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+                "back history menu opened"
+            );
+            host.runtime().pointer_up(x, y);
+            idle(&mut host);
+            let menu_label = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("pane-history-menu") && !e.exiting)
+                .and_then(|e| e.label)
+                .unwrap_or_default();
+            let expected_menu = rust_i18n::t!("Back history", locale = "fr").into_owned();
+            assert_ne!(expected_menu, "Context menu");
+            assert_eq!(menu_label, expected_menu);
+        },
+    );
+}

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Color, Cursor, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Placement, TextInput, popover};
 use strata_components::scroll::Bar;
 use strata_core::{
     i18n::tr,
     model::action::examples::{ACTION_EXAMPLES, ActionExample},
 };
+use strata_desktop::keys::bindings::{DOWN, ENTER, ESCAPE_ANY};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::editor::EditorSession;
 use crate::{
     App, buttons,
+    commands::{self, Situation},
     settings_dialog::controls::{
         SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, settings_bar_look,
     },
@@ -131,25 +133,27 @@ fn popover_key(
     tx: &mut Tx,
     first_match: Option<&'static ActionExample>,
 ) -> bool {
-    match ev.key {
-        Key::Escape => {
-            close_popover(app, tx);
-            true
-        }
-        Key::Enter if tx.focused() == Some(EXAMPLES_SEARCH_KEY) => {
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, ev, &at, tx).untyped();
+    if press.is(ESCAPE_ANY) {
+        close_popover(app, tx);
+        return true;
+    }
+    if tx.focused() == Some(EXAMPLES_SEARCH_KEY) {
+        if press.is(ENTER) {
             if let Some(example) = first_match {
                 pick_example(app, example, tx);
             }
-            true
+            return true;
         }
-        Key::Down if tx.focused() == Some(EXAMPLES_SEARCH_KEY) => {
+        if press.is(DOWN) {
             if let Some(example) = first_match {
                 tx.focus(example_key(example), true);
             }
-            true
+            return true;
         }
-        _ => false,
     }
+    false
 }
 
 fn search_bar(look: &Look, edit: &TextEdit, divider: Color) -> El {

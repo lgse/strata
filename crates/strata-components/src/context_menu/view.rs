@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use rune::{El, Key, KeyEvent, Mods, TextStyle, Tx, col, el, icon, row, text};
@@ -54,7 +55,7 @@ type Dismiss<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 /// One menu to draw.
 pub(super) struct Render<'a, S> {
-    /// The menu's key: its surface is `{key}-menu`, its rows `{key}-item{n}`.
+    /// The menu's key: its surface is `{key}-menu`, its rows `{key}-item-{action}`.
     pub key: &'a str,
     /// Where it opens, in window points.
     pub at: Point,
@@ -121,11 +122,48 @@ struct RowTone {
 
 /// Parameters for walking one menu level while collecting [`Row`] metadata.
 struct CollectScope<'a> {
-    header: &'a [String],
     sections: &'a [Section],
     path: &'a [usize],
     prefix: &'a str,
     open: &'a [usize],
+}
+
+/// Generates collision-free stable key tokens within one menu surface.
+#[derive(Default)]
+struct UniqueTokens {
+    counts: HashMap<String, usize>,
+    used: HashSet<String>,
+}
+
+impl UniqueTokens {
+    fn next(&mut self, raw: &str) -> String {
+        let count = self.counts.entry(raw.to_owned()).or_insert(0);
+        loop {
+            *count += 1;
+            let candidate = if *count == 1 {
+                raw.to_owned()
+            } else {
+                format!("{raw}#{}", *count)
+            };
+            if self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+}
+
+fn item_row_key(prefix: &str, tokens: &mut UniqueTokens, action: &str) -> String {
+    let token = tokens.next(action);
+    format!("{prefix}-item-{token}")
+}
+
+fn section_token(tokens: &mut UniqueTokens, section: &Section) -> String {
+    let raw = section
+        .label
+        .as_deref()
+        .or_else(|| section.items.first().map(|item| item.action.as_ref()))
+        .unwrap_or_default();
+    tokens.next(raw)
 }
 
 /// Parameters for mounting an open submenu surface beside its owning row.
@@ -169,7 +207,6 @@ impl<S: 'static> Render<'_, S> {
 
         let mut rows = Vec::new();
         let scope = CollectScope {
-            header: self.header,
             sections: self.sections,
             path: &[],
             prefix: self.key,
@@ -276,13 +313,15 @@ impl<S: 'static> Render<'_, S> {
     fn build_list(&self, spec: &SurfaceSpec<'_>, rows: &Rc<Vec<Row>>, subs: &mut Vec<El>) -> El {
         let has_body = spec.sections.iter().any(|s| !s.items.is_empty());
         let has_icons = super::model::items(spec.sections).any(|i| i.icon.is_some());
-        let (header_els, mut entry_index) = header_entries(self.look, spec.header, has_body);
+        let header_els = header_entries(self.look, spec.prefix, spec.header, has_body);
         let mut list = col()
             .key("rows")
             .items_stretch()
             .padding(LIST_PAD)
             .children(header_els);
         let mut item_index = 0usize;
+        let mut section_tokens = UniqueTokens::default();
+        let mut item_tokens = UniqueTokens::default();
 
         for (sec_i, section) in spec
             .sections
@@ -290,16 +329,17 @@ impl<S: 'static> Render<'_, S> {
             .filter(|s| !s.items.is_empty())
             .enumerate()
         {
+            let sec_token = section_token(&mut section_tokens, section);
             if sec_i > 0 {
-                list = list.child(separator_row(self.look, entry_index));
-                entry_index += 1;
+                let sep_key = format!("{}-sep-section-{sec_token}", spec.prefix);
+                list = list.child(separator_row(self.look, sep_key));
             }
             if let Some(label) = &section.label {
-                list = list.child(label_row(self.look, entry_index, label.clone()));
-                entry_index += 1;
+                let label_key = format!("{}-label-section-{sec_token}", spec.prefix);
+                list = list.child(label_row(self.look, label_key, label.clone()));
             }
             for item in &section.items {
-                let item_key = format!("{}-item{entry_index}", spec.prefix);
+                let item_key = item_row_key(spec.prefix, &mut item_tokens, item.action.as_ref());
                 let mut here = spec.path.to_vec();
                 here.push(item_index);
                 let is_open = item.submenu.is_some() && spec.open.first() == Some(&item_index);
@@ -319,7 +359,6 @@ impl<S: 'static> Render<'_, S> {
                     };
                     self.mount_submenu(&mount, subs);
                 }
-                entry_index += 1;
                 item_index += 1;
             }
         }
@@ -409,16 +448,19 @@ impl<S: 'static> Render<'_, S> {
     }
 }
 
-fn header_entries(look: &Look, header: &[String], has_body: bool) -> (Vec<El>, usize) {
+fn header_entries(look: &Look, prefix: &str, header: &[String], has_body: bool) -> Vec<El> {
     let mut out = Vec::with_capacity(header.len() + 1);
     for (index, line) in header.iter().enumerate() {
-        out.push(label_row(look, index, shown(line).into_owned()));
+        out.push(label_row(
+            look,
+            format!("{prefix}-header-{index}"),
+            shown(line).into_owned(),
+        ));
     }
     if !header.is_empty() && has_body {
-        out.push(separator_row(look, out.len()));
+        out.push(separator_row(look, format!("{prefix}-sep-header")));
     }
-    let next = out.len();
-    (out, next)
+    out
 }
 
 fn item_role(item: &Item) -> &'static str {
@@ -566,10 +608,10 @@ fn append_trailing(mut e: El, look: &Look, item: &Item) -> El {
     e
 }
 
-fn label_row(look: &Look, index: usize, label: String) -> El {
+fn label_row(look: &Look, key: String, label: String) -> El {
     let kit = &look.kit;
     row()
-        .key(format!("label{index}"))
+        .key(key)
         .h(ROW)
         .pl(ROW_PL)
         .pr(ROW_PR)
@@ -581,8 +623,8 @@ fn label_row(look: &Look, index: usize, label: String) -> El {
         )
 }
 
-fn separator_row(look: &Look, index: usize) -> El {
-    el().key(format!("sep{index}"))
+fn separator_row(look: &Look, key: String) -> El {
+    el().key(key)
         .h(1.0)
         .mt(LIST_PAD)
         .mb(LIST_PAD)
@@ -615,19 +657,12 @@ fn scroll_body<S: 'static>(prefix: &str, bar: &Bar, look: &Look, list: El) -> El
 }
 
 fn collect_rows(scope: &CollectScope<'_>, rows: &mut Vec<Row>) {
-    let has_body = scope.sections.iter().any(|s| !s.items.is_empty());
-    let mut entry_index = scope.header.len() + usize::from(!scope.header.is_empty() && has_body);
     let mut item_index = 0usize;
+    let mut item_tokens = UniqueTokens::default();
 
-    for (sec_i, section) in scope
-        .sections
-        .iter()
-        .filter(|s| !s.items.is_empty())
-        .enumerate()
-    {
-        entry_index += usize::from(sec_i > 0) + usize::from(section.label.is_some());
+    for section in scope.sections.iter().filter(|s| !s.items.is_empty()) {
         for item in &section.items {
-            let key = format!("{}-item{entry_index}", scope.prefix);
+            let key = item_row_key(scope.prefix, &mut item_tokens, item.action.as_ref());
             let mut here = scope.path.to_vec();
             here.push(item_index);
             let enterable = item
@@ -639,7 +674,6 @@ fn collect_rows(scope: &CollectScope<'_>, rows: &mut Vec<Row>) {
             {
                 let sub_prefix = format!("{key}-sub");
                 let child_scope = CollectScope {
-                    header: &[],
                     sections: sub,
                     path: &here,
                     prefix: &sub_prefix,
@@ -653,7 +687,6 @@ fn collect_rows(scope: &CollectScope<'_>, rows: &mut Vec<Row>) {
                 submenu: item.submenu.is_some(),
                 enterable,
             });
-            entry_index += 1;
             item_index += 1;
         }
     }

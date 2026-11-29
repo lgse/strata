@@ -1134,3 +1134,71 @@ fn language_restart_now_respects_sibling_close_guard_and_closes_all_windows() {
         },
     );
 }
+
+#[test]
+fn settings_dialog_choice_menu_honors_structural_escape_alias_and_ignores_typed_arrows() {
+    hosted(
+        MODULE,
+        "settings_dialog_choice_menu_honors_structural_escape_alias_and_ignores_typed_arrows",
+        |mut host| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                });
+            });
+            while host.turn() {}
+
+            press(
+                &mut host,
+                Key::Text(",".into()),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.app().settings_dialog.is_open());
+            click(&mut host, "settings-choice-date-format-toggle");
+            assert!(
+                host.app().settings_dialog.open_choice.is_some(),
+                "choice dropdown opened"
+            );
+            let before = host.runtime().presented_focus_key().map(str::to_owned);
+
+            // Plain 'j' must not move focus in Settings choice menus.
+            press(&mut host, Key::Text("j".into()), Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                before.as_deref(),
+                "plain 'j' must not step Settings choice menu"
+            );
+
+            // Structural Escape alias (Ctrl+[) closes the choice dropdown.
+            press(
+                &mut host,
+                Key::Text("[".into()),
+                Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(
+                host.app().settings_dialog.open_choice.is_none(),
+                "structural Escape alias closed choice dropdown"
+            );
+            assert!(
+                host.app().settings_dialog.open,
+                "closing dropdown kept Settings open"
+            );
+        },
+    );
+}

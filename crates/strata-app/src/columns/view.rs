@@ -117,6 +117,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
 
 fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Collection<App> {
     let collection = collection
+        .announce(|_: &App, a| crate::footer::selection_announcement(a))
         .empty(move |app: &App| shown_status(app, depth))
         .icon(app.columns.thumbs.icon(&app.look, depth))
         .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))

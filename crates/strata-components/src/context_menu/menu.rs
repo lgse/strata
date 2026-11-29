@@ -32,7 +32,7 @@ impl<S: 'static> ContextMenu<S> {
             key: key.into(),
             get,
             get_mut,
-            name: "Context menu".to_owned(),
+            name: String::new(),
             min_width: MIN_WIDTH,
             keeps_text_selection: false,
             emit: None,

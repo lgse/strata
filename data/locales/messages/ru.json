@@ -1154,5 +1154,15 @@
   "%{escape} cancels, and %{backspace} removes every key of this action.": "%{escape} отменяет, а %{backspace} удаляет все клавиши этого действия.",
   "“%{group}” has no key, so this action cannot run.": "У «%{group}» нет клавиши, поэтому это действие не может сработать.",
   "Custom action %{number}": "Пользовательское действие %{number}",
-  "Volume": "Громкость"
+  "Volume": "Громкость",
+  "%{length} mm": "%{length} мм",
+  "%{seconds} s": "%{seconds} с",
+  "%{provider}: The file provider is busy or unavailable. This action was not sent.": "%{provider}: Поставщик файлов занят или недоступен. Это действие не было отправлено.",
+  "%{status} (at least %{accepted}/%{total} accepted)": "%{status} (принято не менее %{accepted}/%{total})",
+  "%{status} (%{accepted}/%{total})": "%{status} (%{accepted}/%{total})",
+  "Job: %{job}": "Задание: %{job}",
+  "%{provider}: The provider did not report an outcome.": "%{provider}: Поставщик не сообщил о результате.",
+  "%{provider}: %{message}": "%{provider}: %{message}",
+  "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Поставщик отключился до отправки этого действия.",
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Поставщик отключился. Возможно, действие уже принято; проверьте его состояние перед повторной попыткой."
 }

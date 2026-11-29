@@ -355,3 +355,81 @@ fn multi_selection_menu_adds_shared_open_and_refuses_trash_open() {
         },
     );
 }
+
+#[test]
+fn open_with_keys_follow_structural_bindings_and_keep_typing_unaliased() {
+    hosted_with_apps(
+        "open_with_keys_follow_structural_bindings_and_keep_typing_unaliased",
+        |mut host, _log| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+            // Add Ctrl+[ as a structural alias for Escape.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                });
+            });
+            while host.turn() {}
+
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            open_chooser_for_todo(&mut host, folder.path());
+
+            // Move focus to the first list row and type 'j' (a structural Down alias outside dialogs):
+            // Open With uses untyped() so 'j' redirects into search typing instead of moving focus.
+            press_key(&mut host, Key::Down);
+            let row0 = super::view::row_key(
+                host.app().open_with.form.as_ref().expect("form").generation,
+                0,
+            );
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                if let Some(form) = app.open_with.form.as_mut() {
+                    form.search.focused = false;
+                }
+                tx.focus(row0, true);
+            });
+            while host.turn() {}
+            press_key(&mut host, Key::Text("j".into()));
+            assert_eq!(
+                host.app()
+                    .open_with
+                    .form
+                    .as_ref()
+                    .expect("form")
+                    .search
+                    .text,
+                "j",
+                "plain 'j' in Open With list must type into search, not act as Down"
+            );
+
+            // Pressing the structural Escape alias (Ctrl+[) clears the search field via KeyPress::is(ESCAPE_ANY).
+            host.runtime().key(KeyEvent {
+                key: Key::Text("[".into()),
+                mods: Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            });
+            while host.turn() {}
+            assert_eq!(
+                host.app()
+                    .open_with
+                    .form
+                    .as_ref()
+                    .expect("form")
+                    .search
+                    .text,
+                "",
+                "structural Escape alias clears Open With search"
+            );
+        },
+    );
+}

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, Mods, Tx, col, el, icon, row, text};
+use rune::{El, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
 use strata_components::dialog::{
     FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS, MESSAGE_WIDTH, PANEL_RADIUS,
     keep_words_whole,
 };
 use strata_core::i18n::tr;
+use strata_desktop::keys::bindings::{ENTER_ANY_SHIFT, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS};
 use strata_kit::{icons::IconName, look::Look};
 
-use crate::{App, buttons};
+use crate::{
+    App, buttons,
+    commands::{self, Situation},
+};
 
 type Handler = fn(&mut App, &mut Tx);
 
@@ -169,14 +173,16 @@ impl MessageKeys {
     }
 
     fn handle(&self, app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if has_command_modifiers(event.mods) {
+        let at = Situation::of(app, tx);
+        let press = commands::read(app, event, &at, tx).untyped();
+        if press.is(ESCAPE_ANY) || (self.enter_dismisses && press.is(ENTER_ANY_SHIFT)) {
+            (self.dismiss)(app, tx);
+        } else if press.is(FOCUS_NEXT) {
+            self.cycle(false, tx);
+        } else if press.is(FOCUS_PREVIOUS) {
+            self.cycle(true, tx);
+        } else {
             return false;
-        }
-        match event.key {
-            Key::Escape => (self.dismiss)(app, tx),
-            Key::Enter if self.enter_dismisses => (self.dismiss)(app, tx),
-            Key::Tab => self.cycle(event.mods.shift, tx),
-            _ => return false,
         }
         true
     }
@@ -193,8 +199,4 @@ impl MessageKeys {
         };
         tx.focus(self.stops[next], true);
     }
-}
-
-fn has_command_modifiers(mods: Mods) -> bool {
-    mods.ctrl || mods.alt || mods.cmd || mods.logo
 }

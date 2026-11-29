@@ -6,11 +6,19 @@
 //! focus moving outside autohides the popover, and an outside wheel scrolls only the listing via
 //! `El::wheel_scrolls` (Rune chains wheel scrolling up ancestors only).
 
-use rune::{El, Key, KeyEvent, PointerPress, Tx, WheelEvent, el};
+use rune::{El, KeyEvent, PointerPress, Tx, WheelEvent, el};
 use rune_kit::{Placement, popover};
+use strata_desktop::keys::{
+    KeyPress,
+    bindings::{DOWN, END_KEY, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS, HOME_KEY, UP},
+};
 use strata_kit::look::Look;
 
-use crate::{App, slots::Frame};
+use crate::{
+    App,
+    commands::{self, Situation},
+    slots::Frame,
+};
 
 #[cfg(doc)]
 use crate::commands::Holds;
@@ -175,37 +183,41 @@ fn keyed(
     tx: &mut Tx,
     (close, stops, own_arrows): (fn(&mut App), &[&'static str], &[&'static str]),
 ) -> bool {
+    let at_ctx = Situation::of(app, tx);
+    let press = commands::read(app, event, &at_ctx, tx).untyped();
+    if press.is(ESCAPE_ANY) {
+        close(app);
+        return true;
+    }
     let at = tx
         .focused()
         .and_then(|focused| stops.iter().position(|stop| *stop == focused));
     let last = stops.len().saturating_sub(1);
-    let next = match event.key {
-        Key::Escape => {
-            close(app);
-            return true;
+    let next = if press.is(FOCUS_NEXT) || press.is(FOCUS_PREVIOUS) {
+        if stops.is_empty() {
+            return false;
         }
-        Key::Tab if stops.is_empty() => return false,
-        Key::Tab => match (at, event.mods.shift) {
+        match (at, press.is(FOCUS_PREVIOUS)) {
             (Some(at), false) if at == last => 0,
             (Some(at), false) => at + 1,
             (Some(0), true) | (None, true) => last,
             (Some(at), true) => at - 1,
             (None, false) => 0,
-        },
-        Key::Up | Key::Down => {
-            let Some(at) = at else {
-                return false;
-            };
-            if own_arrows.contains(&stops[at]) {
-                return false;
-            }
-            if event.key == Key::Down {
-                (at + 1).min(last)
-            } else {
-                at.saturating_sub(1)
-            }
         }
-        _ => return false,
+    } else if press.is(UP) || press.is(DOWN) {
+        let Some(at) = at else {
+            return false;
+        };
+        if own_arrows.contains(&stops[at]) {
+            return false;
+        }
+        if press.is(DOWN) {
+            (at + 1).min(last)
+        } else {
+            at.saturating_sub(1)
+        }
+    } else {
+        return false;
     };
     tx.focus(stops[next], true);
     true
@@ -217,11 +229,13 @@ fn menu_keyed(
     tx: &mut Tx,
     (close, stops): (fn(&mut App), &[&'static str]),
 ) -> bool {
-    if event.key == Key::Escape {
+    let at_ctx = Situation::of(app, tx);
+    let press = commands::read(app, event, &at_ctx, tx).untyped();
+    if press.is(ESCAPE_ANY) {
         close(app);
         return true;
     }
-    let Some(step) = menu_step(event) else {
+    let Some(step) = menu_step(&press) else {
         return false;
     };
     let Some(last) = stops.len().checked_sub(1) else {
@@ -250,16 +264,18 @@ enum MenuStep {
     Last,
 }
 
-fn menu_step(event: &KeyEvent) -> Option<MenuStep> {
-    Some(match event.key {
-        Key::Down => MenuStep::Next,
-        Key::Up => MenuStep::Back,
-        Key::Tab if event.mods.shift => MenuStep::Back,
-        Key::Tab => MenuStep::Next,
-        Key::Home => MenuStep::First,
-        Key::End => MenuStep::Last,
-        _ => return None,
-    })
+fn menu_step(press: &KeyPress) -> Option<MenuStep> {
+    if press.is(DOWN) || press.is(FOCUS_NEXT) {
+        Some(MenuStep::Next)
+    } else if press.is(UP) || press.is(FOCUS_PREVIOUS) {
+        Some(MenuStep::Back)
+    } else if press.is(HOME_KEY) {
+        Some(MenuStep::First)
+    } else if press.is(END_KEY) {
+        Some(MenuStep::Last)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
