@@ -343,6 +343,10 @@ pub(crate) fn is_open(app: &App) -> bool {
     app.preview.drawer.is_open()
 }
 
+pub(crate) fn is_visible(app: &App) -> bool {
+    app.preview.drawer.is_open() && !app.preview.drawer.is_suspended()
+}
+
 pub(crate) fn arm_focus_handoff(app: &mut App, tx: &mut Tx) {
     app.preview.owns_focus = true;
     app.preview.focus_handoff = Some(FocusHandoff {

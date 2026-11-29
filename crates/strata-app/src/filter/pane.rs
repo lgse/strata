@@ -308,15 +308,7 @@ pub(crate) fn heard(app: &mut App, intent: Intent, tx: &mut Tx) {
             // A slow second click on a result's name.
             Intent::BeginRename { id } => crate::rename::begin_on(app, depth, id, tx),
             Intent::Edge(Direction::Left) => {
-                if !shell::preferences(app).tenxer_mode
-                    || !app
-                        .filter
-                        .open_in
-                        .as_ref()
-                        .is_some_and(|open| open.place == Where::List)
-                {
-                    shell::leave_view_at_start(app, tx);
-                }
+                shell::leave_view_at_start(app, tx);
             }
             Intent::Other(other) if other.downcast_ref::<NothingToSelect>().is_some() => {
                 crate::tenxer::flash_nothing_to_select(app, tx);

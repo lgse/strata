@@ -267,3 +267,90 @@ fn the_keys_a_command_answers_are_listed_with_their_catalog_command_and_stage() 
         },
     );
 }
+
+#[test]
+fn arrow_scope_toggles_in_default_mode_and_stays_blocked_over_rename_modals_and_10xer() {
+    hosted(
+        MODULE,
+        "arrow_scope_toggles_in_default_mode_and_stays_blocked_over_rename_modals_and_10xer",
+        |mut host| {
+            let _folder = listed(&mut host);
+            act(&mut host, |app, tx| {
+                let view = shell::view_focus(app).expect("a shown view");
+                tx.focus(view, true);
+            });
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            let arrow_scope_key = Key::Text("\\".to_owned());
+
+            assert!(!shell::preferences(host.app()).arrow_navigation_scoped);
+            press(&mut host, arrow_scope_key.clone(), ctrl);
+            assert!(
+                shell::preferences(host.app()).arrow_navigation_scoped,
+                "Ctrl+\\ enables Keep arrows in file list"
+            );
+
+            // Inline rename keeps focus and ignores Ctrl+\.
+            press(&mut host, Key::Down, Mods::default());
+            press(&mut host, Key::Function(2), Mods::default());
+            assert!(host.app().rename.state.is_open(), "F2 opens inline rename");
+            press(&mut host, arrow_scope_key.clone(), ctrl);
+            assert!(
+                host.app().rename.state.is_open(),
+                "Ctrl+\\ leaves inline rename open"
+            );
+            assert!(
+                shell::preferences(host.app()).arrow_navigation_scoped,
+                "Ctrl+\\ does not toggle arrow scope during inline rename"
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().rename.state.is_open());
+
+            // Modal dialog (permanent delete via Shift+Delete) blocks Ctrl+\.
+            press(
+                &mut host,
+                Key::Delete,
+                Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
+            let modal_open = |host: &mut Offscreen| {
+                act(host, |app, tx| {
+                    matches!(
+                        super::Situation::of(app, tx).holds(),
+                        Some(super::Holds::Modal { .. })
+                    )
+                })
+            };
+            assert!(
+                modal_open(&mut host),
+                "Shift+Delete opens confirmation modal"
+            );
+            press(&mut host, arrow_scope_key.clone(), ctrl);
+            assert!(
+                modal_open(&mut host),
+                "Ctrl+\\ leaves the confirmation modal open"
+            );
+            assert!(
+                shell::preferences(host.app()).arrow_navigation_scoped,
+                "Ctrl+\\ does not toggle arrow scope over a modal dialog"
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!modal_open(&mut host));
+
+            // 10xer mode swallows default Ctrl+\ without mutating the preference.
+            act(&mut host, |app, _| {
+                shell::saved(app).change(|saved| saved.tenxer_mode = true);
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            press(&mut host, arrow_scope_key, ctrl);
+            assert!(
+                shell::preferences(host.app()).arrow_navigation_scoped,
+                "default Ctrl+\\ stays inert in 10xer mode"
+            );
+        },
+    );
+}
