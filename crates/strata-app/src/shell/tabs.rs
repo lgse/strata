@@ -320,6 +320,7 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
     let parts = app.window.here.parts.fresh(&saved.browser_mode);
     let mut here = Here::new(key, parts);
     let browser = super::browser_for(&saved);
+    super::siblings::register_tab_browser(app.window.id, &browser);
     let later = app.window.events.later_for(Some(key));
     let setup = Setup {
         settings: &saved,

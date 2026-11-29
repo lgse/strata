@@ -82,6 +82,7 @@ impl Shared {
                 later.then(follow_others);
             }
         }
+        crate::host::windowed::wake_pending();
     }
 }
 
@@ -289,6 +290,7 @@ pub(crate) fn forget_all(app: &mut App, tx: &mut Tx) {
         tx,
     );
     app.window.folder_views().sorts_moved();
+    follow_sorts_moved(app);
 }
 
 pub(crate) fn views(app: &App) -> Ref<'_, FolderViews> {
@@ -305,12 +307,7 @@ pub(crate) fn revision(app: &App) -> u64 {
 
 /// Changes the values; when `change` says they changed, a write is asked for.
 pub(crate) fn change(app: &mut App, change: impl FnOnce(&mut FolderViews) -> bool, tx: &mut Tx) {
-    let kept = app.window.folder_views_mut();
-    let changed = change(kept.store.borrow_mut().views_mut());
-    if changed {
-        kept.moved();
-        kept.schedule(SAVE_DELAY, tx);
-    }
+    change_inner(app, change, false, tx);
 }
 
 pub(crate) fn chosen(app: &mut App, location: &Location, options: SortOptions, tx: &mut Tx) {
@@ -326,10 +323,23 @@ pub(crate) fn change_sorts(
     change_views: impl FnOnce(&mut FolderViews) -> bool,
     tx: &mut Tx,
 ) {
-    let before = revision(app);
-    change(app, change_views, tx);
-    if revision(app) != before {
-        app.window.folder_views().sorts_moved();
+    change_inner(app, change_views, true, tx);
+}
+
+fn change_inner(
+    app: &mut App,
+    change: impl FnOnce(&mut FolderViews) -> bool,
+    affects_sorts: bool,
+    tx: &mut Tx,
+) {
+    let kept = app.window.folder_views_mut();
+    let changed = change(kept.store.borrow_mut().views_mut());
+    if changed {
+        if affects_sorts {
+            kept.sorts_moved();
+        }
+        kept.moved();
+        kept.schedule(SAVE_DELAY, tx);
     }
 }
 
@@ -352,7 +362,7 @@ fn follow_sorts_moved(app: &mut App) {
     let moved = kept.shared.sorts.get();
     if moved != kept.followed_sorts {
         kept.followed_sorts = moved;
-        app.browser.resync_column_sorts();
+        crate::shell::resync_column_sorts(app);
     }
 }
 
@@ -394,9 +404,9 @@ impl Kept {
     fn adopt(&mut self, saved: FolderViews) -> bool {
         let changed = self.store.borrow_mut().adopt(saved);
         if changed {
-            self.moved();
             // What another process saved may hold other sorts.
             self.sorts_moved();
+            self.moved();
         }
         changed
     }
@@ -451,8 +461,8 @@ fn adopt_external_defaults(app: &mut App, saved: Preferences, tx: &mut Tx) -> bo
     crate::shell::sync_default_preferences(app, sort);
     crate::shell::sync_live_preferences(app, tx);
     let kept = app.window.folder_views();
-    kept.moved();
     kept.sorts_moved();
+    kept.moved();
     crate::shell::settle(app, tx);
     true
 }

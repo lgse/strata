@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use crate::{App, custom_actions, error_dialog, shell::tabs};
+use crate::{
+    App, custom_actions, error_dialog,
+    shell::{siblings, tabs},
+};
 use strata_core::i18n::tr;
 
 /// Why a window may not close now.
@@ -15,6 +18,18 @@ pub(crate) fn refusal(app: &App, last: bool) -> Option<Refusal> {
     if busy {
         Some(Refusal::Operations)
     } else if last && custom_actions::jobs_active(app) {
+        Some(Refusal::Jobs)
+    } else {
+        None
+    }
+}
+
+/// Whether closing every open window (such as for a restart) is refused.
+pub(crate) fn application_refusal(app: &App) -> Option<Refusal> {
+    let busy_here = tabs::tabs(app).iter().any(|&key| tabs::is_busy(app, key));
+    if busy_here || siblings::any_other_window_busy(siblings::window_id(app)) {
+        Some(Refusal::Operations)
+    } else if custom_actions::jobs_active(app) {
         Some(Refusal::Jobs)
     } else {
         None
