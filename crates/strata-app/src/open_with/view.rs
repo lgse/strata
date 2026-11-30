@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use gio::prelude::*;
-use rune::{Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{
+    Cursor, El, ImageCache, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, icon, row,
+    text, text_input,
+};
 use rune_kit::Checkbox;
 use strata_components::dialog::{Focus, StrataDialog, WIDTH};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
 
-use super::{ChooserSpec, OpenWithContext};
+use super::{
+    ChooserSpec, OpenWithContext,
+    icons::{IconSpec, IconStore},
+};
 use crate::{App, shell, slots::Frame};
 
 const LIST_HEIGHT: f32 = 240.0;
@@ -41,6 +49,7 @@ impl AppSection {
 
 pub(super) struct AppEntry {
     pub(super) app: gio::AppInfo,
+    pub(super) icon: Option<IconSpec>,
     pub(super) display_name: String,
     pub(super) description: Option<String>,
     pub(super) section: AppSection,
@@ -49,6 +58,7 @@ pub(super) struct AppEntry {
 
 impl AppEntry {
     fn new(app: gio::AppInfo, section: AppSection) -> Self {
+        let icon = IconSpec::from_app(&app);
         let display_name = app.display_name().to_string();
         let description = app.description().map(|value| value.to_string());
         let haystack = format!(
@@ -62,6 +72,7 @@ impl AppEntry {
         .to_lowercase();
         Self {
             app,
+            icon,
             display_name,
             description,
             section,
@@ -164,9 +175,24 @@ pub(super) fn row_key(generation: u64, index: usize) -> String {
     format!("open-with-{generation}-app-{index}")
 }
 
+pub(super) fn icon_key(generation: u64, index: usize) -> String {
+    format!("open-with-{generation}-app-{index}-icon")
+}
+
+struct RowIcons<'a> {
+    store: &'a IconStore,
+    cache: Option<&'a Arc<ImageCache>>,
+    scale: f32,
+}
+
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let state = &app.open_with;
     let form = state.form.as_ref()?;
+    let icons = RowIcons {
+        store: &state.icons,
+        cache: app.window.image_cache(),
+        scale: frame.cx.env().scale,
+    };
     let key = dialog_key(form.generation);
     let close_key = format!("{key}-close");
     let subtitle = tr(if form.files.len() == 1 {
@@ -190,7 +216,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .subtitle(subtitle)
         .icon(IconName::Open)
         .width(WIDTH)
-        .children(body(&app.look, form, &visible))
+        .children(body(&app.look, &icons, form, &visible))
         .secondary(tr("Cancel"), super::cancel)
         .primary_tx(tr("Open"), super::submit)
         .primary_enabled(has_apps && has_matches)
@@ -203,7 +229,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     None
 }
 
-fn body(look: &Look, form: &Form, visible: &[usize]) -> Vec<El> {
+fn body(look: &Look, icons: &RowIcons<'_>, form: &Form, visible: &[usize]) -> Vec<El> {
     if !form.has_apps() {
         return vec![empty_message(look, &tr(form.context.empty_message()))];
     }
@@ -214,7 +240,7 @@ fn body(look: &Look, form: &Form, visible: &[usize]) -> Vec<El> {
             &tr("No matching applications were found."),
         ));
     } else {
-        items.push(app_list(look, form, visible));
+        items.push(app_list(look, icons, form, visible));
     }
     if !form.content_types.is_empty() {
         items.push(always_use_checkbox(look, form));
@@ -289,7 +315,7 @@ fn search_field(look: &Look, form: &Form) -> El {
     }
 }
 
-fn app_list(look: &Look, form: &Form, visible: &[usize]) -> El {
+fn app_list(look: &Look, icons: &RowIcons<'_>, form: &Form, visible: &[usize]) -> El {
     let kit = &look.kit;
     let mut rows = Vec::new();
     for section in AppSection::ALL {
@@ -308,7 +334,11 @@ fn app_list(look: &Look, form: &Form, visible: &[usize]) -> El {
                 .focus_group()
                 .w_full()
                 .gap(look.space.xxs)
-                .children(indices.into_iter().map(|index| app_row(look, form, index))),
+                .children(
+                    indices
+                        .into_iter()
+                        .map(|index| app_row(look, icons, form, index)),
+                ),
         );
     }
     col()
@@ -351,7 +381,7 @@ fn section_heading(look: &Look, generation: u64, section: AppSection) -> El {
         )
 }
 
-fn app_row(look: &Look, form: &Form, index: usize) -> El {
+fn app_row(look: &Look, icons: &RowIcons<'_>, form: &Form, index: usize) -> El {
     let kit = &look.kit;
     let entry = &form.entries[index];
     let is_selected = form.selected == Some(index);
@@ -394,11 +424,12 @@ fn app_row(look: &Look, form: &Form, index: usize) -> El {
         .radius(kit.radius.sm)
         .fill(fill)
         .cursor(Cursor::Pointer)
-        .child(
-            icon(look.icon(IconName::FileCode), look.icon_size.lg)
-                .color(kit.c.icon_base)
-                .a11y_hidden(),
-        )
+        .child(app_icon(
+            look,
+            icons,
+            entry,
+            icon_key(form.generation, index),
+        ))
         .child(labels)
         .on_press_tx(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
         .on_double_press(move |app: &mut App| super::activate_row(app, index))
@@ -410,4 +441,31 @@ fn app_row(look: &Look, form: &Form, index: usize) -> El {
         item = item.description(desc.clone());
     }
     item
+}
+
+fn app_icon(look: &Look, icons: &RowIcons<'_>, entry: &AppEntry, key: String) -> El {
+    let size = look.icon_size.lg;
+    let fallback = || {
+        icon(look.icon(IconName::FileCode), size)
+            .key(key.clone())
+            .color(look.kit.c.icon_base)
+            .a11y_hidden()
+    };
+    let Some(spec) = entry.icon.as_ref() else {
+        return fallback();
+    };
+    let image = icons.store.resolve(icons.cache, spec, size, icons.scale);
+    if image.error().is_some() {
+        return fallback();
+    }
+    let tile = el()
+        .key(key)
+        .size(size, size)
+        .pixels_fit(image.pixels(), SurfaceFit::Fit)
+        .a11y_hidden();
+    if image.size().is_some() {
+        tile.role("image")
+    } else {
+        tile
+    }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod apps;
+mod icons;
 pub(crate) mod launch;
 mod menu;
 mod portal;
@@ -58,6 +59,7 @@ pub(super) struct ChooserSpec {
 
 pub(crate) struct OpenWith {
     later: Later<App>,
+    icons: icons::IconStore,
     form: Option<view::Form>,
     open: bool,
     opened: u64,
@@ -98,6 +100,7 @@ impl Part for OpenWith {
         }
         Self {
             later: setup.later.clone(),
+            icons: icons::IconStore::new(setup.later.clone()),
             form: None,
             open: false,
             opened: 0,

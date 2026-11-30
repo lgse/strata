@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-05
 title: "Open With chooser renders a hardcoded generic icon for every application"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -56,3 +56,7 @@ Every application row in the **Open With…** chooser renders the exact same gen
 - Add an application-icon resolver for `gio::AppInfo::icon()` (handling `gio::FileIcon` direct file paths and `gio::ThemedIcon` lookup across XDG icon themes / pixmaps directories, rasterizing SVG/PNG at `look.icon_size.lg * scale` into the window's `rune::ImageCache` asynchronously or lazily per visible app ID).
 - Fall back to `look.icon(IconName::FileCode)` only when `app.icon()` is `None` or cannot be resolved/decoded.
 - Add a unit test with a `.desktop` fixture specifying a `FileIcon` PNG/SVG path verifying the resolved icon is loaded rather than falling back to `IconName::FileCode`.
+
+## Resolution
+
+Added `crates/strata-app/src/open_with/icons.rs` (`IconSpec` and `IconStore`) to resolve each application's `gio::AppInfo::icon()` (`gio::FileIcon`, `gio::ThemedIcon` across freedesktop icon themes/`hicolor`/`pixmaps`, and `gio::BytesIcon`) off the UI thread through `rune::ImageCache` at `look.icon_size.lg` and the window's display scale. Resolved icons are cached per `(spec, size, scale)` and rendered full-color via `El::pixels_fit(..., SurfaceFit::Fit)` without monochrome tinting; `view.rs` falls back to `look.icon(IconName::FileCode)` only when `app.icon()` is absent or fails to resolve/decode. Added headless behavioral tests in `crates/strata-app/src/open_with/tests.rs` covering `FileIcon` (PNG/SVG), `ThemedIcon` (PNG/SVG in `hicolor`), `BytesIcon`, HiDPI 2x SVG rasterization, missing/absent fallbacks, distinct pixel buffers, and cache reuse across rebuilds.
