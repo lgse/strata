@@ -44,7 +44,7 @@ pub enum MediaState {
 /// A selection or scroll the view asks for, applied by [`DocumentState::flush`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
-    Select(String, Range<usize>),
+    Select(DocPos, DocPos),
     Clear,
     Reveal(String),
 }
@@ -383,11 +383,15 @@ impl DocumentState {
     }
 
     pub fn flush(&mut self, tx: &mut Tx) -> bool {
-        let mut changed = !self.pending.is_empty();
-        for r in self.pending.drain(..) {
+        let pending = std::mem::take(&mut self.pending);
+        let mut changed = !pending.is_empty();
+        for r in pending {
             match r {
-                Request::Select(key, range) => tx.select_text(key, range),
-                Request::Clear => tx.clear_text_selection(),
+                Request::Select(lo, hi) => self.apply_caret(lo, hi, tx),
+                Request::Clear => {
+                    self.on_pointer_press();
+                    tx.clear_text_selection();
+                }
                 Request::Reveal(key) => tx.scroll_into_view(key),
             }
         }
@@ -743,16 +747,16 @@ impl DocumentState {
         let Some(m) = self.current.map(|c| self.matches[c]) else {
             return;
         };
-        let len = self.shown(m.start.unit).0.len();
-        let end = if m.end.unit == m.start.unit {
-            m.end.offset
-        } else {
-            len
-        };
-        let row = self.row_key(m.start.unit);
-        self.pending.push(Request::Reveal(row.clone()));
+        let lo = DocPos::new(m.start.unit, m.start.offset);
+        let hi = DocPos::new(m.end.unit, m.end.offset);
+        let reveal_unit =
+            self.first_nonempty_rune_select(lo, hi)
+                .map_or(m.start.unit, |(expected, _, _)| match expected {
+                    ExpectedSelect::Unit(u, _, _) | ExpectedSelect::Cell(u, _, _, _, _) => u,
+                });
         self.pending
-            .push(Request::Select(format!("{row}/t"), m.start.offset..end));
+            .push(Request::Reveal(self.row_key(reveal_unit)));
+        self.pending.push(Request::Select(lo, hi));
     }
 
     /// Copying the whole document, as Ctrl+A then Ctrl+C takes it: every unit's copy text.
@@ -950,6 +954,7 @@ impl HostedPreview for DocumentState {
         self.matches = self.run_find();
         self.current = (!self.matches.is_empty()).then_some(0);
         // Each edit to the query clears the selection; the first match then takes it.
+        self.pending.clear();
         self.pending.push(Request::Clear);
         self.on_pointer_press();
         self.select_current();
@@ -965,6 +970,7 @@ impl HostedPreview for DocumentState {
             Some(c) => (c + n - 1) % n,
             None => 0,
         });
+        self.pending.retain(|r| *r == Request::Clear);
         self.on_pointer_press();
         self.select_current();
     }
