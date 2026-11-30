@@ -1,7 +1,7 @@
 ---
 id: PRV-11
 title: "Unwrapped rendered documents stay centered at 1280 px and use per-row scroll instead of a shared horizontal scrollbar"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -49,3 +49,10 @@ When word wrap is toggled OFF on rendered documents (`Markdown`, `HTML`, `RTF`, 
 2. Remove per-row `.scroll_x()` at `render.rs:418` and `render.rs:488` when `!wrap` (preserving a marker or state flag if needed for tests) and measure/provide a shared unwrapped canvas width for the document viewport.
 3. In `crates/strata-components/src/document_view/mod.rs:127-144`, enable shared horizontal scrolling (`.scroll_xy(...)` + horizontal scrollbar) when `!st.wraps()`.
 4. Add component tests on a >1280 px viewport and a narrow viewport with unwrapped Markdown prose + wide fenced code verifying left alignment and synchronized horizontal scrolling across rows.
+
+## Resolution
+
+- Updated `crates/strata-components/src/document_view/render.rs` so unwrapped rows (`!st.wraps()`) omit `.items_center()` and `.max_w(CONTENT_MAX_WIDTH)` (and uncap table `room` to the full viewport width), left-aligning every row to the left edge even on viewports wider than 1280 px.
+- Removed per-row `col().key("wide").w_full().scroll_x()` wrappers from `styled_text` and `code` in `render.rs` (simplifying `text_selector` in `state.rs` to `{row}/t`), and added `widest_units` / `unwrapped_width` measurement across the document's widest text and code units so off-screen virtualized rows are accounted for in the shared canvas width.
+- Enabled `.scroll_xy()` and overlaid a shared horizontal `scroll::Bar` (`{key}-sideways`, matching `CodeView`) in `crates/strata-components/src/document_view/mod.rs` when `!st.wraps()`, releasing the horizontal bar and resetting scroll state cleanly when toggling wrap back on.
+- Added behavioral tests in `crates/strata-components/src/document_view/tests/wrap.rs` covering left alignment on a 1600×700 viewport, single shared horizontal scrolling via wheel and scrollbar across prose/code/quote rows on a 400×400 viewport, off-screen wide row width measurement, and Word Wrap ON → OFF → ON toggling (horizontal offset reset and `QA2-PRV-04` containment preservation).

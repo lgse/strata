@@ -544,7 +544,7 @@ fn unwrapped_document_keyboard_selection_selects_extends_and_copies() {
     }
     assert!(
         rt.selected_text().is_some(),
-        "unwrapped text selection must resolve through the `wide` wrapper in Rune"
+        "unwrapped text selection must resolve in Rune"
     );
     send_cmd(&mut rt, 'c');
     assert_eq!(copied().as_deref(), Some("Unwrapped"));

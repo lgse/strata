@@ -21,10 +21,10 @@ use strata_kit::look::Look;
 
 use crate::code_view::highlight::CodeBlocks;
 use crate::contract::Point as ScreenPoint;
-use crate::scroll::BarLook;
 use crate::scroll::position::{
     PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
 };
+use crate::scroll::{BarLook, anchor, overlay};
 
 pub use caret::DocPos;
 pub(crate) use find::Folded;
@@ -38,7 +38,7 @@ pub use rune_kit::SortDir;
 pub use state::{COPIED_FOR, DOUBLE_CLICK, DocumentState, MediaState};
 pub use table::{MAX_WIDTH as TABLE_MAX_WIDTH, MIN_WIDTH as TABLE_MIN_WIDTH};
 
-use render::{Ctx, IntentFn, Paint, build_row};
+use render::{Ctx, IntentFn, Paint, build_row, unwrapped_width};
 
 /// A row's height before Rune measures it.
 const ESTIMATED_ROW: f32 = 28.0;
@@ -139,13 +139,23 @@ impl<S: 'static> DocumentView<S> {
             intent: intent.clone(),
             width,
         });
+        let wrap = st.wraps();
         let content = st.content();
         let rows_ctx = ctx.clone();
-        let list = col()
+        let mut list = col()
             .key(list_key.clone())
             .w_full()
             .growth(GrowthSpec::default())
-            .selection_group(true)
+            .selection_group(true);
+        if !wrap {
+            let content_w = unwrapped_width(st, &paint);
+            if let Some(vp_w) = width
+                && content_w > vp_w
+            {
+                list = list.min_w(content_w);
+            }
+        }
+        let list = list
             .virtual_rows(
                 units_len,
                 ESTIMATED_ROW,
@@ -160,7 +170,8 @@ impl<S: 'static> DocumentView<S> {
                 }
             })
             .selection_copy(move |sel| Some(content.copy(sel)));
-        let (pos, pos_vp) = (st.position.clone(), st.position.clone());
+        let (pos, sideways) = (st.position.clone(), st.sideways.clone());
+        let pos_vp = st.position.clone();
         let viewport = col()
             .key(scroll_key.clone())
             .w_full()
@@ -168,7 +179,10 @@ impl<S: 'static> DocumentView<S> {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .on_scroll_offset(move |p| pos.follow(p))
+            .on_scroll_offset(move |p| {
+                pos.follow(p);
+                sideways.follow(p);
+            })
             .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
                 tx.live_only();
                 pos_vp.viewport(rect);
@@ -178,13 +192,15 @@ impl<S: 'static> DocumentView<S> {
                     tx.live_only();
                 }
             })
-            .press_on_down()
-            .child(list);
+            .press_on_down();
+        let viewport = if wrap { viewport } else { viewport.scroll_xy() };
+        let viewport = viewport.child(list);
+        let viewport_body = build_viewport_body::<S>(st, viewport, &key, &scroll_key, look);
         let mut body = row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(col().grow(1.0).min_w(0.0).h_full().child(viewport));
+            .child(col().grow(1.0).min_w(0.0).h_full().child(viewport_body));
         if st.position_sync.overflow() {
             let percent = (st.position.progress() * 100.0).round() as u32;
             body = body.child(position_bar(
@@ -260,6 +276,25 @@ impl<S: 'static> DocumentView<S> {
         }
         root.child(body)
     }
+}
+
+fn build_viewport_body<S: 'static>(
+    st: &DocumentState,
+    viewport: El,
+    key: &str,
+    scroll_key: &str,
+    look: &Look,
+) -> El {
+    let area = overlay(viewport, []);
+    if st.wraps() {
+        return area;
+    }
+    let bar = st.sideways.build::<S>(
+        &format!("{key}-sideways"),
+        scroll_key,
+        BarLook::app(look).horizontal(),
+    );
+    st.sideways.area(area.child(anchor(0.0, 0.0, bar)))
 }
 
 /// Vertical line-scroll step in points for arrow-key scrolling.
