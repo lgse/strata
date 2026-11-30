@@ -127,10 +127,10 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     } else {
         (batch.items, false)
     };
-    let worn = shell::worn(app).clone();
+    let generation = app.palette.asked;
+    app.palette.found = found.iter().map(|item| (id(item), item.clone())).collect();
+    super::thumbs::replace(app, &found, generation);
     let palette = &mut app.palette;
-    palette.found = found.iter().map(|item| (id(item), item.clone())).collect();
-    palette.thumbs.replace(&found, &palette.ids, &worn);
     let items = found
         .iter()
         .enumerate()

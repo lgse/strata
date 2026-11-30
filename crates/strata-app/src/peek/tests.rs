@@ -661,3 +661,101 @@ fn folder_peek_renders_thumbnails_honors_preferences_and_cleans_up_viewer() {
         },
     );
 }
+
+#[test]
+fn switching_peek_target_cancels_queued_thumbnails_without_marking_failed() {
+    use strata_components::thumbnails::State;
+
+    in_mode(
+        "list",
+        "switching_peek_target_cancels_queued_thumbnails_without_marking_failed",
+        |mut host| {
+            let root = tempfile::tempdir().expect("folder");
+            let folder_a = root.path().join("alpha-dir");
+            let folder_b = root.path().join("beta-dir");
+            std::fs::create_dir(&folder_a).expect("alpha-dir");
+            std::fs::create_dir(&folder_b).expect("beta-dir");
+            let png = encode_test_png();
+            let alpha_png = folder_a.join("alpha.png");
+            let beta_png = folder_b.join("beta.png");
+            std::fs::write(&alpha_png, &png).expect("write alpha");
+            std::fs::write(&beta_png, &png).expect("write beta");
+            seed_cached_thumbnail(&alpha_png, &png);
+            seed_cached_thumbnail(&beta_png, &png);
+
+            // Disable thumbnails briefly so alpha.png syncs into peek's viewer without popping.
+            host.runtime().update(|app: &mut App, _| {
+                let _ = app.window.thumbnails_mut().set_enabled(false);
+            });
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let view = shell::view_focus(app).expect("a view").to_owned();
+                tx.focus(view, true);
+            });
+            while host.turn() {}
+            select(&mut host, root.path(), "alpha-dir");
+
+            letter(&mut host, "i");
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().peek.entries.len() == 1),
+                "alpha-dir listed in peek"
+            );
+            let (_, alpha_key) = peek_row_thumb_key(&host, "alpha.png");
+            let alpha_key = alpha_key.expect("alpha.png has a thumbnail key");
+            assert!(host.app().peek.thumbs.id().is_some());
+            assert_eq!(shell::thumbnails(host.app()).state(alpha_key), State::Empty);
+
+            // Re-enable thumbnails (queuing alpha.png), immediately switch peek target to
+            // beta-dir via listen_to, and run List::poll BEFORE Peek::poll or PeekClosed runs.
+            let beta_entry = {
+                let total = host
+                    .app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .expect("column counts")
+                    .total;
+                let pos = (0..total)
+                    .find(|&p| {
+                        host.app()
+                            .browser()
+                            .entry_at(0, p)
+                            .is_some_and(|e| e.display_name == "beta-dir")
+                    })
+                    .expect("beta-dir entry");
+                host.app().browser().entry_at(0, pos).expect("beta-dir")
+            };
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                let _ = app.window.thumbnails_mut().set_enabled(true);
+                super::listen_to(app, 0, beta_entry);
+                let _ = <crate::list::List as crate::slots::Part>::poll(app, tx.clock(), tx);
+            });
+            while host.turn() {}
+
+            assert_eq!(
+                shell::thumbnails(host.app()).state(alpha_key),
+                State::Empty,
+                "old peek target's queued thumbnail must be cancelled, never poisoned as State::Failed"
+            );
+
+            // Re-opening peek on alpha-dir still decodes alpha.png immediately without 30 s backoff.
+            host.app().browser().close_peek();
+            while host.turn() {}
+            select(&mut host, root.path(), "alpha-dir");
+            letter(&mut host, "i");
+            assert!(open(&host), "i re-opens folder peek on alpha-dir");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        shell::thumbnails(h.app()).state(alpha_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "alpha.png decodes immediately on re-peek (was not poisoned as State::Failed)"
+            );
+        },
+    );
+}

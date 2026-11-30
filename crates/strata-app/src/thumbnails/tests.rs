@@ -357,6 +357,31 @@ fn clearing_one_viewer_cancels_only_its_unique_requests() {
     );
 }
 
+#[test]
+fn dropping_viewer_cancels_remaining_pending_jobs() {
+    let inbox = Inbox::new();
+    let mut viewer = Viewer::new(inbox.later(), |_, _| None);
+    let mut store = ThumbnailStore::new(Settings::default());
+    let step = Step::new(32);
+
+    viewer.fit(&mut store, 1);
+    store.sync(
+        viewer.id().expect("viewer"),
+        &photo_at(1),
+        Viewport::new(0..1, step),
+    );
+    let request = viewer.take_requests(&mut store, 0.0)[0];
+    let cancellation = Cancellation::default();
+    viewer.pending.insert(request.ticket, cancellation.clone());
+    assert!(!cancellation.is_cancelled());
+
+    drop(viewer);
+    assert!(
+        cancellation.is_cancelled(),
+        "dropping Viewer cancels all remaining in-flight thumbnail jobs"
+    );
+}
+
 fn photos(filled: bool, ids: &crate::slots::Ids) -> Vec<crate::listing::Row> {
     use strata_core::model::{EntryKind as Kind, FileEntry, Location, MetadataValue};
     (0..3)

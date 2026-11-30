@@ -217,7 +217,13 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     )
     .thumbnails(shell::thumbnails, step)
     .on_visible(|app: &mut App, range| {
-        app.palette.thumbs.see(range);
+        if app.palette.thumbs.see(range) {
+            app.palette.later.then(|_, tx| {
+                tx.wake_after(std::time::Duration::ZERO);
+                false
+            });
+            crate::host::queues::wake_pending();
+        }
         false
     })
     .new_tab_keys(Vec::new())

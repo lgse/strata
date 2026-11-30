@@ -458,12 +458,12 @@ pub(crate) fn toggle_at_cursor(app: &mut App) -> bool {
 }
 
 fn listen_to(app: &mut App, depth: usize, entry: FileEntry) {
+    clear_thumbnails(app);
     app.peek.title = entry.display_name.clone();
     app.peek.status = PeekStatus::Loading;
     app.peek.entries.clear();
     app.peek.rows =
         Column::new(entry.location.clone(), true, None).with_worn(shell::worn(app).clone());
-    app.peek.synced = None;
     app.browser.begin_peek(depth, entry.location);
 }
 

@@ -665,3 +665,208 @@ fn search_palette_renders_thumbnails_honors_preferences_and_cleans_up_viewer() {
         },
     );
 }
+
+#[test]
+fn scrolling_search_palette_decodes_thumbnails_below_initial_viewport() {
+    use strata_components::thumbnails::State;
+
+    hosted_in(
+        MODULE,
+        "columns",
+        "scrolling_search_palette_decodes_thumbnails_below_initial_viewport",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("scroll-thumbs");
+            std::fs::create_dir_all(&dir).expect("scroll directory");
+            let png = encode_test_png();
+            for i in 0..24 {
+                let path = dir.join(format!("scroll-thumb-{i:02}.png"));
+                std::fs::write(&path, &png).expect("write png");
+                seed_cached_thumbnail(&path, &png);
+            }
+
+            press(&mut host, Key::Text("k".to_owned()), ctrl());
+            for character in "scroll-thumb-".chars() {
+                press(&mut host, Key::Text(character.to_string()), Mods::default());
+            }
+            let found = host.run_until(PATIENCE, |host| {
+                let state = &host.app().palette.state;
+                state.items().len() == 24 && !state.busy()
+            });
+            assert!(found, "all 24 scroll results arrived");
+            idle(&mut host);
+
+            let last_index = host.app().palette.state.items().len() - 1;
+            let last_key = host.app().palette.state.items()[last_index]
+                .thumb
+                .expect("bottom result has a thumbnail key");
+            assert_eq!(
+                crate::shell::thumbnails(host.app()).state(last_key),
+                State::Empty,
+                "row far below initial viewport is not decoded before scrolling"
+            );
+
+            // Scroll the palette viewport to the bottom and drive only via queued/GLib work
+            // (turn_virtual_zero) so on_visible must wake poll on its own without artificial ticks.
+            let (x, y) = middle_of(&host, "palette-results");
+            host.runtime().wheel(x, y, -2000.0);
+            host.runtime().frame(0.0);
+            assert!(
+                host.app().has_queued_changes(),
+                "scrolling newly visible palette rows must queue a poll wake"
+            );
+
+            let deadline = std::time::Instant::now() + PATIENCE;
+            while std::time::Instant::now() < deadline {
+                if matches!(
+                    crate::shell::thumbnails(host.app()).state(last_key),
+                    State::Ready { .. }
+                ) {
+                    break;
+                }
+                if !host.turn_virtual_zero() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            assert!(
+                matches!(
+                    crate::shell::thumbnails(host.app()).state(last_key),
+                    State::Ready { .. }
+                ),
+                "scrolled-in bottom row decoded to State::Ready without artificial wakes"
+            );
+            assert!(
+                palette_row_has_thumb(&host, last_index),
+                "scrolled-in bottom row mounts a thumbnail element"
+            );
+        },
+    );
+}
+
+#[test]
+fn replacing_palette_results_cancels_queued_thumbnails_without_marking_failed() {
+    use strata_components::thumbnails::State;
+    use strata_fs::services::SearchItem;
+
+    hosted_in(
+        MODULE,
+        "columns",
+        "replacing_palette_results_cancels_queued_thumbnails_without_marking_failed",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("replace-thumbs");
+            std::fs::create_dir_all(&dir).expect("replace directory");
+            let png = encode_test_png();
+            let alpha = dir.join("replace-alpha.png");
+            let beta = dir.join("replace-beta.png");
+            std::fs::write(&alpha, &png).expect("write alpha");
+            std::fs::write(&beta, &png).expect("write beta");
+            seed_cached_thumbnail(&alpha, &png);
+            seed_cached_thumbnail(&beta, &png);
+
+            // Disable thumbnails briefly so alpha syncs into palette's viewer without popping.
+            host.runtime().update(|app: &mut App, _| {
+                let _ = app.window.thumbnails_mut().set_enabled(false);
+            });
+            press(&mut host, Key::Text("k".to_owned()), ctrl());
+            for character in "replace-alpha".chars() {
+                press(&mut host, Key::Text(character.to_string()), Mods::default());
+            }
+            let found = host.run_until(PATIENCE, |host| {
+                let state = &host.app().palette.state;
+                state.items().len() == 1 && !state.busy()
+            });
+            assert!(found, "replace-alpha result arrived");
+            idle(&mut host);
+
+            let (_, alpha_key) = palette_item_index_and_thumb(&host, "replace-alpha.png");
+            let alpha_key = alpha_key.expect("alpha has a thumbnail key");
+            assert!(host.app().palette.thumbs.has_viewer());
+            assert_eq!(
+                crate::shell::thumbnails(host.app()).state(alpha_key),
+                State::Empty
+            );
+
+            // Re-enable thumbnails (queuing alpha in the shared store) and immediately replace
+            // palette rows with beta BEFORE Columns::poll runs.
+            let beta_item = SearchItem::for_test(beta, false);
+            host.runtime().update(move |app: &mut App, _| {
+                let _ = app.window.thumbnails_mut().set_enabled(true);
+                let generation = app.palette.asked;
+                super::thumbs::replace(app, &[beta_item], generation);
+            });
+            let beta_key = host
+                .app()
+                .palette
+                .thumbs
+                .thumbnail_at(0)
+                .expect("beta has a thumbnail key");
+
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        crate::shell::thumbnails(h.app()).state(beta_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "replacement result decodes cleanly"
+            );
+            assert_eq!(
+                crate::shell::thumbnails(host.app()).state(alpha_key),
+                State::Empty,
+                "replaced queued thumbnail must be cancelled, never poisoned as State::Failed"
+            );
+        },
+    );
+}
+
+#[test]
+fn worn_change_during_in_flight_query_does_not_stamp_stale_results_with_new_generation() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "worn_change_during_in_flight_query_does_not_stamp_stale_results_with_new_generation",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("worn-flight");
+            std::fs::create_dir_all(&dir).expect("worn-flight dir");
+            std::fs::write(dir.join("worn-flight-part.stl"), "solid x\nendsolid x\n")
+                .expect("write stl");
+
+            press(&mut host, Key::Text("k".to_owned()), ctrl());
+            for character in "worn-flight-part".chars() {
+                press(&mut host, Key::Text(character.to_string()), Mods::default());
+            }
+            let found = host.run_until(PATIENCE, |host| {
+                let state = &host.app().palette.state;
+                state.items().len() == 1 && !state.busy()
+            });
+            assert!(found, "initial STL result arrived");
+            idle(&mut host);
+
+            // Simulate a newer query in flight (asked advances ahead of thumbs.generation) while
+            // old items remain displayed, then toggle stl_thumbnails and run Palette::poll.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let polled = app.palette.state.set_query("worn-flight-other");
+                assert!(app.palette.state.busy(), "new query is in flight");
+                app.palette.asked = app.palette.state.generation();
+                assert!(polled.intents.iter().any(|i| matches!(
+                    i,
+                    strata_components::search_palette::PaletteIntent::Query(_)
+                )));
+                crate::shell::saved(app).change(|saved| saved.stl_thumbnails = true);
+                crate::shell::refresh_worn(app);
+                let _ = <super::Palette as crate::slots::Part>::poll(app, tx.clock(), tx);
+            });
+
+            assert!(
+                host.app().palette.state.busy(),
+                "mid-flight worn change must not stamp previous query's items with the new generation"
+            );
+            assert!(
+                host.app().palette.state.items()[0].thumb.is_none(),
+                "stale previous-query item was not re-delivered under the in-flight generation"
+            );
+        },
+    );
+}

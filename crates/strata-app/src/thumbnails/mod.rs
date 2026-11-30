@@ -29,7 +29,7 @@ mod viewer;
 use kind::Kind;
 
 use crate::listing::known;
-pub(crate) use viewer::{Viewer, drop_viewer, watch_operations};
+pub(crate) use viewer::{Viewer, drain_cancelled, drop_viewer, watch_operations};
 
 /// How a file's thumbnail is produced, if it can have one.
 #[derive(Clone, Debug, Eq, PartialEq)]

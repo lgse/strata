@@ -53,6 +53,14 @@ pub(crate) struct Viewer {
     locate: Locate,
 }
 
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        for cancellation in self.pending.values() {
+            cancellation.cancel();
+        }
+    }
+}
+
 /// A request sent to the pool: what its result is for.
 struct Sent {
     ticket: Ticket,
@@ -215,6 +223,12 @@ pub(crate) fn drop_viewer(app: &mut App, parts: Parts) {
         let (viewer, store) = parts(app);
         viewer.clear(store)
     };
+    cancel_in_app(app, &cancelled);
+}
+
+/// Drains cancelled tickets from the window store and cancels matching jobs across every viewer.
+pub(crate) fn drain_cancelled(app: &mut App) {
+    let cancelled = app.window.thumbnails_mut().take_cancelled();
     cancel_in_app(app, &cancelled);
 }
 
