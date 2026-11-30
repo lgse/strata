@@ -395,6 +395,80 @@ fn a_gvfs_backend_that_stops_answering_trips_only_its_authority() {
 }
 
 #[test]
+fn idna_rejected_and_non_ascii_devices_on_one_scheme_use_separate_mount_lanes() {
+    let long_a = format!("mtp://Xiaomi_{}_A/DCIM", "X".repeat(70));
+    let long_b = format!("mtp://Xiaomi_{}_B/DCIM", "X".repeat(70));
+    for (first, second, label) in [
+        (
+            "mtp://[usb:001,002]/Internal%20storage",
+            "mtp://[usb:001,003]/Internal%20storage",
+            "distinct bracketed USB MTP devices",
+        ),
+        (
+            "mtp://Phone%C2%A0One/DCIM",
+            "mtp://Phone%C2%A0Two/DCIM",
+            "distinct non-breaking-space MTP device names",
+        ),
+        (
+            long_a.as_str(),
+            long_b.as_str(),
+            "distinct >63-byte MTP device labels",
+        ),
+        (
+            "mtp://Device_%FF_A/DCIM",
+            "mtp://Device_%FF_B/DCIM",
+            "distinct non-UTF-8 percent-encoded MTP hosts",
+        ),
+        (
+            "gphoto2://Camera%C2%A0A/DCIM",
+            "gphoto2://Camera%C2%A0B/DCIM",
+            "distinct IDNA-rejected camera hosts",
+        ),
+    ] {
+        assert_ne!(
+            super::authority(first),
+            super::authority(second),
+            "{label} must map onto separate lanes"
+        );
+    }
+
+    assert_eq!(
+        super::authority("mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM"),
+        super::authority("mtp://OnePlus_一加_Ace_5_Pro_9d231cfe/DCIM"),
+        "percent-encoded and raw UTF-8 spellings of one device share a lane"
+    );
+    assert_eq!(
+        super::authority("SMB://NAS/share"),
+        super::authority("smb://nas/share"),
+        "ASCII case differences in scheme and host share a lane"
+    );
+
+    let mut bench = Bench::new();
+    let ask = |bench: &mut Bench, uri: &str, seconds: f64| {
+        let now = bench.at(seconds);
+        let target = Target {
+            key: LaneKey::Remote(super::authority(uri)),
+            path: None,
+            lexical: None,
+        };
+        let probe = bench
+            .lanes
+            .verdict(&target, Class::Interactive, now, None)?;
+        Ok::<_, Unanswered>(bench.lanes.admit(probe.unwrap_or(target.key), now))
+    };
+    let _stuck = ask(&mut bench, "mtp://Phone%C2%A0One/DCIM", 0.0).expect("first phone admitted");
+    assert_eq!(
+        ask(&mut bench, "mtp://Phone%C2%A0One/Music", 2.0),
+        Err(Unanswered::TimedOut),
+        "stalled non-DNS device trips its own lane"
+    );
+    assert!(
+        ask(&mut bench, "mtp://Phone%C2%A0Two/DCIM", 2.0).is_ok(),
+        "a second non-DNS device on the same scheme stays responsive"
+    );
+}
+
+#[test]
 fn the_stall_watch_runs_while_a_request_may_still_stop_answering() {
     let mut bench = Bench::new();
     let mut seen = Vec::new();

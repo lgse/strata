@@ -18,7 +18,7 @@ pub use crate::error_text::{
 pub use crate::model::LoadHandle;
 use crate::model::{
     BracketedDeviceUri, FileEntry, GIO_URI_BUILD_FLAGS, GIO_URI_PARSE_FLAGS, Location,
-    MetadataValue, uri_contains_credentials,
+    MetadataValue, restore_authority_host, uri_contains_credentials,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -250,31 +250,8 @@ pub struct UriCredentials {
     pub password: String,
 }
 
-/// Host text (authority minus user-info and port) of a `scheme://` URI, verbatim.
-fn host_text(uri: &str) -> Option<&str> {
-    let rest = &uri[uri.find("://")? + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let hostport = authority.rsplit('@').next().unwrap_or(authority);
-    if hostport.is_empty() {
-        return None;
-    }
-    if let Some(bracketed) = hostport.strip_prefix('[') {
-        let end = bracketed.find(']')?;
-        Some(&hostport[..end + 2])
-    } else {
-        Some(hostport.split(':').next().filter(|host| !host.is_empty())?)
-    }
-}
-
 fn to_str_preserving_host(input: &str, uri: &glib::Uri) -> String {
-    let normalized = uri.to_str().to_string();
-    match (host_text(input), host_text(&normalized)) {
-        (Some(raw_host), Some(norm_host)) if !raw_host.is_empty() && !norm_host.is_empty() => {
-            normalized.replacen(norm_host, raw_host, 1)
-        }
-        _ => normalized,
-    }
+    restore_authority_host(input, uri.to_str().to_string())
 }
 
 pub fn sanitize_uri_credentials(
@@ -285,7 +262,7 @@ pub fn sanitize_uri_credentials(
             .map_err(|_| LocationValidationError::InvalidUri)?;
         return Ok((device.restore_authority(uri.to_str().to_string()), None));
     }
-    let uri = glib::Uri::parse(input, GIO_URI_PARSE_FLAGS)
+    let uri = glib::Uri::parse(input, GIO_URI_PARSE_FLAGS | glib::UriFlags::NON_DNS)
         .map_err(|_| LocationValidationError::InvalidUri)?;
     if !uri_contains_credentials(&uri) {
         return Ok((to_str_preserving_host(input, &uri), None));
@@ -315,7 +292,7 @@ pub fn sanitize_uri_credentials(
     }
 
     let rebuilt = glib::Uri::build_with_user(
-        GIO_URI_BUILD_FLAGS,
+        GIO_URI_BUILD_FLAGS | glib::UriFlags::NON_DNS,
         &uri.scheme(),
         (!username.is_empty()).then_some(username.as_str()),
         None,

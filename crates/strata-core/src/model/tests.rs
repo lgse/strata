@@ -305,6 +305,77 @@ fn remote_locations_keep_uri_parents_and_breadcrumbs() {
 }
 
 #[test]
+fn uri_parents_strip_credentials_and_preserve_non_ascii_and_non_dns_hosts() {
+    let long_device = format!("mtp://Xiaomi_{}_1/DCIM/a.jpg", "X".repeat(70));
+    let long_device_parent = format!("mtp://Xiaomi_{}_1/DCIM", "X".repeat(70));
+    for (uri, expected_parent) in [
+        (
+            "sftp://user:secret@büro.local/dir/file",
+            "sftp://büro.local/dir",
+        ),
+        (
+            "sftp://user:secret@büro.local:2222/dir/file",
+            "sftp://büro.local:2222/dir",
+        ),
+        (
+            "smb://alice%3Asecret@büro.local/share/file",
+            "smb://büro.local/share",
+        ),
+        (
+            "smb://alice;password=secret@büro.local/share/file",
+            "smb://büro.local/share",
+        ),
+        (
+            "smb://alice%3Bpassword=secret@büro.local/share/file",
+            "smb://büro.local/share",
+        ),
+        (
+            "sftp://user:secret@[::1]:2222/dir/file",
+            "sftp://[::1]:2222/dir",
+        ),
+        (
+            "sftp://alice@büro.local/dir/file",
+            "sftp://alice@büro.local/dir",
+        ),
+        (
+            "sftp://xn--bro-hoa.local@büro.local/dir/file",
+            "sftp://xn--bro-hoa.local@büro.local/dir",
+        ),
+        ("sftp://büro.local/dir/file", "sftp://büro.local/dir"),
+        ("mtp://München_Phone/DCIM/a.jpg", "mtp://München_Phone/DCIM"),
+        ("mtp://München_Phone/DCIM", "mtp://München_Phone"),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM/a.jpg",
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM",
+        ),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM",
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe",
+        ),
+        ("mtp://Phone%C2%A0X/DCIM/a.jpg", "mtp://Phone%C2%A0X/DCIM"),
+        (long_device.as_str(), long_device_parent.as_str()),
+    ] {
+        assert_eq!(
+            Location::uri(uri).parent(),
+            Some(Location::uri(expected_parent)),
+            "{uri}"
+        );
+    }
+
+    assert_eq!(Location::uri("mtp://München_Phone").parent(), None);
+    assert_eq!(Location::uri("mtp://München_Phone/").parent(), None);
+    assert_eq!(
+        Location::uri("sftp://user:secret@büro.local/dir/file").breadcrumbs(),
+        [
+            "sftp://büro.local",
+            "sftp://büro.local/dir",
+            "sftp://user:secret@büro.local/dir/file",
+        ]
+        .map(Location::uri)
+    );
+}
+
+#[test]
 fn rebasing_preserves_descendants_across_location_kinds_and_rejects_unrelated_ones() {
     for scheme in ["smb", "sftp"] {
         let from = Location::uri(format!("{scheme}://host/share/old"));
@@ -503,6 +574,45 @@ fn display_paths_hide_remote_credentials_but_preserve_usernames() {
     assert_eq!(
         Location::uri("smb://alice%ZZ@host/share").display_path(),
         "<invalid-uri>"
+    );
+}
+
+#[test]
+fn display_and_diagnostic_paths_render_decoded_non_ascii_and_non_dns_hosts() {
+    let long_device = format!("mtp://Xiaomi_{}_1/DCIM", "X".repeat(70));
+    for (uri, displayed) in [
+        ("sftp://h%C3%A9/x", "sftp://hé/x"),
+        ("sftp://büro.local/dir/file", "sftp://büro.local/dir/file"),
+        (
+            "sftp://alice:secret@büro.local/caf%C3%A9",
+            "sftp://büro.local/café",
+        ),
+        (
+            "sftp://alice@büro.local/caf%C3%A9",
+            "sftp://alice@büro.local/café",
+        ),
+        (
+            "sftp://büro.local/share/a%2Fb",
+            "sftp://büro.local/share/a%2Fb",
+        ),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM",
+            "mtp://OnePlus_一加_Ace_5_Pro_9d231cfe/DCIM",
+        ),
+        ("mtp://München_Phone/DCIM", "mtp://München_Phone/DCIM"),
+        ("mtp://Phone%C2%A0X/DCIM", "mtp://Phone\u{a0}X/DCIM"),
+        (long_device.as_str(), long_device.as_str()),
+    ] {
+        let shown = Location::uri(uri).display_path();
+        assert_eq!(shown, displayed, "{uri}");
+        assert!(
+            !shown.contains("xn--"),
+            "{uri} should not display punycode: {shown}"
+        );
+    }
+    assert_eq!(
+        Location::uri("sftp://alice:secret@büro.local/dir?token=x#frag").diagnostic_path(),
+        "sftp://büro.local/dir"
     );
 }
 
