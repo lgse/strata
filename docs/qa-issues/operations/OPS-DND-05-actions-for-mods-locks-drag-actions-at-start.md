@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-05
 title: "Starting a drag with Ctrl or Shift held permanently locks offered actions, causing silent cross-device moves"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -65,3 +65,7 @@ Both `main` and `strata-next` restrict a drag source's offered `DropActions` mas
 2. Add unit tests in `crates/strata-app/src/dnd/tests.rs` and an E2E QA scenario covering:
    - `Ctrl`-down at drag start, released before same-FS drop → **moves**.
    - `Shift`-down at drag start, released before cross-FS drop under `Always ask` → opens `"Copy or move?"` dialog; under `Always copy` → **copies**.
+
+## Resolution
+
+Replaced `actions_for_mods` in `crates/strata-app/src/dnd/adapter.rs` with `allowed_actions(can_move)` and updated `build_entries_payload` and its callers in `crates/strata-app/src/dnd/mod.rs` so entry drags always offer `DropActions::COPY | DropActions::MOVE` when sources are removable (and `DropActions::COPY` otherwise), letting hover- and drop-time modifiers in `choose_action` decide copy vs. move. Added behavioral tests in `crates/strata-app/src/dnd/tests.rs` covering `Ctrl`-at-start released before same-volume drop, `Shift`-at-start released before cross-volume drops under `Ask` and `Copy` (plus keeping `Shift` held), and non-movable sources remaining copy-only.

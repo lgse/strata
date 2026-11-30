@@ -44,11 +44,20 @@ struct CachedVolumes {
 }
 
 #[derive(Default)]
-pub(crate) struct VolumeCache(RefCell<Vec<CachedVolumes>>);
+pub(crate) struct VolumeCache {
+    entries: RefCell<Vec<CachedVolumes>>,
+    #[cfg(test)]
+    override_relation: std::cell::Cell<Option<FsVolumeRelation>>,
+}
 
 impl VolumeCache {
     pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.entries.borrow_mut().clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_relation(&self, relation: Option<FsVolumeRelation>) {
+        self.override_relation.set(relation);
     }
 
     pub(crate) fn ensure_and_relation(
@@ -57,8 +66,12 @@ impl VolumeCache {
         serial: u64,
         query: &DropVolumeQuery,
     ) -> VolumeRelation {
+        #[cfg(test)]
+        if let Some(relation) = self.override_relation.get() {
+            return dnd_volume(relation);
+        }
         if let Some(found) = self
-            .0
+            .entries
             .borrow()
             .iter()
             .find(|v| v.serial == serial && &v.query == query)
@@ -69,7 +82,7 @@ impl VolumeCache {
         let expected = query.clone();
         let state = lookup_drop_volumes(query, move |lookup| {
             later.then(move |app, tx| {
-                let mut cache = app.dnd.volumes.0.borrow_mut();
+                let mut cache = app.dnd.volumes.entries.borrow_mut();
                 if let Some(entry) = cache
                     .iter_mut()
                     .find(|v| v.serial == serial && v.query == expected)
@@ -83,7 +96,7 @@ impl VolumeCache {
             });
         });
         let relation = dnd_volume(state.relation());
-        let mut cache = self.0.borrow_mut();
+        let mut cache = self.entries.borrow_mut();
         if cache.len() >= VOLUME_CACHE_CAP {
             cache.remove(0);
         }
@@ -96,7 +109,7 @@ impl VolumeCache {
     }
 
     fn take_matching(&self, query: &DropVolumeQuery) -> Option<DropVolumes> {
-        let mut cache = self.0.borrow_mut();
+        let mut cache = self.entries.borrow_mut();
         let pos = cache.iter().position(|v| &v.query == query)?;
         Some(cache.remove(pos).state)
     }
@@ -318,6 +331,12 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
         sources,
         ..
     } = commit;
+    #[cfg(test)]
+    if let Some(relation) = app.dnd.volumes.override_relation.get() {
+        apply_resolved_lookup(app, (destination, sources), base, relation);
+        shell::settle(app, tx);
+        return;
+    }
     let query = DropVolumeQuery::new(&destination, &sources);
     let volumes = app
         .dnd
