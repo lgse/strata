@@ -205,6 +205,7 @@ impl Part for Tenxer {
         let mut changed = false;
         if app.tenxer.was_enabled != enabled {
             shell::live_keys(app);
+            crate::preview::sync_media_keys(app);
         }
         if app.tenxer.was_enabled && !enabled {
             end_session(app, tx);
@@ -274,6 +275,19 @@ pub(crate) fn arm_chord(app: &mut App, kind: ChordKind, rows: Vec<(String, Strin
         mark,
         options,
     });
+}
+
+/// Saves and applies a live 10xer mode change in this window.
+pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
+    shell::saved(app).change(|settings| settings.tenxer_mode = enabled);
+    shell::live_keys(app).follow(shell::preferences(app));
+    crate::preview::sync_media_keys(app);
+    if enabled {
+        crate::tenxer_fx::trigger(app, tx);
+    } else {
+        end_session(app, tx);
+        crate::tenxer_fx::cancel(app);
+    }
 }
 
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).

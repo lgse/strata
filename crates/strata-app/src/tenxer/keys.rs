@@ -10,8 +10,8 @@ use strata_core::i18n::tr;
 use strata_desktop::keys::{self as key_catalog, KeyPress, Map, Modifiers, bindings::*};
 
 use super::{
-    ChordKind, arm_default_chord, bookmarks, cancel_chord, chords, end_active_range, end_session,
-    preview_keys, prompts::find, run_collection_command, shows, verbs,
+    ChordKind, arm_default_chord, bookmarks, cancel_chord, chords, end_active_range, preview_keys,
+    prompts::find, run_collection_command, shows, verbs,
 };
 use crate::{
     App,
@@ -82,18 +82,8 @@ fn swallow_unclaimed_typing(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 
 fn toggle_mode(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     let in_view = Situation::of(app, tx).in_view();
-    let mut enabled = false;
-    shell::saved(app).change(|settings| {
-        settings.tenxer_mode = !settings.tenxer_mode;
-        enabled = settings.tenxer_mode;
-    });
-    shell::live_keys(app).follow(shell::preferences(app));
-    if enabled {
-        crate::tenxer_fx::trigger(app, tx);
-    } else {
-        end_session(app, tx);
-        crate::tenxer_fx::cancel(app);
-    }
+    let enabled = !shell::preferences(app).tenxer_mode;
+    super::set_mode(app, enabled, tx);
     if in_view && let Some(view) = shell::view_focus(app) {
         tx.focus_when_shown(view, true);
     }
@@ -352,6 +342,7 @@ pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Opti
         return Some(Outcome::Ran);
     }
     let outcome = preview_keys::scroll(app, press, tx)
+        .or_else(|| preview_keys::media_step(app, press, tx))
         .or_else(|| verbs::prompt_keys(app, press, tx))
         .or_else(|| file_keys(app, press, tx))
         .or_else(|| verbs::file_verbs(app, press, tx))

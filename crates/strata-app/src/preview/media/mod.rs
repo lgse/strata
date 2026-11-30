@@ -229,6 +229,22 @@ pub(super) struct Stepped {
     keys: bool,
 }
 
+fn media_keys(tenxer: bool) -> MediaKeys {
+    if tenxer {
+        MediaKeys::tenxer()
+    } else {
+        MediaKeys::default_map()
+    }
+}
+
+/// Updates an open media player's keymap when 10xer mode changes live.
+pub(super) fn sync_keys(app: &mut App) {
+    let tenxer = shell::preferences(app).tenxer_mode;
+    if let Viewer::Media(media) = &mut app.preview.viewer {
+        media.state.set_keys(media_keys(tenxer));
+    }
+}
+
 /// The player's state for `entry`: its view, words, keys and volume.
 fn player(entry: &FileEntry, family: Option<Family>, opening: &Opening) -> MediaState {
     let mut state = MediaState::new(Clip {
@@ -242,11 +258,7 @@ fn player(entry: &FileEntry, family: Option<Family>, opening: &Opening) -> Media
         ..Clip::default()
     });
     state.set_labels(media_labels());
-    state.set_keys(if opening.tenxer {
-        MediaKeys::tenxer()
-    } else {
-        MediaKeys::default_map()
-    });
+    state.set_keys(media_keys(opening.tenxer));
     state.set_volume(opening.volume, opening.muted);
     state.set_details(match family {
         Some(Family::Video) => Details::Loading,
