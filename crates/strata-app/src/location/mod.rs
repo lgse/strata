@@ -40,6 +40,16 @@ impl Bar {
     pub(crate) fn is_editing(&self) -> bool {
         self.state.entry_focused()
     }
+
+    pub(crate) fn first_focus_key(&self) -> Option<&'static str> {
+        if self.trail.crumbs.len() > 1 {
+            Some("location-crumb-0")
+        } else if !self.trail.crumbs.is_empty() {
+            Some("location-copy")
+        } else {
+            None
+        }
+    }
 }
 
 /// The element key of the bar.

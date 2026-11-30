@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-12
 title: "10xer-mode chooser `Tab` / `Shift+Tab` focus cycle (and stem selection on Tab into `Name`) is unimplemented"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -53,3 +53,12 @@ In 10xer mode inside a file chooser, `Tab` and `Shift+Tab` have no custom choose
   - Explicitly exclude `chooser-cancel` and `chooser-accept`.
   - Handle requests without `Name` (e.g., folder pickers) and requests without options cleanly in both forward (`Tab`) and reverse (`Shift+Tab`) directions.
 - Add unit tests in `crates/strata-app/src/chooser/tests.rs` covering SaveFile with filters/choices, Open with read-only only, and folder requests with no options.
+
+## Resolution
+
+Implemented the 10xer-mode chooser `Tab` / `Shift+Tab` focus cycle at `Stage::FocusNavigation` in `crates/strata-app/src/chooser/keys.rs` (and in `on_name_key` in `crates/strata-app/src/chooser/view.rs` while `Name` holds `Holds::Field`), matching `main` (`src/ui/chooser/shortcuts/focus.rs`):
+
+- Forward `Tab` steps from files → header (`header-sidebar-toggle`, or first location/header control in confined choosers) → `Name` (selecting only the filename stem before the last dot via `select_name_stem()`) → visible option controls in layout order (file-type filter dropdown, caller choices, `Open files read-only`) → back to files, never landing on `chooser-cancel` or `chooser-accept`.
+- Reverse `Shift+Tab` steps backward through options → `Name` (with stem selection) → files (or directly to files when no `Name` field exists), stays in files when already in the listing, and returns to files from the header, sidebar, or preview.
+- Yields whenever a modal, popover, menu/dropdown, prompt, inline edit, filter field, or Location Bar edit holds keyboard focus, and leaves default mode (`tenxer_mode = false`) untouched.
+- Added behavioral offscreen tests in `crates/strata-app/src/chooser/tests/tenxer_tab.rs`.

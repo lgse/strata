@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod tenxer_tab;
+
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use rune::{Key, Mods, Tx};
