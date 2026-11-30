@@ -37,6 +37,7 @@ mod desktop_integration;
 mod diagnostics;
 mod exclusions;
 mod folder_picker;
+mod font_picker;
 mod general;
 mod general_more;
 mod install_command;
@@ -219,6 +220,7 @@ pub(crate) struct SettingsDialog {
     theme_query: TextEdit,
     theme_filter: appearance_page::ThemeFilter,
     theme_editor: theme_editor::ThemeEditorState,
+    font_picker: font_picker::FontPickerState,
     page_bar: Bar,
     rail_bar: Bar,
     theme_bar: Bar,
@@ -310,6 +312,7 @@ impl SettingsDialog {
             theme_query: TextEdit::default(),
             theme_filter: appearance_page::ThemeFilter::All,
             theme_editor: theme_editor::ThemeEditorState::new(later.clone()),
+            font_picker: font_picker::FontPickerState::new(later.clone()),
             page_bar: controls::settings_bar(),
             rail_bar: controls::settings_bar(),
             theme_bar: controls::settings_bar(),
@@ -359,6 +362,7 @@ impl SettingsDialog {
         if self.page != page {
             self.page = page;
             self.open_choice = None;
+            self.font_picker.close();
             self.page_bar.release();
             self.theme_bar.release();
             self.choice_bar.release();
@@ -375,6 +379,7 @@ impl SettingsDialog {
         self.rail_bar.release();
         self.theme_bar.release();
         self.choice_bar.release();
+        self.font_picker.release_bar();
         self.exclusions.release_bar();
     }
 
@@ -403,7 +408,8 @@ impl SettingsDialog {
 
     fn appearance_field_focused(&self) -> bool {
         self.theme_query.focused
-            || (self.page == PageId::Appearance && self.theme_editor.has_focused_field())
+            || (self.page == PageId::Appearance
+                && (self.theme_editor.has_focused_field() || self.font_picker.has_focused_field()))
     }
 
     fn text_field_focused(&self) -> bool {
@@ -424,7 +430,8 @@ impl SettingsDialog {
         self.choice_menu_open()
             || (self.open
                 && (self.actions.popover_open()
-                    || (self.page == PageId::Appearance && self.theme_editor.popover_open())))
+                    || (self.page == PageId::Appearance
+                        && (self.theme_editor.popover_open() || self.font_picker.is_open()))))
     }
 
     fn modal_field_active(&self) -> bool {
@@ -469,6 +476,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.transparency.sync(transparency);
     state.open = true;
     state.open_choice = None;
+    state.font_picker.close();
     state.search_popover_open = false;
     let nav_key = state.page.nav_key();
     let on_actions = state.page == PageId::Actions;
@@ -513,6 +521,7 @@ pub(super) fn close_settings(app: &mut App) {
     let state = &mut app.settings_dialog;
     state.open = false;
     state.open_choice = None;
+    state.font_picker.closed();
     state.search_popover_open = false;
     state.release_bars();
     state.hold_number_fields(false);
@@ -542,7 +551,8 @@ fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
         return;
     }
     if app.settings_dialog.page == PageId::Appearance
-        && theme_editor::close_open_popover(app, true, tx)
+        && (font_picker::close_open_popover(app, true, tx)
+            || theme_editor::close_open_popover(app, true, tx))
     {
         return;
     }
@@ -826,6 +836,7 @@ fn compact_search_button(app: &App) -> El {
             let next = !app.settings_dialog.search_popover_open;
             app.settings_dialog.search_popover_open = next;
             app.settings_dialog.open_choice = None;
+            app.settings_dialog.font_picker.close();
             if next {
                 tx.focus_when_shown(controls::search_handle().field_key(), true);
             }

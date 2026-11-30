@@ -1,7 +1,7 @@
 ---
 id: SET-02
 title: "Interface font picker is hardcoded to 6 families with no system font discovery or search"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -67,3 +67,7 @@ In Settings → Appearance → Text → `Interface font`, `strata-next` renders 
 2. Replace `choice_menu` for `interface-font` in `crates/strata-app/src/settings_dialog/appearance_page.rs` with a searchable popover containing a `"Search fonts"` input (cleared and focused on open), virtualized/scrollable family list, and `"No fonts match"` empty state.
 3. Preserve monospace fonts in file previews and remove `interface_font` from `settings.toml` when `Default` is selected, syncing live across windows.
 4. Add unit/offscreen tests covering installed family enumeration, case-insensitive filtering, `"No fonts match"`, selecting `Default`, and cross-window sync.
+
+## Resolution
+
+Replaced the hardcoded 6-family `choice_menu` for `Interface font` with a dedicated searchable font picker popover (`crates/strata-app/src/settings_dialog/font_picker.rs`) that discovers installed system font families off the UI thread via `gio::spawn_blocking` and `rune::text::installed_families()`, caches the case-insensitively sorted and deduplicated list with `Default` first (preserving any uninstalled saved custom family), clears and focuses the `"Search fonts"` input on open, filters case-insensitively with a `"No fonts match"` empty state, virtualizes scrolling for large font libraries, supports keyboard navigation (`Up`/`Down`/`Tab`/`Shift+Tab`/`Enter`/`Escape` returning focus to the trigger without closing Settings), restores the localized strings across all 13 locales, and verifies the full behavior including monospace preservation, `settings.toml` cleanup on `Default`, and cross-window live sync in offscreen tests.

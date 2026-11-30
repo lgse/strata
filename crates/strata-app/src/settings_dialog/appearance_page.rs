@@ -7,10 +7,8 @@ use strata_components::controls::number_field::NumberField;
 use strata_core::i18n::tr;
 use strata_desktop::settings::{
     CornerRoundness, FileIconColors, OmarchyVariant, Preferences, ScrollbarHoverWidth, TextSize,
-    normalized_font_family,
 };
 use strata_kit::{
-    fonts::FAMILY,
     icons::IconName,
     look::Look,
     theme::{Colors, Source, Theme},
@@ -632,7 +630,7 @@ fn theme_swatch(look: &Look, colors: &Colors) -> El {
 
 fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
     let app = ctx.app;
-    let font_menu = interface_font_menu(ctx, menu_layer);
+    let font_picker = super::font_picker::build(ctx, menu_layer);
     group_card(
         &app.look,
         vec![
@@ -643,7 +641,7 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                     "Interface font",
                     "The typeface for menus, file lists, and dialogs. File previews keep a monospace font.",
                 ),
-                font_menu,
+                font_picker,
             ),
             option_row(
                 ctx,
@@ -655,49 +653,6 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                 text_size_field().build(app, &app.look),
             ),
         ],
-    )
-}
-
-fn interface_font_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
-    let app = ctx.app;
-    let current_font = shell::preferences(app).interface_font.as_deref();
-    let current_label = current_font.map_or_else(|| tr("Default"), str::to_owned);
-    let mut families: Vec<Option<String>> = vec![None, Some(FAMILY.to_owned())];
-    for candidate in [
-        "Inter",
-        "Cantarell",
-        "Noto Sans",
-        "DejaVu Sans",
-        "Liberation Sans",
-    ] {
-        families.push(Some(candidate.to_owned()));
-    }
-    if let Some(custom) = current_font
-        && !families.iter().any(|f| f.as_deref() == Some(custom))
-    {
-        families.insert(1, Some(custom.to_owned()));
-    }
-    choice_menu(
-        ctx,
-        ChoiceSpec {
-            id: "interface-font",
-            title: "Interface font",
-            current: current_label,
-            disabled: false,
-            options: families
-                .into_iter()
-                .map(|family| {
-                    let label = family.clone().unwrap_or_else(|| tr("Default"));
-                    let selected = current_font == family.as_deref();
-                    ChoiceOption::new(label, selected, move |app, tx| {
-                        let next = normalized_font_family(family.clone());
-                        shell::saved(app).change(|s| s.interface_font = next);
-                        shell::follow_look_tx(app, tx);
-                    })
-                })
-                .collect(),
-        },
-        menu_layer,
     )
 }
 
