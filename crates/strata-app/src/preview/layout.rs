@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::Tx;
-use strata_components::preview_drawer::{Arrangement, DrawerRules, solve};
+use strata_components::{
+    columns::width as column_width,
+    preview_drawer::{Arrangement, DrawerRules, columns_reserved_width, solve},
+};
 
 use super::session;
 use crate::{App, shell, sidebar::SidebarFit};
@@ -71,6 +74,12 @@ pub(super) fn sync_sidebar_rail_cached(app: &mut App) -> bool {
     sync_sidebar_rail(app, content_width)
 }
 
+pub(super) fn sync_column_width_cap_cached(app: &mut App) {
+    if let Some(split_width) = app.preview.last_split_width {
+        publish_column_width_cap(app, split_width);
+    }
+}
+
 fn sidebar_layout_width(app: &App) -> f32 {
     if app.chooser.is_confined() {
         return 0.0;
@@ -79,12 +88,17 @@ fn sidebar_layout_width(app: &App) -> f32 {
 }
 
 fn publish_column_width_cap(app: &mut App, split_width: f32) {
-    let line = if app.preview.drawer.is_open() || app.preview.reserves_column_space(app) {
-        DrawerRules::STRATA.line
+    let standard = column_width::drawn(column_width::STANDARD, column_width::scale(&app.look));
+    let reserved = if app.preview.drawer.is_open() || app.preview.reserves_column_space(app) {
+        columns_reserved_width(
+            &DrawerRules::STRATA,
+            standard,
+            app.preview.drawer.manual_width(),
+        )
     } else {
         0.0
     };
-    let cap = (split_width - line - shell::sidebar_held_back(app)).max(0.0);
+    let cap = (split_width - reserved - shell::sidebar_held_back(app)).max(standard);
     app.columns.set_width_cap(Some(cap));
 }
 

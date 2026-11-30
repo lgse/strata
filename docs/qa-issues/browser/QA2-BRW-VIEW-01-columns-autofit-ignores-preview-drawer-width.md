@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-01
 title: "Miller Columns autofit ignores reserved/open Preview drawer width, clipping text, hiding the active child column, and crushing the Preview drawer"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass2
@@ -66,3 +66,10 @@ Double-clicking a Miller Column's resize edge to autofit a column containing a l
 - In `crates/strata-app/src/preview/layout.rs:publish_column_width_cap`, subtract the active or reserved Preview drawer width (and enforce `DrawerRules::STRATA.drawer_min` when Preview is open or reserved) so `cap` never exceeds the actual visible `#columns-strip` width.
 - Also clamp/re-evaluate column width in `preview::layout` whenever opening the Preview drawer would otherwise leave less than `drawer_min` width for `#preview-drawer`.
 - Add offscreen layout regression tests in `crates/strata-app/src/preview/` and `columns/` covering double-click autofit on a 120–240 char filename with reserved and open Preview drawers, asserting the active column remains visible and `#preview-drawer` keeps `width >= drawer_min` inside window bounds.
+
+## Resolution
+
+- Added `columns_reserved_width` in `crates/strata-components/src/preview_drawer/layout.rs` and updated `publish_column_width_cap` in `crates/strata-app/src/preview/layout.rs` (plus cached sync across preview polls and reservation changes) so the Columns width cap subtracts the active or reserved Preview drawer's divider line and minimum width (including any manual minimum).
+- Hardened `preview_drawer::solve` so an oversized focused column can no longer collapse `solved.width` below the drawer's floor while `solved.fits` is true, keeping `#preview-drawer` inside window bounds even after window shrinks or previously widened columns.
+- Extracted `ColumnsState::narrow_to_cap` and applied it when opening or re-reserving the Preview drawer in Columns, and called `reveal_active` after column autofit and drag-resize commits so the active column stays visible inside `#columns-strip`.
+- Added unit and offscreen regression tests in `crates/strata-components/src/preview_drawer/tests.rs` and `crates/strata-app/src/preview/layout/tests.rs`.

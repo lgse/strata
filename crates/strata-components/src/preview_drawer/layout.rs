@@ -129,14 +129,15 @@ pub fn solve(
             None,
         ),
     };
-    let max = (room - keep).max(0.0);
     let manual_floor =
         columns_min.map_or(rules.manual_min, |standard| standard.max(rules.manual_min));
     let floor = match (manual, columns_min) {
         (Some(_), _) => manual_floor,
-        (None, Some(standard)) => standard,
-        (None, None) => rules.auto_min,
+        (None, Some(standard)) => standard.max(rules.hide_below),
+        (None, None) => rules.auto_min.max(rules.hide_below),
     };
+    let standard_max = (room - keep_standard).max(0.0);
+    let max = (room - keep).max(floor.min(standard_max));
     let min = floor.min(max);
     let free = (room - occupied).max(0.0);
     let desired = match columns_min {
@@ -152,10 +153,24 @@ pub fn solve(
         } else {
             0.0
         },
-        fits: room - keep_standard >= rules.hide_below,
+        fits: standard_max >= rules.hide_below,
         min: manual_floor,
         max: max.max(manual_floor),
     }
+}
+
+/// Width reserved for the preview drawer in Columns (divider line plus minimum drawer width).
+pub fn columns_reserved_width(
+    rules: &DrawerRules,
+    standard_column: f32,
+    manual: Option<f32>,
+) -> f32 {
+    let manual_floor = standard_column.max(rules.manual_min);
+    let floor = match manual {
+        Some(width) => width.max(manual_floor),
+        None => standard_column.max(rules.hide_below),
+    };
+    rules.line + floor
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

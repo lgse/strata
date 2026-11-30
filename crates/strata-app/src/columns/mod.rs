@@ -189,6 +189,10 @@ impl Columns {
         self.state.set_width_cap(cap);
     }
 
+    pub(crate) fn narrow_to_cap(&mut self, look: &Look, tx: &mut Tx) -> bool {
+        self.state.narrow_to_cap(look, tx)
+    }
+
     pub(crate) fn reveal_active(&mut self, look: &Look, tx: &mut Tx) {
         self.state.reveal_active(look, tx);
     }

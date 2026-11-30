@@ -6,7 +6,7 @@ use rune::Tx;
 use strata_components::preview_drawer::HeaderInfo;
 use strata_core::model::{FileEntry, MetadataValue};
 
-use super::{load, preview_target, viewer::Viewer};
+use super::{layout, load, preview_target, viewer::Viewer};
 use crate::{App, filter, shell};
 
 const FOCUS_PREVIEW_DELAY: Duration = Duration::from_millis(75);
@@ -56,8 +56,8 @@ pub(super) fn toggle_panel(
     tx: &mut Tx,
 ) {
     let active = app.preview.enabled || app.preview.reserves_column_space(app);
-    app.preview.reserve_columns = !active;
     if active {
+        app.preview.reserve_columns = false;
         app.preview.dismissed = true;
         close(app, tx);
     } else {
@@ -70,6 +70,7 @@ pub(super) fn toggle(app: &mut App, entry: Option<FileEntry>, depth: Option<usiz
         close(app, tx);
         return;
     }
+    let had_slot = app.preview.drawer.is_open() || app.preview.reserves_column_space(app);
     app.preview.reserve_columns = true;
     app.preview.dismissed = false;
     app.preview.enabled = true;
@@ -79,6 +80,10 @@ pub(super) fn toggle(app: &mut App, entry: Option<FileEntry>, depth: Option<usiz
     } else {
         app.preview.child_pane = folder && browsing_columns(app);
         clear_target(app, tx);
+        if !had_slot && browsing_columns(app) {
+            app.columns.narrow_to_cap(&app.look, tx);
+            app.columns.reveal_active(&app.look, tx);
+        }
     }
 }
 
@@ -142,7 +147,9 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
     app.preview.enabled = true;
     sync_reservation(app);
     app.preview.drawer.open(&app.look, tx);
+    layout::sync_column_width_cap_cached(app);
     if !was_open && browsing_columns(app) {
+        app.columns.narrow_to_cap(&app.look, tx);
         app.columns.reveal_active(&app.look, tx);
     }
     if !was_open || !already_showing {
@@ -274,4 +281,5 @@ pub(super) fn close(app: &mut App, tx: &mut Tx) {
 pub(super) fn sync_reservation(app: &mut App) {
     let reserved = app.preview.reserves_column_space(app);
     app.preview.drawer.reserve(reserved);
+    layout::sync_column_width_cap_cached(app);
 }

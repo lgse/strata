@@ -18,7 +18,10 @@ use strata_kit::look::Look;
 use crate::contract::{Dnd, DragSource};
 
 pub use hosted::{DocumentView, FindStatus, HostedPreview, NoPreview};
-pub use layout::{Arrangement, ColumnsFit, DrawerRules, RightPane, Solved, right_pane, solve};
+pub use layout::{
+    Arrangement, ColumnsFit, DrawerRules, RightPane, Solved, columns_reserved_width, right_pane,
+    solve,
+};
 pub use state::{DrawerState, FIND_MAX_CHARS, FindBar, SLIDE_SECONDS};
 
 pub const CONTENT_MAX_WIDTH: f32 = 1280.0;
