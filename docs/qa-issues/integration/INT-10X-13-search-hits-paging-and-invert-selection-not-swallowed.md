@@ -1,7 +1,7 @@
 ---
 id: INT-10X-13
 title: "Over s recursive search hits, Ctrl+U/Ctrl+D/Ctrl+B/Ctrl+F page and Ctrl+R inverts selection instead of being swallowed"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -59,3 +59,8 @@ In `main`, while 10xer recursive `s` search hits are displayed, all paging comma
 
 - Expand `swallowed_on_hits` in `crates/strata-app/src/tenxer/keys.rs:413-419` to also check `HALF_PAGE_UP`, `HALF_PAGE_DOWN`, `PAGE_UP`, `PAGE_DOWN`, and `INVERT_SELECTION`.
 - Add an offscreen test over `s` search hits pressing `Ctrl+U`, `Ctrl+D`, `Ctrl+B`, `Ctrl+F`, and `Ctrl+R` and asserting that both cursor and selection remain unchanged.
+
+## Resolution
+
+- Expanded `swallowed_on_hits` in `crates/strata-app/src/tenxer/keys.rs` to swallow `PAGE_UP`, `PAGE_DOWN`, `HALF_PAGE_UP`, `HALF_PAGE_DOWN`, and `INVERT_SELECTION` (alongside `FIRST_ITEM`, `END_KEY`, `PAGE_UP_KEY`, and `PAGE_DOWN_KEY`) whenever `filter::search_active(app)` is true, leaving `f` filter hits and normal listings unaffected.
+- Added offscreen regression tests in `crates/strata-app/src/tenxer/keys/tests.rs` across Columns, List, and Icons views verifying paging and invert selection are swallowed over `s` search hits while continuing to work over `f` filter hits and normal listings.

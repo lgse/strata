@@ -783,3 +783,274 @@ fn i_on_non_previewable_file_flashes_or_closes_in_icons() {
         "i_on_non_previewable_file_flashes_or_closes_in_icons",
     );
 }
+
+fn ctrl() -> Mods {
+    Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    }
+}
+
+fn hit_cursor_name(host: &Offscreen) -> Option<String> {
+    crate::filter::targets::under_cursor(host.app()).map(|(_, entry)| entry.display_name)
+}
+
+fn selected_hit_names(host: &Offscreen) -> Vec<String> {
+    crate::filter::targets::selected(host.app())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.display_name)
+        .collect()
+}
+
+fn commit_prompt_hits(host: &mut Offscreen, trigger: &str, query: &str, expected_count: usize) {
+    tap(host, char_key(trigger), Mods::default());
+    for ch in query.chars() {
+        tap(host, char_key(&ch.to_string()), Mods::default());
+    }
+    tap(host, Key::Enter, Mods::default());
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            crate::filter::targets::displayed_at(h.app(), 0)
+                .is_some_and(|entries| entries.len() == expected_count)
+                && hit_cursor_name(h).is_some()
+        }),
+        "expected {trigger:?} query {query:?} to show {expected_count} hits with a focused cursor"
+    );
+    while host.turn() {}
+}
+
+fn assert_swallowed_on_search_hits(
+    host: &mut Offscreen,
+    mode: &str,
+    expected_cursor: &str,
+    sidebar_before: Step,
+    keys: &[(Key, Mods, &str)],
+) {
+    for (key, mods, label) in keys {
+        tap(host, key.clone(), *mods);
+        assert_eq!(
+            hit_cursor_name(host).as_deref(),
+            Some(expected_cursor),
+            "{mode}: {label} over s search hits must not move the cursor"
+        );
+        assert!(
+            selected_hit_names(host).is_empty(),
+            "{mode}: {label} over s search hits must leave selection empty"
+        );
+        assert!(
+            crate::filter::search_active(host.app()),
+            "{mode}: {label} must keep s search active"
+        );
+        assert_eq!(
+            host.app().sidebar.step(),
+            sidebar_before,
+            "{mode}: {label} must not toggle the sidebar"
+        );
+        assert!(
+            !host.app().rename.state.is_open(),
+            "{mode}: {label} must not open rename"
+        );
+    }
+}
+
+fn assert_filter_hits_page_and_invert(host: &mut Offscreen, mode: &str, expected_hits: usize) {
+    commit_prompt_hits(host, "f", "txt", expected_hits);
+    assert!(!crate::filter::search_active(host.app()));
+    let first = hit_cursor_name(host).expect("first filter hit");
+
+    for (down, up, label) in [
+        (
+            (Key::Command('d'), ctrl()),
+            (Key::Command('u'), ctrl()),
+            "Ctrl+D/Ctrl+U",
+        ),
+        (
+            (Key::Command('f'), ctrl()),
+            (Key::Command('b'), ctrl()),
+            "Ctrl+F/Ctrl+B",
+        ),
+        (
+            (Key::PageDown, Mods::default()),
+            (Key::PageUp, Mods::default()),
+            "PageDown/PageUp",
+        ),
+    ] {
+        tap(host, down.0, down.1);
+        let moved = hit_cursor_name(host).expect("paged filter hit");
+        assert_ne!(
+            moved, first,
+            "{mode}: {label} down over f filter hits should page away from first hit"
+        );
+        tap(host, up.0, up.1);
+        assert_eq!(
+            hit_cursor_name(host).as_deref(),
+            Some(first.as_str()),
+            "{mode}: {label} up over f filter hits should page back"
+        );
+    }
+
+    tap(host, Key::Command('r'), ctrl());
+    assert_eq!(
+        selected_hit_names(host).len(),
+        expected_hits,
+        "{mode}: Ctrl+R over f filter hits should invert selection"
+    );
+    tap(host, Key::Escape, Mods::default());
+    assert!(!crate::filter::results_shown(host.app()));
+}
+
+fn assert_listing_pages_and_inverts(host: &mut Offscreen, mode: &str, total_entries: usize) {
+    host.app().browser().select(0, 0);
+    while host.turn() {}
+
+    for (down, up, label) in [
+        (
+            (Key::Command('d'), ctrl()),
+            (Key::Command('u'), ctrl()),
+            "Ctrl+D/Ctrl+U",
+        ),
+        (
+            (Key::Command('f'), ctrl()),
+            (Key::Command('b'), ctrl()),
+            "Ctrl+F/Ctrl+B",
+        ),
+        (
+            (Key::PageDown, Mods::default()),
+            (Key::PageUp, Mods::default()),
+            "PageDown/PageUp",
+        ),
+    ] {
+        tap(host, down.0, down.1);
+        let moved = host.app().browser().focused_item().map(|(_, pos, _)| pos);
+        assert!(
+            moved.is_some_and(|pos| pos > 0),
+            "{mode}: {label} down in listing should page past 0 (got {moved:?})"
+        );
+        tap(host, up.0, up.1);
+        assert_eq!(
+            host.app().browser().focused_item().map(|(_, pos, _)| pos),
+            Some(0),
+            "{mode}: {label} up in listing should page back to 0"
+        );
+    }
+
+    tap(host, Key::Command('r'), ctrl());
+    assert_eq!(
+        host.app().browser().selected_positions(0).len(),
+        total_entries - 1,
+        "{mode}: Ctrl+R in normal listing should invert selection"
+    );
+}
+
+fn assert_search_hits_swallow_paging_and_invert(
+    mode: &'static str,
+    view_key: &'static str,
+    name: &str,
+) {
+    hosted_after(
+        MODULE,
+        name,
+        move || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            let saved = format!(
+                "browser_mode = \"{mode}\"\ntenxer_mode = true\nsingle_click_previews = false\n"
+            );
+            std::fs::write(file, saved).expect("settings");
+        },
+        |mut host| {
+            let root = tempfile::tempdir().expect("temp folder");
+            let sub = root.path().join("sub");
+            std::fs::create_dir(&sub).expect("sub dir");
+            for i in 0..24 {
+                std::fs::write(root.path().join(format!("doc-{i:02}.txt")), "top").expect("file");
+            }
+            for i in 0..4 {
+                std::fs::write(sub.join(format!("deep-{i:02}.txt")), "deep").expect("nested");
+            }
+
+            open_location(&mut host, root.path());
+            focus_key(&mut host, view_key);
+            let sidebar_before = host.app().sidebar.step();
+
+            // Over `s` recursive search hits, paging, Home/End, and Ctrl+R are swallowed.
+            commit_prompt_hits(&mut host, "s", "txt", 28);
+            assert!(crate::filter::search_active(host.app()));
+            assert!(selected_hit_names(&host).is_empty());
+            let first = hit_cursor_name(&host).expect("first search hit");
+
+            assert_swallowed_on_search_hits(
+                &mut host,
+                mode,
+                &first,
+                sidebar_before,
+                &[
+                    (Key::End, Mods::default(), "End"),
+                    (Key::PageDown, Mods::default(), "PageDown"),
+                    (Key::Command('d'), ctrl(), "Ctrl+D"),
+                    (Key::Command('f'), ctrl(), "Ctrl+F"),
+                    (Key::Command('r'), ctrl(), "Ctrl+R"),
+                ],
+            );
+
+            // `G` still jumps to the last hit, where upward paging, Home, and Ctrl+R are swallowed.
+            tap(&mut host, char_key("G"), shift());
+            let last = hit_cursor_name(&host).expect("last search hit");
+            assert_ne!(last, first, "{mode}: G should jump to the last search hit");
+
+            assert_swallowed_on_search_hits(
+                &mut host,
+                mode,
+                &last,
+                sidebar_before,
+                &[
+                    (Key::Home, Mods::default(), "Home"),
+                    (Key::PageUp, Mods::default(), "PageUp"),
+                    (Key::Command('u'), ctrl(), "Ctrl+U"),
+                    (Key::Command('b'), ctrl(), "Ctrl+B"),
+                    (Key::Command('r'), ctrl(), "Ctrl+R"),
+                ],
+            );
+
+            // `g g` still jumps back to the first hit; Escape dismisses `s`.
+            tap(&mut host, char_key("g"), Mods::default());
+            tap(&mut host, char_key("g"), Mods::default());
+            assert_eq!(hit_cursor_name(&host).as_deref(), Some(first.as_str()));
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(!crate::filter::search_active(host.app()));
+
+            // Control cases: paging and Ctrl+R still work on `f` filter hits and normal listings.
+            assert_filter_hits_page_and_invert(&mut host, mode, 24);
+            assert_listing_pages_and_inverts(&mut host, mode, 25);
+        },
+    );
+}
+
+#[test]
+fn search_hits_swallow_paging_and_invert_in_columns() {
+    assert_search_hits_swallow_paging_and_invert(
+        "columns",
+        crate::columns::VIEW,
+        "search_hits_swallow_paging_and_invert_in_columns",
+    );
+}
+
+#[test]
+fn search_hits_swallow_paging_and_invert_in_list() {
+    assert_search_hits_swallow_paging_and_invert(
+        "list",
+        crate::list::VIEW,
+        "search_hits_swallow_paging_and_invert_in_list",
+    );
+}
+
+#[test]
+fn search_hits_swallow_paging_and_invert_in_icons() {
+    assert_search_hits_swallow_paging_and_invert(
+        "icons",
+        crate::icons::VIEW,
+        "search_hits_swallow_paging_and_invert_in_icons",
+    );
+}

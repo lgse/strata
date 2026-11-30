@@ -506,12 +506,20 @@ fn non_native_step(press: &KeyPress, icons: bool) -> Option<Direction> {
     step_direction(press, icons)
 }
 
+const SWALLOWED_COMMANDS_ON_HITS: [key_catalog::Command; 6] = [
+    FIRST_ITEM,
+    PAGE_UP,
+    PAGE_DOWN,
+    HALF_PAGE_UP,
+    HALF_PAGE_DOWN,
+    INVERT_SELECTION,
+];
+
+const SWALLOWED_KEYS_ON_HITS: [key_catalog::Binding; 3] = [END_KEY, PAGE_UP_KEY, PAGE_DOWN_KEY];
+
 fn swallowed_on_hits(app: &App, press: &KeyPress) -> bool {
     filter::search_active(app)
-        && (press.is(FIRST_ITEM)
-            || press.is(END_KEY)
-            || press.is(PAGE_UP_KEY)
-            || press.is(PAGE_DOWN_KEY))
+        && (press.is_any(&SWALLOWED_COMMANDS_ON_HITS) || press.is_any(&SWALLOWED_KEYS_ON_HITS))
 }
 
 fn mapped_collection_command(app: &App, press: &KeyPress) -> Option<Nav> {
