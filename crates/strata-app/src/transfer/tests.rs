@@ -32,6 +32,7 @@ const MODULE: &str = "transfer::tests";
 mod deletion_dock;
 mod dock_focus;
 mod preparing;
+mod tenxer_move;
 mod window_dock;
 
 fn ctrl() -> Mods {
@@ -368,6 +369,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             destination: local_dest.clone(),
             move_sources: true,
             reveal: true,
+            replace_cursor: false,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
             send_to: None,
@@ -399,6 +401,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             destination: local_dest,
             move_sources: false,
             reveal: true,
+            replace_cursor: false,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
             send_to: None,
@@ -426,6 +429,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             destination: admin_dest,
             move_sources: false,
             reveal: true,
+            replace_cursor: false,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
             send_to: None,

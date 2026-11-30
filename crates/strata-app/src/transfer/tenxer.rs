@@ -35,9 +35,9 @@ pub(crate) fn start_in_place_transfer(
     sources: Vec<Location>,
     move_sources: bool,
 ) {
-    let request = TransferRequest::new(destination, sources, move_sources);
-    begin_transfer_request(
-        app,
-        request.revealing(false).focusing(ConflictFocus::KeepBoth),
-    );
+    let request = TransferRequest::new(destination, sources, move_sources)
+        .revealing(false)
+        .replacing_cursor(move_sources)
+        .focusing(ConflictFocus::KeepBoth);
+    begin_transfer_request(app, request);
 }

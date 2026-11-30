@@ -204,6 +204,7 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
     sync_folder_sorts(app);
     let sort = strata_desktop::settings::sort_preferences(&saved);
     sync_default_preferences(app, sort);
+    sync_preserve_fill_on_removal(app, saved.tenxer_mode);
     sync_freshness(app);
     crate::settings_dialog::sync_update_preferences(app);
     super::refresh_worn(app);
@@ -348,6 +349,14 @@ pub(crate) fn sync_default_preferences(app: &mut App, sort: ViewPreferences) {
     app.window.tabs.for_each_parked(|browser, _| {
         browser.apply_default_preferences(sort);
         browser.resync_column_sorts();
+    });
+}
+
+/// Applies `tenxer_mode` removal-fill preservation across every tab's browser.
+pub(crate) fn sync_preserve_fill_on_removal(app: &mut App, enabled: bool) {
+    app.browser.set_preserve_fill_on_removal(enabled);
+    app.window.tabs.for_each_parked(|browser, _| {
+        browser.set_preserve_fill_on_removal(enabled);
     });
 }
 

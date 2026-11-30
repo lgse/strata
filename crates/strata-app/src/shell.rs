@@ -54,7 +54,8 @@ use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
     adopt_custom_themes, adopt_omarchy, adopt_overrides, follow_another_window, follow_look,
     follow_look_tx, language_restart_required, reload_custom_themes, resync_column_sorts,
-    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences, themes,
+    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences,
+    sync_preserve_fill_on_removal, themes,
 };
 #[cfg(test)]
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
@@ -158,6 +159,7 @@ fn browser_with_source(
     let browser = Browser::with_preferences(source, sort_preferences(saved));
     browser.set_publication_chunks(RUNE_TAIL_PUBLISH_CHUNK, RUNE_TAIL_PUBLISH_CHUNK);
     browser.set_operation_provider(Rc::new(LocalOperationProvider));
+    browser.set_preserve_fill_on_removal(saved.tenxer_mode);
     browser
 }
 
@@ -380,6 +382,7 @@ impl App {
         let browser = Browser::with_preferences(source.clone(), sort_preferences(saved));
         browser.set_chooser_mode(true);
         browser.set_operation_provider(Rc::new(LocalOperationProvider));
+        browser.set_preserve_fill_on_removal(saved.tenxer_mode);
         let title = request.title.clone();
         let mut app = Self::over_browser(PARTS, settings, (browser, title));
         let _ = ui;

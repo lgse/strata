@@ -215,6 +215,7 @@ impl Part for Tenxer {
         let mut changed = false;
         if app.tenxer.was_enabled != enabled {
             shell::live_keys(app);
+            shell::sync_preserve_fill_on_removal(app, enabled);
             crate::preview::sync_media_keys(app);
         }
         if app.tenxer.was_enabled && !enabled {
@@ -296,6 +297,7 @@ pub(crate) fn arm_chord(app: &mut App, kind: ChordKind, rows: Vec<(String, Strin
 pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
     shell::saved(app).change(|settings| settings.tenxer_mode = enabled);
     shell::live_keys(app).follow(shell::preferences(app));
+    shell::sync_preserve_fill_on_removal(app, enabled);
     crate::preview::sync_media_keys(app);
     if enabled {
         crate::tenxer_fx::trigger(app, tx);

@@ -1,7 +1,7 @@
 ---
 id: INT-10X-14
 title: "M (in-place move) does not use Browser::transfer_replacing_cursor"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -51,3 +51,10 @@ In `main`, executing an in-place move via 10xer `M` (`move to ›`) uses `Browse
 - Set `.replacing_cursor(move_sources)` in `crates/strata-app/src/transfer/tenxer.rs::start_in_place_transfer`.
 - In `crates/strata-app/src/transfer/collisions.rs:203`, dispatch to `app.browser.transfer_replacing_cursor(...)` when `request.replace_cursor` is true.
 - Add an offscreen test moving the focused entry with `M` and verifying the replacement item receives cursor-only focus (not selected into fill).
+
+## Resolution
+
+- Added `replace_cursor: bool` (default `false`, builder `.replacing_cursor(bool)`) to `TransferRequest` and threaded it through `PreparingKey` and `TransferPlan` in `crates/strata-app/src/transfer.rs` and `crates/strata-app/src/transfer/collisions.rs`.
+- Set `.replacing_cursor(move_sources)` in `crates/strata-app/src/transfer/tenxer.rs::start_in_place_transfer` and dispatched to `Browser::transfer_replacing_cursor` in `collisions::start_resolved_transfer` when `plan.replace_cursor` is true.
+- Wired `Browser::set_preserve_fill_on_removal(tenxer_mode)` at browser creation and on live 10xer mode changes (`shell.rs`, `shell/preferences.rs`, `tenxer.rs`), matching `main` so surviving neighbors receive cursor-only focus without entering the selection fill.
+- Added offscreen regression tests in `crates/strata-app/src/transfer/tests/tenxer_move.rs` covering single-item `M` across Columns/Icons/List, multi-selection `M`, in-place `C`, and live-toggled 10xer mode.
