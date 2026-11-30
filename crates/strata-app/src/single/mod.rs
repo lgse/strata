@@ -721,7 +721,12 @@ pub(crate) const fn rows<V: SinglePane>() -> Rows<App> {
         },
         select_only: |app, (depth, id), tx| match filter::targets::at(app, depth, id) {
             Some(_) => filter::pane::select_only::<V>(app, id, tx),
-            None => V::single_mut(app).pane.select_only(depth, id),
+            None => {
+                V::single_mut(app).pane.select_only(depth, id);
+                if filter::shows_in_place(app, depth) {
+                    filter::picked(app);
+                }
+            }
         },
         select_all: |app, depth| {
             if app.filter.pane.shows() {

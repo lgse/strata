@@ -8,7 +8,7 @@ use strata_components::{
         keyboard::{Command as NavCommand, Target as NavTarget},
         selection::{AnchorRule, Position},
     },
-    contract::{Direction, EntryId},
+    contract::{Direction, EntryId, EntrySource},
     filter_bar::filter::Polled,
     footer::{FilterCounts, FilterMark},
 };
@@ -62,6 +62,23 @@ pub(crate) fn footer_counts(app: &App) -> Option<FilterCounts> {
         || !open_shown(app, open)
     {
         return None;
+    }
+    if shows_in_place(app, open.depth)
+        && let Some(column) = open.place.listing(app, open.depth)
+    {
+        let total = column.len();
+        let folders = (0..total)
+            .filter(|&index| {
+                column
+                    .row_at(index)
+                    .is_some_and(crate::listing::Row::is_folder)
+            })
+            .count();
+        return Some(FilterCounts {
+            files: total - folders,
+            folders,
+            displayed: true,
+        });
     }
     let items = &app.filter.items;
     let folders = items.iter().filter(|item| item.is_directory).count();

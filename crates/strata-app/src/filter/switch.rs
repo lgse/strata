@@ -7,6 +7,7 @@ use super::{HitsUpdate, OpenIn, place::Where, route};
 use crate::{
     App,
     listing::{Column, RowFilter},
+    shell,
 };
 
 /// The view shown changed: the filter follows it into the folder it shows, or closes.
@@ -49,7 +50,9 @@ pub(super) fn follow(app: &mut App, tx: &mut Tx) {
         restore(app, place, next.depth, &position);
     } else if in_place {
         let filter = RowFilter::new(app.filter.state.text(), app.filter.state.tenxer());
-        next.place.set_in_place_filter(app, next.depth, filter, tx);
+        if next.place.set_in_place_filter(app, next.depth, filter, tx) {
+            shell::publish(app);
+        }
     }
     refocus(app, place, field, tx);
 }

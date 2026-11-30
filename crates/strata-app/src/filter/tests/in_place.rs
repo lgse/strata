@@ -3,11 +3,11 @@
 use std::{cell::RefCell, ffi::OsString, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods, Tx};
-use strata_components::contract::EntrySource;
+use strata_components::{contract::EntrySource, footer::FilterCounts};
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue, SortDirection};
 use strata_fs::app::BrowserEvent;
 
-use super::super::{Where, is_open, marks, shows_in_place, status};
+use super::super::{Where, footer_counts, is_open, marks, shows_in_place, status};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -157,6 +157,15 @@ fn assert_trash_filter_narrows_in_place(mode: &'static str, place: Where, name: 
                 vec!["Meeting Notes.md", "notes_draft.txt"],
                 "{mode}: substring filter should match display names in order"
             );
+            assert_eq!(
+                footer_counts(host.app()),
+                Some(FilterCounts {
+                    files: 2,
+                    folders: 0,
+                    displayed: true,
+                }),
+                "{mode}: footer counts should reflect narrowed in-place matches"
+            );
 
             // Multi-word matching.
             replace_filter_text(&mut host, "meeting md");
@@ -187,6 +196,15 @@ fn assert_trash_filter_narrows_in_place(mode: &'static str, place: Where, name: 
             replace_filter_text(&mut host, "zzzz");
             assert!(shown_names(host.app(), place, 0).is_empty());
             assert_eq!(
+                footer_counts(host.app()),
+                Some(FilterCounts {
+                    files: 0,
+                    folders: 0,
+                    displayed: true,
+                }),
+                "{mode}: footer counts should report zero matches when empty"
+            );
+            assert_eq!(
                 status(host.app()).as_deref(),
                 Some("No matching files"),
                 "{mode}: empty in-place filter should report No matching files"
@@ -201,6 +219,7 @@ fn assert_trash_filter_narrows_in_place(mode: &'static str, place: Where, name: 
             press(&mut host, Key::Escape, Mods::default());
             assert!(!is_open(host.app()));
             assert!(!shows_in_place(host.app(), 0));
+            assert_eq!(footer_counts(host.app()), None);
             assert_eq!(status(host.app()), None);
             assert_eq!(
                 shown_names(host.app(), place, 0),
