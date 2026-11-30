@@ -2,9 +2,9 @@
 
 //! The bar on the offscreen host: where the keyboard goes when an edit ends.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use gio::prelude::FileExt;
+use gio::prelude::{FileExt, ObjectExt};
 use rune::{Cursor, Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
 use strata_fs::services::LocationValidationError;
@@ -17,7 +17,7 @@ use crate::{
     open_failed, shell,
     test_support::{
         PATIENCE, folder_of, hosted, hosted_with_source,
-        remote::{RemoteFileSource, remote_file_entry},
+        remote::{RemoteFileSource, next_reply, remote_file_entry},
         send_key, view,
     },
 };
@@ -275,54 +275,93 @@ fn reopened(host: &mut Offscreen) -> String {
 }
 
 #[test]
-fn a_location_that_could_not_be_opened_is_the_next_edits_text() {
+fn rejected_and_in_place_revealed_locations_restore_active_folder_on_next_edit() {
     hosted(
         MODULE,
-        "a_location_that_could_not_be_opened_is_the_next_edits_text",
+        "rejected_and_in_place_revealed_locations_restore_active_folder_on_next_edit",
         |mut host| {
             let folder = open(&mut host);
             let inner = folder.path().join("inner");
+            let report = folder.path().join("report.md");
             std::fs::create_dir(&inner).expect("the inner folder");
+            std::fs::write(&report, "notes\n").expect("report file");
             let path = |path: &std::path::Path| path.display().to_string();
+            let folder_path = path(folder.path());
             let missing = path(&folder.path().join("missing"));
 
+            // Non-existent local path rejected asynchronously clears `typed`.
             submit(&mut host, &missing);
             dismiss(&mut host);
-            assert_eq!(reopened(&mut host), missing, "kept for the next Ctrl+L");
             assert_eq!(
                 reopened(&mut host),
-                path(folder.path()),
-                "Escape forgets it"
+                folder_path,
+                "rejected local path is not kept for the next Ctrl+L"
             );
 
-            submit(&mut host, &missing);
-            dismiss(&mut host);
-            host.app().open(Location::local(&inner));
-            let opened = host.run_until(PATIENCE, |host| {
-                host.app().location.shown == Some(Location::local(&inner))
-            });
-            assert!(opened, "the inner folder opened");
+            // Wait for report.md to be listed, then reveal it in place inside the open folder.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().with_column_entries(0, |entries| {
+                        entries.iter().any(|e| e.display_name == "report.md")
+                    }) == Some(true)
+                }),
+                "report.md should appear in the open folder"
+            );
+            submit(&mut host, &path(&report));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .selected_entries()
+                        .iter()
+                        .any(|entry| entry.location == Location::local(&report))
+                }),
+                "in-place file reveal should select report.md"
+            );
             idle(&mut host);
             assert_eq!(
                 reopened(&mut host),
-                path(&inner),
-                "another folder forgets it"
+                folder_path,
+                "in-place reveal clears typed file path"
             );
 
-            // One that opens is forgotten as its columns change: the entry names the folder.
-            submit(&mut host, &format!("{}/", path(folder.path())));
-            let opened = host.run_until(PATIENCE, |host| {
-                host.app().location.shown == Some(Location::local(folder.path()))
-            });
-            assert!(opened, "the folder opened again");
+            // Revealing a freshly created file that forces a column reload also clears `typed`.
+            let fresh = folder.path().join("fresh.txt");
+            std::fs::write(&fresh, "fresh\n").expect("fresh file");
+            submit(&mut host, &path(&fresh));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .selected_entries()
+                        .iter()
+                        .any(|entry| entry.location == Location::local(&fresh))
+                }),
+                "reload-assisted in-place reveal should select fresh.txt"
+            );
             idle(&mut host);
-            assert_eq!(reopened(&mut host), path(folder.path()), "opened: not kept");
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "reload-assisted in-place reveal clears typed file path"
+            );
+
+            // Navigating to another folder and immediately refused input both restore active path.
+            submit(&mut host, &format!("{}/", path(&inner)));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().location.shown == Some(Location::local(&inner))
+                }),
+                "inner folder opened"
+            );
+            idle(&mut host);
+            assert_eq!(reopened(&mut host), path(&inner), "opened folder: not kept");
 
             submit(&mut host, "not/absolute");
             dismiss(&mut host);
             assert_eq!(
                 reopened(&mut host),
-                path(folder.path()),
+                path(&inner),
                 "refused at once: not kept"
             );
         },
@@ -516,6 +555,189 @@ fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable(
                 Some(&share)
             );
             assert_eq!(reopened(&mut host), share_uri);
+        },
+    );
+}
+
+fn mount_outcome_runner(started: Rc<Cell<usize>>) -> open_failed::MountRunner {
+    Rc::new(move |location, _strategy, op| {
+        started.set(started.get() + 1);
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        Box::pin(async move {
+            if uri.contains("slow") {
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+            if uri.contains("prompt-cancel") {
+                let reply = next_reply(&op);
+                let flags = gio::AskPasswordFlags::NEED_PASSWORD;
+                op.emit_by_name::<()>("ask-password", &[&"Password required", &"", &"", &flags]);
+                assert_eq!(reply.await, gio::MountOperationResult::Aborted);
+                return Err(glib::Error::new(gio::IOErrorEnum::Cancelled, "Cancelled"));
+            }
+            if uri.contains("auth-retry") {
+                return Err(glib::Error::new(
+                    gio::IOErrorEnum::PermissionDenied,
+                    "Authentication failed",
+                ));
+            }
+            Err(glib::Error::new(
+                gio::IOErrorEnum::HostNotFound,
+                "Name or service not known",
+            ))
+        })
+    })
+}
+
+fn open_two_file_folder(host: &mut Offscreen) -> (tempfile::TempDir, String) {
+    let folder = folder_of(&["alpha.txt", "beta.txt"]);
+    let loc = Location::local(folder.path());
+    host.app().open(loc.clone());
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().location.shown.as_ref() == Some(&loc)
+                && h.app().browser().with_column_entries(0, <[_]>::len) == Some(2)
+        }),
+        "two-file folder should load"
+    );
+    idle(host);
+    let path = folder.path().display().to_string();
+    (folder, path)
+}
+
+#[test]
+fn in_flight_remote_mount_keeps_sanitized_typed_across_selection_and_replacement_until_cancelled() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "in_flight_remote_mount_keeps_sanitized_typed_across_selection_and_replacement_until_cancelled",
+        move || Rc::new(source),
+        move |mut host| {
+            let (_folder, folder_path) = open_two_file_folder(&mut host);
+            let started = Rc::new(Cell::new(0usize));
+            let runner = mount_outcome_runner(Rc::clone(&started));
+            act(&mut host, move |app, _| {
+                open_failed::set_mount_runner(app, Some(runner));
+            });
+
+            // Slow remote mount keeps sanitized URI while in flight, even after unrelated selection.
+            submit(&mut host, "smb://alice:secret@slow-one.example/share");
+            assert!(
+                host.run_until(PATIENCE, |_| started.get() == 1),
+                "first mount should start"
+            );
+            act(&mut host, |app, _| app.browser.select(0, 1));
+            assert_eq!(
+                reopened(&mut host),
+                "smb://alice@slow-one.example/share",
+                "in-flight mount preserves sanitized typed URI across unrelated selection"
+            );
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "Escape on Ctrl+L clears typed even while mount is still pending"
+            );
+
+            // Submitting a second slow mount cancels the first without wiping the second's typed URI.
+            submit(&mut host, "smb://bob:pw@slow-two.example/share");
+            assert!(
+                host.run_until(PATIENCE, |_| started.get() == 2),
+                "second mount should replace the first"
+            );
+            idle(&mut host);
+            assert_eq!(
+                host.app().location.typed.as_deref(),
+                Some("smb://bob@slow-two.example/share"),
+                "replacing an in-flight mount keeps the new mount's sanitized URI"
+            );
+
+            // Cancelling the active mount clears `typed` so Ctrl+L restores the active folder.
+            act(&mut host, |app, _| {
+                open_failed::cancel_active_mount(app);
+            });
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "cancelling an active mount clears typed"
+            );
+        },
+    );
+}
+
+#[test]
+fn remote_mount_failure_and_prompt_cancellations_restore_active_folder_on_next_edit() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "remote_mount_failure_and_prompt_cancellations_restore_active_folder_on_next_edit",
+        move || Rc::new(source),
+        move |mut host| {
+            let (_folder, folder_path) = open_two_file_folder(&mut host);
+            let started = Rc::new(Cell::new(0usize));
+            let runner = mount_outcome_runner(Rc::clone(&started));
+            act(&mut host, move |app, _| {
+                open_failed::set_mount_runner(app, Some(runner));
+            });
+
+            // 1. Transport failure clears `typed` and reports "Unable to connect".
+            submit(&mut host, "sftp://missing.invalid/home");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    dialog_name(&h.tree()).as_deref() == Some("Unable to connect")
+                }),
+                "transport failure dialog should open"
+            );
+            dismiss(&mut host);
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "transport failure clears typed"
+            );
+
+            // 2. Cancelling the GVfs password prompt during mount stays quiet and clears `typed`.
+            submit(&mut host, "smb://alice@prompt-cancel.example/share");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().mount_prompts.prompt.password_form().is_some()
+                }),
+                "GVfs password prompt should open"
+            );
+            press(&mut host, Key::Escape);
+            assert!(
+                host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()),
+                "GVfs password prompt should close on Escape"
+            );
+            idle(&mut host);
+            assert!(dialog_name(&host.tree()).is_none(), "cancel stays quiet");
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "cancelling GVfs password prompt clears typed"
+            );
+
+            // 3. Cancelling the post-auth-failure retry prompt stays quiet and clears `typed`.
+            submit(&mut host, "smb://alice:wrong@auth-retry.example/private");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().mount_prompts.prompt.password_form().is_some()
+                }),
+                "auth-retry password prompt should open"
+            );
+            press(&mut host, Key::Escape);
+            assert!(
+                host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()),
+                "auth-retry prompt should close on Escape"
+            );
+            idle(&mut host);
+            assert!(
+                dialog_name(&host.tree()).is_none(),
+                "abandoning auth retry stays quiet"
+            );
+            assert_eq!(
+                reopened(&mut host),
+                folder_path,
+                "cancelling auth-retry prompt clears typed"
+            );
         },
     );
 }
