@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-03
 title: "Closing Settings unconditionally steals focus to the file list instead of returning to its opener"
-status: open
+status: wontfix
 severity: P2
 area: app
 source_pass: pass2
@@ -65,3 +65,12 @@ Opening Settings (`Ctrl+,` or activating the header **Settings** button) from th
 
 - Remove the unconditional `shell.return_focus(view)` override in `crates/strata-app/src/settings_dialog/mod.rs:693-695` so Rune restores focus to the real opener control when still mounted, falling back to `shell::view_focus(app)` only if the opener was unmounted (e.g., if Settings was opened while a transient input such as the Location bar was focused, or if a preference toggled during Settings unmounted the opener).
 - Add unit tests in `crates/strata-app/src/settings_dialog/` asserting closing Settings restores focus to Sidebar `Home` and Header `Settings` when opened from those controls, and falls back to the file list when the opener disappears.
+
+## Resolution
+
+- Closed as `wontfix` (not a parity bug): `upstream/main` intentionally returns focus to the file list cursor when Settings closes—never to Sidebar chrome or the Header **Settings** gear button (whether activated by pointer or keyboard).
+- Ground truth on `upstream/main` (`lgse/strata#1430`, `lgse/strata#1533`):
+  - `src/ui/window/composition/settings.rs:183-195`: *"Closing Settings returns focus to the file list, not to the gear or other chrome that opened it; only a focused filter session gets its field or results back."*
+  - `docs/keyboard-navigation.md` ("Closing dialogs and overlays"): *"Closing Settings always returns focus to the file list cursor, even when Settings was opened with the gear button. The one exception is a filter field or filter result that had focus when Settings opened, for example with **Ctrl+,**: it gets focus back."*
+  - `src/ui/window/tests/keyboard_dispatch/overlay_focus.rs` (`closing_settings_returns_focus_to_the_file_list_cursor`) explicitly asserts that opening Settings from the focused header gear button returns focus to the file list cursor.
+- The one intentional exception—restoring focus to a focused pane-filter field or filter result—is fixed and covered in `SET-12` (`crates/strata-app/src/settings_dialog/tests/focus_return.rs`), which also pins the Sidebar and Header gear return-to-file-list behavior.

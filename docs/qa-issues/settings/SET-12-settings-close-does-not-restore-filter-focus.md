@@ -1,7 +1,7 @@
 ---
 id: SET-12
 title: "Closing Settings does not restore focus to a pane-filter field or filter result"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -68,3 +68,10 @@ When a user opens Settings (`Ctrl+,`) while a pane-filter input (`Ctrl+F`) or a 
 1. In `open_settings_tx()` (`crates/strata-app/src/settings_dialog/mod.rs`), inspect `tx.focused()` and store the return focus key on `SettingsDialog` when the currently focused element belongs to an active pane-filter input or filter result (ignoring header chrome such as the gear button).
 2. In `settings_dialog::build()` (`mod.rs:693-695`), pass the captured filter focus key to `DialogShell::return_focus(...)` if that filter is still open on close, falling back to `shell::view_focus(app)` otherwise.
 3. Add offscreen tests opening Settings via `Ctrl+,` from a focused filter input and a focused filter result, closing with `Escape`, and asserting focus returns to the filter control (and still returns to the file list when opened from the header gear button).
+
+## Resolution
+
+- Added `filter::shown_field_key` and `filter::focused_field_key` (`crates/strata-app/src/filter/mod.rs`) to identify a mounted, focused pane-filter field (`Ctrl+F`) across Columns, List, and Icons.
+- Updated `SettingsDialog` (`crates/strata-app/src/settings_dialog/mod.rs`) to capture the focused pane-filter field key in `open_settings_tx()`, pass it to `DialogShell::return_focus(...)` in `build()` while that filter field remains mounted, and fall back to `shell::view_focus(app)` otherwise (matching `upstream/main`: filter results already share the view focus key, and Sidebar/Header chrome always returns focus to the file list).
+- Kept `filter::blur::follow` (`crates/strata-app/src/filter/blur.rs`) from closing an open Columns filter while `SettingsDialog` is still mounted in Rune's last built tree awaiting its unmount commit (fixing Close-button and outside-click dismissal).
+- Added offscreen regression coverage in `crates/strata-app/src/settings_dialog/tests/focus_return.rs` across Columns, List, and Icons covering filter fields, filter results, Escape/Close-button/backdrop-click dismissal, Sidebar/Header gear openers, and fallback when the filter unmounts while Settings is open.

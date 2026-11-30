@@ -9,6 +9,8 @@ use super::{
     COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog,
     appearance_page::THEME_CATALOG_EMPTY_KEY,
 };
+
+mod focus_return;
 use crate::{
     commands::Holds,
     host::offscreen::Offscreen,

@@ -1205,6 +1205,28 @@ pub(crate) fn is_active_at(app: &App, depth: usize) -> bool {
             || (app.filter.state.is_open() && !app.filter.state.text().trim().is_empty()))
 }
 
+/// The key of the currently mounted pane-filter field, when one is shown.
+pub(crate) fn shown_field_key(app: &App) -> Option<String> {
+    if shell::preferences(app).tenxer_mode || !app.filter.state.is_open() {
+        return None;
+    }
+    let open = app.filter.open_in.as_ref()?;
+    let shown = Where::shown(app)?;
+    if shown != open.place {
+        return None;
+    }
+    if open.place == Where::Columns && app.columns.listing(open.depth).is_none() {
+        return None;
+    }
+    Some(bar(app).field_key())
+}
+
+/// The mounted pane-filter field's key when it currently holds keyboard focus.
+pub(crate) fn focused_field_key(app: &App, focused: Option<&str>) -> Option<String> {
+    let key = shown_field_key(app)?;
+    (focused == Some(key.as_str())).then_some(key)
+}
+
 /// Whether `focused` is the open pane filter field for single-pane view `view_key`.
 pub(crate) fn pane_field_has_focus(app: &App, view_key: &str, focused: Option<&str>) -> bool {
     let open_here = app.filter.open_in.as_ref().is_some_and(|open| {
