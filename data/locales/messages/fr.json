@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "Copie vers %{device_name} terminée : %{items}",
   "%{folder} (recent)": "%{folder} (récent)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "« %{folder} » contient des originaux mis de côté par une opération interrompue.",
-  "In “%{folder}”": "Dans « %{folder} »"
+  "In “%{folder}”": "Dans « %{folder} »",
+  "What's new in v%{value1}": "Nouveautés de la v%{value1}",
+  "Published %{date}": "Publiée le %{date}",
+  "%{changes} · published %{date}": "%{changes} · publiée le %{date}",
+  "Release notes unavailable for this build": "Notes de version indisponibles pour cette compilation",
+  "Couldn't load release notes": "Impossible de charger les notes de version",
+  "Couldn't load release notes: %{message}": "Impossible de charger les notes de version : %{message}"
 }

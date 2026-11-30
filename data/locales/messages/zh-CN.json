@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "已将 %{items} 复制到 %{device_name}",
   "%{folder} (recent)": "%{folder}（最近）",
   "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}”中有中断的操作暂存的原件。",
-  "In “%{folder}”": "位于“%{folder}”"
+  "In “%{folder}”": "位于“%{folder}”",
+  "What's new in v%{value1}": "v%{value1} 新功能",
+  "Published %{date}": "发布于 %{date}",
+  "%{changes} · published %{date}": "%{changes} · 发布于 %{date}",
+  "Release notes unavailable for this build": "此版本的发行说明不可用",
+  "Couldn't load release notes": "无法加载发行说明",
+  "Couldn't load release notes: %{message}": "无法加载发行说明：%{message}"
 }

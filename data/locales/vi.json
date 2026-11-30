@@ -1536,5 +1536,12 @@
   "On disk": "Trên đĩa",
   "Show": "Hiển thị",
   "Delete…": "Xóa…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Một chương trình hoặc máy tính khác có thể vẫn đang dùng các mục này. Khôi phục không bao giờ thay thế một mục đã có."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Một chương trình hoặc máy tính khác có thể vẫn đang dùng các mục này. Khôi phục không bao giờ thay thế một mục đã có.",
+  "STATUS": "TRẠNG THÁI",
+  "PREFERENCES": "TÙY CHỌN",
+  "RELEASE NOTES": "GHI CHÚ PHÁT HÀNH",
+  "Loading release notes…": "Đang tải ghi chú phát hành…",
+  "No release notes were provided for this release.": "Bản phát hành này không có ghi chú phát hành.",
+  "Release notes are unavailable because this version's tag was not found.": "Không có ghi chú phát hành vì không tìm thấy thẻ của phiên bản này.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Không thể tải ghi chú phát hành vì yêu cầu kết thúc bất ngờ."
 }

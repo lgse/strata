@@ -2,12 +2,12 @@
 
 //! View builders for the Updates settings page.
 
-use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::{build_kind, installed_version},
-    services::{BuildKind, Channel, ManagedInstall, ReleaseMetadata, UpdateMethod},
+    services::{Channel, ManagedInstall, ReleaseMetadata, UpdateMethod},
 };
 use strata_kit::{icons::IconName, look::Look};
 
@@ -21,13 +21,14 @@ use super::{
         channel_description, failed_status_localized, installed_version_status,
         managed_channel_description, managed_install_summary, split_anchor,
     },
-    on_action_press, on_auto_updates_toggled, on_channel_changed, open_uri,
+    on_action_press, on_auto_updates_toggled, on_channel_changed,
+    release_notes::{self, link_button},
 };
 use crate::{
-    App, buttons,
+    buttons,
     settings_dialog::controls::{
-        ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, control_border, group_card,
-        option_row, switch_row,
+        ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, control_border,
+        first_section_heading, group_card, option_row, section_heading, switch_row,
     },
     shell,
 };
@@ -38,11 +39,15 @@ pub(super) const STATUS_TEXT_KEY: &str = "settings-update-status-text";
 pub(super) const STATUS_LINK_KEY: &str = "settings-update-status-link";
 pub(super) const PROGRESS_BAR_KEY: &str = "settings-update-progress";
 pub(super) const MANAGED_BANNER_KEY: &str = "settings-update-managed-banner";
-pub(super) const NOTES_CARD_KEY: &str = "settings-update-release-notes";
-const MAX_PREVIEW_NOTES_CHARS: usize = 600;
+#[cfg(test)]
+pub(super) use super::release_notes::{
+    AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY, CURRENT_NOTES_EXPANDER_KEY,
+    CURRENT_NOTES_GITHUB_KEY, CURRENT_NOTES_TOGGLE_KEY, NOTES_CARD_KEY,
+};
 
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
     let app = ctx.app;
+    let look = &app.look;
     let prefs = shell::preferences(app);
     let updates = &app.settings_dialog.updates;
     let method = updates.effective_method();
@@ -51,28 +56,46 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
     let channel_disabled = !prefs.check_for_updates || managed.is_some() || updates.is_installing();
     let menu = release_channel_menu(ctx, channel, channel_disabled, menu_layer);
 
-    let mut rows = Vec::new();
+    let mut status_rows = Vec::new();
     if let Some(managed) = managed {
-        rows.push(managed_banner_row(ctx, managed));
+        status_rows.push(managed_banner_row(ctx, managed));
     }
-    rows.push(check_status_row(ctx, updates, method, managed));
-    rows.push(release_notes_row(ctx, updates));
-    rows.push(switch_row(
-        ctx,
-        RowSpec::new(
-            "auto-updates",
-            "Check for updates automatically",
-            auto_update_description(method),
-        ),
-        prefs.check_for_updates,
-        |app, on, tx| {
-            shell::saved(app).change(|s| s.check_for_updates = on);
-            on_auto_updates_toggled(app, on, tx);
-        },
-    ));
-    rows.push(channel_row(ctx, managed, (channel, channel_disabled), menu));
+    status_rows.push(check_status_row(ctx, updates, method, managed));
 
-    group_card(&app.look, rows).into_iter().collect()
+    let pref_rows = vec![
+        switch_row(
+            ctx,
+            RowSpec::new(
+                "auto-updates",
+                "Check for updates automatically",
+                auto_update_description(method),
+            ),
+            prefs.check_for_updates,
+            |app, on, tx| {
+                shell::saved(app).change(|s| s.check_for_updates = on);
+                on_auto_updates_toggled(app, on, tx);
+            },
+        ),
+        channel_row(ctx, managed, (channel, channel_disabled), menu),
+    ];
+
+    let notes_card = group_card(
+        look,
+        vec![release_notes::current_notes_expander(ctx, updates)],
+    )
+    .map(|card| card.clip_rounded(look.round(10.0)));
+
+    vec![
+        first_section_heading(ctx, "updates-status", "STATUS"),
+        group_card(look, status_rows),
+        section_heading(ctx, "updates-preferences", "PREFERENCES"),
+        group_card(look, pref_rows),
+        section_heading(ctx, "updates-notes", "RELEASE NOTES"),
+        notes_card,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn managed_banner_row(ctx: PageCtx<'_>, managed: &ManagedInstall) -> Option<El> {
@@ -208,36 +231,18 @@ fn check_status_row(
         .build(&look.kit);
     let summary = status_summary_row(ctx, copy, buttons::on_return(ACTION_BUTTON_KEY, action));
 
-    let content = col()
+    let mut content = col()
         .w_full()
         .min_w(0.0)
         .px(18.0)
         .py(16.0)
         .gap(look.space.md)
         .child(summary);
+    if let UpdatePhase::Available { release, .. } = &updates.phase {
+        content = content.child(release_notes::available_card(look, release));
+    }
 
     ctx.search.row(app, look, "check", content)
-}
-
-fn release_notes_row(ctx: PageCtx<'_>, updates: &UpdatesState) -> Option<El> {
-    let UpdatePhase::Available { release, .. } = &updates.phase else {
-        return None;
-    };
-    if release.notes.trim().is_empty() {
-        return None;
-    }
-    let app = ctx.app;
-    if !ctx.search.shows_row(app, "notes") {
-        return None;
-    }
-    let look = &app.look;
-    let content = col()
-        .w_full()
-        .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .child(release_notes_preview(look, release));
-    ctx.search.row(app, look, "notes", content)
 }
 
 fn status_summary_row(ctx: PageCtx<'_>, copy: El, action_btn: El) -> El {
@@ -536,29 +541,6 @@ fn status_with_link(look: &Look, localized: &str, url: &str) -> El {
     line
 }
 
-fn link_button(look: &Look, key: &'static str, label: String, url: String) -> El {
-    let kit = &look.kit;
-    let btn = el()
-        .role("link")
-        .label(label.clone())
-        .px(2.0)
-        .radius(look.round(4.0))
-        .hover(kit.c.hover)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, kit.c.border_focus)
-        .cursor(Cursor::Pointer)
-        .child(
-            text(label)
-                .font(kit.ty.small)
-                .color(kit.c.text_accent)
-                .a11y_hidden(),
-        )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
-            let _ = open_uri(app, &url);
-        });
-    buttons::on_return(key, btn)
-}
-
 fn progress_bar(look: &Look, updates: &UpdatesState) -> Option<El> {
     let UpdatePhase::Installing {
         progress: InstallProgressState { fraction, status },
@@ -594,65 +576,6 @@ fn progress_bar(look: &Look, updates: &UpdatesState) -> Option<El> {
         bar = bar.range_value(f64::from(*f), 0.0, 1.0);
     }
     Some(bar)
-}
-
-fn release_notes_preview(look: &Look, release: &ReleaseMetadata) -> El {
-    let kit = &look.kit;
-    let mut header = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(look.space.sm)
-        .items_center()
-        .child(
-            text(
-                rust_i18n::t!("Available release · v%{version}", version = release.version)
-                    .into_owned(),
-            )
-            .font(kit.ty.small_medium)
-            .color(kit.c.text_base)
-            .grow(1.0)
-            .min_w(0.0),
-        );
-    if release.kind != BuildKind::Stable {
-        header = header.child(
-            text(release.kind.localized_label())
-                .font(kit.ty.small)
-                .color(kit.c.text_accent),
-        );
-    }
-    let preview = truncated_notes(&release.notes);
-    col()
-        .key(NOTES_CARD_KEY)
-        .w_full()
-        .min_w(0.0)
-        .px(12.0)
-        .py(10.0)
-        .gap(6.0)
-        .radius(look.round(8.0))
-        .fill(look.fill.muted)
-        .border(1.0, control_border(look))
-        .child(header)
-        .child(
-            text(preview)
-                .font(kit.ty.small)
-                .color(kit.c.text_muted)
-                .wrap(),
-        )
-        .child(link_button(
-            look,
-            "settings-update-notes-github",
-            tr("View on GitHub"),
-            release.url.clone(),
-        ))
-}
-
-fn truncated_notes(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() <= MAX_PREVIEW_NOTES_CHARS {
-        return trimmed.to_owned();
-    }
-    let cut: String = trimmed.chars().take(MAX_PREVIEW_NOTES_CHARS).collect();
-    format!("{}…", cut.trim_end())
 }
 
 fn release_channel_menu(

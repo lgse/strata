@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "%{items} másolva ide: %{device_name}",
   "%{folder} (recent)": "%{folder} (legutóbbi)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "A(z) „%{folder}” egy megszakított művelet által félretett eredetiket tartalmazza.",
-  "In “%{folder}”": "Ebben: „%{folder}”"
+  "In “%{folder}”": "Ebben: „%{folder}”",
+  "What's new in v%{value1}": "Újdonságok a v%{value1} verzióban",
+  "Published %{date}": "Közzétéve: %{date}",
+  "%{changes} · published %{date}": "%{changes} · közzétéve: %{date}",
+  "Release notes unavailable for this build": "Ehhez az összeállításhoz nem érhetők el a kiadási megjegyzések",
+  "Couldn't load release notes": "Nem sikerült betölteni a kiadási megjegyzéseket",
+  "Couldn't load release notes: %{message}": "Nem sikerült betölteni a kiadási megjegyzéseket: %{message}"
 }

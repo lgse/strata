@@ -1536,5 +1536,12 @@
   "On disk": "Auf dem Datenträger",
   "Show": "Anzeigen",
   "Delete…": "Löschen…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Ein anderes Programm oder ein anderer Computer verwendet diese Elemente möglicherweise noch. Beim Wiederherstellen wird nie ein vorhandenes Element ersetzt."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Ein anderes Programm oder ein anderer Computer verwendet diese Elemente möglicherweise noch. Beim Wiederherstellen wird nie ein vorhandenes Element ersetzt.",
+  "STATUS": "STATUS",
+  "PREFERENCES": "OPTIONEN",
+  "RELEASE NOTES": "VERSIONSHINWEISE",
+  "Loading release notes…": "Versionshinweise werden geladen…",
+  "No release notes were provided for this release.": "Für diese Version wurden keine Versionshinweise bereitgestellt.",
+  "Release notes are unavailable because this version's tag was not found.": "Versionshinweise sind nicht verfügbar, da das Tag dieser Version nicht gefunden wurde.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Versionshinweise konnten nicht geladen werden, da die Anfrage unerwartet beendet wurde."
 }

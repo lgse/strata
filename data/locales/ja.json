@@ -1536,5 +1536,12 @@
   "On disk": "ディスク上の名前",
   "Show": "表示",
   "Delete…": "削除…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "別のプログラムやコンピューターがこれらの項目をまだ使用している可能性があります。復元で既存の項目が置き換えられることはありません。"
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "別のプログラムやコンピューターがこれらの項目をまだ使用している可能性があります。復元で既存の項目が置き換えられることはありません。",
+  "STATUS": "状態",
+  "PREFERENCES": "設定",
+  "RELEASE NOTES": "リリースノート",
+  "Loading release notes…": "リリースノートを読み込み中…",
+  "No release notes were provided for this release.": "このリリースにはリリースノートがありません。",
+  "Release notes are unavailable because this version's tag was not found.": "このバージョンのタグが見つからないため、リリースノートを表示できません。",
+  "Couldn't load release notes because the request ended unexpectedly.": "リクエストが予期せず終了したため、リリースノートを読み込めませんでした。"
 }

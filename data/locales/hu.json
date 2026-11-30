@@ -1536,5 +1536,12 @@
   "On disk": "A lemezen",
   "Show": "Megjelenítés",
   "Delete…": "Törlés…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Előfordulhat, hogy egy másik program vagy számítógép még használja ezeket az elemeket. A helyreállítás soha nem cserél le egy meglévő elemet sem."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Előfordulhat, hogy egy másik program vagy számítógép még használja ezeket az elemeket. A helyreállítás soha nem cserél le egy meglévő elemet sem.",
+  "STATUS": "ÁLLAPOT",
+  "PREFERENCES": "BEÁLLÍTÁSOK",
+  "RELEASE NOTES": "KIADÁSI MEGJEGYZÉSEK",
+  "Loading release notes…": "Kiadási megjegyzések betöltése…",
+  "No release notes were provided for this release.": "Ehhez a kiadáshoz nem adtak meg kiadási megjegyzéseket.",
+  "Release notes are unavailable because this version's tag was not found.": "A kiadási megjegyzések nem érhetők el, mert a verzió címkéje nem található.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Nem sikerült betölteni a kiadási megjegyzéseket, mert a kérés váratlanul megszakadt."
 }

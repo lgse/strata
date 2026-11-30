@@ -1536,5 +1536,12 @@
   "On disk": "On disk",
   "Show": "Show",
   "Delete…": "Delete…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Another program or computer may still be using these items. Restore never replaces an existing item."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Another program or computer may still be using these items. Restore never replaces an existing item.",
+  "STATUS": "STATUS",
+  "PREFERENCES": "PREFERENCES",
+  "RELEASE NOTES": "RELEASE NOTES",
+  "Loading release notes…": "Loading release notes…",
+  "No release notes were provided for this release.": "No release notes were provided for this release.",
+  "Release notes are unavailable because this version's tag was not found.": "Release notes are unavailable because this version's tag was not found.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Couldn't load release notes because the request ended unexpectedly."
 }

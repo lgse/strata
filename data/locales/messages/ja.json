@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "%{device_name}に%{items}をコピーしました",
   "%{folder} (recent)": "%{folder}（最近）",
   "“%{folder}” holds originals that an interrupted operation set aside.": "「%{folder}」には、中断された操作が退避した元の項目があります。",
-  "In “%{folder}”": "「%{folder}」内"
+  "In “%{folder}”": "「%{folder}」内",
+  "What's new in v%{value1}": "v%{value1} の新機能",
+  "Published %{date}": "公開日 %{date}",
+  "%{changes} · published %{date}": "%{changes} · %{date}公開",
+  "Release notes unavailable for this build": "このビルドのリリースノートは利用できません",
+  "Couldn't load release notes": "リリースノートを読み込めませんでした",
+  "Couldn't load release notes: %{message}": "リリースノートを読み込めませんでした: %{message}"
 }

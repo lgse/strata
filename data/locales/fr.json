@@ -1536,5 +1536,12 @@
   "On disk": "Sur le disque",
   "Show": "Afficher",
   "Delete…": "Supprimer…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Un autre programme ou un autre ordinateur utilise peut-être encore ces éléments. La restauration ne remplace jamais un élément existant."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Un autre programme ou un autre ordinateur utilise peut-être encore ces éléments. La restauration ne remplace jamais un élément existant.",
+  "STATUS": "ÉTAT",
+  "PREFERENCES": "PRÉFÉRENCES",
+  "RELEASE NOTES": "NOTES DE VERSION",
+  "Loading release notes…": "Chargement des notes de version…",
+  "No release notes were provided for this release.": "Aucune note de version n’a été fournie pour cette version.",
+  "Release notes are unavailable because this version's tag was not found.": "Les notes de version ne sont pas disponibles, car l’étiquette de cette version est introuvable.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Impossible de charger les notes de version, car la requête s’est terminée de façon inattendue."
 }
