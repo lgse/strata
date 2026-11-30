@@ -100,7 +100,7 @@ impl Part for OpenWith {
         }
         Self {
             later: setup.later.clone(),
-            icons: icons::IconStore::new(setup.later.clone()),
+            icons: icons::IconStore::default(),
             form: None,
             open: false,
             opened: 0,
@@ -109,6 +109,11 @@ impl Part for OpenWith {
             folder_selection: None,
             target_generation: Rc::new(Cell::new(0)),
         }
+    }
+
+    fn poll(app: &mut App, _: f64, _: &mut Tx) -> bool {
+        let settled = app.open_with.icons.take_settled();
+        app.open_with.open && settled
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {

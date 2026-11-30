@@ -2,58 +2,19 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
 use gio::prelude::*;
 use rune::{Image, ImageCache};
 
-use crate::{
-    App,
-    slots::{Later, WeakLater},
-};
-
 const MAX_CACHED_ICONS: usize = 256;
 const DEFAULT_ICON_SIZE_PT: f32 = 20.0;
-
-static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
-
-thread_local! {
-    static FALLBACK_WAKES: RefCell<HashMap<u64, WeakLater<App>>> = RefCell::new(HashMap::new());
-}
-
-fn register_fallback_wake(id: u64, later: WeakLater<App>) {
-    FALLBACK_WAKES.with(|targets| {
-        targets.borrow_mut().insert(id, later);
-    });
-}
-
-fn unregister_fallback_wake(id: u64) {
-    FALLBACK_WAKES.with(|targets| {
-        if let Ok(mut targets) = targets.try_borrow_mut() {
-            targets.remove(&id);
-        }
-    });
-}
-
-fn notify_fallback_wake(id: u64) {
-    let later = FALLBACK_WAKES.with(|targets| {
-        let mut targets = targets.borrow_mut();
-        let upgraded = targets.get(&id).and_then(WeakLater::upgrade);
-        if upgraded.is_none() {
-            targets.remove(&id);
-        }
-        upgraded
-    });
-    if let Some(later) = later {
-        later.then(|_, _| true);
-    }
-}
 
 /// Resolved source descriptor extracted once from a desktop entry's [`gio::Icon`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,24 +90,16 @@ struct CacheKey {
 ///
 /// Shares the window's [`ImageCache`] when hosted in a real window, and lazily creates a
 /// GLib-waking fallback cache in headless/offscreen runs so icons resolve off the UI thread
-/// without redundant disk I/O while typing or scrolling.
+/// without redundant disk I/O while typing or scrolling. Pending decodes are tracked so
+/// [`super::OpenWith`]'s `Part::poll` commits a view rebuild as soon as any icon settles.
+#[derive(Default)]
 pub(super) struct IconStore {
-    id: u64,
     fallback_cache: RefCell<Option<Arc<ImageCache>>>,
     entries: RefCell<HashMap<CacheKey, Image>>,
+    pending: RefCell<HashSet<CacheKey>>,
 }
 
 impl IconStore {
-    pub(super) fn new(later: Later<App>) -> Self {
-        let id = NEXT_STORE_ID.fetch_add(1, Ordering::Relaxed);
-        register_fallback_wake(id, later.downgrade());
-        Self {
-            id,
-            fallback_cache: RefCell::new(None),
-            entries: RefCell::new(HashMap::new()),
-        }
-    }
-
     pub(super) fn resolve(
         &self,
         shared_cache: Option<&Arc<ImageCache>>,
@@ -164,17 +117,40 @@ impl IconStore {
             if existing.is_ready() {
                 return existing.clone();
             }
+            self.pending.borrow_mut().insert(key);
             return ready_for_other_metric(&entries, spec).unwrap_or_else(|| existing.clone());
         }
-        evict_if_full(&mut entries, metric);
+        evict_if_full(&mut entries, &mut self.pending.borrow_mut(), metric);
         let cache = self.cache_for(shared_cache);
         let image = load_icon(&cache, spec, size_pt, scale);
-        entries.insert(key, image.clone());
-        if image.is_ready() {
+        let ready = image.is_ready();
+        entries.insert(key.clone(), image.clone());
+        if ready {
             image
         } else {
+            self.pending.borrow_mut().insert(key);
             ready_for_other_metric(&entries, spec).unwrap_or(image)
         }
+    }
+
+    /// Drains any pending icon decodes that have finished (`Ok` or `Err`), returning whether
+    /// at least one settled since the previous poll.
+    pub(super) fn take_settled(&self) -> bool {
+        let mut pending = self.pending.borrow_mut();
+        if pending.is_empty() {
+            return false;
+        }
+        let entries = self.entries.borrow();
+        let mut settled = false;
+        pending.retain(|key| match entries.get(key) {
+            Some(image) if !image.is_ready() => true,
+            Some(_) => {
+                settled = true;
+                false
+            }
+            None => false,
+        });
+        settled
     }
 
     fn cache_for(&self, shared_cache: Option<&Arc<ImageCache>>) -> Arc<ImageCache> {
@@ -182,7 +158,7 @@ impl IconStore {
             return Arc::clone(cache);
         }
         let mut slot = self.fallback_cache.borrow_mut();
-        Arc::clone(slot.get_or_insert_with(|| build_fallback_cache(self.id)))
+        Arc::clone(slot.get_or_insert_with(build_fallback_cache))
     }
 
     #[cfg(test)]
@@ -196,32 +172,31 @@ impl IconStore {
     }
 }
 
-impl Drop for IconStore {
-    fn drop(&mut self) {
-        unregister_fallback_wake(self.id);
-    }
-}
-
-fn build_fallback_cache(store_id: u64) -> Arc<ImageCache> {
+fn build_fallback_cache() -> Arc<ImageCache> {
     let scheduled = Arc::new(AtomicBool::new(false));
     Arc::new(ImageCache::new(Arc::new(move || {
         if !scheduled.swap(true, Ordering::AcqRel) {
             let flag = Arc::clone(&scheduled);
             glib::MainContext::default().invoke(move || {
                 flag.store(false, Ordering::Release);
-                notify_fallback_wake(store_id);
             });
         }
     })))
 }
 
-fn evict_if_full(entries: &mut HashMap<CacheKey, Image>, current: Metric) {
+fn evict_if_full(
+    entries: &mut HashMap<CacheKey, Image>,
+    pending: &mut HashSet<CacheKey>,
+    current: Metric,
+) {
     if entries.len() < MAX_CACHED_ICONS {
         return;
     }
     entries.retain(|key, _| key.metric == current);
+    pending.retain(|key| entries.contains_key(key));
     if entries.len() >= MAX_CACHED_ICONS {
         entries.clear();
+        pending.clear();
     }
 }
 

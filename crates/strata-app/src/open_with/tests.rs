@@ -1095,3 +1095,115 @@ fn bytes_icon_and_hidpi_svg_icon_resolve_through_icon_store() {
         },
     );
 }
+
+fn install_windowed_cache_test_apps() {
+    let user_data = glib::user_data_dir();
+    let apps_dir = user_data.join("applications");
+    std::fs::create_dir_all(&apps_dir).expect("applications dir");
+    let config_dir = glib::user_config_dir();
+    std::fs::create_dir_all(&config_dir).expect("config dir");
+
+    let svg_path = user_data.join("scale-test.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#2563eb"/></svg>"##,
+    )
+    .expect("write scale svg");
+
+    for (id, name, icon) in [
+        (
+            "demo-scale-svg.desktop",
+            "Demo Scale SVG",
+            svg_path.to_string_lossy().into_owned(),
+        ),
+        (
+            "demo-missing-windowed.desktop",
+            "Demo Missing Windowed",
+            "strata-nonexistent-windowed-icon".to_owned(),
+        ),
+    ] {
+        std::fs::write(
+            apps_dir.join(id),
+            format!(
+                "[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true %U\nMimeType=text/plain;\nIcon={icon}\n"
+            ),
+        )
+        .expect("write desktop entry");
+    }
+    std::fs::write(
+        config_dir.join("mimeapps.list"),
+        "[Added Associations]\ntext/plain=demo-scale-svg.desktop;demo-missing-windowed.desktop;\n",
+    )
+    .expect("write mimeapps.list");
+}
+
+#[test]
+fn window_image_cache_settles_fallback_and_scale_change_through_poll() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let data_dirs = tempfile::tempdir().expect("isolated XDG_DATA_DIRS");
+    if Path::new("/usr/share/mime").exists() {
+        std::os::unix::fs::symlink("/usr/share/mime", data_dirs.path().join("mime"))
+            .expect("link mime database");
+    }
+    let data_path = data_dirs.path().to_path_buf();
+    in_own_process(
+        &format!("{MODULE}::window_image_cache_settles_fallback_and_scale_change_through_poll"),
+        &[("XDG_DATA_DIRS", data_path.as_os_str())],
+        || {
+            install_windowed_cache_test_apps();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+
+            // Mirror `host/windowed.rs`: bind a shared window ImageCache whose waker only wakes
+            // the loop without pushing a `Later` commit, exercising `OpenWith`'s `Part::poll`.
+            let scheduled = Arc::new(AtomicBool::new(false));
+            host.app_mut()
+                .window
+                .set_image_cache(Arc::new(rune::ImageCache::new(Arc::new(move || {
+                    if !scheduled.swap(true, Ordering::AcqRel) {
+                        let flag = Arc::clone(&scheduled);
+                        glib::MainContext::default().invoke(move || {
+                            flag.store(false, Ordering::Release);
+                        });
+                    }
+                }))));
+
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            open_chooser_for_todo(&mut host, folder.path());
+
+            // Without any user input, the missing icon settles to `FileCode` (`role == "icon"`)
+            // and the SVG icon settles at 1x and paints into the atlas.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    row_icon_role(h, "demo-missing-windowed.desktop") == Some("icon")
+                        && row_icon_role(h, "demo-scale-svg.desktop") == Some("image")
+                        && cached_entry_image(h, "demo-scale-svg.desktop").is_some_and(|img| {
+                            img.size() == Some([20, 20])
+                                && h.runtime_ref().images.has_slot(img.pixels(), 0)
+                        })
+                }),
+                "window ImageCache must settle both missing fallback and 1x icon via Part::poll"
+            );
+
+            // Changing display scale 1.0 -> 2.0 must settle and swap the 2x Pixels into the atlas
+            // via `Part::poll` without any further user input.
+            let viewport = host.runtime_ref().window_viewport();
+            host.runtime().set_viewport(viewport, 2.0);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    cached_entry_image(h, "demo-scale-svg.desktop").is_some_and(|img| {
+                        img.size() == Some([40, 40])
+                            && h.runtime_ref().images.has_slot(img.pixels(), 0)
+                    })
+                }),
+                "scale change 1x -> 2x must swap newly decoded 2x icon into atlas via Part::poll"
+            );
+        },
+    );
+}
