@@ -83,6 +83,7 @@ fn is_outcome(event: &BrowserEvent) -> bool {
         | E::RenameCompleted { .. }
         | E::RenameAbandoned { .. }
         | E::RenameFailed { .. }
+        | E::LocationRevealFailed { .. }
         | E::EmptyTrashRequested
         | E::LeftoverReviewRequested { .. } => true,
         _ => false,

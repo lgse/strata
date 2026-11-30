@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: questa posizione non supporta il cestino.",
   "%{name}: This location is read-only.": "%{name}: questa posizione è di sola lettura.",
   "%{package} is not available in the AUR": "%{package} non è disponibile nell’AUR",
+  "%{path} is not available in the loaded folder.": "%{path} non è disponibile nella cartella caricata.",
   "%{percent} downloaded": "%{percent} scaricato",
   "%{position} of %{count}": "%{position} di %{count}",
   "%{position} of %{count} in folder": "%{position} di %{count} nella cartella",

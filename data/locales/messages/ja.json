@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: この場所はゴミ箱に対応していません。",
   "%{name}: This location is read-only.": "%{name}: この場所は読み取り専用です。",
   "%{package} is not available in the AUR": "%{package} は AUR にありません",
+  "%{path} is not available in the loaded folder.": "%{path} は読み込まれたフォルダーにありません。",
   "%{percent} downloaded": "%{percent} ダウンロード済み",
   "%{position} of %{count}": "%{position} / %{count}",
   "%{position} of %{count} in folder": "フォルダー内 %{count} 件中 %{position} 件目",

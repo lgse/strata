@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: 이 위치는 휴지통을 지원하지 않습니다.",
   "%{name}: This location is read-only.": "%{name}: 이 위치는 읽기 전용입니다.",
   "%{package} is not available in the AUR": "AUR에 %{package} 패키지가 없습니다",
+  "%{path} is not available in the loaded folder.": "%{path}은(는) 불러온 폴더에 없습니다.",
   "%{percent} downloaded": "%{percent} 다운로드됨",
   "%{position} of %{count}": "%{position} / %{count}",
   "%{position} of %{count} in folder": "폴더의 %{count}개 중 %{position}번째",

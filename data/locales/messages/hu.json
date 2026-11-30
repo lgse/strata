@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: Ez a hely nem támogatja a kukát.",
   "%{name}: This location is read-only.": "%{name}: Ez a hely írásvédett.",
   "%{package} is not available in the AUR": "A(z) %{package} nem érhető el az AUR-ban",
+  "%{path} is not available in the loaded folder.": "A(z) %{path} nem érhető el a betöltött mappában.",
   "%{percent} downloaded": "%{percent} letöltve",
   "%{position} of %{count}": "%{position} / %{count}",
   "%{position} of %{count} in folder": "%{position} / %{count} a mappában",

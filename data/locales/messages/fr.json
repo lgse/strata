@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name} : cet emplacement ne prend pas en charge la corbeille.",
   "%{name}: This location is read-only.": "%{name} : cet emplacement est en lecture seule.",
   "%{package} is not available in the AUR": "%{package} n’est pas disponible dans l’AUR",
+  "%{path} is not available in the loaded folder.": "%{path} n’est pas disponible dans le dossier chargé.",
   "%{percent} downloaded": "Téléchargé à %{percent}",
   "%{position} of %{count}": "%{position} sur %{count}",
   "%{position} of %{count} in folder": "%{position} sur %{count} dans le dossier",
