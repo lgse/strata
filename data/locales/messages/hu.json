@@ -826,6 +826,7 @@
   "This action has not been saved yet": "Ez a művelet még nincs mentve",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "Ez a művelet a(z) %{found} sémaverziót használja, de ez a Strata-összeállítás a(z) %{supported} verziót támogatja",
   "This application cannot open files at this location": "Ez az alkalmazás nem tud fájlokat megnyitni ezen a helyen",
+  "This directory has more entries than could be loaded; showing a partial listing.": "Ez a könyvtár több bejegyzést tartalmaz, mint amennyi betölthető; részleges lista jelenik meg.",
   "This file is not a valid archive or is damaged.": "Ez a fájl nem egy érvényes archívum, vagy sérült.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "Ez a kép %{value1} formátumú, amelyet a kiválasztott szűrő nem fogad el. Átalakítja PNG-be?",
   "This install tracks the %{channel} release channel.": "Ez a telepítés a(z) %{channel} kiadási csatornát követi.",

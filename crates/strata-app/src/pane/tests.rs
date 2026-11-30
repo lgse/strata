@@ -92,6 +92,7 @@ impl Fixture {
         self.apply(Change::Loaded {
             depth,
             load: Load::Listed,
+            truncated: false,
             marks: Marks::default(),
             grouping: self.grouping,
         });
@@ -259,6 +260,7 @@ fn a_grouped_folder_shows_and_steps_in_its_groups_and_an_ungrouped_one_does_not(
     fixture.apply(Change::Loaded {
         depth: 0,
         load: Load::Listed,
+        truncated: false,
         marks: Marks::default(),
         grouping: None,
     });
@@ -350,6 +352,7 @@ fn a_folder_that_failed_to_read_is_not_remembered() {
     fixture.apply(Change::Loaded {
         depth: 0,
         load: Load::Failed("unreadable".to_owned()),
+        truncated: false,
         marks: Marks::default(),
         grouping: None,
     });
@@ -430,6 +433,7 @@ fn a_restored_cursor_whose_entry_went_alone_falls_back_to_the_browser_s_cursor()
     fixture.apply(Change::Loaded {
         depth: 0,
         load: Load::Listed,
+        truncated: false,
         marks: load(),
         grouping: None,
     });

@@ -318,6 +318,8 @@ pub(crate) struct Column {
     /// Moves when row keys, order, or any row's thumbnail key/model kind changes.
     thumb_version: u64,
     load: Load,
+    /// The last finished load stopped early (entry cap or timeout) and is partial.
+    truncated: bool,
     /// A sort or a refresh is running over a listing that stays up.
     busy: bool,
     /// The row of the column before this one whose folder this is.
@@ -342,6 +344,7 @@ impl Column {
             key_version: 0,
             thumb_version: 0,
             load: Load::Loading,
+            truncated: false,
             busy: false,
             from,
             grouping: None,
@@ -391,7 +394,18 @@ impl Column {
     }
 
     pub(crate) fn set_load(&mut self, load: Load) {
+        if load != Load::Listed {
+            self.truncated = false;
+        }
         self.load = load;
+    }
+
+    pub(crate) fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub(crate) fn set_truncated(&mut self, truncated: bool) {
+        self.truncated = truncated && self.load == Load::Listed;
     }
 
     pub(crate) fn set_busy(&mut self, busy: bool) {

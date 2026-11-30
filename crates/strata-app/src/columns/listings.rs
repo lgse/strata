@@ -237,6 +237,10 @@ impl ColumnSources for Listings {
             || (column.is_loading() && self.spinners.get(depth).is_some_and(|delay| delay.shown))
     }
 
+    fn truncated(&self, depth: usize) -> bool {
+        self.columns[depth].is_truncated()
+    }
+
     /// None while results show in column `depth`: the next column is no folder of theirs.
     fn open_child(&self, depth: usize) -> Option<EntryId> {
         if self.hits_at(depth) {

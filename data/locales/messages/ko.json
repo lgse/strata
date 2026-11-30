@@ -826,6 +826,7 @@
   "This action has not been saved yet": "이 동작은 아직 저장되지 않았습니다",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "이 동작은 스키마 버전 %{found}을(를) 사용하지만 이 Strata 빌드는 %{supported}을(를) 지원합니다",
   "This application cannot open files at this location": "이 애플리케이션은 이 위치의 파일을 열 수 없습니다",
+  "This directory has more entries than could be loaded; showing a partial listing.": "이 디렉터리에는 불러올 수 있는 것보다 많은 항목이 있어 일부 목록만 표시합니다.",
   "This file is not a valid archive or is damaged.": "이 파일은 올바른 압축 파일이 아니거나 손상되었습니다.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "이 이미지는 %{value1} 형식이며 선택한 필터에서 허용하지 않습니다. PNG로 변환할까요?",
   "This install tracks the %{channel} release channel.": "이 설치는 %{channel} 릴리스 채널을 추적합니다.",

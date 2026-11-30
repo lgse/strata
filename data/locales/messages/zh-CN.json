@@ -826,6 +826,7 @@
   "This action has not been saved yet": "此操作尚未保存",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "此操作使用格式版本 %{found}，但当前 Strata 版本仅支持 %{supported}",
   "This application cannot open files at this location": "此应用无法打开此位置的文件",
+  "This directory has more entries than could be loaded; showing a partial listing.": "此文件夹中的项目过多，无法全部加载；当前仅显示部分项目。",
   "This file is not a valid archive or is damaged.": "此文件不是有效的压缩文件，或已损坏。",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "此图片为 %{value1} 格式，不符合所选文件类型。要转换为 PNG 吗？",
   "This install tracks the %{channel} release channel.": "已安装的 Strata 跟随“%{channel}”发布渠道。",

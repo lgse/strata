@@ -47,6 +47,15 @@ pub(crate) struct PaneHeader {
 /// The header's own words.
 struct Labels {
     empty_trash: String,
+    truncated: String,
+}
+
+/// Inputs for rendering the single-pane header bar in Icons and List views.
+pub(crate) struct PaneHeaderSpec<'a> {
+    pub(crate) view: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) truncated: bool,
+    pub(crate) own: Option<El>,
 }
 
 struct Button {
@@ -90,8 +99,9 @@ const BUTTONS: [Button; 3] = [
     },
 ];
 
-pub(crate) fn bar(app: &App, view: &str, title: &str, own: Option<El>) -> El {
+pub(crate) fn bar(app: &App, spec: PaneHeaderSpec<'_>) -> El {
     let look = &app.look;
+    let view = spec.view;
     let navigation = BUTTONS
         .iter()
         .fold(
@@ -101,20 +111,7 @@ pub(crate) fn bar(app: &App, view: &str, title: &str, own: Option<El>) -> El {
         .on_drag(|_: &mut App, _: &mut Drag, tx: &mut Tx| tx.live_only())
         .focusable(false)
         .preserve_focus_on_press(true);
-    let heading_font = rune::TextStyle {
-        weight: 700.0,
-        ..look.kit.ty.ui_medium
-    };
-    let heading = text(title.to_owned())
-        .font(heading_font)
-        .color(look.kit.c.text_accent)
-        .truncate_middle()
-        .shrink()
-        .min_w(0.0)
-        .description(title.to_owned())
-        .on_drag(|_: &mut App, _: &mut Drag, tx: &mut Tx| tx.live_only())
-        .focusable(false)
-        .preserve_focus_on_press(true);
+    let heading_row = heading_row(app, &spec);
     let mut actions = row()
         .key(format!("{view}-header-actions"))
         .gap(look.frame.inset)
@@ -124,7 +121,7 @@ pub(crate) fn bar(app: &App, view: &str, title: &str, own: Option<El>) -> El {
         actions = actions.child(thumbnail_size::button(app));
         actions = actions.children(crate::sort::direction_and_menu(app, view));
     }
-    actions = actions.children(own);
+    actions = actions.children(spec.own);
     actions = actions
         .children(crate::filter::pane::toggle(app, view))
         .on_drag(|_: &mut App, _: &mut Drag, tx: &mut Tx| tx.live_only())
@@ -146,8 +143,42 @@ pub(crate) fn bar(app: &App, view: &str, title: &str, own: Option<El>) -> El {
         .focusable(false)
         .preserve_focus_on_press(true)
         .child(navigation)
-        .child(row().grow(1.0).min_w(0.0).child(heading))
+        .child(heading_row)
         .child(actions)
+}
+
+fn heading_row(app: &App, spec: &PaneHeaderSpec<'_>) -> El {
+    let look = &app.look;
+    let heading_font = rune::TextStyle {
+        weight: 700.0,
+        ..look.kit.ty.ui_medium
+    };
+    let heading = text(spec.title.to_owned())
+        .font(heading_font)
+        .color(look.kit.c.text_accent)
+        .truncate_middle()
+        .shrink()
+        .min_w(0.0)
+        .description(spec.title.to_owned())
+        .on_drag(|_: &mut App, _: &mut Drag, tx: &mut Tx| tx.live_only())
+        .focusable(false)
+        .preserve_focus_on_press(true);
+    let mut container = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(look.space.xs)
+        .items_center()
+        .child(heading);
+    if spec.truncated {
+        let key = format!("{}-truncated", spec.view);
+        let hint = header::warning_icon(look, key, &app.pane_header.labels.truncated)
+            .on_drag(|_: &mut App, _: &mut Drag, tx: &mut Tx| tx.live_only())
+            .focusable(false)
+            .preserve_focus_on_press(true);
+        container = container.child(hint);
+    }
+    container
 }
 
 fn navigation(app: &App, view: &str, button: &Button) -> El {
@@ -263,6 +294,9 @@ impl Part for PaneHeader {
             menu: ContextMenuState::default(),
             labels: Labels {
                 empty_trash: tr("Empty Trash"),
+                truncated: tr(
+                    "This directory has more entries than could be loaded; showing a partial listing.",
+                ),
             },
             heading: tr("BACK TO"),
             held: None,

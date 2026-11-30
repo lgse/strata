@@ -134,12 +134,14 @@ impl Visit {
             Step::Loaded(cursor) => Change::Loaded {
                 depth: 0,
                 load: Load::Listed,
+                truncated: false,
                 marks: self.marks(cursor),
                 grouping: None,
             },
             Step::Failed => Change::Loaded {
                 depth: 0,
                 load: Load::Failed("unreadable".to_owned()),
+                truncated: false,
                 marks: Marks::default(),
                 grouping: None,
             },
@@ -181,6 +183,7 @@ impl Visit {
                     Change::Loaded {
                         depth: 1,
                         load: Load::Listed,
+                        truncated: false,
                         marks: Marks {
                             cursor,
                             selected: cursor.into_iter().collect(),

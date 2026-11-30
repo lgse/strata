@@ -826,6 +826,7 @@
   "This action has not been saved yet": "This action has not been saved yet",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "This action uses schema version %{found}, but this Strata build supports %{supported}",
   "This application cannot open files at this location": "This application cannot open files at this location",
+  "This directory has more entries than could be loaded; showing a partial listing.": "This directory has more entries than could be loaded; showing a partial listing.",
   "This file is not a valid archive or is damaged.": "This file is not a valid archive or is damaged.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?",
   "This install tracks the %{channel} release channel.": "This install tracks the %{channel} release channel.",

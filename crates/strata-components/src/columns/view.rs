@@ -77,6 +77,8 @@ pub struct ColumnsLabels {
     pub list: String,
     /// Accessible name template for a clipped column's reveal target (`"{name}"` replaced).
     pub reveal: String,
+    /// Accessible label and tooltip for a truncated column's partial-listing warning icon.
+    pub truncated: String,
 }
 
 impl Default for ColumnsLabels {
@@ -89,6 +91,9 @@ impl Default for ColumnsLabels {
             pane: "Columns view".into(),
             list: "Files".into(),
             reveal: "Reveal {name} column".into(),
+            truncated:
+                "This directory has more entries than could be loaded; showing a partial listing."
+                    .into(),
         }
     }
 }

@@ -76,6 +76,7 @@ pub(crate) enum Change {
     Loaded {
         depth: usize,
         load: Load,
+        truncated: bool,
         marks: Marks,
         grouping: Option<ViewPreferences>,
     },
@@ -248,12 +249,13 @@ impl Reader<'_> {
         });
     }
 
-    fn loaded(&mut self, depth: usize, load: Load) {
+    fn loaded(&mut self, depth: usize, load: Load, truncated: bool) {
         let marks = self.marks(depth);
         let grouping = self.grouping(depth);
         self.changes.push(Change::Loaded {
             depth,
             load,
+            truncated,
             marks,
             grouping,
         });
@@ -281,8 +283,8 @@ impl Reader<'_> {
         let rows = self.column(depth);
         self.edited(depth, Edit::Replace(rows));
         match snapshot.error {
-            Some(message) => self.loaded(depth, Load::Failed(message)),
-            None if !snapshot.loading => self.loaded(depth, Load::Listed),
+            Some(message) => self.loaded(depth, Load::Failed(message), false),
+            None if !snapshot.loading => self.loaded(depth, Load::Listed, snapshot.truncated),
             None => {}
         }
     }
@@ -432,13 +434,15 @@ impl Reader<'_> {
             }
             // The column has been emptied and its folder is being read again.
             BrowserEvent::ColumnReloaded { depth } => {
-                self.loaded(*depth, Load::Loading);
+                self.loaded(*depth, Load::Loading, false);
                 let rows = self.column(*depth);
                 self.edited(*depth, Edit::Replace(rows));
             }
-            BrowserEvent::LoadFinished { depth, .. } => self.loaded(*depth, Load::Listed),
+            BrowserEvent::LoadFinished { depth, truncated } => {
+                self.loaded(*depth, Load::Listed, *truncated);
+            }
             BrowserEvent::LoadFailed { depth, message, .. } => {
-                self.loaded(*depth, Load::Failed(message.clone()));
+                self.loaded(*depth, Load::Failed(message.clone()), false);
             }
             _ => return false,
         }
@@ -470,3 +474,6 @@ impl Reader<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

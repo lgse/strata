@@ -826,6 +826,7 @@
   "This action has not been saved yet": "Esta acción aún no se ha guardado",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "Esta acción usa la versión de esquema %{found}, pero esta compilación de Strata admite la %{supported}",
   "This application cannot open files at this location": "Esta aplicación no puede abrir archivos en esta ubicación",
+  "This directory has more entries than could be loaded; showing a partial listing.": "Este directorio tiene más entradas de las que se pudieron cargar; se muestra una lista parcial.",
   "This file is not a valid archive or is damaged.": "Este archivo no es un archivo comprimido válido o está dañado.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "Esta imagen es %{value1}, un formato que el filtro seleccionado no acepta. ¿Convertirla a PNG?",
   "This install tracks the %{channel} release channel.": "Esta instalación sigue el canal de versiones %{channel}.",

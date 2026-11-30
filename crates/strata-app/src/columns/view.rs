@@ -31,6 +31,8 @@ impl Labels {
         labels.pane = tr("Columns view");
         labels.list = tr("Files");
         labels.reveal = rust_i18n::t!("Reveal %{value1} column", value1 = "{name}").into_owned();
+        labels.truncated =
+            tr("This directory has more entries than could be loaded; showing a partial listing.");
         Self(labels)
     }
 }
