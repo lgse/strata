@@ -4,6 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 use rune::Tx;
+use strata_components::progress_dock::OpId;
 use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
@@ -60,10 +61,17 @@ struct PreparingKey {
     send_to: Option<SendToTransferContext>,
 }
 
+#[derive(Clone)]
+struct PreparingTask {
+    key: PreparingKey,
+    op_id: OpId,
+    cancellable: gio::Cancellable,
+}
+
 pub(crate) struct Transfer {
     later: Later<App>,
     ops: dock::Ops,
-    preparing: Vec<PreparingKey>,
+    preparing: Vec<PreparingTask>,
     preparing_count: Rc<Cell<usize>>,
     pending_reveal: Option<reveal::PendingReveal>,
     pending_navigate: Option<Location>,
@@ -78,19 +86,53 @@ impl Transfer {
         &self.preparing_count
     }
 
-    fn push_preparing(&mut self, key: PreparingKey) -> bool {
-        if self.preparing.contains(&key) {
-            return false;
+    fn start_preparing(&mut self, key: PreparingKey, info: String) -> Option<PreparingTask> {
+        if self.preparing.iter().any(|active| active.key == key) {
+            return None;
         }
-        self.preparing.push(key);
+        let op_id = dock::start_preparing(&mut self.ops, key.move_sources, info, &key.destination);
+        let task = PreparingTask {
+            key,
+            op_id,
+            cancellable: gio::Cancellable::new(),
+        };
+        self.preparing.push(task.clone());
         self.preparing_count.set(self.preparing.len());
-        true
+        Some(task)
     }
 
-    fn remove_preparing(&mut self, key: &PreparingKey) {
-        self.preparing.retain(|active| active != key);
+    fn take_preparing(&mut self, op_id: OpId) -> Option<PreparingTask> {
+        let index = self
+            .preparing
+            .iter()
+            .position(|active| active.op_id == op_id)?;
+        let task = self.preparing.remove(index);
         self.preparing_count.set(self.preparing.len());
+        Some(task)
     }
+
+    fn cancel_preparing(&mut self, op_id: OpId) -> bool {
+        let Some(task) = self.take_preparing(op_id) else {
+            return false;
+        };
+        task.cancellable.cancel();
+        self.ops.dismiss_preparing(op_id);
+        true
+    }
+}
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        for task in self.preparing.drain(..) {
+            task.cancellable.cancel();
+            self.ops.dismiss_preparing(task.op_id);
+        }
+        self.preparing_count.set(0);
+    }
+}
+
+fn cancel_preparing(app: &mut App, op_id: OpId) -> bool {
+    app.transfer.cancel_preparing(op_id)
 }
 
 /// Whether any blocking operation progress dialog is currently open.
@@ -649,6 +691,7 @@ enum PreparedTransfer {
         remembered: Option<send_to::RememberedRecent>,
         targets: Vec<TargetTuple>,
     },
+    Cancelled,
     DestinationUnavailable(String),
     Failed(String),
 }
@@ -674,7 +717,7 @@ pub(crate) fn is_preparing_to(app: &App, destination: &Location) -> bool {
     app.transfer
         .preparing
         .iter()
-        .any(|key| &key.destination == destination)
+        .any(|task| &task.key.destination == destination)
 }
 
 fn begin_transfer(
@@ -715,6 +758,10 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
     if sources.is_empty() {
         return;
     }
+    let info = sources
+        .first()
+        .map(Location::display_name)
+        .unwrap_or_default();
     let key = PreparingKey {
         origin_tab,
         destination: destination.clone(),
@@ -725,18 +772,23 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         navigate_if_unrevealed,
         send_to,
     };
-    let registered = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
-        transfer.push_preparing(key.clone())
-    });
-    if registered != Some(true) {
+    let task = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
+        transfer.start_preparing(key, info)
+    })
+    .flatten();
+    let Some(task) = task else {
         return;
-    }
+    };
     let later = shell::window_later(app);
+    later.then(|_, tx| {
+        tx.wake_after(std::time::Duration::ZERO);
+        false
+    });
+    crate::host::queues::wake_pending();
     glib::MainContext::default().spawn_local(async move {
-        let prepared =
-            prepare_transfer_targets(destination, sources, move_sources, send_to_root).await;
+        let prepared = prepare_transfer_targets(&task, send_to_root).await;
         later.then(move |app, tx| {
-            finish_preparing(app, &key, prepared, tx);
+            finish_preparing(app, &task, prepared, tx);
             true
         });
         crate::host::queues::wake_pending();
@@ -744,21 +796,26 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
 }
 
 async fn prepare_transfer_targets(
-    destination: Location,
-    sources: Vec<Location>,
-    move_sources: bool,
+    task: &PreparingTask,
     send_to_root: Option<send_to::SendToRoot>,
 ) -> PreparedTransfer {
+    let move_sources = task.key.move_sources;
     let (destination, remembered) = match send_to_root {
         Some(device) => match device.destination().await {
             Ok((resolved, remembered)) => (resolved, remembered),
             Err(message) => return PreparedTransfer::DestinationUnavailable(message),
         },
-        None => (destination, None),
+        None => (task.key.destination.clone(), None),
     };
-    let sources: Vec<Location> = sources
-        .into_iter()
+    if task.cancellable.is_cancelled() {
+        return PreparedTransfer::Cancelled;
+    }
+    let sources: Vec<Location> = task
+        .key
+        .sources
+        .iter()
         .filter(|source| !transfer_is_noop(source, &destination, move_sources))
+        .cloned()
         .collect();
     if sources.is_empty() {
         return PreparedTransfer::Ready {
@@ -767,8 +824,7 @@ async fn prepare_transfer_targets(
             targets: Vec::new(),
         };
     }
-    let cancellable = gio::Cancellable::new();
-    match transfer_targets(&destination, &sources, move_sources, &cancellable).await {
+    match transfer_targets(&destination, &sources, move_sources, &task.cancellable).await {
         Ok(targets) => PreparedTransfer::Ready {
             destination,
             remembered,
@@ -780,33 +836,67 @@ async fn prepare_transfer_targets(
                 })
                 .collect(),
         },
+        Err(_) if task.cancellable.is_cancelled() => PreparedTransfer::Cancelled,
         Err(error) => PreparedTransfer::Failed(error.message().to_owned()),
     }
 }
 
-fn finish_preparing(app: &mut App, key: &PreparingKey, prepared: PreparedTransfer, tx: &mut Tx) {
-    let origin_tab = key.origin_tab;
-    let alive = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
-        transfer.remove_preparing(key);
-    })
-    .is_some();
-    if !alive {
-        return;
-    }
-    let (destination, remembered, targets) = match prepared {
+fn dismiss_preparing(app: &mut App, origin_tab: TabKey, op_id: OpId) {
+    shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
+        transfer.ops.dismiss_preparing(op_id);
+    });
+}
+
+fn ready_targets(
+    app: &mut App,
+    origin_tab: TabKey,
+    op_id: OpId,
+    prepared: PreparedTransfer,
+) -> Option<(
+    Location,
+    Option<send_to::RememberedRecent>,
+    Vec<TargetTuple>,
+)> {
+    match prepared {
         PreparedTransfer::Ready {
             destination,
             remembered,
             targets,
-        } => (destination, remembered, targets),
+        } => Some((destination, remembered, targets)),
+        PreparedTransfer::Cancelled => {
+            dismiss_preparing(app, origin_tab, op_id);
+            None
+        }
         PreparedTransfer::DestinationUnavailable(message) => {
+            dismiss_preparing(app, origin_tab, op_id);
             error_dialog::show(app, Error::new(tr("Destination unavailable"), message));
-            return;
+            None
         }
         PreparedTransfer::Failed(message) => {
+            dismiss_preparing(app, origin_tab, op_id);
             error_dialog::show(app, Error::new(tr("Unable to transfer"), message));
-            return;
+            None
         }
+    }
+}
+
+fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTransfer, tx: &mut Tx) {
+    let key = &task.key;
+    let origin_tab = key.origin_tab;
+    let taken = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
+        transfer.take_preparing(task.op_id)
+    });
+    let Some(active) = taken else {
+        return;
+    };
+    if active.is_none() || task.cancellable.is_cancelled() {
+        dismiss_preparing(app, origin_tab, task.op_id);
+        return;
+    }
+    let Some((destination, remembered, targets)) =
+        ready_targets(app, origin_tab, task.op_id, prepared)
+    else {
+        return;
     };
     if let Some(remembered) = remembered {
         shell::saved(app).change(|preferences| {
@@ -818,6 +908,7 @@ fn finish_preparing(app: &mut App, key: &PreparingKey, prepared: PreparedTransfe
         });
     }
     if targets.is_empty() {
+        dismiss_preparing(app, origin_tab, task.op_id);
         return;
     }
     let (sources, facts): (Vec<_>, Vec<_>) = targets
@@ -837,7 +928,12 @@ fn finish_preparing(app: &mut App, key: &PreparingKey, prepared: PreparedTransfe
     if origin_tab == shell::tabs::shown_tab(app) {
         shell::publish(app);
     }
-    collisions::resolve(app, plan, collisions, accepted);
+    if collisions.is_empty() {
+        collisions::start_resolved_transfer(app, plan, accepted, Some(task.op_id));
+    } else {
+        dismiss_preparing(app, origin_tab, task.op_id);
+        collisions::resolve(app, plan, collisions, accepted);
+    }
     shell::settle(app, tx);
 }
 

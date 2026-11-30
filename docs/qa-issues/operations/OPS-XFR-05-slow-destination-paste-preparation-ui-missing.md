@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-05
 title: "Slow-destination paste preparation UI (\"Preparing items…\") and cancellation are missing"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -49,3 +49,11 @@ When pasting, moving (`Move to…`), or copying (`Copy to…`) into a slow or st
 - Wire the card/dialog's Cancel action — and tab/window close cleanup — to `cancellable.cancel()` and drop the pending `PreparingKey` so `finish_preparing` (`crates/strata-app/src/transfer.rs:714-753`) exits quietly on cancellation without opening a conflict or error dialog.
 - Hand off the preparation surface smoothly into the active transfer card/dialog once `collisions::resolve` starts the operation, and dismiss it on conflict prompt, cancellation, or error.
 - Port `main`'s `src/ui/browser/transfer/tests/plain_transfers.rs:445-490` preparation tests to `crates/strata-app/src/transfer/tests.rs`.
+
+## Resolution
+
+- Stored each in-flight preparation's `gio::Cancellable` and `OpId` in `Transfer::preparing` (`crates/strata-app/src/transfer.rs`) and passed `&cancellable` through `prepare_transfer_targets` / `transfer_targets`.
+- Registered delayed preparation progress (`REVEAL_DELAY` = 350 ms) in `transfer::dock` (`crates/strata-app/src/transfer/dock.rs`): copies show an indeterminate `"Preparing items…"` card (with no item count, destination label/description, and Cancel button) in the Progress Dock; moves show `"Preparing items…"` in a modal `ProgressDialog` (with Cancel button and Escape support).
+- Wired Cancel (dock card button, modal dialog Cancel button, and Escape) and `Drop for Transfer` (tab/window close) to cancel the `gio::Cancellable`, remove the preparation task, and dismiss its UI so `finish_preparing` exits quietly without opening a conflict or error dialog.
+- Handed revealed preparation entries off to `on_transfer_started` via `OperationRequestId` so the active transfer reuses the `OpId` without re-delaying or flickering, and dismissed preparation entries before conflict prompts, errors, or refused starts.
+- Added behavioral offscreen tests in `crates/strata-app/src/transfer/tests/preparing.rs`.
