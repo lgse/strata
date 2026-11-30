@@ -1,7 +1,7 @@
 ---
 id: APP-18
 title: "F1 Shortcut Reference exposes empty accessible names for categories tablist and results table"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -67,3 +67,8 @@ The F1 Shortcut Reference passes empty strings (`String::new()`) for both `categ
 
 - Populate `categories: tr("Categories")` and `results: tr("Shortcuts")` in `crates/strata-app/src/shortcuts/data.rs:116,118` (adding translations across locales if not already present).
 - Add a unit test in `crates/strata-app/src/shortcuts/tests.rs` asserting non-empty localized accessible names on `shortcuts-categories` and `shortcuts-results`.
+
+## Resolution
+
+- Populated `ReferenceLabels::categories` with `tr("Categories")` and `ReferenceLabels::results` with `tr("Shortcuts")` in `crates/strata-app/src/shortcuts/data.rs` (both keys already exist across all 13 locale catalogs in `data/locales/`).
+- Extended `crates/strata-app/src/shortcuts/data/tests.rs` to assert all `ReferenceLabels` fields are non-empty and free of uninterpolated placeholders, and added offscreen accessibility regression tests in `crates/strata-app/src/shortcuts/tests.rs` covering both English (including Tab navigation into categories and results) and localized (`fr`) accessible names on `shortcuts-categories` and `shortcuts-results`.

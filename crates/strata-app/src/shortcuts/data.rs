@@ -113,9 +113,9 @@ pub(super) fn labels() -> ReferenceLabels {
     ReferenceLabels {
         title: tr("Keyboard shortcuts"),
         search: tr("Search actions or keys…"),
-        categories: String::new(),
+        categories: tr("Categories"),
         all: tr("All"),
-        results: String::new(),
+        results: tr("Shortcuts"),
         no_match: tr("No matching shortcuts"),
         count: std::rc::Rc::new(|count| integer(count as u64)),
         note: note(),
