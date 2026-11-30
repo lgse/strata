@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-07
 title: "Stacked Custom Action Editor (New action) hardcodes .blocking(true), ignoring backdrop clicks when clean"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass2
@@ -64,3 +64,9 @@ The stacked Custom Action Editor modal (`New action` / `Edit action`) opened ove
 
 - Replace `.blocking(true)` in `crates/strata-app/src/settings_dialog/actions/editor_view.rs:110` with `.blocking(session.is_dirty() || session.saving)` (matching the Compress dialog's dirty-form backdrop guard).
 - Add a unit test in `crates/strata-app/src/settings_dialog/actions/` verifying backdrop click dismisses a clean `New action` editor back to Settings while keeping a dirty or saving editor open.
+
+## Resolution
+
+- Added an initial field snapshot (`EditorFields`) and `EditorSession::is_dirty()` / `EditorSession::blocks_backdrop()` (`self.is_dirty() || self.saving`) in `crates/strata-app/src/settings_dialog/actions/editor.rs`, covering all editable General, Script, and Behavior fields across both `New action` and `Edit action` sessions.
+- Replaced the hardcoded `.blocking(true)` in `crates/strata-app/src/settings_dialog/actions/editor_view.rs` with `.blocking(session.blocks_backdrop())`, allowing backdrop clicks outside a clean editor to dismiss only the editor back to Settings while blocking backdrop clicks whenever the form has unsaved edits or is actively saving.
+- Added offscreen regression tests in `crates/strata-app/src/settings_dialog/actions/tests.rs` covering clean `New action` and `Edit action` backdrop dismissal (with focus return to Settings) and dirty/saving backdrop blocking.

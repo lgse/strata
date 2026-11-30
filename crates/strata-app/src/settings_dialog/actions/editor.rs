@@ -56,10 +56,97 @@ pub(super) struct ValidationError {
     pub(super) message: String,
 }
 
+#[derive(Eq, PartialEq)]
+struct EditorFields<S> {
+    name: S,
+    id: S,
+    description: S,
+    icon: S,
+    enabled: bool,
+    runtime: ActionRuntime,
+    entrypoint: S,
+    python_script: S,
+    bash_script: S,
+    program: S,
+    arguments: S,
+    mode_choice: ExecutionMode,
+    policy: ErrorPolicy,
+    working_directory: WorkingDirectory,
+    placement: MenuPlacement,
+    files: bool,
+    folders: bool,
+    extensions: S,
+    max_items: S,
+    confirm: bool,
+}
+
+impl EditorFields<String> {
+    fn from_draft(def: &ActionDefinition, script: Option<&ActionScript>) -> Self {
+        let (python_script, bash_script) = initial_scripts(def.run.runtime, script);
+        let (files, folders) = initial_kinds(&def.when.kinds);
+        Self {
+            name: def.name.clone(),
+            id: def.id.clone(),
+            description: def.description.clone().unwrap_or_default(),
+            icon: resolved_icon_slug(def.icon.as_deref()).to_owned(),
+            enabled: def.enabled,
+            runtime: def.run.runtime,
+            entrypoint: def
+                .run
+                .entrypoint
+                .clone()
+                .unwrap_or_else(|| default_entrypoint(def.run.runtime).to_owned()),
+            python_script,
+            bash_script,
+            program: def.run.program.clone().unwrap_or_default(),
+            arguments: def.run.args.join("\n"),
+            mode_choice: def.run.mode,
+            policy: def.run.on_error,
+            working_directory: def.run.working_directory,
+            placement: def.menu,
+            files,
+            folders,
+            extensions: def.when.extensions.join(", "),
+            max_items: def
+                .when
+                .max_items
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            confirm: def.run.confirm,
+        }
+    }
+
+    fn as_deref(&self) -> EditorFields<&str> {
+        EditorFields {
+            name: self.name.as_str(),
+            id: self.id.as_str(),
+            description: self.description.as_str(),
+            icon: self.icon.as_str(),
+            enabled: self.enabled,
+            runtime: self.runtime,
+            entrypoint: self.entrypoint.as_str(),
+            python_script: self.python_script.as_str(),
+            bash_script: self.bash_script.as_str(),
+            program: self.program.as_str(),
+            arguments: self.arguments.as_str(),
+            mode_choice: self.mode_choice,
+            policy: self.policy,
+            working_directory: self.working_directory,
+            placement: self.placement,
+            files: self.files,
+            folders: self.folders,
+            extensions: self.extensions.as_str(),
+            max_items: self.max_items.as_str(),
+            confirm: self.confirm,
+        }
+    }
+}
+
 pub(super) struct EditorSession {
     pub(super) mode: EditorMode,
     pub(super) generation: u64,
     pub(super) tabs: TabbedFormState,
+    initial: EditorFields<String>,
     pub(super) original_conditions: ActionConditions,
     pub(super) original_arguments: Vec<String>,
     pub(super) name: TextEdit,
@@ -110,49 +197,49 @@ impl EditorSession {
         later: WeakLater<App>,
     ) -> Self {
         let def = &draft.action.definition;
-        let (python_text, bash_text) = initial_scripts(def.run.runtime, draft.script.as_ref());
-        let python_editor = EditorState::new(python_text, highlighter, Some("main.py"), Some("py"))
-            .key("settings-action-script-python");
-        let bash_editor = EditorState::new(bash_text, highlighter, Some("run.sh"), Some("bash"))
-            .key("settings-action-script-bash");
-        let (files, folders) = initial_kinds(&def.when.kinds);
+        let initial = EditorFields::from_draft(def, draft.script.as_ref());
+        let python_editor = EditorState::new(
+            initial.python_script.clone(),
+            highlighter,
+            Some("main.py"),
+            Some("py"),
+        )
+        .key("settings-action-script-python");
+        let bash_editor = EditorState::new(
+            initial.bash_script.clone(),
+            highlighter,
+            Some("run.sh"),
+            Some("bash"),
+        )
+        .key("settings-action-script-bash");
         let mut session = Self {
             mode: draft.mode,
             generation: draft.generation,
             tabs: TabbedFormState::new(),
             original_conditions: def.when.clone(),
             original_arguments: def.run.args.clone(),
-            name: TextEdit::new(&def.name),
-            id: TextEdit::new(&def.id),
-            description: TextEdit::new(def.description.as_deref().unwrap_or("")),
+            name: TextEdit::new(&initial.name),
+            id: TextEdit::new(&initial.id),
+            description: TextEdit::new(&initial.description),
             selected_icon: def.icon.clone(),
             more_icons_open: false,
-            enabled: def.enabled,
-            runtime: def.run.runtime,
-            entrypoint: TextEdit::new(
-                def.run
-                    .entrypoint
-                    .as_deref()
-                    .unwrap_or_else(|| default_entrypoint(def.run.runtime)),
-            ),
+            enabled: initial.enabled,
+            runtime: initial.runtime,
+            entrypoint: TextEdit::new(&initial.entrypoint),
             python_editor,
             bash_editor,
-            program: TextEdit::new(def.run.program.as_deref().unwrap_or("")),
-            arguments: TextEdit::new(def.run.args.join("\n")),
-            mode_choice: def.run.mode,
-            policy: def.run.on_error,
-            working_directory: def.run.working_directory,
-            placement: def.menu,
-            files,
-            folders,
-            extensions: TextEdit::new(def.when.extensions.join(", ")),
-            max_items: TextEdit::new(
-                def.when
-                    .max_items
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
-            ),
-            confirm: def.run.confirm,
+            program: TextEdit::new(&initial.program),
+            arguments: TextEdit::new(&initial.arguments),
+            mode_choice: initial.mode_choice,
+            policy: initial.policy,
+            working_directory: initial.working_directory,
+            placement: initial.placement,
+            files: initial.files,
+            folders: initial.folders,
+            extensions: TextEdit::new(&initial.extensions),
+            max_items: TextEdit::new(&initial.max_items),
+            confirm: initial.confirm,
+            initial,
             last_example: None,
             examples_open: false,
             examples_query: TextEdit::default(),
@@ -167,6 +254,43 @@ impl EditorSession {
         };
         session.refresh_readiness(later, true);
         session
+    }
+
+    pub(super) fn icon_slug(&self) -> &str {
+        resolved_icon_slug(self.selected_icon.as_deref())
+    }
+
+    pub(super) fn is_dirty(&self) -> bool {
+        self.current_fields() != self.initial.as_deref()
+    }
+
+    pub(super) fn blocks_backdrop(&self) -> bool {
+        self.is_dirty() || self.saving
+    }
+
+    fn current_fields(&self) -> EditorFields<&str> {
+        EditorFields {
+            name: self.name.text.as_str(),
+            id: self.id.text.as_str(),
+            description: self.description.text.as_str(),
+            icon: self.icon_slug(),
+            enabled: self.enabled,
+            runtime: self.runtime,
+            entrypoint: self.entrypoint.text.as_str(),
+            python_script: self.python_editor.text(),
+            bash_script: self.bash_editor.text(),
+            program: self.program.text.as_str(),
+            arguments: self.arguments.text.as_str(),
+            mode_choice: self.mode_choice,
+            policy: self.policy,
+            working_directory: self.working_directory,
+            placement: self.placement,
+            files: self.files,
+            folders: self.folders,
+            extensions: self.extensions.text.as_str(),
+            max_items: self.max_items.text.as_str(),
+            confirm: self.confirm,
+        }
     }
 
     pub(super) fn id_placeholder(&self) -> String {
@@ -528,6 +652,11 @@ impl EditorSession {
             contents: self.active_script_editor().text().to_owned(),
         })
     }
+}
+
+fn resolved_icon_slug(icon: Option<&str>) -> &str {
+    icon.filter(|slug| is_known_action_icon(slug))
+        .unwrap_or("play")
 }
 
 fn initial_scripts(runtime: ActionRuntime, script: Option<&ActionScript>) -> (String, String) {
