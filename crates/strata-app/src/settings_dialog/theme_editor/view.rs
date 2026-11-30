@@ -274,7 +274,8 @@ pub(in crate::settings_dialog) fn custom_card_actions(
         look,
         CardButtonSpec {
             key: format!("settings-theme-edit-{}", theme.id),
-            label: tr("Edit"),
+            tooltip: tr("Edit"),
+            accessible: rust_i18n::t!("Edit %{name}", name = theme.name).into_owned(),
             glyph: IconName::Rename,
             danger: false,
             disabled,
@@ -285,7 +286,8 @@ pub(in crate::settings_dialog) fn custom_card_actions(
         look,
         CardButtonSpec {
             key: format!("settings-theme-delete-{}", theme.id),
-            label: tr("Delete"),
+            tooltip: tr("Delete"),
+            accessible: rust_i18n::t!("Delete %{name}", name = theme.name).into_owned(),
             glyph: IconName::Trash,
             danger: true,
             disabled,
@@ -297,7 +299,8 @@ pub(in crate::settings_dialog) fn custom_card_actions(
 
 struct CardButtonSpec {
     key: String,
-    label: String,
+    tooltip: String,
+    accessible: String,
     glyph: IconName,
     danger: bool,
     disabled: bool,
@@ -329,8 +332,8 @@ fn card_icon_button(
     };
     let mut btn = row()
         .role("button")
-        .label(spec.label.clone())
-        .help(spec.label)
+        .label(spec.accessible)
+        .help(spec.tooltip)
         .size(28.0, 28.0)
         .center()
         .radius(look.round(5.0))

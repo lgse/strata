@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "Manquants : %{names}",
   "Strata labels hold at most 255 characters.": "Les libellés Strata sont limités à 255 caractères.",
   "The drive was formatted successfully.": "Le lecteur a été formaté.",
-  "Unable to update %{display_name}": "Impossible de mettre à jour %{display_name}"
+  "Unable to update %{display_name}": "Impossible de mettre à jour %{display_name}",
+  "Delete %{name}": "Supprimer %{name}",
+  "Duplicate %{name}": "Dupliquer %{name}",
+  "Edit %{name}": "Modifier %{name}",
+  "Export %{name}": "Exporter %{name}"
 }

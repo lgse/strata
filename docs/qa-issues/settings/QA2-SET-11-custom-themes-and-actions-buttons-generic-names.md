@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-11
 title: "Custom Themes and Custom Actions row buttons have ambiguous generic accessible names without the item name"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -62,3 +62,10 @@ Per-row icon buttons and switches on Settings → Appearance (`Your themes`) and
 1. Separate tooltip text (`.help(...)`) from contextual accessible name (`.label(...)`) in `CardButtonSpec` (`theme_editor/view.rs:262-322`) and `RowButtonSpec` (`actions/view.rs:240-329`), passing localized interpolated strings including the theme/action name (e.g., `t!("Edit %{name}", name = theme.name)` / `t!("Delete %{name}", name = theme.name)`).
 2. Update `enabled_switch` (`actions/view.rs:159-165`) to include the action name in its `.label(...)` (e.g., `t!("Enable %{name}", name = name)`).
 3. Add accessibility tests with 2+ custom themes and 2+ custom actions verifying every per-row switch and button has a unique accessible name containing its item's name.
+
+## Resolution
+
+- Separated tooltip text (`.help(...)`) from contextual accessible names (`.label(...)`) on custom theme row buttons (`crates/strata-app/src/settings_dialog/theme_editor/view.rs`) and custom action row buttons (`crates/strata-app/src/settings_dialog/actions/view.rs`), using localized interpolated messages (`"Edit %{name}"`, `"Delete %{name}"`, `"Duplicate %{name}"`, `"Export %{name}"`) while keeping concise tooltips (`"Edit"`, `"Delete"`, `"Duplicate"`, `"Export…"`).
+- Updated custom action per-row enable switches (`crates/strata-app/src/settings_dialog/actions/view.rs`) to reuse the localized `"Enable %{name}"` accessible name (matching Integrations).
+- Added translations for `"Delete %{name}"`, `"Duplicate %{name}"`, `"Edit %{name}"`, and `"Export %{name}"` across all 13 `data/locales/messages/*.json` catalogs.
+- Added offscreen accessibility tests covering 2+ custom themes and 2+ custom actions verifying unique contextual accessible names, concise tooltips, and activation by accessible name.

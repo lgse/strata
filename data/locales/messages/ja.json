@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "不足: %{names}",
   "Strata labels hold at most 255 characters.": "Strata のラベルは最大 255 文字です。",
   "The drive was formatted successfully.": "ドライブを正常にフォーマットしました。",
-  "Unable to update %{display_name}": "%{display_name}を更新できません"
+  "Unable to update %{display_name}": "%{display_name}を更新できません",
+  "Delete %{name}": "%{name} を削除",
+  "Duplicate %{name}": "%{name} を複製",
+  "Edit %{name}": "%{name} を編集",
+  "Export %{name}": "%{name} をエクスポート"
 }

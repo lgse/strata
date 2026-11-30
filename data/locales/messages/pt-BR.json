@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "Ausentes: %{names}",
   "Strata labels hold at most 255 characters.": "Os rótulos do Strata comportam no máximo 255 caracteres.",
   "The drive was formatted successfully.": "A unidade foi formatada com sucesso.",
-  "Unable to update %{display_name}": "Não foi possível atualizar %{display_name}"
+  "Unable to update %{display_name}": "Não foi possível atualizar %{display_name}",
+  "Delete %{name}": "Excluir %{name}",
+  "Duplicate %{name}": "Duplicar %{name}",
+  "Edit %{name}": "Editar %{name}",
+  "Export %{name}": "Exportar %{name}"
 }

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, fs, path::PathBuf, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use glib::variant::ToVariant;
 use rune::{Key, Mods};
@@ -28,7 +33,7 @@ use crate::{
     host::offscreen::Offscreen,
     preview,
     settings_dialog::tests::{
-        click, click_at, has_state, node_bounds, press, resize_window, type_text,
+        click, click_at, element_help, has_state, node_bounds, press, resize_window, type_text,
     },
     test_support::{
         PATIENCE, hosted,
@@ -1165,6 +1170,126 @@ fn structural_aliases_respect_multiline_arguments_text_area_and_repeat_guard() {
             assert!(
                 !host.app().settings_dialog.is_open(),
                 "Ctrl+[ closed Settings"
+            );
+        },
+    );
+}
+
+#[test]
+fn custom_action_row_controls_expose_unique_contextual_names_and_concise_tooltips() {
+    hosted(
+        MODULE,
+        "custom_action_row_controls_expose_unique_contextual_names_and_concise_tooltips",
+        |mut host| {
+            let actions_dir = config_directory().join("actions");
+            let items = [
+                ("alpha-task", "Alpha Task", true),
+                ("beta-task", "Beta Task", false),
+            ];
+            for (id, name, enabled) in items {
+                write_sample_action(&actions_dir, id, name, enabled);
+            }
+            open_actions(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    let tree = h.tree();
+                    items.iter().all(|(id, _, _)| {
+                        find_by_key(&tree, &format!("settings-action-row-{id}")).is_some()
+                    })
+                }),
+                "both custom action rows load"
+            );
+
+            let tree = host.tree();
+            let mut seen_names = HashSet::new();
+            for (id, name, _) in items {
+                let enable_name = rust_i18n::t!("Enable %{name}", name = name).into_owned();
+                let switch_matches = view::all(&tree, &|n| view::text(n, "name") == enable_name);
+                assert_eq!(
+                    switch_matches.len(),
+                    1,
+                    "expected unique switch named {enable_name:?}"
+                );
+                assert_eq!(
+                    switch_matches[0]["key"],
+                    format!("settings-action-enabled-{id}")
+                );
+                assert!(seen_names.insert(enable_name));
+
+                for (slug, expected_name, expected_tooltip) in [
+                    (
+                        "edit",
+                        rust_i18n::t!("Edit %{name}", name = name).into_owned(),
+                        tr("Edit"),
+                    ),
+                    (
+                        "duplicate",
+                        rust_i18n::t!("Duplicate %{name}", name = name).into_owned(),
+                        tr("Duplicate"),
+                    ),
+                    (
+                        "export",
+                        rust_i18n::t!("Export %{name}", name = name).into_owned(),
+                        tr("Export…"),
+                    ),
+                    (
+                        "delete",
+                        rust_i18n::t!("Delete %{name}", name = name).into_owned(),
+                        tr("Delete"),
+                    ),
+                ] {
+                    let key = format!("settings-action-{slug}-{id}");
+                    let matches = view::all(&tree, &|n| {
+                        n["role"] == "button" && view::text(n, "name") == expected_name
+                    });
+                    assert_eq!(
+                        matches.len(),
+                        1,
+                        "expected unique button named {expected_name:?}"
+                    );
+                    assert_eq!(matches[0]["key"], key);
+                    assert_eq!(
+                        element_help(&host, &key).as_deref(),
+                        Some(expected_tooltip.as_str()),
+                        "tooltip for {key} should stay concise"
+                    );
+                    assert!(seen_names.insert(expected_name));
+                }
+            }
+            assert_eq!(seen_names.len(), 10);
+
+            for generic in [
+                tr("Enabled"),
+                tr("Edit"),
+                tr("Duplicate"),
+                tr("Export…"),
+                tr("Delete"),
+            ] {
+                assert!(
+                    view::all(&tree, &|n| {
+                        matches!(
+                            n["role"].as_str(),
+                            Some("button" | "switch" | "toggle-button")
+                        ) && view::text(n, "name") == generic
+                    })
+                    .is_empty(),
+                    "generic control name {generic:?} must not appear on custom action rows"
+                );
+            }
+
+            // Clicking a row switch resolved strictly by its unique accessible name toggles that action.
+            let beta_enable = rust_i18n::t!("Enable %{name}", name = "Beta Task").into_owned();
+            let beta_key = view::all(&tree, &|n| view::text(n, "name") == beta_enable)[0]["key"]
+                .as_str()
+                .expect("beta switch key")
+                .to_owned();
+            click(&mut host, &beta_key);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    find_by_key(&h.tree(), "settings-action-enabled-beta-task")
+                        .is_some_and(|node| has_state(node, "checked"))
+                }),
+                "activating Beta Task switch by accessible name enables it"
             );
         },
     );

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, os::unix::fs::symlink};
+use std::{collections::HashSet, fs, os::unix::fs::symlink};
 
 use rune::{Key, KeyEvent, Mods};
 use rune_kit::syntax::Syntax;
 use strata_components::controls::color_picker::Srgba;
-use strata_core::storage::writer;
+use strata_core::{i18n::tr, storage::writer};
 use strata_desktop::settings::{TextSize, settings_path};
 use strata_kit::theme::{DEFAULT_ID, Rgba8, Source, parse_custom};
 
@@ -19,7 +19,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId, close_settings, dismiss_settings_or_notice, open_settings_tx,
-        tests::{click, click_at, has_state, press},
+        tests::{click, click_at, element_help, has_state, press},
     },
     shell,
     startup::{self, UiThread},
@@ -1363,6 +1363,87 @@ fn selecting_theme_card_closes_create_and_edit_editors_and_dedupes_add_theme_but
             filter_theme_catalog(&mut host, "Azure Glow");
             click(&mut host, "settings-theme-card-azure-glow");
             assert_editor_closed_with_theme(&host, "azure-glow");
+        },
+    );
+}
+
+#[test]
+fn custom_theme_row_buttons_expose_unique_contextual_names_and_concise_tooltips() {
+    hosted(
+        MODULE,
+        "custom_theme_row_buttons_expose_unique_contextual_names_and_concise_tooltips",
+        |mut host| {
+            let themes = [
+                ("sunset-glow", "Sunset Glow", "#dd5533"),
+                ("forest-mist", "Forest Mist", "#228855"),
+            ];
+            for (id, name, accent) in themes {
+                write_custom_theme_file(id, name, accent);
+            }
+            host.runtime().update(|app: &mut App, _| {
+                shell::reload_custom_themes(app);
+            });
+            open_appearance_settings(&mut host);
+
+            let tree = host.tree();
+            let mut seen_names = HashSet::new();
+            for (id, name, _) in themes {
+                for (slug, expected_name, expected_tooltip) in [
+                    (
+                        "edit",
+                        rust_i18n::t!("Edit %{name}", name = name).into_owned(),
+                        tr("Edit"),
+                    ),
+                    (
+                        "delete",
+                        rust_i18n::t!("Delete %{name}", name = name).into_owned(),
+                        tr("Delete"),
+                    ),
+                ] {
+                    let key = format!("settings-theme-{slug}-{id}");
+                    let matches = view::all(&tree, &|n| {
+                        n["role"] == "button" && view::text(n, "name") == expected_name
+                    });
+                    assert_eq!(
+                        matches.len(),
+                        1,
+                        "expected unique button named {expected_name:?}"
+                    );
+                    assert_eq!(matches[0]["key"], key);
+                    assert_eq!(
+                        element_help(&host, &key).as_deref(),
+                        Some(expected_tooltip.as_str()),
+                        "tooltip for {key} should stay concise"
+                    );
+                    assert!(seen_names.insert(expected_name));
+                }
+            }
+            assert_eq!(seen_names.len(), 4);
+
+            for generic in [tr("Edit"), tr("Delete")] {
+                assert!(
+                    view::all(&tree, &|n| {
+                        n["role"] == "button" && view::text(n, "name") == generic
+                    })
+                    .is_empty(),
+                    "generic button name {generic:?} must not appear on custom theme rows"
+                );
+            }
+
+            // Clicking a row button resolved strictly by its unique accessible name edits that theme.
+            filter_theme_catalog(&mut host, "Sunset Glow");
+            let edit_name = rust_i18n::t!("Edit %{name}", name = "Sunset Glow").into_owned();
+            let edit_key = view::all(&host.tree(), &|n| {
+                n["role"] == "button" && view::text(n, "name") == edit_name
+            })[0]["key"]
+                .as_str()
+                .expect("edit button key")
+                .to_owned();
+            click(&mut host, &edit_key);
+            assert_eq!(
+                host.app().settings_dialog.theme_editor.name.text,
+                "Sunset Glow"
+            );
         },
     );
 }
