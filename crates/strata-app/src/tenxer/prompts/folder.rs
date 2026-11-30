@@ -17,7 +17,7 @@ use strata_core::{
 use strata_fs::{
     adapters::gio_file_for_location,
     app::typed_location_uri,
-    services::{NavigationHistory, RefusedFolders, sanitize_uri_credentials},
+    services::{NavigationHistory, RefusedFolders},
 };
 
 use super::{Asked, close_and_return, prompt_builder, spec::PromptKind};
@@ -27,6 +27,7 @@ use crate::{
         self,
         session::{Input, Scope, Session},
     },
+    mount_prompts::operation::credentials_from_location_input,
     open_failed, shell, transfer,
 };
 
@@ -206,8 +207,8 @@ fn wants_hidden(query: &str) -> bool {
 }
 
 fn active_folder(app: &App) -> Option<PathBuf> {
-    app.browser
-        .active_location()
+    crate::tenxer::focused_listing_depth(app)
+        .and_then(|depth| app.browser.location_at(depth))
         .and_then(|loc| loc.native_path().map(Path::to_path_buf))
 }
 
@@ -526,19 +527,37 @@ fn submit_go(app: &mut App, text: &str, picked: Option<String>, tx: &mut Tx) {
     }
     shell::publish(app);
     if let Some(folder) = picked {
+        open_failed::clear_pending_credentials(app);
         app.browser
             .navigate_with_selection(Location::local(PathBuf::from(folder)), true);
         shell::settle(app, tx);
         return;
     }
-    let input = match typed_location_uri(text).filter(|uri| uri.contains("://")) {
-        Some(uri) => sanitize_uri_credentials(uri).map(|(sanitized, _)| sanitized),
-        None => Ok(text.to_owned()),
-    };
-    let result = input.and_then(|cleaned| app.browser.navigate_input_located(&cleaned, None));
-    shell::settle(app, tx);
-    if let Err(error) = result {
-        open_failed::typed_refused(app, &error);
+    let previous = app.browser.active_location();
+    let base = active_folder(app);
+    let browser = app.browser.clone();
+    let opened = credentials_from_location_input(text).and_then(|(cleaned, credentials)| {
+        browser
+            .navigate_input_located(&cleaned, base.as_deref())
+            .map(|target| (target, credentials))
+    });
+    match opened {
+        Ok((target, credentials)) => {
+            let reopened = previous
+                .as_ref()
+                .is_some_and(|active| open_failed::same_location(active, &target));
+            if reopened {
+                open_failed::clear_pending_credentials(app);
+            } else {
+                open_failed::set_pending_credentials(app, target, credentials);
+            }
+            shell::settle(app, tx);
+        }
+        Err(error) => {
+            open_failed::clear_pending_credentials(app);
+            shell::settle(app, tx);
+            open_failed::typed_refused(app, &error);
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
+use std::{cell::RefCell, path::Path, rc::Rc};
 
+use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
 
@@ -9,11 +10,13 @@ use super::PromptKind;
 use crate::{
     App, clipboard,
     host::offscreen::Offscreen,
-    shell,
+    mount_prompts::operation::credentials_from_location_input,
+    open_failed, shell,
     tenxer::tests::{char_key, node_name, tap},
     test_support::{
-        PATIENCE, hosted, hosted_after,
-        view::{all, text},
+        PATIENCE, hosted, hosted_after, hosted_with_source,
+        remote::{RemoteFileSource, next_reply},
+        view::{all, idle, text},
     },
 };
 
@@ -466,6 +469,194 @@ fn restore_verb_launches_restore_for_top_level_trash_and_refuses_nested_or_empty
             press(&mut host, Key::Enter);
             wait_on_disk(&mut host, &dest);
             assert!(!physical.exists());
+        },
+    );
+}
+
+fn submit_go_prompt(host: &mut Offscreen, input: &str) {
+    press(host, char_key("g"));
+    press(host, char_key(" "));
+    assert_eq!(prompt(host).map(|(kind, _)| kind), Some(PromptKind::Go));
+    type_text(host, input);
+    press(host, Key::Enter);
+}
+
+fn focused_entry_location(host: &Offscreen) -> Option<Location> {
+    let (depth, pos, _) = host.app().browser().focused_item()?;
+    host.app()
+        .browser()
+        .with_column_entries(depth, |entries| {
+            entries.get(pos).map(|entry| entry.location.clone())
+        })
+        .flatten()
+}
+
+#[test]
+fn go_prompt_resolves_relative_file_and_parent_paths_from_active_folder() {
+    hosted(
+        MODULE,
+        "go_prompt_resolves_relative_file_and_parent_paths_from_active_folder",
+        |mut host| {
+            let root = tenxer_on(&mut host, &[], &["documents", "sibling"]);
+            let documents = root.path().join("documents");
+            let notes = documents.join("notes.txt");
+            let sibling = root.path().join("sibling");
+            std::fs::write(&notes, "notes").expect("notes file");
+            std::fs::write(sibling.join("other.txt"), "other").expect("sibling file");
+
+            submit_go_prompt(&mut host, "documents/notes.txt");
+            let documents_loc = Location::local(&documents);
+            let notes_loc = Location::local(&notes);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&documents_loc)
+                        && focused_entry_location(h).as_ref() == Some(&notes_loc)
+                }),
+                "relative file path should open parent folder and select the file"
+            );
+            assert_eq!(dialog(&host), None);
+
+            submit_go_prompt(&mut host, "../sibling");
+            let sibling_loc = Location::local(&sibling);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&sibling_loc)
+                }),
+                "relative parent path should resolve from the active folder"
+            );
+            assert_eq!(dialog(&host), None);
+
+            // In Columns view, a relative path resolves from the focused column.
+            let root_loc = Location::local(root.path());
+            host.app().open(root_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&root_loc)
+                    && h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+            host.runtime().update({
+                let documents_loc = documents_loc.clone();
+                move |app: &mut App, _| app.browser.descend(0, documents_loc)
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().location_at(1).as_ref() == Some(&documents_loc)
+                    && h.app().browser().active_depth() == Some(1)
+            }));
+            while host.turn() {}
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let view = shell::view_focus(app).expect("a view").to_owned();
+                tx.focus(view, true);
+            });
+            while host.turn() {}
+
+            submit_go_prompt(&mut host, "../sibling");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&sibling_loc)
+                }),
+                "relative path from a descended column should resolve against that column"
+            );
+            assert_eq!(dialog(&host), None);
+        },
+    );
+}
+
+type RecordedMount = (String, String, String, gio::PasswordSave);
+
+fn credential_capture_runner(
+    source: RemoteFileSource,
+    recorded: Rc<RefCell<Vec<RecordedMount>>>,
+) -> open_failed::MountRunner {
+    Rc::new(move |location, _strategy, op| {
+        let uri = location.uri_value().unwrap_or_default().to_owned();
+        let source = source.clone();
+        let recorded = Rc::clone(&recorded);
+        Box::pin(async move {
+            let reply = next_reply(&op);
+            let flags = gio::AskPasswordFlags::NEED_USERNAME | gio::AskPasswordFlags::NEED_PASSWORD;
+            op.emit_by_name::<()>("ask-password", &[&"Enter credentials", &"", &"", &flags]);
+            assert_eq!(reply.await, gio::MountOperationResult::Handled);
+            recorded.borrow_mut().push((
+                uri.clone(),
+                op.username().map(String::from).unwrap_or_default(),
+                op.password().map(String::from).unwrap_or_default(),
+                op.password_save(),
+            ));
+            source.mark_mounted(&uri);
+            Ok(None)
+        })
+    })
+}
+
+#[test]
+fn go_prompt_forwards_uri_credentials_to_mount_and_clears_them_on_reopen_or_failure() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "go_prompt_forwards_uri_credentials_to_mount_and_clears_them_on_reopen_or_failure",
+        move || Rc::new(source),
+        move |mut host| {
+            let _root = tenxer_on(&mut host, &["note.txt"], &[]);
+            let recorded: Rc<RefCell<Vec<RecordedMount>>> = Rc::default();
+            let runner = credential_capture_runner(test_source, Rc::clone(&recorded));
+            host.runtime()
+                .update(move |app, _| open_failed::set_mount_runner(app, Some(runner)));
+
+            submit_go_prompt(&mut host, "sftp://alice:secret@host.example/share");
+            let share = Location::uri("sftp://alice@host.example/share");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&share)
+                }),
+                "sanitized remote URI should mount with embedded credentials and open"
+            );
+            assert_eq!(
+                recorded.borrow().as_slice(),
+                &[(
+                    "sftp://alice@host.example/share".to_owned(),
+                    "alice".to_owned(),
+                    "secret".to_owned(),
+                    gio::PasswordSave::Never,
+                )]
+            );
+            assert!(!open_failed::has_pending_credentials(host.app()));
+            assert!(!host.app().mount_prompts.prompt.is_open());
+            assert_eq!(dialog(&host), None);
+
+            // Reopening the active location with embedded credentials clears them instead of caching.
+            submit_go_prompt(&mut host, "sftp://alice:secret@host.example/share");
+            idle(&mut host);
+            assert!(!open_failed::has_pending_credentials(host.app()));
+            assert_eq!(dialog(&host), None);
+
+            // On a non-local active folder, a relative path is rejected and leaves no pending credentials.
+            submit_go_prompt(&mut host, "documents/notes.txt");
+            assert!(host.run_until(PATIENCE, |h| {
+                dialog(h).as_deref() == Some("Unable to open location")
+            }));
+            assert!(!open_failed::has_pending_credentials(host.app()));
+            press(&mut host, Key::Escape);
+            assert!(host.run_until(PATIENCE, |h| dialog(h).is_none()));
+            idle(&mut host);
+
+            // A synchronous validation failure clears any prior pending credentials instead of leaking them.
+            let (_, stale) = credentials_from_location_input("sftp://bob:stale@other.example/pub")
+                .expect("valid credentials");
+            host.runtime().update(move |app, _| {
+                open_failed::set_pending_credentials(
+                    app,
+                    Location::uri("sftp://bob@other.example/pub"),
+                    stale,
+                );
+            });
+            assert!(open_failed::has_pending_credentials(host.app()));
+
+            submit_go_prompt(&mut host, "gphoto2://user:pass@[usb:001,004]/");
+            assert!(host.run_until(PATIENCE, |h| {
+                dialog(h).as_deref() == Some("Unable to open location")
+            }));
+            assert!(!open_failed::has_pending_credentials(host.app()));
         },
     );
 }

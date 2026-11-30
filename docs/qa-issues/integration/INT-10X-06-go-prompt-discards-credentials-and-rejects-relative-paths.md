@@ -1,7 +1,7 @@
 ---
 id: INT-10X-06
 title: "go › prompt discards URI credentials and rejects relative paths as NotAbsolute"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -60,3 +60,9 @@ Submitting a typed path or URI in the 10xer `go ›` prompt (`g Space`) fails in
   - Retain `credentials` from `sanitize_uri_credentials(uri)` and register them via `crate::open_failed::set_pending_credentials` (matching `location/intents.rs`) before navigating.
   - Resolve the active folder's native path (`crate::tenxer::focused_listing_depth(app)` → `location_at(depth)` → `native_path()`) and pass `base.as_deref()` into `app.browser.navigate_input_located(&cleaned, base.as_deref())`.
 - Add unit/offscreen tests in `crates/strata-app/src/tenxer/prompts/tests.rs` verifying relative file/folder navigation (e.g. `documents/notes.txt`, `../sibling`) and pending credential preservation for `sftp://user:pass@host/share`.
+
+## Resolution
+
+Updated `crates/strata-app/src/tenxer/prompts/folder.rs`:
+- `submit_go` now extracts embedded URI credentials via `credentials_from_location_input`, resolves relative paths against the active folder's native path (`active_folder(app)` via `focused_listing_depth`), registers one-shot pending mount credentials with `open_failed::set_pending_credentials`, and clears pending credentials on active-location reopen, folder pick, or validation error.
+- Added offscreen behavioral tests in `crates/strata-app/src/tenxer/prompts/tests.rs` covering relative file navigation (`documents/notes.txt`), relative parent directory navigation (`../sibling` including from a descended column), authenticated remote URI mount credential forwarding (`sftp://alice:secret@host.example/share`), and credential clearing on reopen or error.
