@@ -62,6 +62,7 @@ impl PromptSpec {
     fn picker(label: &str, name: &str, enter: &str) -> Self {
         Self {
             legend: Some(Legend::new(enter, true)),
+            position: true,
             ..Self::new(label, name, Arrows::Candidates)
         }
     }
