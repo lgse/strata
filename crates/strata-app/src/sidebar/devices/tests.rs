@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use gio::prelude::*;
 use rune::{Key, Mods};
 use serde_json::Value;
-use strata_components::sidebar::LockState;
+use strata_components::sidebar::{ItemId, LockState};
 use strata_core::model::Location;
 
 use super::{
     DeviceMenuInfo, MediaRelease,
     crypto::{
-        BlockCryptoRef, crypto_password_uuid, encrypted_device_is_locked, is_encrypted_device,
+        BlockCryptoHint, BlockCryptoRef, clear_crypto_hints_for_test, crypto_hint_known_for_test,
+        crypto_password_uuid, encrypted_device_is_locked, is_encrypted_device,
         luks_uuid_from_dm_uuid, luks_uuid_from_unix_device, normalize_luks_uuid,
-        password_drive_is_orphaned,
+        password_drive_is_orphaned, record_crypto_hint_for_test,
     },
-    display_name, leaves,
+    display_name, install_test_listing, leaves,
     listing::{
         Seen, Source, VolumeRowKey, deduplicate_mount_roots, device_identity, disambiguate_ids,
         finalize_rows, is_network_share, is_system_loop, label_identity, volume_row_id,
@@ -25,9 +31,10 @@ use super::{
         forget_failure_from_search, lock_encrypted_device, luks_password_lookups,
     },
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
+    probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
     release::{
         DeviceIds, ReleaseKey, ReleaseKind, body_for_progress, clear_pending_for_test, decide_gio,
-        device_matches, push_pending_for_test, release_error_is_quiet,
+        device_matches, push_pending_for_test, refresh_all_sidebars, release_error_is_quiet,
     },
     release_action, seed_for_test, seed_for_test_tx,
     unlock::{
@@ -2022,6 +2029,259 @@ fn dismissing_sidebar_menu_after_anchor_unmounts_falls_back_to_live_focus() {
             press(&mut host, Key::Down, Mods::default());
             idle(&mut host);
             assert_ne!(focus_state(&mut host).0, focused);
+        },
+    );
+}
+
+#[test]
+fn parked_tab_refreshes_devices_after_background_probes_and_skips_unchanged_switches() {
+    hosted(
+        MODULE,
+        "parked_tab_refreshes_devices_after_background_probes_and_skips_unchanged_switches",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().sidebar.is_started() && h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+            clear_held_for_test();
+            clear_crypto_hints_for_test();
+
+            let reads = Rc::new(Cell::new(0usize));
+            let reads_for_reader = Rc::clone(&reads);
+            let _listing = install_test_listing(move |_| {
+                reads_for_reader.set(reads_for_reader.get() + 1);
+                let mut rows = Vec::new();
+                if !held_known_for_test("/dev/liveiso") {
+                    rows.push(synthetic_device(
+                        "liveiso",
+                        "Live ISO",
+                        None,
+                        None,
+                        Some(MediaRelease::EjectVolume),
+                        true,
+                        false,
+                    ));
+                }
+                let hint = crypto_hint_known_for_test("/dev/vault");
+                let lock = is_encrypted_device(&[], None, hint.as_ref()).then_some(
+                    if encrypted_device_is_locked(&[], false, hint.cleartext_open) {
+                        LockState::Locked
+                    } else {
+                        LockState::Unlocked
+                    },
+                );
+                rows.push(synthetic_device(
+                    "vault",
+                    "Vault",
+                    None,
+                    lock,
+                    Some(MediaRelease::EjectVolume),
+                    true,
+                    false,
+                ));
+                vec![rows]
+            });
+
+            // Seed Tab 1 via the test listing and park keyboard focus on Home.
+            let tab1 = shell::tabs::shown_tab(host.app());
+            host.runtime().update(|app, tx| {
+                super::refresh(app, Some(tx));
+                tx.focus("sidebar-place-home", true);
+            });
+            idle(&mut host);
+            let initial = |app: &App| -> Vec<(String, Option<LockState>)> {
+                app.sidebar
+                    .devices
+                    .shown()
+                    .iter()
+                    .map(|device| (device.id.clone(), device.lock))
+                    .collect()
+            };
+            assert_eq!(
+                initial(host.app()),
+                vec![("liveiso".into(), None), ("vault".into(), None)]
+            );
+
+            // Open Tab 2 so Tab 1 is parked while Tab 2 is active.
+            let mut tab2 = tab1;
+            host.runtime().update(|app, tx| {
+                tab2 = shell::tabs::open(app, Some(root.clone()), 1, tx);
+            });
+            idle(&mut host);
+            assert_eq!(shell::tabs::shown_tab(host.app()), tab2);
+            assert_eq!(
+                initial(host.app()),
+                vec![("liveiso".into(), None), ("vault".into(), None)]
+            );
+
+            // Settle background HELD and CRYPTO_HINTS probes while Tab 1 is parked.
+            record_held_for_test("/dev/liveiso", true);
+            record_crypto_hint_for_test(
+                "/dev/vault",
+                BlockCryptoHint {
+                    id_fs_usage: Some("crypto".into()),
+                    cleartext_open: false,
+                    ..BlockCryptoHint::default()
+                },
+            );
+            idle(&mut host);
+
+            // Active Tab 2 updates immediately via refresh_all_sidebars().
+            assert_eq!(
+                initial(host.app()),
+                vec![("vault".into(), Some(LockState::Locked))]
+            );
+
+            // Switching back to parked Tab 1 immediately refreshes its device rows too.
+            host.runtime().update(|app, tx| {
+                assert!(shell::tabs::show(app, tab1, tx));
+            });
+            idle(&mut host);
+            assert_eq!(shell::tabs::shown_tab(host.app()), tab1);
+            assert_eq!(
+                initial(host.app()),
+                vec![("vault".into(), Some(LockState::Locked))]
+            );
+            assert_eq!(
+                focus_state(&mut host).0.as_deref(),
+                Some("sidebar-place-home")
+            );
+
+            // Switching tabs again when nothing changed skips redundant monitor reads and keeps focus.
+            let reads_before = reads.get();
+            let focus_before = focus_state(&mut host);
+            host.runtime().update(|app, tx| {
+                assert!(shell::tabs::show(app, tab2, tx));
+                assert!(shell::tabs::show(app, tab1, tx));
+            });
+            idle(&mut host);
+            assert_eq!(
+                reads.get(),
+                reads_before,
+                "unchanged tab switches must not re-read the device monitor"
+            );
+            assert_eq!(
+                initial(host.app()),
+                vec![("vault".into(), Some(LockState::Locked))]
+            );
+            assert_eq!(focus_state(&mut host), focus_before);
+
+            clear_held_for_test();
+            clear_crypto_hints_for_test();
+            clear_pending_for_test();
+        },
+    );
+}
+
+#[test]
+fn parked_and_unstarted_tabs_sync_after_cross_tab_release_and_device_removal() {
+    hosted(
+        MODULE,
+        "parked_and_unstarted_tabs_sync_after_cross_tab_release_and_device_removal",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().sidebar.is_started() && h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+
+            let stick = synthetic_device(
+                "stick",
+                "USB Stick",
+                Some(root.clone()),
+                None,
+                Some(MediaRelease::EjectVolume),
+                false,
+                false,
+            );
+            let backup = synthetic_device(
+                "backup",
+                "Backup Drive",
+                None,
+                None,
+                Some(MediaRelease::EjectVolume),
+                true,
+                false,
+            );
+            let backing = Rc::new(RefCell::new(vec![vec![stick]]));
+            let backing_for_reader = Rc::clone(&backing);
+            let _listing = install_test_listing(move |_| backing_for_reader.borrow().clone());
+
+            let shown_summary = |app: &App| -> Vec<(String, bool)> {
+                app.sidebar
+                    .devices
+                    .shown()
+                    .iter()
+                    .map(|device| (device.id.clone(), device.pending))
+                    .collect()
+            };
+
+            // Start Tab 1 browsing the mounted stick, then open active Tab 2 and background Tab 3.
+            let tab1 = shell::tabs::shown_tab(host.app());
+            host.runtime()
+                .update(|app, tx| super::refresh(app, Some(tx)));
+            idle(&mut host);
+            assert_eq!(shown_summary(host.app()), vec![("stick".into(), false)]);
+            assert_eq!(
+                host.app().sidebar.current,
+                Some(ItemId::Device("stick".into()))
+            );
+
+            let mut tab2 = tab1;
+            let mut tab3 = tab1;
+            host.runtime().update(|app, tx| {
+                tab2 = shell::tabs::open(app, Some(root.clone()), 1, tx);
+                tab3 = shell::tabs::open_background(app, root.clone(), 2, tx);
+            });
+            idle(&mut host);
+            assert_eq!(shell::tabs::shown_tab(host.app()), tab2);
+            assert_eq!(shown_summary(host.app()), vec![("stick".into(), false)]);
+
+            // Mark the stick as pending release while Tab 1 (started) and Tab 3 (unstarted) are parked.
+            push_pending_for_test(
+                ReleaseKey {
+                    unix_device: Some("/dev/stick".into()),
+                    uuid: None,
+                    mount_root: root.native_path().map(ToOwned::to_owned),
+                    display_name: "USB Stick".into(),
+                },
+                ReleaseKind::Eject,
+            );
+            refresh_all_sidebars();
+            idle(&mut host);
+            assert_eq!(shown_summary(host.app()), vec![("stick".into(), true)]);
+
+            // Complete release and unplug the stick, replacing it with Backup Drive while Tab 1 and Tab 3 are parked.
+            clear_pending_for_test();
+            *backing.borrow_mut() = vec![vec![backup]];
+            refresh_all_sidebars();
+            idle(&mut host);
+            assert_eq!(shown_summary(host.app()), vec![("backup".into(), false)]);
+
+            // Returning to previously started parked Tab 1 drops the removed stick and shows Backup Drive.
+            host.runtime().update(|app, tx| {
+                assert!(shell::tabs::show(app, tab1, tx));
+            });
+            idle(&mut host);
+            assert_eq!(shown_summary(host.app()), vec![("backup".into(), false)]);
+            assert_ne!(
+                host.app().sidebar.current,
+                Some(ItemId::Device("stick".into())),
+                "vanished device must not remain highlighted after parked tab refreshes"
+            );
+
+            // Activating never-started background Tab 3 initializes its sidebar with fresh device rows.
+            host.runtime().update(|app, tx| {
+                assert!(shell::tabs::show(app, tab3, tx));
+            });
+            idle(&mut host);
+            assert!(host.app().sidebar.is_started());
+            assert_eq!(shown_summary(host.app()), vec![("backup".into(), false)]);
         },
     );
 }

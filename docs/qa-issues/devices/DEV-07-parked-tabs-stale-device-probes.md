@@ -1,7 +1,7 @@
 ---
 id: DEV-07
 title: "Background device probes (`HELD`, `CRYPTO_HINTS`) and cross-tab release updates leave parked tabs with stale device rows"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -53,3 +53,7 @@ Because `Sidebar` is tab-scoped (`Scope::Tab`), each tab caches its own `devices
 1. Call `devices::refresh(app)` inside `Sidebar::tab_shown` (`crates/strata-app/src/sidebar.rs:166-173`) right after `relist(app)` (or replace `devices::redress` inside `tab_shown` with `devices::refresh(app)` so `seen`, `shown`, `rows`, and `follow` are all refreshed when a parked tab becomes active).
 2. Alternatively (or additionally), store each tab's `app.sidebar.later` in `WatchEntry` so `refresh_all_sidebars()` refreshes active windows immediately while `tab_shown` guarantees every parked tab catches up lazily on activation without burning work while hidden.
 3. Add a multi-tab unit test in `crates/strata-app/src/sidebar/devices/tests.rs` verifying that updating probe/device state while Tab 1 is parked and switching back to Tab 1 refreshes Tab 1's `devices.shown()`.
+
+## Resolution
+
+Tracked a thread-local monotonic device-state generation bumped by `release::refresh_all_sidebars()` (used by `HELD` / `CRYPTO_HINTS` probe completions, cross-tab releases, share disconnects, and unlocks) and by `VolumeMonitor` watch signals. Each tab's `Devices` records the generation last read into `seen`, and `Sidebar::tab_shown()` calls `devices::refresh_if_stale(app, Some(tx))` so parked tabs lazily re-read device rows (and keep `follow` and any open device context menu synchronized) whenever device state changed while hidden, without re-reading the monitor on unchanged tab switches. Added multi-tab regression tests in `crates/strata-app/src/sidebar/devices/tests.rs` covering `HELD` / `CRYPTO_HINTS` probe updates, cross-tab release and device removal, unstarted background tabs, and unchanged tab switches.

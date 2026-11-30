@@ -46,6 +46,21 @@ pub(super) fn block_crypto_hint(unix_device: &str) -> BlockCryptoHint {
     probes::cached(&CRYPTO_HINTS, unix_device, probe_block_crypto)
 }
 
+#[cfg(test)]
+pub(super) fn record_crypto_hint_for_test(unix_device: &str, hint: BlockCryptoHint) {
+    probes::finish_probe(&CRYPTO_HINTS, unix_device.to_owned(), hint);
+}
+
+#[cfg(test)]
+pub(super) fn crypto_hint_known_for_test(unix_device: &str) -> BlockCryptoHint {
+    probes::known_for_test(&CRYPTO_HINTS, unix_device)
+}
+
+#[cfg(test)]
+pub(super) fn clear_crypto_hints_for_test() {
+    probes::clear_for_test(&CRYPTO_HINTS);
+}
+
 pub(super) fn gio_icon_names(icon: &gio::Icon) -> Vec<String> {
     let mut names = Vec::new();
     collect_gio_icon_names(icon, &mut names);

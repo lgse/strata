@@ -212,6 +212,7 @@ impl Part for Sidebar {
         }
         sync_preferences(app, tx);
         relist(app, Some(tx));
+        devices::refresh_if_stale(app, Some(tx));
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
