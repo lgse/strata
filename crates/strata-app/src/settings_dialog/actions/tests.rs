@@ -33,8 +33,11 @@ use crate::{
     custom_actions, error_dialog,
     host::offscreen::Offscreen,
     preview,
-    settings_dialog::tests::{
-        click, click_at, element_help, has_state, node_bounds, press, resize_window, type_text,
+    settings_dialog::{
+        PageId,
+        tests::{
+            click, click_at, element_help, has_state, node_bounds, press, resize_window, type_text,
+        },
     },
     test_support::{
         PATIENCE, hosted,
@@ -561,6 +564,167 @@ fn settings_search_finds_custom_actions_new_and_import_targets() {
                     "query {query:?} reveals {expected_key}"
                 );
             }
+        },
+    );
+}
+
+fn set_settings_search(host: &mut Offscreen, query: &str) {
+    host.runtime().update(|app, _| {
+        app.settings_dialog.search.edit_mut().replace_text("");
+    });
+    idle(host);
+    click(host, "settings-search-field");
+    if !query.is_empty() {
+        type_text(host, query);
+    }
+    host.runtime().frame(0.2);
+    idle(host);
+}
+
+fn has_flash(host: &Offscreen, target: &str) -> bool {
+    let prefix = format!("settings-search-row-{target}-flash-");
+    host.elements()
+        .iter()
+        .any(|el| !el.exiting && el.key.as_deref().is_some_and(|k| k.starts_with(&prefix)))
+}
+
+#[test]
+fn settings_search_finds_installed_actions_problems_and_live_mutations() {
+    hosted(
+        MODULE,
+        "settings_search_finds_installed_actions_problems_and_live_mutations",
+        |mut host| {
+            let actions_dir = config_directory().join("actions");
+            let printer_dir = actions_dir.join("printer-mark");
+            fs::create_dir_all(&printer_dir).expect("printer dir");
+            fs::write(
+                printer_dir.join("action.toml"),
+                "schema_version = 1\nid = \"printer-mark\"\nname = \"Printer Mark\"\ndescription = \"Stamp PDFs with crop marks\"\nenabled = true\nmenu = \"submenu\"\n\n[when]\n\n[run]\nruntime = \"command\"\nprogram = \"/bin/sh\"\nargs = [\"-c\", \"true\"]\n",
+            )
+            .expect("printer manifest");
+            write_sample_action(&actions_dir, "backup-zip", "Backup Zip", true);
+            let broken_dir = actions_dir.join("missing-tool");
+            fs::create_dir_all(&broken_dir).expect("broken dir");
+            fs::write(
+                broken_dir.join("action.toml"),
+                "schema_version = 1\nid = \"other-id\"\nname = \"Mismatch\"\nenabled = true\nmenu = \"submenu\"\n\n[when]\n\n[run]\nruntime = \"command\"\nprogram = \"/bin/sh\"\nargs = [\"-c\", \"true\"]\n",
+            )
+            .expect("broken manifest");
+
+            // Open Settings on General without visiting Actions first.
+            click(&mut host, "header-settings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+
+            // Wait for background reload triggered on Settings open to populate search index.
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .settings_dialog
+                    .actions
+                    .catalog(h.app())
+                    .actions()
+                    .iter()
+                    .any(|a| a.id() == "printer-mark")
+            }));
+
+            let printer_target = super::action_target_id("printer-mark");
+            for q in ["Printer Mark", "printer-mark", "crop marks"] {
+                set_settings_search(&mut host, q);
+                assert_eq!(host.app().settings_dialog.page, PageId::Actions, "{q:?}");
+                let tree = host.tree();
+                assert!(
+                    find_by_key(&tree, "settings-action-row-printer-mark").is_some(),
+                    "{q:?}"
+                );
+                assert!(
+                    find_by_key(&tree, "settings-action-row-backup-zip").is_none(),
+                    "{q:?}"
+                );
+                assert!(
+                    find_by_key(&tree, "settings-action-problem-missing-tool").is_none(),
+                    "{q:?}"
+                );
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            assert_eq!(
+                host.app().settings_dialog.search.highlighted(),
+                Some(printer_target.as_str())
+            );
+            assert!(has_flash(&host, &printer_target));
+
+            let problem_target = super::problem_target_id("missing-tool");
+            for q in ["missing-tool", "must match"] {
+                set_settings_search(&mut host, q);
+                assert_eq!(host.app().settings_dialog.page, PageId::Actions, "{q:?}");
+                let tree = host.tree();
+                assert!(
+                    find_by_key(&tree, "settings-action-problem-missing-tool").is_some(),
+                    "{q:?}"
+                );
+                assert!(
+                    find_by_key(&tree, "settings-action-row-printer-mark").is_none(),
+                    "{q:?}"
+                );
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            assert_eq!(
+                host.app().settings_dialog.search.highlighted(),
+                Some(problem_target.as_str())
+            );
+            assert!(has_flash(&host, &problem_target));
+
+            // Creating a new custom action updates Settings search live.
+            set_settings_search(&mut host, "");
+            click(&mut host, NEW_ACTION_KEY);
+            let editor_gen = host
+                .app()
+                .settings_dialog
+                .actions
+                .editor
+                .as_ref()
+                .expect("editor open")
+                .generation;
+            host.runtime().update(|app, _| {
+                app.settings_dialog
+                    .actions
+                    .editor
+                    .as_mut()
+                    .expect("editor open")
+                    .name
+                    .replace_text("Live Created Action");
+            });
+            idle(&mut host);
+            click(
+                &mut host,
+                &format!("settings-action-editor-{editor_gen}-primary"),
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().settings_dialog.actions.editor.is_none()
+                    && find_by_key(&h.tree(), "settings-action-row-live-created-action").is_some()
+            }));
+
+            click(&mut host, "settings-nav-general");
+            set_settings_search(&mut host, "Live Created Action");
+            assert_eq!(host.app().settings_dialog.page, PageId::Actions);
+            assert!(find_by_key(&host.tree(), "settings-action-row-live-created-action").is_some());
+
+            // Deleting the action removes it from Settings search live.
+            click(&mut host, "settings-action-delete-live-created-action");
+            let delete_gen = host
+                .app()
+                .settings_dialog
+                .actions
+                .delete_confirm
+                .as_ref()
+                .expect("delete dialog")
+                .generation;
+            click(
+                &mut host,
+                &format!("settings-action-delete-confirm-{delete_gen}-primary"),
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().settings_dialog.search.no_results()
+                    && find_by_key(&h.tree(), "settings-action-row-live-created-action").is_none()
+            }));
         },
     );
 }

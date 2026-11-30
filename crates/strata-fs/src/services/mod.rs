@@ -27,7 +27,7 @@ pub use strata_preview::services::*;
 
 pub use actions::{
     ActionAvailability, ActionCatalog, ActionHandle, ActionLoadFailure, ActionProgram,
-    ActionRegistry, ActionScript, ActionWriteRequest, MatchedAction,
+    ActionRegistry, ActionScript, ActionStoreError, ActionWriteRequest, MatchedAction,
 };
 pub use dropped_content::{
     DroppedFile, MAX_DROPPED_FILE_BYTES, WebLink, has_link_extension, save_dropped_files,
