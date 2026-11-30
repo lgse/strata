@@ -800,3 +800,410 @@ fn flatpak_batch_cancel_stops_silently_and_response_two_shows_error_dialog() {
         },
     );
 }
+
+fn encode_solid_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("encode png");
+    bytes.into_inner()
+}
+
+struct IconFixtures {
+    direct_png: std::path::PathBuf,
+    themed_png: std::path::PathBuf,
+}
+
+fn install_icon_test_apps(data_dir: &Path) -> IconFixtures {
+    let user_data = glib::user_data_dir();
+    let apps_dir = user_data.join("applications");
+    std::fs::create_dir_all(&apps_dir).expect("applications dir");
+    let config_dir = glib::user_config_dir();
+    std::fs::create_dir_all(&config_dir).expect("config dir");
+
+    let direct_dir = user_data.join("direct-icons");
+    std::fs::create_dir_all(&direct_dir).expect("direct icon dir");
+    let direct_png = direct_dir.join("direct-red.png");
+    std::fs::write(&direct_png, encode_solid_png(32, 32, [220, 40, 40, 255]))
+        .expect("write direct png");
+    let direct_svg = direct_dir.join("direct-green.svg");
+    std::fs::write(
+        &direct_svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#18a34a"/></svg>"##,
+    )
+    .expect("write direct svg");
+
+    let themed_png_dir = data_dir.join("icons/hicolor/48x48/apps");
+    std::fs::create_dir_all(&themed_png_dir).expect("hicolor 48x48 dir");
+    let themed_png = themed_png_dir.join("demo-app.png");
+    std::fs::write(&themed_png, encode_solid_png(48, 48, [30, 100, 220, 255]))
+        .expect("write themed png");
+
+    let themed_svg_dir = data_dir.join("icons/hicolor/scalable/apps");
+    std::fs::create_dir_all(&themed_svg_dir).expect("hicolor scalable dir");
+    let themed_svg = themed_svg_dir.join("demo-vec.svg");
+    std::fs::write(
+        &themed_svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#eab308"/></svg>"##,
+    )
+    .expect("write themed svg");
+
+    let missing_file = direct_dir.join("does-not-exist.png");
+    let specs: [(&str, &str, Option<String>); 7] = [
+        (
+            "demo-file-png.desktop",
+            "Demo File PNG",
+            Some(direct_png.to_string_lossy().into_owned()),
+        ),
+        (
+            "demo-file-svg.desktop",
+            "Demo File SVG",
+            Some(direct_svg.to_string_lossy().into_owned()),
+        ),
+        (
+            "demo-themed-png.desktop",
+            "Demo Themed PNG",
+            Some("demo-app".to_owned()),
+        ),
+        (
+            "demo-themed-svg.desktop",
+            "Demo Themed SVG",
+            Some("demo-vec".to_owned()),
+        ),
+        (
+            "demo-missing-themed.desktop",
+            "Demo Missing Themed",
+            Some("strata-nonexistent-icon-xyz".to_owned()),
+        ),
+        (
+            "demo-missing-file.desktop",
+            "Demo Missing File",
+            Some(missing_file.to_string_lossy().into_owned()),
+        ),
+        ("demo-no-icon.desktop", "Demo No Icon", None),
+    ];
+
+    let mut ids = Vec::new();
+    for (id, name, icon) in specs {
+        let icon_line = icon
+            .map(|value| format!("Icon={value}\n"))
+            .unwrap_or_default();
+        std::fs::write(
+            apps_dir.join(id),
+            format!(
+                "[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true %U\nMimeType=text/plain;\n{icon_line}"
+            ),
+        )
+        .expect("write desktop entry");
+        ids.push(id);
+    }
+    let joined = ids.join(";");
+    std::fs::write(
+        config_dir.join("mimeapps.list"),
+        format!("[Added Associations]\ntext/plain={joined};\n"),
+    )
+    .expect("write mimeapps.list");
+
+    IconFixtures {
+        direct_png,
+        themed_png,
+    }
+}
+
+fn row_icon_role(host: &Offscreen, app_id: &str) -> Option<&'static str> {
+    let form = host.app().open_with.form.as_ref()?;
+    let index = form
+        .entries
+        .iter()
+        .position(|entry| entry.app.id().as_deref() == Some(app_id))?;
+    let key = super::view::icon_key(form.generation, index);
+    host.runtime_ref()
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key.as_str()))
+        .map(|el| el.role)
+}
+
+fn cached_entry_image(host: &Offscreen, app_id: &str) -> Option<rune::Image> {
+    let form = host.app().open_with.form.as_ref()?;
+    let entry = form
+        .entries
+        .iter()
+        .find(|entry| entry.app.id().as_deref() == Some(app_id))?;
+    let spec = entry.icon.as_ref()?;
+    host.app().open_with.icons.cached_image(
+        spec,
+        host.app().look.icon_size.lg,
+        host.runtime_ref().window_scale(),
+    )
+}
+
+#[test]
+fn chooser_resolves_file_and_themed_app_icons_and_falls_back_when_missing() {
+    let data_dirs = tempfile::tempdir().expect("isolated XDG_DATA_DIRS");
+    if Path::new("/usr/share/mime").exists() {
+        std::os::unix::fs::symlink("/usr/share/mime", data_dirs.path().join("mime"))
+            .expect("link mime database");
+    }
+    let data_path = data_dirs.path().to_path_buf();
+    in_own_process(
+        &format!(
+            "{MODULE}::chooser_resolves_file_and_themed_app_icons_and_falls_back_when_missing"
+        ),
+        &[("XDG_DATA_DIRS", data_path.as_os_str())],
+        || {
+            let active_data_dir = std::path::PathBuf::from(
+                std::env::var_os("XDG_DATA_DIRS").expect("isolated XDG_DATA_DIRS in child"),
+            );
+            let fixtures = install_icon_test_apps(&active_data_dir);
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            open_chooser_for_todo(&mut host, folder.path());
+
+            let resolved_ids = [
+                "demo-file-png.desktop",
+                "demo-file-svg.desktop",
+                "demo-themed-png.desktop",
+                "demo-themed-svg.desktop",
+            ];
+            let fallback_ids = [
+                "demo-missing-themed.desktop",
+                "demo-missing-file.desktop",
+                "demo-no-icon.desktop",
+            ];
+
+            let settled = host.run_until(PATIENCE, |h| {
+                resolved_ids
+                    .iter()
+                    .all(|id| row_icon_role(h, id) == Some("image"))
+                    && fallback_ids
+                        .iter()
+                        .all(|id| row_icon_role(h, id) == Some("icon"))
+            });
+            if !settled {
+                let diag: Vec<_> = resolved_ids
+                    .iter()
+                    .chain(fallback_ids.iter())
+                    .map(|id| {
+                        let role = row_icon_role(&host, id);
+                        let img = cached_entry_image(&host, id)
+                            .map(|im| (im.is_ready(), im.size(), im.error().map(|e| e.0.clone())));
+                        (*id, role, img)
+                    })
+                    .collect();
+                panic!("icons did not settle as expected: {diag:#?}");
+            }
+
+            // Each resolved app renders its own distinct decoded icon pixels.
+            let mut signatures = HashSet::new();
+            for id in resolved_ids {
+                let image = cached_entry_image(&host, id).expect("cached resolved image");
+                let size = image.size().expect("decoded icon dimensions");
+                assert!(size[0] > 0 && size[1] > 0, "{id} decoded empty");
+                signatures.insert(image.pixels().signature());
+            }
+            assert_eq!(
+                signatures.len(),
+                resolved_ids.len(),
+                "distinct app icons must produce distinct decoded pixel buffers"
+            );
+
+            // Deleting source files after first render must keep cached icons intact across rebuilds.
+            let file_png_id = cached_entry_image(&host, "demo-file-png.desktop")
+                .expect("cached file png")
+                .id();
+            let themed_png_id = cached_entry_image(&host, "demo-themed-png.desktop")
+                .expect("cached themed png")
+                .id();
+            std::fs::remove_file(&fixtures.direct_png).expect("remove direct png");
+            std::fs::remove_file(&fixtures.themed_png).expect("remove themed png");
+
+            for ch in "demo".chars() {
+                press_key(&mut host, Key::Text(ch.to_string()));
+            }
+            press_key(&mut host, Key::Escape);
+
+            assert_eq!(row_icon_role(&host, "demo-file-png.desktop"), Some("image"));
+            assert_eq!(
+                row_icon_role(&host, "demo-themed-png.desktop"),
+                Some("image")
+            );
+            assert_eq!(
+                cached_entry_image(&host, "demo-file-png.desktop")
+                    .expect("still cached")
+                    .id(),
+                file_png_id
+            );
+            assert_eq!(
+                cached_entry_image(&host, "demo-themed-png.desktop")
+                    .expect("still cached")
+                    .id(),
+                themed_png_id
+            );
+        },
+    );
+}
+
+#[test]
+fn bytes_icon_and_hidpi_svg_icon_resolve_through_icon_store() {
+    crate::test_support::hosted(
+        MODULE,
+        "bytes_icon_and_hidpi_svg_icon_resolve_through_icon_store",
+        |host| {
+            let store = &host.app().open_with.icons;
+            let bytes = glib::Bytes::from_owned(encode_solid_png(40, 20, [10, 180, 220, 255]));
+            let bytes_icon: gio::Icon = gio::BytesIcon::new(&bytes).upcast();
+            let bytes_spec =
+                super::icons::IconSpec::from_gicon(&bytes_icon).expect("bytes icon spec");
+            let decoded = store.resolve(None, &bytes_spec, 20.0, 1.0);
+            assert_eq!(decoded.wait(), Ok([20, 10]));
+            let _ = store.resolve(None, &bytes_spec, 20.0, 2.0);
+            let decoded_2x = store
+                .cached_image(&bytes_spec, 20.0, 2.0)
+                .expect("2x bytes icon cached");
+            assert_eq!(decoded_2x.wait(), Ok([40, 20]));
+            assert_eq!(
+                store.resolve(None, &bytes_spec, 20.0, 2.0).size(),
+                Some([40, 20])
+            );
+
+            let dir = tempfile::tempdir().expect("svg icon dir");
+            let svg_path = dir.path().join("sharp.svg");
+            std::fs::write(
+                &svg_path,
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#6366f1"/></svg>"##,
+            )
+            .expect("write svg");
+            let file_icon: gio::Icon = gio::FileIcon::new(&gio::File::for_path(&svg_path)).upcast();
+            let svg_spec = super::icons::IconSpec::from_gicon(&file_icon).expect("file icon spec");
+
+            let at_1x = store.resolve(None, &svg_spec, 20.0, 1.0);
+            assert_eq!(at_1x.wait(), Ok([20, 20]));
+            let _ = store.resolve(None, &svg_spec, 20.0, 2.0);
+            let at_2x = store
+                .cached_image(&svg_spec, 20.0, 2.0)
+                .expect("2x svg icon cached");
+            assert_eq!(at_2x.wait(), Ok([40, 40]));
+            assert_eq!(
+                store.resolve(None, &svg_spec, 20.0, 2.0).size(),
+                Some([40, 40])
+            );
+        },
+    );
+}
+
+fn install_windowed_cache_test_apps() {
+    let user_data = glib::user_data_dir();
+    let apps_dir = user_data.join("applications");
+    std::fs::create_dir_all(&apps_dir).expect("applications dir");
+    let config_dir = glib::user_config_dir();
+    std::fs::create_dir_all(&config_dir).expect("config dir");
+
+    let svg_path = user_data.join("scale-test.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#2563eb"/></svg>"##,
+    )
+    .expect("write scale svg");
+
+    for (id, name, icon) in [
+        (
+            "demo-scale-svg.desktop",
+            "Demo Scale SVG",
+            svg_path.to_string_lossy().into_owned(),
+        ),
+        (
+            "demo-missing-windowed.desktop",
+            "Demo Missing Windowed",
+            "strata-nonexistent-windowed-icon".to_owned(),
+        ),
+    ] {
+        std::fs::write(
+            apps_dir.join(id),
+            format!(
+                "[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true %U\nMimeType=text/plain;\nIcon={icon}\n"
+            ),
+        )
+        .expect("write desktop entry");
+    }
+    std::fs::write(
+        config_dir.join("mimeapps.list"),
+        "[Added Associations]\ntext/plain=demo-scale-svg.desktop;demo-missing-windowed.desktop;\n",
+    )
+    .expect("write mimeapps.list");
+}
+
+#[test]
+fn window_image_cache_settles_fallback_and_scale_change_through_poll() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let data_dirs = tempfile::tempdir().expect("isolated XDG_DATA_DIRS");
+    if Path::new("/usr/share/mime").exists() {
+        std::os::unix::fs::symlink("/usr/share/mime", data_dirs.path().join("mime"))
+            .expect("link mime database");
+    }
+    let data_path = data_dirs.path().to_path_buf();
+    in_own_process(
+        &format!("{MODULE}::window_image_cache_settles_fallback_and_scale_change_through_poll"),
+        &[("XDG_DATA_DIRS", data_path.as_os_str())],
+        || {
+            install_windowed_cache_test_apps();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+
+            // Mirror `host/windowed.rs`: bind a shared window ImageCache whose waker only wakes
+            // the loop without pushing a `Later` commit, exercising `OpenWith`'s `Part::poll`.
+            let scheduled = Arc::new(AtomicBool::new(false));
+            host.app_mut()
+                .window
+                .set_image_cache(Arc::new(rune::ImageCache::new(Arc::new(move || {
+                    if !scheduled.swap(true, Ordering::AcqRel) {
+                        let flag = Arc::clone(&scheduled);
+                        glib::MainContext::default().invoke(move || {
+                            flag.store(false, Ordering::Release);
+                        });
+                    }
+                }))));
+
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+            open_chooser_for_todo(&mut host, folder.path());
+
+            // Without any user input, the missing icon settles to `FileCode` (`role == "icon"`)
+            // and the SVG icon settles at 1x and paints into the atlas.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    row_icon_role(h, "demo-missing-windowed.desktop") == Some("icon")
+                        && row_icon_role(h, "demo-scale-svg.desktop") == Some("image")
+                        && cached_entry_image(h, "demo-scale-svg.desktop").is_some_and(|img| {
+                            img.size() == Some([20, 20])
+                                && h.runtime_ref().images.has_slot(img.pixels(), 0)
+                        })
+                }),
+                "window ImageCache must settle both missing fallback and 1x icon via Part::poll"
+            );
+
+            // Changing display scale 1.0 -> 2.0 must settle and swap the 2x Pixels into the atlas
+            // via `Part::poll` without any further user input.
+            let viewport = host.runtime_ref().window_viewport();
+            host.runtime().set_viewport(viewport, 2.0);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    cached_entry_image(h, "demo-scale-svg.desktop").is_some_and(|img| {
+                        img.size() == Some([40, 40])
+                            && h.runtime_ref().images.has_slot(img.pixels(), 0)
+                    })
+                }),
+                "scale change 1x -> 2x must swap newly decoded 2x icon into atlas via Part::poll"
+            );
+        },
+    );
+}
