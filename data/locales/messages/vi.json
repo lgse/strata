@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "Khôi phục %{value1}?",
   "This item will be moved back to the original location shown above.": "Mục này sẽ được chuyển về vị trí ban đầu hiển thị ở trên.",
   "These items will be moved back to the original locations shown above.": "Các mục này sẽ được chuyển về vị trí ban đầu hiển thị ở trên.",
-  "%{items} deleted": "Đã xóa %{items}"
+  "%{items} deleted": "Đã xóa %{items}",
+  "Copied to %{device_name}": "Đã sao chép vào %{device_name}",
+  "%{items} copied to %{device_name}": "Đã sao chép %{items} vào %{device_name}",
+  "%{folder} (recent)": "%{folder} (gần đây)"
 }

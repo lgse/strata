@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-10
 title: "Entire Send to… removable devices and file-provider destinations feature is missing"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -68,3 +68,13 @@ None of the `Send to…` subsystem (`operations/clipboard/send-to`, `DEV-02`, `R
 - Add `chooser::floating::send_to` in `crates/strata-app/src/chooser/floating.rs` using `ChooserFileSource::new(Some(device_root))` and `DestinationHost { allow_create: false, confined: true, validate }`.
 - Wire live device/provider refresh while `Send to…` is open, `"Destination unavailable"` re-validation, and the 2-second `"Copied to <device>"` / `"N items copied to <device>"` notice via `transfer::show_notice`.
 - Add unit tests covering `RemovableCache` filtering, provider placement partitioning (`SendTo` vs `SendToEntry` transitions), and confined chooser refusal of off-device targets.
+
+## Resolution
+
+Ported the full `Send to…` subsystem to `strata-next` with parity to `main`:
+
+- Added `crates/strata-app/src/removable.rs` (`RemovableCache`, `removable_destinations`, `removable_destination_root`, `send_to_recent_folders`, `watch_removable_destinations`) for off-UI-thread writable removable-mount discovery, non-shadowed local-path filtering, duplicate-UUID ambiguity exclusion, case-insensitive sorting, and mount-lane validation of remembered `send_to_recent_destinations` folders (up to 3 per device), backed by `strata_desktop::settings` helpers (`SEND_TO_RECENT_DESTINATIONS_LIMIT`, `is_valid_send_to_relative_path`, `Preferences::send_to_recent_destinations`, `Preferences::remember_send_to_destination`).
+- Added `crates/strata-app/src/menus/send_to.rs` and wired `Send to…` into item context menus (`single` and `several`, omitted in chooser and background menus), merging removable-device submenus (`Drive root`, validated `<folder> (recent)` entries, `Choose folder…`) with `file_providers::menus::build_menu(..., send_to_available)` (`Placement::SendTo` submenus and single-leaf `Placement::SendToEntry` items), keeping inline fallback on background menus and refreshing open menus live when removable devices, recent folders, or file providers change.
+- Added `chooser::floating::send_to` in `crates/strata-app/src/chooser/floating.rs` opening the `"Send to folder"` / `"Copy here"` confined floating chooser (`ChooserFileSource::new(Some(device_root))`, `DestinationHost { allow_create: false, confined: true, validate }`) that hides the sidebar, disables New Folder, blocks `Ctrl+K`, refuses off-device targets/symlinks with `OUTSIDE_ROOT`, and records chosen subfolders without navigating or revealing.
+- Added `crates/strata-app/src/transfer/send_to.rs` and wired re-validation (`"Destination unavailable"` dialog on missing/unmounted/read-only drives or escaping recent folders), canonical recent-folder recording, and 2-second fast-completion `"Copied to <device>"` / `"N items copied to <device>"` dock notices in `transfer::dock`.
+- Restored and localized all `Send to…` UI and message strings across all 13 `data/locales/` catalogs, and added unit and offscreen tests covering `RemovableCache`, `Send to…` menu merging and live refresh, confined floating chooser validation/confinement, destination re-validation, and fast-completion notices.

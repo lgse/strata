@@ -1502,5 +1502,12 @@
   "Unable to restore": "No se puede restaurar",
   "Cancel emptying Trash": "Cancelar el vaciado de la papelera",
   "Emptying Trash": "Vaciando la papelera",
-  "This may take a moment": "Esto puede tardar un momento"
+  "This may take a moment": "Esto puede tardar un momento",
+  "Send to…": "Enviar a…",
+  "Send to folder": "Enviar a una carpeta",
+  "Choose folder…": "Elegir carpeta…",
+  "Destination unavailable": "Destino no disponible",
+  "The removable device is no longer available.": "El dispositivo extraíble ya no está disponible.",
+  "The removable device or folder is no longer available.": "El dispositivo extraíble o la carpeta ya no están disponibles.",
+  "Drive root": "Raíz de la unidad"
 }

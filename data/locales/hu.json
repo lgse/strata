@@ -1502,5 +1502,12 @@
   "Unable to restore": "Nem állítható helyre",
   "Cancel emptying Trash": "Kuka ürítésének megszakítása",
   "Emptying Trash": "Kuka ürítése",
-  "This may take a moment": "Ez eltarthat néhány percig"
+  "This may take a moment": "Ez eltarthat néhány percig",
+  "Send to…": "Küldés ide…",
+  "Send to folder": "Küldés mappába",
+  "Choose folder…": "Mappa kiválasztása…",
+  "Destination unavailable": "Nem érhető el a cél",
+  "The removable device is no longer available.": "A cserélhető eszköz már nem érhető el.",
+  "The removable device or folder is no longer available.": "A cserélhető eszköz vagy mappa már nem érhető el.",
+  "Drive root": "Meghajtó gyökere"
 }

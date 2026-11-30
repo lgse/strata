@@ -1502,5 +1502,12 @@
   "Unable to restore": "無法還原",
   "Cancel emptying Trash": "取消清空垃圾桶",
   "Emptying Trash": "正在清空垃圾桶",
-  "This may take a moment": "這可能需要一些時間"
+  "This may take a moment": "這可能需要一些時間",
+  "Send to…": "傳送至…",
+  "Send to folder": "傳送至資料夾",
+  "Choose folder…": "選擇資料夾…",
+  "Destination unavailable": "目的地不可用",
+  "The removable device is no longer available.": "可移除裝置已無法使用。",
+  "The removable device or folder is no longer available.": "可移除裝置或資料夾已無法使用。",
+  "Drive root": "磁碟根目錄"
 }

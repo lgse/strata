@@ -1502,5 +1502,12 @@
   "Unable to restore": "Không thể khôi phục",
   "Cancel emptying Trash": "Hủy dọn sạch Thùng rác",
   "Emptying Trash": "Đang dọn sạch Thùng rác",
-  "This may take a moment": "Việc này có thể mất một lúc"
+  "This may take a moment": "Việc này có thể mất một lúc",
+  "Send to…": "Gửi đến…",
+  "Send to folder": "Gửi đến thư mục",
+  "Choose folder…": "Chọn thư mục…",
+  "Destination unavailable": "Đích không khả dụng",
+  "The removable device is no longer available.": "Thiết bị di động không còn khả dụng.",
+  "The removable device or folder is no longer available.": "Thiết bị di động hoặc thư mục không còn khả dụng.",
+  "Drive root": "Thư mục gốc ổ đĩa"
 }

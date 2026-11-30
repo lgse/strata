@@ -1502,5 +1502,12 @@
   "Unable to restore": "Impossibile ripristinare",
   "Cancel emptying Trash": "Annulla svuotamento del cestino",
   "Emptying Trash": "Svuotamento del cestino",
-  "This may take a moment": "Potrebbe volerci un momento"
+  "This may take a moment": "Potrebbe volerci un momento",
+  "Send to…": "Invia a…",
+  "Send to folder": "Invia a una cartella",
+  "Choose folder…": "Scegli cartella…",
+  "Destination unavailable": "Destinazione non disponibile",
+  "The removable device is no longer available.": "Il dispositivo rimovibile non è più disponibile.",
+  "The removable device or folder is no longer available.": "Il dispositivo rimovibile o la cartella non sono più disponibili.",
+  "Drive root": "Radice dell’unità"
 }

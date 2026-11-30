@@ -1502,5 +1502,12 @@
   "Unable to restore": "Restauration impossible",
   "Cancel emptying Trash": "Annuler le vidage de la corbeille",
   "Emptying Trash": "Vidage de la corbeille",
-  "This may take a moment": "Cela peut prendre un moment"
+  "This may take a moment": "Cela peut prendre un moment",
+  "Send to…": "Envoyer vers…",
+  "Send to folder": "Envoyer vers un dossier",
+  "Choose folder…": "Choisir un dossier…",
+  "Destination unavailable": "Destination indisponible",
+  "The removable device is no longer available.": "Le périphérique amovible n’est plus disponible.",
+  "The removable device or folder is no longer available.": "Le périphérique amovible ou le dossier n’est plus disponible.",
+  "Drive root": "Racine du lecteur"
 }

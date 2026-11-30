@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "Restaurar %{value1}?",
   "This item will be moved back to the original location shown above.": "Este item será movido de volta para o local original mostrado acima.",
   "These items will be moved back to the original locations shown above.": "Estes itens serão movidos de volta para os locais originais mostrados acima.",
-  "%{items} deleted": "Exclusão: %{items}"
+  "%{items} deleted": "Exclusão: %{items}",
+  "Copied to %{device_name}": "Copiado para %{device_name}",
+  "%{items} copied to %{device_name}": "Cópia para %{device_name} concluída: %{items}",
+  "%{folder} (recent)": "%{folder} (recente)"
 }

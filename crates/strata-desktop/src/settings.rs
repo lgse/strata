@@ -85,7 +85,8 @@ pub use scrollbar_hover_width::{
 };
 pub use stored::{
     MAX_PREVIEW_VIDEO_START, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES,
-    configured_hardware_acceleration, configured_video_preview_backend, normalized_font_family,
+    SEND_TO_RECENT_DESTINATIONS_LIMIT, configured_hardware_acceleration,
+    configured_video_preview_backend, is_valid_send_to_relative_path, normalized_font_family,
     normalized_search_limit, normalized_video_start, normalized_volume, sort_preferences,
     store_sort,
 };

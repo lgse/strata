@@ -1502,5 +1502,12 @@
   "Unable to restore": "无法还原",
   "Cancel emptying Trash": "取消清空回收站",
   "Emptying Trash": "正在清空回收站",
-  "This may take a moment": "可能需要一些时间"
+  "This may take a moment": "可能需要一些时间",
+  "Send to…": "发送到…",
+  "Send to folder": "发送到文件夹",
+  "Choose folder…": "选择文件夹…",
+  "Destination unavailable": "目标位置不可用",
+  "The removable device is no longer available.": "可移动设备已不可用。",
+  "The removable device or folder is no longer available.": "可移动设备或文件夹已不可用。",
+  "Drive root": "驱动器根目录"
 }

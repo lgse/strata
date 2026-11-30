@@ -365,6 +365,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             reveal: true,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
+            send_to: None,
         },
         true,
     );
@@ -395,6 +396,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             reveal: true,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
+            send_to: None,
         },
         false,
     );
@@ -421,6 +423,7 @@ fn conflict_explanations_cover_merge_unreplaceable_renamed_and_no_trash_warnings
             reveal: true,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
+            send_to: None,
         },
         false,
     );
@@ -871,6 +874,243 @@ fn paste_image_into_aborts_cleanly_when_origin_tab_is_closed() {
                 !on_empty_called.get(),
                 "image paste for a closed tab must not run on_empty"
             );
+        },
+    );
+}
+
+#[test]
+fn send_to_copies_without_navigating_canonicalizes_recent_and_posts_two_second_notice() {
+    use std::{fs, os::unix::fs::symlink};
+
+    use crate::removable::{
+        RemovableDestination, clear_removable_for_test, offer_removable_destinations_for_test,
+    };
+
+    hosted(
+        MODULE,
+        "send_to_copies_without_navigating_canonicalizes_recent_and_posts_two_second_notice",
+        |mut host| {
+            clear_removable_for_test();
+            let temp = tempfile::tempdir().expect("tempdir");
+            let src = temp.path().join("src");
+            let drive = temp.path().join("usb");
+            let canonical_folder = drive.join("Photos");
+            fs::create_dir_all(&src).expect("src");
+            fs::create_dir_all(&canonical_folder).expect("usb/Photos");
+            symlink(&canonical_folder, drive.join("PicsLink")).expect("in-drive symlink");
+            let one = src.join("one.txt");
+            let two = src.join("two.txt");
+            fs::write(&one, "1").expect("one");
+            fs::write(&two, "2").expect("two");
+
+            let _guard = offer_removable_destinations_for_test(vec![RemovableDestination {
+                id: "volume:kingston".into(),
+                name: "Kingston".into(),
+                root: drive.clone(),
+            }]);
+            assert!(host.run_until(PATIENCE, |_| {
+                !crate::removable::removable_destinations().is_empty()
+            }));
+
+            let src_loc = Location::local(&src);
+            host.app().open(src_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total == 2)
+            }));
+            while host.turn() {}
+
+            // Single-item Send to drive root posts "Copied to Kingston" for 2 seconds.
+            let one_loc = Location::local(&one);
+            let drive_clone = drive.clone();
+            host.runtime().update(move |app, _| {
+                super::send_to::send_to_removable_device_with_resolver(
+                    app,
+                    "volume:kingston",
+                    vec![one_loc],
+                    move |_| Some(drive_clone),
+                );
+            });
+            wait_exists(&mut host, &drive.join("one.txt"), true);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .transfer
+                        .ops
+                        .dock
+                        .notices()
+                        .any(|n| n.notice.text == "Copied to Kingston")
+                }),
+                "fast single-item Send to posts 2-second dock notice"
+            );
+            let single_notice = host
+                .app()
+                .transfer
+                .ops
+                .dock
+                .notices()
+                .find(|n| n.notice.text == "Copied to Kingston")
+                .expect("Copied to Kingston notice");
+            assert!(
+                (single_notice.notice.shown_for - 2.0).abs() < f64::EPSILON,
+                "notice duration is 2 seconds"
+            );
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(src_loc.clone()),
+                "Send to does not navigate away from source"
+            );
+
+            // Multi-item Send to recent symlink canonicalizes the recent folder and posts plural notice.
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|prefs| {
+                    prefs.remember_send_to_destination(
+                        "volume:kingston",
+                        Path::new("PicsLink"),
+                        None,
+                    );
+                });
+            });
+            let pair = vec![Location::local(&one), Location::local(&two)];
+            let drive_clone = drive.clone();
+            host.runtime().update(move |app, _| {
+                super::send_to::send_to_recent_destination_with_resolver(
+                    app,
+                    "volume:kingston",
+                    Path::new("PicsLink"),
+                    pair,
+                    move |_| Some(drive_clone),
+                );
+            });
+            wait_exists(&mut host, &canonical_folder.join("one.txt"), true);
+            wait_exists(&mut host, &canonical_folder.join("two.txt"), true);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .transfer
+                        .ops
+                        .dock
+                        .notices()
+                        .any(|n| n.notice.text == "2 items copied to Kingston")
+                }),
+                "fast multi-item Send to posts plural dock notice"
+            );
+            assert_eq!(
+                shell::preferences(host.app()).send_to_recent_destinations("volume:kingston"),
+                [std::path::PathBuf::from("Photos")],
+                "in-drive symlink recent entry is replaced by its canonical relative path"
+            );
+            assert_eq!(host.app().browser().active_location(), Some(src_loc));
+        },
+    );
+}
+
+#[test]
+fn send_to_revalidates_unavailable_device_and_escaping_recent_folder() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    use rune::{Key, KeyEvent};
+
+    use crate::test_support::send_key;
+
+    hosted(
+        MODULE,
+        "send_to_revalidates_unavailable_device_and_escaping_recent_folder",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let src = temp.path().join("src");
+            let drive = temp.path().join("usb");
+            let outside = temp.path().join("outside");
+            for dir in [&src, &drive, &outside] {
+                fs::create_dir_all(dir).expect("dir");
+            }
+            symlink(&outside, drive.join("Escape")).expect("escape symlink");
+            let note = src.join("note.txt");
+            fs::write(&note, "data").expect("note");
+
+            host.app().open(Location::local(&src));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total == 1)
+            }));
+            while host.turn() {}
+
+            let has_unavailable_dialog = |h: &crate::host::offscreen::Offscreen| {
+                crate::error_dialog::shown_details(h.app())
+                    .is_some_and(|(_, _, title, _, _)| title == "Destination unavailable")
+            };
+
+            // 1. Disappeared device (resolver returns None) immediately shows Destination unavailable.
+            let note_loc = Location::local(&note);
+            host.runtime().update(move |app, _| {
+                super::send_to::send_to_removable_device_with_resolver(
+                    app,
+                    "volume:gone",
+                    vec![note_loc],
+                    |_| None,
+                );
+            });
+            while host.turn() {}
+            assert!(
+                has_unavailable_dialog(&host),
+                "disappeared device shows Destination unavailable dialog"
+            );
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            while host.turn() {}
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+
+            // 2. Escaping symlink recent folder fails async re-validation with Destination unavailable.
+            let note_loc = Location::local(&note);
+            let drive_clone = drive.clone();
+            host.runtime().update(move |app, _| {
+                super::send_to::send_to_recent_destination_with_resolver(
+                    app,
+                    "volume:usb",
+                    Path::new("Escape"),
+                    vec![note_loc],
+                    move |_| Some(drive_clone),
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, has_unavailable_dialog),
+                "escaping recent symlink fails with Destination unavailable dialog"
+            );
+            assert!(
+                !outside.join("note.txt").exists(),
+                "escaping recent symlink must not copy outside the drive"
+            );
+            assert!(
+                host.app().transfer.ops.dock.notices().next().is_none(),
+                "failed re-validation posts no success notice"
+            );
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            while host.turn() {}
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+
+            // 3. Read-only drive fails async re-validation with Destination unavailable.
+            fs::set_permissions(&drive, fs::Permissions::from_mode(0o555)).expect("chmod ro");
+            let note_loc = Location::local(&note);
+            let drive_clone = drive.clone();
+            host.runtime().update(move |app, _| {
+                super::send_to::send_to_removable_device_with_resolver(
+                    app,
+                    "volume:usb",
+                    vec![note_loc],
+                    move |_| Some(drive_clone),
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, has_unavailable_dialog),
+                "read-only drive fails with Destination unavailable dialog"
+            );
+            let _ = fs::set_permissions(&drive, fs::Permissions::from_mode(0o755));
         },
     );
 }

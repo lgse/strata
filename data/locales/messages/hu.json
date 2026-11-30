@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "Helyreállítja a következőt: %{value1}?",
   "This item will be moved back to the original location shown above.": "Ez az elem visszakerül a fent látható eredeti helyére.",
   "These items will be moved back to the original locations shown above.": "Ezek az elemek visszakerülnek a fent látható eredeti helyükre.",
-  "%{items} deleted": "%{items} törölve"
+  "%{items} deleted": "%{items} törölve",
+  "Copied to %{device_name}": "Másolva ide: %{device_name}",
+  "%{items} copied to %{device_name}": "%{items} másolva ide: %{device_name}",
+  "%{folder} (recent)": "%{folder} (legutóbbi)"
 }

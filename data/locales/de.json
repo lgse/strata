@@ -1502,5 +1502,12 @@
   "Unable to restore": "Wiederherstellung nicht möglich",
   "Cancel emptying Trash": "Leeren des Papierkorbs abbrechen",
   "Emptying Trash": "Papierkorb wird geleert",
-  "This may take a moment": "Dies kann einen Moment dauern"
+  "This may take a moment": "Dies kann einen Moment dauern",
+  "Send to…": "Senden an…",
+  "Send to folder": "An Ordner senden",
+  "Choose folder…": "Ordner wählen…",
+  "Destination unavailable": "Ziel nicht verfügbar",
+  "The removable device is no longer available.": "Der Wechseldatenträger ist nicht mehr verfügbar.",
+  "The removable device or folder is no longer available.": "Der Wechseldatenträger oder Ordner ist nicht mehr verfügbar.",
+  "Drive root": "Laufwerksstamm"
 }

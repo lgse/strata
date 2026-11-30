@@ -1502,5 +1502,12 @@
   "Unable to restore": "복원할 수 없음",
   "Cancel emptying Trash": "휴지통 비우기 취소",
   "Emptying Trash": "휴지통 비우는 중",
-  "This may take a moment": "잠시 시간이 걸릴 수 있습니다"
+  "This may take a moment": "잠시 시간이 걸릴 수 있습니다",
+  "Send to…": "보내기…",
+  "Send to folder": "폴더로 보내기",
+  "Choose folder…": "폴더 선택…",
+  "Destination unavailable": "대상을 사용할 수 없음",
+  "The removable device is no longer available.": "이동식 장치를 더 이상 사용할 수 없습니다.",
+  "The removable device or folder is no longer available.": "이동식 장치 또는 폴더를 더 이상 사용할 수 없습니다.",
+  "Drive root": "드라이브 루트"
 }
