@@ -180,6 +180,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .secondary(tr("Cancel"), super::cancelled)
         .primary(confirm_label, super::confirmed)
         .initial_focus(focus)
+        .initial_focus_ring(true)
         .default_button(false)
         .close_label(tr("Close dialog"))
         .width(MESSAGE_WIDTH);

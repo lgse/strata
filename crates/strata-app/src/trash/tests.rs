@@ -229,6 +229,23 @@ fn shift_delete_asks_and_deletes_for_good_only_when_confirmed() {
             let (name, focused) = wait_for_dialog(&mut host);
             assert_eq!(name, "Permanently delete 1 item?");
             assert_eq!(focused.as_deref(), Some("Permanently delete 1 item"));
+            let button = |host: &mut Offscreen, key: &str| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("expected dialog button {key}"))
+            };
+            let primary = button(&mut host, "delete-confirm-1-primary");
+            assert!(
+                primary.focused && primary.focus_visible,
+                "Shift+Delete confirmation must immediately show the focus ring on the confirm button"
+            );
+            key(&mut host, Key::Left, Mods::default());
+            let secondary = button(&mut host, "delete-confirm-1-secondary");
+            let primary = button(&mut host, "delete-confirm-1-primary");
+            assert!(secondary.focused && secondary.focus_visible);
+            assert!(!primary.focused && !primary.focus_visible);
             key(&mut host, Key::Escape, Mods::default());
             wait_for_no_dialog(&mut host);
             host.run_until(std::time::Duration::from_millis(300), |_| false);

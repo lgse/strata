@@ -81,6 +81,16 @@ fn the_offered_action_runs_once_on_return_and_never_on_escape_or_close() {
             while host.turn() {}
 
             open(&mut host);
+            let primary = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
+                .expect("error primary button");
+            assert!(
+                primary.focused && primary.focus_visible,
+                "error dialog primary button must show focus ring on initial open"
+            );
             press(&mut host, Key::Enter);
             closed(&mut host, "Return");
             assert_eq!(RAN.get(), 1, "Return runs the action once");

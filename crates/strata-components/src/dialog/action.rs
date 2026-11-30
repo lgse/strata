@@ -64,7 +64,7 @@ struct Action<S> {
 }
 
 impl<S: 'static> Action<S> {
-    fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color, initial: bool) -> El {
+    fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color) -> El {
         let mut b = Button::new(self.label.clone()).variant(variant);
         b = match &self.on_press {
             Some(f) => {
@@ -73,13 +73,29 @@ impl<S: 'static> Action<S> {
             }
             None => b.disabled(true),
         };
-        let b = b.build(&look.kit).key(self.key.clone()).focus_ring(
+        b.build(&look.kit).key(self.key.clone()).focus_ring(
             FOCUS_RING_WIDTH,
             0.0,
             ring.alpha(FOCUS_RING_ALPHA),
-        );
-        if initial { b.autofocus() } else { b }
+        )
     }
+}
+
+fn autofocus_button(el: El, key: &str, show_ring: bool) -> El {
+    let el = el.autofocus();
+    if !show_ring {
+        return el;
+    }
+    let key = key.to_owned();
+    // Modal autofocus inherits pointer modality when opened via shortcuts such as
+    // Shift+Delete or async prompts; promote focus_visible on focus entry so the
+    // button's ring/halo renders on the initial frame.
+    el.on_focus_change_any(move |focused, tx| {
+        tx.live_only();
+        if focused && !tx.focus_visible() {
+            tx.focus(key.clone(), true);
+        }
+    })
 }
 
 pub struct StrataDialog<S> {
@@ -93,6 +109,7 @@ pub struct StrataDialog<S> {
     secondary: Option<Action<S>>,
     primary: Option<Action<S>>,
     initial: Focus,
+    initial_focus_ring: Option<bool>,
     primary_enabled: bool,
     default_button: bool,
     expose_subtitle: bool,
@@ -126,6 +143,7 @@ impl<S: 'static> StrataDialog<S> {
             secondary: None,
             primary: None,
             initial: Focus::First,
+            initial_focus_ring: None,
             primary_enabled: true,
             default_button: true,
             expose_subtitle: false,
@@ -291,6 +309,15 @@ impl<S: 'static> StrataDialog<S> {
         self
     }
 
+    /// Shows or suppresses the keyboard focus ring on the initially focused button
+    /// when the dialog opens without prior keyboard modality.
+    ///
+    /// Defaults to `true` for [`Tone::Danger`] dialogs and `false` otherwise.
+    pub fn initial_focus_ring(mut self, show: bool) -> Self {
+        self.initial_focus_ring = Some(show);
+        self
+    }
+
     /// See [`DialogShell::blocking`].
     pub fn blocking(mut self, blocking: bool) -> Self {
         self.shell = self.shell.blocking(blocking);
@@ -347,6 +374,7 @@ impl<S: 'static> StrataDialog<S> {
         let kit = &look.kit;
         let space = look.space;
         let danger = self.tone == Tone::Danger;
+        let show_initial_ring = self.initial_focus_ring.unwrap_or(danger);
         let accent_ring = kit.c.text_accent;
 
         // The footer in document order: extra actions, the secondary, the primary.
@@ -392,8 +420,10 @@ impl<S: 'static> StrataDialog<S> {
             .px(space.xl)
             .py(space.lg);
         for (i, (action, variant, ring)) in footer.iter().enumerate() {
-            let starts = initial.as_deref() == Some(action.key.as_str());
-            let mut b = action.button(look, *variant, *ring, starts);
+            let mut b = action.button(look, *variant, *ring);
+            if initial.as_deref() == Some(action.key.as_str()) {
+                b = autofocus_button(b, &action.key, show_initial_ring);
+            }
             if self.default_button && has_primary && i + 1 == footer.len() {
                 // Return presses it from a single-line field or with nothing focused.
                 b = b.default_button();
@@ -466,16 +496,17 @@ impl<S: 'static> StrataDialog<S> {
             );
 
         let dismiss = self.dismiss.clone();
+        let close_key = format!("{}-close", self.key);
         let mut close = IconButton::new(look.icon(IconName::Close))
             .variant(IconButtonVariant::Ghost)
             .label(self.close_label.clone())
             .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
             .build(kit)
-            .key(format!("{}-close", self.key))
+            .key(close_key.clone())
             .focus_ring(FOCUS_RING_WIDTH, 0.0, accent_ring.alpha(FOCUS_RING_ALPHA))
             .pin(None, Some(space.lg), Some(space.lg), None);
         if self.initial == Focus::Close {
-            close = close.autofocus();
+            close = autofocus_button(close, &close_key, show_initial_ring);
         }
 
         let mut shell = self

@@ -499,3 +499,124 @@ fn close_label_defaults_empty_and_uses_supplied_text() {
         assert_eq!(close.label.as_deref().unwrap_or(""), expected);
     }
 }
+
+#[test]
+fn initial_focus_ring_shows_on_danger_and_opted_in_dialogs_from_pointer_modality() {
+    struct RingCase {
+        open: bool,
+        tone: super::Tone,
+        initial: super::Focus,
+        ring_override: Option<bool>,
+    }
+
+    fn view(s: &RingCase, _cx: &mut Cx<RingCase>) -> El {
+        let mut look = strata_kit::look::Look::fallback(false);
+        look.animations = false;
+        let mut layer = Vec::new();
+        let mut dialog = super::StrataDialog::new("d", "Confirm?", |s: &mut RingCase| {
+            s.open = false;
+        })
+        .open(s.open)
+        .tone(s.tone)
+        .secondary("Cancel", |s: &mut RingCase| s.open = false)
+        .primary("Delete", |s: &mut RingCase| s.open = false)
+        .initial_focus(s.initial.clone());
+        if let Some(show) = s.ring_override {
+            dialog = dialog.initial_focus_ring(show);
+        }
+        dialog.build(&look, &mut layer);
+        let opener = Button::new("Open").build(&look.kit).key("opener");
+        rune_kit::root(col().child(opener), layer)
+    }
+
+    let find = |rt: &Runtime<RingCase>, k: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(k))
+            .unwrap_or_else(|| panic!("expected element {k}"))
+    };
+
+    for (tone, initial, ring_override, key_name, want_visible) in [
+        (
+            super::Tone::Danger,
+            super::Focus::Primary,
+            None,
+            "d-primary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Secondary,
+            None,
+            "d-secondary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Close,
+            None,
+            "d-close",
+            true,
+        ),
+        (
+            super::Tone::Accent,
+            super::Focus::Primary,
+            None,
+            "d-primary",
+            false,
+        ),
+        (
+            super::Tone::Accent,
+            super::Focus::Primary,
+            Some(true),
+            "d-primary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Primary,
+            Some(false),
+            "d-primary",
+            false,
+        ),
+    ] {
+        let mut rt = Runtime::new(
+            RingCase {
+                open: false,
+                tone,
+                initial: initial.clone(),
+                ring_override,
+            },
+            view,
+            (600.0, 400.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        // Pointer modality before opening (e.g. clicked a file, then pressed Shift+Delete).
+        rt.update(|_, tx| tx.focus("opener", false));
+        rt.frame(1.0 / 60.0);
+        assert!(!find(&rt, "opener").focus_visible);
+
+        rt.update(|s, _| s.open = true);
+        rt.frame(1.0 / 60.0);
+
+        let initial_el = find(&rt, key_name);
+        assert!(
+            initial_el.focused,
+            "{tone:?} {initial:?} {ring_override:?}: {key_name} focused"
+        );
+        assert_eq!(
+            initial_el.focus_visible, want_visible,
+            "{tone:?} {initial:?} {ring_override:?}: {key_name} focus_visible"
+        );
+
+        if initial == super::Focus::Primary && want_visible {
+            rt.key(key(Key::Left));
+            rt.frame(1.0 / 60.0);
+            let secondary = find(&rt, "d-secondary");
+            let primary = find(&rt, "d-primary");
+            assert!(secondary.focused && secondary.focus_visible);
+            assert!(!primary.focused && !primary.focus_visible);
+        }
+    }
+}
