@@ -167,6 +167,11 @@ impl Preview {
     pub(crate) fn media_backend(&self) -> strata_preview::sandbox::MediaPreviewBackend {
         self.loader.media_backend()
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_enabled_for_test(&self) -> bool {
+        self.enabled
+    }
 }
 
 #[cfg(test)]
@@ -1187,6 +1192,25 @@ pub(crate) fn toggle_entry(
     tx: &mut Tx,
 ) {
     session::toggle(app, entry, depth, tx);
+}
+
+/// Toggles the file preview from 10xer's `i`, keeping focus in the listing.
+/// Returns `false` when preview is closed and `entry` has no quick preview target.
+pub(crate) fn toggle_file_without_focus(
+    app: &mut App,
+    entry: FileEntry,
+    depth: Option<usize>,
+    tx: &mut Tx,
+) -> bool {
+    if app.preview.enabled {
+        session::close(app, tx);
+        return true;
+    }
+    let Some(target) = preview_target(Some(entry)) else {
+        return false;
+    };
+    session::show(app, target, depth, tx);
+    true
 }
 
 /// Clears the preview's current target when navigating to a folder from the search palette.

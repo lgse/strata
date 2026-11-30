@@ -104,7 +104,7 @@ fn results_tooltip_text(app: &App, rcx: &RowCx<'_>, truncated: bool) -> Option<S
 pub(crate) fn results() -> IconsGrid<App> {
     IconsGrid::new(
         VIEW,
-        single::results::<Icons>,
+        |app: &App| crate::peek::rows(single::results::<Icons>(app)),
         |app: &App| IconsParts {
             source: app.filter.pane.source(),
             collection: app.filter.pane.collection(),

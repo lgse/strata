@@ -496,3 +496,290 @@ fn multi_window_tenxer_and_type_to_search_sync_updates_sibling_shortcuts_and_dis
         },
     );
 }
+
+fn select_named_in_column(host: &mut Offscreen, name: &str) {
+    let total = host
+        .app()
+        .browser()
+        .column_entry_counts(0)
+        .expect("column counts")
+        .total;
+    let pos = (0..total)
+        .find(|&p| {
+            host.app()
+                .browser()
+                .entry_at(0, p)
+                .is_some_and(|e| e.display_name == name)
+        })
+        .unwrap_or_else(|| panic!("missing entry {name:?}"));
+    host.app().browser().select(0, pos);
+    while host.turn() {}
+}
+
+fn commit_prompt_query(host: &mut Offscreen, trigger: &str, query: &str, expected_hit: &str) {
+    tap(host, char_key(trigger), Mods::default());
+    for ch in query.chars() {
+        tap(host, char_key(&ch.to_string()), Mods::default());
+    }
+    tap(host, Key::Enter, Mods::default());
+    let expected = expected_hit.to_owned();
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            crate::filter::targets::under_cursor(h.app())
+                .is_some_and(|(_, entry)| entry.display_name == expected)
+        }),
+        "expected {trigger:?} query {query:?} to focus {expected_hit:?}"
+    );
+    while host.turn() {}
+}
+
+#[test]
+fn columns_i_opens_miller_child_on_directories_and_search_hits_without_moving_focus() {
+    hosted_after(
+        MODULE,
+        "columns_i_opens_miller_child_on_directories_and_search_hits_without_moving_focus",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            std::fs::write(
+                file,
+                "browser_mode = \"columns\"\ntenxer_mode = true\nsingle_click_previews = false\ncolumns_mirror_selection = false\n",
+            )
+            .expect("settings");
+        },
+        |mut host| {
+            let root = tempfile::tempdir().expect("temp folder");
+            let alpha = root.path().join("alpha_folder");
+            let beta = root.path().join("beta_folder");
+            let nested = beta.join("deep").join("nested_dir");
+            let link = root.path().join("link_folder");
+            std::fs::create_dir(&alpha).expect("alpha_folder");
+            std::fs::create_dir_all(&nested).expect("nested_dir");
+            std::fs::write(alpha.join("inside.txt"), "inside").expect("inside.txt");
+            std::fs::write(nested.join("leaf.txt"), "leaf").expect("leaf.txt");
+            std::fs::write(root.path().join("notes.txt"), "hello").expect("notes.txt");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&alpha, &link).expect("dir symlink");
+
+            open_location(&mut host, root.path());
+            focus_key(&mut host, crate::columns::VIEW);
+
+            // `i` on a directory in Columns opens the next Miller column without moving focus.
+            select_named_in_column(&mut host, "alpha_folder");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().location_at(1) == Some(Location::local(&alpha))
+                        && h.app()
+                            .browser()
+                            .column_entry_counts(1)
+                            .is_some_and(|c| c.total == 1)
+                }),
+                "i on a directory in Columns should open alpha_folder in column 1"
+            );
+            assert_eq!(host.app().columns.active_depth(), 0);
+            assert_eq!(host.app().browser().active_depth(), Some(0));
+            assert!(!crate::preview::is_open(host.app()));
+
+            // `i` on a directory symlink opens it in column 1 without moving focus.
+            #[cfg(unix)]
+            {
+                select_named_in_column(&mut host, "link_folder");
+                tap(&mut host, char_key("i"), Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        h.app().browser().location_at(1) == Some(Location::local(&link))
+                    }),
+                    "i on a directory symlink in Columns should open it in column 1"
+                );
+                assert_eq!(host.app().columns.active_depth(), 0);
+            }
+
+            // Close column 1 before testing filter/search hits.
+            host.app().browser().close_column(1);
+            while host.turn() {}
+            assert_eq!(host.app().browser().location_at(1), None);
+
+            // `i` on an `f` directory hit opens column 1 and keeps filter hits showing.
+            commit_prompt_query(&mut host, "f", "alpha_folder", "alpha_folder");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().location_at(1) == Some(Location::local(&alpha))
+                }),
+                "i on an f directory hit in Columns should open it in column 1"
+            );
+            assert_eq!(host.app().columns.active_depth(), 0);
+            assert!(
+                crate::filter::results_shown(host.app()),
+                "opening a hit column should keep the f filter hits visible"
+            );
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(!crate::filter::results_shown(host.app()));
+
+            // `i` on an `s` recursive directory hit opens it in column 1 and keeps search open.
+            commit_prompt_query(&mut host, "s", "nested_dir", "nested_dir");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().location_at(1) == Some(Location::local(&nested))
+                        && h.app()
+                            .browser()
+                            .column_entry_counts(1)
+                            .is_some_and(|c| c.total == 1)
+                }),
+                "i on an s recursive directory hit in Columns should open it in column 1"
+            );
+            assert_eq!(host.app().columns.active_depth(), 0);
+            assert!(
+                crate::filter::search_active(host.app()),
+                "opening a hit column should keep s search active"
+            );
+        },
+    );
+}
+
+fn assert_i_non_previewable_and_toggle(mode: &'static str, view_key: &'static str, name: &str) {
+    hosted_after(
+        MODULE,
+        name,
+        move || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            let saved = format!(
+                "browser_mode = \"{mode}\"\ntenxer_mode = true\nsingle_click_previews = false\ncolumns_mirror_selection = false\n"
+            );
+            std::fs::write(file, saved).expect("settings");
+        },
+        |mut host| {
+            let root = tempfile::tempdir().expect("temp folder");
+            std::fs::write(root.path().join("notes.txt"), "previewable text\n").expect("notes");
+            std::fs::write(root.path().join("package.deb"), b"!<arch>\n").expect("deb");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(
+                root.path().join("missing_target"),
+                root.path().join("broken_link"),
+            )
+            .expect("broken symlink");
+
+            open_location(&mut host, root.path());
+            focus_key(&mut host, view_key);
+
+            // `i` on a non-previewable file flashes "Nothing to preview" without opening the drawer.
+            select_named_in_column(&mut host, "package.deb");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                !crate::preview::is_open(host.app()) && !host.app().preview.is_enabled_for_test(),
+                "{mode}: i on non-previewable file must not open or enable preview"
+            );
+            assert_eq!(
+                node_name(&host, "footer-flash").as_deref(),
+                Some("Nothing to preview"),
+                "{mode}: i on non-previewable file must flash Nothing to preview"
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some(view_key));
+
+            // `i` on a broken symlink also flashes "Nothing to preview" without opening the drawer.
+            #[cfg(unix)]
+            {
+                host.runtime().update(|app: &mut App, _| {
+                    app.tenxer.flash.clear();
+                });
+                while host.turn() {}
+                select_named_in_column(&mut host, "broken_link");
+                tap(&mut host, char_key("i"), Mods::default());
+                assert!(
+                    !crate::preview::is_open(host.app())
+                        && !host.app().preview.is_enabled_for_test(),
+                    "{mode}: i on broken symlink must not open preview"
+                );
+                assert_eq!(
+                    node_name(&host, "footer-flash").as_deref(),
+                    Some("Nothing to preview")
+                );
+            }
+
+            // `Space` in 10xer mode on a previewable file toggles selection and never opens preview.
+            select_named_in_column(&mut host, "notes.txt");
+            tap(&mut host, char_key(" "), Mods::default());
+            assert!(
+                !crate::preview::is_open(host.app()) && !host.app().preview.is_enabled_for_test(),
+                "{mode}: Space in 10xer mode must not open preview"
+            );
+
+            // `i` on a previewable file opens preview while keeping focus in the listing.
+            select_named_in_column(&mut host, "notes.txt");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    crate::preview::is_open(h.app())
+                        && crate::preview::current_entry(h.app())
+                            .is_some_and(|e| e.display_name == "notes.txt")
+                }),
+                "{mode}: i on previewable file should open preview"
+            );
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some(view_key),
+                "{mode}: i must leave focus in the listing"
+            );
+
+            // Moving to a non-previewable file while preview is already enabled and pressing `i`
+            // closes preview cleanly without flashing "Nothing to preview".
+            host.runtime().update(|app: &mut App, _| {
+                app.tenxer.flash.clear();
+            });
+            while host.turn() {}
+            select_named_in_column(&mut host, "package.deb");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                !crate::preview::is_open(host.app()) && !host.app().preview.is_enabled_for_test(),
+                "{mode}: i on non-previewable file while preview is enabled should close preview"
+            );
+            assert_eq!(
+                node_name(&host, "footer-flash"),
+                None,
+                "{mode}: closing an open preview on a non-previewable file must not flash"
+            );
+
+            // `i` on a non-previewable `f` filter hit also flashes "Nothing to preview".
+            commit_prompt_query(&mut host, "f", "package", "package.deb");
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(
+                !crate::preview::is_open(host.app()) && !host.app().preview.is_enabled_for_test(),
+                "{mode}: i on non-previewable filter hit must not open preview"
+            );
+            assert_eq!(
+                node_name(&host, "footer-flash").as_deref(),
+                Some("Nothing to preview")
+            );
+        },
+    );
+}
+
+#[test]
+fn i_on_non_previewable_file_flashes_or_closes_in_columns() {
+    assert_i_non_previewable_and_toggle(
+        "columns",
+        crate::columns::VIEW,
+        "i_on_non_previewable_file_flashes_or_closes_in_columns",
+    );
+}
+
+#[test]
+fn i_on_non_previewable_file_flashes_or_closes_in_list() {
+    assert_i_non_previewable_and_toggle(
+        "list",
+        crate::list::VIEW,
+        "i_on_non_previewable_file_flashes_or_closes_in_list",
+    );
+}
+
+#[test]
+fn i_on_non_previewable_file_flashes_or_closes_in_icons() {
+    assert_i_non_previewable_and_toggle(
+        "icons",
+        crate::icons::VIEW,
+        "i_on_non_previewable_file_flashes_or_closes_in_icons",
+    );
+}
