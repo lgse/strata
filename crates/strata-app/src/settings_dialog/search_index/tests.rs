@@ -74,6 +74,7 @@ fn all_available() -> Availability {
         system: true,
         omarchy: true,
         udiskie: true,
+        update_channel: true,
         update_release: true,
         update_notes: true,
     }
@@ -175,20 +176,37 @@ fn updates_release_and_notes_targets_follow_availability() {
     let s = search_control();
 
     let unavailable = Availability {
+        update_channel: false,
         update_release: false,
         update_notes: false,
         ..all_available()
     };
     let hidden_index = build_index(1, unavailable, &keymap, None);
-    for q in ["rollback", "downgrade", "release notes", "changelog"] {
+    assert!(
+        hidden_index.rows.iter().all(|row| row.key != "channel"),
+        "channel target must be omitted from the search index when update_channel is false"
+    );
+    for q in [
+        "Release channel",
+        "rollback",
+        "downgrade",
+        "release notes",
+        "changelog",
+    ] {
         let (_, h) = query(&hidden_index, q);
         assert!(
             h.search.no_results(),
-            "{q:?} should not match when release picker and release notes are unavailable"
+            "{q:?} should not match when release channel, release picker, and release notes are unavailable"
         );
     }
 
     let shown_index = build_index(2, all_available(), &keymap, None);
+    for q in ["Release channel", "stable", "nightly"] {
+        let (page, h) = query(&shown_index, q);
+        assert_eq!(page.as_deref(), Some("updates"), "{q:?}");
+        assert!(s.shows_row(&h, "channel"), "{q:?}");
+        assert!(!s.shows_row(&h, "release"), "{q:?}");
+    }
     for q in [
         "rollback",
         "downgrade",

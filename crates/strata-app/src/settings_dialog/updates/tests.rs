@@ -24,7 +24,8 @@ use strata_desktop::{
 use super::{
     CurrentNotesState, UpdatePhase,
     messages::{
-        effective_update_channel, installed_version_status, offer_still_eligible, split_anchor,
+        effective_update_channel, installed_version_status, offer_still_eligible,
+        show_release_channel, split_anchor,
     },
     release_notes::release_date,
     view::{
@@ -131,6 +132,28 @@ fn channel_and_status_helpers_match_expected_rules() {
         "https://example.com",
     );
     assert_eq!(split, Some(("Update available: ", "v2.1.0", " · tail")));
+
+    let managed: ManagedInstall =
+        toml::from_str("manager = \"Omarchy\"\npackage = \"strata\"\nchannel = \"stable\"\n")
+            .expect("managed install");
+    assert!(!show_release_channel(None, None));
+    assert!(show_release_channel(None, Some(&managed)));
+    assert!(show_release_channel(Some(UpdateMethod::InPlace), None));
+    assert!(show_release_channel(
+        Some(UpdateMethod::InPlace),
+        Some(&managed)
+    ));
+    for method in [
+        UpdateMethod::Omarchy,
+        UpdateMethod::Pacman,
+        UpdateMethod::Aur,
+    ] {
+        assert!(!show_release_channel(Some(method), None), "{method:?}");
+        assert!(
+            show_release_channel(Some(method), Some(&managed)),
+            "{method:?}"
+        );
+    }
 }
 
 #[test]
@@ -1237,6 +1260,142 @@ fn auto_restart_on_install_respects_close_guards_and_runs_when_settings_is_close
                 "background install auto-restarts even after Settings closed"
             );
             assert!(shell::close_requested(host.app()));
+        },
+    );
+}
+
+const RELEASE_CHANNEL_TOGGLE_KEY: &str = "settings-choice-release-channel-toggle";
+
+fn assert_release_channel_hidden(host: &mut Offscreen, label: &str) {
+    set_settings_search(host, "");
+    click(host, "settings-nav-updates");
+    let tree = host.tree();
+    assert!(
+        find_by_key(&tree, RELEASE_CHANNEL_TOGGLE_KEY).is_none(),
+        "{label}: release channel toggle must be hidden"
+    );
+    assert!(
+        !all_text_names(&tree)
+            .iter()
+            .any(|name| name == &tr("Release channel")),
+        "{label}: Release channel row must not render"
+    );
+    assert!(
+        host.app()
+            .settings_dialog
+            .index
+            .rows
+            .iter()
+            .all(|row| row.key != "channel"),
+        "{label}: channel target must be omitted from Settings search index"
+    );
+    click(host, "settings-nav-general");
+    for q in ["Release channel", "stable", "nightly"] {
+        set_settings_search(host, q);
+        assert_ne!(
+            host.app().settings_dialog.search.highlighted(),
+            Some("channel"),
+            "{label}: search {q:?} must not highlight hidden channel target"
+        );
+        assert!(
+            find_by_key(&host.tree(), RELEASE_CHANNEL_TOGGLE_KEY).is_none(),
+            "{label}: search {q:?} must not render hidden release channel row"
+        );
+    }
+}
+
+fn assert_release_channel_shown(host: &mut Offscreen, expected_disabled: bool, label: &str) {
+    set_settings_search(host, "");
+    click(host, "settings-nav-general");
+    assert!(
+        host.app()
+            .settings_dialog
+            .index
+            .rows
+            .iter()
+            .any(|row| row.key == "channel"),
+        "{label}: channel target must be present in Settings search index"
+    );
+    set_settings_search(host, "Release channel");
+    assert_eq!(
+        host.app().settings_dialog.page,
+        PageId::Updates,
+        "{label}: Release channel search must navigate to Updates"
+    );
+    assert!(
+        crate::settings_dialog::controls::search_handle().shows_row(host.app(), "channel"),
+        "{label}: search must include visible channel target"
+    );
+    let tree = host.tree();
+    let toggle = find_by_key(&tree, RELEASE_CHANNEL_TOGGLE_KEY)
+        .unwrap_or_else(|| panic!("{label}: release channel toggle must be shown"));
+    assert_eq!(
+        has_state(toggle, "disabled"),
+        expected_disabled,
+        "{label}: release channel disabled state"
+    );
+}
+
+#[test]
+fn release_channel_row_and_search_gate_on_markerless_package_managed_installs() {
+    hosted(
+        MODULE,
+        "release_channel_row_and_search_gate_on_markerless_package_managed_installs",
+        |mut host| {
+            host.app_mut()
+                .settings_dialog
+                .updates
+                .set_test_install(UpdateMethod::InPlace, None);
+            click(&mut host, "header-settings");
+            assert!(shell::preferences(host.app()).check_for_updates);
+
+            // In-place install: shown (enabled) and searchable.
+            assert_release_channel_shown(&mut host, false, "InPlace");
+
+            // Open the dropdown on InPlace, then switch to markerless Pacman: closes choice and hides row.
+            set_settings_search(&mut host, "");
+            click(&mut host, RELEASE_CHANNEL_TOGGLE_KEY);
+            assert_eq!(
+                host.app().settings_dialog.open_choice,
+                Some("release-channel")
+            );
+            host.app_mut()
+                .settings_dialog
+                .updates
+                .set_test_install(UpdateMethod::Pacman, None);
+            idle(&mut host);
+            assert_eq!(host.app().settings_dialog.open_choice, None);
+
+            // Markerless package-managed installs and pending detection hide the row and exclude search.
+            for (method, label) in [
+                (Some(UpdateMethod::Omarchy), "markerless Omarchy"),
+                (Some(UpdateMethod::Pacman), "markerless Pacman"),
+                (Some(UpdateMethod::Aur), "markerless Aur"),
+                (None, "pending method detection"),
+            ] {
+                let updates = &mut host.app_mut().settings_dialog.updates;
+                updates.method = method;
+                updates.detecting_method = method.is_none();
+                updates.managed_override = Some(None);
+                assert_release_channel_hidden(&mut host, label);
+            }
+
+            // Package-managed installs with a marker still show the disabled row and keep it searchable.
+            let managed: ManagedInstall = toml::from_str(
+                "manager = \"Omarchy\"\npackage = \"strata\"\nchannel = \"stable\"\n",
+            )
+            .expect("managed install");
+            for (method, label) in [
+                (UpdateMethod::Omarchy, "managed Omarchy"),
+                (UpdateMethod::Pacman, "managed Pacman"),
+                (UpdateMethod::Aur, "managed Aur"),
+            ] {
+                host.app_mut()
+                    .settings_dialog
+                    .updates
+                    .set_test_install(method, Some(managed.clone()));
+                assert_release_channel_shown(&mut host, true, label);
+            }
         },
     );
 }

@@ -14,6 +14,13 @@ pub(super) fn effective_update_channel(selected: Channel, method: UpdateMethod) 
     }
 }
 
+pub(super) fn show_release_channel(
+    method: Option<UpdateMethod>,
+    managed: Option<&ManagedInstall>,
+) -> bool {
+    managed.is_some() || method.is_some_and(|method| !method.is_package_managed())
+}
+
 pub(super) fn offer_still_eligible(channel: Channel, kind: BuildKind) -> bool {
     match channel {
         Channel::Stable => kind == BuildKind::Stable,

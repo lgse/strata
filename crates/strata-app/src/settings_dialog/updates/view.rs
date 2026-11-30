@@ -53,9 +53,6 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
     let updates = &app.settings_dialog.updates;
     let method = updates.effective_method();
     let managed = updates.managed();
-    let channel = prefs.release_channel();
-    let channel_disabled = !prefs.check_for_updates || managed.is_some() || updates.is_installing();
-    let menu = release_channel_menu(ctx, channel, channel_disabled, menu_layer);
 
     let mut status_rows = Vec::new();
     if let Some(managed) = managed {
@@ -63,22 +60,26 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
     }
     status_rows.push(check_status_row(ctx, updates, method, managed));
 
-    let mut pref_rows = vec![
-        switch_row(
-            ctx,
-            RowSpec::new(
-                "auto-updates",
-                "Check for updates automatically",
-                auto_update_description(method),
-            ),
-            prefs.check_for_updates,
-            |app, on, tx| {
-                shell::saved(app).change(|s| s.check_for_updates = on);
-                on_auto_updates_toggled(app, on, tx);
-            },
+    let mut pref_rows = vec![switch_row(
+        ctx,
+        RowSpec::new(
+            "auto-updates",
+            "Check for updates automatically",
+            auto_update_description(method),
         ),
-        channel_row(ctx, managed, (channel, channel_disabled), menu),
-    ];
+        prefs.check_for_updates,
+        |app, on, tx| {
+            shell::saved(app).change(|s| s.check_for_updates = on);
+            on_auto_updates_toggled(app, on, tx);
+        },
+    )];
+    if updates.has_release_channel() {
+        let channel = prefs.release_channel();
+        let channel_disabled =
+            !prefs.check_for_updates || managed.is_some() || updates.is_installing();
+        let menu = release_channel_menu(ctx, channel, channel_disabled, menu_layer);
+        pref_rows.push(channel_row(ctx, managed, (channel, channel_disabled), menu));
+    }
     if updates.has_release_picker() {
         pref_rows.push(release_picker::build_row(ctx, menu_layer));
     }
