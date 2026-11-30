@@ -2999,3 +2999,130 @@ fn menu_icon_equality_and_heading_width_track_icon_changes() {
         "heading icon must reserve extra width for long section labels ({icon_w} <= {plain_w})"
     );
 }
+
+#[test]
+fn before_keys_intercepts_custom_navigation_and_dismiss_while_preserving_menu_keys() {
+    struct HookHost {
+        look: Look,
+        menu: ContextMenuState,
+        heard: Vec<String>,
+        dismissed: u32,
+    }
+
+    fn hook_view(s: &HookHost, _: &mut Cx<HookHost>) -> El {
+        let mut layer = Vec::new();
+        let m = ContextMenu::new("m", |s: &HookHost| &s.menu, |s: &mut HookHost| &mut s.menu)
+            .name("Hooked")
+            .before_keys(
+                |s: &mut HookHost, ev: &KeyEvent, tx: &mut rune::Tx| match &ev.key {
+                    Key::Backspace => {
+                        if s.menu.close().is_some() {
+                            s.dismissed += 1;
+                        }
+                        true
+                    }
+                    Key::Text(t) if t == "j" => {
+                        tx.send_key(KeyEvent {
+                            key: Key::Down,
+                            mods: Mods::default(),
+                        });
+                        true
+                    }
+                    Key::Text(t) if t == "k" => {
+                        tx.send_key(KeyEvent {
+                            key: Key::Up,
+                            mods: Mods::default(),
+                        });
+                        true
+                    }
+                    _ => false,
+                },
+            )
+            .on_intent(|s: &mut HookHost, intent, _| match intent {
+                MenuIntent::Activate { action, .. } => s.heard.push(action.to_string()),
+            })
+            .on_dismiss(|s: &mut HookHost, _| s.dismissed += 1)
+            .build(s, &s.look, &mut layer);
+        col()
+            .w_full()
+            .h_full()
+            .child(
+                row()
+                    .key("opener")
+                    .label("Opener")
+                    .size(40.0, 20.0)
+                    .focusable(true)
+                    .on_press(|_: &mut HookHost| {}),
+            )
+            .child(m)
+            .children(layer)
+    }
+
+    let mut rt = Runtime::new(
+        HookHost {
+            look: Look::fallback(false),
+            menu: ContextMenuState::new(),
+            heard: Vec::new(),
+            dismissed: 0,
+        },
+        hook_view,
+        (W, H),
+        Env::default(),
+    );
+    rt.update(|_, tx| tx.focus("opener", true));
+    rt.frame(1.0 / 60.0);
+
+    let open_menu = |rt: &mut Runtime<HookHost>| {
+        rt.update(|s, _| {
+            s.menu.open(
+                MenuTarget::Background,
+                Point::new(100.0, 60.0),
+                MenuModel::new().section(Section::new([
+                    Item::new("first", "First"),
+                    Item::new("second", "Second"),
+                    Item::new("third", "Third"),
+                ])),
+            );
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    };
+
+    let focused_key = |rt: &Runtime<HookHost>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused && !e.exiting)
+            .and_then(|e| e.key)
+    };
+
+    let send = |rt: &mut Runtime<HookHost>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+
+    // Custom keys move focus through items and Enter still activates the focused item.
+    open_menu(&mut rt);
+    assert_eq!(focused_key(&rt).as_deref(), Some("m-item-first"));
+    send(&mut rt, Key::Text("j".into()));
+    assert_eq!(focused_key(&rt).as_deref(), Some("m-item-second"));
+    send(&mut rt, Key::Text("j".into()));
+    assert_eq!(focused_key(&rt).as_deref(), Some("m-item-third"));
+    send(&mut rt, Key::Text("k".into()));
+    assert_eq!(focused_key(&rt).as_deref(), Some("m-item-second"));
+    send(&mut rt, Key::Enter);
+    assert!(!rt.state.menu.is_open());
+    assert_eq!(rt.state.heard, ["second"]);
+    assert_eq!(focused_key(&rt).as_deref(), Some("opener"));
+
+    // Custom Backspace dismisses the menu and returns focus to the opener.
+    open_menu(&mut rt);
+    send(&mut rt, Key::Backspace);
+    assert!(!rt.state.menu.is_open());
+    assert_eq!(rt.state.dismissed, 1);
+    assert_eq!(focused_key(&rt).as_deref(), Some("opener"));
+}

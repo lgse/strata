@@ -58,6 +58,7 @@ type Select<S> = Rc<dyn Fn(&mut S, &[usize], &mut Tx)>;
 type Submenu<S> = Rc<dyn Fn(&mut S, Vec<usize>)>;
 type CloseTo<S> = Rc<dyn Fn(&mut S, usize)>;
 type Dismiss<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+pub(super) type KeyHook<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 
 /// One menu to draw.
 pub(super) struct Render<'a, S> {
@@ -77,6 +78,8 @@ pub(super) struct Render<'a, S> {
     pub keeps_text_selection: bool,
     pub scroll_bars: Vec<Bar>,
     pub look: &'a Look,
+    /// Runs before the menu's own key handler; returning `true` consumes the key.
+    pub before_keys: Option<KeyHook<S>>,
     /// An item without a submenu was chosen: its path.
     pub on_select: Select<S>,
     /// Open the submenu at a path.
@@ -394,6 +397,7 @@ impl<S: 'static> Render<'_, S> {
             open: self.on_submenu.clone(),
             close_to: self.close_to.clone(),
             dismiss: self.keeps_text_selection.then(|| self.on_dismiss.clone()),
+            before_keys: self.before_keys.clone(),
         };
         crate::key_preview::attach_modal_key_preview(surface.on_key(
             move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| menu_key(s, ev, tx, depth, &rows, &hands),
@@ -837,6 +841,7 @@ struct Hands<S> {
     close_to: CloseTo<S>,
     /// Present for non-modal (`keeps_text_selection`) menus so Escape closes the menu.
     dismiss: Option<Dismiss<S>>,
+    before_keys: Option<KeyHook<S>>,
 }
 
 fn menu_key<S>(
@@ -847,6 +852,11 @@ fn menu_key<S>(
     rows: &[Row],
     hands: &Hands<S>,
 ) -> bool {
+    if let Some(before) = &hands.before_keys
+        && before(s, ev, tx)
+    {
+        return true;
+    }
     let focused = tx.focused().and_then(|k| rows.iter().find(|r| r.key == k));
     if let Some(dismiss) = &hands.dismiss
         && non_modal_key(s, ev, tx, focused.is_some(), dismiss)

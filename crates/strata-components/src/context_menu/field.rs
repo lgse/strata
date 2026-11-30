@@ -319,6 +319,7 @@ impl<S: 'static, F: Copy + PartialEq + 'static> FieldMenu<S, F> {
             keeps_text_selection: false,
             scroll_bars: vec![scroll_bar],
             look,
+            before_keys: None,
             on_select: Rc::new(move |s: &mut S, path: &[usize], tx: &mut Tx| {
                 let command = path.first().and_then(|&i| commands.get(i)).map(|c| c.0);
                 if let Some(c) = command {

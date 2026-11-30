@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Drag, El, KeyEvent, Phase, PointerEvent, Tx, row, text};
+use rune::{Drag, El, Key, KeyEvent, Mods, Phase, PointerEvent, Tx, row, text};
 use strata_components::{
     context_menu::{ContextMenu, ContextMenuState, MenuIntent, MenuTarget, menu_chord},
     contract::Point,
@@ -8,8 +8,11 @@ use strata_components::{
 };
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
-    Keys,
-    bindings::{CONTEXT_MENU, HISTORY_BACK, HISTORY_FORWARD, PARENT_FOLDER},
+    Keys, Modifiers,
+    bindings::{
+        BACKSPACE, CONTEXT_MENU, DOWN, HISTORY_BACK, HISTORY_FORWARD, LEFT, PARENT_FOLDER, RIGHT,
+        UP,
+    },
 };
 use strata_kit::icons::IconName;
 
@@ -284,6 +287,35 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
     shell::settle(app, tx);
 }
 
+const DISMISS_MODIFIERS: Modifiers = Modifiers::SHIFT_MASK.union(Modifiers::SUPER_MASK);
+
+/// Backspace closes the history menu and vim keys move between its items.
+fn history_menu_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let at = Situation::of(app, tx);
+    let press = commands::read(app, event, &at, tx);
+    if press.is(BACKSPACE.ignoring(DISMISS_MODIFIERS)) {
+        if !tx.key_repeat() && app.pane_header.menu.close().is_some() {
+            closed(app);
+        }
+        return true;
+    }
+    let arrow = if press.is(DOWN.alternates()) {
+        Some(Key::Down)
+    } else if press.is(UP.alternates()) {
+        Some(Key::Up)
+    } else {
+        None
+    };
+    if let Some(key) = arrow {
+        tx.send_key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        return true;
+    }
+    press.is(LEFT.alternates()) || press.is(RIGHT.alternates())
+}
+
 /// The history's surfaces, in the layer while it is open.
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let menu = ContextMenu::new(
@@ -292,6 +324,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         |app: &mut App| &mut app.pane_header.menu,
     )
     .name(tr("Back history"))
+    .before_keys(history_menu_key)
     .on_intent(chosen)
     .on_dismiss(|app: &mut App, _| closed(app))
     .build(app, &app.look, frame.layer);

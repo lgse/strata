@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-09
 title: "Back-history menu does not close on `Backspace` or support vim focus keys (`j`/`k`)"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -51,3 +51,11 @@ When the Back-history menu is open in List or Icons view, pressing `Backspace` d
    - `Key::Backspace` (no modifiers) dismisses the back-history menu cleanly and restores focus.
    - `j` / `k` move focus to the next / previous menu item (respecting `tenxer_mode` / focus-navigation rules as in `main`'s `install_menu_keys`).
 2. Add tests in `crates/strata-app/src/pane_header/tests.rs` opening the back-history menu, moving with `j`/`k`, and closing with `Backspace`.
+
+## Resolution
+
+- Added an opt-in `ContextMenu::before_keys` hook in `crates/strata-components/src/context_menu/` (`menu.rs`, `view.rs`) so callers can intercept keys before the menu's default key handler without leaking application keymap policy into `strata-components`.
+- Wired `history_menu_key` via `ContextMenu::before_keys` in `crates/strata-app/src/pane_header/mod.rs`:
+  - `BACKSPACE` (tolerating `Shift` and `Super`, matching `main`'s `install_menu_keys`) dismisses the back-history menu cleanly, clears held-press swallow state, returns focus via Rune's modal focus return, and consumes the key so it never triggers Back or Parent navigation.
+  - `DOWN.alternates()` (`j`) and `UP.alternates()` (`k`) dispatch synthetic `Key::Down` / `Key::Up` events for focus navigation through history entries (and `LEFT.alternates()` / `RIGHT.alternates()` are consumed as no-ops), following the active keymap's structural arrow alternates.
+- Added behavioral offscreen tests in `crates/strata-app/src/pane_header/tests.rs` (both List and Icons views, keyboard- and pointer-opened menus) and `crates/strata-components/src/context_menu/tests.rs`.
