@@ -16,7 +16,7 @@ use strata_components::{
         dnd::{DropAction, DropOffer, Dropped},
     },
     rename::{By, Initial, Polled},
-    scroll::AutoscrollSettings,
+    scroll::{Autoscroll, AutoscrollSettings},
 };
 use strata_core::{
     i18n::tr,
@@ -30,7 +30,7 @@ use crate::{
     commands::{self, On},
     events::{self, Change},
     filter,
-    listing::{Column, Words},
+    listing::{Column, Load, Words},
     menus::{self, Request},
     pane::{Applied, Pane},
     pane_header, rename, shell,
@@ -143,6 +143,8 @@ pub(crate) trait SinglePane: 'static {
     fn single(app: &App) -> &Single;
 
     fn single_mut(app: &mut App) -> &mut Single;
+
+    fn autoscroll(app: &App) -> &Autoscroll;
 
     fn fills_mut(app: &mut App) -> &mut crate::fills::Fills;
 
@@ -468,8 +470,9 @@ pub(crate) fn listen<V: SinglePane>(setup: &Setup<'_>) -> Option<Listener<App>> 
             strata_fs::app::BrowserEvent::NavigationStarting { history } => {
                 let history = *history;
                 heard.then(move |app: &mut App, tx: &mut Tx| {
+                    let stopped = V::autoscroll(app).stop_now(tx);
                     focus::leave::<V>(app, history, tx);
-                    false
+                    stopped
                 });
             }
             strata_fs::app::BrowserEvent::FolderCountsInvalidated => {
@@ -517,11 +520,19 @@ pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -
     let relocated = single.pane.take_relocated_thumbnails();
     // A folder back at its remembered position arms no first visit.
     single.first_visit.follow(applied, &single.pane);
+    let listing_gone = matches!(applied, Applied::Entered | Applied::Returned)
+        || single
+            .pane
+            .listing()
+            .is_none_or(|listing| matches!(listing.load(), Load::Failed(_)) || listing.is_empty());
     let arrived = !transient
         && single.pane.depth().is_some()
         && matches!(applied, Applied::Entered | Applied::Returned);
     for (from, to) in relocated {
         app.window.thumbnails_mut().relocate(from, to);
+    }
+    if listing_gone {
+        V::autoscroll(app).stop_now(tx);
     }
     if arrived {
         focus::arrive::<V>(app, tx);

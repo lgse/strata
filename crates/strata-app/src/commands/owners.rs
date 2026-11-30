@@ -109,9 +109,11 @@ impl Situation {
         self.focused.as_deref()
     }
 
-    /// Whether no element has it.
+    /// Whether no element has it, or only the pointer-only autoscroll shield does (which is
+    /// unfocusable and sits in a modal layer outside `rune_kit::root`'s `on_key` chain).
     pub(super) fn nowhere(&self) -> bool {
         self.focused.is_none()
+            || self.focused.as_deref() == Some(strata_components::scroll::autoscroll::SHIELD)
     }
 
     pub(crate) fn in_view(&self) -> bool {

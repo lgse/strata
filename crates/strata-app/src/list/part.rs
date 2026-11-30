@@ -8,7 +8,7 @@ use std::{
 };
 
 use rune::Tx;
-use strata_components::contract::EntrySource;
+use strata_components::{contract::EntrySource, scroll::Autoscroll};
 use strata_fs::app::VisibleDepths;
 
 use super::{List, VIEW, view};
@@ -68,6 +68,10 @@ impl SinglePane for List {
 
     fn single_mut(app: &mut App) -> &mut Single {
         &mut app.list.single
+    }
+
+    fn autoscroll(app: &App) -> &Autoscroll {
+        app.list.autoscroll()
     }
 
     fn fills_mut(app: &mut App) -> &mut crate::fills::Fills {

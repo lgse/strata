@@ -11,6 +11,7 @@ use strata_fs::app::VisibleDepths;
 use strata_components::{
     contract::{EntryId, EntrySource},
     icons_grid::IconsGrid,
+    scroll::Autoscroll,
     thumbnails::ThumbnailStore,
 };
 
@@ -82,6 +83,10 @@ impl SinglePane for Icons {
 
     fn single_mut(app: &mut App) -> &mut Single {
         &mut app.icons.single
+    }
+
+    fn autoscroll(app: &App) -> &Autoscroll {
+        app.icons.autoscroll()
     }
 
     fn fills_mut(app: &mut App) -> &mut crate::fills::Fills {
