@@ -139,6 +139,16 @@ fn load_finished_reload_failure_and_replay_track_truncated_state() {
         "ColumnReloaded clears truncated while reloading"
     );
 
+    let reloading = read(&BrowserEvent::ColumnReloading { depth: 0 }, &browser, &ids);
+    assert!(
+        matches!(
+            reloading.changes.as_slice(),
+            [Change::Reloading { depth: 0 }]
+        ),
+        "ColumnReloading emits Change::Reloading for that depth, got {:?}",
+        reloading.changes
+    );
+
     let failed = read(
         &BrowserEvent::LoadFailed {
             depth: 0,

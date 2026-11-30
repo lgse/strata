@@ -118,7 +118,7 @@ impl Restore {
 }
 
 /// Whether `column` finished reading its folder: listed, not loading, not failed.
-fn listed(column: &Column) -> bool {
+pub(super) fn listed(column: &Column) -> bool {
     !column.is_loading() && *column.load() == Load::Listed
 }
 

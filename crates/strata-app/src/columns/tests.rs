@@ -22,6 +22,7 @@ mod history;
 mod keys;
 mod letters;
 mod moved;
+mod refresh;
 mod rename;
 mod saved;
 mod thumbs;

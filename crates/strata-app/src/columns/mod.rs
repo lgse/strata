@@ -385,6 +385,7 @@ impl Columns {
                 marks,
                 ..
             } => self.loaded(depth, (load, truncated), &marks, hands),
+            Change::Reloading { depth } => self.reload(depth, hands.tx),
             Change::Busy { depth, busy } => {
                 if let Some(column) = self.listings.columns.get_mut(depth) {
                     column.set_busy(busy);
@@ -403,25 +404,80 @@ impl Columns {
                     self.settle(depth, marks, hands);
                 }
             }
-            Change::Selection {
-                depth,
-                marks,
-                active,
-                reveal,
-                landed,
-            } => {
-                self.adopt(depth, &marks);
-                self.activate(active, hands);
-                if reveal {
-                    self.reveal_cursor(depth, hands.tx);
-                }
-                if let Some(landed) = landed {
-                    self.mirror
-                        .follow(hands.browser, depth, landed.position, landed.by_removal);
-                }
-            }
+            selection @ Change::Selection { .. } => self.selected(selection, hands),
             // `apply` took the rest.
             _ => {}
+        }
+    }
+
+    fn reload(&mut self, depth: usize, tx: &mut Tx) {
+        if self.listings.hits_at(depth) {
+            return;
+        }
+        let Some(listing) = self
+            .listings
+            .columns
+            .get(depth)
+            .filter(|column| !column.is_loading() && *column.load() == Load::Listed)
+        else {
+            return;
+        };
+        let Some(key) = self.state.column_key(depth) else {
+            return;
+        };
+        let Some(column) = self.state.column_mut(depth) else {
+            return;
+        };
+        if column.collection.restore_pending() {
+            return;
+        }
+        let position = column.collection.position(listing);
+        let keyboard = column.collection.keyboard_mode();
+        let _ = column
+            .collection
+            .enter(&key, listing, Some(&position), Listing::Loading, tx);
+        if keyboard {
+            column.collection.keyboard_moved();
+        }
+        let held = Held::of(&column.collection);
+        if let Some(slot) = self.held.get_mut(depth) {
+            *slot = held;
+        }
+    }
+
+    fn selected(&mut self, selection: Change, hands: &mut Hands<'_>) {
+        let Change::Selection {
+            depth,
+            marks,
+            active,
+            reveal,
+            explicit,
+            landed,
+        } = selection
+        else {
+            return;
+        };
+        let pending = self
+            .state
+            .column(depth)
+            .is_some_and(|column| column.collection.restore_pending());
+        if pending {
+            if !explicit {
+                self.activate(active, hands);
+                return;
+            }
+            if let Some(column) = self.state.column_mut(depth) {
+                column.collection.cancel_restore();
+            }
+        }
+        self.adopt(depth, &marks);
+        self.activate(active, hands);
+        if reveal {
+            self.reveal_cursor(depth, hands.tx);
+        }
+        if let Some(landed) = landed {
+            self.mirror
+                .follow(hands.browser, depth, landed.position, landed.by_removal);
         }
     }
 
@@ -568,7 +624,20 @@ impl Columns {
     fn settle(&mut self, depth: usize, marks: &Marks, hands: &mut Hands<'_>) {
         let before = self.cursor(depth);
         let unpublished = self.held.get(depth) != Some(&self.held_now(depth));
-        self.sync_by(depth, handover::settle_rule, hands.tx);
+        let restoring = self
+            .state
+            .column(depth)
+            .is_some_and(|column| column.collection.restore_pending());
+        let rule = match restoring {
+            true => handover::sync_rule,
+            false => handover::settle_rule,
+        };
+        self.sync_by(depth, rule, hands.tx);
+        let still_pending = self
+            .state
+            .column(depth)
+            .is_some_and(|column| column.collection.restore_pending());
+        let restored = restoring && !still_pending;
         let placed = self
             .state
             .column(depth)
@@ -577,7 +646,9 @@ impl Columns {
         // via `Pending::First` (or already handed to the browser) before `LoadFinished` drained.
         let stale_empty = self.is_stale_empty(depth, before, marks)
             && has_live_cursor(depth, unpublished, hands.browser);
-        if !placed && !stale_empty {
+        if restored {
+            self.adopt(depth, marks);
+        } else if !still_pending && !placed && !stale_empty {
             self.adopt_settled_marks(depth, before, marks);
         }
         if let Some(column) = self.listings.columns.get(depth) {

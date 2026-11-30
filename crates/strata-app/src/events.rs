@@ -82,6 +82,10 @@ pub(crate) enum Change {
         marks: Marks,
         grouping: Option<ViewPreferences>,
     },
+    /// A column is about to clear and read its folder again; views capture its position first.
+    Reloading {
+        depth: usize,
+    },
     Busy {
         depth: usize,
         busy: bool,
@@ -101,6 +105,8 @@ pub(crate) enum Change {
         active: Option<usize>,
         /// The browser asks for the cursor's row to be shown.
         reveal: bool,
+        /// Explicit selection/reveal (`SelectionSetChanged { take_focus: true }`) that overrides a pending restore.
+        explicit: bool,
         landed: Option<Landed>,
     },
     Moved {
@@ -144,7 +150,7 @@ pub(crate) fn replay(browser: &Browser, ids: &Ids) -> Read {
         reader.replay_column(depth, snapshot);
     }
     if let Some(active) = browser.active_depth() {
-        reader.selection(active, true, None);
+        reader.selection(active, true, false, None);
     }
     Read {
         changes: reader.changes,
@@ -267,12 +273,13 @@ impl Reader<'_> {
         });
     }
 
-    fn selection(&mut self, depth: usize, reveal: bool, landed: Option<Landed>) {
+    fn selection(&mut self, depth: usize, reveal: bool, explicit: bool, landed: Option<Landed>) {
         self.changes.push(Change::Selection {
             depth,
             marks: self.marks(depth),
             active: self.browser.active_depth(),
             reveal,
+            explicit,
             landed,
         });
     }
@@ -447,6 +454,9 @@ impl Reader<'_> {
                     busy: false,
                 });
             }
+            BrowserEvent::ColumnReloading { depth } => {
+                self.changes.push(Change::Reloading { depth: *depth });
+            }
             // The column has been emptied and its folder is being read again.
             BrowserEvent::ColumnReloaded { depth } => {
                 self.loaded(*depth, Load::Loading, false);
@@ -486,7 +496,7 @@ impl Reader<'_> {
                         position,
                         by_removal: *triggered_by_removal,
                     });
-                self.selection(*depth, position.is_some(), landed);
+                self.selection(*depth, position.is_some(), false, landed);
             }
             BrowserEvent::SelectionSetChanged {
                 depth, take_focus, ..
@@ -502,7 +512,7 @@ impl Reader<'_> {
                     });
                 let reveal =
                     *take_focus || (self.browser.active_depth() == Some(*depth) && !camera_loading);
-                self.selection(*depth, reveal, None);
+                self.selection(*depth, reveal, *take_focus, None);
             }
             _ => {}
         }

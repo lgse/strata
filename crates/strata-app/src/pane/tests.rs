@@ -164,6 +164,7 @@ fn after_a_column_closes_the_browsers_cursor_is_adopted_in_the_column_shown() {
         },
         active: Some(1),
         reveal: true,
+        explicit: false,
         landed: None,
     });
 
@@ -466,5 +467,173 @@ fn a_restored_cursor_whose_entry_went_with_no_browser_cursor_falls_back_to_the_f
     );
     let selection = &fixture.pane.collection().selection;
     assert_eq!(selection.cursor(), Some(a));
+    assert!(selection.selected_ids(fixture.pane.source()).is_empty());
+}
+
+#[test]
+fn reloading_arms_pending_restore_and_preserves_selection_anchor_and_keyboard_mode() {
+    let mut fixture = Fixture::new();
+    let folder = location(0);
+    fixture.visit(&folder, &["a.txt", "b.txt", "c.txt"]);
+    let id = |fixture: &Fixture, name: &str| {
+        fixture
+            .ids
+            .of(&folder.child(std::ffi::OsStr::new(name)).expect("a child"))
+    };
+    let (a, b, c) = (
+        id(&fixture, "a.txt"),
+        id(&fixture, "b.txt"),
+        id(&fixture, "c.txt"),
+    );
+    let (source, collection) = fixture.pane.parts_mut();
+    let _ = collection.selection.restore(&Position {
+        cursor: Some(b),
+        anchor: Some(c),
+        selected: vec![b, c],
+        ..Position::default()
+    });
+    collection.note_selection(source);
+    collection.keyboard_moved();
+
+    assert_eq!(
+        fixture.apply(Change::Reloading { depth: 0 }),
+        Applied::Within
+    );
+    assert!(
+        fixture.pane.collection().restore_pending(),
+        "Reloading arms pending restore before ColumnReloaded clears rows"
+    );
+    assert!(
+        fixture.pane.collection().keyboard_mode(),
+        "Reloading keeps keyboard mode"
+    );
+
+    // ColumnReloaded sets Load::Loading and clears rows; a burst Reloading keeps the first capture.
+    fixture.apply(Change::Loaded {
+        depth: 0,
+        load: Load::Loading,
+        truncated: false,
+        marks: Marks::default(),
+        grouping: None,
+    });
+    fixture.apply(Change::Rows {
+        depth: 0,
+        edit: Edit::Replace(Vec::new()),
+        marks: Some(Marks::default()),
+        grouping: None,
+    });
+    fixture.apply(Change::Reloading { depth: 0 });
+    assert!(
+        fixture.pane.collection().restore_pending(),
+        "burst Reloading preserves pending restore"
+    );
+
+    // Mid-load rows + non-explicit SelectionSetChanged must not drop pending restore.
+    let rows = ["a.txt", "b.txt", "c.txt"]
+        .iter()
+        .map(|name| Row::of(&file(&folder, name), &fixture.ids))
+        .collect();
+    fixture.apply(Change::Rows {
+        depth: 0,
+        edit: Edit::Replace(rows),
+        marks: Some(Marks {
+            cursor: Some(a),
+            selected: vec![a],
+            ..Marks::default()
+        }),
+        grouping: None,
+    });
+    fixture.apply(Change::Selection {
+        depth: 0,
+        marks: Marks {
+            cursor: Some(a),
+            selected: vec![a],
+            ..Marks::default()
+        },
+        active: Some(0),
+        reveal: true,
+        explicit: false,
+        landed: None,
+    });
+    assert!(
+        fixture.pane.collection().restore_pending(),
+        "background Selection during reload keeps pending restore until Load::Listed"
+    );
+
+    fixture.apply(Change::Loaded {
+        depth: 0,
+        load: Load::Listed,
+        truncated: false,
+        marks: Marks {
+            cursor: Some(b),
+            anchor: Some(c),
+            selected: vec![b, c],
+            provisional: false,
+        },
+        grouping: None,
+    });
+    let collection = fixture.pane.collection();
+    assert!(!collection.restore_pending());
+    assert!(collection.keyboard_mode());
+    assert_eq!(collection.selection.cursor(), Some(b));
+    assert_eq!(collection.selection.anchor(), Some(c));
+    assert_eq!(
+        collection.selection.selected_ids(fixture.pane.source()),
+        [b, c]
+    );
+}
+
+#[test]
+fn reloading_when_selected_entry_vanished_falls_back_to_browser_neighbour() {
+    let mut fixture = Fixture::new();
+    let folder = location(0);
+    fixture.visit(&folder, &["a.txt", "b.txt", "c.txt"]);
+    let id = |fixture: &Fixture, name: &str| {
+        fixture
+            .ids
+            .of(&folder.child(std::ffi::OsStr::new(name)).expect("a child"))
+    };
+    let (b, c) = (id(&fixture, "b.txt"), id(&fixture, "c.txt"));
+    fixture.pane.select_only(0, b);
+
+    fixture.apply(Change::Reloading { depth: 0 });
+    fixture.apply(Change::Loaded {
+        depth: 0,
+        load: Load::Loading,
+        truncated: false,
+        marks: Marks::default(),
+        grouping: None,
+    });
+    fixture.apply(Change::Rows {
+        depth: 0,
+        edit: Edit::Replace(Vec::new()),
+        marks: Some(Marks::default()),
+        grouping: None,
+    });
+
+    // b.txt was removed externally before F5; browser picks neighbour c.txt as reload_cursor.
+    let rows = ["a.txt", "c.txt"]
+        .iter()
+        .map(|name| Row::of(&file(&folder, name), &fixture.ids))
+        .collect();
+    fixture.apply(Change::Rows {
+        depth: 0,
+        edit: Edit::Replace(rows),
+        marks: Some(Marks::default()),
+        grouping: None,
+    });
+    fixture.apply(Change::Loaded {
+        depth: 0,
+        load: Load::Listed,
+        truncated: false,
+        marks: Marks {
+            cursor: Some(c),
+            ..Marks::default()
+        },
+        grouping: None,
+    });
+
+    let selection = &fixture.pane.collection().selection;
+    assert_eq!(selection.cursor(), Some(c));
     assert!(selection.selected_ids(fixture.pane.source()).is_empty());
 }

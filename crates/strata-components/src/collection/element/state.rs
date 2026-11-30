@@ -310,7 +310,9 @@ impl CollectionState {
             return changed;
         }
         let changed = self.selection.sync(source, rule);
-        if let Some(index) = self.selection.cursor_index(source) {
+        if self.pending.is_none()
+            && let Some(index) = self.selection.cursor_index(source)
+        {
             tx.keep_on_screen(line_path(scope, source, index, self.per_line.get()));
         }
         self.note_unless_banding(source);

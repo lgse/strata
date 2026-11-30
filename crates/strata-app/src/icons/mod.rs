@@ -132,3 +132,6 @@ impl Icons {
         self.grid.synced_step()
     }
 }
+
+#[cfg(test)]
+mod tests;
