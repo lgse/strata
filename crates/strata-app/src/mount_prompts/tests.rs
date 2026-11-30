@@ -475,6 +475,21 @@ fn location_input_credentials_are_one_shot_and_fallback_prompt_matches_scheme() 
     assert_eq!(user_only, "sftp://alice@host/home");
     assert!(none.is_none());
 
+    let (domain_user, domain_none) =
+        credentials_from_location_input("smb://DOMAIN;alice@corp.local/share").expect("valid URI");
+    assert_eq!(domain_user, "smb://DOMAIN;alice@corp.local/share");
+    assert!(domain_none.is_none());
+
+    let (domain_sanitized, domain_creds) =
+        credentials_from_location_input("smb://DOMAIN;alice:secret@corp.local/share")
+            .expect("valid URI");
+    assert_eq!(domain_sanitized, "smb://DOMAIN;alice@corp.local/share");
+    let domain_creds = domain_creds.expect("embedded SMB domain password extracted");
+    assert_eq!(domain_creds.domain, "DOMAIN");
+    assert_eq!(domain_creds.username, "alice");
+    assert_eq!(domain_creds.password, "secret");
+    assert_eq!(domain_creds.save, gio::PasswordSave::Never);
+
     let smb_details =
         MountPromptDetails::fallback(&strata_core::model::Location::uri("smb://host/share"));
     assert!(

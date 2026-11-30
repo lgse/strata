@@ -87,7 +87,9 @@ fn uri_entries_keep_roots_and_reject_secrets_and_transients() {
             StoredTab::from(KIND_URI, "recent:///"),
             StoredTab::from(KIND_URI, "smb://fileserver/share"),
             StoredTab::from(KIND_URI, "smb://user@fileserver/share"),
+            StoredTab::from(KIND_URI, "smb://DOMAIN;alice@fileserver/share"),
             StoredTab::from(KIND_URI, "smb://user:secret@fileserver/share"),
+            StoredTab::from(KIND_URI, "smb://DOMAIN;alice:secret@fileserver/share"),
             StoredTab::from(KIND_URI, "trash:///some-deleted-file"),
             StoredTab::from(KIND_URI, "recent:///some-recent-file"),
             StoredTab::from(KIND_URI, "gphoto2://camera"),
@@ -107,6 +109,7 @@ fn uri_entries_keep_roots_and_reject_secrets_and_transients() {
             Location::uri("recent:///"),
             Location::uri("smb://fileserver/share"),
             Location::uri("smb://user@fileserver/share"),
+            Location::uri("smb://DOMAIN;alice@fileserver/share"),
         ]
     );
     assert_eq!(restored.active, 3);

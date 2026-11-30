@@ -599,12 +599,24 @@ fn location_input_rejects_uris_with_an_embedded_password() {
     for uri in [
         "smb://user:secret@host/share",
         "smb://user;password=secret@host/share",
+        "smb://DOMAIN;alice:secret@corp.local/share",
+        "smb://DOMAIN;alice%3Asecret@corp.local/share",
+        "sftp://alice;auth=secret@host/path",
     ] {
         assert_eq!(
             browser.navigate_input(uri),
-            Err(LocationValidationError::EmbeddedCredential)
+            Err(LocationValidationError::EmbeddedCredential),
+            "{uri}"
         );
         assert_eq!(browser.active_location(), Some(Location::local("/fixture")));
+    }
+
+    for uri in [
+        "smb://DOMAIN;alice@corp.local/share",
+        "smb://DOMAIN;bob@corp.local/share",
+    ] {
+        assert_eq!(browser.navigate_input(uri), Ok(()), "{uri}");
+        assert_eq!(browser.active_location(), Some(Location::uri(uri)));
     }
 }
 

@@ -330,6 +330,31 @@ fn uri_parents_strip_credentials_and_preserve_non_ascii_and_non_dns_hosts() {
             "smb://büro.local/share",
         ),
         (
+            "smb://DOMAIN;alice@corp.local/share/sub",
+            "smb://DOMAIN;alice@corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;alice@corp.local/share",
+            "smb://DOMAIN;alice@corp.local",
+        ),
+        (
+            "smb://DOMAIN;alice@büro.local/share/sub",
+            "smb://DOMAIN;alice@büro.local/share",
+        ),
+        (
+            "smb://DOMAIN;alice:secret@corp.local/share/sub",
+            "smb://corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;alice%3Asecret@corp.local/share/sub",
+            "smb://corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;password=secret@corp.local/share/sub",
+            "smb://corp.local/share",
+        ),
+        ("sftp://alice;auth=secret@host/dir/file", "sftp://host/dir"),
+        (
             "sftp://user:secret@[::1]:2222/dir/file",
             "sftp://[::1]:2222/dir",
         ),
@@ -562,6 +587,63 @@ fn display_paths_hide_remote_credentials_but_preserve_usernames() {
         Location::uri("smb://alice@host/share").display_path(),
         "smb://alice@host/share"
     );
+    assert_eq!(
+        Location::uri("smb://DOMAIN;alice@corp.local/share").display_path(),
+        "smb://DOMAIN;alice@corp.local/share"
+    );
+    assert_eq!(
+        Location::uri("smb://DOMAIN;bob@corp.local/share").display_path(),
+        "smb://DOMAIN;bob@corp.local/share"
+    );
+    for (uri, expected) in [
+        (
+            "smb://DOMAIN;alice:secret@corp.local/share",
+            "smb://corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;alice%3Asecret@corp.local/share",
+            "smb://corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;alice;foo=bar@corp.local/share",
+            "smb://corp.local/share",
+        ),
+        (
+            "smb://DOMAIN;password=secret@corp.local/share",
+            "smb://corp.local/share",
+        ),
+        ("sftp://alice;auth=secret@host/path", "sftp://host/path"),
+        ("dav://user;token=xyz@host/path", "dav://host/path"),
+    ] {
+        assert_eq!(Location::uri(uri).display_path(), expected, "{uri}");
+    }
+    for (uri, expected_credentials) in [
+        ("smb://DOMAIN;alice@corp.local/share", false),
+        ("SMB://DOMAIN;alice@corp.local/share", false),
+        ("smb://DOMAIN;bob@corp.local/share", false),
+        ("smb://DOMAIN;alice:secret@corp.local/share", true),
+        ("smb://DOMAIN;alice%3Asecret@corp.local/share", true),
+        ("smb://DOMAIN;alice:@corp.local/share", true),
+        ("smb://DOMAIN;alice;foo=bar@corp.local/share", true),
+        ("smb://DOMAIN;password=secret@corp.local/share", true),
+        ("smb://DOMAIN;@corp.local/share", true),
+        ("smb://;alice@corp.local/share", true),
+        ("smb://DOMAIN:pw;alice@corp.local/share", true),
+        ("sftp://alice;foo=bar@host/dir", true),
+        ("sftp://alice;bob@host/dir", true),
+        ("dav://user;token=xyz@host/path", true),
+    ] {
+        let parsed = gio::glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS | gio::glib::UriFlags::NON_DNS)
+            .unwrap_or_else(|error| panic!("valid URI {uri}: {error}"));
+        assert_eq!(
+            uri_contains_credentials(&parsed),
+            expected_credentials,
+            "{uri} (user={:?}, password={:?}, auth_params={:?})",
+            parsed.user(),
+            parsed.password(),
+            parsed.auth_params(),
+        );
+    }
     for (uri, displayed) in [
         ("trash:///caf%E9.txt", "trash:///caf%E9.txt"),
         ("smb://host/caf%C3%A9", "smb://host/café"),
