@@ -3,12 +3,14 @@
 //! `strata --unlock-volume DEVICE`: unlocks the encrypted volume a udiskie hook names.
 
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use gio::prelude::*;
 use strata_core::i18n::tr;
+use strata_fs::app::BrowserEvent;
 
 use super::{
     crypto::{
@@ -22,6 +24,7 @@ use crate::{
     App,
     error_dialog::{self, Error},
     shell,
+    slots::WeakLater,
 };
 
 /// How long a device the hook announced may take to reach the volume monitor.
@@ -123,9 +126,49 @@ enum Found {
     Volume(gio::Volume),
     PasswordDrive(gio::Drive),
     NotEncrypted,
+    #[cfg(test)]
+    TestAction(Box<dyn FnOnce(&mut App)>),
+}
+
+#[cfg(test)]
+type LookupFn = Box<dyn FnMut(&UnlockTarget) -> Option<Found>>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LOOKUP: std::cell::RefCell<Option<LookupFn>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+struct TestLookupGuard;
+
+#[cfg(test)]
+impl Drop for TestLookupGuard {
+    fn drop(&mut self) {
+        TEST_LOOKUP.with(|slot| {
+            let _ = slot.borrow_mut().take();
+        });
+    }
+}
+
+#[cfg(test)]
+fn override_lookup(
+    lookup: impl FnMut(&UnlockTarget) -> Option<Found> + 'static,
+) -> TestLookupGuard {
+    TEST_LOOKUP.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(lookup));
+    });
+    TestLookupGuard
 }
 
 fn find(target: &UnlockTarget) -> Option<Found> {
+    #[cfg(test)]
+    {
+        let overridden =
+            TEST_LOOKUP.with(|slot| slot.borrow_mut().as_mut().map(|lookup| lookup(target)));
+        if let Some(found) = overridden {
+            return found;
+        }
+    }
     let monitor = gio::VolumeMonitor::get();
     let volumes = monitor.volumes();
     let drives = orphaned_password_drives(&volumes, &monitor.connected_drives());
@@ -172,16 +215,47 @@ fn apply(app: &mut App, found: Option<Found>) {
             unlock::start_password_drive(app, id, drive);
         }
         Some(Found::NotEncrypted) => tell(app, tr("This is not an encrypted volume")),
+        #[cfg(test)]
+        Some(Found::TestAction(action)) => action(app),
         None => tell(app, tr("The encrypted volume was not found")),
     }
 }
 
-/// Unlocks `target` in this window once the volume monitor shows it.
-pub(crate) fn begin(app: &mut App, target: UnlockTarget) {
+fn schedule_if_live(later: WeakLater<App>, start: impl FnOnce(WeakLater<App>) + 'static) {
+    glib::idle_add_local_once(move || {
+        if later.is_live() {
+            start(later);
+        }
+    });
+}
+
+/// Defers `start` until the window's initial folder emits its first `BrowserEvent::Reset`
+/// so unlock dialogs never race ahead of initial startup.
+fn after_first_folder(app: &App, start: impl FnOnce(WeakLater<App>) + 'static) {
     let later = shell::window_later(app).downgrade();
+    if app.browser.active_location().is_some() {
+        schedule_if_live(later, start);
+        return;
+    }
+    let start = Cell::new(Some(start));
+    app.browser.observe(move |event| {
+        if !matches!(event, BrowserEvent::Reset) {
+            return;
+        }
+        let Some(start) = start.take() else {
+            return;
+        };
+        schedule_if_live(later.clone(), start);
+    });
+}
+
+fn spawn_lookup(later: WeakLater<App>, target: UnlockTarget) {
     glib::MainContext::default().spawn_local(async move {
         let started = Instant::now();
         let found = loop {
+            if !later.is_live() {
+                return;
+            }
             let found = find(&target);
             if found.is_some() || started.elapsed() >= APPEARANCE_WAIT {
                 break found;
@@ -201,6 +275,11 @@ pub(crate) fn begin(app: &mut App, target: UnlockTarget) {
             });
         }
     });
+}
+
+/// Unlocks `target` in this window once the initial folder opens and the volume monitor shows it.
+pub(crate) fn begin(app: &mut App, target: UnlockTarget) {
+    after_first_folder(app, move |later| spawn_lookup(later, target));
 }
 
 #[cfg(test)]

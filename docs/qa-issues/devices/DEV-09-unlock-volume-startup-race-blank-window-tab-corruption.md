@@ -1,7 +1,7 @@
 ---
 id: DEV-09
 title: "`strata --unlock-volume` startup race can leave the window blank and corrupt saved tabs"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass1
@@ -61,3 +61,10 @@ Launching `strata --unlock-volume DEVICE` runs `tabs::session::queue_present_sta
 1. Add a dedicated non-persisted clean-tab startup helper in `crates/strata-app/src/shell/tabs/session.rs` (e.g., `queue_clean_start(app)`): keep `app.window.tabs.persist = false`, do not load `tabs.toml`, call `start_shown_tab(app, tx)` and `open_default_folder(app, shown_tab(app), tx)`.
 2. In `crates/strata-app/src/shell.rs:367-370` for `launch::Initial::Unlock(target)`, use `queue_clean_start(self)` and trigger `crate::sidebar::unlock_argument::begin(self, target)` only once the initial folder has started/emitted its first `BrowserEvent::Reset` (mirroring `main`'s `after_first_folder`).
 3. Add a hosted test in `crates/strata-app/src/sidebar/devices/unlock_argument/tests.rs` launching `Initial::Unlock` with `restore_tabs = true`, an existing `tabs.toml`, and an immediately-resolved target (both encrypted and non-encrypted), asserting that the default folder opens, the sidebar starts, and `tabs.toml` is not modified.
+
+## Resolution
+
+- Added `tabs::session::queue_clean_start` in `crates/strata-app/src/shell/tabs/session.rs` to start a single non-persisted tab (`persist = false`) at the default folder without reading or modifying `tabs.toml`, and switched `launch::Initial::Unlock` in `crates/strata-app/src/shell.rs` to use it.
+- Updated `sidebar::devices::unlock_argument::begin` to wait for the initial folder's first `BrowserEvent::Reset` before running the volume lookup, and to stop polling if the window closes early.
+- Updated `tabs::session::restore_session` to return `bool` so `start_plain` falls back to starting the shown tab and opening the default folder (without stealing modal focus) if a modal is already open.
+- Added hosted behavioral regression tests in `crates/strata-app/src/sidebar/devices/unlock_argument/tests.rs` and `crates/strata-app/src/shell/tabs/session/tests.rs`.

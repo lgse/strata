@@ -17,6 +17,21 @@ use super::{
 };
 use crate::slots::TabKey;
 
+pub(crate) fn queue_clean_start(app: &mut App) {
+    app.window.tabs.persist = false;
+    let later = app.window.events.later();
+    later.then(start_clean);
+    // Wakes the windowed host's embedded GLib loop so `pump` runs without waiting on input.
+    glib::idle_add_local_once(|| {});
+}
+
+fn start_clean(app: &mut App, tx: &mut Tx) -> bool {
+    app.window.tabs.persist = false;
+    start_shown_tab(app, tx);
+    open_default_folder(app, shown_tab(app), tx);
+    true
+}
+
 pub(crate) fn queue_plain_start(app: &mut App, restored: Option<RestoredSession>) {
     app.window.tabs.persist = true;
     let later = app.window.events.later();
@@ -45,8 +60,11 @@ pub(crate) fn start_plain(app: &mut App, restored: Option<RestoredSession>, tx: 
     if preferences(app).restore_tabs
         && let Some(session) = restored.filter(|session| !session.tabs.is_empty())
     {
-        restore_session(app, session, tx);
-        return true;
+        if restore_session(app, session, tx) {
+            return true;
+        }
+        // Restoring was skipped because a modal was already open; do not overwrite the saved session.
+        app.window.tabs.persist = false;
     }
     persist_session(app);
     start_shown_tab(app, tx);
@@ -59,12 +77,14 @@ fn start_shown_tab(app: &mut App, tx: &mut Tx) {
     for part in parts.active() {
         (part.tab_shown)(app, tx);
     }
-    give_back_the_keyboard(app, tx);
+    if !super::super::modal_open(app) {
+        give_back_the_keyboard(app, tx);
+    }
 }
 
-pub(crate) fn restore_session(app: &mut App, session: RestoredSession, tx: &mut Tx) {
+pub(crate) fn restore_session(app: &mut App, session: RestoredSession, tx: &mut Tx) -> bool {
     if session.tabs.is_empty() || super::super::modal_open(app) {
-        return;
+        return false;
     }
     app.window.tabs.restoring = true;
     let active = session.active.min(session.tabs.len() - 1);
@@ -84,6 +104,7 @@ pub(crate) fn restore_session(app: &mut App, session: RestoredSession, tx: &mut 
         start_shown_tab(app, tx);
     }
     app.window.tabs.restoring = false;
+    true
 }
 
 fn reopen_tab(app: &mut App, key: TabKey, location: Location, tx: &mut Tx) {
