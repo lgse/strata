@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-06
 title: "Header Appearance popover lacks a vertical scroll container and clips lower controls on short windows"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass2
@@ -60,3 +60,8 @@ The header **Appearance** popover is ~523 px tall and builds its body as a plain
 
 - Wrap the Appearance popover content in `crates/strata-app/src/appearance/popover.rs:178-196` (or inside the shared `Plain` popover shell) in a vertical `.scroll(ScrollSpec { stick_bottom: false })` container with `.min_h(0.0)` and `max_h` clamped to available viewport height so short windows and large `text_size` keep every control inside the rounded border and scrollable.
 - Add a layout test at `420×320` verifying `appearance-popover` contains a scrollable viewport and that scrolling reaches `appearance-hidden`.
+
+## Resolution
+
+- `Plain::build` (`crates/strata-app/src/popover.rs`) wraps popover content in `rune_kit::popover::fit_scroll` + `scroll_bar` with `.min_h(0.0)` under `popover::anchored` (`anchored_fit`), clips the scroll area to the surface's rounded border via `.clip_rounded(kit.radius.lg)`, and calls `tx.scroll_into_view_in(keys.surface, target)` alongside `tx.focus(target, true)` in both dialog and menu keyboard handlers so `Tab`/`Shift+Tab`/arrow navigation scrolls overflowed controls into view on short windows.
+- Added offscreen regression tests in `crates/strata-app/src/appearance/tests/popover.rs` covering `420×320` clipping, keyboard `Shift+Tab`/`Tab` scroll-into-view, wheel scrolling to click/toggle `appearance-hidden`, and zero vertical overflow at `1200×760` (`text_size = 13`).

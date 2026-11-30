@@ -702,3 +702,149 @@ fn large_text_size_fits_labels_and_scrolls_bottom_controls_into_view() {
         },
     );
 }
+
+fn element_of(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    host.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is drawn"))
+}
+
+fn assert_fully_visible_inside(el: &rune::ElementInfo, surface: [f32; 4], name: &str) {
+    assert!(
+        el.visible[3] >= el.rect[3] - 0.5
+            && el.visible[1] >= surface[1] - 0.5
+            && el.visible[1] + el.visible[3] <= surface[1] + surface[3] + 0.5,
+        "{name} visible {:?} (rect {:?}) must fit inside surface {surface:?}",
+        el.visible,
+        el.rect
+    );
+}
+
+#[test]
+fn short_window_clips_and_scrolls_appearance_popover_by_keyboard_and_wheel() {
+    in_columns(
+        "popover::short_window_clips_and_scrolls_appearance_popover_by_keyboard_and_wheel",
+        |mut host| {
+            let folder = fixture();
+            open_in_columns(&mut host, folder.path());
+            host.runtime().set_viewport((420.0, 320.0), 1.0);
+            idle(&mut host);
+
+            open_popover(&mut host);
+            assert_surface_and_texts_contained(&host, "appearance-popover", (420.0, 320.0));
+            let surface = rect_of(&host, "appearance-popover");
+
+            let scroll_area = element_of(&host, "appearance-popover-scroll-area");
+            assert!(
+                scroll_area.clips,
+                "popover scroll area must clip content inside rounded surface"
+            );
+            let viewport = host
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.path.contains("/appearance-popover/") && e.scroll_axes[1])
+                .expect("Appearance popover must contain a vertical scroll viewport");
+            assert!(
+                viewport.rect[1] + viewport.rect[3] <= surface[1] + surface[3] + 0.5,
+                "scroll viewport {:?} must stay within surface {surface:?}",
+                viewport.rect
+            );
+
+            // Initially scrolled to top: top row fits while lower controls are clipped inside.
+            assert_fully_visible_inside(
+                &element_of(&host, "appearance-columns"),
+                surface,
+                "appearance-columns",
+            );
+            for clipped_key in ["appearance-text-smaller", "appearance-hidden"] {
+                let clipped = element_of(&host, clipped_key);
+                assert!(
+                    clipped.visible[3] <= 0.5,
+                    "{clipped_key} must be clipped inside short popover before scrolling: {:?}",
+                    clipped.visible
+                );
+            }
+
+            // Shift+Tab wraps focus to Hidden files and scrolls it into view.
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Tab, shift);
+            assert_eq!(focused(&mut host).as_deref(), Some("appearance-hidden"));
+            let hidden = element_of(&host, "appearance-hidden");
+            assert!(
+                hidden.scrolled[1] > 0.0,
+                "Shift+Tab to Hidden files must scroll the popover down: {:?}",
+                hidden.scrolled
+            );
+            assert_fully_visible_inside(&hidden, surface, "appearance-hidden after Shift+Tab");
+
+            // Tab wraps back to Columns and scrolls it back into view at the top.
+            press(&mut host, Key::Tab, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("appearance-columns"));
+            assert_fully_visible_inside(
+                &element_of(&host, "appearance-columns"),
+                surface,
+                "appearance-columns after Tab wrap",
+            );
+
+            // Wheel scrolling reveals Hidden files inside the viewport so clicking toggles it.
+            for _ in 0..8 {
+                wheel_inside(&mut host, "appearance-popover", -200.0);
+            }
+            let hidden_after_wheel = element_of(&host, "appearance-hidden");
+            assert!(
+                hidden_after_wheel.scrolled[1] > 0.0,
+                "wheel must scroll Appearance popover on a 420x320 window"
+            );
+            assert_fully_visible_inside(
+                &hidden_after_wheel,
+                surface,
+                "appearance-hidden after wheel",
+            );
+            assert!(!host.app().browser().preferences().show_hidden);
+            click_visible(&mut host, "appearance-hidden");
+            wait_closed(&mut host, "clicking scrolled Hidden files at 420x320");
+            assert!(
+                host.app().browser().preferences().show_hidden,
+                "clicking scrolled Hidden files toggles show_hidden"
+            );
+        },
+    );
+}
+
+#[test]
+fn normal_window_fits_appearance_popover_without_vertical_overflow() {
+    in_columns(
+        "popover::normal_window_fits_appearance_popover_without_vertical_overflow",
+        |mut host| {
+            let folder = fixture();
+            open_in_columns(&mut host, folder.path());
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            idle(&mut host);
+
+            open_popover(&mut host);
+            assert_surface_and_texts_contained(&host, "appearance-popover", (1200.0, 760.0));
+            let surface = rect_of(&host, "appearance-popover");
+
+            for key in [
+                "appearance-columns",
+                "appearance-text-smaller",
+                "appearance-hidden",
+            ] {
+                let el = element_of(&host, key);
+                assert_eq!(el.scrolled[1], 0.0, "{key} starts unscrolled");
+                assert_fully_visible_inside(&el, surface, key);
+            }
+
+            wheel_inside(&mut host, "appearance-popover", -200.0);
+            assert_eq!(
+                element_of(&host, "appearance-hidden").scrolled[1],
+                0.0,
+                "default 1200x760 Appearance popover must not overflow vertically"
+            );
+        },
+    );
+}
