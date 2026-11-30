@@ -198,11 +198,6 @@ impl FileProviders {
         changed
     }
 
-    fn reset_for_reload(&mut self) -> bool {
-        self.open_menu.clear();
-        self.clear_all_presentations()
-    }
-
     fn update_presentations(&mut self, visible: &[(EntryId, String)]) -> bool {
         let mut changed = false;
         let mut seen_ids = HashSet::with_capacity(visible.len());
@@ -446,9 +441,15 @@ pub(crate) fn begin_menu(
     app.file_providers.open_menu.begin(key, built)
 }
 
+/// Stops watching the active context menu when it closes or is replaced by a non-provider menu.
+pub(crate) fn clear_menu(app: &mut App) {
+    app.file_providers.open_menu.clear();
+}
+
 /// Dispatches an activated `"provider:<idx>:<id>"` item from the context menu.
 pub(crate) fn activate_menu_action(app: &mut App, action: &str, tx: &mut Tx) {
     let Some(chosen) = app.file_providers.open_menu.take_activation(action) else {
+        app.file_providers.open_menu.clear();
         return;
     };
     let owner = app.file_providers.slot_id;
@@ -472,6 +473,24 @@ pub(crate) fn activate_menu_action(app: &mut App, action: &str, tx: &mut Tx) {
     }
 }
 
+fn reset_window_for_reload(app: &mut App) -> bool {
+    let cleared_presentations = app.file_providers.clear_all_presentations();
+    // Retain `open_menu.key` while the menu stays open so rediscovered providers repopulate it,
+    // while immediately stripping stale provider sections and leaf activations.
+    let cleared_menu = if app.menu.state.is_open() && app.file_providers.open_menu.key().is_some() {
+        let slot = app.menu.provider_slot();
+        app.file_providers.open_menu.refresh(
+            &mut app.menu.state,
+            slot,
+            (Vec::new(), HashMap::new()),
+        )
+    } else {
+        app.file_providers.open_menu.clear();
+        false
+    };
+    cleared_presentations || cleared_menu
+}
+
 /// Stops running providers and rediscovers registrations under the providers config directory.
 pub(crate) fn reload(app: &mut App) {
     let self_id = app.file_providers.slot_id;
@@ -482,10 +501,10 @@ pub(crate) fn reload(app: &mut App) {
         shared.live_windows()
     };
     SharedHub::start_timer(&app.file_providers.shared);
-    app.file_providers.reset_for_reload();
+    reset_window_for_reload(app);
     for (id, later) in others {
         if id != self_id {
-            later.then(|other, _| other.file_providers.reset_for_reload());
+            later.then(|other, _| reset_window_for_reload(other));
         }
     }
     crate::host::queues::wake_pending();

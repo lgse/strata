@@ -351,6 +351,7 @@ pub(crate) fn open_preview_text(app: &mut App, request: PreviewTextRequest, tx: 
         .map(|entry| entry.display_name.clone())
         .unwrap_or_else(|| tr("Preview"));
     crate::preview::arm_focus_handoff(app, tx);
+    crate::file_providers::clear_menu(app);
     app.menu.show_other(
         name,
         MenuTarget::Other(Rc::new(PreviewTextTarget {
@@ -392,6 +393,7 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
     if let MenuTarget::Other(other) = &target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
+        crate::file_providers::clear_menu(app);
         crate::preview::run_text_menu_action(
             app,
             &action,
@@ -406,6 +408,7 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         return;
     }
     if crate::custom_actions::is_menu_action(&action) {
+        crate::file_providers::clear_menu(app);
         crate::custom_actions::activate_menu_action(app, &action);
         return;
     }
@@ -413,6 +416,7 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         crate::file_providers::activate_menu_action(app, &action, tx);
         return;
     }
+    crate::file_providers::clear_menu(app);
     let depth = app.menu.depth();
     let on = match target.entry() {
         Some(id) => On::Row((depth, id)),
@@ -430,6 +434,7 @@ fn min_width(look: &strata_kit::look::Look) -> f32 {
 
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
+    crate::file_providers::clear_menu(app);
     if let MenuTarget::Other(other) = target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
