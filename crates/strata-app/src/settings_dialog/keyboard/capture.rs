@@ -146,6 +146,7 @@ fn captured(app: &mut App, press: &KeyPress, tx: &mut Tx) {
         end_to_add(app, tx);
         shell::saved(app).change(|s| s.keymap.set_bindings(map, command, Vec::new()));
         shell::live_keys(app);
+        crate::preview::sync_media_keys(app);
         return;
     }
     let keymap = shell::live_keys(app).keymap();
@@ -172,6 +173,7 @@ fn captured(app: &mut App, press: &KeyPress, tx: &mut Tx) {
         entry.push(binding);
         shell::saved(app).change(|s| s.keymap.set_bindings(map, command, entry));
         shell::live_keys(app);
+        crate::preview::sync_media_keys(app);
         return;
     }
     if let Some(capturing) = app.settings_dialog.keyboard.capture.as_mut() {

@@ -26,6 +26,7 @@ mod media;
 mod media_audio_sync;
 mod media_drag;
 mod media_handoff;
+mod media_keys;
 mod media_promotion;
 mod media_tenxer;
 mod model;

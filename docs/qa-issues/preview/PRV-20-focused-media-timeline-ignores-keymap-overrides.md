@@ -1,7 +1,7 @@
 ---
 id: PRV-20
 title: "Focused media timeline keybindings ignore user [keymap.*] overrides"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -56,3 +56,9 @@ Strata allows users to customize preview media shortcuts (`media_seek_start`, `m
 1. Build `MediaKeys` dynamically from `shell::live_keys(app)` (mapping each `MEDIA_*` command in `strata-desktop/src/keys/bindings/preview.rs` into `MediaKeys`, while preserving standard slider fallback keys `Home`/`End`/`PageUp`/`PageDown` as specified by `preview/quick-preview`).
 2. Refresh `media.state.set_keys(...)` whenever preferences or keybindings change (`preview::sync_preferences` / keymap sync).
 3. Add unit tests verifying that adding a custom key to `media_seek_end` and removing `+` from `media_volume_step_up` (while keeping `=`) take effect on a focused media timeline immediately.
+
+## Resolution
+
+- Added `crates/strata-app/src/preview/media/keys.rs` to build `MediaKeys` dynamically from `shell::live_keys(app)` for the active keymap table (`Map::Default` vs `Map::Tenxer`), translating all `MEDIA_*` and `TENXER_MEDIA_*` command bindings (including tolerated modifiers like `Shift` on `0`) while preserving standard slider fallback keys (`Home`, `End`, `Page Up`, `Page Down`) independently of listing navigation overrides.
+- Tracked the active `(Rc<Keymap>, Map)` snapshot on `MediaViewer` and refreshed `media.state.set_keys(...)` (and transport tooltip labels) live whenever keybindings, preferences, or 10xer mode change (`media::sync_keys`, `media::poll`, `preview::sync_preferences`, and Settings → Keyboard edits).
+- Added behavioral regression tests in `crates/strata-app/src/preview/tests/media_keys.rs` covering custom `media_seek_end` additions, removing `+` from `media_volume_step_up` while keeping `=`, live keymap updates on an already-open preview (both default and 10xer tables), and preserving `Home`/`End`/`Page Up`/`Page Down` after rebinding listing navigation commands.

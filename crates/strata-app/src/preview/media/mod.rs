@@ -5,9 +5,8 @@ use std::{cell::Cell, time::Duration};
 use rune::{Cx, El, Pixels, Tx};
 use strata_components::{
     media_player::{
-        Clip, Details, Labels, MediaCommand, MediaError, MediaIntent, MediaKeys, MediaKind,
-        MediaPlayer, MediaState, PlaybackClock, audio::spectrum as spectrum_bars,
-        time as media_time,
+        Clip, Details, Labels, MediaCommand, MediaError, MediaIntent, MediaKind, MediaPlayer,
+        MediaState, PlaybackClock, audio::spectrum as spectrum_bars, time as media_time,
     },
     viewers::{layout::Position, viewport::ViewportState},
 };
@@ -32,6 +31,7 @@ mod cache;
 mod details;
 mod ease_in;
 mod history;
+mod keys;
 mod peaks;
 mod positions;
 pub(super) mod sequence;
@@ -80,6 +80,7 @@ pub(super) enum Family {
 
 pub(super) struct MediaViewer {
     pub(super) state: MediaState,
+    keys: keys::Source,
     pixels: Pixels,
     stream: Stream,
     entry: FileEntry,
@@ -109,12 +110,13 @@ struct Opening {
     autoplay: bool,
     volume: f32,
     muted: bool,
-    tenxer: bool,
+    keys: keys::Source,
     animation: bool,
 }
 
 impl Opening {
     fn of(app: &App, content_type: &str) -> Self {
+        let keys = keys::Source::current(app);
         let prefs = shell::preferences(app);
         let animation = is_animation(content_type);
         // Animated images and raw streams start at their first frame (`render_sandboxed_media`).
@@ -128,7 +130,7 @@ impl Opening {
             autoplay: prefs.preview_autoplay,
             volume: prefs.preview_volume as f32,
             muted: prefs.preview_muted,
-            tenxer: prefs.tenxer_mode,
+            keys,
             animation,
         }
     }
@@ -209,6 +211,7 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     }
     let mut viewer = MediaViewer {
         state: player(&entry, family, &opening),
+        keys: opening.keys,
         pixels: Pixels::new(),
         stream,
         entry,
@@ -237,20 +240,19 @@ pub(super) struct Stepped {
     keys: bool,
 }
 
-fn media_keys(tenxer: bool) -> MediaKeys {
-    if tenxer {
-        MediaKeys::tenxer()
-    } else {
-        MediaKeys::default_map()
+/// Updates an open media player's keymap when 10xer mode or keybindings change live.
+pub(super) fn sync_keys(app: &mut App) -> bool {
+    let next = keys::Source::current(app);
+    let Viewer::Media(media) = &mut app.preview.viewer else {
+        return false;
+    };
+    if media.keys == next {
+        return false;
     }
-}
-
-/// Updates an open media player's keymap when 10xer mode changes live.
-pub(super) fn sync_keys(app: &mut App) {
-    let tenxer = shell::preferences(app).tenxer_mode;
-    if let Viewer::Media(media) = &mut app.preview.viewer {
-        media.state.set_keys(media_keys(tenxer));
-    }
+    media.state.set_keys(next.build());
+    media.state.set_labels(media_labels());
+    media.keys = next;
+    true
 }
 
 /// The player's state for `entry`: its view, words, keys and volume.
@@ -266,7 +268,7 @@ fn player(entry: &FileEntry, family: Option<Family>, opening: &Opening) -> Media
         ..Clip::default()
     });
     state.set_labels(media_labels());
-    state.set_keys(media_keys(opening.tenxer));
+    state.set_keys(opening.keys.build());
     state.set_volume(opening.volume, opening.muted);
     state.set_details(match family {
         Some(Family::Video) => Details::Loading,
@@ -655,6 +657,10 @@ impl MediaViewer {
 
 /// Playback's frame, from the preview's poll. True when the view changed.
 pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    if !matches!(app.preview.viewer, Viewer::Media(_)) {
+        return false;
+    }
+    let keys_changed = sync_keys(app);
     let Viewer::Media(media) = &mut app.preview.viewer else {
         return false;
     };
@@ -671,7 +677,7 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     };
     let error_changed = media.sync_error();
     media.feed_spectrum();
-    let changed = media.state.tick(&media.stream, clock, tx) | error_changed;
+    let changed = media.state.tick(&media.stream, clock, tx) | error_changed | keys_changed;
     let intents = media.state.drain_intents();
     intents
         .into_iter()

@@ -335,6 +335,7 @@ fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
         .collect();
     shell::saved(app).change(|s| s.keymap.set_bindings(map, command, kept));
     shell::live_keys(app);
+    crate::preview::sync_media_keys(app);
 }
 
 fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, action: &str) -> El {
@@ -345,6 +346,7 @@ fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, act
             app.settings_dialog.keyboard.end_capture();
             shell::saved(app).change(|s| s.keymap.reset_binding(map, command));
             shell::live_keys(app);
+            crate::preview::sync_media_keys(app);
             tx.focus(add.clone(), true);
         })
         .build(&look.kit)

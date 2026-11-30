@@ -334,7 +334,7 @@ fn sync_theme_inner(app: &mut App) -> bool {
 }
 
 pub(crate) fn sync_media_keys(app: &mut App) {
-    media::sync_keys(app);
+    let _ = media::sync_keys(app);
 }
 
 pub(crate) fn sync_preferences(app: &mut App) -> bool {
@@ -346,9 +346,9 @@ pub(crate) fn sync_preferences(app: &mut App) -> bool {
     app.preview.viewer.set_wrap(wrap);
     let audio = app.preview.viewer.sync_audio(volume, muted);
     app.preview.loader.set_media_backend(backend);
-    media::sync_keys(app);
+    let keys = media::sync_keys(app);
     refresh_header(app);
-    audio | sync_theme_inner(app)
+    audio | keys | sync_theme_inner(app)
 }
 
 /// Steps a visible media preview to the previous or next sibling media file.
