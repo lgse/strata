@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent};
 use serde_json::Value;
 
 use super::{LIST, MODULE, ctrl, shown};
@@ -492,6 +492,188 @@ fn show_sizes_saves_the_setting_and_the_columns_follow() {
             assert!(
                 node(&host, "appearance-column-sizes").is_none(),
                 "no Show sizes in List"
+            );
+        },
+    );
+}
+
+fn rect_of(host: &Offscreen, key: &str) -> [f32; 4] {
+    host.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is drawn"))
+        .visible
+}
+
+fn click_visible(host: &mut Offscreen, key: &str) {
+    let [x, y, w, h] = rect_of(host, key);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.turn();
+    host.runtime().pointer_up(cx, cy);
+    idle(host);
+}
+
+fn wheel_inside(host: &mut Offscreen, key: &str, dy: f32) {
+    let [x, y, w, h] = rect_of(host, key);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().wheel_event(
+        WheelEvent::new(0.0, dy)
+            .at(cx, cy)
+            .phase(GesturePhase::Began),
+    );
+    host.runtime().wheel_event(
+        WheelEvent::new(0.0, 0.0)
+            .at(cx, cy)
+            .phase(GesturePhase::Ended),
+    );
+    idle(host);
+}
+
+fn assert_surface_and_texts_contained(host: &Offscreen, surface_key: &str, vp: (f32, f32)) {
+    let surface = rect_of(host, surface_key);
+    assert!(
+        surface[0] >= 0.0
+            && surface[1] >= 0.0
+            && surface[0] + surface[2] <= vp.0 + 0.5
+            && surface[1] + surface[3] <= vp.1 + 0.5,
+        "{surface_key} {surface:?} must stay inside viewport {vp:?}"
+    );
+    let surface_right = surface[0] + surface[2];
+    let marker = format!("/{surface_key}/");
+    let texts: Vec<_> = host
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.opacity > 0.0
+                && e.text.is_some()
+                && e.path.contains(&marker)
+                && e.rect[2] > 0.0
+        })
+        .collect();
+    assert!(!texts.is_empty(), "{surface_key} must draw text elements");
+    for el in texts {
+        assert!(
+            el.rect[0] >= surface[0] - 0.5 && el.rect[0] + el.rect[2] <= surface_right + 0.5,
+            "text {:?} rect {:?} bleeds outside {surface_key} {:?}",
+            el.text,
+            el.rect,
+            surface
+        );
+    }
+}
+
+#[test]
+fn large_text_size_fits_labels_and_scrolls_bottom_controls_into_view() {
+    hosted_with(
+        MODULE,
+        "list",
+        "text_size = 24\n".to_owned(),
+        "popover::large_text_size_fits_labels_and_scrolls_bottom_controls_into_view",
+        |mut host| {
+            let folder = fixture();
+            open(&mut host, LIST, folder.path());
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            idle(&mut host);
+
+            open_popover(&mut host);
+            let surface = rect_of(&host, "appearance-popover");
+            assert!(
+                surface[2] > 260.0,
+                "Appearance popover widens past 260 px at 24 px text size: {surface:?}"
+            );
+            assert_surface_and_texts_contained(&host, "appearance-popover", (1200.0, 760.0));
+            let ui_font = host.app().look.kit.ty.ui;
+            for label in ["Preview panel", "Group by file type", "Customize columns…"] {
+                let el = host
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.path.contains("/appearance-popover/")
+                            && e.text.as_deref() == Some(label)
+                    })
+                    .unwrap_or_else(|| panic!("{label} drawn"));
+                let full_w = rune::text::advance(label, ui_font);
+                assert!(
+                    el.rect[2] + 1.0 >= full_w,
+                    "{label:?} truncated at 1200x760: box {} < advance {full_w} (surface {surface:?})",
+                    el.rect[2]
+                );
+            }
+
+            // Scroll down inside the popover so bottom controls are visible and clickable.
+            for _ in 0..8 {
+                wheel_inside(&mut host, "appearance-popover", -200.0);
+            }
+            let hidden = rect_of(&host, "appearance-hidden");
+            let customize = rect_of(&host, "appearance-customize-columns");
+            for (name, rect) in [
+                ("appearance-customize-columns", customize),
+                ("appearance-hidden", hidden),
+            ] {
+                assert!(
+                    rect[3] >= 24.0
+                        && rect[1] >= surface[1] - 0.5
+                        && rect[1] + rect[3] <= surface[1] + surface[3] + 0.5
+                        && rect[1] + rect[3] <= 760.0 + 0.5,
+                    "{name} {rect:?} must be fully reachable inside {surface:?}"
+                );
+            }
+            assert!(!host.app().browser().preferences().show_hidden);
+            click_visible(&mut host, "appearance-hidden");
+            wait_closed(&mut host, "clicking scrolled Hidden files");
+            assert!(
+                host.app().browser().preferences().show_hidden,
+                "scrolled Hidden files toggles show_hidden"
+            );
+
+            // Re-open, scroll down, and verify Customize columns… opens the List Columns menu.
+            open_popover(&mut host);
+            for _ in 0..8 {
+                wheel_inside(&mut host, "appearance-popover", -200.0);
+            }
+            click_visible(&mut host, "appearance-customize-columns");
+            wait_closed(&mut host, "clicking scrolled Customize columns…");
+            let columns_open = host.run_until(PATIENCE, |host| {
+                let tree = host.tree();
+                !view::all(&tree, &|node| {
+                    node["role"] == "menu-item-check-box" && node["name"] == "Size"
+                })
+                .is_empty()
+            });
+            assert!(
+                columns_open,
+                "scrolled Customize columns… opens List Columns menu"
+            );
+            press(&mut host, Key::Escape, Mods::default());
+
+            // Narrow/short viewport at 48 px text size still keeps the popover inside bounds.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app)
+                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(48));
+                shell::follow_look(app);
+            });
+            host.runtime().set_viewport((420.0, 320.0), 1.0);
+            idle(&mut host);
+
+            open_popover(&mut host);
+            assert_surface_and_texts_contained(&host, "appearance-popover", (420.0, 320.0));
+            for _ in 0..16 {
+                wheel_inside(&mut host, "appearance-popover", -240.0);
+            }
+            let hidden = rect_of(&host, "appearance-hidden");
+            assert!(
+                hidden[3] > 0.0 && hidden[1] + hidden[3] <= 320.0 + 0.5,
+                "Hidden files {hidden:?} stays reachable in a 420x320 viewport at 48 px"
+            );
+            click_visible(&mut host, "appearance-hidden");
+            wait_closed(&mut host, "clicking scrolled Hidden files at 420x320");
+            assert!(
+                !host.app().browser().preferences().show_hidden,
+                "clicking Hidden files in short viewport toggles show_hidden back off"
             );
         },
     );

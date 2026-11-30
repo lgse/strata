@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune_kit::{ButtonMetrics, BySize, Kit, Radius};
+use rune_kit::{ButtonMetrics, BySize, Kit, PopupRowMetrics, Radius};
 
 use crate::look::{Families, Look};
 use crate::transparency::{self, TransparencyParams};
@@ -128,14 +128,32 @@ fn scaled_button_metrics(kit: &Kit, text_factor: f32) -> Option<BySize<ButtonMet
     })
 }
 
-pub(crate) fn sync_button_radii(look: &mut Look) {
+fn scaled_popup_row_metrics(kit: &Kit, text_factor: f32) -> Option<PopupRowMetrics> {
+    if (text_factor - 1.0).abs() < f32::EPSILON {
+        return None;
+    }
+    let base = PopupRowMetrics::kit(kit);
+    let line = typography::line_of(kit.ty.ui_compact);
+    // Vertical breathing room matches the built-in 28 px row (16 px line + 12 px padding)
+    // at base text size and caps padding growth so menus stay compact at 48 px.
+    let pad = (12.0 * text_factor.clamp(0.75, 1.5)).round();
+    Some(PopupRowMetrics {
+        height: (line + pad).max(1.0),
+        radius: base.radius,
+    })
+}
+
+pub(crate) fn sync_metric_radii(look: &mut Look) {
+    let r = look.kit.radius;
     if let Some(button) = &mut look.kit.metrics.button {
-        let r = look.kit.radius;
         button.mini.radius = r.sm;
         button.small.radius = r.sm;
         button.regular.radius = r.md;
         button.large.radius = r.lg;
         button.extra_large.radius = r.xl;
+    }
+    if let Some(popup_row) = &mut look.kit.metrics.popup_row {
+        popup_row.radius = r.sm;
     }
 }
 
@@ -155,6 +173,7 @@ impl Look {
         self.roundness = factor;
         self.kit.radius = scale_radii(BASE_RADIUS, factor);
         self.kit.metrics.button = scaled_button_metrics(&self.kit, text_factor);
+        self.kit.metrics.popup_row = scaled_popup_row_metrics(&self.kit, text_factor);
         self.glow.on = params.element_glow;
         self.animations = params.animations;
         transparency::apply(self, params.transparency);

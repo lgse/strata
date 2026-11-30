@@ -15,7 +15,7 @@ use crate::{
     shell,
     test_support::{
         PATIENCE, fixture, send_key,
-        view::{self, Shape, hosted_in, open},
+        view::{self, Shape, hosted_in, hosted_with, open},
     },
 };
 
@@ -276,4 +276,109 @@ fn the_list_view_has_no_thumbnail_size_button() {
         assert!(drawn(&host, "list-back"), "the List header");
         assert!(!drawn(&host, BUTTON));
     });
+}
+
+#[test]
+fn large_text_size_keeps_value_label_and_actions_inside_popover_and_window() {
+    let name = "large_text_size_keeps_value_label_and_actions_inside_popover_and_window";
+    hosted_with(
+        MODULE,
+        "icons",
+        "text_size = 24\n".to_owned(),
+        name,
+        |mut host| {
+            let folder = fixture();
+            open(&mut host, ICONS, folder.path());
+            for (text_size, vp) in [
+                (24u32, (1200.0, 760.0)),
+                (48u32, (1200.0, 760.0)),
+                (48u32, (420.0, 320.0)),
+            ] {
+                host.runtime().update(move |app: &mut App, _| {
+                    shell::saved(app).change(|s| {
+                        s.text_size = strata_desktop::settings::TextSize::new(text_size);
+                    });
+                    shell::follow_look(app);
+                });
+                host.runtime().set_viewport(vp, 1.0);
+                idle(&mut host);
+
+                open_popover(&mut host);
+                press(&mut host, Key::Right);
+                assert!(host.run_until(PATIENCE, |host| drawn(host, MAKE_DEFAULT)));
+                idle(&mut host);
+
+                let surface = host
+                    .elements()
+                    .into_iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some("icons-thumbnail-popover"))
+                    .expect("thumbnail popover surface")
+                    .visible;
+                assert!(
+                    surface[0] >= 0.0
+                        && surface[1] >= 0.0
+                        && surface[0] + surface[2] <= vp.0 + 0.5
+                        && surface[1] + surface[3] <= vp.1 + 0.5,
+                    "text_size={text_size} vp={vp:?}: surface {surface:?} must fit inside viewport"
+                );
+                let value_el = host
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.path.contains("/icons-thumbnail-popover/")
+                            && e.text.as_deref() == Some("80 px")
+                    })
+                    .expect("value label drawn");
+                let title_el = host
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        !e.exiting
+                            && e.path.contains("/icons-thumbnail-popover/")
+                            && e.text.as_deref() == Some("Thumbnail size")
+                    })
+                    .expect("title label drawn");
+                assert!(
+                    value_el.rect[0] >= surface[0] - 0.5
+                        && value_el.rect[0] + value_el.rect[2] <= surface[0] + surface[2] + 0.5
+                        && value_el.rect[0] + value_el.rect[2] <= vp.0 + 0.5,
+                    "text_size={text_size} vp={vp:?}: value {:?} must stay inside surface {surface:?}",
+                    value_el.rect
+                );
+                assert!(
+                    title_el.rect[0] + title_el.rect[2] <= value_el.rect[0] + 0.5,
+                    "text_size={text_size} vp={vp:?}: title {:?} must not collide with value {:?}",
+                    title_el.rect,
+                    value_el.rect
+                );
+                if vp.0 >= 1200.0 {
+                    let ui_medium = host.app().look.kit.ty.ui_medium;
+                    let ui = host.app().look.kit.ty.ui;
+                    assert!(
+                        title_el.rect[2] + 1.0 >= rune::text::advance("Thumbnail size", ui_medium)
+                            && value_el.rect[2] + 1.0 >= rune::text::advance("80 px", ui),
+                        "text_size={text_size}: title/value should fit untruncated at 1200x760 (surface {surface:?})"
+                    );
+                }
+                for el in host.elements().into_iter().filter(|e| {
+                    !e.exiting
+                        && e.opacity > 0.0
+                        && e.text.is_some()
+                        && e.path.contains("/icons-thumbnail-popover/")
+                }) {
+                    assert!(
+                        el.rect[0] >= surface[0] - 0.5
+                            && el.rect[0] + el.rect[2] <= surface[0] + surface[2] + 0.5,
+                        "text_size={text_size} vp={vp:?}: text {:?} rect {:?} bleeds outside {surface:?}",
+                        el.text,
+                        el.rect
+                    );
+                }
+                return_on(&mut host, RESET);
+                wait_closed(&mut host, "reset thumbnail size");
+                assert_eq!(size::shown(host.app()), 64);
+            }
+        },
+    );
 }

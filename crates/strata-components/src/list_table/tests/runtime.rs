@@ -699,3 +699,124 @@ fn bottom_row_stays_interactive_when_sideways_bar_overflows() {
         "clicking the last row must not hit the horizontal scrollbar"
     );
 }
+
+#[test]
+fn columns_menu_scales_rows_and_stays_inside_viewport_at_large_text_size() {
+    fn view_with_button(s: &Host, _: &mut Cx<Host>) -> El {
+        let mut layer = Vec::new();
+        let t = table(0);
+        let button = t.columns_button(s, &mut layer);
+        let page = col()
+            .w_full()
+            .h_full()
+            .child(
+                rune::row()
+                    .w_full()
+                    .justify_end()
+                    .padding(8.0)
+                    .child(button),
+            )
+            .child(t.build(s, base(0), &mut layer));
+        rune_kit::root(page, layer)
+    }
+
+    for (text_size, vp) in [(24u16, (W, H)), (48u16, (W, H)), (48u16, (420.0, 320.0))] {
+        let look = Look::fallback(false).with_params(&LookParams {
+            text_size,
+            ..LookParams::default()
+        });
+        let line = strata_kit::typography::line_of(look.kit.ty.ui_compact);
+        let mut rt = Runtime::new(
+            Host::new(1, look),
+            view_with_button,
+            vp,
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        settle(&mut rt);
+
+        let btn = element(&rt, "t0-columns-button")
+            .expect("columns button")
+            .visible;
+        let (bx, by) = (btn[0] + btn[2] / 2.0, btn[1] + btn[3] / 2.0);
+        rt.pointer_down(bx, by);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(bx, by);
+        settle(&mut rt);
+
+        let surface = element(&rt, "t0-columns-menu-menu")
+            .expect("columns menu open")
+            .visible;
+        assert!(
+            surface[0] >= 0.0
+                && surface[1] >= 0.0
+                && surface[0] + surface[2] <= vp.0 + 0.5
+                && surface[1] + surface[3] <= vp.1 + 0.5,
+            "text_size={text_size} vp={vp:?}: menu {surface:?} must fit inside viewport"
+        );
+
+        let mut rows: Vec<(String, [f32; 4])> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("t0-columns-menu-item"))
+            })
+            .map(|e| (e.key.unwrap_or_default(), e.rect))
+            .collect();
+        assert!(
+            rows.len() >= 6,
+            "all column menu items drawn: {}",
+            rows.len()
+        );
+        rows.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        for (key, rect) in &rows {
+            assert!(
+                rect[3] > line,
+                "text_size={text_size} vp={vp:?}: {key} height {} must exceed line height {line}",
+                rect[3]
+            );
+        }
+        for pair in rows.windows(2) {
+            let (ak, a) = &pair[0];
+            let (bk, b) = &pair[1];
+            assert!(
+                a[1] + a[3] <= b[1] + 0.5,
+                "text_size={text_size} vp={vp:?}: {ak} {a:?} overlaps {bk} {b:?}"
+            );
+        }
+        let surface_right = surface[0] + surface[2];
+        for el in rt.elements().into_iter().filter(|e| {
+            !e.exiting
+                && e.opacity > 0.0
+                && e.text.is_some()
+                && e.path.contains("/t0-columns-menu-menu/")
+        }) {
+            assert!(
+                el.rect[0] >= surface[0] - 0.5 && el.rect[0] + el.rect[2] <= surface_right + 0.5,
+                "text_size={text_size} vp={vp:?}: text {:?} rect {:?} bleeds outside {surface:?}",
+                el.text,
+                el.rect
+            );
+        }
+
+        // Clicking a visible toggleable column item hides that column.
+        let toggle_key = rows[1].0.clone();
+        let target = element(&rt, &toggle_key).expect("toggle row").visible;
+        assert!(
+            target[3] > 0.0,
+            "text_size={text_size} vp={vp:?}: {toggle_key} must be visible in menu {surface:?}"
+        );
+        let (tx, ty) = (target[0] + target[2] / 2.0, target[1] + target[3] / 2.0);
+        rt.pointer_down(tx, ty);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(tx, ty);
+        settle(&mut rt);
+        assert!(
+            !rt.state.layouts.is_empty(),
+            "text_size={text_size} vp={vp:?}: clicking {toggle_key} emits a layout change"
+        );
+    }
+}

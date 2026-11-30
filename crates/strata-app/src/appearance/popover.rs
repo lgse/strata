@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, spacer, text};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
     self, Keys,
     bindings::{HIDDEN_FILES, PREVIEW, TEXT_LARGER, TEXT_RESET, TEXT_SMALLER},
 };
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{
     density::{self, CONTENT, FRAME},
@@ -176,7 +176,8 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     }
     let look = &app.look;
     let body = col()
-        .w(260.0)
+        .min_w(0.0)
+        .items_stretch()
         .px(look.space.md)
         .py(look.space.md)
         .gap(look.space.xxs)
@@ -199,6 +200,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         anchor: BUTTON.into(),
         kind: Kind::Dialog,
         label: state.labels.appearance.clone(),
+        min_width: 260.0,
         stops: stops(app),
         own_arrows: &[FRAME.keys[0], CONTENT.keys[0]],
         listing: shell::view_focus(app),
@@ -217,6 +219,9 @@ fn heading(look: &Look, words: &str) -> El {
     text(words.to_owned())
         .font(font)
         .color(look.kit.c.text_muted)
+        .shrink()
+        .min_w(0.0)
+        .truncate()
         .px(look.space.md)
         .py(look.space.xs)
 }
@@ -257,8 +262,10 @@ fn option(look: &Look, row_of: Row<'_>) -> El {
             .color(kit.c.icon_accent)
             .a11y_hidden()
     });
+    let has_trailing = keys_el.is_some() || check_el.is_some();
     let mut built = row()
         .w_full()
+        .min_w(0.0)
         .min_h(look.row.columns)
         .px(look.space.md)
         .py(look.space.xs)
@@ -277,9 +284,12 @@ fn option(look: &Look, row_of: Row<'_>) -> El {
             text(name)
                 .font(kit.ty.ui)
                 .color(kit.c.text_base)
-                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
                 .a11y_hidden(),
         )
+        .children(has_trailing.then(|| spacer().a11y_hidden()))
         .children(keys_el)
         .children(check_el);
     if let Some(shown) = &row_of.shown_keys {
@@ -407,7 +417,11 @@ fn stepper(app: &App) -> El {
     let look = &app.look;
     let kit = &look.kit;
     let size = shell::preferences(app).text_size.root_font_px();
-    let step_h = look.row.columns.max(26.0);
+    let step_h = look
+        .row
+        .columns
+        .max(typography::line_of(kit.ty.ui) + 2.0 * look.space.xs)
+        .max(26.0);
     let inner_r = kit.radius.sm;
     let sample_font = TextStyle {
         weight: 700.0,
@@ -455,6 +469,7 @@ fn stepper(app: &App) -> El {
         ));
     row()
         .w_full()
+        .min_w(0.0)
         .gap(look.space.md)
         .px(look.space.md)
         .py(look.space.xxs)
@@ -463,9 +478,9 @@ fn stepper(app: &App) -> El {
             text("Aa")
                 .font(sample_font)
                 .color(kit.c.text_accent)
-                .grow(1.0)
                 .a11y_hidden(),
         )
+        .child(spacer().a11y_hidden())
         .child(segment)
 }
 

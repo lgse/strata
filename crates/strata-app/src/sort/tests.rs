@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent};
 use serde_json::Value;
 use strata_core::model::{Location, SortKey};
 
@@ -10,7 +10,7 @@ use crate::{
     shell,
     test_support::{
         PATIENCE, folder_of, send_key,
-        view::{self, hosted_in},
+        view::{self, hosted_in, hosted_with},
     },
 };
 
@@ -283,4 +283,162 @@ fn optional_column_sorts_follow_column_visibility_and_headings() {
         });
         assert!(flipped, "clicking Duration heading toggles Descending");
     });
+}
+
+#[test]
+fn large_text_size_scales_rows_widens_surface_and_scrolls_within_viewport() {
+    let name = "large_text_size_scales_rows_widens_surface_and_scrolls_within_viewport";
+    hosted_with(
+        MODULE,
+        "list",
+        "text_size = 24\n".to_owned(),
+        name,
+        |mut host| {
+            let _folder = listed(&mut host);
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            idle(&mut host);
+
+            opened(&mut host, "list-sort");
+            let surface = host
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("sort-menu"))
+                .expect("sort-menu surface")
+                .visible;
+            assert!(
+                surface[0] >= 0.0
+                    && surface[1] >= 0.0
+                    && surface[0] + surface[2] <= 1200.0 + 0.5
+                    && surface[1] + surface[3] <= 760.0 + 0.5,
+                "sort-menu {surface:?} stays within 1200x760 viewport"
+            );
+
+            let line = strata_kit::typography::line_of(host.app().look.kit.ty.ui_medium);
+            let row_keys = [
+                "sort-field-name",
+                "sort-field-size",
+                "sort-field-modified",
+                "sort-field-type",
+                "sort-field-extension",
+                "sort-field-created",
+                "sort-field-duration",
+                "sort-field-dimensions",
+                "sort-ascending",
+                "sort-descending",
+                "sort-natural",
+                "sort-alphabetical",
+                "sort-case-sensitive",
+                "sort-folders-first",
+            ];
+            let mut rects: Vec<(&str, [f32; 4])> = row_keys
+                .iter()
+                .map(|&key| {
+                    let el = host
+                        .elements()
+                        .into_iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("{key} drawn"));
+                    assert!(
+                        el.rect[3] >= line,
+                        "{key} height {} must cover scaled line height {line}",
+                        el.rect[3]
+                    );
+                    (key, el.rect)
+                })
+                .collect();
+            rects.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+            for pair in rects.windows(2) {
+                let (a_key, a) = pair[0];
+                let (b_key, b) = pair[1];
+                assert!(
+                    a[1] + a[3] <= b[1] + 0.5,
+                    "rows {a_key} {a:?} and {b_key} {b:?} must not overlap"
+                );
+            }
+
+            let surface_right = surface[0] + surface[2];
+            let ui_medium = host.app().look.kit.ty.ui_medium;
+            let case_el = host
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.path.contains("/sort-menu/")
+                        && e.text.as_deref() == Some("Case-sensitive names")
+                })
+                .expect("Case-sensitive names label");
+            let case_advance = rune::text::advance("Case-sensitive names", ui_medium);
+            assert!(
+                case_el.rect[2] + 1.0 >= case_advance,
+                "Case-sensitive names should fit untruncated at 1200x760: box {} < advance {case_advance} (surface {surface:?})",
+                case_el.rect[2]
+            );
+            for el in host.elements().into_iter().filter(|e| {
+                !e.exiting && e.opacity > 0.0 && e.text.is_some() && e.path.contains("/sort-menu/")
+            }) {
+                assert!(
+                    el.rect[0] >= surface[0] - 0.5
+                        && el.rect[0] + el.rect[2] <= surface_right + 0.5,
+                    "sort text {:?} rect {:?} bleeds outside sort-menu {surface:?}",
+                    el.text,
+                    el.rect
+                );
+            }
+
+            // Scroll to the bottom of the menu and click Folders first to verify pointer reachability.
+            let (cx, cy) = (surface[0] + surface[2] / 2.0, surface[1] + surface[3] / 2.0);
+            for _ in 0..8 {
+                host.runtime().wheel_event(
+                    WheelEvent::new(0.0, -240.0)
+                        .at(cx, cy)
+                        .phase(GesturePhase::Began),
+                );
+                host.runtime().wheel_event(
+                    WheelEvent::new(0.0, 0.0)
+                        .at(cx, cy)
+                        .phase(GesturePhase::Ended),
+                );
+                idle(&mut host);
+            }
+            let before = host
+                .app()
+                .browser()
+                .column_preferences(0)
+                .expect("prefs")
+                .folders_first;
+            click(&mut host, FOLDERS_FIRST);
+            let toggled = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_preferences(0)
+                    .is_some_and(|p| p.folders_first != before)
+            });
+            assert!(toggled, "scrolled Folders first row is clickable");
+
+            // At 48 px in a short 420x320 viewport, Sort by stays bounded and scrolls cleanly.
+            press(&mut host, Key::Escape, Mods::default());
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|s| {
+                    s.text_size = strata_desktop::settings::TextSize::new(48);
+                });
+                shell::follow_look(app);
+            });
+            host.runtime().set_viewport((420.0, 320.0), 1.0);
+            idle(&mut host);
+            opened(&mut host, "list-sort");
+            let small = host
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("sort-menu"))
+                .expect("sort-menu at 420x320")
+                .visible;
+            assert!(
+                small[0] >= 0.0
+                    && small[1] >= 0.0
+                    && small[0] + small[2] <= 420.0 + 0.5
+                    && small[1] + small[3] <= 320.0 + 0.5,
+                "sort-menu {small:?} must stay within 420x320 at 48 px"
+            );
+        },
+    );
 }

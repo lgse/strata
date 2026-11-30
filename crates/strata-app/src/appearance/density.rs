@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{El, TextStyle, Tx, col, row, spacer, text};
 use strata_components::controls::slider::{Range, Slider, SliderChange, SliderState, Snap};
 use strata_core::i18n::tr;
 use strata_desktop::settings::{DensityPresets, Preferences, store_density_px, stored_density_px};
@@ -146,18 +146,25 @@ impl Density {
         };
         let heading = row()
             .w_full()
+            .min_w(0.0)
             .gap(look.space.md)
             .items_center()
             .child(
                 text(title.clone())
                     .font(kit.ty.ui)
                     .color(kit.c.text_base)
-                    .grow(1.0),
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
             )
+            .child(spacer().a11y_hidden())
             .child(
                 text(summary.clone())
                     .font(value_font)
-                    .color(kit.c.text_muted),
+                    .color(kit.c.text_muted)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
             );
         let slider = Slider::new(self.keys[0], self.state, self.state_mut)
             .snaps(vec![

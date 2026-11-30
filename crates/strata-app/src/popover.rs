@@ -6,8 +6,8 @@
 //! focus moving outside autohides the popover, and an outside wheel scrolls only the listing via
 //! `El::wheel_scrolls` (Rune chains wheel scrolling up ancestors only).
 
-use rune::{El, KeyEvent, PointerPress, Tx, WheelEvent, el};
-use rune_kit::{Placement, popover};
+use rune::{El, KeyEvent, PointerPress, Tx, WheelEvent, col, el};
+use rune_kit::{Placement, popover, scroll_bar};
 use strata_desktop::keys::{
     KeyPress,
     bindings::{DOWN, END_KEY, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS, HOME_KEY, UP},
@@ -32,6 +32,8 @@ pub(crate) struct Plain {
     pub(crate) kind: Kind,
     /// The accessible name of the surface (a dialog).
     pub(crate) label: String,
+    /// Minimum surface width in points; `anchored_fit` lowers it when the viewport is narrower.
+    pub(crate) min_width: f32,
     /// The keys of its controls, in order: Tab, Shift+Tab, Up and Down move through them.
     pub(crate) stops: Vec<&'static str>,
     /// Those of [`Self::stops`] that take Up and Down themselves, such as a slider.
@@ -81,10 +83,21 @@ impl Plain {
             Kind::Dialog => "dialog",
             Kind::Menu => "menu",
         };
-        let body = body
+        let scroll = scroll_bar(
+            kit,
+            &format!("{}-scroll-area", self.key),
+            "scroll",
+            popover::fit_scroll(body),
+        )
+        .w_full()
+        .shrink()
+        .min_h(0.0);
+        let mut frame_body = col()
             .key(self.key)
             .role(role)
             .label(self.label)
+            .min_h(0.0)
+            .items_stretch()
             .focusable(kind == Kind::Menu)
             .focus_return(self.anchor.clone())
             .on_key(
@@ -95,8 +108,12 @@ impl Plain {
             )
             .preserve_focus_on_press(true)
             .on_press(|_: &mut App| {})
-            .on_wheel(|_: &mut App, _: WheelEvent, _: &mut Tx| true);
-        let mut surface = strata_kit::transparency::raised_popover(look, body, kit.radius.lg)
+            .on_wheel(|_: &mut App, wheel: WheelEvent, _: &mut Tx| wheel.mods.ctrl)
+            .child(scroll);
+        if self.min_width > 0.0 {
+            frame_body = frame_body.min_w(self.min_width);
+        }
+        let mut surface = strata_kit::transparency::raised_popover(look, frame_body, kit.radius.lg)
             .border(1.0, look.transparency.frosted_border(kit.c.border_base));
         if look.glow.on {
             surface = surface.shadow(

@@ -409,7 +409,7 @@ const RADII: &[Token] = {
             |l| l.kit.radius.sm,
             |l, v| {
                 l.kit.radius.sm = v;
-                crate::shape::sync_button_radii(l);
+                crate::shape::sync_metric_radii(l);
             },
         ),
         Token::length(
@@ -417,7 +417,7 @@ const RADII: &[Token] = {
             |l| l.kit.radius.md,
             |l, v| {
                 l.kit.radius.md = v;
-                crate::shape::sync_button_radii(l);
+                crate::shape::sync_metric_radii(l);
             },
         ),
         Token::length(
@@ -425,7 +425,7 @@ const RADII: &[Token] = {
             |l| l.kit.radius.lg,
             |l, v| {
                 l.kit.radius.lg = v;
-                crate::shape::sync_button_radii(l);
+                crate::shape::sync_metric_radii(l);
             },
         ),
         Token::length(
@@ -433,7 +433,7 @@ const RADII: &[Token] = {
             |l| l.kit.radius.xl,
             |l, v| {
                 l.kit.radius.xl = v;
-                crate::shape::sync_button_radii(l);
+                crate::shape::sync_metric_radii(l);
             },
         ),
     ]
