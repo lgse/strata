@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-11
 title: "Floating destination choosers lack Hyprland centering rule, chooser app ID, and modal/transient parent attachment"
-status: open
+status: blocked-upstream
 severity: P1
 area: integration
 source_pass: pass1
@@ -64,3 +64,12 @@ In-process floating destination choosers (**Move to…**, **Copy to…**, **Extr
 - **Follow-up / platform parity**:
   3. Attach the floating chooser as modal / transient-for the originating browser `WindowHandle` (using `strata-platform` X11 `WM_TRANSIENT_FOR` / Wayland `xdg_toplevel.set_parent` or Rune's `TransientParent::Window` once `anomalyco/rune#524` ships).
 - Verify on nested Hyprland with `hyprctl clients` and `hyprctl rules` that the destination chooser floats, centers, and reports `class: io.github.lgse.Strata.FileChooser` while the browser remains `io.github.lgse.Strata`.
+
+## Resolution
+
+Both Strata-side fixes for floating destination choosers have been implemented on Rune `81d3d067`:
+
+1. **Chooser `app_id` / `WM_CLASS`**: `crates/strata-app/src/host/chooser_window.rs` now sets `.app_id(CHOOSER_APPLICATION_ID)` (`io.github.lgse.Strata.FileChooser`) on `chooser_app(...)` so both floating destination choosers and portal choosers report the chooser application ID independently of the browser's `io.github.lgse.Strata` identity.
+2. **Async Hyprland centering rule refresh**: `crates/strata-app/src/host/floating.rs` now awaits `window_geometry::prepare_chooser_placement()` off the UI thread (via `glib::MainContext::default().spawn_local` + `gio::spawn_blocking`) before calling `rune::open_window`, with immediate cancellation and completion cleanup if the originating browser window closes or a newer request supersedes it while preparing.
+
+**Remaining upstream Rune blocker (`anomalyco/rune#524`)**: Pinned Rune `81d3d067` exposes neither an in-process `TransientParent::Window(WindowHandle)` / modal API on `App` or `WindowSpec` nor `xdg_toplevel` handles on `WindowHandle` (only `wl_surface` via `raw-window-handle`), which is required for Wayland `xdg_toplevel.set_parent` and `xdg_dialog_v1` modality. Status is therefore `blocked-upstream` pending `anomalyco/rune#524`.
