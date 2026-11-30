@@ -23,6 +23,29 @@ struct Reading {
     announced: bool,
 }
 
+/// What a listing with no shown entries communicates to visuals and assistive technology.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Status<'a> {
+    /// Reading within [`GRACE`]: silent description and blank viewport.
+    Pending,
+    /// Reading past [`GRACE`]: announced as loading and rendered as a view-shaped skeleton.
+    Loading(&'a str),
+    /// Finished reading with no entries: rendered as the empty-directory message.
+    Empty(&'a str),
+    /// Failed to read: rendered as the error message with Retry (and optional Administrator) actions.
+    Failed(String),
+}
+
+impl<'a> Status<'a> {
+    pub(crate) fn description(&self) -> Cow<'a, str> {
+        match self {
+            Self::Pending => Cow::Borrowed(""),
+            Self::Loading(said) | Self::Empty(said) => Cow::Borrowed(said),
+            Self::Failed(said) => Cow::Owned(said.clone()),
+        }
+    }
+}
+
 /// What a view's listings say while they show no entry, and the reads they are waiting out.
 pub(crate) struct Surface {
     empty: String,
@@ -83,20 +106,16 @@ impl Surface {
         }
     }
 
-    pub(crate) fn status<'a>(
-        &'a self,
-        place: usize,
-        listing: &'a Column,
-    ) -> Option<(Cow<'a, str>, bool)> {
+    pub(crate) fn status<'a>(&'a self, place: usize, listing: &'a Column) -> Option<Status<'a>> {
         if listing.len() > 0 {
             return None;
         }
         let announced = self.readings.get(place).is_some_and(|read| read.announced);
         match listing.load() {
-            Load::Failed(message) => Some((Cow::Owned(unreadable(message)), true)),
-            _ if reading(listing) && announced => Some((Cow::Borrowed(&self.loading), false)),
-            _ if reading(listing) => Some((Cow::Borrowed(""), false)),
-            _ => Some((Cow::Borrowed(&self.empty), true)),
+            Load::Failed(message) => Some(Status::Failed(unreadable(message))),
+            _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
+            _ if reading(listing) => Some(Status::Pending),
+            _ => Some(Status::Empty(&self.empty)),
         }
     }
 

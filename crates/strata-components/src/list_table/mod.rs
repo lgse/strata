@@ -18,7 +18,7 @@ mod tests;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{El, ScrollPos, Tx, col, el};
+use rune::{Align, El, ScrollPos, Tx, col, el};
 use strata_kit::look::Look;
 
 pub use column::{Cell, Column, ColumnId, WIDTH_CEILING};
@@ -58,6 +58,19 @@ impl Default for ListTableLabels {
             reset: "Reset to default columns".into(),
         }
     }
+}
+
+/// One visible column after resolving order, visibility, widths, and viewport fit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedColumn {
+    /// The column's id.
+    pub id: ColumnId,
+    /// Its resolved drawn width, in points.
+    pub width: f32,
+    /// Whether it is the primary (icon + name) column.
+    pub primary: bool,
+    /// How its cells align horizontally.
+    pub align: Align,
 }
 
 /// What the table reads from the host's state, in one accessor.
@@ -252,6 +265,21 @@ impl<S: 'static> ListTable<S> {
     /// The default layout: every column, in the order given, shown.
     pub fn default_layout(&self) -> ColumnLayout {
         ColumnLayout::new(self.shared.columns.iter().map(|c| c.id.clone()))
+    }
+
+    /// The currently visible columns with their resolved widths, in display order.
+    pub fn resolved_columns(&self, s: &S) -> Vec<ResolvedColumn> {
+        let resolved = self.resolved(s);
+        resolved
+            .cols
+            .iter()
+            .map(|p| ResolvedColumn {
+                id: p.id.clone(),
+                width: p.w,
+                primary: p.primary,
+                align: self.shared.columns[p.def].align,
+            })
+            .collect()
     }
 
     /// The columns as `s` lays them out now.

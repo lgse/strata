@@ -102,6 +102,14 @@ impl SinglePane for Icons {
         let width = app.icons.single.pane.collection().viewport().w;
         IconsGrid::<App>::layout_key(width, app.icons.size, &app.look)
     }
+
+    fn loading_skeleton(app: &App, label: &str) -> rune::El {
+        let viewport = app.icons.single.pane.collection().viewport();
+        strata_components::skeleton::IconsSkeleton::new("icons-skeleton", app.icons.size)
+            .label(label)
+            .viewport(viewport.w, viewport.h)
+            .build(&app.look)
+    }
 }
 
 impl Part for Icons {

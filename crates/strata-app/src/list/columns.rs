@@ -40,6 +40,18 @@ fn saved(id: &ColumnId) -> Option<ListColumnId> {
         .find(|column| self::id(*column) == *id)
 }
 
+pub(super) fn skeleton_bar_width(column_id: &str) -> f32 {
+    match saved(&ColumnId::new(column_id)) {
+        Some(ListColumnId::Name) => strata_components::skeleton::LIST_NAME_MAX_WIDTH,
+        Some(ListColumnId::Mode) => 60.0,
+        Some(ListColumnId::Size) => 38.0,
+        Some(ListColumnId::Type) => 56.0,
+        Some(ListColumnId::Modified | ListColumnId::Created) => 94.0,
+        Some(ListColumnId::Duration | ListColumnId::Dimensions) => 55.0,
+        None => 56.0,
+    }
+}
+
 pub(crate) fn is_visible(settings: &Preferences, column: ListColumnId) -> bool {
     if column == ListColumnId::Name {
         return true;

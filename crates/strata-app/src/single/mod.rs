@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use rune::{El, Mods, Tx, WheelEvent, col};
 use strata_components::{
@@ -153,6 +153,9 @@ pub(crate) trait SinglePane: 'static {
     fn clicks(settings: &Preferences) -> ClickModes;
 
     fn layout_key(app: &App) -> u64;
+
+    /// The view-shaped loading skeleton shown once a read outlasts [`surface::GRACE`].
+    fn loading_skeleton(app: &App, label: &str) -> El;
 }
 
 fn pane<V: SinglePane>(app: &App) -> &Pane {
@@ -173,12 +176,7 @@ fn in_place_filtered<V: SinglePane>(app: &App) -> bool {
         .is_some_and(|depth| filter::shows_in_place(app, depth))
 }
 
-fn status<V: SinglePane>(app: &App) -> Option<(Cow<'_, str>, bool)> {
-    if in_place_filtered::<V>(app)
-        && let Some(said) = filter::status(app)
-    {
-        return Some((Cow::Owned(said), true));
-    }
+fn surface_status<V: SinglePane>(app: &App) -> Option<surface::Status<'_>> {
     let single = V::single(app);
     let listing = single.pane.listing()?;
     if listing.is_empty()
@@ -195,8 +193,13 @@ fn status<V: SinglePane>(app: &App) -> Option<(Cow<'_, str>, bool)> {
 }
 
 fn described<V: SinglePane>(app: &App) -> String {
-    match status::<V>(app) {
-        Some((status, _)) => status.into_owned(),
+    if in_place_filtered::<V>(app)
+        && let Some(said) = filter::status(app)
+    {
+        return said;
+    }
+    match surface_status::<V>(app) {
+        Some(status) => status.description().into_owned(),
         None => V::single(app).entries.clone(),
     }
 }
@@ -207,11 +210,18 @@ fn shown_status<V: SinglePane>(app: &App) -> Option<El> {
     {
         return Some(el);
     }
-    let (said, _) = status::<V>(app).filter(|(_, shown)| *shown)?;
-    let single = V::single(app);
-    let (listing, depth) = (single.pane.listing()?, single.pane.depth()?);
-    let failed = surface::failed(listing, depth);
-    Some(surface::drawn(app, &single.surface, &said, failed))
+    match surface_status::<V>(app)? {
+        surface::Status::Pending => None,
+        surface::Status::Loading(label) => Some(V::loading_skeleton(app, label)),
+        surface::Status::Empty(said) => {
+            Some(surface::drawn(app, &V::single(app).surface, said, None))
+        }
+        surface::Status::Failed(said) => {
+            let single = V::single(app);
+            let depth = single.pane.depth()?;
+            Some(surface::drawn(app, &single.surface, &said, Some(depth)))
+        }
+    }
 }
 
 fn source<V: SinglePane>(app: &App) -> (&dyn EntrySource, &CollectionState) {

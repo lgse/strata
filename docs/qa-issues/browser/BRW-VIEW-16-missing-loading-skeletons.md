@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-16
 title: "Loading skeletons are not implemented; slow loads (> 150 ms) render a blank viewport"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -51,3 +51,7 @@ In `main`, directories that take longer than the 150 ms grace period to load dis
 - Build view-shaped, inert, non-focusable, unselectable loading skeleton components in `strata-components` (Columns row skeletons, Icons tile skeletons, List row skeletons respecting `ColumnLayout` order/visibility, widths, and Content density, respecting `look.animations` / `reduced_motion`).
 - Mount the corresponding skeleton in `columns/view.rs` and `single/mod.rs` whenever `Surface` reports an announced loading state (`reading(listing) && announced` after `GRACE = 150 ms`).
 - Add offscreen tests verifying: (1) fast loads (< 150 ms) render no skeleton, (2) slow loads (> 150 ms) render the matching view-shaped skeleton (including reordered/hidden List columns), and (3) skeleton elements cannot be clicked, hovered, or selected.
+
+## Resolution
+
+Implemented view-shaped, inert, non-focusable loading skeletons (`ColumnsSkeleton`, `IconsSkeleton`, and `ListSkeleton`) in `crates/strata-components/src/skeleton/`, styled strictly with semantic `Look` / `Kit` tokens and a discrete opacity pulse cycle that respects both `look.animations` and system reduced motion. Exposed `ListTable::resolved_columns()` so `ListSkeleton` matches live saved `ColumnLayout` order, visibility, widths, and Content density. Updated `Surface::status()` to distinguish `Pending`, `Loading`, `Empty`, and `Failed` states and mounted the matching skeleton in `columns/view.rs`, `single/mod.rs`, `icons/part.rs`, and `list/part.rs` once a read outlasts the 150 ms `GRACE` window while keeping fast loads blank and kept-listing refreshes showing existing entries. Added behavioral unit and offscreen tests in `crates/strata-components/src/skeleton/tests.rs` and `crates/strata-app/src/surface/tests.rs`.
