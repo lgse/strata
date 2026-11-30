@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf, rc::Rc};
 
 use rune::Tx;
 use strata_components::controls::settings_search::{
-    SearchIndex, SettingsSearch, SettingsSearchState,
+    Navigate, SearchIndex, SettingsSearch, SettingsSearchState,
 };
 use strata_core::model::ActionDefinition;
 use strata_desktop::{
@@ -16,13 +16,16 @@ use strata_desktop::{
 };
 use strata_fs::services::{ActionAvailability, ActionCatalog, ActionHandle, ActionProgram};
 
-use super::{Availability, KEYBOARD_SHORTCUTS, TARGETS, build_index};
+use super::{
+    Availability, KEYBOARD_SHORTCUTS, TARGETS, build_index, build_index_in, section_heading,
+};
 use crate::settings_dialog::keyboard;
 
 struct Harness {
     search: SettingsSearchState,
     index: SearchIndex,
     page: Option<String>,
+    navigated: Option<Navigate>,
 }
 
 fn harness(index: SearchIndex) -> Harness {
@@ -30,6 +33,7 @@ fn harness(index: SearchIndex) -> Harness {
         search: SettingsSearchState::new(),
         index,
         page: None,
+        navigated: None,
     }
 }
 
@@ -40,7 +44,10 @@ fn search_control() -> SettingsSearch<Harness> {
         |h: &mut Harness| &mut h.search,
         |h: &Harness| &h.index,
     )
-    .on_navigate(|h: &mut Harness, to, _| h.page = Some(to.page))
+    .on_navigate(|h: &mut Harness, to, _| {
+        h.page = Some(to.page.clone());
+        h.navigated = Some(to);
+    })
 }
 
 fn query(index: &SearchIndex, text: &str) -> (Option<String>, Harness) {
@@ -51,6 +58,12 @@ fn query(index: &SearchIndex, text: &str) -> (Option<String>, Harness) {
     s.refresh(&mut h, &mut tx);
     let page = h.page.clone();
     (page, h)
+}
+
+fn jump(h: &mut Harness) -> bool {
+    let s = search_control();
+    let mut tx = Tx::default();
+    s.jump(h, &mut tx)
 }
 
 fn sample_catalog(name: &str) -> ActionCatalog {
@@ -146,10 +159,16 @@ fn shortcut_rows_never_take_a_query_from_a_setting() {
     let mut words: Vec<&str> = TARGETS
         .iter()
         .flat_map(|target| {
+            let heading = target
+                .section
+                .and_then(section_heading)
+                .into_iter()
+                .flat_map(str::split_whitespace);
             target
                 .title
                 .split_whitespace()
                 .chain(target.aliases.split_whitespace())
+                .chain(heading)
         })
         .collect();
     words.sort_unstable();
@@ -246,4 +265,119 @@ fn desktop_integration_and_traditional_chinese_aliases_match_their_rows() {
     let (page, h) = query(&index, "正體中文");
     assert_eq!(page.as_deref(), Some("general"));
     assert!(s.shows_row(&h, "language"));
+}
+
+#[test]
+fn desktop_integration_search_matches_and_jumps_when_udiskie_unavailable() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let without_udiskie = Availability {
+        udiskie: false,
+        ..all_available()
+    };
+    let index = build_index_in("en", 1, without_udiskie, &keymap, None);
+    assert!(
+        index.rows.iter().all(|row| row.key != "udiskie-unlock"),
+        "udiskie-unlock must be omitted from the search index when udiskie is unavailable"
+    );
+    let s = search_control();
+
+    let (page, mut h) = query(&index, "desktop integration");
+    assert!(!h.search.no_results());
+    assert_eq!(page.as_deref(), Some("general"));
+    assert!(s.shows_row(&h, "desktop"));
+    assert!(s.shows_section(&h, "desktop-integration"));
+
+    assert!(jump(&mut h));
+    assert_eq!(
+        h.navigated,
+        Some(Navigate {
+            page: "general".to_owned(),
+            row: Some("desktop".to_owned()),
+        })
+    );
+    assert_eq!(h.search.highlighted(), Some("desktop"));
+}
+
+#[test]
+fn localized_section_headings_match_rows_including_desktop_integration_without_udiskie() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let without_udiskie = Availability {
+        udiskie: false,
+        ..all_available()
+    };
+    let s = search_control();
+
+    let cases = [
+        (
+            "fr",
+            "Intégration au bureau",
+            "general",
+            "desktop",
+            "desktop-integration",
+        ),
+        (
+            "fr",
+            "desktop integration",
+            "general",
+            "desktop",
+            "desktop-integration",
+        ),
+        (
+            "de",
+            "Desktop-Integration",
+            "general",
+            "desktop",
+            "desktop-integration",
+        ),
+        (
+            "ja",
+            "デスクトップ統合",
+            "general",
+            "desktop",
+            "desktop-integration",
+        ),
+        (
+            "fr",
+            "Boutons de fenêtre",
+            "general",
+            "window-minimize",
+            "window-buttons",
+        ),
+        (
+            "en",
+            "Search & filtering",
+            "general",
+            "search-results",
+            "search",
+        ),
+        ("en", "File icons", "theme", "show-thumbnails", "file-icons"),
+    ];
+
+    for (locale, text, expected_page, expected_row, expected_section) in cases {
+        let index = build_index_in(locale, 1, without_udiskie, &keymap, None);
+        let (page, mut h) = query(&index, text);
+        assert!(!h.search.no_results(), "{locale}: {text:?}");
+        assert_eq!(page.as_deref(), Some(expected_page), "{locale}: {text:?}");
+        assert!(s.shows_row(&h, expected_row), "{locale}: {text:?}");
+        assert!(s.shows_section(&h, expected_section), "{locale}: {text:?}");
+
+        if expected_row == "desktop" {
+            assert!(jump(&mut h), "{locale}: {text:?}");
+            assert_eq!(
+                h.navigated,
+                Some(Navigate {
+                    page: "general".to_owned(),
+                    row: Some("desktop".to_owned()),
+                }),
+                "{locale}: {text:?}"
+            );
+            assert_eq!(
+                h.search.highlighted(),
+                Some("desktop"),
+                "{locale}: {text:?}"
+            );
+        }
+    }
 }
