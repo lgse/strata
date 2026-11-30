@@ -512,9 +512,16 @@ pub(crate) enum SpringTarget {
     },
 }
 
+struct SpringState {
+    target: SpringTarget,
+    serial: Option<u64>,
+    since: f64,
+    fired: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Spring {
-    state: Option<(SpringTarget, f64, bool)>,
+    state: Option<SpringState>,
 }
 
 impl Spring {
@@ -523,37 +530,93 @@ impl Spring {
     }
 }
 
-fn is_drag_self_or_descendant(app: &App, destination: &Location) -> bool {
-    let Some(sources) = super::drag_sources(app) else {
+fn is_drag_self_or_descendant(
+    app: &App,
+    incoming: Option<&DropOffer>,
+    destination: &Location,
+) -> bool {
+    if let Some(sources) = super::drag_sources(app) {
+        return !sources.is_empty() && sources.iter().all(|source| destination.is_within(source));
+    }
+    let Some(sources) = incoming
+        .and_then(|offer| offer.uris.as_deref())
+        .and_then(locations_from_uris)
+    else {
         return false;
     };
     !sources.is_empty() && sources.iter().all(|source| destination.is_within(source))
 }
 
+/// Same-parent no-op file drops reject the drop itself yet still spring-open a sidebar folder
+/// so the user can drop into one of its children; unsupported MIME types and non-copy/move
+/// offers must not spring-open.
+fn can_spring_rejected_sidebar(
+    app: &App,
+    incoming: Option<&DropOffer>,
+    destination: &Location,
+) -> bool {
+    if let Some(sources) = super::drag_sources(app) {
+        return transferable_drop_sources(destination, sources).is_empty();
+    }
+    let Some(offer) = incoming else {
+        return false;
+    };
+    let offers_files = offer.local || offer.offers(URI_LIST);
+    let allows_transfer =
+        offer.actions.contains(DropActions::COPY) || offer.actions.contains(DropActions::MOVE);
+    if !offers_files || !allows_transfer {
+        return false;
+    }
+    offer
+        .uris
+        .as_deref()
+        .and_then(locations_from_uris)
+        .is_some_and(|sources| transferable_drop_sources(destination, &sources).is_empty())
+}
+
+fn sidebar_spring_target(
+    app: &App,
+    incoming: Option<&DropOffer>,
+    tab: TabKey,
+) -> Option<SpringTarget> {
+    let (SidebarDropSite::Item(item), hover) = app.sidebar.drop_over()? else {
+        return None;
+    };
+    if *hover == DropHover::Left || matches!(item, ItemId::Place(id) if id == "trash") {
+        return None;
+    }
+    let loc = app.sidebar.item_location(item)?;
+    if !valid_drop_destination(loc)
+        || loc.native_path().is_none()
+        || is_drag_self_or_descendant(app, incoming, loc)
+    {
+        return None;
+    }
+    if *hover == DropHover::Accepting || can_spring_rejected_sidebar(app, incoming, loc) {
+        Some(SpringTarget::SidebarRow {
+            tab,
+            item: item.clone(),
+        })
+    } else {
+        None
+    }
+}
+
 fn current_spring_target(app: &App) -> Option<SpringTarget> {
-    if !super::is_dragging(app) || drops_blocked(app) {
+    let incoming = super::incoming_offer(app);
+    if (!super::is_dragging(app) && incoming.is_none()) || drops_blocked(app) {
         return None;
     }
     let tab = shell::tabs::shown_tab(app);
-    if let Some((SidebarDropSite::Item(item), DropHover::Accepting | DropHover::Rejecting)) =
-        app.sidebar.drop_over()
-    {
-        let is_trash = matches!(item, ItemId::Place(id) if id == "trash");
-        let self_target = app
-            .sidebar
-            .item_location(item)
-            .is_some_and(|loc| is_drag_self_or_descendant(app, loc));
-        if !is_trash && !self_target {
-            return Some(SpringTarget::SidebarRow {
-                tab,
-                item: item.clone(),
-            });
-        }
-    }
-    view_spring_target(app, tab)
+    sidebar_spring_target(app, incoming.as_ref(), tab)
+        .or_else(|| view_spring_target(app, incoming.as_ref(), tab))
 }
 
-fn view_spring_target(app: &App, tab: TabKey) -> Option<SpringTarget> {
+fn view_spring_target(
+    app: &App,
+    incoming: Option<&DropOffer>,
+    tab: TabKey,
+) -> Option<SpringTarget> {
     let view = shell::shown_view(app)?;
     if (view.shows)("columns") {
         let (depth, id) = app.columns.hovered_folder_drop()?;
@@ -561,7 +624,7 @@ fn view_spring_target(app: &App, tab: TabKey) -> Option<SpringTarget> {
             .columns
             .position(depth, id)
             .and_then(|pos| app.browser.entry_at(depth, pos))
-            .is_some_and(|entry| is_drag_self_or_descendant(app, &entry.location));
+            .is_some_and(|entry| is_drag_self_or_descendant(app, incoming, &entry.location));
         return (!self_target).then_some(SpringTarget::ViewRow { tab, depth, id });
     }
     if app.filter.pane.shows() {
@@ -580,7 +643,7 @@ fn view_spring_target(app: &App, tab: TabKey) -> Option<SpringTarget> {
             let self_target = pane
                 .position(depth, id)
                 .and_then(|pos| app.browser.entry_at(depth, pos))
-                .is_some_and(|entry| is_drag_self_or_descendant(app, &entry.location));
+                .is_some_and(|entry| is_drag_self_or_descendant(app, incoming, &entry.location));
             (!self_target).then_some(SpringTarget::ViewRow { tab, depth, id })
         }
         _ => None,
@@ -589,22 +652,33 @@ fn view_spring_target(app: &App, tab: TabKey) -> Option<SpringTarget> {
 
 pub(crate) fn poll_spring(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let now = current_spring_target(app);
+    let serial = super::active_drag_serial(app);
     match (&app.dnd.spring.state, now) {
-        (Some((target, since, fired)), Some(current)) if *target == current => {
-            if !*fired && clock - *since >= SPRING_DELAY_SECS {
-                let target = target.clone();
-                app.dnd.spring.state = Some((target.clone(), *since, true));
+        (Some(state), Some(current)) if state.target == current && state.serial == serial => {
+            if !state.fired && clock - state.since >= SPRING_DELAY_SECS {
+                let target = state.target.clone();
+                app.dnd.spring.state = Some(SpringState {
+                    target: target.clone(),
+                    serial: state.serial,
+                    since: state.since,
+                    fired: true,
+                });
                 fire_spring(app, target, tx);
                 return true;
             }
-            if !*fired {
-                let rem = (SPRING_DELAY_SECS - (clock - *since)).max(0.0);
+            if !state.fired {
+                let rem = (SPRING_DELAY_SECS - (clock - state.since)).max(0.0);
                 tx.wake_after(Duration::from_secs_f64(rem));
             }
             false
         }
         (_, Some(current)) => {
-            app.dnd.spring.state = Some((current, clock, false));
+            app.dnd.spring.state = Some(SpringState {
+                target: current,
+                serial,
+                since: clock,
+                fired: false,
+            });
             tx.wake_after(Duration::from_secs_f64(SPRING_DELAY_SECS));
             false
         }

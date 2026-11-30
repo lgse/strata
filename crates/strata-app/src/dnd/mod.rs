@@ -102,6 +102,18 @@ pub(crate) fn is_dragging(app: &App) -> bool {
     app.dnd.out.is_some() || app.dnd.wiring.is_dragging()
 }
 
+pub(crate) fn has_incoming_drag(app: &App) -> bool {
+    app.dnd.wiring.has_incoming_drag()
+}
+
+pub(super) fn incoming_offer(app: &App) -> Option<strata_components::contract::dnd::DropOffer> {
+    app.dnd.wiring.incoming_offer()
+}
+
+pub(super) fn active_drag_serial(app: &App) -> Option<u64> {
+    app.dnd.wiring.active_drag_serial()
+}
+
 pub(crate) fn is_sidebar_drag(app: &App) -> bool {
     app.dnd.out.as_ref().is_some_and(|out| out.sidebar_row)
 }

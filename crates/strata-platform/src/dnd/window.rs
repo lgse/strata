@@ -331,6 +331,16 @@ impl<S: 'static> Dnd<S> {
         self.0.pick(tx);
     }
 
+    /// Whether a drag is currently hovering over this window.
+    pub fn has_incoming_drag(&self) -> bool {
+        self.0.drag.borrow().is_some()
+    }
+
+    /// What the drag currently hovering over this window offers, if any.
+    pub fn incoming_offer(&self) -> Option<DropOffer> {
+        self.0.drag.borrow().as_ref().map(|d| d.offer.clone())
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn enter_for_test(
@@ -357,6 +367,12 @@ impl<S: 'static> Dnd<S> {
         });
         self.0.pick(tx);
         statuses
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn leave_for_test(&self, s: &mut S, tx: &mut Tx) -> bool {
+        self.0.end_hover(s, tx)
     }
 
     fn begin(&self, tx: &mut Tx, item: DragItem, end: Option<EndFn<S>>) -> Result<(), Error> {

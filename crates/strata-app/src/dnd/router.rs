@@ -74,6 +74,36 @@ impl Wiring {
         self.0.in_window.borrow().is_some()
     }
 
+    pub(crate) fn has_incoming_drag(&self) -> bool {
+        self.0.windowed.get() && self.0.p1.borrow().has_incoming_drag()
+    }
+
+    pub(crate) fn incoming_offer(&self) -> Option<DropOffer> {
+        self.0
+            .windowed
+            .get()
+            .then(|| self.0.p1.borrow().incoming_offer())
+            .flatten()
+            .map(|offer| offer_of_p1(&offer))
+    }
+
+    pub(crate) fn active_drag_serial(&self) -> Option<u64> {
+        if let Some(drag) = self.0.in_window.borrow().as_ref() {
+            return Some(drag.id);
+        }
+        self.0
+            .windowed
+            .get()
+            .then(|| {
+                self.0
+                    .p1
+                    .borrow()
+                    .incoming_offer()
+                    .map(|offer| offer.serial)
+            })
+            .flatten()
+    }
+
     /// A new press: a release Escape swallowed before is not this one's.
     fn arm(&self) {
         self.0.swallow_until_up.set(false);
