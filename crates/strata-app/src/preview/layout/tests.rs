@@ -4,6 +4,9 @@ use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::Value;
 use strata_components::{preview_drawer::DrawerRules, sidebar::Step};
 use strata_core::model::Location;
+use strata_desktop::settings::TextSize;
+
+use super::RAIL_RELEASE_MARGIN;
 
 use crate::{
     App,
@@ -157,6 +160,42 @@ fn wide_to_narrow_auto_rails_and_widening_restores_full_unless_rail_was_chosen()
     );
 }
 
+fn open_list_at(host: &mut Offscreen, path: &std::path::Path, size: (f32, f32)) {
+    host.app().open(Location::local(path));
+    let counted = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
+    assert!(host.run_until(PATIENCE, counted), "the folder's listing");
+    wait_for_sidebar(host);
+
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        shell::saved(app).change(|settings| settings.single_click_previews = false);
+        shell::show_view(app, "list", tx);
+    });
+    settle(host);
+    resize(host, size);
+}
+
+fn select_list_entry(host: &mut Offscreen, path: &std::path::Path) {
+    let location = Location::local(path);
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        let id = shell::id_of(app, &location);
+        let view = shell::shown_view(app).expect("list view");
+        (view.rows.select_only)(app, (0, id), tx);
+        let key = shell::view_focus(app).expect("list focus").to_owned();
+        tx.focus(key, true);
+    });
+    settle(host);
+}
+
+fn open_todo_preview(host: &mut Offscreen, folder: &std::path::Path) {
+    select_list_entry(host, &folder.join("todo.txt"));
+    press(host, Key::Text(" ".to_owned()));
+    let loaded = host.run_until(PATIENCE, |host| {
+        matches!(host.app().preview.viewer, Viewer::Code(_))
+    });
+    assert!(loaded, "todo.txt preview loads");
+    settle(host);
+}
+
 #[test]
 fn opening_preview_in_narrow_list_rails_once_and_allows_full_override() {
     hosted(
@@ -164,37 +203,11 @@ fn opening_preview_in_narrow_list_rails_once_and_allows_full_override() {
         "opening_preview_in_narrow_list_rails_once_and_allows_full_override",
         |mut host| {
             let folder = fixture();
-            host.app().open(Location::local(folder.path()));
-            let counted = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-            assert!(host.run_until(PATIENCE, counted), "the folder's listing");
-            wait_for_sidebar(&mut host);
-
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                shell::saved(app).change(|settings| settings.single_click_previews = false);
-                shell::show_view(app, "list", tx);
-            });
-            settle(&mut host);
-
-            resize(&mut host, (640.0, 480.0));
+            open_list_at(&mut host, folder.path(), (640.0, 480.0));
             assert_eq!(host.app().sidebar.step(), Step::Full);
             assert!(!host.app().sidebar.is_auto_railed());
 
-            let todo = Location::local(folder.path().join("todo.txt"));
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                let id = shell::id_of(app, &todo);
-                let view = shell::shown_view(app).expect("list view");
-                (view.rows.select_only)(app, (0, id), tx);
-                let key = shell::view_focus(app).expect("list focus").to_owned();
-                tx.focus(key, true);
-            });
-            settle(&mut host);
-
-            press(&mut host, Key::Text(" ".to_owned()));
-            let loaded = host.run_until(PATIENCE, |host| {
-                matches!(host.app().preview.viewer, Viewer::Code(_))
-            });
-            assert!(loaded, "todo.txt preview loads");
-            settle(&mut host);
+            open_todo_preview(&mut host, folder.path());
 
             assert_eq!(host.app().sidebar.step(), Step::Rail);
             assert!(host.app().sidebar.is_auto_railed());
@@ -204,6 +217,18 @@ fn opening_preview_in_narrow_list_rails_once_and_allows_full_override() {
             ctrl_b(&mut host);
             assert_eq!(host.app().sidebar.step(), Step::Full);
             assert!(!host.app().sidebar.is_auto_railed());
+
+            // Subsequent layout passes in the same narrow window must keep Full.
+            resize(&mut host, (642.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+
+            ctrl_b(&mut host);
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            ctrl_b(&mut host);
+            assert_eq!(host.app().sidebar.step(), Step::Hidden);
+            ctrl_b(&mut host);
+            assert_eq!(host.app().sidebar.step(), Step::Full);
 
             // Closing and reopening the preview triggers a fresh auto-rail edge;
             // closing while auto-railed restores Full.
@@ -216,6 +241,142 @@ fn opening_preview_in_narrow_list_rails_once_and_allows_full_override() {
             assert!(host.app().sidebar.is_auto_railed());
 
             press(&mut host, Key::Escape);
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+        },
+    );
+}
+
+#[test]
+fn rail_release_margin_applies_only_while_preview_is_present() {
+    hosted(
+        MODULE,
+        "rail_release_margin_applies_only_while_preview_is_present",
+        |mut host| {
+            let folder = fixture();
+            open_list_at(&mut host, folder.path(), (900.0, 480.0));
+            open_todo_preview(&mut host, folder.path());
+
+            let rules = &DrawerRules::STRATA;
+            let full = host.app().sidebar.full_width();
+            let demand = host.app().preview.drawer.demand(rules);
+            let preview_threshold = full + rules.files_min + rules.line + demand;
+            let no_preview_threshold = full + rules.files_min;
+
+            // With preview open, auto-rail keeps the 24 px hysteresis band before releasing.
+            resize(&mut host, (preview_threshold - 20.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            assert!(host.app().sidebar.is_auto_railed());
+
+            resize(&mut host, (preview_threshold + 10.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            assert!(host.app().sidebar.is_auto_railed());
+
+            resize(
+                &mut host,
+                (preview_threshold + RAIL_RELEASE_MARGIN + 4.0, 480.0),
+            );
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+
+            // Closing preview releases auto-rail immediately without requiring the 24 px margin.
+            resize(&mut host, (no_preview_threshold + 10.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            assert!(host.app().sidebar.is_auto_railed());
+
+            press(&mut host, Key::Escape);
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+
+            // Without preview, widening past files_min also releases without the 24 px margin.
+            resize(&mut host, (no_preview_threshold - 20.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            assert!(host.app().sidebar.is_auto_railed());
+
+            resize(&mut host, (no_preview_threshold + 10.0, 480.0));
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+        },
+    );
+}
+
+#[test]
+fn columns_auto_rail_uses_narrow_focused_width_capped_at_files_min() {
+    hosted(
+        MODULE,
+        "columns_auto_rail_uses_narrow_focused_width_capped_at_files_min",
+        |mut host| {
+            let folder = columns_autofit_fixture();
+            let root_name = folder
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("root folder name")
+                .to_owned();
+            open_columns_at(&mut host, folder.path(), (1200.0, 760.0));
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                shell::saved(app).change(|settings| settings.text_size = TextSize::new(10));
+                shell::follow_look_tx(app, tx);
+            });
+            settle(&mut host);
+
+            open_alpha_preview(&mut host, folder.path());
+
+            let rules = &DrawerRules::STRATA;
+            let focused = crate::columns::view(host.app())
+                .fit(host.app(), rules)
+                .keep_focused;
+            assert!(
+                focused > 0.0 && focused < rules.files_min - 40.0,
+                "expected small text size to narrow focused column below files_min ({}), got {focused:.1}",
+                rules.files_min
+            );
+
+            let full = host.app().sidebar.full_width();
+            let demand = host.app().preview.drawer.demand(rules);
+            let narrow_threshold = full + focused + rules.line + demand;
+            let floored_threshold = full + rules.files_min + rules.line + demand;
+            let between = (narrow_threshold + floored_threshold) * 0.5;
+
+            // Width between narrow_threshold and floored_threshold must not falsely auto-rail.
+            resize(&mut host, (between, 760.0));
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+            assert!(!host.app().sidebar.is_auto_railed());
+
+            // Shrinking below the narrow focused-column threshold engages auto-rail.
+            resize(&mut host, (narrow_threshold - 20.0, 760.0));
+            assert_eq!(host.app().sidebar.step(), Step::Rail);
+            assert!(host.app().sidebar.is_auto_railed());
+
+            // A widened column at default text size still caps demand at files_min (300 px).
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                shell::saved(app).change(|settings| settings.text_size = TextSize::DEFAULT);
+                shell::follow_look_tx(app, tx);
+            });
+            settle(&mut host);
+            resize(&mut host, (1440.0, 760.0));
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+
+            double_click_column_edge(&mut host, &root_name);
+            let widened = crate::columns::view(host.app())
+                .fit(host.app(), rules)
+                .keep_focused;
+            assert!(
+                widened > rules.files_min + 150.0,
+                "expected autofitted column wider than files_min + 150, got {widened:.1}"
+            );
+
+            let full = host.app().sidebar.full_width();
+            let demand = host.app().preview.drawer.demand(rules);
+            let capped_threshold = full + rules.files_min + rules.line + demand;
+            let widened_threshold = full + widened + rules.line + demand;
+            assert!(
+                capped_threshold + 30.0 < widened_threshold,
+                "precondition: test width must sit below widened column threshold"
+            );
+
+            resize(&mut host, (capped_threshold + 30.0, 760.0));
             assert_eq!(host.app().sidebar.step(), Step::Full);
             assert!(!host.app().sidebar.is_auto_railed());
         },
