@@ -1,7 +1,7 @@
 ---
 id: APP-17
 title: 'Confirming Settings → Keyboard → "Reset all" focuses the now-disabled button, jumping focus out of the page'
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -65,3 +65,9 @@ When confirming Settings → Keyboard → **Reset all** → **Reset**, resetting
 
 - In `crates/strata-app/src/settings_dialog/keyboard/reset_all.rs:31-36`, have `confirm` clear `keyboard.confirm`, reset the map, and focus the active mode segment of `MAPS_KEY` (e.g., `format!("{MAPS_KEY}-{}", index)` for `Map::Default`/`Map::Tenxer`), keeping `tx.focus(RESET_ALL_KEY, true)` only for Cancel/Escape dismissal.
 - Add a unit test in `crates/strata-app/src/settings_dialog/keyboard/tests.rs` asserting focus lands on the active `MAPS_KEY` segment after confirming Reset all, and returns to `RESET_ALL_KEY` after cancelling.
+
+## Resolution
+
+- Wired `reset_all::confirm` through `StrataDialog::primary_tx` so confirming **Reset** resets the active keymap, updates live/preview bindings, and explicitly focuses the active mode switcher segment (`map_segment_key(map)`, i.e. `settings-keymap-maps-0` for `Map::Default` and `settings-keymap-maps-1` for `Map::Tenxer`) while preserving focus-ring modality (`tx.focus_visible() || tx.by_keys()`). Because the explicit focus target lies outside the closing stacked dialog and remains enabled, Rune keeps it instead of running `return_focus(RESET_ALL_KEY)`.
+- Kept `.return_focus(RESET_ALL_KEY)` on the dialog so cancelling via **Cancel**, `Escape`, close, or backdrop click still returns focus to the enabled **Reset all** button.
+- Added offscreen regression coverage in `crates/strata-app/src/settings_dialog/keyboard/tests.rs` for both `Map::Default` and `Map::Tenxer` across Cancel, `Escape`, click-Reset, `Enter`-Reset, and subsequent frames.

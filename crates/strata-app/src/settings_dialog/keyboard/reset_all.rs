@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 
+use rune::Tx;
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::tr;
 use strata_desktop::keys::Map;
 use strata_kit::icons::IconName;
 
-use super::RESET_ALL_KEY;
+use super::{RESET_ALL_KEY, map_segment_key};
 use crate::{App, shell, slots::Frame};
 
 #[cfg(test)]
@@ -21,11 +22,12 @@ pub(in crate::settings_dialog) fn dismiss(app: &mut App) {
     app.settings_dialog.keyboard.confirm = None;
 }
 
-fn confirm(app: &mut App) {
+fn confirm(app: &mut App, tx: &mut Tx) {
     if let Some(map) = app.settings_dialog.keyboard.confirm.take() {
         shell::saved(app).change(|s| s.keymap.reset_map(map));
         shell::live_keys(app);
         crate::preview::sync_media_keys(app);
+        tx.focus(map_segment_key(map), tx.focus_visible() || tx.by_keys());
     }
 }
 
@@ -57,7 +59,7 @@ pub(in crate::settings_dialog) fn build_dialog(app: &App, frame: &mut Frame<'_, 
         "Restore the shipped keys of every action in the shown mode.",
     ))
     .secondary(tr("Cancel"), dismiss)
-    .primary(tr("Reset"), confirm)
+    .primary_tx(tr("Reset"), confirm)
     .initial_focus(Focus::Primary)
     .return_focus(RESET_ALL_KEY)
     .close_label(tr("Close dialog"))

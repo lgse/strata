@@ -268,6 +268,14 @@ fn controls(page: &Page<'_>, no_match: bool, overridden: bool) -> El {
     controls
 }
 
+pub(super) fn map_segment_key(map: Map) -> String {
+    let idx = match map {
+        Map::Default => 0,
+        Map::Tenxer => 1,
+    };
+    format!("{MAPS_KEY}-{idx}")
+}
+
 fn map_switcher(app: &App) -> El {
     let shown = app.settings_dialog.keyboard.shown;
     let choice = |label: &str, map: Map| -> super::controls::SegmentChoice {
