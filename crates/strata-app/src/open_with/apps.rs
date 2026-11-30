@@ -10,7 +10,33 @@ use strata_fs::adapters::{CONTENT_TYPE_ATTRIBUTES, content_type_of};
 
 use super::recent;
 
+#[cfg(test)]
+static PORTAL_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+fn portal_override() -> Option<bool> {
+    match PORTAL_OVERRIDE.load(std::sync::atomic::Ordering::Acquire) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn set_uses_portal_for_test(value: Option<bool>) {
+    let encoded = match value {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    PORTAL_OVERRIDE.store(encoded, std::sync::atomic::Ordering::Release);
+}
+
 pub(crate) fn uses_portal() -> bool {
+    #[cfg(test)]
+    if let Some(override_value) = portal_override() {
+        return override_value;
+    }
     static FLATPAK: OnceLock<bool> = OnceLock::new();
     *FLATPAK.get_or_init(|| {
         strata_core::util::ui_thread::assert_off();

@@ -266,7 +266,7 @@ pub(crate) fn open_selection_default(app: &mut App, depth: usize, id: EntryId) -
 
 fn launch_selected_default(app: &mut App, selection: MenuSelection) {
     if uses_portal() {
-        launch::launch_with_portal(selection.files, app.open_with.later.clone());
+        launch::launch_with_portal(selection.files, false, app.open_with.later.clone());
         return;
     }
     let Some(default) = selection.default else {
