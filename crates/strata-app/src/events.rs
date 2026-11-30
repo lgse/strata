@@ -467,7 +467,17 @@ impl Reader<'_> {
             BrowserEvent::SelectionSetChanged {
                 depth, take_focus, ..
             } => {
-                let reveal = *take_focus || self.browser.active_depth() == Some(*depth);
+                // Progressive camera batches re-emit SelectionSetChanged as
+                // newly arriving photos shift indices; revealing on every batch
+                // would pull a scrolled viewport back to the selected photo.
+                let camera_loading = self
+                    .browser
+                    .column_snapshot(*depth)
+                    .is_some_and(|snapshot| {
+                        snapshot.loading && snapshot.location.is_camera_photo_root()
+                    });
+                let reveal =
+                    *take_focus || (self.browser.active_depth() == Some(*depth) && !camera_loading);
                 self.selection(*depth, reveal, None);
             }
             _ => {}
