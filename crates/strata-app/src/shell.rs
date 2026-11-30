@@ -1074,9 +1074,46 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     if !app.window.events.is_empty() {
         ran |= settle(app, tx);
     }
+    ran |= sync_listing_focus(app, tx);
     grab::follow(app);
     sync_freshness_hold(app);
     ran
+}
+
+fn sync_collection_focus(
+    collection: &mut strata_components::collection::element::CollectionState,
+    focused: bool,
+) -> bool {
+    if collection.focused() == focused {
+        return false;
+    }
+    collection.set_focused(focused);
+    true
+}
+
+fn sync_listing_focus(app: &mut App, tx: &Tx) -> bool {
+    let preview_owns = crate::preview::owns_focus(app);
+    let focused = tx.focused();
+    let shows_hits = app.filter.pane.shows();
+
+    let columns_focused = focused == Some(crate::columns::VIEW) && !preview_owns;
+    let mut changed = app.columns.sync_focus(columns_focused);
+
+    let list_active = focused == Some(crate::list::VIEW) && !preview_owns;
+    let icons_active = focused == Some(crate::icons::VIEW) && !preview_owns;
+    changed |= sync_collection_focus(
+        app.list.single.pane.parts_mut().1,
+        list_active && !shows_hits,
+    );
+    changed |= sync_collection_focus(
+        app.icons.single.pane.parts_mut().1,
+        icons_active && !shows_hits,
+    );
+    changed |= sync_collection_focus(
+        app.filter.pane.parts_mut().1,
+        (list_active || icons_active) && shows_hits,
+    );
+    changed
 }
 
 pub(crate) fn publish(app: &mut App) {

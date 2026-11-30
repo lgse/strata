@@ -42,6 +42,7 @@ pub struct CollectionState {
     pub(super) rest_entered: Option<EntryId>,
     pub(super) keyboard: bool,
     pub(super) active: bool,
+    pub(super) focused: bool,
     pub(super) layout: u64,
     pub(super) pending: Option<Position>,
     pub(super) pending_offset: f32,
@@ -84,6 +85,7 @@ impl Default for CollectionState {
             rest_entered: None,
             keyboard: false,
             active: true,
+            focused: false,
             layout: 0,
             pending: None,
             pending_offset: 0.0,
@@ -114,6 +116,8 @@ impl std::fmt::Debug for CollectionState {
             .field("visible", &self.visible)
             .field("drop", &self.drop)
             .field("keyboard", &self.keyboard)
+            .field("active", &self.active)
+            .field("focused", &self.focused)
             .field("layout", &self.layout)
             .field("pending", &self.pending.is_some())
             .finish()
@@ -192,9 +196,14 @@ impl CollectionState {
         self.keyboard
     }
 
+    /// Whether this collection (or its keyboard host) currently owns keyboard focus.
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+
     /// Whether the collection draws the keyboard cursor outline.
     pub fn cursor_shown(&self) -> bool {
-        self.keyboard && self.active
+        self.keyboard && self.active && self.focused
     }
 
     /// Whether rows draw hover now: off after keyboard navigation until the pointer moves.
@@ -252,6 +261,11 @@ impl CollectionState {
     /// Shows the cursor or not: in Columns, only the column holding the keyboard cursor shows it.
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
+    }
+
+    /// Records whether this collection (or its keyboard host) currently owns keyboard focus.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
     }
 
     /// Holds rest reports (`Collection::rest`) until the pointer next arrives on a row.

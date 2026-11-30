@@ -134,6 +134,7 @@ pub struct ColumnsState {
     pub(super) key: String,
     pub(super) columns: Vec<ColumnState>,
     pub(super) active: usize,
+    pub(super) focused: bool,
     pub(super) targeted: Option<usize>,
     pub(super) held: Option<usize>,
     serial: u64,
@@ -220,6 +221,7 @@ impl ColumnsState {
             key: key.into(),
             columns: Vec::new(),
             active: 0,
+            focused: false,
             targeted: None,
             held: None,
             serial: 0,
@@ -384,6 +386,7 @@ impl ColumnsState {
         let keys = KeyHandle::default();
         let peek_gate = std::rc::Rc::new(std::cell::Cell::new(super::pointer::PeekGate::Open));
         let mut collection = CollectionState::new();
+        collection.set_focused(self.focused);
         collection.controllers.pointer = Some(Box::new(super::pointer::ColumnPointer::new(
             Box::new(AutoscrollPointer::new(
                 Some(Box::new(PointerIntent::new())),
@@ -613,6 +616,20 @@ impl ColumnsState {
     }
 
     // The active column.
+
+    /// Whether the column strip currently owns keyboard focus.
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Records whether the column strip currently owns keyboard focus, syncing every column.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        for c in &mut self.columns {
+            c.collection.set_focused(focused);
+        }
+        self.spare.set_focused(focused);
+    }
 
     /// Makes column `depth` the one that holds the keyboard cursor, and reveals it.
     pub fn set_active(&mut self, depth: usize, look: &Look, tx: &mut Tx) {

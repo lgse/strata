@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-04
 title: "Listing row retains bright keyboard focus ring simultaneously while a 10xer preview drawer owns keyboard focus"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -53,3 +53,9 @@ When a 10xer preview drawer owns keyboard focus (e.g. after pressing `l` on a te
 - Gate the active keyboard focus ring in `crates/strata-components/src/collection/element/mod.rs:578` (or pass a `has_focus: bool` flag from `Cx::is_focused` / `on_focus`+`on_blur` on the collection element) so `cursor_shown` renders the bright `kit.c.border_focus` outline **only** when the collection itself actually owns keyboard focus (or optionally render a subtle muted border/fill when unfocused so the previewed item remains identifiable without competing with the focused preview).
 - Ensure returning from preview (`h`, `Shift+Tab`, `Escape`) immediately restores focus to the collection and re-enables the bright focus ring on the cursor row.
 - Add an offscreen visual/state test verifying that entering a preview (`l`) clears the listing's active focus-ring state and returning (`h`) restores it.
+
+## Resolution
+
+- Added focus tracking (`focused` / `set_focused`) to `CollectionState` and gated `CollectionState::cursor_shown()` on `self.keyboard && self.active && self.focused`, wired via `El::on_focus_change` on self-focusable `Collection` roots (List, Icons, Archive preview, IconPicker) and on the `Columns` strip root (propagating to all column collections including newly pushed columns).
+- Synchronized collection focus in `strata-app`'s `shell::poll` (after part polls including `Preview::poll` and `Filter::poll`) and `preview::viewer::Viewer::poll` so same-key state swaps (such as filter results <-> directory listing or replaced archive previews) and expired preview focus handoffs never leave stale focus rings painted or suppressed.
+- Added component and full-app offscreen behavioral regression tests verifying painted focus-ring visibility across Columns, List, Icons, text preview, archive preview, and sidebar/header focus transitions.

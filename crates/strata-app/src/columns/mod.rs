@@ -156,6 +156,14 @@ impl Columns {
         self.listings.sync_date_format(format);
     }
 
+    pub(crate) fn sync_focus(&mut self, focused: bool) -> bool {
+        if self.state.focused() == focused {
+            return false;
+        }
+        self.state.set_focused(focused);
+        true
+    }
+
     pub(crate) fn set_worn(&mut self, worn: &Rc<Worn>) {
         self.listings.set_worn(worn);
     }

@@ -39,6 +39,7 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
         })
         .child(columns_row(sh, s));
     let keys_sh = sh.clone();
+    let focus_sh = sh.clone();
     let mut root = col()
         .key(st.key.clone())
         .role("group")
@@ -48,6 +49,14 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
         .w_full()
         .h_full()
         .min_w(0.0)
+        .on_focus_change(move |s: &mut S, focused, tx| {
+            let st = (focus_sh.parts_mut)(s).state;
+            if st.focused() == focused {
+                tx.live_only();
+            } else {
+                st.set_focused(focused);
+            }
+        })
         .on_key(move |s: &mut S, e, tx| strip_key(&keys_sh, s, e, tx))
         .child(with_bar::<S>(st, look, viewport));
     let n = st.columns.len().min(p.sources.len());

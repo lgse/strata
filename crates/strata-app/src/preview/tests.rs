@@ -21,6 +21,7 @@ mod chooser;
 mod document_media_colors;
 mod filter_listing;
 mod find;
+mod focus_ring;
 mod follow;
 mod held_operation;
 mod image_dimensions;
