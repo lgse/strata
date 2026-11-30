@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-03
 title: "Fixed `ACTION_SLOT = 20px` and `ICON_BOX` cause Lock/Eject icons to collide at large text sizes (>=25 px), hit targets to overlap vertically at 8 px, and rail icons to clip in half"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass2
@@ -75,3 +75,10 @@ Sidebar device rows hardcode `ACTION_SLOT = 20.0` (for Lock/Eject buttons, busy 
    - `lock_rect.right() <= eject_rect.left()` (no horizontal collision)
    - `action_rect.top() >= row_rect.top() && action_rect.bottom() <= row_rect.bottom()` (no vertical overflow/overlap)
    - `rail_row.width() >= icon_size` (no horizontal clipping in rail mode).
+
+## Resolution
+
+- Added `strata_kit::slots::sidebar::icon_box(look)` scaled from `look.icon_size.md` and capped to `row_height(look)` (preserving `16.0` at default `text_size = 13`), and computed default `rail_width(look)` from `icon_box(look) + 2.0 * (ROW_INSET + look.space.xs)` (`32.0` at default `text_size = 13`).
+- Replaced fixed `slot::ICON_BOX` sizing in `row_shell`, `row_icon`, `trash_icon`, and the sidebar update notice icon with `slot::icon_box(look)`.
+- Replaced hardcoded `ACTION_SLOT = 20.0` in sidebar device action buttons, busy spinner slot, and section heading chevron slot with Look-aware `action_slot` / `action_slot_for` and `action_icon_size` / `action_icon_size_for` helpers capped to the row or heading height (`20.0` at default `text_size = 13`).
+- Added unit and offscreen Rune layout/interaction tests across `text_size` 8, 13, 25, 38, and 48 in both full and rail modes.

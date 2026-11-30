@@ -5,7 +5,7 @@ use strata_kit::icons::IconName;
 use strata_kit::slots::sidebar as slot;
 
 use super::intent::{Section, SidebarIntent};
-use super::rows::{ACTION_SLOT, Ctx, action_icon_size, tenxer_key};
+use super::rows::{Ctx, action_icon_size_for, action_slot_for, tenxer_key};
 
 /// Whether a heading draws its count: collapsed, with at least one row.
 pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
@@ -70,7 +70,9 @@ fn heading_body<S>(
     } else {
         IconName::ChevronDown
     };
-    let chevron = icon(look.icon(chevron_name), action_icon_size(look))
+    let chevron_slot_size = action_slot_for(look, slot::heading_height(look));
+    let chevron_size = action_icon_size_for(look, chevron_slot_size);
+    let chevron = icon(look.icon(chevron_name), chevron_size)
         .key("chevron")
         .color(c.icon_accent)
         .opacity(0.65)
@@ -84,7 +86,7 @@ fn heading_body<S>(
     }
     let chevron_slot = row()
         .key("chevron-slot")
-        .size(ACTION_SLOT, ACTION_SLOT)
+        .size(chevron_slot_size, chevron_slot_size)
         .center()
         .child(chevron)
         .a11y_hidden();
