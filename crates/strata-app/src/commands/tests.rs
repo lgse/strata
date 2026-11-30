@@ -41,6 +41,7 @@ mod navigate_up;
 mod places;
 mod refresh_anchor;
 mod routing;
+mod structural_aliases;
 mod views;
 mod wake;
 

@@ -66,6 +66,10 @@ pub(crate) fn sync_update_preferences(app: &mut App) {
     updates::sync_observed_preferences(app);
 }
 
+pub(crate) fn is_capturing_shortcut(app: &App, tx: &Tx) -> bool {
+    app.settings_dialog.is_open() && keyboard::is_capturing(app, tx)
+}
+
 use controls::PageCtx;
 use responsive::{DIALOG_HEIGHT, DIALOG_WIDTH, ResponsiveLayout};
 
@@ -904,6 +908,7 @@ fn build_compact_search_popover(
         .w(COMPACT_SEARCH_POPOVER_WIDTH)
         .padding(look.space.sm)
         .focus_return(COMPACT_SEARCH_KEY)
+        .on_key_preview(commands::key_preview)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             let at = Situation::of(app, tx);
             if commands::read(app, ev, &at, tx).untyped().is(ESCAPE_ANY) {

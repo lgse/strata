@@ -617,3 +617,82 @@ fn navigating_to_keyboard_after_searching_on_general_switches_to_default() {
         },
     );
 }
+
+#[test]
+fn capture_mode_does_not_rewrite_structural_aliases() {
+    hosted(
+        MODULE,
+        "capture_mode_does_not_rewrite_structural_aliases",
+        |mut host| {
+            use strata_desktop::keys::{
+                Key as DesktopKey,
+                bindings::{ESCAPE, FOCUS_NEXT},
+            };
+
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|settings| {
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        FOCUS_NEXT,
+                        vec![
+                            Binding::plain(DesktopKey::Tab),
+                            Binding::plain(DesktopKey::F7),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            open_keyboard(&mut host, "Rename");
+            click(&mut host, &rename_keys().add);
+            assert_eq!(
+                focused(&host).as_deref(),
+                Some(rename_keys().capture.as_str()),
+                "capture button holds focus"
+            );
+
+            // Pressing Ctrl+[ (bound to Escape) must NOT cancel capture as Escape;
+            // it must be evaluated as a real key (refused because Escape owns it) while capture stays open.
+            press(&mut host, Key::Command('['), ctrl());
+            assert!(
+                host.app().settings_dialog.keyboard.capture.is_some(),
+                "Ctrl+[ during capture must not be rewritten into Escape to cancel capture"
+            );
+            assert!(
+                !super::capture::refusals(host.app(), Map::Default, RENAME).is_empty(),
+                "Ctrl+[ was checked against the conflict table instead of cancelling"
+            );
+
+            // Pressing F7 (bound to focus_next) must NOT tab away; it must also be evaluated as F7.
+            press(&mut host, Key::Function(7), Mods::default());
+            assert_eq!(
+                focused(&host).as_deref(),
+                Some(rename_keys().capture.as_str()),
+                "F7 during capture must not be rewritten into Tab"
+            );
+            assert!(
+                host.app().settings_dialog.keyboard.capture.is_some(),
+                "F7 stays in capture as a conflict rather than navigating focus"
+            );
+
+            // Real Escape still cancels capture cleanly.
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                host.app().settings_dialog.keyboard.capture.is_none(),
+                "real Escape cancels capture"
+            );
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "cancelling capture keeps Settings open"
+            );
+        },
+    );
+}

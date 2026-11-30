@@ -600,3 +600,90 @@ fn an_escape_on_the_shield_stops_autoscroll_in_the_same_frame() {
     );
     assert_eq!(rt.state.stops, vec![super::Stop::Escape]);
 }
+
+#[test]
+fn an_escape_alias_via_modal_key_preview_stops_autoscroll_shield() {
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col};
+    use strata_kit::look::Look;
+
+    struct Host {
+        auto: Autoscroll,
+        look: Look,
+        stops: Vec<super::Stop>,
+    }
+
+    fn preview(_host: &mut Host, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.mods.ctrl && ev.key == Key::Command('[') {
+            tx.send_key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            return true;
+        }
+        false
+    }
+
+    fn view(s: &Host, _: &mut Cx<Host>) -> El {
+        let mut root = col().size(800.0, 600.0).child(
+            col()
+                .key("list/viewport")
+                .size(800.0, 600.0)
+                .scroll_xy()
+                .child(col().size(800.0, 4_000.0)),
+        );
+        let shield = crate::key_preview::with_modal_key_preview(preview, || {
+            super::Shield::new(|h: &Host| &h.auto, |h: &Host| &h.look)
+                .on_stop(|h: &mut Host, reason| h.stops.push(reason))
+                .build(s)
+        });
+        if let Some(shield) = shield {
+            root = root.child(shield);
+        }
+        root.on_key_preview(preview)
+    }
+
+    let f = feed([0.0, 500.0], [0.0, 3_400.0]);
+    let auto = Autoscroll::new();
+    assert!(auto.start(
+        Start {
+            owner: "list".into(),
+            anchor: Point::new(400.0, 300.0),
+            viewport: Rect::new(0.0, 0.0, 800.0, 600.0),
+            targets: vec![Target::vertical("list/viewport", f)],
+        },
+        S,
+    ));
+    auto.track(Point::new(400.0, 520.0));
+    let mut rt = Runtime::new(
+        Host {
+            auto,
+            look: Look::fallback(false),
+            stops: Vec::new(),
+        },
+        view,
+        (800.0, 600.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        s.auto.drive(0.0, true, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.auto.active());
+
+    rt.key(KeyEvent {
+        key: Key::Command('['),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    // Without a poll hook, `Tx::send_key` dispatches on the next frame.
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.auto.active(),
+        "Ctrl+[ Escape alias via modal key preview stopped autoscroll"
+    );
+    assert_eq!(rt.state.stops, vec![super::Stop::Escape]);
+}

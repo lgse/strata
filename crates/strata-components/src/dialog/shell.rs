@@ -215,7 +215,9 @@ impl<S: 'static> DialogShell<S> {
             panel = panel.focus_return(key);
         }
         let dismiss = self.dismiss;
-        panel.modal_tx(!self.blocking, move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
+        crate::key_preview::attach_modal_key_preview(
+            panel.modal_tx(!self.blocking, move |s: &mut S, tx: &mut Tx| dismiss(s, tx)),
+        )
     }
 }
 

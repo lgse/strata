@@ -20,12 +20,15 @@ use strata_desktop::{
 
 use crate::{App, shell, slots::At};
 
+mod alias;
 mod browser;
 mod heard;
 mod menu_key;
 mod owners;
 mod press;
 
+use alias::SyntheticAliases;
+pub(crate) use alias::key_preview;
 use heard::{Asked, Heard, Span, Stamp, span};
 pub(crate) use menu_key::view_keys;
 pub(crate) use owners::{Holds, Situation};
@@ -189,6 +192,8 @@ pub(crate) struct Live {
     resolved: RefCell<KeymapOverrides>,
     /// The press a view's collection last asked the early stages for ([`heard`]).
     asked: Asked,
+    /// Synthetic canonical keys queued by [`key_preview`] in the current frame.
+    synthetic: SyntheticAliases,
 }
 
 impl Live {
@@ -209,6 +214,7 @@ impl Live {
             keymap: RefCell::new(resolved),
             resolved: RefCell::new(settings.keymap.clone()),
             asked: Asked::default(),
+            synthetic: SyntheticAliases::default(),
         });
         live.follow(settings);
         Self::activate(&live);
@@ -464,7 +470,7 @@ pub(crate) fn from_element(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool
 }
 
 pub(crate) fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-    dispatch_with_preview_wake(app, event, Heard::Window, tx)
+    dispatch_with_preview_wake(app, event, Heard::Window, tx) || alias::key_preview(app, event, tx)
 }
 
 #[cfg(test)]

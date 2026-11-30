@@ -481,6 +481,7 @@ fn build_popover(app: &App, title: &str, menu_layer: &mut Vec<El>) {
         .min_w(MIN_POPOVER_WIDTH)
         .focusable(true)
         .focus_return(TOGGLE_KEY)
+        .on_key_preview(commands::key_preview)
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             handle_menu_key(app, ev, tx, &stops)
         })

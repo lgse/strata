@@ -1364,3 +1364,189 @@ fn unchanged_filter_or_name_keeps_running_image_job_and_url_download_intact() {
         },
     );
 }
+
+#[test]
+fn structural_aliases_work_in_chooser_list_dropdown_modal_and_name_field() {
+    let png_filter = PortalFileFilter {
+        label: "PNG".into(),
+        rules: vec![FilterRule::Pattern("*.png".into())],
+    };
+    let all_filter = PortalFileFilter {
+        label: "All".into(),
+        rules: vec![FilterRule::Pattern("*".into())],
+    };
+    run_chooser(
+        "structural_aliases_work_in_chooser_list_dropdown_modal_and_name_field",
+        "",
+        |dir| {
+            std::fs::write(dir.join("alpha.png"), "a").expect("alpha");
+            std::fs::write(dir.join("beta.png"), "b").expect("beta");
+            let req = chooser_request(
+                dir.to_path_buf(),
+                ChooserKind::SaveFile {
+                    current_name: Some("report.png".into()),
+                },
+                vec![png_filter, all_filter],
+            );
+            (req, None)
+        },
+        |mut host, chosen, _folder| {
+            use strata_desktop::keys::{
+                Binding, Key as DesktopKey, Map,
+                bindings::{DOWN, ENTER, ESCAPE, FOCUS_NEXT},
+            };
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|settings| {
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        DOWN,
+                        vec![
+                            Binding::plain(DesktopKey::Down),
+                            Binding::plain(DesktopKey::j),
+                            Binding::ctrl(DesktopKey::j),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        FOCUS_NEXT,
+                        vec![
+                            Binding::plain(DesktopKey::Tab),
+                            Binding::plain(DesktopKey::F7),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ENTER,
+                        vec![
+                            Binding::plain(DesktopKey::Return),
+                            Binding::plain(DesktopKey::o),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            // Plain printable aliases ('o', 'j') type into the SaveFile Name field rather than submitting.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    active.name.replace_text("");
+                    active.name.focused = true;
+                }
+                tx.focus(super::NAME_KEY, true);
+            });
+            idle(&mut host);
+            press(&mut host, Key::Text("o".into()), Mods::default());
+            press(&mut host, Key::Text("j".into()), Mods::default());
+            assert_eq!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .name
+                    .text,
+                "oj",
+                "plain aliases type literally into chooser Name field"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "plain 'o' must not submit chooser"
+            );
+
+            // Ctrl+J (down alias) navigates the chooser file list.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    active.name.focused = false;
+                }
+                let view = crate::shell::view_focus(app).expect("view").to_owned();
+                tx.focus(view, true);
+            });
+            idle(&mut host);
+            press(&mut host, Key::Home, Mods::default());
+            let first = host
+                .app()
+                .browser()
+                .selected_entries()
+                .into_iter()
+                .map(|e| e.display_name)
+                .collect::<Vec<_>>();
+            assert_eq!(first.len(), 1, "Home selects the first chooser entry");
+            press(&mut host, Key::Command('j'), ctrl());
+            let second = host
+                .app()
+                .browser()
+                .selected_entries()
+                .into_iter()
+                .map(|e| e.display_name)
+                .collect::<Vec<_>>();
+            assert_eq!(second.len(), 1, "Ctrl+J selects one chooser entry");
+            assert_ne!(
+                second, first,
+                "Ctrl+J moves selection to the next item in chooser file list"
+            );
+
+            // Open the chooser filter dropdown modal (chooser/select.rs), navigate with Ctrl+J,
+            // and dismiss ONLY the dropdown modal with Ctrl+[ (chooser stays open!).
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            assert!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open,
+                "filter dropdown modal opened"
+            );
+            // After a pointer click, the first Down shows the highlight on option0 and the next moves to option1.
+            let before_opt = host.runtime().presented_focus_key().map(str::to_owned);
+            press(&mut host, Key::Command('j'), ctrl());
+            press(&mut host, Key::Command('j'), ctrl());
+            let after_opt = host.runtime().presented_focus_key().map(str::to_owned);
+            assert_ne!(
+                after_opt, before_opt,
+                "Ctrl+J navigates options inside chooser select modal"
+            );
+
+            press(&mut host, Key::Command('['), ctrl());
+            assert!(
+                !host
+                    .app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open,
+                "Ctrl+[ dismissed chooser select dropdown modal"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "dismissing select modal with Ctrl+[ keeps chooser open"
+            );
+
+            // F7 (focus_next) moves focus in chooser.
+            let before_tab = host.runtime().presented_focus_key().map(str::to_owned);
+            press(&mut host, Key::Function(7), Mods::default());
+            assert_ne!(
+                host.runtime().presented_focus_key().map(str::to_owned),
+                before_tab,
+                "F7 moves focus in chooser"
+            );
+
+            // A second Ctrl+[ cancels the chooser itself.
+            press(&mut host, Key::Command('['), ctrl());
+            assert!(
+                matches!(chosen.borrow().as_ref(), Some(Err(_))),
+                "Ctrl+[ cancels the chooser when no modal dropdown is open"
+            );
+        },
+    );
+}

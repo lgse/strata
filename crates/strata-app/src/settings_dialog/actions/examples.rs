@@ -106,6 +106,7 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
         .label(tr("Script library"))
         .w(440.0)
         .focus_return(EXAMPLES_BTN_KEY)
+        .on_key_preview(commands::key_preview)
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             popover_key(app, ev, tx, first_match)
         })

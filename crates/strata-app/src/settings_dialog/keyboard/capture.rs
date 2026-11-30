@@ -180,6 +180,15 @@ fn captured(app: &mut App, press: &KeyPress, tx: &mut Tx) {
     }
 }
 
+/// Whether a Settings → Keyboard shortcut capture button currently holds keyboard focus.
+pub(in crate::settings_dialog) fn is_capturing(app: &App, tx: &Tx) -> bool {
+    let Some(capturing) = app.settings_dialog.keyboard.capture.as_ref() else {
+        return false;
+    };
+    let capture_key = RowKeys::of(capturing.map, capturing.command).capture;
+    tx.focused() == Some(capture_key.as_str())
+}
+
 pub(super) fn follow_focus(app: &mut App, tx: &Tx) -> bool {
     let state = &mut app.settings_dialog.keyboard;
     let Some(capturing) = state.capture.as_mut() else {

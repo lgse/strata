@@ -17,6 +17,8 @@ pub mod footer;
 pub mod header;
 /// Virtualized icons grid view.
 pub mod icons_grid;
+/// View-scoped key-preview hook for modal overlays.
+pub mod key_preview;
 /// Virtualized tabular list view.
 pub mod list_table;
 pub mod location_bar;
