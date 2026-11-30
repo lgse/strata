@@ -1,6 +1,6 @@
 # Migration note for Strata's changelog
 
-> **Current status:** `strata-kit` implements the `overrides.toml` parser, token override application (`strata_kit::overrides`), and legacy `style.css` converter (`migrate_css`), exercised in `strata-gallery`. `strata-app` has **not yet wired** `strata_kit::overrides`, loading or watching `~/.config/strata/overrides.toml`, automatic `style.css` migration, or override diagnostics in **Settings → Appearance** (see [`docs/themes.md`](../../../../docs/themes.md#token-overrides)).
+> **Current status:** `strata-kit` implements the `overrides.toml` parser, token override application (`strata_kit::overrides`), and legacy `style.css` converter (`migrate_css`), and `strata-app` loads, watches, applies `~/.config/strata/overrides.toml`, and runs the one-time `style.css` → `overrides.toml` migration on startup (logging warnings for invalid or unconverted rules). Override diagnostics in **Settings → Appearance** are not yet wired (see [`docs/themes.md`](../../../../docs/themes.md#token-overrides)).
 
 This note describes the planned user-facing migration from GTK 4 to Rune for the user stylesheet and the two appearance settings that have no Rune equivalent.
 

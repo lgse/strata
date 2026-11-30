@@ -12,7 +12,10 @@ use super::{App, Window, preferences, shown_view};
 use crate::{
     settings::Saved,
     slots::{Later, View},
-    theme::{CustomThemeSnapshot, LookContext, OmarchyAdoption, OmarchyRead, ThemeEngine},
+    theme::{
+        CustomThemeSnapshot, LookContext, OmarchyAdoption, OmarchyRead, OverridesSnapshot,
+        ThemeEngine,
+    },
 };
 
 pub(super) struct PowerMonitorGuard {
@@ -236,6 +239,15 @@ pub(crate) fn adopt_custom_themes(app: &mut App, snapshot: CustomThemeSnapshot) 
         themes, settings, ..
     } = &mut app.window;
     themes.adopt_custom_themes(settings.preferences(), snapshot)
+}
+
+pub(crate) fn adopt_overrides(app: &mut App, snapshot: OverridesSnapshot) -> bool {
+    app.window.themes.adopt_overrides(snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn reload_overrides(app: &mut App) -> bool {
+    app.window.themes.reload_overrides()
 }
 
 fn apply_omarchy_adoption(app: &mut App, outcome: OmarchyAdoption) -> bool {
