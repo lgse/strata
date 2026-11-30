@@ -15,6 +15,8 @@ use strata_fs::services::{UNEXPECTED_SYSTEM_ERROR, io_error_detail};
 use crate::{App, slots::Later};
 
 pub(super) const PREFERRED_LAUNCHER: &str = "xdg-terminal-exec";
+pub(crate) const OMARCHY_PRESENTATION_LAUNCHER: &str =
+    "omarchy-launch-floating-terminal-with-presentation";
 
 const GHOSTTY: &str = "ghostty";
 
@@ -222,6 +224,23 @@ impl Emulator {
         )
         .into_owned()
     }
+}
+
+/// Omarchy's own launcher for its maintenance commands: a floating terminal
+/// that keeps the output open until a key is pressed, even after a failure.
+pub(crate) fn omarchy_presentation_command(
+    path_var: Option<&OsStr>,
+    command: &str,
+) -> Option<Command> {
+    let launcher = find_on_path(path_var, OMARCHY_PRESENTATION_LAUNCHER)?;
+    let mut launch = Command::new(launcher);
+    launch
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    strata_fs::child_environment::restore_command(&mut launch);
+    Some(launch)
 }
 
 pub(crate) fn no_terminal_message() -> String {

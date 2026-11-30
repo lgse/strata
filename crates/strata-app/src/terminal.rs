@@ -4,7 +4,11 @@ mod launcher;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use launcher::{Emulator, no_terminal_message, spawn_reaped};
+#[cfg(test)]
+pub(crate) use launcher::OMARCHY_PRESENTATION_LAUNCHER;
+pub(crate) use launcher::{
+    Emulator, no_terminal_message, omarchy_presentation_command, spawn_reaped,
+};
 
 use rune::{El, Tx};
 use strata_core::{

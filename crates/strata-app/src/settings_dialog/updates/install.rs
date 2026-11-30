@@ -2,7 +2,7 @@
 
 //! In-place update installation, progress tracking, restart, and package-managed launch.
 
-use std::{cell::Cell, sync::mpsc::Receiver};
+use std::{cell::Cell, ffi::OsStr, process::Child, sync::mpsc::Receiver};
 
 use rune::Tx;
 use strata_core::{
@@ -17,7 +17,7 @@ use super::{UpdatePhase, UpdatesState};
 use crate::{
     App,
     settings_dialog::install_command,
-    terminal::{Emulator, no_terminal_message},
+    terminal::{Emulator, no_terminal_message, omarchy_presentation_command},
 };
 
 pub(super) const FINALIZING_STATUS: &str = "Finalizing update…";
@@ -118,7 +118,23 @@ pub(super) fn aur_update_action_label(managed: Option<&ManagedInstall>) -> &'sta
 }
 
 pub(super) fn launch_managed_update(app: &mut App, method: UpdateMethod) {
-    let generation = app.settings_dialog.updates.generation;
+    let generation = {
+        let updates = &mut app.settings_dialog.updates;
+        let UpdatePhase::Available {
+            managed_launching,
+            managed_status,
+            ..
+        } = &mut updates.phase
+        else {
+            return;
+        };
+        if *managed_launching {
+            return;
+        }
+        *managed_launching = true;
+        *managed_status = None;
+        updates.generation
+    };
     spawn_managed_update_for(app, method, move |app, outcome| {
         let text = outcome.unwrap_or_else(|error| error);
         set_managed_status(app, generation, text)
@@ -130,6 +146,25 @@ pub(super) fn spawn_managed_update_for(
     method: UpdateMethod,
     on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
 ) {
+    #[cfg(test)]
+    if let Some(hook) = app
+        .settings_dialog
+        .updates
+        .managed_launch_async_hook
+        .clone()
+    {
+        let weak = app.settings_dialog.later.downgrade();
+        let complete = Box::new(move |outcome| {
+            let Some(later) = weak.upgrade() else {
+                return;
+            };
+            later.then(move |app, _| on_done(app, outcome));
+            crate::host::queues::wake_pending();
+        });
+        hook(method, complete);
+        return;
+    }
+
     #[cfg(test)]
     if let Some(hook) = app.settings_dialog.updates.managed_launch_hook.clone() {
         let outcome = hook(method);
@@ -204,6 +239,27 @@ fn launch_aur_update(
     let _ = on_done(app, result);
 }
 
+pub(super) fn spawn_omarchy_update_process(
+    path_var: Option<&OsStr>,
+    terminal_var: Option<&OsStr>,
+) -> Result<Child, String> {
+    if let Some(mut command) = omarchy_presentation_command(path_var, "omarchy-update") {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) => tracing::warn!(
+                %error,
+                "Omarchy presentation launcher failed to start; falling back to a plain terminal"
+            ),
+        }
+    }
+    let terminal =
+        Emulator::resolve_with(path_var, terminal_var).ok_or_else(no_terminal_message)?;
+    terminal
+        .exec_command(&["omarchy", "update"])
+        .spawn()
+        .map_err(|error| terminal.launch_failure(&error))
+}
+
 fn launch_omarchy_update(
     app: &mut App,
     on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
@@ -212,11 +268,10 @@ fn launch_omarchy_update(
     install_command::spawn_reaped(
         weak,
         || {
-            let terminal = Emulator::resolve().ok_or_else(no_terminal_message)?;
-            terminal
-                .exec_command(&["omarchy", "update"])
-                .spawn()
-                .map_err(|error| terminal.launch_failure(&error))
+            spawn_omarchy_update_process(
+                std::env::var_os("PATH").as_deref(),
+                std::env::var_os("TERMINAL").as_deref(),
+            )
         },
         move |app, outcome| {
             let result = match outcome {
@@ -237,7 +292,13 @@ fn set_managed_status(app: &mut App, generation: u64, status: String) -> bool {
     if updates.generation != generation {
         return false;
     }
-    if let UpdatePhase::Available { managed_status, .. } = &mut updates.phase {
+    if let UpdatePhase::Available {
+        managed_status,
+        managed_launching,
+        ..
+    } = &mut updates.phase
+    {
+        *managed_launching = false;
         *managed_status = Some(status);
         return true;
     }

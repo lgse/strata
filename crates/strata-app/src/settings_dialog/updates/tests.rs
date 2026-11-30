@@ -2,6 +2,10 @@
 
 use std::{
     cell::RefCell,
+    ffi::OsStr,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -22,7 +26,7 @@ use strata_desktop::{
 };
 
 use super::{
-    CurrentNotesState, UpdatePhase, coordinator,
+    CurrentNotesState, UpdatePhase, coordinator, dialog, install,
     messages::{
         effective_update_channel, installed_version_status, offer_still_eligible,
         show_release_channel, split_anchor,
@@ -43,6 +47,7 @@ use crate::{
         tests::{click, has_state, press},
     },
     shell,
+    terminal::OMARCHY_PRESENTATION_LAUNCHER,
     test_support::{
         PATIENCE, hosted, send_key,
         view::{self, idle},
@@ -1612,6 +1617,411 @@ fn deferred_check_cancels_on_close_and_defers_auto_update_toggle_for_pacman() {
                 ),
                 tr("Check again")
             );
+        },
+    );
+}
+
+fn write_executable_stub(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, body).expect("write stub");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    path
+}
+
+fn write_arg_logging_stub(dir: &Path, name: &str, log: &Path) -> PathBuf {
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+        log.display()
+    );
+    write_executable_stub(dir, name, &script)
+}
+
+fn read_logged_lines(log: &Path) -> Vec<String> {
+    fs::read_to_string(log)
+        .map(|content| content.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn omarchy_update_prefers_floating_presentation_launcher_and_falls_back_on_missing_or_failed_spawn()
+{
+    // 1. Floating presentation launcher on PATH is preferred over the terminal emulator.
+    let preferred_dir = tempfile::tempdir().expect("preferred PATH");
+    let floating_log = preferred_dir.path().join("floating.log");
+    let fallback_log = preferred_dir.path().join("fallback.log");
+    write_arg_logging_stub(
+        preferred_dir.path(),
+        OMARCHY_PRESENTATION_LAUNCHER,
+        &floating_log,
+    );
+    write_arg_logging_stub(preferred_dir.path(), "xdg-terminal-exec", &fallback_log);
+
+    let mut child = install::spawn_omarchy_update_process(
+        Some(preferred_dir.path().as_os_str()),
+        Some(OsStr::new("")),
+    )
+    .expect("floating launcher spawns");
+    assert!(child.wait().expect("reap floating").success());
+    assert_eq!(read_logged_lines(&floating_log), ["omarchy-update"]);
+    assert!(read_logged_lines(&fallback_log).is_empty());
+
+    // 2. Absent floating launcher falls back to the resolved terminal emulator with `omarchy update`.
+    let absent_dir = tempfile::tempdir().expect("absent PATH");
+    let absent_fallback_log = absent_dir.path().join("fallback.log");
+    write_arg_logging_stub(absent_dir.path(), "xdg-terminal-exec", &absent_fallback_log);
+
+    let mut child = install::spawn_omarchy_update_process(
+        Some(absent_dir.path().as_os_str()),
+        Some(OsStr::new("")),
+    )
+    .expect("fallback terminal spawns when floating launcher is absent");
+    assert!(child.wait().expect("reap fallback").success());
+    assert_eq!(
+        read_logged_lines(&absent_fallback_log),
+        ["-- omarchy update"]
+    );
+
+    // 3. Broken floating launcher (spawn fails) falls back to the terminal emulator.
+    let broken_dir = tempfile::tempdir().expect("broken PATH");
+    let broken_fallback_log = broken_dir.path().join("fallback.log");
+    write_executable_stub(
+        broken_dir.path(),
+        OMARCHY_PRESENTATION_LAUNCHER,
+        "#!/nonexistent/strata-missing-interpreter\n",
+    );
+    write_arg_logging_stub(broken_dir.path(), "xdg-terminal-exec", &broken_fallback_log);
+
+    let mut child = install::spawn_omarchy_update_process(
+        Some(broken_dir.path().as_os_str()),
+        Some(OsStr::new("")),
+    )
+    .expect("fallback terminal spawns when floating launcher fails to start");
+    assert!(child.wait().expect("reap broken fallback").success());
+    assert_eq!(
+        read_logged_lines(&broken_fallback_log),
+        ["-- omarchy update"]
+    );
+
+    // 4. Neither launcher nor terminal present returns a descriptive error.
+    let empty_dir = tempfile::tempdir().expect("empty PATH");
+    let error = install::spawn_omarchy_update_process(
+        Some(empty_dir.path().as_os_str()),
+        Some(OsStr::new("")),
+    )
+    .expect_err("missing terminal error");
+    assert!(error.contains("No terminal emulator"), "{error}");
+}
+
+#[test]
+fn omarchy_update_ui_in_settings_and_dialog_invokes_floating_presentation_launcher() {
+    use crate::{
+        startup::{self, UiThread},
+        test_support::in_own_process,
+    };
+
+    let dir = tempfile::tempdir().expect("launcher dir");
+    let floating_log = dir.path().join("floating.log");
+    let fallback_log = dir.path().join("fallback.log");
+    write_arg_logging_stub(dir.path(), OMARCHY_PRESENTATION_LAUNCHER, &floating_log);
+    write_arg_logging_stub(dir.path(), "xdg-terminal-exec", &fallback_log);
+
+    in_own_process(
+        &format!(
+            "{MODULE}::omarchy_update_ui_in_settings_and_dialog_invokes_floating_presentation_launcher"
+        ),
+        &[
+            ("PATH", dir.path().as_os_str()),
+            ("TERMINAL", OsStr::new("")),
+        ],
+        || {
+            let path_dir = PathBuf::from(std::env::var_os("PATH").expect("PATH"));
+            let floating_log = path_dir.join("floating.log");
+            let fallback_log = path_dir.join("fallback.log");
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let managed: ManagedInstall = toml::from_str(
+                "manager = \"Omarchy\"\npackage = \"strata\"\nchannel = \"stable\"\n",
+            )
+            .expect("managed install");
+            {
+                let updates = &mut host.app_mut().settings_dialog.updates;
+                updates.set_test_install(UpdateMethod::Omarchy, Some(managed));
+                updates.check_hook = Some(Rc::new(|_, _, _, _| {
+                    let (tx, rx) = mpsc::channel();
+                    let (release, install) = sample_release("9.2.0", BuildKind::Stable, "");
+                    tx.send(UpdateCheck::Available { release, install })
+                        .unwrap();
+                    rx
+                }));
+            }
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available { .. }
+                )
+            }));
+
+            // Settings -> Updates invokes the floating presentation launcher.
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    &h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available {
+                        managed_status: Some(status),
+                        managed_launching: false,
+                        ..
+                    } if status == &tr("Omarchy Update opened in your terminal.")
+                )
+            }));
+            assert!(host.run_until(PATIENCE, |_| read_logged_lines(&floating_log).len() == 1));
+            assert_eq!(read_logged_lines(&floating_log), ["omarchy-update"]);
+            assert!(read_logged_lines(&fallback_log).is_empty());
+
+            // Standalone Update Dialog uses the same floating presentation launcher.
+            let (release, install_req) = sample_release("9.2.0", BuildKind::Stable, "");
+            host.runtime().update(move |app, tx| {
+                dialog::open_release_tx(
+                    app,
+                    dialog::ReleaseOfferSpec {
+                        release,
+                        install: install_req,
+                        method: UpdateMethod::Omarchy,
+                        offer: dialog::UpdateOffer::Available,
+                        opener: None,
+                    },
+                    tx,
+                );
+            });
+            idle(&mut host);
+            click(&mut host, dialog::PRIMARY_KEY);
+            assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.updates.dialog_open()));
+            assert!(host.run_until(PATIENCE, |_| read_logged_lines(&floating_log).len() == 2));
+            assert_eq!(
+                read_logged_lines(&floating_log),
+                ["omarchy-update", "omarchy-update"]
+            );
+            assert!(read_logged_lines(&fallback_log).is_empty());
+        },
+    );
+}
+
+type DeferredManagedLaunches =
+    Rc<RefCell<Vec<(UpdateMethod, Box<dyn FnOnce(Result<String, String>)>)>>>;
+
+fn attach_deferred_managed_launch_hook(host: &mut Offscreen) -> DeferredManagedLaunches {
+    let calls: DeferredManagedLaunches = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&calls);
+    host.app_mut()
+        .settings_dialog
+        .updates
+        .managed_launch_async_hook = Some(Rc::new(move |method, complete| {
+        captured.borrow_mut().push((method, complete));
+    }));
+    calls
+}
+
+fn managed_aur_with_installed_helper() -> ManagedInstall {
+    std::thread::spawn(|| {
+        let managed: ManagedInstall = toml::from_str(
+            "manager = \"pacman\"\npackage = \"strata-bin\"\naur_helpers = [\"sh\"]\n",
+        )
+        .expect("managed aur install");
+        managed.find_installed_aur_helper();
+        managed
+    })
+    .join()
+    .expect("probe helper off UI thread")
+}
+
+fn assert_settings_managed_duplicate_clicks_suppressed(
+    host: &mut Offscreen,
+    calls: &DeferredManagedLaunches,
+    method: UpdateMethod,
+    expected_label: &str,
+    managed: ManagedInstall,
+) {
+    {
+        let updates = &mut host.app_mut().settings_dialog.updates;
+        updates.set_test_install(method, Some(managed));
+        updates.phase = UpdatePhase::Idle;
+    }
+    idle(host);
+    click(host, ACTION_BUTTON_KEY);
+    assert!(host.run_until(PATIENCE, |h| {
+        matches!(
+            h.app().settings_dialog.updates.phase,
+            UpdatePhase::Available {
+                method: actual,
+                managed_launching: false,
+                ..
+            } if actual == method
+        )
+    }));
+    assert_eq!(
+        view::text(
+            find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("btn"),
+            "name"
+        ),
+        tr(expected_label)
+    );
+
+    // First click starts one launch and disables the button while in flight.
+    let before = calls.borrow().len();
+    click(host, ACTION_BUTTON_KEY);
+    assert_eq!(calls.borrow().len(), before + 1);
+    assert_eq!(calls.borrow().last().expect("call").0, method);
+    assert!(has_state(
+        find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("disabled btn"),
+        "disabled"
+    ));
+
+    // Rapid duplicate click and direct action press while in flight must both be ignored.
+    click(host, ACTION_BUTTON_KEY);
+    host.runtime().update(on_action_press);
+    idle(host);
+    assert_eq!(
+        calls.borrow().len(),
+        before + 1,
+        "{method:?}: duplicate activations must not spawn another launcher"
+    );
+
+    // Completion updates status and re-enables the button.
+    let (_, complete) = calls.borrow_mut().pop().expect("in-flight launch");
+    complete(Err("spawn failed".to_owned()));
+    assert!(host.run_until(PATIENCE, |h| {
+        matches!(
+            &h.app().settings_dialog.updates.phase,
+            UpdatePhase::Available {
+                managed_launching: false,
+                managed_status: Some(status),
+                ..
+            } if status == "spawn failed"
+        )
+    }));
+    assert!(!has_state(
+        find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("re-enabled btn"),
+        "disabled"
+    ));
+
+    // Retrying after completion works and clears stale status while re-launching.
+    click(host, ACTION_BUTTON_KEY);
+    assert_eq!(calls.borrow().len(), before + 1);
+    assert!(has_state(
+        find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("disabled on retry"),
+        "disabled"
+    ));
+    let (_, complete) = calls.borrow_mut().pop().expect("retry launch");
+    complete(Ok("opened".to_owned()));
+    assert!(host.run_until(PATIENCE, |h| {
+        matches!(
+            &h.app().settings_dialog.updates.phase,
+            UpdatePhase::Available {
+                managed_launching: false,
+                managed_status: Some(status),
+                ..
+            } if status == "opened"
+        )
+    }));
+    assert!(!has_state(
+        find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("re-enabled after ok"),
+        "disabled"
+    ));
+}
+
+#[test]
+fn managed_update_buttons_disable_and_suppress_duplicate_clicks_while_in_flight() {
+    hosted(
+        MODULE,
+        "managed_update_buttons_disable_and_suppress_duplicate_clicks_while_in_flight",
+        |mut host| {
+            let calls = attach_deferred_managed_launch_hook(&mut host);
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(|_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                let (release, install) = sample_release("9.2.0", BuildKind::Stable, "");
+                tx.send(UpdateCheck::Available { release, install })
+                    .unwrap();
+                rx
+            }));
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+
+            let omarchy_managed: ManagedInstall = toml::from_str(
+                "manager = \"Omarchy\"\npackage = \"strata\"\nchannel = \"stable\"\n",
+            )
+            .expect("omarchy managed");
+            assert_settings_managed_duplicate_clicks_suppressed(
+                &mut host,
+                &calls,
+                UpdateMethod::Omarchy,
+                "Open Omarchy Update",
+                omarchy_managed,
+            );
+
+            let aur_managed = managed_aur_with_installed_helper();
+            assert_settings_managed_duplicate_clicks_suppressed(
+                &mut host,
+                &calls,
+                UpdateMethod::Aur,
+                "Open AUR Update",
+                aur_managed.clone(),
+            );
+
+            // Standalone Update Dialog also disables and suppresses duplicate clicks while in flight.
+            for (method, expected_label) in [
+                (UpdateMethod::Omarchy, "Open Omarchy Update"),
+                (UpdateMethod::Aur, "Open AUR Update"),
+            ] {
+                host.app_mut()
+                    .settings_dialog
+                    .updates
+                    .set_test_install(method, Some(aur_managed.clone()));
+                let (release, install_req) = sample_release("9.2.0", BuildKind::Stable, "");
+                host.runtime().update(move |app, tx| {
+                    dialog::open_release_tx(
+                        app,
+                        dialog::ReleaseOfferSpec {
+                            release,
+                            install: install_req,
+                            method,
+                            offer: dialog::UpdateOffer::Available,
+                            opener: None,
+                        },
+                        tx,
+                    );
+                });
+                idle(&mut host);
+                assert_eq!(
+                    view::text(
+                        find_by_key(&host.tree(), dialog::PRIMARY_KEY).expect("primary"),
+                        "name"
+                    ),
+                    tr(expected_label)
+                );
+
+                let before = calls.borrow().len();
+                click(&mut host, dialog::PRIMARY_KEY);
+                assert_eq!(calls.borrow().len(), before + 1);
+                assert!(has_state(
+                    find_by_key(&host.tree(), dialog::PRIMARY_KEY).expect("disabled primary"),
+                    "disabled"
+                ));
+
+                click(&mut host, dialog::PRIMARY_KEY);
+                host.runtime().update(dialog::on_primary_press);
+                idle(&mut host);
+                assert_eq!(calls.borrow().len(), before + 1);
+
+                let (_, complete) = calls.borrow_mut().pop().expect("dialog launch");
+                complete(Ok("opened".to_owned()));
+                assert!(
+                    host.run_until(PATIENCE, |h| !h.app().settings_dialog.updates.dialog_open())
+                );
+            }
         },
     );
 }

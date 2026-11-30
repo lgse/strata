@@ -16,9 +16,9 @@ use strata_core::model::Location;
 use strata_kit::icons::IconName;
 
 use super::{
-    Emulator,
+    Emulator, OMARCHY_PRESENTATION_LAUNCHER,
     launcher::{PREFERRED_LAUNCHER, spawn_reaped_receiver},
-    open_focused_folder,
+    omarchy_presentation_command, open_focused_folder,
 };
 use crate::{
     App,
@@ -161,6 +161,26 @@ fn spawn_reaped_starts_children_off_the_ui_thread_and_reaps_them() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn omarchy_presentation_command_runs_the_launcher_only_when_installed() {
+    let directory = tempfile::tempdir().expect("PATH fixture");
+    let path = Some(directory.path().as_os_str());
+    assert!(omarchy_presentation_command(path, "omarchy-update").is_none());
+
+    let launcher = directory.path().join(OMARCHY_PRESENTATION_LAUNCHER);
+    fs::write(&launcher, "#!/bin/sh\n").expect("launcher");
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).expect("non-executable");
+    assert!(omarchy_presentation_command(path, "omarchy-update").is_none());
+
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).expect("executable");
+    let command = omarchy_presentation_command(path, "omarchy-update").expect("installed launcher");
+    assert_eq!(command.get_program(), launcher.as_os_str());
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        [OsStr::new("omarchy-update")]
+    );
 }
 
 #[test]
