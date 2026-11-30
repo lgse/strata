@@ -224,6 +224,12 @@ impl Saved {
         )
     }
 
+    /// Whether the process-wide shared preferences are currently in `"omarchy"` mode,
+    /// without advancing this window's `follow()` version.
+    pub(crate) fn live_mode_is_omarchy(&self) -> bool {
+        self.store.borrow().preferences.mode == "omarchy"
+    }
+
     pub(crate) fn transparency(&self) -> TransparencyPreferences {
         self.transparency
     }

@@ -624,6 +624,15 @@ impl Part for SettingsDialog {
     }
 }
 
+pub(crate) fn on_omarchy_removed(app: &mut App, was_following: bool) {
+    if was_following {
+        app.settings_dialog.theme_editor.clear_preview_tracking();
+    }
+    if app.settings_dialog.open_choice == Some("omarchy-variant") {
+        app.settings_dialog.open_choice = None;
+    }
+}
+
 fn sync_open_settings(app: &mut App) -> bool {
     let mut changed = false;
     if app.settings_dialog.search_popover_open && !ResponsiveLayout::for_app(app).compact_nav {
@@ -635,6 +644,12 @@ fn sync_open_settings(app: &mut App) -> bool {
         omarchy: shell::themes(app).omarchy_available(),
         udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
     };
+    if app.settings_dialog.open_choice == Some("omarchy-variant")
+        && (!avail.omarchy || shell::preferences(app).mode != "omarchy")
+    {
+        app.settings_dialog.open_choice = None;
+        changed = true;
+    }
     {
         let state = &mut app.settings_dialog;
         controls::sync_search_index_if_needed(&mut state.index, &mut state.indexed_locale, avail);

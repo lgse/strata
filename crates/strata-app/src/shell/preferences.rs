@@ -12,7 +12,7 @@ use super::{App, Window, preferences, shown_view};
 use crate::{
     settings::Saved,
     slots::{Later, View},
-    theme::{CustomThemeSnapshot, LookContext, ThemeEngine},
+    theme::{CustomThemeSnapshot, LookContext, OmarchyAdoption, OmarchyRead, ThemeEngine},
 };
 
 pub(super) struct PowerMonitorGuard {
@@ -237,11 +237,41 @@ pub(crate) fn adopt_custom_themes(app: &mut App, snapshot: CustomThemeSnapshot) 
     themes.adopt_custom_themes(settings.preferences(), snapshot)
 }
 
+fn apply_omarchy_adoption(app: &mut App, outcome: OmarchyAdoption) -> bool {
+    match outcome {
+        OmarchyAdoption::Unchanged => false,
+        OmarchyAdoption::Changed => {
+            if !app.window.themes.omarchy_available() {
+                crate::settings_dialog::on_omarchy_removed(app, false);
+            }
+            true
+        }
+        OmarchyAdoption::RemovedWhileFollowing => {
+            crate::settings_dialog::on_omarchy_removed(app, true);
+            app.window.settings.clear_theme_preview();
+            app.window
+                .settings
+                .change(|prefs| prefs.mode = "theme".to_owned());
+            true
+        }
+    }
+}
+
+pub(crate) fn adopt_omarchy(app: &mut App, read: OmarchyRead) -> bool {
+    let Window {
+        themes, settings, ..
+    } = &mut app.window;
+    let outcome = themes.adopt_omarchy(settings, read);
+    apply_omarchy_adoption(app, outcome)
+}
+
+#[cfg(test)]
 pub(crate) fn reload_omarchy(app: &mut App) -> bool {
     let Window {
         themes, settings, ..
     } = &mut app.window;
-    themes.reload_omarchy(settings)
+    let outcome = themes.reload_omarchy(settings);
+    apply_omarchy_adoption(app, outcome)
 }
 
 pub(crate) fn language_restart_required(app: &App) -> bool {
