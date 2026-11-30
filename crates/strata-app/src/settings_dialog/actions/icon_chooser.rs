@@ -68,6 +68,7 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
         .padding(8.0)
         .gap(6.0)
         .focus_return(MORE_ICONS_BTN_KEY)
+        .on_key_preview(commands::key_preview)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             let at = Situation::of(app, tx);
             if commands::read(app, ev, &at, tx).untyped().is(ESCAPE_ANY) {

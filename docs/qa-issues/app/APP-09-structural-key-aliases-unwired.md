@@ -1,7 +1,7 @@
 ---
 id: APP-09
 title: "Structural key aliases (escape, activate, focus_next, arrows) are not wired to dialogs, menus, or Settings"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass1
@@ -49,3 +49,9 @@ Remapped structural key aliases (`escape`, `activate`, `focus_next`, `focus_prev
 
 - Install a root `on_key_preview` handler at the window/shell dispatch boundary in `crates/strata-app` that rewrites unclaimed structural aliases (`press.unclaimed_alias()`) into synthetic canonical `rune::KeyEvent`s via `tx.send_key(...)` (with re-entrancy guard and multi-line text-field guards matching `main`'s `src/ui/keys/alias.rs`).
 - Port `main`'s `src/ui/window/tests/keyboard_dispatch/structural_aliases.rs` covering dialogs, menus, popovers, Settings, and F1.
+
+## Resolution
+
+- Added a view-scoped modal key-preview hook (`strata_components::key_preview::{with_modal_key_preview, attach_modal_key_preview}`) because Rune's `El::on_key_preview` stops at active modal boundaries, and attached it to modal surfaces in `strata-components` (`DialogShell`, `ContextMenu`, `ProgressDock` jobs, `ColorPicker`, `IconPicker`) and `strata-app` (`chooser/select`, `settings_dialog` popovers).
+- Added `commands::key_preview` (`crates/strata-app/src/commands/alias.rs`) wired onto `rune_kit::root` in `shell/chrome.rs` (shared by browser and file chooser windows), modal roots via `with_modal_key_preview`, and as a fallback in `commands::on_key` when nothing has focus. It translates `KeyPress::unclaimed_alias()` into synthetic canonical `rune::KeyEvent`s via `Tx::send_key`, guarding against re-entrancy, activation key-repeats, armed 10xer chords, plain printable aliases in text inputs/multi-line `TextArea`s/popovers, and Settings → Keyboard shortcut capture mode, while following live keymap changes.
+- Added behavioral tests in `crates/strata-app/src/commands/tests/structural_aliases.rs`, `crates/strata-app/src/chooser/tests.rs`, `crates/strata-app/src/settings_dialog/keyboard/tests.rs`, `crates/strata-app/src/settings_dialog/actions/tests.rs`, and `crates/strata-components/src/key_preview/tests.rs`.

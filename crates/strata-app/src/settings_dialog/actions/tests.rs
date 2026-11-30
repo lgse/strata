@@ -1051,3 +1051,121 @@ fn script_tab_fields_accept_pointer_focus_and_typing_across_runtimes_and_widths(
         },
     );
 }
+
+#[test]
+fn structural_aliases_respect_multiline_arguments_text_area_and_repeat_guard() {
+    hosted(
+        MODULE,
+        "structural_aliases_respect_multiline_arguments_text_area_and_repeat_guard",
+        |mut host| {
+            use strata_desktop::keys::{
+                Binding, Key as DesktopKey, Map,
+                bindings::{ENTER, ESCAPE, LEFT},
+            };
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+
+            open_actions(&mut host);
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+            click(&mut host, "settings-action-editor-runtime-2");
+
+            // Update keymap live while the action editor is open.
+            host.runtime().update(|app: &mut crate::App, _| {
+                crate::shell::saved(app).change(|settings| {
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ENTER,
+                        vec![
+                            Binding::plain(DesktopKey::Return),
+                            Binding::ctrl(DesktopKey::m),
+                            Binding::plain(DesktopKey::o),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        LEFT,
+                        vec![
+                            Binding::plain(DesktopKey::Left),
+                            Binding::plain(DesktopKey::h),
+                            Binding::ctrl(DesktopKey::b),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            host.runtime().update(|app: &mut crate::App, tx| {
+                let editor = app
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_mut()
+                    .expect("editor open");
+                editor.arguments.replace_text("");
+                tx.focus(EDITOR_ARGUMENTS_KEY, true);
+            });
+            idle(&mut host);
+
+            // Plain printable aliases ('o', 'h') type literally into the multi-line TextArea.
+            press(&mut host, Key::Text("o".into()), Mods::default());
+            press(&mut host, Key::Text("h".into()), Mods::default());
+            // Ctrl+M (activate alias) inserts a newline in TextArea instead of submitting.
+            press(&mut host, Key::Command('m'), ctrl);
+            press(&mut host, Key::Text("x".into()), Mods::default());
+            // Ctrl+B (left alias) moves caret left before 'x' so 'y' inserts before 'x'.
+            press(&mut host, Key::Command('b'), ctrl);
+            press(&mut host, Key::Text("y".into()), Mods::default());
+
+            let args_text = host
+                .app()
+                .settings_dialog
+                .actions
+                .editor
+                .as_ref()
+                .expect("editor stayed open")
+                .arguments
+                .text
+                .clone();
+            assert_eq!(
+                args_text, "oh\nyx",
+                "TextArea keeps plain aliases typed, inserts newline on Ctrl+M, and moves caret left on Ctrl+B"
+            );
+
+            // Held repeat of Ctrl+[ must only dismiss the action editor, NOT also close Settings.
+            press(&mut host, Key::Command('['), ctrl);
+            host.runtime().repeat_key(rune::KeyEvent {
+                key: Key::Command('['),
+                mods: ctrl,
+            });
+            idle(&mut host);
+            assert!(
+                host.app().settings_dialog.actions.editor.is_none(),
+                "Ctrl+[ closed the action editor"
+            );
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "held repeat of Ctrl+[ must not also dismiss Settings beneath the editor"
+            );
+
+            // A fresh Ctrl+[ closes Settings itself.
+            press(&mut host, Key::Command('['), ctrl);
+            assert!(
+                !host.app().settings_dialog.is_open(),
+                "Ctrl+[ closed Settings"
+            );
+        },
+    );
+}

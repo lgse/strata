@@ -393,32 +393,34 @@ impl<S: 'static> Jobs<S> {
                     .py(space.lg),
             );
         }
-        col()
-            .key(format!("{key}-list"))
-            .role("dialog")
-            .label(words.title.clone())
-            .w(LIST_WIDTH)
-            .max_w(LIST_WIDTH)
-            .max_h(LIST_MAX_HEIGHT)
-            .min_h(0.0)
-            .focus_return(match (&self.fallback, rows.is_empty()) {
-                (Some(f), true) => f.clone(),
-                _ => key.clone(),
-            })
-            // Escape and a press outside hide it, as Minimize does; no job is cancelled.
-            .modal(true, move |s: &mut S| get_mut(s).close())
-            .modal_wheel_outside(true)
-            .child(header)
-            .child(
-                col()
-                    .w_full()
-                    .shrink()
-                    .min_h(0.0)
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(list),
-            )
+        crate::key_preview::attach_modal_key_preview(
+            col()
+                .key(format!("{key}-list"))
+                .role("dialog")
+                .label(words.title.clone())
+                .w(LIST_WIDTH)
+                .max_w(LIST_WIDTH)
+                .max_h(LIST_MAX_HEIGHT)
+                .min_h(0.0)
+                .focus_return(match (&self.fallback, rows.is_empty()) {
+                    (Some(f), true) => f.clone(),
+                    _ => key.clone(),
+                })
+                // Escape and a press outside hide it, as Minimize does; no job is cancelled.
+                .modal(true, move |s: &mut S| get_mut(s).close())
+                .modal_wheel_outside(true)
+                .child(header)
+                .child(
+                    col()
+                        .w_full()
+                        .shrink()
+                        .min_h(0.0)
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(list),
+                ),
+        )
     }
 
     fn row(&self, r: &JobRow, index: usize, state: &JobsState, look: &Look) -> El {

@@ -611,6 +611,7 @@ fn build_choice_popup(
         .label(spec.title.to_owned())
         .min_w(196.0)
         .focus_return(spec.anchor_key.to_owned())
+        .on_key_preview(commands::key_preview)
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             choice_menu_key(app, ev, tx, (&stops, &anchor_for_keys))
         })

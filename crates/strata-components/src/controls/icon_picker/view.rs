@@ -270,11 +270,12 @@ impl<S: 'static> IconPicker<S> {
                 (((POPOVER_MAX_W - 2.0 * pad - 2.0 * m.pad) / m.cell).floor() as usize).max(1);
             let columns = self.columns.min(fit);
             let dismiss = self.clone();
-            let body = self
-                .body(s, look, &m, columns)
-                .role("none")
-                .modal_tx(true, move |s: &mut S, tx: &mut Tx| dismiss.close(s, tx))
-                .modal_wheel_outside(true);
+            let body = crate::key_preview::attach_modal_key_preview(
+                self.body(s, look, &m, columns)
+                    .role("none")
+                    .modal_tx(true, move |s: &mut S, tx: &mut Tx| dismiss.close(s, tx))
+                    .modal_wheel_outside(true),
+            );
             popover = popover.child(body);
         }
         row().child(popover.build(k, layer))

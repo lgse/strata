@@ -468,6 +468,7 @@ fn build_popover(app: &App, title: &str, current_font: Option<&str>, menu_layer:
         .label(title.to_owned())
         .w(POPOVER_WIDTH)
         .focus_return(TOGGLE_KEY)
+        .on_key_preview(commands::key_preview)
         .on_key(handle_key)
         .modal_tx(true, |app: &mut App, tx: &mut Tx| {
             close_open_popover(app, false, tx);

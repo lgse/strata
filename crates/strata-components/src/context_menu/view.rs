@@ -395,9 +395,9 @@ impl<S: 'static> Render<'_, S> {
             close_to: self.close_to.clone(),
             dismiss: self.keeps_text_selection.then(|| self.on_dismiss.clone()),
         };
-        surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            menu_key(s, ev, tx, depth, &rows, &hands)
-        })
+        crate::key_preview::attach_modal_key_preview(surface.on_key(
+            move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| menu_key(s, ev, tx, depth, &rows, &hands),
+        ))
     }
 
     /// Builds the rows, labels, and separators of one menu surface.

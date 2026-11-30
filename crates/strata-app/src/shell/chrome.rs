@@ -443,7 +443,10 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.window.chrome.set(chrome);
     sync_backdrop_from_cx(app, frame.cx);
     sync_text_scale_from_cx(app, frame.cx);
-    let placed = Placed::build(app, &chrome, frame);
+    let placed =
+        strata_components::key_preview::with_modal_key_preview(commands::key_preview, || {
+            Placed::build(app, &chrome, frame)
+        });
     let bar = bar(app, &chrome, placed.location);
     let tab = col()
         .key(format!("tab-{}", app.window.here.key.0))
@@ -466,6 +469,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         &chrome,
     );
     rune_kit::root(window, layer)
+        .on_key_preview(commands::key_preview)
         .on_key(commands::from_element)
         .on_layout(record_window_size)
         // The window's zoom wheel, bubbling up from any scroll view (`appearance::wheel`).

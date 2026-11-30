@@ -25,6 +25,7 @@ mod sections;
 #[cfg(test)]
 mod tests;
 
+pub(super) use capture::is_capturing;
 pub(super) use names::search_targets;
 #[cfg(test)]
 pub(super) use names::target_id;

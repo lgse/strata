@@ -46,15 +46,16 @@ impl<S: 'static> ColorPicker<S> {
         if open {
             // Inside the popover's widest body the picker keeps its padding.
             let width = m.width.min(POPOVER_MAX_W - 2.0 * pad);
-            let mut body = self
-                .body(s, look, m, width)
-                .role("none")
-                .modal_tx(true, move |s: &mut S, tx: &mut Tx| {
-                    if get_mut(s).is_open() {
-                        dismiss.close(s, false, tx);
-                    }
-                })
-                .modal_wheel_outside(true);
+            let mut body = crate::key_preview::attach_modal_key_preview(
+                self.body(s, look, m, width)
+                    .role("none")
+                    .modal_tx(true, move |s: &mut S, tx: &mut Tx| {
+                        if get_mut(s).is_open() {
+                            dismiss.close(s, false, tx);
+                        }
+                    })
+                    .modal_wheel_outside(true),
+            );
             if !self.words.done.is_empty() {
                 let done = Button::new(self.words.done.as_ref())
                     .variant(ButtonVariant::Submit)
