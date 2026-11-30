@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-13
 title: "Content drops reject image+non-web/credentialed URI offers on hover and fail to decode image/tiff"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -51,3 +51,9 @@ Two content-drop bugs break browser and external image drops on `strata-next`: (
 1. In `crates/strata-app/src/dnd/policy.rs:134-156`, when `!offer.local && destination.native_path().is_some()` and the offer advertises an image or `application/octet-stream` content MIME type alongside a `URI_LIST` whose URIs are neither local file locations nor a mixed file+web refusal, return `Some(DropAction::Copy)` so hover accepts the drop consistently with `classify.rs`.
 2. Enable `"tiff"` (and `"ico"` if adding `"image/x-icon"` to `CONTENT_TYPES`) in workspace `Cargo.toml:39`, or route unsupported image formats through a decoder that supports TIFF.
 3. Add unit tests in `crates/strata-app/src/dnd/tests.rs` and `crates/strata-app/src/dnd/content/tests.rs` covering `image/png` + `data:` URI hover, `image/png` + credentialed URL hover, and `image/tiff` decoding to PNG.
+
+## Resolution
+
+- Unified `text/uri-list` classification (`dnd::content::classify_uri_list` and `is_file_uri`) across hover (`dnd/policy.rs`) and drop classification (`dnd/content/classify.rs`), so external image and `application/octet-stream` offers paired with non-file (`data:`, `blob:`, etc.) or credentialed HTTP(S) URIs accept with `DropAction::Copy` on hover and save the image payload on drop into local folders, while continuing to refuse mixed file+web/non-file lists, non-local destinations, and credentialed URLs without image payloads.
+- Enabled the `"tiff"` and `"ico"` features on the workspace `image` dependency in `Cargo.toml` (both already locked in `Cargo.lock`) and added `"image/x-icon"` to `CONTENT_TYPES` in `crates/strata-app/src/dnd/content.rs`, so raw `image/tiff` and `image/x-icon` drops decode cleanly via `png_of`. (`image/avif` raw-MIME decode remains deferred as `image`'s AVIF decoder requires native `libdav1d`; browser `application/octet-stream` AVIF drops are preserved by byte detection in `DroppedFile::image`.)
+- Added behavioral unit tests in `crates/strata-app/src/dnd/tests.rs` and `crates/strata-app/src/dnd/content/tests.rs`.

@@ -76,10 +76,12 @@ fn classify(reads: &impl Reads) -> Result<Option<Content>, Needs> {
         reads,
         failure: None,
     };
-    let links = match walk.file_list(&offered)? {
-        WebLinks::Files => return Ok(None),
-        WebLinks::Refused => return Ok(Some(Content::Refused)),
-        WebLinks::Links(links) => links,
+    let (links, allow_text) = match walk.file_list(&offered)? {
+        UriList::Files => return Ok(None),
+        UriList::MixedRefused => return Ok(Some(Content::Refused)),
+        UriList::Empty => (Vec::new(), true),
+        UriList::Links(links) => (links, true),
+        UriList::NonFileContent => (Vec::new(), false),
     };
     for image in [Walk::file_contents, Walk::image_data] {
         if let Some(file) = image(&mut walk, &offered)? {
@@ -91,7 +93,7 @@ fn classify(reads: &impl Reads) -> Result<Option<Content>, Needs> {
             links.iter().map(DroppedFile::link).collect(),
         )));
     }
-    if let Some(file) = walk.text(&offered)? {
+    if allow_text && let Some(file) = walk.text(&offered)? {
         return Ok(Some(Content::Save(vec![file])));
     }
     Ok(Some(
@@ -99,13 +101,18 @@ fn classify(reads: &impl Reads) -> Result<Option<Content>, Needs> {
     ))
 }
 
-enum WebLinks {
-    /// Web addresses only, or no file list: none gives no links.
-    Links(Vec<WebLink>),
-    /// Files only: the transfer's.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UriList {
+    /// No file list, or an empty one.
+    Empty,
+    /// Files or VFS locations only: the transfer's.
     Files,
-    /// Addresses mixed with files, or one that cannot be a link.
-    Refused,
+    /// Credential-free web addresses only.
+    Links(Vec<WebLink>),
+    /// Non-file, non-linkable addresses (e.g. `data:`, `blob:`, or credentialed HTTP(S)) without files.
+    NonFileContent,
+    /// Addresses mixed with files: always refused.
+    MixedRefused,
 }
 
 struct Walk<'a, R> {
@@ -140,10 +147,10 @@ impl<'a, R: Reads> Walk<'a, R> {
         self.failure.get_or_insert(reason);
     }
 
-    fn file_list(&mut self, offered: &[&str]) -> Result<WebLinks, Needs> {
+    fn file_list(&mut self, offered: &[&str]) -> Result<UriList, Needs> {
         let list = self.bytes(offered, |m| m == URI_LIST, too_large)?;
-        Ok(list.map_or(WebLinks::Links(Vec::new()), |(_, bytes)| {
-            web_links(&parse_uri_list(bytes))
+        Ok(list.map_or(UriList::Empty, |(_, bytes)| {
+            classify_uri_list(&parse_uri_list(bytes))
         }))
     }
 
@@ -201,21 +208,43 @@ impl<'a, R: Reads> Walk<'a, R> {
     }
 }
 
-fn web_links(uris: &[String]) -> WebLinks {
-    if uris.is_empty() {
-        return WebLinks::Links(Vec::new());
+pub(crate) fn is_file_uri(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once(':') else {
+        return false;
+    };
+    let valid_scheme = !scheme.is_empty()
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if !valid_scheme || has_web_scheme(uri) {
+        return false;
     }
-    if !uris.iter().any(|uri| has_web_scheme(uri)) {
-        return WebLinks::Files;
+    if scheme.eq_ignore_ascii_case("file") {
+        return rest.starts_with('/');
+    }
+    rest.starts_with("//")
+}
+
+pub(crate) fn classify_uri_list(uris: &[String]) -> UriList {
+    if uris.is_empty() {
+        return UriList::Empty;
+    }
+    if uris.iter().any(|uri| is_file_uri(uri)) {
+        return if uris.iter().all(|uri| is_file_uri(uri)) {
+            UriList::Files
+        } else {
+            UriList::MixedRefused
+        };
     }
     uris.iter()
         .map(|uri| WebLink::parse(uri))
         .collect::<Option<Vec<_>>>()
-        .map_or(WebLinks::Refused, WebLinks::Links)
+        .map_or(UriList::NonFileContent, UriList::Links)
 }
 
 /// `application/octet-stream`, bare or with the name a browser gives (`file_contents_mime`).
-fn is_file_contents(mime: &str) -> bool {
+pub(super) fn is_file_contents(mime: &str) -> bool {
     mime.strip_prefix(FILE_CONTENTS)
         .is_some_and(|parameters| parameters.is_empty() || parameters.starts_with(";name=\""))
 }

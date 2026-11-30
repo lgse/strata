@@ -36,7 +36,7 @@ glib-build-tools = "0.22.8"
 hex = "0.4.3"
 html5gum = { version = "0.9.2", default-features = false }
 ignore = "0.4.23"
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"

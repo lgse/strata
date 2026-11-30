@@ -20,7 +20,7 @@ use strata_fs::{
         DropVolumeQuery, DropVolumes, location_for_file, lookup_drop_volumes, query_file_entry,
     },
     services::{
-        CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation, WebLink, has_web_scheme,
+        CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation, has_web_scheme,
         transferable_drop_sources,
     },
 };
@@ -128,11 +128,24 @@ fn refuses_file_drop(app: &App, destination: &Location) -> bool {
     drops_blocked(app) || !valid_drop_destination(destination)
 }
 
-/// Web links drop as `.desktop` files: only into a local folder, and only when each parses.
-fn web_link_action(destination: &Location, uris: &[String]) -> Option<DropAction> {
-    let local = destination.native_path().is_some() && !uris.is_empty();
-    let parses = uris.iter().all(|uri| WebLink::parse(uri).is_some());
-    (local && parses).then_some(DropAction::Copy)
+/// Hover action when `uris` are not a file transfer (`None` means continue with file transfer).
+fn content_uri_action(
+    destination: &Location,
+    offer: &DropOffer,
+    uris: &[String],
+) -> Option<Option<DropAction>> {
+    let local = destination.native_path().is_some();
+    match content::classify_uri_list(uris) {
+        content::UriList::Files => None,
+        content::UriList::MixedRefused => Some(None),
+        content::UriList::Links(_) => Some(local.then_some(DropAction::Copy)),
+        content::UriList::Empty => {
+            Some((local && content::offers_any(offer)).then_some(DropAction::Copy))
+        }
+        content::UriList::NonFileContent => {
+            Some((local && content::offers_image(offer)).then_some(DropAction::Copy))
+        }
+    }
 }
 
 pub(crate) fn drop_action(
@@ -159,8 +172,8 @@ pub(crate) fn drop_action(
             cross,
         ));
     };
-    if uris.iter().any(|uri| has_web_scheme(uri)) {
-        return web_link_action(destination, uris);
+    if let Some(action) = content_uri_action(destination, offer, uris) {
+        return action;
     }
     let sources = locations_from_uris(uris)?;
     let transferable = transferable_drop_sources(destination, &sources);
@@ -489,7 +502,7 @@ pub(crate) fn dropped_locations(data: &DropData) -> Option<Vec<Location>> {
 }
 
 pub(crate) fn locations_from_uris(uris: &[String]) -> Option<Vec<Location>> {
-    if uris.is_empty() || uris.iter().any(|uri| has_web_scheme(uri)) {
+    if uris.is_empty() || !uris.iter().all(|uri| content::is_file_uri(uri)) {
         return None;
     }
     let locations: Vec<Location> = uris
