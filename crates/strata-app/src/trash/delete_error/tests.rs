@@ -12,7 +12,10 @@ use strata_fs::services::{
     RestoreRequest, UndoCopyRequest, UndoMergeRequest, UndoMoveRequest, UndoRenameRequest,
 };
 
-use super::{DeleteErrorRetry, Failed, completed_with_errors, show_partial_operation_failure};
+use super::{
+    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, completed_with_errors, reveal_label,
+    show_partial_operation_failure,
+};
 use crate::{
     App, error_dialog,
     host::offscreen::Offscreen,
@@ -611,6 +614,192 @@ fn preflight_operation_failure_does_not_drop_docked_trash_fallback_dialog() {
                     && host.app().trash.docked_trashing.is_empty(),
                 "tracked entries should be empty after the docked operation completes"
             );
+        },
+    );
+}
+
+#[test]
+fn reveal_label_middle_ellipsizes_long_ascii_and_utf8_blocker_names() {
+    let make = |child: &str, one_of_several: bool| DeleteBlocker {
+        root: PathBuf::from("/tmp/root"),
+        child: PathBuf::from(child),
+        one_of_several,
+    };
+
+    assert_eq!(
+        reveal_label(&make(
+            "sub/very_long_name_0123456789_abcdefghijklmnopqrstuvwxyz.txt",
+            false
+        )),
+        "Show in Folder"
+    );
+    assert_eq!(
+        reveal_label(&make("sub/blocked.txt", true)),
+        "Show “blocked.txt” in Folder"
+    );
+
+    let exact = format!("{}.txt", "a".repeat(REVEAL_NAME_CHARS - 4));
+    assert_eq!(
+        reveal_label(&make(&exact, true)),
+        format!("Show “{exact}” in Folder")
+    );
+
+    let long_ascii = "very_long_blocker_name_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_end.txt";
+    let ascii_label = reveal_label(&make(&format!("blk1/sub1/{long_ascii}"), true));
+    let inner_ascii = ascii_label
+        .strip_prefix("Show “")
+        .and_then(|s| s.strip_suffix("” in Folder"))
+        .expect("localized reveal template intact");
+    assert_eq!(inner_ascii.chars().count(), REVEAL_NAME_CHARS);
+    assert!(inner_ascii.contains('…'), "{inner_ascii}");
+    assert!(
+        inner_ascii.starts_with("very_long_blocker"),
+        "{inner_ascii}"
+    );
+    assert!(inner_ascii.ends_with("_end.txt"), "{inner_ascii}");
+
+    let long_utf8 = "日本語のとても長いファイル名_éèêë_0123456789_αβγδεζηθικλμ_最終版.txt";
+    assert!(long_utf8.chars().count() > REVEAL_NAME_CHARS);
+    let utf8_label = reveal_label(&make(&format!("dir/{long_utf8}"), true));
+    let inner_utf8 = utf8_label
+        .strip_prefix("Show “")
+        .and_then(|s| s.strip_suffix("” in Folder"))
+        .expect("localized reveal template intact for utf8");
+    assert_eq!(inner_utf8.chars().count(), REVEAL_NAME_CHARS);
+    assert!(inner_utf8.contains('…'), "{inner_utf8}");
+    assert!(inner_utf8.starts_with("日本語のとても長い"), "{inner_utf8}");
+    assert!(inner_utf8.ends_with("最終版.txt"), "{inner_utf8}");
+}
+
+#[test]
+fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click() {
+    hosted(
+        MODULE,
+        "completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let long_name = "very_long_blocker_name_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_end.txt";
+            assert!(long_name.len() >= 100);
+            let root = fixture.path().join("blk1");
+            let sub = root.join("sub1");
+            std::fs::create_dir_all(&sub).expect("blk1/sub1");
+            std::fs::write(sub.join(long_name), b"locked").expect("long blocker");
+
+            let start = Location::local(fixture.path());
+            host.app().open(start.clone());
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app().browser().location_at(0).as_ref() == Some(&start)
+                    && host.app().browser().column_entry_counts(0).is_some()
+            }));
+
+            let blocker = DeleteBlocker {
+                root: root.clone(),
+                child: PathBuf::from(format!("sub1/{long_name}")),
+                one_of_several: true,
+            };
+            let expected_label = reveal_label(&blocker);
+            let message = format!(
+                "2 items could not be deleted. The remaining items were processed.\n\n\
+• blk1/sub1/{long_name}: Permission denied\n\n\
+• blk2/sub2/second_blocker.txt: Permission denied"
+            );
+            let shown_message = message.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                show_partial_operation_failure(
+                    app,
+                    shown_message,
+                    Some(blocker),
+                    DeleteErrorRetry {
+                        entries: Vec::new(),
+                        require_choice: false,
+                    },
+                );
+            });
+            let (buttons, _) = wait_dialog(&mut host, "Completed with errors");
+            assert!(
+                buttons.iter().any(|name| name == &expected_label),
+                "expected ellipsized reveal label {expected_label:?} in {buttons:?}"
+            );
+
+            for viewport in [(1200.0, 760.0), (460.0, 420.0)] {
+                host.runtime().set_viewport(viewport, 1.0);
+                for _ in 0..4 {
+                    let _ = host.step_virtual(1.0 / 60.0);
+                }
+                while host.turn() {
+                    host.runtime().settle_all();
+                }
+
+                let elements = host.runtime().elements();
+                let find_key = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                        .cloned()
+                        .unwrap_or_else(|| panic!("vp={viewport:?}: missing {key}"))
+                };
+                let dialog = find_key("error-dialog");
+                let body = find_key("error-body");
+                let secondary = find_key("error-secondary");
+                let primary = find_key("error-primary");
+                let paragraph = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.label.as_deref() == Some(message.as_str()))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("vp={viewport:?}: missing error message paragraph"));
+
+                for (name, btn) in [("error-secondary", &secondary), ("error-primary", &primary)] {
+                    assert!(
+                        btn.rect[0] >= dialog.rect[0] - 0.5
+                            && btn.rect[1] >= dialog.rect[1] - 0.5
+                            && btn.rect[0] + btn.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5
+                            && btn.rect[1] + btn.rect[3] <= dialog.rect[1] + dialog.rect[3] + 0.5,
+                        "vp={viewport:?}: {name} {:?} overflows dialog {:?}",
+                        btn.rect,
+                        dialog.rect
+                    );
+                    assert!(
+                        btn.visible[2] >= btn.rect[2] - 1.0 && btn.visible[3] >= btn.rect[3] - 1.0,
+                        "vp={viewport:?}: {name} clipped: visible {:?} vs rect {:?}",
+                        btn.visible,
+                        btn.rect
+                    );
+                }
+
+                let [text_w, _] = paragraph.text_size.expect("paragraph laid-out text size");
+                assert!(
+                    paragraph.rect[0] >= body.rect[0] - 0.5
+                        && paragraph.rect[0] + paragraph.rect[2]
+                            <= body.rect[0] + body.rect[2] + 0.5
+                        && paragraph.rect[0] + paragraph.rect[2]
+                            <= dialog.rect[0] + dialog.rect[2] + 0.5,
+                    "vp={viewport:?}: paragraph {:?} overflows body {:?} or dialog {:?}",
+                    paragraph.rect,
+                    body.rect,
+                    dialog.rect
+                );
+                assert!(
+                    text_w <= paragraph.rect[2] + 0.5,
+                    "vp={viewport:?}: paragraph text width {text_w:.1} overflows box width {:.1}",
+                    paragraph.rect[2]
+                );
+            }
+
+            // Still clickable at 460x420 and reveals the 100-char blocker file.
+            click_button(&mut host, &expected_label);
+            wait_no_dialog(&mut host);
+
+            let expected_item = Location::local(sub.join(long_name));
+            let expected_dir = Location::local(&sub);
+            let revealed = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&expected_dir)
+                    && host
+                        .app()
+                        .browser()
+                        .focused_item()
+                        .is_some_and(|(_, _, entry)| entry.location == expected_item)
+            });
+            assert!(revealed, "long blocker should be revealed and selected");
         },
     );
 }

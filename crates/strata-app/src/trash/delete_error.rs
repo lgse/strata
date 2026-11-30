@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::Tx;
+use strata_components::location_bar::elide_middle;
 use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
@@ -168,10 +169,15 @@ fn apply_reveal_target(
     true
 }
 
+/// Maximum characters kept from a blocker's filename inside the "Show “…” in Folder" button.
+const REVEAL_NAME_CHARS: usize = 36;
+
 fn reveal_label(blocker: &DeleteBlocker) -> String {
     match blocker.child.file_name() {
         Some(name) if blocker.one_of_several => {
-            rust_i18n::t!("Show “%{name}” in Folder", name = name.to_string_lossy()).into_owned()
+            let name = name.to_string_lossy();
+            let display = elide_middle(&name, REVEAL_NAME_CHARS);
+            rust_i18n::t!("Show “%{name}” in Folder", name = display).into_owned()
         }
         _ => tr("Show in Folder"),
     }

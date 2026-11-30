@@ -11,7 +11,7 @@ use strata_kit::look::Look;
 use strata_kit::typography;
 
 use super::shell::DialogShell;
-use super::text::keep_words_whole;
+use super::text::{attach_leading_bullets, keep_words_whole};
 use super::{FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS};
 
 /// The dialog's emphasis: its icon box, its primary button and its focus ring.
@@ -606,11 +606,12 @@ fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
 
 /// A wrapping paragraph of message text, named with the text as written.
 fn paragraph(look: &Look, message: &str) -> El {
-    text(keep_words_whole(message))
+    text(attach_leading_bullets(keep_words_whole(message)))
         .label(message.to_owned())
         .font(look.kit.ty.ui)
         .color(look.kit.c.text_base)
-        .wrap()
+        .wrap_anywhere()
+        .w_full()
 }
 
 fn subtitle_el(key: &str, sub: &str, look: &Look, expose: bool) -> El {

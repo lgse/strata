@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-03
 title: "Completed with errors dialog overflows Show in Folder button outside the modal and clips long blocker paths"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass2
@@ -73,3 +73,9 @@ In the `"Completed with errors"` delete-blocker dialog, a long `Show “<name>�
 1. Clamp/middle-ellipsize the blocker name in `crates/strata-app/src/trash/delete_error.rs::reveal_label` (or enforce `max_w` + `.truncate_middle()` on `StrataDialog` action buttons in `dialog/action.rs:387-402`) so no dialog button can ever exceed the dialog's inner footer width (matching `main`'s 36-char clamp and resolving `APP-15` / `OPS-DND-17` #2).
 2. In `crates/strata-components/src/dialog/action.rs:519-525` (`paragraph`), enable break-anywhere fallback wrapping (or insert break opportunities after `/`) and ensure bullet items stay attached to their first line so unspaced paths wrap inside the dialog body without orphaning `•` or clipping.
 3. Add a layout assertion test checking `button.x >= dialog.x && button.x + button.w <= dialog.x + dialog.w` and zero horizontal body overflow for a 100-character blocker filename at both `1200×760` and `460×420`.
+
+## Resolution
+
+- Middle-ellipsized long blocker filenames to 36 characters (UTF-8 character-safe via `strata_components::location_bar::elide_middle`) inside `crates/strata-app/src/trash/delete_error.rs::reveal_label` before interpolating into `"Show “%{name}” in Folder"`, keeping the button concise and readable alongside `StrataDialog`'s button wrapping/containment.
+- Updated `crates/strata-components/src/dialog/action.rs::paragraph` to use `.wrap_anywhere().w_full()` and attach leading `"• "` bullets via a non-breaking space (`attach_leading_bullets` in `dialog/text.rs`) while preserving the unmodified message as the accessible label, so long unspaced blocker paths wrap cleanly within the dialog body without orphaning `•` or clipping past the right border.
+- Added behavioral and layout regression tests in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-app/src/trash/delete_error/tests.rs` covering `reveal_label` ASCII/UTF-8 truncation, bullet attachment and wrapping, zero horizontal overflow, button containment, and clicking `Show “…” in Folder` at both `1200×760` and `460×420`.
