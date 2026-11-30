@@ -307,10 +307,15 @@ fn multiple_items_restore_lists_destinations_and_skipped_reasons_and_restores_va
                 texts.iter().any(|t| {
                     t.contains(
                         "These items will be moved back to the original locations shown above.",
-                    ) && t.contains("orphan.txt")
-                        && t.contains("parent folder no longer exists")
+                    )
                 }),
-                "plural explanation and skipped reason must appear: {texts:?}"
+                "plural explanation must appear: {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| {
+                    t.contains("orphan.txt") && t.contains("parent folder no longer exists")
+                }),
+                "skipped reason must appear: {texts:?}"
             );
 
             key(&mut host, Key::Enter, Mods::default());
@@ -444,6 +449,101 @@ fn context_menu_restore_on_trash_entry_opens_confirmation_and_restores() {
                 "clicking Restore in Trash context menu must restore the item"
             );
             assert!(!physical.exists());
+        },
+    );
+}
+
+#[test]
+fn restore_modal_prevents_overlapping_dialogs_and_releases_queued_delete_on_close() {
+    hosted(
+        MODULE,
+        "restore_modal_prevents_overlapping_dialogs_and_releases_queued_delete_on_close",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let dest_a = fixture.path().join("alpha.txt");
+            let dest_b = fixture.path().join("beta.txt");
+            let local_path = fixture.path().join("local.txt");
+            fs::write(&local_path, b"keep").expect("local file");
+            let (entry_a, phys_a, _) = trashed_entry(fixture.path(), "alpha.txt", Some(&dest_a));
+            let (entry_b, phys_b, _) = trashed_entry(fixture.path(), "beta.txt", Some(&dest_b));
+            let local_entry = FileEntry {
+                location: Location::local(&local_path),
+                thumbnail_path: None,
+                native_name: "local.txt".into(),
+                display_name: "local.txt".to_owned(),
+                kind: EntryKind::File,
+                size: MetadataValue::Unknown,
+                modified_unix_seconds: MetadataValue::Unknown,
+                created_unix_seconds: MetadataValue::Unknown,
+                recent_unix_seconds: MetadataValue::Unknown,
+                recent_uri: None,
+                mode: MetadataValue::Unknown,
+                image_dimensions: MetadataValue::Unknown,
+                child_count: MetadataValue::Unknown,
+                duration_seconds: MetadataValue::Unknown,
+                listable: MetadataValue::Unknown,
+                is_hidden: false,
+            };
+
+            let first = entry_a.clone();
+            host.runtime()
+                .update(move |app: &mut App, _| request(app, vec![first]));
+            wait_for_dialog_title(&mut host, "Restore 1 item?");
+
+            // Concurrent restore, empty-trash, and permanent-delete requests must not stack over
+            // the open Restore confirmation; delete queues until Restore closes.
+            let second = entry_b.clone();
+            let delete_target = local_entry.clone();
+            host.runtime().update(move |app: &mut App, tx| {
+                request(app, vec![second]);
+                let _ = crate::commands::run(app, "empty-trash", crate::commands::On::Focus, tx);
+                crate::trash::show(
+                    app,
+                    vec![delete_target],
+                    crate::trash::dialog::Kind::Permanent,
+                );
+            });
+            while host.turn() {}
+
+            let tree = host.tree();
+            let mut dialogs = Vec::new();
+            nodes(&tree, "dialog", &mut dialogs);
+            assert_eq!(dialogs.len(), 1, "only one dialog may be open: {dialogs:?}");
+            assert_eq!(
+                dialog_info(&host).map(|(title, _, _)| title).as_deref(),
+                Some("Restore 1 item?")
+            );
+            assert_eq!(crate::trash::empty::shown(host.app()), None);
+
+            // Closing Restore opens the queued permanent-delete confirmation.
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_dialog_title(&mut host, "Permanently delete 1 item?");
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_no_dialog(&mut host);
+            assert!(local_path.exists());
+            assert!(phys_a.exists() && phys_b.exists());
+
+            // A concurrent request right after confirming (before poll) must not clobber the
+            // confirmed restore.
+            let confirm_first = entry_a.clone();
+            host.runtime()
+                .update(move |app: &mut App, _| request(app, vec![confirm_first]));
+            wait_for_dialog_title(&mut host, "Restore 1 item?");
+            host.runtime().update(move |app: &mut App, _| {
+                confirmed(app);
+                request(app, vec![entry_b]);
+            });
+            assert!(
+                host.run_until(PATIENCE, |_| dest_a.exists()),
+                "confirmed restore must still execute"
+            );
+            host.run_until(Duration::from_millis(100), |_| false);
+            assert!(
+                dialog_info(&host).is_none(),
+                "clobbering request while confirmed was pending must have been ignored"
+            );
+            assert!(!phys_a.exists());
+            assert!(phys_b.exists() && !dest_b.exists());
         },
     );
 }

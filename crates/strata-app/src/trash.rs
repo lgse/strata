@@ -135,7 +135,8 @@ impl Part for Trash {
         let emptying = empty::poll(app);
         let restoring = restore::poll(app);
         let queued = std::mem::take(&mut app.trash.queued);
-        let mut waiting = app.trash.waiting.take_if(|_| !app.trash.open);
+        let modal_open = app.trash.open || app.trash.empty.open || app.trash.restore.open;
+        let mut waiting = app.trash.waiting.take_if(|_| !modal_open);
         if queued.is_empty() && waiting.is_none() {
             if restoring {
                 shell::settle(app, tx);
@@ -480,7 +481,7 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
 }
 
 fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
-    if app.trash.open {
+    if app.trash.open || app.trash.empty.open || app.trash.restore.open {
         app.trash.waiting = Some((entries, kind));
         return;
     }

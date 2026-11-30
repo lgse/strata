@@ -76,6 +76,14 @@ pub(super) struct Restore {
     confirmed: Option<(u64, Vec<RestoreTrashItem>)>,
 }
 
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if let Some(task) = self.finding.take() {
+            task.abort();
+        }
+    }
+}
+
 pub(super) fn run(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let Some((entries, _)) = super::targets(app, &call.on) else {
         return Outcome::Declined;
@@ -95,6 +103,7 @@ pub(super) fn request(app: &mut App, entries: Vec<FileEntry>) {
         || app.trash.open
         || app.trash.empty.open
         || app.trash.restore.open
+        || app.trash.restore.confirmed.is_some()
         || !entries
             .iter()
             .all(|entry| paths::is_trash_item(&entry.location))
@@ -227,17 +236,23 @@ fn error_summary(errors: &[String]) -> String {
     summary
 }
 
-fn explanation(count: usize, skipped: &[String]) -> String {
-    let mut text = tr(if count == 1 {
+fn explanation_lead(count: usize) -> String {
+    tr(if count == 1 {
         "This item will be moved back to the original location shown above."
     } else {
         "These items will be moved back to the original locations shown above."
-    });
-    if !skipped.is_empty() {
-        text.push_str("\n\n");
-        text.push_str(&error_summary(skipped));
-    }
-    text
+    })
+}
+
+fn skipped_summary(app: &App, skipped: &[String]) -> El {
+    let kit = &app.look.kit;
+    let text = error_summary(skipped);
+    rune::text(text.clone())
+        .label(text)
+        .font(kit.ty.ui)
+        .color(kit.c.text_base)
+        .wrap_anywhere()
+        .w_full()
 }
 
 fn cancelled(app: &mut App) {
@@ -292,13 +307,13 @@ fn restore_row(app: &App, entry: &FileEntry, destination: &Path) -> El {
     let name = rune::text(entry.display_name.clone())
         .font(kit.ty.ui)
         .color(kit.c.text_base)
-        .single_line()
-        .min_w(0.0);
+        .truncate_middle()
+        .w_full();
     let path = rune::text(destination_text.clone())
         .font(kit.ty.small)
         .color(kit.c.text_muted)
-        .wrap()
-        .min_w(0.0)
+        .wrap_anywhere()
+        .w_full()
         .description(destination_text);
     rune::col()
         .w_full()
@@ -341,12 +356,16 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         Phase::Confirm { resolved, skipped } => {
             let entries: Vec<FileEntry> = resolved.iter().map(|(entry, _)| entry.clone()).collect();
             let count = resolved.len();
-            StrataDialog::new(key.clone(), confirmation_title(count), cancelled)
+            let mut dialog = StrataDialog::new(key.clone(), confirmation_title(count), cancelled)
                 .subtitle(entry_kind_summary(&entries))
                 .icon(IconName::Undo)
                 .tone(Tone::Accent)
                 .child(restore_list(app, resolved).key(format!("{key}-items")))
-                .message(explanation(count, skipped))
+                .message(explanation_lead(count));
+            if !skipped.is_empty() {
+                dialog = dialog.child(skipped_summary(app, skipped));
+            }
+            dialog
                 .secondary(tr("Cancel"), cancelled)
                 .primary(confirmation_confirm_label(count), confirmed)
                 .initial_focus(Focus::Primary)
