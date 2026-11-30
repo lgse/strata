@@ -557,10 +557,17 @@ fn pane<S: 'static>(
     }
     let content = col()
         .child(header::header(shared, st, &parts, look))
-        .children(
-            (st.find.open && parts.caps.searchable)
-                .then(|| find::bar(shared, st, parts.caps, look)),
-        )
+        .children((st.find.open && parts.caps.searchable).then(|| {
+            find::bar(
+                shared,
+                st,
+                find::BarLayout {
+                    caps: parts.caps,
+                    width: solved.pane,
+                },
+                look,
+            )
+        }))
         .child(
             col()
                 .key(BODY_KEY)

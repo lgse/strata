@@ -350,3 +350,347 @@ fn overlay_above_divider_takes_pointer_hits_while_divider_stays_draggable() {
         "divider must still resize the drawer when no overlay covers it"
     );
 }
+
+struct FakeFindView {
+    status: Option<FindStatus>,
+    partial: bool,
+    queries: Vec<String>,
+    steps: Vec<bool>,
+    ended: bool,
+}
+
+impl HostedPreview for FakeFindView {
+    fn searchable(&self) -> bool {
+        true
+    }
+    fn find(&mut self, query: &str) {
+        self.queries.push(query.to_owned());
+        if !query.is_empty() && self.status.is_none() {
+            self.status = Some(FindStatus {
+                current: Some(1),
+                total: 94_466,
+            });
+        }
+    }
+    fn find_step(&mut self, forward: bool) {
+        self.steps.push(forward);
+    }
+    fn find_end(&mut self) {
+        self.ended = true;
+    }
+    fn find_status(&self) -> Option<FindStatus> {
+        self.status
+    }
+    fn find_partial(&self) -> bool {
+        self.partial
+    }
+}
+
+struct LayoutHost {
+    drawer: DrawerState,
+    view: FakeFindView,
+    look: Look,
+}
+
+fn layout_host_view(host: &LayoutHost, cx: &mut rune::Cx<LayoutHost>) -> El {
+    let labels = DrawerLabels {
+        match_of: |n, total| {
+            if total == 94_466 {
+                format!("Match {n} of 94,466")
+            } else {
+                format!("Match {n} of {total}")
+            }
+        },
+        ..DrawerLabels::default()
+    };
+    PreviewDrawer::new(&host.drawer, |h: &mut LayoutHost| &mut h.drawer)
+        .arrangement(Arrangement::List)
+        .labels(labels)
+        .hosted(&host.view, |h: &mut LayoutHost| &mut h.view)
+        .content(el().key("preview-doc").w_full().h_full())
+        .build(
+            el().key("files").focusable(true).w_full().h_full(),
+            &host.look,
+            cx,
+        )
+}
+
+fn find_element(rt: &Runtime<LayoutHost>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element {key}"))
+}
+
+fn element_rect(rt: &Runtime<LayoutHost>, key: &str) -> [f32; 4] {
+    find_element(rt, key).rect
+}
+
+fn input_element(rt: &Runtime<LayoutHost>) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.ends_with("/preview-find-field/value/input"))
+        .expect("missing find text-input#input")
+}
+
+fn click_center(rt: &mut Runtime<LayoutHost>, key: &str) {
+    let rect = element_rect(rt, key);
+    let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+}
+
+fn type_text(rt: &mut Runtime<LayoutHost>, text: &str) {
+    for ch in text.chars() {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(ch.to_string()),
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+}
+
+fn assert_within_bar(bar: [f32; 4], child: [f32; 4], name: &str) {
+    let tol = 0.5;
+    assert!(
+        child[2] > 0.0 && child[3] > 0.0,
+        "{name} must have positive size, got {child:?}"
+    );
+    assert!(
+        child[0] >= bar[0] - tol && child[0] + child[2] <= bar[0] + bar[2] + tol,
+        "{name} ({child:?}) overflows preview-find-bar horizontally ({bar:?})"
+    );
+    assert!(
+        child[1] >= bar[1] - tol && child[1] + child[3] <= bar[1] + bar[3] + tol,
+        "{name} ({child:?}) overflows preview-find-bar vertically ({bar:?})"
+    );
+}
+
+fn assert_unclipped(el_info: &rune::ElementInfo, name: &str) {
+    let tol = 0.5;
+    assert!(
+        el_info.visible[2] >= el_info.rect[2] - tol && el_info.visible[3] >= el_info.rect[3] - tol,
+        "{name} is clipped: visible {:?} vs rect {:?}",
+        el_info.visible,
+        el_info.rect
+    );
+}
+
+struct FindBarCase {
+    text_size: u16,
+    drawer_width: f32,
+    partial: bool,
+    expect_stacked: bool,
+}
+
+fn verify_find_bar_case(case: FindBarCase) {
+    use strata_kit::look::LookParams;
+
+    let mut drawer = DrawerState::new();
+    drawer.open_at_once();
+    drawer.set_manual_width(&R, case.drawer_width);
+    drawer.start_find("0123456789");
+    let look = Look::fallback(false).with_params(&LookParams {
+        text_size: case.text_size,
+        animations: false,
+        ..LookParams::default()
+    });
+    let host = LayoutHost {
+        drawer,
+        view: FakeFindView {
+            status: Some(FindStatus {
+                current: Some(1),
+                total: 94_466,
+            }),
+            partial: case.partial,
+            queries: Vec::new(),
+            steps: Vec::new(),
+            ended: false,
+        },
+        look,
+    };
+    let mut rt = Runtime::new(host, layout_host_view, (1200.0, 600.0), Env::default());
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    let bar = element_rect(&rt, "preview-find-bar");
+    let drawer_rect = element_rect(&rt, "preview-drawer");
+    assert!(
+        bar[0] >= drawer_rect[0] - 0.5 && bar[0] + bar[2] <= drawer_rect[0] + drawer_rect[2] + 0.5,
+        "bar ({bar:?}) must stay inside drawer ({drawer_rect:?})"
+    );
+
+    let input = input_element(&rt);
+    assert!(
+        input.rect[2] >= 80.0,
+        "text_size={} drawer={}: input width collapsed to {:.1}",
+        case.text_size,
+        case.drawer_width,
+        input.rect[2]
+    );
+    assert_within_bar(bar, input.rect, "text-input#input");
+    assert_unclipped(&input, "text-input#input");
+
+    for key in [
+        "preview-find-field",
+        "preview-find-status",
+        "preview-find-previous",
+        "preview-find-next",
+        "preview-find-close",
+    ] {
+        let info = find_element(&rt, key);
+        assert_within_bar(bar, info.rect, key);
+        assert_unclipped(&info, key);
+    }
+    if case.partial {
+        assert_within_bar(
+            bar,
+            element_rect(&rt, "preview-find-partial"),
+            "preview-find-partial",
+        );
+    }
+
+    let field = element_rect(&rt, "preview-find-field");
+    let prev = element_rect(&rt, "preview-find-previous");
+    let same_row = (field[1] - prev[1]).abs() < field[3].max(prev[3]) * 0.5;
+    assert_eq!(
+        same_row, !case.expect_stacked,
+        "text_size={} drawer={}: expected stacked={}",
+        case.text_size, case.drawer_width, case.expect_stacked
+    );
+
+    // Typing into the visible input still reaches HostedPreview::find.
+    click_center(&mut rt, "preview-find-field");
+    type_text(&mut rt, "z");
+    assert!(
+        rt.state.drawer.find_query().contains('z'),
+        "typing into visible find input must edit the query"
+    );
+    assert!(
+        rt.state
+            .view
+            .queries
+            .last()
+            .is_some_and(|q| q.contains('z')),
+        "typing into visible find input must dispatch HostedPreview::find"
+    );
+
+    // Real pointer clicks reach Previous, Next, and Close.
+    click_center(&mut rt, "preview-find-previous");
+    click_center(&mut rt, "preview-find-next");
+    assert_eq!(
+        rt.state.view.steps,
+        vec![false, true],
+        "text_size={} drawer={}: step buttons must receive clicks",
+        case.text_size,
+        case.drawer_width
+    );
+
+    click_center(&mut rt, "preview-find-close");
+    assert!(
+        !rt.state.drawer.is_finding() && rt.state.view.ended,
+        "text_size={} drawer={}: close button must close find",
+        case.text_size,
+        case.drawer_width
+    );
+}
+
+#[test]
+fn find_bar_keeps_input_and_controls_usable_in_narrow_drawers_at_large_text() {
+    let cases = [
+        FindBarCase {
+            text_size: 24,
+            drawer_width: 300.0,
+            partial: false,
+            expect_stacked: true,
+        },
+        FindBarCase {
+            text_size: 24,
+            drawer_width: 300.0,
+            partial: true,
+            expect_stacked: true,
+        },
+        FindBarCase {
+            text_size: 32,
+            drawer_width: 300.0,
+            partial: false,
+            expect_stacked: true,
+        },
+        FindBarCase {
+            text_size: 48,
+            drawer_width: 300.0,
+            partial: true,
+            expect_stacked: true,
+        },
+        FindBarCase {
+            text_size: 14,
+            drawer_width: 600.0,
+            partial: false,
+            expect_stacked: false,
+        },
+    ];
+    for case in cases {
+        verify_find_bar_case(case);
+    }
+}
+
+#[test]
+fn find_input_keeps_focus_when_status_switches_bar_to_stacked_layout() {
+    use strata_kit::look::LookParams;
+
+    let mut drawer = DrawerState::new();
+    drawer.open_at_once();
+    drawer.set_manual_width(&R, 300.0);
+    drawer.start_find("");
+    let look = Look::fallback(false).with_params(&LookParams {
+        text_size: 13,
+        animations: false,
+        ..LookParams::default()
+    });
+    let host = LayoutHost {
+        drawer,
+        view: FakeFindView {
+            status: None,
+            partial: false,
+            queries: Vec::new(),
+            steps: Vec::new(),
+            ended: false,
+        },
+        look,
+    };
+    let mut rt = Runtime::new(host, layout_host_view, (1200.0, 600.0), Env::default());
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    // Starts single-row while query is empty at text_size=13 in a 300 px drawer.
+    let field_before = element_rect(&rt, "preview-find-field");
+    let prev_before = element_rect(&rt, "preview-find-previous");
+    assert!(
+        (field_before[1] - prev_before[1]).abs() < field_before[3].max(prev_before[3]) * 0.5,
+        "empty query at default text size should start on a single row"
+    );
+
+    // Focus the field and type: the first character produces "Match 1 of 94,466" and stacks the bar.
+    click_center(&mut rt, "preview-find-field");
+    type_text(&mut rt, "0");
+    let field_after = element_rect(&rt, "preview-find-field");
+    let prev_after = element_rect(&rt, "preview-find-previous");
+    assert!(
+        prev_after[1] >= field_after[1] + field_after[3] - 1.0,
+        "long match count in a 300 px drawer should stack controls onto the second row"
+    );
+
+    // Subsequent typing must still land in the field without re-clicking.
+    type_text(&mut rt, "123");
+    assert_eq!(
+        rt.state.drawer.find_query(),
+        "0123",
+        "switching between single-row and stacked find bar must keep input focus"
+    );
+}
