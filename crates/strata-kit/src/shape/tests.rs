@@ -14,6 +14,7 @@ struct K2Tokens {
     frame: crate::look::Frame,
     content: crate::look::Content,
     row: RowHeights,
+    button_metrics: Option<BySize<ButtonMetrics>>,
     font: Option<Families>,
     glow_on: bool,
     animations: bool,
@@ -46,6 +47,7 @@ fn tokens(look: &Look) -> K2Tokens {
         frame: look.frame,
         content: look.content,
         row: look.row,
+        button_metrics: look.kit.metrics.button,
         font: look.font.clone(),
         glow_on: look.glow.on,
         animations: look.animations,
@@ -149,5 +151,43 @@ fn params_leave_spacing_ladders_and_the_glow_look_alone() {
             ..look.glow
         };
         assert_eq!(glow, fallback.glow, "{p:?}");
+    }
+}
+
+#[test]
+fn button_metrics_scale_with_text_size_and_follow_radius_overrides() {
+    let base = Look::fallback(false);
+    assert!(
+        base.kit.metrics.button.is_none(),
+        "default base text size keeps built-in button metrics"
+    );
+
+    let mut prev_h = 24.0;
+    for text_size in [14u16, 24, 32, 48] {
+        let mut look = Look::fallback(false).with_params(&LookParams {
+            text_size,
+            ..LookParams::default()
+        });
+        let m = look
+            .kit
+            .metrics
+            .button
+            .expect("non-base text_size populates scaled button metrics");
+        let line = typography::line_of(look.kit.ty.ui_medium);
+        assert!(
+            m.regular.height >= line && m.regular.height > prev_h,
+            "text_size={text_size}: regular height {} must exceed {prev_h} and cover line {line}",
+            m.regular.height
+        );
+        assert_eq!(m.regular.radius, look.kit.radius.md);
+
+        crate::tokens::set(&mut look, "radius.md", crate::tokens::Value::Length(4.0))
+            .expect("radius.md override");
+        assert_eq!(
+            look.kit.metrics.button.expect("scaled").regular.radius,
+            4.0,
+            "radius token overrides propagate into scaled button metrics"
+        );
+        prev_h = m.regular.height;
     }
 }

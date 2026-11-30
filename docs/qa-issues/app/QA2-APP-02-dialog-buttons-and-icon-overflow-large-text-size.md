@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-02
 title: "StrataDialog buttons stay 24px tall, overflow 200px outside card, and header icon bursts bezel at large text_size"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass2
@@ -59,3 +59,10 @@ At large `text_size` values (`32`–`48`), `StrataDialog` action buttons remain 
 - Scale `ICON_BOX` dynamically from `look.icon_size.lg` (e.g., `(look.icon_size.lg + 16.0).max(ICON_BOX)`) in `crates/strata-components/src/dialog/action.rs:509-515`.
 - Ensure `Button` / `StrataDialog` action buttons scale their vertical padding/min-height with `look.kit.ty.ui.size` (or `look.frame.control`) and constrain button widths to the dialog's inner width (`max_w` / `min_w(0.0)` with text wrapping or truncation) so buttons never protrude outside the dialog card.
 - Add a layout regression test in `crates/strata-components/src/dialog/` at `text_size = 32` and `text_size = 48` asserting every button rect lies strictly inside the dialog rect and `button.h >= font_size`.
+
+## Resolution
+
+- Scaled `Kit::metrics.button` proportionally with the typography scale factor in `strata-kit` (`Look::apply_params`), keeping button radii synchronized with `radius.*` token overrides.
+- Scaled `StrataDialog`'s header icon bezel dynamically from `look.icon_size.lg` (`(look.icon_size.lg + 2.0 * look.space.md).max(ICON_BOX)`) so the icon stays centered inside its bezel without colliding with the title.
+- Updated `StrataDialog` action buttons to scale minimum height and vertical padding with the scaled label metrics, allow shrinking within the footer row, and wrap/clamp long button labels (`wrap_anywhere().max_lines(2)`) so buttons never protrude outside the dialog card or overlap across wrapped rows.
+- Added offscreen Rune layout and interaction regression tests in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-kit/src/shape/tests.rs` covering `text_size` `13`, `14`, `24`, `32`, and `48`.
