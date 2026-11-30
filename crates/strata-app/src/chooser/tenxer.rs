@@ -3,7 +3,7 @@
 use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
 
-use super::{accept, keys::UNAVAILABLE};
+use super::keys::{self, UNAVAILABLE};
 use crate::App;
 
 const LOCAL_ONLY: &str = "Only local folders can be opened here";
@@ -33,6 +33,6 @@ pub(crate) fn keeps_load_cursor(app: &App) -> bool {
 /// Escape with nothing left to dismiss cancels a chooser's request (`tenxer_escape`).
 pub(crate) fn cancel_on_escape(app: &mut App, tx: &mut Tx) {
     if app.chooser.is_active() {
-        accept::cancel(app, tx);
+        keys::dismiss_or_cancel(app, tx);
     }
 }
