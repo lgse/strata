@@ -199,31 +199,54 @@ pub(crate) fn show_image_for_test(app: &mut App, png: Vec<u8>, tx: &mut Tx) {
 }
 
 #[cfg(test)]
-pub(crate) fn show_archive_for_test(app: &mut App, tx: &mut Tx) {
-    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
+pub(crate) fn show_archive_tree_for_test(
+    app: &mut App,
+    tree: strata_fs::services::ArchivePreviewTree,
+    tx: &mut Tx,
+) {
     let (_, _, entry) = app.browser.focused_item().expect("selected archive");
     app.preview.current = Some(entry.clone());
     app.preview.current_depth = Some(0);
     app.preview.enabled = true;
     app.preview.drawer.open(&app.look, tx);
+    app.preview.loader.focus_archive_request = Some(strata_fs::services::PreviewRequestId(2));
     load::render_ready(
         app,
         strata_fs::services::Preview {
             request_id: strata_fs::services::PreviewRequestId(2),
             entry,
             content_type: "application/zip".to_owned(),
-            content: strata_fs::services::PreviewContent::Archive {
-                tree: ArchivePreviewTree {
-                    root: ArchiveDirectory {
-                        name: String::new(),
-                        children: vec![ArchiveNode::File {
-                            name: "inside.txt".to_owned(),
-                            size: 2,
-                        }],
-                    },
-                    file_count: 1,
-                },
+            content: strata_fs::services::PreviewContent::Archive { tree },
+        },
+        tx,
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn archive_cursor_name_for_test(app: &App) -> Option<String> {
+    use strata_components::contract::EntrySource;
+    let Viewer::Archive(state) = &app.preview.viewer else {
+        return None;
+    };
+    let listing = state.listing();
+    let idx = state.coll.selection.cursor_index(listing)?;
+    Some(listing.entry(idx).name.to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn show_archive_for_test(app: &mut App, tx: &mut Tx) {
+    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
+    show_archive_tree_for_test(
+        app,
+        ArchivePreviewTree {
+            root: ArchiveDirectory {
+                name: String::new(),
+                children: vec![ArchiveNode::File {
+                    name: "inside.txt".to_owned(),
+                    size: 2,
+                }],
             },
+            file_count: 1,
         },
         tx,
     );
@@ -271,8 +294,20 @@ pub(crate) fn show_message_for_test(app: &mut App, can_open: bool, tx: &mut Tx) 
         app.preview.content_focus = ContentFocus::Pending;
         tx.focus_when_shown(viewer::MESSAGE_KEY, true);
     } else {
-        tx.focus_when_shown("preview-open-external", true);
+        tx.focus_when_shown(viewer::OPEN_EXTERNAL_KEY, true);
     }
+    arm_focus_handoff(app, tx);
+}
+
+#[cfg(test)]
+pub(crate) fn show_message_body_for_test(app: &mut App, can_open: bool, tx: &mut Tx) {
+    app.preview.viewer = Viewer::Message {
+        title: "Preview unavailable".to_owned(),
+        detail: Some("Open to view".to_owned()),
+        can_open,
+    };
+    app.preview.content_focus = ContentFocus::Pending;
+    tx.focus_when_shown(viewer::MESSAGE_KEY, true);
     arm_focus_handoff(app, tx);
 }
 
@@ -894,6 +929,64 @@ pub(crate) fn is_media_preview(app: &App) -> bool {
     app.preview.enabled && matches!(app.preview.viewer, Viewer::Media(_))
 }
 
+pub(crate) fn in_archive_tree(app: &App, at: &Situation) -> bool {
+    app.preview.enabled
+        && matches!(app.preview.viewer, Viewer::Archive(_))
+        && at.focused() == Some(archive::ARCHIVE_KEY)
+}
+
+pub(crate) fn select_archive_edge(app: &mut App, last: bool, tx: &mut Tx) -> bool {
+    if !app.preview.enabled {
+        return false;
+    }
+    if app.preview.viewer.select_archive_edge(last, tx) {
+        tx.wake_after(Duration::ZERO);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn archive_up(app: &mut App, tx: &mut Tx) -> bool {
+    if !app.preview.enabled {
+        return false;
+    }
+    if app.preview.viewer.archive_up(tx) {
+        tx.wake_after(Duration::ZERO);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn has_message_open_action(app: &App) -> bool {
+    app.preview.enabled
+        && !app.browser.is_chooser_mode()
+        && matches!(app.preview.viewer, Viewer::Message { can_open: true, .. })
+}
+
+pub(crate) fn is_message_open_focused(app: &App, at: &Situation) -> bool {
+    has_message_open_action(app) && at.focused() == Some(viewer::OPEN_EXTERNAL_KEY)
+}
+
+pub(crate) fn in_message_body(app: &App, at: &Situation) -> bool {
+    has_message_open_action(app)
+        && matches!(
+            at.focused(),
+            Some(viewer::MESSAGE_KEY | strata_components::preview_drawer::BODY_KEY)
+        )
+}
+
+pub(crate) fn focus_message_open(app: &mut App, tx: &mut Tx) -> bool {
+    if !has_message_open_action(app) {
+        return false;
+    }
+    app.preview.content_focus = ContentFocus::None;
+    tx.focus(viewer::OPEN_EXTERNAL_KEY, true);
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
 pub(crate) fn has_top(app: &App) -> bool {
     app.preview.enabled
         && matches!(
@@ -907,10 +1000,7 @@ pub(crate) fn has_top(app: &App) -> bool {
 
 pub(crate) fn to_top(app: &mut App, tx: &mut Tx) {
     if matches!(app.preview.viewer, viewer::Viewer::Archive(_)) {
-        tx.send_key(rune::KeyEvent {
-            key: rune::Key::Home,
-            mods: rune::Mods::default(),
-        });
+        let _ = select_archive_edge(app, false, tx);
         return;
     }
     let _ = scroll_document(app, DocumentScroll::Start, tx);

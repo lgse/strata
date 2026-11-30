@@ -9,7 +9,7 @@ mod tests;
 
 use std::rc::Rc;
 
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, KeyEvent, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -209,6 +209,21 @@ impl ArchiveState {
         }
     }
 
+    /// Selects the first (`last = false`) or last (`last = true`) member in the current folder
+    /// and reveals it. Returns `false` when the folder is empty.
+    pub fn select_edge(&mut self, last: bool, tx: &mut Tx) -> bool {
+        let len = self.listing.len();
+        if len == 0 {
+            return false;
+        }
+        let index = if last { len - 1 } else { 0 };
+        self.coll.selection.select_only(&self.listing, index);
+        self.coll.reveal(&self.scope, &self.listing, index, tx);
+        self.coll.keyboard_moved();
+        self.coll.note_selection(&self.listing);
+        true
+    }
+
     fn show(&mut self, cursor: Option<usize>, tx: &mut Tx) {
         let keyboard = self.coll.keyboard_mode();
         self.version += 1;
@@ -265,6 +280,7 @@ enum Heard {
 type GetFn<S> = fn(&S) -> &ArchiveState;
 type GetMutFn<S> = fn(&mut S) -> &mut ArchiveState;
 type LeaveFn<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+type BeforeKeysFn<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 
 /// The archive preview: `ArchiveView::new(get, get_mut, look) … .build(s)`. It fills its parent.
 pub struct ArchiveView<S> {
@@ -273,6 +289,7 @@ pub struct ArchiveView<S> {
     look: fn(&S) -> &Look,
     letters: bool,
     on_leave: Option<LeaveFn<S>>,
+    before_keys: Option<BeforeKeysFn<S>>,
 }
 
 impl<S: 'static> ArchiveView<S> {
@@ -283,6 +300,7 @@ impl<S: 'static> ArchiveView<S> {
             look,
             letters: false,
             on_leave: None,
+            before_keys: None,
         }
     }
 
@@ -298,12 +316,18 @@ impl<S: 'static> ArchiveView<S> {
         self
     }
 
+    /// Runs before the archive tree's own keyboard controller; returning `true` consumes the key.
+    pub fn before_keys(mut self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static) -> Self {
+        self.before_keys = Some(Rc::new(f));
+        self
+    }
+
     /// The collection as the view builds it.
     fn collection(&self, s: &S) -> Collection<S> {
         let (get, get_mut, look) = (self.get, self.get_mut, self.look);
         let scope = get(s).scope.clone();
         let on_leave = self.on_leave.clone();
-        let coll = Collection::new(
+        let mut coll = Collection::new(
             scope,
             move |s: &S| {
                 let a = get(s);
@@ -320,53 +344,59 @@ impl<S: 'static> ArchiveView<S> {
         .settings(controllers::key_settings(self.letters))
         .settings(controllers::LeftPasses(
             get(s).at_root() && self.on_leave.is_none(),
-        ))
-        .on_intent(move |s: &mut S, intent, tx| {
-            if let Heard::Leave = get_mut(s).heard(intent, tx)
-                && let Some(f) = &on_leave
-            {
-                f(s, tx);
-            }
-        })
-        .describe(Describe::new(
-            move |s: &S, rcx| get(s).listing.size(rcx.index).unwrap_or(u64::MAX),
-            move |s: &S, rcx| {
+        ));
+        if let Some(before) = &self.before_keys {
+            let before = before.clone();
+            coll = coll.before_keys(move |s: &mut S, e, tx| before(s, e, tx));
+        }
+        let coll = coll
+            .on_intent(move |s: &mut S, intent, tx| {
+                if let Heard::Leave = get_mut(s).heard(intent, tx)
+                    && let Some(f) = &on_leave
+                {
+                    f(s, tx);
+                }
+            })
+            .describe(Describe::new(
+                move |s: &S, rcx| get(s).listing.size(rcx.index).unwrap_or(u64::MAX),
+                move |s: &S, rcx| {
+                    let a = get(s);
+                    a.listing.size(rcx.index).map(a.labels.size)
+                },
+            ))
+            .content(ContentSlot::new(
+                move |s: &S, rcx| get(s).listing.size(rcx.index).unwrap_or(u64::MAX),
+                move |s: &S, rcx, icon_el, label| {
+                    let look = rcx.look;
+                    let a = get(s);
+                    let trailing =
+                        member_trailing(a.listing.size(rcx.index).map(a.labels.size), look);
+                    row()
+                        .w_full()
+                        .h_full()
+                        .px(look.space.md)
+                        .gap(look.space.lg)
+                        .center_y()
+                        .child(icon_el)
+                        .child(label.grow(1.0))
+                        .child(trailing)
+                },
+            ))
+            .empty(move |s: &S| {
                 let a = get(s);
-                a.listing.size(rcx.index).map(a.labels.size)
-            },
-        ))
-        .content(ContentSlot::new(
-            move |s: &S, rcx| get(s).listing.size(rcx.index).unwrap_or(u64::MAX),
-            move |s: &S, rcx, icon_el, label| {
-                let look = rcx.look;
-                let a = get(s);
-                let trailing = member_trailing(a.listing.size(rcx.index).map(a.labels.size), look);
-                row()
-                    .w_full()
-                    .h_full()
-                    .px(look.space.md)
-                    .gap(look.space.lg)
-                    .center_y()
-                    .child(icon_el)
-                    .child(label.grow(1.0))
-                    .child(trailing)
-            },
-        ))
-        .empty(move |s: &S| {
-            let a = get(s);
-            let k = &look(s).kit;
-            Some(
-                col()
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .center()
-                    .child(
-                        text(a.labels.empty.clone())
-                            .key(format!("{}-empty", a.scope))
-                            .font(k.ty.ui)
-                            .color(k.c.text_muted),
-                    ),
-            )
-        });
+                let k = &look(s).kit;
+                Some(
+                    col()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .center()
+                        .child(
+                            text(a.labels.empty.clone())
+                                .key(format!("{}-empty", a.scope))
+                                .font(k.ty.ui)
+                                .color(k.c.text_muted),
+                        ),
+                )
+            });
         let a = get(s);
         let (bar, feed, edge_bar) = (a.bar.clone(), a.feed.clone(), a.bar.clone());
         let (bar_key, target) = (format!("{}-bar", a.scope), viewport_path(&a.scope));

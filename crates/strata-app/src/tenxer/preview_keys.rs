@@ -118,6 +118,12 @@ pub(super) fn in_preview(
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
+    if let Some(outcome) = archive_key(app, press, at, tx) {
+        return Some(outcome);
+    }
+    if let Some(outcome) = message_key(app, press, at, tx) {
+        return Some(outcome);
+    }
     if let Some(outcome) = document_key(app, press, at, tx) {
         return Some(outcome);
     }
@@ -126,6 +132,68 @@ pub(super) fn in_preview(
     }
     if reaches_listing(app, press) {
         return Some(handoff_to_listing(app, input, tx));
+    }
+    None
+}
+
+fn archive_key(app: &mut App, press: &KeyPress, at: &Situation, tx: &mut Tx) -> Option<Outcome> {
+    if !preview::in_archive_tree(app, at) {
+        return None;
+    }
+    if press.is(HOME_KEY) || press.is(FIRST_ITEM) {
+        let _ = preview::select_archive_edge(app, false, tx);
+        return Some(Outcome::Ran);
+    }
+    if press.is(END_KEY) || press.is(LAST_ITEM) {
+        let _ = preview::select_archive_edge(app, true, tx);
+        return Some(Outcome::Ran);
+    }
+    if press.is(LEFT.or_alternates()) {
+        if !preview::archive_up(app, tx) {
+            preview::return_to_files(app);
+            tx.wake_after(Duration::ZERO);
+        }
+        return Some(Outcome::Ran);
+    }
+    if press.is_any(&[
+        UP.or_alternates(),
+        DOWN.or_alternates(),
+        RIGHT.or_alternates(),
+    ]) || press.is(ENTER)
+    {
+        return Some(Outcome::Left);
+    }
+    None
+}
+
+fn message_key(app: &mut App, press: &KeyPress, at: &Situation, tx: &mut Tx) -> Option<Outcome> {
+    if preview::is_message_open_focused(app, at) {
+        if press.is(LEFT.or_alternates()) {
+            preview::return_to_files(app);
+            tx.wake_after(Duration::ZERO);
+            return Some(Outcome::Ran);
+        }
+        if press.is_any(&[
+            UP.or_alternates(),
+            DOWN.or_alternates(),
+            RIGHT.or_alternates(),
+        ]) {
+            return Some(Outcome::Ran);
+        }
+        return None;
+    }
+    if !preview::in_message_body(app, at) {
+        return None;
+    }
+    if press.is(LEFT.or_alternates()) {
+        preview::return_to_files(app);
+        tx.wake_after(Duration::ZERO);
+        return Some(Outcome::Ran);
+    }
+    if (press.is(DOWN.or_alternates()) || press.is(RIGHT.or_alternates()))
+        && preview::focus_message_open(app, tx)
+    {
+        return Some(Outcome::Ran);
     }
     None
 }

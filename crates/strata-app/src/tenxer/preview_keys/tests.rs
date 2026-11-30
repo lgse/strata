@@ -740,3 +740,261 @@ fn disabling_tenxer_mode_from_settings_keeps_focus_in_settings() {
         },
     );
 }
+
+fn multi_entry_archive_tree() -> strata_fs::services::ArchivePreviewTree {
+    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
+    ArchivePreviewTree {
+        root: ArchiveDirectory {
+            name: String::new(),
+            children: vec![
+                ArchiveNode::Directory(ArchiveDirectory {
+                    name: "inner".to_owned(),
+                    children: vec![ArchiveNode::File {
+                        name: "a.txt".to_owned(),
+                        size: 1,
+                    }],
+                }),
+                ArchiveNode::File {
+                    name: "mid.txt".to_owned(),
+                    size: 2,
+                },
+                ArchiveNode::File {
+                    name: "top.txt".to_owned(),
+                    size: 3,
+                },
+            ],
+        },
+        file_count: 3,
+    }
+}
+
+fn set_archive_edge_keymap(
+    host: &mut Offscreen,
+    tenxer: bool,
+    first: Option<&str>,
+    last: Option<&str>,
+) {
+    let first = first.map(str::to_owned);
+    let last = last.map(str::to_owned);
+    host.runtime().update(move |app: &mut App, _: &mut Tx| {
+        shell::saved(app).change(|settings| {
+            settings.tenxer_mode = tenxer;
+            let map = if tenxer {
+                &mut settings.keymap.tenxer
+            } else {
+                &mut settings.keymap.default
+            };
+            map.clear();
+            if let Some(binding) = first.clone() {
+                map.insert("first_item".to_owned(), vec![binding].into());
+            }
+            if let Some(binding) = last.clone() {
+                map.insert("last_item".to_owned(), vec![binding].into());
+            }
+        });
+        shell::live_keys(app).follow(shell::preferences(app));
+    });
+    while host.turn() {}
+}
+
+#[test]
+fn focused_archive_preview_handles_g_gg_rebound_first_last_and_prompt_isolation() {
+    hosted(
+        MODULE,
+        "focused_archive_preview_handles_g_gg_rebound_first_last_and_prompt_isolation",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let folder = tempfile::tempdir().expect("tempdir");
+            let zip = folder.path().join("sample.zip");
+            std::fs::write(&zip, b"PK\x03\x04fixture").expect("write zip");
+            open_folder_with_files(&mut host, folder.path());
+            select_entry(&mut host, &zip);
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                preview::show_archive_tree_for_test(app, multi_entry_archive_tree(), tx);
+            });
+            while host.turn() {}
+            wait_focused(&mut host, "preview-archive");
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("inner/")
+            );
+
+            // Default 10xer `G` jumps to last item; `gg` jumps back to first item.
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            tap(&mut host, char_key("G"), shift);
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("top.txt")
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some("preview-archive"));
+
+            tap(&mut host, char_key("g"), Mods::default());
+            tap(&mut host, char_key("g"), Mods::default());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("inner/")
+            );
+
+            // Live-rebound `[keymap.tenxer]` first_item / last_item take effect immediately.
+            set_archive_edge_keymap(&mut host, true, Some("bracketleft"), Some("bracketright"));
+            tap(&mut host, char_key("G"), shift);
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("inner/"),
+                "old G no longer moves after last_item is rebound"
+            );
+            tap(&mut host, char_key("]"), Mods::default());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("top.txt")
+            );
+            tap(&mut host, char_key("["), Mods::default());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("inner/")
+            );
+
+            // Live-rebound `[keymap.default]` first_item / last_item work outside 10xer mode too.
+            set_archive_edge_keymap(&mut host, false, Some("F6"), Some("F7"));
+            focus_element(&mut host, "preview-archive");
+            tap(&mut host, Key::Function(7), Mods::default());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("top.txt")
+            );
+            tap(&mut host, Key::Function(6), Mods::default());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(host.app()).as_deref(),
+                Some("inner/")
+            );
+
+            // Password prompt stays isolated from `G` and rebound first/last keys, and keeps Escape.
+            set_archive_edge_keymap(&mut host, true, Some("bracketleft"), Some("bracketright"));
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                preview::show_archive_prompt_for_test(app, tx);
+            });
+            while host.turn() {}
+            wait_focused(&mut host, "input");
+            tap(&mut host, char_key("G"), shift);
+            tap(&mut host, char_key("["), Mods::default());
+            tap(&mut host, char_key("]"), Mods::default());
+            assert_eq!(
+                preview::archive_prompt_text_for_test(host.app()),
+                Some("G[]")
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some("input"));
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(!preview::is_open(host.app()));
+            wait_focused(&mut host, "columns");
+        },
+    );
+}
+
+fn show_openable_message_body(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        preview::show_message_body_for_test(app, true, tx);
+    });
+    while host.turn() {}
+    wait_focused(host, "preview-message");
+}
+
+fn assert_trapped_on_open_button(host: &mut Offscreen, keys: &[(Key, &str)]) {
+    for (key, name) in keys {
+        tap(host, key.clone(), Mods::default());
+        assert_eq!(
+            focused_key(host).as_deref(),
+            Some("preview-open-external"),
+            "{name} must keep focus trapped on preview-open-external"
+        );
+    }
+}
+
+#[test]
+fn focused_message_preview_open_button_navigation_trap_and_activation() {
+    hosted(
+        MODULE,
+        "focused_message_preview_open_button_navigation_trap_and_activation",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let folder = open_names_and_focus(&mut host, &["alpha.txt", "beta.txt"]);
+            let alpha = folder.path().join("alpha.txt");
+            select_entry(&mut host, &alpha);
+
+            let opened: Rc<RefCell<Vec<Location>>> = Rc::new(RefCell::new(Vec::new()));
+            let seen = opened.clone();
+            host.app().browser().observe(move |event| {
+                if let BrowserEvent::OpenRequested { location } = event {
+                    seen.borrow_mut().push(location.clone());
+                }
+            });
+
+            focus_preview_via_l(&mut host, "preview-code");
+
+            // From the message card body, j/l/Down/Right move focus onto preview-open-external.
+            for key in [char_key("j"), Key::Down, char_key("l"), Key::Right] {
+                show_openable_message_body(&mut host);
+                tap(&mut host, key, Mods::default());
+                wait_focused(&mut host, "preview-open-external");
+            }
+
+            // On preview-open-external, j/k/l/Up/Down/Right stay trapped inside the preview.
+            assert_trapped_on_open_button(
+                &mut host,
+                &[
+                    (char_key("j"), "j"),
+                    (char_key("k"), "k"),
+                    (char_key("l"), "l"),
+                    (Key::Down, "Down"),
+                    (Key::Up, "Up"),
+                    (Key::Right, "Right"),
+                ],
+            );
+
+            // Enter and Space both activate preview-open-external instead of listing handoff.
+            tap(&mut host, Key::Enter, Mods::default());
+            assert_eq!(opened.borrow().as_slice(), &[Location::local(&alpha)]);
+            assert_eq!(focused_key(&host).as_deref(), Some("preview-open-external"));
+
+            tap(&mut host, char_key(" "), Mods::default());
+            assert_eq!(
+                opened.borrow().as_slice(),
+                &[Location::local(&alpha), Location::local(&alpha)]
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some("preview-open-external"));
+
+            // h and Left return focus to the listing while keeping the preview drawer open.
+            tap(&mut host, char_key("h"), Mods::default());
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+
+            focus_element(&mut host, "preview-open-external");
+            tap(&mut host, Key::Left, Mods::default());
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+
+            // Default mode (non-10xer) also focuses Open on Down/Right, traps Up/Down/Right, and leaves on Left.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = false);
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            while host.turn() {}
+
+            for key in [Key::Down, Key::Right] {
+                show_openable_message_body(&mut host);
+                tap(&mut host, key, Mods::default());
+                wait_focused(&mut host, "preview-open-external");
+            }
+            assert_trapped_on_open_button(
+                &mut host,
+                &[(Key::Up, "Up"), (Key::Down, "Down"), (Key::Right, "Right")],
+            );
+            tap(&mut host, Key::Left, Mods::default());
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+        },
+    );
+}
