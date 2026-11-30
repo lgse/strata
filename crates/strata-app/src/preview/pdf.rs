@@ -410,8 +410,21 @@ fn on_page(app: &mut App, (id, ticket): (u64, Ticket), event: PreviewEvent, tx: 
                 png, text_layer, ..
             },
             ..
-        }) => (png, text_layer),
+        }) => {
+            app.preview.loader.reset_held_retry();
+            (png, text_layer)
+        }
         PreviewEvent::Progress { .. } => return false,
+        PreviewEvent::Failed { message, .. }
+            if message == strata_core::file_activity::HELD_FOR_OPERATION =>
+        {
+            if let Some(entry) = viewer_mut(app, id).map(|pdf| pdf.entry.clone())
+                && super::load::handle_held_for_operation(app, &entry, tx)
+            {
+                return true;
+            }
+            return land(app, (id, ticket), PageReply::Failed, tx);
+        }
         _ => return land(app, (id, ticket), PageReply::Failed, tx),
     };
     if ticket.kind() == RenderKind::TextOnly {

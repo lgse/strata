@@ -176,6 +176,8 @@ pub(super) fn show_after_focus_change(
         refresh_entry_metadata(app, entry);
         return;
     }
+    app.preview.released_from = None;
+    app.preview.loader.focus_archive_on_ready = false;
     if !app.preview.drawer.is_open() {
         show(app, entry, depth, tx);
         return;
@@ -248,7 +250,9 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     cancel_focus_timer(app);
     evict_current(app);
     app.preview.reload_on_tab_shown = false;
+    app.preview.released_from = None;
     app.preview.loader.focus_archive_on_ready = false;
+    app.preview.loader.reset_held_retry();
     app.preview.loader.cancel();
     app.preview.raw.clear();
     app.preview.drawer.reset_find();

@@ -151,12 +151,12 @@ pub(super) fn render_view(app: &mut App, view: CameraView, _: &mut Tx) {
         archive_password: None,
     };
     let emit = Rc::new(move |event: PreviewEvent| {
-        later.then(move |app: &mut App, _: &mut Tx| rendered(app, id, event));
+        later.then(move |app: &mut App, tx: &mut Tx| rendered(app, id, event, tx));
     });
     model.render = Some(provider.load(request, emit));
 }
 
-fn rendered(app: &mut App, id: u64, event: PreviewEvent) -> bool {
+fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
     let Some(model) = viewer_mut(app, id) else {
         return false;
     };
@@ -170,8 +170,22 @@ fn rendered(app: &mut App, id: u64, event: PreviewEvent) -> bool {
             ..
         }) => {
             model.render = None;
+            app.preview.loader.reset_held_retry();
             decode(app, id, png, mesh);
             return false;
+        }
+        PreviewEvent::Failed { message, .. }
+            if message == strata_core::file_activity::HELD_FOR_OPERATION =>
+        {
+            let entry = model.entry.clone();
+            model.render = None;
+            if load::handle_held_for_operation(app, &entry, tx) {
+                return true;
+            }
+            if let Some(model) = viewer_mut(app, id) {
+                model.state.view_failed(tr(&message));
+            }
+            return true;
         }
         PreviewEvent::Failed { message, .. } => model.state.view_failed(tr(&message)),
         _ => model.state.view_failed(tr("Preview unavailable")),
