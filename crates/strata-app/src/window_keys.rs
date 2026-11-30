@@ -21,8 +21,10 @@ fn dismissed(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     if crate::preview::dismiss_escape(app, tx) {
         return Outcome::Ran;
     }
-    let browser = &app.browser;
-    if browser.close_peek() || browser.clear_active_selection() {
+    if app.browser.close_peek()
+        || app.browser.clear_active_selection()
+        || crate::sidebar::unlock_argument::dismiss_escape(app, tx)
+    {
         Outcome::Ran
     } else {
         Outcome::Declined

@@ -4,16 +4,19 @@ use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use rune::{Key, Mods};
+use serde_json::Value;
 use strata_components::mount_prompts::{MountRequest, MountResponse, PasswordRequest, Secret};
 use strata_core::{model::Location, storage::writer};
 use strata_desktop::tabs_session::{self, RestoredSession};
 use strata_fs::app::BrowserEvent;
 
 use super::{
-    DriveIdentity, Found, Resolution, UnlockTarget, VolumeIdentity, classify, override_lookup,
+    CANCEL_KEY, DISMISS_KEY, DriveIdentity, Found, Resolution, STATUS_KEY, UnlockTarget,
+    VolumeIdentity, WaitTimings, classify, install_test_monitor, override_lookup, override_timings,
 };
 use crate::{
     application::Opening,
@@ -331,6 +334,353 @@ fn unlock_passphrase_cancel_leaves_usable_window_and_preserves_saved_tabs() {
             assert_eq!(prompt_reply.borrow().as_ref(), Some(&MountResponse::Abort));
             drop(host);
             assert_saved_session_unchanged(&saved_tabs, 1);
+        },
+    );
+}
+
+fn find_by_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    if node["key"].as_str() == Some(key) {
+        return Some(node);
+    }
+    for child in node["children"].as_array().map_or(&[][..], Vec::as_slice) {
+        if let Some(found) = find_by_key(child, key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn status_node(host: &Offscreen) -> Option<Value> {
+    let tree = host.tree();
+    find_by_key(&tree, STATUS_KEY).cloned()
+}
+
+fn click_key(host: &mut Offscreen, key: &str) {
+    let elements = host.runtime().elements();
+    let drawn = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("element {key} is drawn"));
+    let [x, y, w, h] = drawn.visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.step_virtual(0.0);
+    host.runtime().pointer_up(cx, cy);
+    host.step_virtual(0.0);
+}
+
+#[test]
+fn unlock_device_appearing_before_connecting_delay_skips_waiting_overlay() {
+    in_own_process(
+        &format!("{MODULE}::unlock_device_appearing_before_connecting_delay_skips_waiting_overlay"),
+        &[],
+        || {
+            write_settings("");
+            let _timings = override_timings(WaitTimings {
+                connecting_delay: Duration::from_millis(120),
+                appearance_wait: Duration::from_millis(300),
+            });
+            let monitor = install_test_monitor();
+            let ready = Rc::new(Cell::new(false));
+            let applied = Rc::new(Cell::new(0usize));
+            let ready_hook = Rc::clone(&ready);
+            let applied_hook = Rc::clone(&applied);
+            let _lookup = override_lookup(move |_| {
+                if !ready_hook.get() {
+                    return None;
+                }
+                let applied = Rc::clone(&applied_hook);
+                Some(Found::TestAction(Box::new(move |_| {
+                    applied.set(applied.get() + 1);
+                })))
+            });
+
+            let (mut host, initial, _) = prepare_unlock_host("/dev/sdx1");
+            host.start(initial);
+            assert!(
+                host.run_until(PATIENCE, |_| monitor.subscriber_count() == 1),
+                "volume monitor listener subscribed after first folder reset"
+            );
+            assert!(
+                status_node(&host).is_none(),
+                "waiting overlay stays hidden before CONNECTING_DELAY"
+            );
+
+            ready.set(true);
+            monitor.emit();
+            assert!(
+                host.run_until(PATIENCE, |_| applied.get() == 1),
+                "device appearance resolves immediately via monitor signal"
+            );
+            assert_eq!(monitor.subscriber_count(), 0);
+            assert!(status_node(&host).is_none());
+
+            assert!(
+                !host.run_until(Duration::from_millis(350), |host| {
+                    status_node(host).is_some()
+                }),
+                "neither waiting nor not-found overlay appears after fast resolution"
+            );
+            assert!(error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn unlock_device_appearing_after_connecting_delay_shows_and_dismisses_waiting_overlay() {
+    in_own_process(
+        &format!(
+            "{MODULE}::unlock_device_appearing_after_connecting_delay_shows_and_dismisses_waiting_overlay"
+        ),
+        &[],
+        || {
+            write_settings("");
+            let _timings = override_timings(WaitTimings {
+                connecting_delay: Duration::from_millis(20),
+                appearance_wait: Duration::from_millis(400),
+            });
+            let monitor = install_test_monitor();
+            let ready = Rc::new(Cell::new(false));
+            let applied = Rc::new(Cell::new(0usize));
+            let ready_hook = Rc::clone(&ready);
+            let applied_hook = Rc::clone(&applied);
+            let _lookup = override_lookup(move |_| {
+                if !ready_hook.get() {
+                    return None;
+                }
+                let applied = Rc::clone(&applied_hook);
+                Some(Found::TestAction(Box::new(move |_| {
+                    applied.set(applied.get() + 1);
+                })))
+            });
+
+            let (mut host, initial, _) = prepare_unlock_host("/dev/sdx1");
+            host.start(initial);
+            assert!(
+                host.run_until(PATIENCE, |host| status_node(host).is_some()),
+                "waiting overlay appeared after CONNECTING_DELAY"
+            );
+            let status = status_node(&host).expect("waiting status");
+            assert_eq!(status["role"].as_str(), Some("status"));
+            assert_eq!(
+                status["name"].as_str(),
+                Some("Waiting for encrypted volume…")
+            );
+            let cancel = find_by_key(&status, CANCEL_KEY).expect("Cancel button");
+            assert_eq!(cancel["role"].as_str(), Some("button"));
+            assert_eq!(cancel["name"].as_str(), Some("Cancel"));
+            assert_eq!(monitor.subscriber_count(), 1);
+
+            ready.set(true);
+            monitor.emit();
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    applied.get() == 1 && status_node(host).is_none()
+                }),
+                "waiting overlay dismissed and unlock action ran on appearance"
+            );
+            assert_eq!(monitor.subscriber_count(), 0);
+
+            assert!(
+                !host.run_until(Duration::from_millis(450), |host| {
+                    status_node(host).is_some()
+                }),
+                "not-found card must not fire after delayed appearance resolved"
+            );
+            assert!(error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn unlock_cancel_while_waiting_dismisses_overlay_and_suppresses_not_found() {
+    in_own_process(
+        &format!(
+            "{MODULE}::unlock_cancel_while_waiting_dismisses_overlay_and_suppresses_not_found"
+        ),
+        &[],
+        || {
+            write_settings("");
+            let _timings = override_timings(WaitTimings {
+                connecting_delay: Duration::from_millis(20),
+                appearance_wait: Duration::from_millis(120),
+            });
+            let monitor = install_test_monitor();
+            let ready = Rc::new(Cell::new(false));
+            let applied = Rc::new(Cell::new(0usize));
+            let ready_hook = Rc::clone(&ready);
+            let applied_hook = Rc::clone(&applied);
+            let _lookup = override_lookup(move |_| {
+                if !ready_hook.get() {
+                    return None;
+                }
+                let applied = Rc::clone(&applied_hook);
+                Some(Found::TestAction(Box::new(move |_| {
+                    applied.set(applied.get() + 1);
+                })))
+            });
+
+            let home = Location::local(launch::home_directory());
+            let (mut host, initial, _) = prepare_unlock_host("/dev/sdx1");
+            host.start(initial);
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    status_node(host)
+                        .as_ref()
+                        .and_then(|status| find_by_key(status, CANCEL_KEY))
+                        .is_some()
+                }),
+                "waiting overlay with Cancel button appeared"
+            );
+
+            click_key(&mut host, CANCEL_KEY);
+            assert!(
+                host.run_until(PATIENCE, |host| status_node(host).is_none()),
+                "clicking Cancel dismisses the waiting overlay immediately"
+            );
+            assert_eq!(monitor.subscriber_count(), 0);
+            assert_eq!(host.app().browser().active_location().as_ref(), Some(&home));
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                shell::view_focus(host.app())
+            );
+
+            ready.set(true);
+            monitor.emit();
+            assert!(
+                !host.run_until(Duration::from_millis(200), |host| {
+                    status_node(host).is_some() || error_dialog::shown_details(host.app()).is_some()
+                }),
+                "no not-found error appears after Cancel even past APPEARANCE_WAIT"
+            );
+            assert_eq!(
+                applied.get(),
+                0,
+                "late monitor signal after Cancel is ignored"
+            );
+        },
+    );
+}
+
+#[test]
+fn unlock_timeout_transitions_waiting_overlay_to_dismissible_not_found_card() {
+    in_own_process(
+        &format!(
+            "{MODULE}::unlock_timeout_transitions_waiting_overlay_to_dismissible_not_found_card"
+        ),
+        &[],
+        || {
+            write_settings("");
+            let _timings = override_timings(WaitTimings {
+                connecting_delay: Duration::from_millis(20),
+                appearance_wait: Duration::from_millis(90),
+            });
+            let monitor = install_test_monitor();
+            let _lookup = override_lookup(|_| None);
+
+            let (mut host, initial, _) = prepare_unlock_host("/dev/sdx1");
+            host.start(initial);
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    status_node(host)
+                        .as_ref()
+                        .and_then(|status| find_by_key(status, CANCEL_KEY))
+                        .is_some()
+                }),
+                "waiting overlay appeared before timeout"
+            );
+
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    status_node(host)
+                        .as_ref()
+                        .and_then(|status| find_by_key(status, DISMISS_KEY))
+                        .is_some()
+                }),
+                "waiting overlay transitioned to dismissible not-found card on timeout"
+            );
+            let status = status_node(&host).expect("not-found status");
+            assert_eq!(status["role"].as_str(), Some("status"));
+            assert_eq!(
+                status["name"].as_str(),
+                Some("The encrypted volume was not found")
+            );
+            assert!(find_by_key(&status, CANCEL_KEY).is_none());
+            let dismiss = find_by_key(&status, DISMISS_KEY).expect("Dismiss button");
+            assert_eq!(dismiss["role"].as_str(), Some("button"));
+            assert_eq!(dismiss["name"].as_str(), Some("Dismiss"));
+            assert_eq!(monitor.subscriber_count(), 0);
+            assert!(
+                error_dialog::shown_details(host.app()).is_none(),
+                "timeout shows a dismissible status card rather than a modal error dialog"
+            );
+
+            click_key(&mut host, DISMISS_KEY);
+            assert!(
+                host.run_until(PATIENCE, |host| status_node(host).is_none()),
+                "clicking Dismiss removes the not-found card"
+            );
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                shell::view_focus(host.app())
+            );
+        },
+    );
+}
+
+#[test]
+fn unlock_escape_cancels_waiting_and_window_drop_disconnects_monitor() {
+    in_own_process(
+        &format!("{MODULE}::unlock_escape_cancels_waiting_and_window_drop_disconnects_monitor"),
+        &[],
+        || {
+            write_settings("");
+            let _timings = override_timings(WaitTimings {
+                connecting_delay: Duration::from_millis(20),
+                appearance_wait: Duration::from_millis(160),
+            });
+            let monitor = install_test_monitor();
+            let _lookup = override_lookup(|_| None);
+
+            let (mut host, initial, _) = prepare_unlock_host("/dev/sdx1");
+            host.start(initial);
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    status_node(host)
+                        .as_ref()
+                        .and_then(|status| find_by_key(status, CANCEL_KEY))
+                        .is_some()
+                }),
+                "waiting overlay appeared"
+            );
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |host| status_node(host).is_none()),
+                "Escape cancels the waiting overlay"
+            );
+            assert_eq!(monitor.subscriber_count(), 0);
+            assert!(
+                !host.run_until(Duration::from_millis(200), |host| {
+                    status_node(host).is_some()
+                }),
+                "no not-found card appears after Escape cancellation"
+            );
+
+            let target = UnlockTarget::parse("/dev/sdx1").expect("target");
+            host.runtime()
+                .update(|app, _| super::begin(app, target.clone()));
+            assert!(
+                host.run_until(PATIENCE, |_| monitor.subscriber_count() == 1),
+                "second unlock wait subscribed to monitor"
+            );
+            drop(host);
+            assert_eq!(
+                monitor.subscriber_count(),
+                0,
+                "dropping the window disconnects active monitor listeners"
+            );
         },
     );
 }

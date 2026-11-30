@@ -911,6 +911,7 @@
   "Visual select / visual unset": "ビジュアル選択 / ビジュアル解除",
   "Volume up / down": "音量を上げる / 下げる",
   "Waiting for device…": "デバイスを待機中…",
+  "Waiting for encrypted volume…": "暗号化ボリュームを待機中…",
   "Waiting for the active write to stop. The device may still be writing.": "進行中の書き込みの停止を待っています。デバイスはまだ書き込み中の可能性があります。",
   "Write the chosen folder into the prompt": "選択したフォルダーをプロンプトに入力",
   "Writing to device…": "デバイスに書き込み中…",

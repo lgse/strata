@@ -911,6 +911,7 @@
   "Visual select / visual unset": "Sélection visuelle / désélection visuelle",
   "Volume up / down": "Augmenter / réduire le volume",
   "Waiting for device…": "En attente du périphérique…",
+  "Waiting for encrypted volume…": "En attente du volume chiffré…",
   "Waiting for the active write to stop. The device may still be writing.": "En attente de la fin de l’écriture active. Le périphérique écrit peut-être encore.",
   "Write the chosen folder into the prompt": "Insérer le dossier choisi dans l’invite",
   "Writing to device…": "Écriture sur le périphérique…",

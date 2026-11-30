@@ -516,7 +516,8 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     }
     let files = files_col
         .children(files)
-        .children(crate::application::argument_overlay(app));
+        .children(crate::application::argument_overlay(app))
+        .children(crate::sidebar::unlock_argument::overlay(app));
     let beside = row()
         .key("body-beside")
         .w_full()

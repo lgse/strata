@@ -911,6 +911,7 @@
   "Visual select / visual unset": "Визуальное выделение / снятие выделения",
   "Volume up / down": "Увеличить / уменьшить громкость",
   "Waiting for device…": "Ожидание устройства…",
+  "Waiting for encrypted volume…": "Ожидание зашифрованного тома…",
   "Waiting for the active write to stop. The device may still be writing.": "Ожидание завершения активной записи. Устройство может продолжать запись.",
   "Write the chosen folder into the prompt": "Вставить выбранную папку в строку ввода",
   "Writing to device…": "Запись на устройство…",

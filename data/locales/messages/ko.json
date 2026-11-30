@@ -911,6 +911,7 @@
   "Visual select / visual unset": "비주얼 선택 / 비주얼 선택 해제",
   "Volume up / down": "음량 높이기 / 낮추기",
   "Waiting for device…": "장치 기다리는 중…",
+  "Waiting for encrypted volume…": "암호화된 볼륨을 기다리는 중…",
   "Waiting for the active write to stop. The device may still be writing.": "진행 중인 쓰기가 멈추기를 기다리고 있습니다. 장치가 계속 쓰는 중일 수 있습니다.",
   "Write the chosen folder into the prompt": "선택한 폴더를 프롬프트에 입력",
   "Writing to device…": "장치에 쓰는 중…",

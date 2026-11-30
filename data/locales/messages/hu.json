@@ -911,6 +911,7 @@
   "Visual select / visual unset": "Vizuális kijelölés / kijelölés törlése",
   "Volume up / down": "Hangerő növelése / csökkentése",
   "Waiting for device…": "Várakozás az eszközre…",
+  "Waiting for encrypted volume…": "Várakozás a titkosított kötetre…",
   "Waiting for the active write to stop. The device may still be writing.": "Várakozás az aktív írás leállására. Az eszköz még írhat.",
   "Write the chosen folder into the prompt": "Kiválasztott mappa beírása a bekérőmezőbe",
   "Writing to device…": "Írás az eszközre…",
