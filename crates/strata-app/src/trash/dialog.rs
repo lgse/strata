@@ -15,7 +15,7 @@ use super::sizes::{
 use crate::{App, shell, slots::Frame};
 
 /// `DELETE_CONFIRMATION_MAX_ROWS`: more collapse into one line.
-const MAX_ROWS: usize = 50;
+pub(super) const MAX_ROWS: usize = 50;
 /// Cap the file list height so confirmation warnings stay visible below it.
 const LIST_MAX_HEIGHT: f32 = 256.0;
 const LIST_RADIUS: f32 = 3.0;

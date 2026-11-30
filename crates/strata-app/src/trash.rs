@@ -3,7 +3,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use rune::Tx;
-use strata_core::model::{FileEntry, Location};
+use strata_core::model::{FileEntry, Location, MetadataValue};
 use strata_desktop::keys::{
     Map, Modifiers,
     bindings::{DELETE_PERMANENTLY, LEFT, MOVE_TO_TRASH, RIGHT, TENXER_DELETE_CONFIRM},
@@ -523,46 +523,89 @@ fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
     trash.confirm = Some(confirm);
     trash.open = true;
     if !needs_size {
+        if let Some(earlier) = trash.sizing.take() {
+            earlier.abort();
+        }
         return;
     }
-    let task = size_in_background(&trash.later, entries, reach, generation);
+    let task = size_in_background(
+        &trash.later,
+        SizeRequest {
+            entries,
+            kind,
+            reach,
+            generation,
+        },
+    );
     if let Some(earlier) = trash.sizing.replace(task) {
         earlier.abort();
     }
 }
 
-fn size_in_background(
-    later: &Later<App>,
+struct SizeRequest {
     entries: Vec<FileEntry>,
+    kind: Kind,
     reach: Reach,
     generation: u64,
-) -> glib::JoinHandle<()> {
+}
+
+fn active_confirm(app: &mut App, generation: u64) -> Option<&mut Confirm> {
+    if !app.trash.open {
+        return None;
+    }
+    app.trash
+        .confirm
+        .as_mut()
+        .filter(|confirm| confirm.generation == generation)
+}
+
+fn publish_link_size(later: &Later<App>, generation: u64, index: usize, size: &MetadataValue<u64>) {
+    if index >= dialog::MAX_ROWS {
+        return;
+    }
+    let text = size_text(size);
+    later.then(move |app: &mut App, _| {
+        let Some(confirm) = active_confirm(app, generation) else {
+            return false;
+        };
+        let Some(metadata) = confirm.metadata.get_mut(index) else {
+            return false;
+        };
+        if *metadata == text {
+            return false;
+        }
+        *metadata = text;
+        true
+    });
+}
+
+fn size_in_background(later: &Later<App>, request: SizeRequest) -> glib::JoinHandle<()> {
     let later = later.clone();
     glib::MainContext::default().spawn_local(async move {
-        let mut links = Vec::new();
+        let SizeRequest {
+            entries,
+            kind,
+            reach,
+            generation,
+        } = request;
+        if kind == Kind::Trash {
+            sizes::size_visible_file_links(&entries, dialog::MAX_ROWS, |index, size| {
+                publish_link_size(&later, generation, index, size);
+            })
+            .await;
+            return;
+        }
         let summary = sizes::aggregate_directory_summary(&entries, |index, size| {
-            links.push((index, size_text(size)));
+            publish_link_size(&later, generation, index, size);
         })
         .await;
         let subtitle = permanent_delete_subtitle(reach, &summary);
         later.then(move |app: &mut App, _| {
-            let Some(confirm) = app
-                .trash
-                .confirm
-                .as_mut()
-                .filter(|confirm| confirm.generation == generation)
-            else {
+            let Some(confirm) = active_confirm(app, generation) else {
                 return false;
             };
-            if confirm.kind != Kind::Trash {
-                confirm.subtitle = subtitle;
-                confirm.sizing = false;
-            }
-            for (index, text) in links {
-                if let Some(metadata) = confirm.metadata.get_mut(index) {
-                    *metadata = text;
-                }
-            }
+            confirm.subtitle = subtitle;
+            confirm.sizing = false;
             true
         });
     })

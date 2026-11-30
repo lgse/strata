@@ -121,6 +121,35 @@ pub(super) fn permanent_delete_subtitle(reach: Reach, summary: &DirectorySummary
     .into_owned()
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DIRECTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEST_HOLD_DIRECTORY_WALKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_test_directory_walks() {
+    TEST_DIRECTORY_WALKS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn test_directory_walks() -> usize {
+    TEST_DIRECTORY_WALKS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(super) fn hold_test_directory_walks(hold: bool) {
+    TEST_HOLD_DIRECTORY_WALKS.with(|flag| flag.set(hold));
+}
+
+#[cfg(test)]
+async fn before_directory_walk() {
+    TEST_DIRECTORY_WALKS.with(|count| count.set(count.get() + 1));
+    while TEST_HOLD_DIRECTORY_WALKS.with(std::cell::Cell::get) {
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+}
+
 async fn delete_entry_size(entry: &FileEntry) -> MetadataValue<u64> {
     if entry.kind == EntryKind::FileSymbolicLink {
         query_file_entry(entry.location.clone())
@@ -128,6 +157,19 @@ async fn delete_entry_size(entry: &FileEntry) -> MetadataValue<u64> {
             .map_or(MetadataValue::Unavailable, |link| link.size)
     } else {
         entry.size.clone()
+    }
+}
+
+pub(super) async fn size_visible_file_links(
+    entries: &[FileEntry],
+    max_rows: usize,
+    mut on_link: impl FnMut(usize, &MetadataValue<u64>),
+) {
+    for (index, entry) in entries.iter().take(max_rows).enumerate() {
+        if entry.kind == EntryKind::FileSymbolicLink {
+            let size = delete_entry_size(entry).await;
+            on_link(index, &size);
+        }
     }
 }
 
@@ -141,6 +183,8 @@ pub(super) async fn aggregate_directory_summary(
             glib::timeout_future(Duration::ZERO).await;
         }
         if entry.kind == EntryKind::Directory {
+            #[cfg(test)]
+            before_directory_walk().await;
             let directory = gio_file_for_location(&entry.location);
             match summarize_directory(&directory).await {
                 Ok(summary) => total.include(summary),
