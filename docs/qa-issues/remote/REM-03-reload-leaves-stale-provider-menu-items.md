@@ -1,7 +1,7 @@
 ---
 id: REM-03
 title: "Reloading file providers leaves stale provider menu items visible and inert in open context menus"
-status: open
+status: fixed
 severity: P1
 area: remote
 source_pass: pass1
@@ -53,3 +53,9 @@ Triggering a provider reload from Settings → Integrations (via Refresh, Instal
 1. Change reload handling (`reset_for_reload` → a helper taking `&mut App`) so that when `app.menu.state.is_open()` and `app.file_providers.open_menu.key().is_some()`, it **retains** `open_menu.key` and calls `app.file_providers.open_menu.refresh(&mut app.menu.state, slot, (Vec::new(), HashMap::new()))` to immediately strip stale provider sections and clear `leaves`. When the menu is not open, call `open_menu.clear()`.
 2. Keep `open_menu.key` alive so that subsequent ticks in `refresh_open_menu(app)` automatically request menus from newly discovered providers and splice them into the open menu.
 3. Add a two-window offscreen test in `crates/strata-app/src/file_providers/tests.rs` that opens a context menu with provider sections in Window B, runs `reload()` in Window A, asserts stale provider sections are immediately removed from Window B's `app.menu.state.model()`, and asserts rediscovered providers repopulate Window B's open menu.
+
+## Resolution
+
+- Replaced `FileProviders::reset_for_reload` with `reset_window_for_reload(&mut App)` in `crates/strata-app/src/file_providers.rs`. When a window has an open context menu with an active `open_menu.key()`, reload now retains `open_menu.key` and immediately refreshes `app.menu.state` with empty provider sections and leaves (stripping stale provider rows and closing any open provider submenus) so rediscovered providers repopulate the still-open menu on subsequent ticks. When the menu is closed, `open_menu.clear()` runs as before.
+- Cleared `open_menu` immediately on menu dismissal, non-provider menu activation, and opening the preview text menu (`crates/strata-app/src/menus.rs` and `file_providers::clear_menu`) so closing a menu before or during a reload prevents stale watcher state from repopulating an unrelated or closed menu.
+- Added two-window offscreen regression tests in `crates/strata-app/src/file_providers/tests.rs` covering immediate stale-item and submenu removal, repopulation and activation with newly discovered providers, and menu dismissal before or during reload.

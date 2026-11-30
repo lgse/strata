@@ -283,7 +283,7 @@ fn finish_mutation(app: &mut App, result: MutationResult, tx: &mut Tx) -> bool {
     let show_in_page =
         app.settings_dialog.is_open() && app.settings_dialog.page == PageId::Integrations;
     if matches!(outcome, Some(Ok(()))) {
-        reload_providers(app);
+        let reloaded = reload_providers(app);
         if show_in_page {
             let scan_gen = start_scan(app);
             if let Some(pending) = app.settings_dialog.integrations.pending_focus.as_mut()
@@ -294,7 +294,7 @@ fn finish_mutation(app: &mut App, result: MutationResult, tx: &mut Tx) -> bool {
         } else {
             clear_pending_for_token(app, token);
         }
-        return owned || show_in_page;
+        return owned || show_in_page || reloaded;
     }
     if !app.settings_dialog.is_open() || !owned {
         clear_pending_for_token(app, token);

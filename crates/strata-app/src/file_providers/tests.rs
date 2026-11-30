@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, rc::Rc, time::Instant};
+use std::{
+    collections::HashMap, fs, os::unix::fs::PermissionsExt, path::Path, rc::Rc, time::Instant,
+};
 
-use rune::Pixels;
+use rune::{Key, KeyEvent, Mods, Pixels, Tx};
 use strata_components::{
     context_menu::{ContextMenuState, Item, MenuModel, MenuTarget, Section},
-    contract::{EntryId, EntrySource, Point},
+    contract::{EntryId, EntrySource, Point, Rect},
 };
 use strata_fs::services::file_providers::{
     self as protocol, Decoration, Feedback, Manifest, MenuAction, OutcomeStatus, Registration,
@@ -727,6 +729,365 @@ fn reload_before_first_poll_spawns_one_discovery_and_clears_open_menus_across_wi
                 1,
                 "subsequent poll must not spawn an extra discovery"
             );
+        },
+    );
+}
+
+const PYTHON_PROVIDER_SCRIPT: &str = r#"import json, sys
+from pathlib import Path
+pid, actions_raw, log_path = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+actions = json.loads(actions_raw)
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    if method == "menu":
+        reply = {"version": 1, "id": req["id"], "actions": actions}
+    elif method == "activate":
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{pid}:{req.get('action')}:{req.get('context')}\n")
+        reply = {
+            "version": 1,
+            "id": req["id"],
+            "outcome": {"status": "accepted"},
+            "feedback": "notice",
+            "message": "ok",
+        }
+    else:
+        reply = {"version": 1, "id": req["id"], "decorations": []}
+    sys.stdout.write(json.dumps(reply) + "\n")
+    sys.stdout.flush()
+"#;
+
+struct ScriptProvider<'a> {
+    id: &'a str,
+    name: &'a str,
+    actions: serde_json::Value,
+    log_path: &'a Path,
+}
+
+fn install_script_provider(root: &Path, spec: ScriptProvider<'_>) {
+    let dir = root.join(spec.id);
+    fs::create_dir_all(&dir).expect("provider dir");
+    let manifest = serde_json::json!({
+        "version": 1,
+        "id": spec.id,
+        "name": spec.name,
+        "command": [
+            "/usr/bin/python3",
+            "-u",
+            "-c",
+            PYTHON_PROVIDER_SCRIPT,
+            spec.id,
+            spec.actions.to_string(),
+            spec.log_path.to_string_lossy(),
+        ],
+        "icons": {},
+    });
+    let manifest_path = dir.join("provider.json");
+    fs::write(&manifest_path, manifest.to_string()).expect("write manifest");
+    fs::set_permissions(&manifest_path, fs::Permissions::from_mode(0o600)).expect("chmod manifest");
+}
+
+fn two_offscreen_windows() -> (
+    crate::host::offscreen::Offscreen,
+    crate::host::offscreen::Offscreen,
+) {
+    let ui = crate::startup::UiThread::claim().expect("UI thread");
+    let settings = crate::startup::load_settings();
+    let app_a = crate::App::new(&ui, settings);
+    let app_b = crate::App::new(&ui, crate::shell::share_settings(&app_a));
+    (
+        crate::host::offscreen::Offscreen::from_app(ui, app_a, (900.0, 650.0)),
+        crate::host::offscreen::Offscreen::from_app(ui, app_b, (900.0, 650.0)),
+    )
+}
+
+fn wait_for_providers(host: &mut crate::host::offscreen::Offscreen) {
+    assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+        !h.app()
+            .file_providers
+            .shared
+            .borrow()
+            .hub
+            .providers
+            .is_empty()
+    }));
+    while host.turn() {}
+}
+
+fn provider_actions_in_menu(app: &crate::App) -> Vec<(String, String)> {
+    let Some(model) = app.menu.state.model() else {
+        return Vec::new();
+    };
+    model
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter(|item| super::menus::is_provider_action(&item.action))
+        .map(|item| (item.action.to_string(), item.label.clone()))
+        .collect()
+}
+
+fn flat_item_index(app: &crate::App, action: &str) -> Option<usize> {
+    app.menu
+        .state
+        .model()?
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .position(|item| item.action.as_ref() == action)
+}
+
+fn open_fixture_folder_and_todo_id(
+    host: &mut crate::host::offscreen::Offscreen,
+    folder: &Path,
+) -> EntryId {
+    let todo_loc = strata_core::model::Location::local(folder.join("todo.txt"));
+    host.app().open(strata_core::model::Location::local(folder));
+    assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+        h.app().columns.listing(0).is_some_and(|c| !c.is_empty())
+    }));
+    while host.turn() {}
+    crate::shell::known_id(host.app(), &todo_loc).expect("todo.txt id")
+}
+
+fn open_entry_menu(host: &mut crate::host::offscreen::Offscreen, entry_id: EntryId) {
+    let request = crate::menus::Request {
+        depth: 0,
+        entry: Some(entry_id),
+        anchor: Rect::new(10.0, 10.0, 0.0, 0.0),
+    };
+    host.runtime()
+        .update(move |app: &mut crate::App, tx: &mut Tx| crate::menus::open(app, request, tx));
+    while host.turn() {}
+}
+
+fn click_menu_element(host: &mut crate::host::offscreen::Offscreen, key: &str) {
+    while host.turn() {}
+    let [x, y, w, h] = host
+        .runtime()
+        .elements()
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("menu element `{key}` not found"))
+        .visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.turn();
+    host.runtime().pointer_up(cx, cy);
+    while host.turn() {}
+}
+
+fn press_escape(host: &mut crate::host::offscreen::Offscreen) {
+    host.runtime().key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    while host.turn() {}
+}
+
+#[test]
+fn reload_in_sibling_window_strips_stale_provider_items_and_repopulates_open_menu() {
+    crate::test_support::in_own_process(
+        "file_providers::tests::reload_in_sibling_window_strips_stale_provider_items_and_repopulates_open_menu",
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let log_path = folder.path().join("activations.log");
+            let providers_root = protocol::config_root().expect("isolated providers root");
+            install_script_provider(
+                &providers_root,
+                ScriptProvider {
+                    id: "oldcloud",
+                    name: "Old Cloud",
+                    actions: serde_json::json!([
+                        {"id": "old-act", "label": "Old Cloud Action", "context": "old-ctx"},
+                        {
+                            "id": "old-sub",
+                            "label": "Old Submenu",
+                            "children": [{"id": "old-leaf", "label": "Old Leaf"}],
+                        },
+                    ]),
+                    log_path: &log_path,
+                },
+            );
+
+            let (mut host_a, mut host_b) = two_offscreen_windows();
+            let todo_id = open_fixture_folder_and_todo_id(&mut host_b, folder.path());
+            open_entry_menu(&mut host_b, todo_id);
+            assert!(
+                host_b.run_until(crate::test_support::PATIENCE, |h| {
+                    provider_actions_in_menu(h.app())
+                        .iter()
+                        .any(|(a, _)| a == "provider:0:old-act")
+                }),
+                "initial provider menu items must populate Window B's open context menu"
+            );
+
+            let sub_index =
+                flat_item_index(host_b.app(), "provider:0:old-sub").expect("old-sub index");
+            host_b
+                .runtime()
+                .update(move |app, _| assert!(app.menu.state.open_submenu(&[sub_index])));
+            host_b.turn();
+            assert_eq!(host_b.app().menu.state.submenu(), &[sub_index]);
+
+            // Remove oldcloud and reload from Window A: Window B immediately drops stale items.
+            fs::remove_dir_all(providers_root.join("oldcloud")).expect("remove oldcloud");
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
+            host_b.turn();
+
+            assert!(host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_some());
+            assert!(provider_actions_in_menu(host_b.app()).is_empty());
+            assert!(host_b.app().menu.state.submenu().is_empty());
+            assert!(
+                host_b
+                    .app_mut()
+                    .file_providers
+                    .open_menu
+                    .take_activation("provider:0:old-act")
+                    .is_none()
+            );
+
+            // Install newcloud and reload from Window A: Window B's open menu repopulates.
+            install_script_provider(
+                &providers_root,
+                ScriptProvider {
+                    id: "newcloud",
+                    name: "New Cloud",
+                    actions: serde_json::json!([
+                        {"id": "new-act", "label": "New Cloud Action", "context": "new-ctx"},
+                    ]),
+                    log_path: &log_path,
+                },
+            );
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
+            assert!(host_b.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    == vec![(
+                        "provider:0:new-act".to_owned(),
+                        "New Cloud Action".to_owned(),
+                    )]
+            }));
+
+            click_menu_element(&mut host_b, "menu-item-provider:0:new-act");
+            assert!(!host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_none());
+            assert!(host_b.run_until(crate::test_support::PATIENCE, |_| {
+                fs::read_to_string(&log_path)
+                    .is_ok_and(|text| text.contains("newcloud:new-act:new-ctx"))
+            }));
+        },
+    );
+}
+
+#[test]
+fn reload_returns_whether_calling_window_needs_redraw() {
+    crate::test_support::in_own_process(
+        "file_providers::tests::reload_returns_whether_calling_window_needs_redraw",
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let log_path = folder.path().join("activations.log");
+            let providers_root = protocol::config_root().expect("isolated providers root");
+            install_script_provider(
+                &providers_root,
+                ScriptProvider {
+                    id: "oldcloud",
+                    name: "Old Cloud",
+                    actions: serde_json::json!([
+                        {"id": "old-act", "label": "Old Cloud Action", "context": "old-ctx"},
+                    ]),
+                    log_path: &log_path,
+                },
+            );
+
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let app = crate::App::new(&ui, crate::startup::load_settings());
+            let mut host = crate::host::offscreen::Offscreen::from_app(ui, app, (900.0, 650.0));
+            let todo_id = open_fixture_folder_and_todo_id(&mut host, folder.path());
+            open_entry_menu(&mut host, todo_id);
+            assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    .iter()
+                    .any(|(a, _)| a == "provider:0:old-act")
+            }));
+
+            fs::remove_dir_all(providers_root.join("oldcloud")).expect("remove oldcloud");
+            assert!(
+                super::reload(host.app_mut()),
+                "reload must report true when stripping provider sections from the calling window's open menu"
+            );
+            assert!(provider_actions_in_menu(host.app()).is_empty());
+            assert!(
+                !super::reload(host.app_mut()),
+                "reload must report false when the calling window has no visible provider state to clear"
+            );
+        },
+    );
+}
+
+#[test]
+fn dismissing_open_menu_before_or_during_reload_clears_watcher_and_prevents_repopulation() {
+    crate::test_support::in_own_process(
+        "file_providers::tests::dismissing_open_menu_before_or_during_reload_clears_watcher_and_prevents_repopulation",
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let log_path = folder.path().join("activations.log");
+            let providers_root = protocol::config_root().expect("isolated providers root");
+            install_script_provider(
+                &providers_root,
+                ScriptProvider {
+                    id: "newcloud",
+                    name: "New Cloud",
+                    actions: serde_json::json!([
+                        {"id": "new-act", "label": "New Cloud Action", "context": "new-ctx"},
+                    ]),
+                    log_path: &log_path,
+                },
+            );
+
+            let (mut host_a, mut host_b) = two_offscreen_windows();
+            let todo_id = open_fixture_folder_and_todo_id(&mut host_b, folder.path());
+
+            // Case 1: menu dismissed before reload clears open_menu immediately.
+            open_entry_menu(&mut host_b, todo_id);
+            assert!(host_b.app().file_providers.open_menu.key().is_some());
+            press_escape(&mut host_b);
+            assert!(!host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_none());
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
+            wait_for_providers(&mut host_b);
+            assert!(!host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_none());
+
+            // Case 2: menu dismissed while reload is in flight is not repopulated after discovery.
+            open_entry_menu(&mut host_b, todo_id);
+            assert!(host_b.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    .iter()
+                    .any(|(a, _)| a == "provider:0:new-act")
+            }));
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
+            host_b.turn();
+            assert!(host_b.app().menu.state.is_open());
+            press_escape(&mut host_b);
+            assert!(!host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_none());
+            wait_for_providers(&mut host_b);
+            assert!(!host_b.app().menu.state.is_open());
+            assert!(host_b.app().file_providers.open_menu.key().is_none());
         },
     );
 }

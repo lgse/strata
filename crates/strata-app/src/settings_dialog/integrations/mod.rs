@@ -273,7 +273,7 @@ pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -
 }
 
 pub(super) fn refresh(app: &mut App) {
-    reload_providers(app);
+    let _ = reload_providers(app);
     let state = &mut app.settings_dialog.integrations;
     state.session_generation = state.session_generation.saturating_add(1);
     state.requirements.clear();
@@ -465,10 +465,11 @@ fn remove_entry(app: &mut App, id: String, tx: &Tx) {
     });
 }
 
-pub(super) fn reload_providers(app: &mut App) {
+pub(super) fn reload_providers(app: &mut App) -> bool {
     if let Some(hook) = app.settings_dialog.integrations.source.reload.clone() {
         hook(app);
+        false
     } else {
-        crate::file_providers::reload(app);
+        crate::file_providers::reload(app)
     }
 }
