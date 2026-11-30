@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-XFR-02
 title: "Compress… dialog displays no visible error text when submitting an invalid archive name"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -66,3 +66,9 @@ Submitting an invalid archive name (such as `../outside`, `/foo`, or a reserved 
 
 - In `crates/strata-app/src/compress/view.rs:101-131` (`name_field`), wrap the `field_frame` in a `col().gap(look.space.xs)` and, when `let Some(error) = form.name_error`, append a `text(tr(error))` label styled with `kit.ty.small`, `kit.c.danger.fg`, `.wrap()`, and `.live_region(LiveRegion::Polite)` (matching `crates/strata-app/src/archive/view.rs:53-68`).
 - Add a unit/offscreen test in `crates/strata-app/src/compress/tests.rs` asserting that submitting `../outside` renders a visible error label with `"Names cannot contain /"` inside the dialog.
+
+## Resolution
+
+- Added `name_section` in `crates/strata-app/src/compress/view.rs` to render the localized validation error visibly below the `Archive name` input (`kit.ty.small`, `kit.c.danger.fg`, `keep_words_whole`, `.wrap()`, `.live_region(LiveRegion::Polite)`) whenever `form.name_error` is `Some(error)`, matching `crates/strata-app/src/archive/view.rs`.
+- Tracked `name_error_attempt` in `crates/strata-app/src/compress.rs` so repeated failed submissions refresh the polite live-region key.
+- Extended `crates/strata-app/src/compress/tests.rs` to verify that invalid names (`../outside`, `.`, empty) keep the dialog open, mark `Archive name` invalid, and render a visible error label inside the dialog, and that editing to a valid name clears both the error label and invalid state.

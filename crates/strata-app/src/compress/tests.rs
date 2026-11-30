@@ -219,6 +219,85 @@ fn format_and_protection_toggles_control_password_fields_and_keyboard_hold() {
     );
 }
 
+fn assert_name_error_visible(host: &mut Offscreen, generation: u64, attempt: u64, message: &str) {
+    let tree = host.tree();
+    assert!(
+        has_a11y_node(&tree, "text-input", "Archive name", Some("invalid")),
+        "Archive name should be marked invalid while {message:?} is shown"
+    );
+    assert!(
+        has_a11y_node(&tree, "label", message, None),
+        "visible error label {message:?} should be present in the dialog tree"
+    );
+    let error_key = format!("compress-{generation}-name-error-{attempt}");
+    let dialog_key = format!("compress-{generation}-dialog");
+    let elements = host.elements();
+    let error_el = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(error_key.as_str()))
+        .unwrap_or_else(|| panic!("expected mounted error element {error_key}"));
+    let dialog_el = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(dialog_key.as_str()))
+        .unwrap_or_else(|| panic!("expected mounted dialog element {dialog_key}"));
+    let [ex, ey, ew, eh] = error_el.visible;
+    let [dx, dy, dw, dh] = dialog_el.visible;
+    assert!(
+        ew > 0.0 && eh > 0.0 && ex >= dx && ey >= dy && ex + ew <= dx + dw && ey + eh <= dy + dh,
+        "error label {error_key} visible rect {:?} must be non-empty inside dialog {:?}",
+        error_el.visible,
+        dialog_el.visible
+    );
+}
+
+fn assert_name_error_cleared(host: &mut Offscreen, generation: u64, message: &str) {
+    let tree = host.tree();
+    assert!(
+        !has_a11y_node(&tree, "text-input", "Archive name", Some("invalid")),
+        "Archive name should no longer be marked invalid"
+    );
+    assert!(
+        !has_a11y_node(&tree, "label", message, None),
+        "error label {message:?} should be cleared"
+    );
+    let prefix = format!("compress-{generation}-name-error-");
+    assert!(
+        !host.elements().iter().any(|el| {
+            !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(&prefix))
+        }),
+        "no name error element should remain mounted"
+    );
+}
+
+fn assert_password_notices(host: &mut Offscreen) {
+    click(host, "compress-2-protection-password");
+    click(host, "compress-2-primary");
+    assert!(host.app().compress.open);
+    assert!(host.app().compress.notice_open);
+    assert_eq!(
+        host.app().compress.notice.as_ref().expect("notice").title,
+        "Password required"
+    );
+    press(host, Key::Escape, Mods::default());
+    assert!(!host.app().compress.notice_open);
+    assert!(host.app().compress.open);
+
+    click(host, "compress-2-password");
+    select_all_and_type(host, "secret");
+    click(host, "compress-2-confirm");
+    select_all_and_type(host, "other");
+    press(host, Key::Enter, Mods::default());
+    assert!(host.app().compress.notice_open);
+    assert_eq!(
+        host.app().compress.notice.as_ref().expect("notice").title,
+        "Passwords do not match"
+    );
+}
+
 #[test]
 fn invalid_names_password_errors_and_dirty_backdrop_keep_the_dialog_open() {
     hosted(
@@ -233,53 +312,46 @@ fn invalid_names_password_errors_and_dirty_backdrop_keep_the_dialog_open() {
             click_at(&mut host, 5.0, 5.0);
             assert!(!host.app().compress.open);
 
-            // Reopen, enter an invalid traversal name, and verify Enter keeps Compress open.
+            // Reopen, enter an invalid traversal name, and verify Enter keeps Compress open
+            // with a visible error label inside the dialog.
             open_compress_on_row(&mut host, &folder.path().join("readme.md"));
-            select_all_and_type(&mut host, "../escape");
+            select_all_and_type(&mut host, "../outside");
             assert_eq!(
                 host.app().compress.form.as_ref().expect("form").name_error,
                 Some("Names cannot contain /")
             );
             press(&mut host, Key::Enter, Mods::default());
             assert!(host.app().compress.open);
+            assert_name_error_visible(&mut host, 2, 1, "Names cannot contain /");
             let rejected = host.app().compress.form.as_ref().expect("form");
             assert_eq!(
                 (rejected.name.anchor, rejected.name.focus),
-                (0, "../escape".len()),
+                (0, "../outside".len()),
                 "refusal selects the invalid archive name"
             );
-            assert!(!folder.path().join("escape.zip").exists());
+            assert!(!folder.path().join("outside.zip").exists());
+
+            // Reserved and empty names also render their visible validation messages on submit.
+            select_all_and_type(&mut host, ".");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.app().compress.open);
+            assert_name_error_visible(&mut host, 2, 2, "That name is reserved");
+
+            press(&mut host, Key::Backspace, Mods::default());
+            assert_name_error_cleared(&mut host, 2, "That name is reserved");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.app().compress.open);
+            assert_name_error_visible(&mut host, 2, 3, "Enter a name");
 
             // Dirty backdrop click leaves the modified dialog open.
             click_at(&mut host, 5.0, 5.0);
             assert!(host.app().compress.open);
 
-            // Valid name with empty password stacks "Password required"; Escape closes only it.
+            // Valid name clears the error label and invalid state; password issues stack notices.
             click(&mut host, "compress-2-name");
             select_all_and_type(&mut host, "bundle");
-            click(&mut host, "compress-2-protection-password");
-            click(&mut host, "compress-2-primary");
-            assert!(host.app().compress.open);
-            assert!(host.app().compress.notice_open);
-            assert_eq!(
-                host.app().compress.notice.as_ref().expect("notice").title,
-                "Password required"
-            );
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().compress.notice_open);
-            assert!(host.app().compress.open);
-
-            // Mismatched passwords stack "Passwords do not match".
-            click(&mut host, "compress-2-password");
-            select_all_and_type(&mut host, "secret");
-            click(&mut host, "compress-2-confirm");
-            select_all_and_type(&mut host, "other");
-            press(&mut host, Key::Enter, Mods::default());
-            assert!(host.app().compress.notice_open);
-            assert_eq!(
-                host.app().compress.notice.as_ref().expect("notice").title,
-                "Passwords do not match"
-            );
+            assert_name_error_cleared(&mut host, 2, "Enter a name");
+            assert_password_notices(&mut host);
         },
     );
 }
