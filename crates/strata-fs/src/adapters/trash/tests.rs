@@ -18,11 +18,15 @@ fn delete_errors_count_as_deleted_only_when_absence_is_confirmed() {
     std::fs::write(root.path().join("present"), b"keep").expect("file");
 
     PrivateContext::new().block_on(async {
-        for (name, code, deleted) in [
-            ("missing", gio::IOErrorEnum::Failed, true),
-            ("missing", gio::IOErrorEnum::Cancelled, false),
-            ("present", gio::IOErrorEnum::Failed, false),
-            ("present/child", gio::IOErrorEnum::Failed, false),
+        let active = gio::Cancellable::new();
+        let cancelled = gio::Cancellable::new();
+        cancelled.cancel();
+        for (name, code, cancellable, deleted) in [
+            ("missing", gio::IOErrorEnum::Failed, &active, true),
+            ("missing", gio::IOErrorEnum::Failed, &cancelled, false),
+            ("missing", gio::IOErrorEnum::Cancelled, &active, false),
+            ("present", gio::IOErrorEnum::Failed, &active, false),
+            ("present/child", gio::IOErrorEnum::Failed, &active, false),
         ] {
             let info = gio::FileInfo::new();
             info.set_display_name(name);
@@ -42,14 +46,21 @@ fn delete_errors_count_as_deleted_only_when_absence_is_confirmed() {
                     &gio::File::for_path(root.path().join(name)),
                     &info,
                     Err(error),
+                    cancellable,
                 )
                 .await;
             assert_eq!(
                 (outcome.deleted, outcome.failed),
                 if deleted { (1, 0) } else { (0, 1) },
-                "{name} {code:?}"
+                "{name} {code:?} cancelled={}",
+                cancellable.is_cancelled()
             );
-            assert_eq!(outcome.errors, expected_errors, "{name} {code:?}");
+            assert_eq!(
+                outcome.errors,
+                expected_errors,
+                "{name} {code:?} cancelled={}",
+                cancellable.is_cancelled()
+            );
         }
     });
 }

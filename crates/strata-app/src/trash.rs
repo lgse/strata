@@ -256,7 +256,7 @@ fn confirm_dialog_key(app: &App) -> Option<String> {
     {
         return Some(format!("delete-confirm-{}", confirm.generation));
     }
-    restore::confirm_key(app)
+    empty::confirm_key(app).or_else(|| restore::confirm_key(app))
 }
 
 fn focus_button(app: &mut App, suffix: &str, tx: &mut Tx) -> Outcome {

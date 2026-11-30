@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-16
 title: "Empty Trash lacks gio::Cancellable, refresh on cancel, blocking Measuring backdrop, and Confirm h/l keys"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -56,3 +56,11 @@ A `main` bug in `strata-fs::adapters::trash::empty_trash` — deleting Trash chi
 3. Set `.blocking(true)` on `Phase::Measuring` in `crates/strata-app/src/trash/empty.rs:281-290`.
 4. Extend `trash.rs:151-168,204-213` (or add matching Empty Trash confirm handlers) so `LEFT`/`RIGHT` alternates (`h`/`l`) move focus between `empty-trash-{gen}-secondary` and `empty-trash-{gen}-primary` during `Phase::Confirm`.
 5. Add unit tests for cancellable `empty_trash`, backdrop blocking in `Phase::Measuring`, and `h`/`l` navigation in `Phase::Confirm`.
+
+## Resolution
+
+- Threaded `&gio::Cancellable` directly into GIO async calls (`next_files_async`, `delete_async`, and `already_removed`'s `query_info_async`, alongside `release_lexically` and `gio_close::enumerate_children`) in `crates/strata-fs/src/adapters/trash.rs`, checking cancellation between items and after error probes.
+- Verified cancellation of `"Emptying Trash"` in `crates/strata-app/src/trash/empty.rs` triggers the `gio::Cancellable`, refreshes open `trash:///` columns via `refresh_columns_at`, and updates the sidebar Trash state.
+- Added `.blocking(true)` to `Phase::Measuring` in `crates/strata-app/src/trash/empty.rs` so clicking the backdrop does not cancel measurement while explicit Cancel and Escape still do.
+- Added `empty::confirm_key` and wired it into `confirm_dialog_key` in `crates/strata-app/src/trash.rs` so `LEFT`/`RIGHT` alternates (`h`/`l` in 10xer mode) move focus between `Cancel` and `Empty Trash` during `Phase::Confirm`.
+- Added behavioral tests covering cancellable error probing, backdrop blocking during `Phase::Measuring`, `h`/`l` button focus in `Phase::Confirm`, and `trash:///` refresh on cancel.

@@ -40,6 +40,7 @@ pub(crate) fn root() -> Location {
 thread_local! {
     static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    static TEST_MEASURE_DELAY: Cell<Option<std::time::Duration>> = const { Cell::new(None) };
     static TEST_EMPTY_DELAY: Cell<Option<std::time::Duration>> = const { Cell::new(None) };
 }
 
@@ -47,6 +48,12 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn use_test_root(folder: &std::path::Path) {
     TEST_ROOT.with(|root| root.replace(Some(folder.to_owned())));
+}
+
+/// Delays finishing Trash measurement in tests that exercise `Phase::Measuring`.
+#[cfg(test)]
+pub(crate) fn set_test_measure_delay(delay: Option<std::time::Duration>) {
+    TEST_MEASURE_DELAY.with(|slot| slot.set(delay));
 }
 
 /// Delays starting `empty_trash` in tests that exercise progress, re-entry, cancel, or close guards.
@@ -201,7 +208,13 @@ fn listed_empty(app: &App) -> bool {
 /// `load_trash_summary`'s walk, answering through `later`.
 fn measure(later: &Later<App>, generation: u64) -> glib::JoinHandle<()> {
     let later = later.clone();
+    #[cfg(test)]
+    let delay = TEST_MEASURE_DELAY.with(Cell::get);
     glib::MainContext::default().spawn_local(async move {
+        #[cfg(test)]
+        if let Some(delay) = delay {
+            glib::timeout_future(delay).await;
+        }
         let started = Instant::now();
         let result = summarize_directory(&gio_file_for_location(&root())).await;
         let measured = Measured::of(result, started);
@@ -512,6 +525,10 @@ fn on_progress_intent(app: &mut App, intent: DockIntent) {
     }
 }
 
+fn dialog_key(generation: u64) -> String {
+    format!("empty-trash-{generation}")
+}
+
 /// The confirmation or progress dialog, while it is open or closing.
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     if let Some(op) = app.trash.empty.emptying.as_ref() {
@@ -533,11 +550,12 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     let Some(dialog) = empty.dialog.as_ref() else {
         return;
     };
-    let key = format!("empty-trash-{}", dialog.generation);
+    let key = dialog_key(dialog.generation);
     let built = match &dialog.phase {
         Phase::Measuring => {
             let title = tr("Measuring Trash…");
             StrataDialog::new(key, title.clone(), cancelled)
+                .blocking(true)
                 .loading(Some(title))
                 .message(tr(
                     "Calculating the number and size of items. This may take a few seconds.",
@@ -571,6 +589,13 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
 /// The dialog is open: the window's commands wait.
 pub(super) fn holds(app: &App) -> bool {
     app.trash.empty.open || dialog_open(app)
+}
+
+/// The key prefix of an open Empty Trash confirmation dialog, for Left/Right button focus.
+pub(super) fn confirm_key(app: &App) -> Option<String> {
+    let empty = &app.trash.empty;
+    let dialog = empty.dialog.as_ref().filter(|_| empty.open)?;
+    matches!(dialog.phase, Phase::Confirm { .. }).then(|| dialog_key(dialog.generation))
 }
 
 #[cfg(test)]
