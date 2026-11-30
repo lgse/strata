@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-19
 title: "Per-folder sort & icon-size settings are completely unwired from file operations"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -56,3 +56,10 @@ In `main`, per-folder sort orders and Icons thumbnail sizes stored in `folder-vi
 - Add a `trashed_folder_views` session table on `Window` alongside `trashed_customizations`.
 - In `crates/strata-app/src/shell.rs` (and `folder_views.rs`), wire `BrowserEvent::ItemRelocated`, `ItemRemoved`, `ItemRestored`, and missing-local-folder `LoadFailed` events to `FolderViews::relocate`, `take_within` + trash cache, `put_back`, and `may_forget` + `probes::folder_was_deleted`, bumping `folder_views` revision and persisting changes.
 - Port `main`'s `relocations.rs` tests into `crates/strata-app/src/folder_views/tests.rs`.
+
+## Resolution
+
+- Added process-shared `TrashedValues<TakenViews>` session storage to `folder_views::Shared` (`crates/strata-app/src/folder_views.rs`) with `ItemIdentity` matching (including `InodeNumbers::Renewed` mounts) and bounded eviction.
+- Added `folder_views::relocate`, `forget_within`, `restore`, and `forget_missing_folder` (running `probes::folder_was_deleted` off the UI thread after `FolderViews::may_forget`), bumping sort and view revisions, waking sibling windows, re-syncing open tabs/columns and live Icons thumbnail sizes, and scheduling `folder-views.toml` persistence.
+- Wired `BrowserEvent::ItemRelocated`, `ItemRemoved`, `ItemRestored`, and `LoadFailed` into `folder_views` alongside `item_customizations` in `crates/strata-app/src/shell.rs`.
+- Ported `main`'s `relocations.rs` coverage and added end-to-end rename, move, undo/redo, trash/restore across windows, permanent delete, and `LoadFailed` deleted-folder pruning tests in `crates/strata-app/src/folder_views/tests/relocations.rs`.

@@ -16,14 +16,16 @@ use strata_desktop::settings::{
     FolderViewStore, Preferences, UnreadableAtStartup, Written,
     folder_sort_policy::{self, DefaultSort},
     folder_view_policy,
-    folder_views::{FolderViews, key_for_location},
+    folder_views::{FolderViews, TakenViews, key_for_location},
     folder_views_path, parse_preferences,
     save_notice::NoticeProblem,
     settings_path, sort_preferences,
+    trashed::TrashedValues,
 };
 use strata_fs::{
-    adapters::{Watched, watch},
+    adapters::{Watched, probes, watch},
     app::{Browser, FolderSortResolver},
+    services::ItemIdentity,
 };
 
 use crate::{
@@ -35,6 +37,8 @@ use crate::{
 struct Shared {
     /// Shared with each browser's resolver of folders' sorts ([`Kept::follow_sorts`]).
     store: Rc<RefCell<FolderViewStore>>,
+    /// Values of trashed folders, kept in memory for Put back or undo during this session.
+    trashed: RefCell<TrashedValues<TakenViews>>,
     /// Moves whenever the values change, in any window or from another process.
     revision: Cell<u64>,
     /// Moves when the folders' sorts may have changed.
@@ -56,6 +60,7 @@ impl Shared {
             shared.upgrade().unwrap_or_else(|| {
                 let fresh = Rc::new(Self {
                     store: Rc::new(RefCell::new(FolderViewStore::load())),
+                    trashed: RefCell::default(),
                     revision: Cell::new(0),
                     sorts: Cell::new(0),
                     windows: RefCell::default(),
@@ -69,6 +74,14 @@ impl Shared {
         windows.push(later.downgrade());
         drop(windows);
         shared
+    }
+
+    fn any_window() -> Option<Later<App>> {
+        SHARED.with(|shared| {
+            let shared = shared.borrow().upgrade()?;
+            let windows = shared.windows.borrow();
+            windows.iter().find_map(WeakLater::upgrade)
+        })
     }
 
     fn moved(&self, own: &Later<App>) {
@@ -173,6 +186,14 @@ impl Kept {
     /// The folders' sorts may have changed: every window's columns follow.
     fn sorts_moved(&self) {
         self.shared.sorts.set(self.shared.sorts.get() + 1);
+    }
+
+    fn note_changed(&mut self, affects_sorts: bool, tx: &mut Tx) {
+        if affects_sorts {
+            self.sorts_moved();
+        }
+        self.moved();
+        self.schedule(SAVE_DELAY, tx);
     }
 
     pub(crate) fn follow_sorts(&self, browser: &Rc<Browser>, saved: &Preferences) {
@@ -306,6 +327,11 @@ pub(crate) fn revision(app: &App) -> u64 {
     app.window.folder_views().shared.revision.get()
 }
 
+#[cfg(test)]
+pub(crate) fn sorts_revision(app: &App) -> u64 {
+    app.window.folder_views().shared.sorts.get()
+}
+
 /// Changes the values; when `change` says they changed, a write is asked for.
 pub(crate) fn change(app: &mut App, change: impl FnOnce(&mut FolderViews) -> bool, tx: &mut Tx) {
     change_inner(app, change, false, tx);
@@ -319,12 +345,104 @@ pub(crate) fn chosen(app: &mut App, location: &Location, options: SortOptions, t
     }
 }
 
+/// Saved values follow a folder renamed or moved within Strata, whether or not
+/// per-folder settings are in use, and are dropped when it moves somewhere
+/// that is not remembered.
+pub(crate) fn relocate(
+    app: &mut App,
+    from: &Location,
+    to: &Location,
+    merged: bool,
+    tx: &mut Tx,
+) -> bool {
+    let Some(from) = key_for_location(from) else {
+        return false;
+    };
+    let to = key_for_location(to);
+    change_sorts(app, |views| views.relocate(&from, to.as_ref(), merged), tx)
+}
+
+/// Drops the values of a removed folder and of the folders inside it. A
+/// `trash_identity` keeps them for [`restore`] until the session ends.
+pub(crate) fn forget_within(
+    app: &mut App,
+    location: &Location,
+    trash_identity: Option<ItemIdentity>,
+    tx: &mut Tx,
+) -> bool {
+    let Some(key) = key_for_location(location) else {
+        return false;
+    };
+    let kept = app.window.folder_views_mut();
+    if let Some(identity) = trash_identity {
+        kept.shared.trashed.borrow_mut().forget_identity(identity);
+    }
+    let taken = kept.store.borrow_mut().views_mut().take_within(&key);
+    let keys = taken.len();
+    if keys == 0 {
+        return false;
+    }
+    if let (Some(identity), Some(root)) = (trash_identity, location.native_path()) {
+        kept.shared
+            .trashed
+            .borrow_mut()
+            .keep(root.to_path_buf(), identity, taken, keys);
+    }
+    kept.note_changed(true, tx);
+    true
+}
+
+pub(crate) fn restore(
+    app: &mut App,
+    location: &Location,
+    identity: Option<ItemIdentity>,
+    tx: &mut Tx,
+) -> bool {
+    let (Some(root), Some(identity)) = (location.native_path(), identity) else {
+        return false;
+    };
+    let taken = app
+        .window
+        .folder_views()
+        .shared
+        .trashed
+        .borrow_mut()
+        .take_restored(root, identity);
+    taken.is_some_and(|taken| change_sorts(app, |views| views.put_back(taken), tx))
+}
+
+/// A local folder that failed to open because it was deleted forgets its
+/// saved values and those of the folders inside it.
+pub(crate) fn forget_missing_folder(app: &App, location: &Location) {
+    let (Some(path), Some(key)) = (location.native_path(), key_for_location(location)) else {
+        return;
+    };
+    let kept = app.window.folder_views();
+    if !kept.store.borrow().views().may_forget(&key) {
+        return;
+    }
+    let path = path.to_owned();
+    let later = kept.later.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        if !probes::folder_was_deleted(&path).await {
+            return;
+        }
+        let Some(later) = later.upgrade().or_else(Shared::any_window) else {
+            return;
+        };
+        later.then(move |app: &mut App, tx: &mut Tx| {
+            change_sorts(app, |views| views.relocate(&key, None, false), tx)
+        });
+        crate::host::queues::wake_pending();
+    });
+}
+
 pub(crate) fn change_sorts(
     app: &mut App,
     change_views: impl FnOnce(&mut FolderViews) -> bool,
     tx: &mut Tx,
-) {
-    change_inner(app, change_views, true, tx);
+) -> bool {
+    change_inner(app, change_views, true, tx)
 }
 
 fn change_inner(
@@ -332,16 +450,13 @@ fn change_inner(
     change: impl FnOnce(&mut FolderViews) -> bool,
     affects_sorts: bool,
     tx: &mut Tx,
-) {
+) -> bool {
     let kept = app.window.folder_views_mut();
     let changed = change(kept.store.borrow_mut().views_mut());
     if changed {
-        if affects_sorts {
-            kept.sorts_moved();
-        }
-        kept.moved();
-        kept.schedule(SAVE_DELAY, tx);
+        kept.note_changed(affects_sorts, tx);
     }
+    changed
 }
 
 /// From the window's poll: starts the write when it is due.
