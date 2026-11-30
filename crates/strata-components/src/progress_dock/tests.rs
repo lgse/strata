@@ -1118,16 +1118,19 @@ fn progress_dialog_and_jobs_rows_keep_long_unspaced_names_within_bounds() {
     host.dock.start(1, spec, &mut tx);
     host.dock.progress(
         1,
-        transfer(12_000_000, 40_000_000, 3, 10).current(long_name),
+        transfer(12_000_000, 40_000_000, 3, 10)
+            .current(long_name)
+            .busy(long_name),
         1.0,
         &mut tx,
     );
 
-    let mut rt = rune::Runtime::new(host, view, (1200.0, 760.0), rune::Env::new(false, 1.0));
+    let mut rt = rune::Runtime::new(host, view, (1200.0, 760.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
 
-    // Progress Dialog: items line middle-truncates before the rate/meta column inside the dialog.
+    // Progress Dialog: items line middle-truncates before the rate/meta column inside the dialog,
+    // and an overflowing live meta string truncates cleanly within RATE_WIDTH.
     let elements = rt.elements();
     let dialog = find_el(&elements, "progress-dialog-dialog");
     let items = find_el(&elements, "progress-dialog-items");
@@ -1144,6 +1147,10 @@ fn progress_dialog_and_jobs_rows_keep_long_unspaced_names_within_bounds() {
         items.rect[0] + items.rect[2],
         dialog_right,
         "dialog meta",
+    );
+    assert!(
+        meta.truncate && meta.text_cut,
+        "overflowing dialog meta must elide within RATE_WIDTH"
     );
 
     // Jobs modal: long name, meta, output, and created path all stay strictly inside the row.
@@ -1181,4 +1188,72 @@ fn progress_dialog_and_jobs_rows_keep_long_unspaced_names_within_bounds() {
     );
     assert_text_inside(&output, row_left, row_right, "jobs row output");
     assert_text_inside(&created, row_left, row_right, "jobs row created");
+}
+
+#[test]
+fn warning_and_notice_cards_wrap_info_without_eliding_or_overflowing() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        rune_kit::root(rune::col().w_full().h_full(), layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+    };
+    let mut tx = Tx::default();
+
+    // 1. Cancelling transfer shows the multi-sentence still_writing safety warning.
+    host.dock.start(1, copy(1), &mut tx);
+    host.dock.cancel(1, &mut tx);
+
+    // 2. Non-action EndKind::Notice card from close_as_notice.
+    host.dock.start(2, copy(2), &mut tx);
+    host.dock.close_as_notice(
+        2,
+        "Operation cancelled",
+        "3 items were already written to the destination before cancellation took effect.",
+        4.0,
+        &mut tx,
+    );
+
+    // 3. Non-cancellable drive-formatting safety warning.
+    let mut format_spec = OpSpec::new(
+        IconName::Shredder,
+        "Formatting drive",
+        "Do not unplug the drive until formatting finishes completely.",
+    );
+    format_spec.cancellable = false;
+    host.dock.start(3, format_spec, &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (1200.0, 760.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let elements = rt.elements();
+    for (id, label) in [
+        (1, "cancelling transfer warning"),
+        (2, "close_as_notice prose"),
+        (3, "non-cancellable drive format warning"),
+    ] {
+        let card = find_el(&elements, &format!("dock-card-{id}"));
+        let info = find_el(&elements, &format!("dock-card-{id}-info"));
+        let inner_left = card.rect[0] + card.inset[0];
+        let inner_right = card.rect[0] + card.rect[2] - card.inset[2];
+        assert!(
+            info.wrap && !info.truncate && !info.text_cut,
+            "{label}: safety/prose info must wrap cleanly instead of eliding (wrap={}, truncate={}, text_cut={})",
+            info.wrap,
+            info.truncate,
+            info.text_cut
+        );
+        assert_text_inside(&info, inner_left, inner_right, label);
+    }
 }

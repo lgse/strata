@@ -194,13 +194,17 @@ impl<S: 'static> DockView<S> {
             );
         }
 
+        let wrap_info = op.spec.action.is_some()
+            || ended.is_some_and(|e| e.kind == EndKind::Notice)
+            || (op.cancelling() && op.spec.transfer)
+            || !op.spec.cancellable;
         let info = text(shown.info.clone())
             .key(format!("{key}-info"))
             .font(small)
             .color(c.text_base)
             .grow(1.0)
             .min_w(0.0);
-        let info = if op.spec.action.is_some() {
+        let info = if wrap_info {
             info.wrap_anywhere()
         } else {
             info.truncate_middle()
