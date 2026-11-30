@@ -17,8 +17,8 @@ pub use crate::error_text::{
 };
 pub use crate::model::LoadHandle;
 use crate::model::{
-    FileEntry, GIO_URI_BUILD_FLAGS, GIO_URI_PARSE_FLAGS, Location, MetadataValue,
-    uri_contains_credentials,
+    BracketedDeviceUri, FileEntry, GIO_URI_BUILD_FLAGS, GIO_URI_PARSE_FLAGS, Location,
+    MetadataValue, uri_contains_credentials,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -280,6 +280,11 @@ fn to_str_preserving_host(input: &str, uri: &glib::Uri) -> String {
 pub fn sanitize_uri_credentials(
     input: &str,
 ) -> Result<(String, Option<UriCredentials>), LocationValidationError> {
+    if let Some(device) = BracketedDeviceUri::parse(input) {
+        let uri = glib::Uri::parse(&device.with_placeholder_host(), GIO_URI_PARSE_FLAGS)
+            .map_err(|_| LocationValidationError::InvalidUri)?;
+        return Ok((device.restore_authority(uri.to_str().to_string()), None));
+    }
     let uri = glib::Uri::parse(input, GIO_URI_PARSE_FLAGS)
         .map_err(|_| LocationValidationError::InvalidUri)?;
     if !uri_contains_credentials(&uri) {

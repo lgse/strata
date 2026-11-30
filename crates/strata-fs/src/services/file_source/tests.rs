@@ -149,6 +149,86 @@ fn non_ascii_hosts_are_preserved_verbatim() {
 }
 
 #[test]
+fn bracketed_usb_gvfs_device_uris_are_accepted_raw_and_percent_encoded() {
+    for (input, expected) in [
+        ("gphoto2://[usb:001,004]/", "gphoto2://[usb:001,004]/"),
+        (
+            "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG",
+            "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG",
+        ),
+        (
+            "gphoto2://%5Busb:001,004%5D/",
+            "gphoto2://%5Busb:001,004%5D/",
+        ),
+        (
+            "gphoto2://%5Busb%3A001%2C004%5D/DCIM/IMG_0001.JPG",
+            "gphoto2://%5Busb%3A001%2C004%5D/DCIM/IMG_0001.JPG",
+        ),
+        ("mtp://[usb:002,005]/", "mtp://[usb:002,005]/"),
+        (
+            "mtp://[usb:002,005]/Internal%20storage/",
+            "mtp://[usb:002,005]/Internal%20storage/",
+        ),
+        (
+            "mtp://[usb:002,005]/Internal storage/",
+            "mtp://[usb:002,005]/Internal%20storage/",
+        ),
+        (
+            "mtp://%5Busb:002,005%5D/Internal%20storage/",
+            "mtp://%5Busb:002,005%5D/Internal%20storage/",
+        ),
+        (
+            "mtp://%5Busb%3A002%2C005%5D/",
+            "mtp://%5Busb%3A002%2C005%5D/",
+        ),
+        ("afc://[usb:001,004]/", "afc://[usb:001,004]/"),
+        ("obex://[AA:BB:CC:DD:EE:FF]/", "obex://[AA:BB:CC:DD:EE:FF]/"),
+    ] {
+        assert_eq!(
+            sanitize_uri_credentials(input),
+            Ok((expected.to_owned(), None)),
+            "{input:?}"
+        );
+        assert_eq!(
+            validate_uri_credentials(input),
+            Ok(expected.to_owned()),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_or_credentialed_bracketed_uris_are_rejected_and_ipv6_credentials_scrub() {
+    for invalid in [
+        "smb://[usb:001,004]/share",
+        "smb://%5Busb:001,004%5D/share",
+        "gphoto2://user:pass@[usb:001,004]/",
+        "gphoto2://[user:pass@usb:001,004]/",
+        "gphoto2://[]/",
+        "gphoto2://[usb:001,004/",
+        "gphoto2://[usb:001,004]extra/",
+        "gphoto2://[usb:001,004]/bad%ZZ",
+        "mtp://[usb:002%ZZ]/",
+    ] {
+        assert_eq!(
+            sanitize_uri_credentials(invalid),
+            Err(LocationValidationError::InvalidUri),
+            "{invalid:?} should be rejected"
+        );
+    }
+    assert_eq!(
+        sanitize_uri_credentials("sftp://user:secret@[::1]:2222/path"),
+        Ok((
+            "sftp://user@[::1]:2222/path".to_owned(),
+            Some(UriCredentials {
+                username: "user".to_owned(),
+                password: "secret".to_owned(),
+            }),
+        ))
+    );
+}
+
+#[test]
 fn malformed_uris_fail_without_echoing_input() {
     assert_eq!(
         validate_uri_credentials("smb://user%ZZ@host/share"),

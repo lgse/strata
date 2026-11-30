@@ -595,6 +595,13 @@ pub fn run<T: Send + 'static>(
 }
 
 pub(crate) fn authority(uri: &str) -> String {
+    if let Some(device) = crate::model::BracketedDeviceUri::parse(uri) {
+        return format!(
+            "{}://@{}:-1",
+            device.scheme.to_ascii_lowercase(),
+            device.decoded_host()
+        );
+    }
     match glib::Uri::parse(uri, glib::UriFlags::NONE) {
         Ok(parsed) => format!(
             "{}://{}@{}:{}",

@@ -4,28 +4,42 @@ use super::*;
 
 #[test]
 fn only_camera_mount_roots_present_as_flat_photo_libraries() {
-    for uri in ["gphoto2://camera/", "gphoto2://Apple_Inc._iPhone_fixture/"] {
+    for uri in [
+        "gphoto2://camera/",
+        "gphoto2://Apple_Inc._iPhone_fixture/",
+        "gphoto2://[usb:001,004]/",
+        "gphoto2://%5Busb:001,004%5D/",
+    ] {
         let root = Location::uri(uri);
-        assert!(root.is_camera_photo_root());
-        assert_eq!(root.display_name(), "Photos");
+        assert!(root.is_camera_photo_root(), "{uri}");
+        assert_eq!(root.display_name(), "Photos", "{uri}");
         assert_eq!(root.uri_value(), Some(uri));
+        assert_eq!(root.display_path(), uri);
         let child = root
             .child(std::ffi::OsStr::new("202409_a"))
             .expect("child folder");
-        assert!(!child.is_camera_photo_root());
-        assert_eq!(child.display_name(), "202409_a");
-        assert!(root.contains_camera_photo_location(&child));
-        assert!(root.contains_camera_photo_location(
-            &child.child(std::ffi::OsStr::new("IMG.JPG")).expect("photo")
-        ));
+        assert!(!child.is_camera_photo_root(), "{child:?}");
+        assert_eq!(child.display_name(), "202409_a", "{child:?}");
+        assert!(root.contains_camera_photo_location(&child), "{child:?}");
         assert!(
-            !root.contains_camera_photo_location(&Location::uri(
-                "gphoto2://different-device/IMG.JPG"
-            ))
+            root.contains_camera_photo_location(
+                &child.child(std::ffi::OsStr::new("IMG.JPG")).expect("photo")
+            ),
+            "{uri}"
         );
+        for other in [
+            "gphoto2://different-device/IMG.JPG",
+            "gphoto2://[usb:001,005]/IMG.JPG",
+        ] {
+            assert!(
+                !root.contains_camera_photo_location(&Location::uri(other)),
+                "{uri} should not contain {other}"
+            );
+        }
     }
     for uri in [
         "mtp://phone/",
+        "mtp://[usb:002,005]/",
         "afc://phone/",
         "sftp://server/",
         "file:///",
@@ -34,6 +48,57 @@ fn only_camera_mount_roots_present_as_flat_photo_libraries() {
         assert!(!Location::uri(uri).is_camera_photo_root());
     }
     assert!(!Location::local("/camera").is_camera_photo_root());
+}
+
+#[test]
+fn bracketed_usb_gvfs_locations_preserve_parents_breadcrumbs_and_display_paths() {
+    let photo = Location::uri("gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG");
+    assert!(!photo.is_camera_photo_root());
+    assert_eq!(
+        photo.breadcrumbs(),
+        [
+            "gphoto2://[usb:001,004]",
+            "gphoto2://[usb:001,004]/DCIM",
+            "gphoto2://[usb:001,004]/DCIM/100CANON",
+            "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG",
+        ]
+        .map(Location::uri)
+    );
+    assert_eq!(
+        photo.display_path(),
+        "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG"
+    );
+    assert_eq!(
+        Location::uri("gphoto2://[usb:001,004]/DCIM/IMG.JPG?tok=x#frag").diagnostic_path(),
+        "gphoto2://[usb:001,004]/DCIM/IMG.JPG"
+    );
+
+    let storage = Location::uri("mtp://[usb:002,005]/Internal%20storage/DCIM");
+    assert_eq!(
+        storage.breadcrumbs(),
+        [
+            "mtp://[usb:002,005]",
+            "mtp://[usb:002,005]/Internal%20storage",
+            "mtp://[usb:002,005]/Internal%20storage/DCIM",
+        ]
+        .map(Location::uri)
+    );
+    assert_eq!(
+        storage.display_path(),
+        "mtp://[usb:002,005]/Internal%20storage/DCIM"
+    );
+    assert_eq!(
+        Location::uri("mtp://[usb:002,005]/caf%C3%A9/DCIM").display_path(),
+        "mtp://[usb:002,005]/café/DCIM"
+    );
+    assert_eq!(
+        uri_display_name("mtp://[usb:002,005]/", None),
+        "[usb:002,005]"
+    );
+    assert_eq!(
+        uri_display_name("mtp://[usb:002,005]/Internal%20storage/", None),
+        "Internal storage"
+    );
 }
 
 #[test]

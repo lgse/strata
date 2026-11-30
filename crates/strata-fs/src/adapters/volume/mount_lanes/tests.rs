@@ -381,6 +381,17 @@ fn a_gvfs_backend_that_stops_answering_trips_only_its_authority() {
     );
     bench.answer(probe, 2.8);
     assert!(ask(&mut bench, "smb://@nas:-1", 2.9).is_ok());
+
+    assert_ne!(
+        super::authority("gphoto2://[usb:001,003]/DCIM"),
+        super::authority("gphoto2://[usb:001,004]/DCIM"),
+        "distinct bracketed USB cameras must use distinct mount lanes"
+    );
+    assert_eq!(
+        super::authority("gphoto2://[usb:001,003]/DCIM"),
+        super::authority("gphoto2://%5Busb:001,003%5D/DCIM"),
+        "raw and percent-encoded bracketed hosts refer to the same device lane"
+    );
 }
 
 #[test]
