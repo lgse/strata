@@ -17,7 +17,7 @@ use strata_fs::{
 use super::{
     ChooserSpec, OpenWithContext,
     apps::{choices_for_type, requires_uri_handlers, uses_portal},
-    recent,
+    portal, recent,
 };
 use crate::{
     App, clipboard,
@@ -251,26 +251,12 @@ async fn resolve_default_application(file: &gio::File) -> Result<DefaultApplicat
     })
 }
 
-pub(super) fn launch_with_portal(files: Vec<gio::File>, later: Later<App>) {
-    let context = launch_context();
+pub(super) fn launch_with_portal(files: Vec<gio::File>, always_ask: bool, later: Later<App>) {
+    if files.is_empty() {
+        return;
+    }
     glib::MainContext::default().spawn_local(async move {
-        for file in files {
-            let uri = file.uri();
-            let Err(error) =
-                gio::AppInfo::launch_default_for_uri_future(uri.as_str(), Some(&context)).await
-            else {
-                continue;
-            };
-            if !error.matches(gio::IOErrorEnum::Cancelled) {
-                let message = error.message().to_owned();
-                later.then(move |app, tx| {
-                    error_dialog::show(app, Error::new(tr("Unable to open file"), message));
-                    shell::settle(app, tx);
-                    true
-                });
-            }
-            return;
-        }
+        portal::open_files(files, always_ask, later).await;
     });
 }
 

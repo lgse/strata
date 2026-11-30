@@ -573,3 +573,239 @@ fn open_with_dialog_localizes_close_button_label() {
         },
     );
 }
+
+fn hosted_in_flatpak_portal(
+    name: &str,
+    run: impl FnOnce(Offscreen, super::portal::tests::MockPortal),
+) {
+    use super::portal::tests::{MockPortal, PrivateBus};
+
+    let full_name = format!("{MODULE}::{name}");
+    let in_child = std::env::var("STRATA_ISOLATED_TEST").as_deref() == Ok(full_name.as_str());
+    let bus = (!in_child).then(PrivateBus::start);
+    let address = bus
+        .as_ref()
+        .map(|b| b.address().to_owned())
+        .or_else(|| std::env::var("DBUS_SESSION_BUS_ADDRESS").ok())
+        .expect("private D-Bus address");
+
+    in_own_process(
+        &full_name,
+        &[("DBUS_SESSION_BUS_ADDRESS", OsStr::new(&address))],
+        || {
+            super::apps::set_uses_portal_for_test(Some(true));
+            let portal = MockPortal::start_on(&address);
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            run(Offscreen::new(ui, settings), portal);
+        },
+    );
+}
+
+fn wait_for_portal_calls(
+    host: &mut Offscreen,
+    portal: &super::portal::tests::MockPortal,
+    expected: usize,
+) {
+    assert!(
+        host.run_until(PATIENCE, |_| portal.calls().len() >= expected),
+        "expected {expected} portal calls, saw {:?}",
+        portal.calls()
+    );
+    while host.turn() {}
+}
+
+#[test]
+fn flatpak_open_with_sets_ask_true_while_open_and_activation_set_ask_false() {
+    hosted_in_flatpak_portal(
+        "flatpak_open_with_sets_ask_true_while_open_and_activation_set_ask_false",
+        |mut host, portal| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let todo_path = std::fs::canonicalize(folder.path().join("todo.txt")).expect("todo");
+            let readme_path =
+                std::fs::canonicalize(folder.path().join("readme.md")).expect("readme");
+            let folder_path = std::fs::canonicalize(folder.path()).expect("folder");
+            let todo_loc = Location::local(folder.path().join("todo.txt"));
+            let todo_id = shell::id_of(host.app(), &todo_loc);
+
+            // 1. Context menu Open With… on todo.txt sends OpenFile with ask = true.
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                menus::open(
+                    app,
+                    menus::Request {
+                        depth: 0,
+                        entry: Some(todo_id),
+                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.menu_selection.is_some()),
+                "entry menu lookup settled"
+            );
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                app.menu.state.close();
+                assert_eq!(
+                    commands::run(app, "open-with", On::Row((0, todo_id)), tx),
+                    Outcome::Ran
+                );
+            });
+            wait_for_portal_calls(&mut host, &portal, 1);
+            assert!(
+                !host.app().open_with.open,
+                "Flatpak Open With delegates to portal instead of in-app chooser"
+            );
+            let calls = portal.calls();
+            assert_eq!(calls[0].method, "OpenFile");
+            assert_eq!(calls[0].ask, Some(true));
+            assert_eq!(calls[0].fd_path.as_deref(), Some(todo_path.as_path()));
+
+            // 2. Single-file activation (default Open) sends OpenFile with ask = false.
+            portal.clear_calls();
+            host.runtime().update(move |app: &mut App, _: &mut Tx| {
+                super::open_location_at(app, &todo_loc, None);
+            });
+            wait_for_portal_calls(&mut host, &portal, 1);
+            let calls = portal.calls();
+            assert_eq!(calls[0].method, "OpenFile");
+            assert_eq!(calls[0].ask, Some(false));
+            assert_eq!(calls[0].fd_path.as_deref(), Some(todo_path.as_path()));
+
+            // 3. Multi-selection Open sends sequential OpenFile calls with ask = false.
+            portal.clear_calls();
+            let names = ["readme.md".to_owned(), "todo.txt".to_owned()];
+            assert!(host.app().browser().select_entries_by_name_at(0, &names));
+            while host.turn() {}
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                menus::open(
+                    app,
+                    menus::Request {
+                        depth: 0,
+                        entry: Some(todo_id),
+                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.menu_selection.is_some()),
+                "multi-selection lookup settled"
+            );
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                app.menu.state.close();
+                assert_eq!(
+                    commands::run(app, "open", On::Row((0, todo_id)), tx),
+                    Outcome::Ran
+                );
+            });
+            wait_for_portal_calls(&mut host, &portal, 2);
+            let calls = portal.calls();
+            assert_eq!(calls.len(), 2);
+            assert!(calls.iter().all(|call| call.method == "OpenFile"));
+            assert!(calls.iter().all(|call| call.ask == Some(false)));
+            let opened: Vec<&Path> = calls
+                .iter()
+                .filter_map(|call| call.fd_path.as_deref())
+                .collect();
+            assert!(opened.contains(&readme_path.as_path()));
+            assert!(opened.contains(&todo_path.as_path()));
+
+            // 4. Folder background Open With… sends OpenFile for the directory with ask = true.
+            portal.clear_calls();
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                menus::open(
+                    app,
+                    menus::Request {
+                        depth: 0,
+                        entry: None,
+                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.folder_selection.is_some()),
+                "folder menu lookup settled"
+            );
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                app.menu.state.close();
+                assert_eq!(
+                    commands::run(app, "open-with", On::Column(0), tx),
+                    Outcome::Ran
+                );
+            });
+            wait_for_portal_calls(&mut host, &portal, 1);
+            let calls = portal.calls();
+            assert_eq!(calls[0].method, "OpenFile");
+            assert_eq!(calls[0].ask, Some(true));
+            assert_eq!(calls[0].fd_path.as_deref(), Some(folder_path.as_path()));
+        },
+    );
+}
+
+#[test]
+fn flatpak_batch_cancel_stops_silently_and_response_two_shows_error_dialog() {
+    use super::portal::tests::MockReply;
+
+    hosted_in_flatpak_portal(
+        "flatpak_batch_cancel_stops_silently_and_response_two_shows_error_dialog",
+        |mut host, portal| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let batch = || {
+                vec![
+                    gio::File::for_path(folder.path().join("readme.md")),
+                    gio::File::for_path(folder.path().join("todo.txt")),
+                ]
+            };
+
+            // Response code 1 (user dismissed chooser) stops remaining files silently.
+            portal.queue_reply(MockReply::cancelled());
+            let files = batch();
+            host.runtime().update(move |app: &mut App, _: &mut Tx| {
+                super::launch::launch_with_portal(files, true, app.open_with.later.clone());
+            });
+            wait_for_portal_calls(&mut host, &portal, 1);
+            let settle_until = std::time::Instant::now() + std::time::Duration::from_millis(80);
+            while std::time::Instant::now() < settle_until {
+                host.turn();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(
+                portal.calls().len(),
+                1,
+                "cancelling first file must stop remaining files in the batch"
+            );
+            assert!(
+                error_dialog::shown_details(host.app()).is_none(),
+                "portal response 1 (cancelled) must not show an error dialog"
+            );
+
+            // Response code 2 (portal error) stops remaining files and shows an error dialog.
+            portal.clear_calls();
+            portal.queue_reply(MockReply::failed());
+            let files = batch();
+            host.runtime().update(move |app: &mut App, _: &mut Tx| {
+                super::launch::launch_with_portal(files, true, app.open_with.later.clone());
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()),
+                "portal response 2 must surface error dialog"
+            );
+            while host.turn() {}
+            assert_eq!(
+                portal.calls().len(),
+                1,
+                "portal failure must stop remaining files in the batch"
+            );
+            let (_, _, title, _, detail) =
+                error_dialog::shown_details(host.app()).expect("portal failure dialog");
+            assert_eq!(title, "Unable to open file");
+            assert!(!detail.is_empty());
+        },
+    );
+}

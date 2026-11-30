@@ -3,6 +3,7 @@
 mod apps;
 pub(crate) mod launch;
 mod menu;
+mod portal;
 mod recent;
 mod view;
 
@@ -150,7 +151,8 @@ pub(super) fn foreign_modal_open(app: &App) -> bool {
 
 pub(super) fn show_chooser(app: &mut App, spec: ChooserSpec) {
     if apps::uses_portal() {
-        launch::launch_with_portal(spec.files, app.open_with.later.clone());
+        let always_ask = matches!(spec.context, OpenWithContext::Explicit);
+        launch::launch_with_portal(spec.files, always_ask, app.open_with.later.clone());
         return;
     }
     let open_with = &mut app.open_with;

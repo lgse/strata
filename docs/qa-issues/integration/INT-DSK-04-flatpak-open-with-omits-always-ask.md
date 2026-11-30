@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-04
 title: "Inside Flatpak, `Open With…` launches the default app instead of the desktop application chooser"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -51,3 +51,10 @@ When Strata runs inside a Flatpak sandbox (`/.flatpak-info` present, so `apps::u
 - When `apps::uses_portal()` is true, call `org.freedesktop.portal.OpenURI.OpenFile` directly over the session D-Bus (`gio::DBusConnection` with `UnixFDList` for local files, and `OpenURI` for non-local URIs) passing `{"ask": always_ask, "handle_token": ...}` (and `parent_window` when available), subscribing to `org.freedesktop.portal.Request::Response`.
 - Treat portal response code `1` (user cancelled/dismissed) as non-error and stop launching remaining files in the batch; surface response code `2` or D-Bus errors via `error_dialog::show`.
 - Add a unit/mock-D-Bus test asserting `ask = true` for **Open With…** and `ask = false` for **Open**, plus silent batch termination on response `1`.
+
+## Resolution
+
+- Added `always_ask: bool` to `open_with::launch::launch_with_portal`, passing `matches!(spec.context, OpenWithContext::Explicit)` from `open_with::show_chooser` (`true` for **Open With…**, `false` for single-file activation fallback) and `false` from `open_with::menu::launch_selected_default` (multi-selection **Open**).
+- Implemented an async `org.freedesktop.portal.OpenURI` client in `crates/strata-app/src/open_with/portal/mod.rs` using `gio::DBusConnection`: local files and directories are opened off the UI thread via `gio::spawn_blocking` and sent via `OpenFile` with `gio::UnixFDList`, while non-local URIs use `OpenURI`, passing `{"handle_token": ..., "ask": always_ask}`.
+- Subscribes to `org.freedesktop.portal.Request::Response` on the predicted request object path before invoking the portal method (and re-subscribes if a portal returns a non-predicted handle path), cleans up signal subscriptions and connection-closed guards on completion/error/drop, stops remaining batch items silently on response code `1` (user cancelled), and surfaces response code `2` / D-Bus / FD errors via `error_dialog::show`.
+- Added private-`dbus-daemon` protocol and end-to-end Flatpak UI tests in `crates/strata-app/src/open_with/portal/tests.rs` and `crates/strata-app/src/open_with/tests.rs`.
