@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-06
 title: "Settings folder picker (`Import…`, `Export…`, `Default directory`) has no in-process fallback when desktop portal is absent"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -58,3 +58,10 @@ Clicking **Import…** or **Export…** in Settings → **Actions**, or **Defaul
 - Wire `settings_dialog/folder_picker.rs::pick_folder` to either use Strata's in-process floating folder chooser (`chooser::floating`) directly (matching how **Move to…** / **Copy to…** pick folders without circularly calling `org.freedesktop.portal.Desktop`, which may itself be Strata!) or fall back automatically to `chooser::floating` when `org.freedesktop.portal.Desktop` returns `ServiceUnknown` / `NameHasNoOwner` / connection errors.
 - If any portal error path remains reachable, translate D-Bus failures into a friendly localized error message rather than exposing raw `GDBus.Error:...` text.
 - Add a test exercising `pick_folder` with no session portal running, asserting the in-process folder chooser opens cleanly without an error dialog.
+
+## Resolution
+
+- Added `chooser::floating::pick_folder` to open Strata's in-process floating folder chooser for generic folder selection and deliver `Option<PathBuf>` back to the caller.
+- Replaced the raw `org.freedesktop.portal.Desktop` D-Bus client in `crates/strata-app/src/settings_dialog/folder_picker.rs` with `chooser::floating::pick_folder` (using the active local folder or `$HOME` as the initial directory and localized `"Choose"` as the accept label), matching `Move to…`, `Copy to…`, `Extract to…`, and `Send to…` without circular portal calls or raw `GDBus.Error` dialogs.
+- Routed Settings → Actions `Import…` and `Export…` (`crates/strata-app/src/settings_dialog/actions/mod.rs`) through `folder_picker::pick_folder_with_override` alongside Default directory and Global search exclusions → Browse….
+- Added behavioral tests in `crates/strata-app/src/settings_dialog/folder_picker/tests.rs` covering all four Settings folder pickers and end-to-end accept/cancel through the real in-process chooser UI with no desktop portal running.

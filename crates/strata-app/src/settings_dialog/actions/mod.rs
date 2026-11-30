@@ -3,7 +3,7 @@
 mod editor;
 mod editor_view;
 mod examples;
-pub(super) use super::folder_picker;
+use super::folder_picker;
 mod icon_chooser;
 mod readiness;
 #[cfg(test)]
@@ -18,8 +18,8 @@ use strata_core::{
     model::{ActionRuntime, ExecutionMode, MAX_ACTION_NAME_CHARS},
 };
 use strata_fs::services::{
-    ActionAvailability, ActionCatalog, ActionHandle, ActionScript, ActionWriteRequest,
-    ListenerGuard,
+    ActionAvailability, ActionCatalog, ActionHandle, ActionRegistry, ActionScript,
+    ActionStoreError, ActionWriteRequest, ListenerGuard,
 };
 
 pub(super) use view::{action_target_id, build, problem_target_id};
@@ -28,7 +28,7 @@ use crate::{
     App, custom_actions,
     error_dialog::{self, Error},
     preview,
-    slots::Later,
+    slots::{Later, WeakLater},
 };
 use editor::{EditorDraft, EditorMode, EditorSession, draft_definition, python_template};
 
@@ -417,58 +417,57 @@ pub(super) fn start_import(app: &mut App, _tx: &mut Tx) {
     let registry = custom_actions::shared_registry(app);
     let weak = app.settings_dialog.actions.later.downgrade();
     let override_result = test_pick_folder(app, &title);
-    glib::MainContext::default().spawn_local(async move {
-        let picked = match override_result {
-            Some(result) => result,
-            None => folder_picker::select_folder(title).await,
-        };
-        let path = match picked {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
+    folder_picker::pick_folder_with_override(app, title, override_result, move |app, _, picked| {
+        match picked {
+            Ok(Some(path)) => spawn_import(registry, weak, path),
+            Ok(None) => {}
             Err(message) => {
-                if let Some(later) = weak.upgrade() {
-                    later.then(move |app, _| {
-                        error_dialog::show(
-                            app,
-                            Error::new(tr("Unable to import the action"), message),
-                        );
-                        true
-                    });
-                }
-                return;
+                error_dialog::show(app, Error::new(tr("Unable to import the action"), message));
+                return true;
             }
-        };
+        }
+        false
+    });
+}
+
+fn spawn_import(registry: Rc<ActionRegistry>, weak: WeakLater<App>, path: PathBuf) {
+    glib::MainContext::default().spawn_local(async move {
         let outcome = registry.import(path).await;
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, _| match outcome {
-            Ok(id) => {
-                refresh_catalog(app);
-                tracing::info!(action = %id, "imported a custom action");
-                if !app.settings_dialog.is_open() {
-                    return false;
-                }
-                show_notice(
-                    app,
-                    tr("Action imported"),
-                    rust_i18n::t!(
-                        "“%{id}” was imported disabled. Review its script, then enable it.",
-                        id = id
-                    )
-                    .into_owned(),
-                );
-                true
-            }
-            Err(error) => {
-                error_dialog::show(
-                    app,
-                    Error::new(tr("Unable to import the action"), error.user_message()),
-                );
-                true
-            }
-        });
+        later.then(move |app, _| apply_import_outcome(app, outcome));
+        crate::host::queues::wake_pending();
     });
+}
+
+fn apply_import_outcome(app: &mut App, outcome: Result<String, ActionStoreError>) -> bool {
+    match outcome {
+        Ok(id) => {
+            refresh_catalog(app);
+            tracing::info!(action = %id, "imported a custom action");
+            if !app.settings_dialog.is_open() {
+                return false;
+            }
+            show_notice(
+                app,
+                tr("Action imported"),
+                rust_i18n::t!(
+                    "“%{id}” was imported disabled. Review its script, then enable it.",
+                    id = id
+                )
+                .into_owned(),
+            );
+            true
+        }
+        Err(error) => {
+            error_dialog::show(
+                app,
+                Error::new(tr("Unable to import the action"), error.user_message()),
+            );
+            true
+        }
+    }
 }
 
 pub(super) fn start_export(app: &mut App, id: String) {
@@ -476,48 +475,47 @@ pub(super) fn start_export(app: &mut App, id: String) {
     let registry = custom_actions::shared_registry(app);
     let weak = app.settings_dialog.actions.later.downgrade();
     let override_result = test_pick_folder(app, &title);
-    glib::MainContext::default().spawn_local(async move {
-        let picked = match override_result {
-            Some(result) => result,
-            None => folder_picker::select_folder(title).await,
-        };
-        let folder = match picked {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
+    folder_picker::pick_folder_with_override(app, title, override_result, move |app, _, picked| {
+        match picked {
+            Ok(Some(folder)) => spawn_export(registry, weak, id, folder),
+            Ok(None) => {}
             Err(message) => {
-                if let Some(later) = weak.upgrade() {
-                    later.then(move |app, _| {
-                        error_dialog::show(
-                            app,
-                            Error::new(tr("Unable to export the action"), message),
-                        );
-                        true
-                    });
-                }
-                return;
+                error_dialog::show(app, Error::new(tr("Unable to export the action"), message));
+                return true;
             }
-        };
+        }
+        false
+    });
+}
+
+fn spawn_export(registry: Rc<ActionRegistry>, weak: WeakLater<App>, id: String, folder: PathBuf) {
+    glib::MainContext::default().spawn_local(async move {
         let outcome = registry.export(id, folder).await;
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, _| match outcome {
-            Ok(target) => {
-                if !app.settings_dialog.is_open() {
-                    return false;
-                }
-                show_notice(app, tr("Action exported"), target.display().to_string());
-                true
-            }
-            Err(error) => {
-                error_dialog::show(
-                    app,
-                    Error::new(tr("Unable to export the action"), error.user_message()),
-                );
-                true
-            }
-        });
+        later.then(move |app, _| apply_export_outcome(app, outcome));
+        crate::host::queues::wake_pending();
     });
+}
+
+fn apply_export_outcome(app: &mut App, outcome: Result<PathBuf, ActionStoreError>) -> bool {
+    match outcome {
+        Ok(target) => {
+            if !app.settings_dialog.is_open() {
+                return false;
+            }
+            show_notice(app, tr("Action exported"), target.display().to_string());
+            true
+        }
+        Err(error) => {
+            error_dialog::show(
+                app,
+                Error::new(tr("Unable to export the action"), error.user_message()),
+            );
+            true
+        }
+    }
 }
 
 fn show_notice(app: &mut App, title: String, detail: String) {
