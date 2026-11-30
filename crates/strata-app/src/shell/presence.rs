@@ -39,6 +39,7 @@ pub(super) fn follow(app: &App) {
 /// Rune's visibility hook: the window went off screen, or came back.
 pub(crate) fn window_shown(app: &mut App, shown: bool, _: &mut Tx) {
     app.window.on_screen = shown;
+    app.window.settings.set_window_on_screen(shown);
     follow(app);
 }
 

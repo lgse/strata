@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
+use rune::Tx;
 use strata_core::model::ViewPreferences;
 use strata_desktop::settings::{
     ADOPTED_DEFAULT_KEYS, Commit, FinishedSave, Preferences, RunePreferences, SaveOutcome,
@@ -26,11 +27,33 @@ pub(crate) struct PendingSaveNotice {
     pub(crate) message: String,
 }
 
+impl PendingSaveNotice {
+    fn from_failure(failure: &NoticeFailure<'_>) -> Self {
+        let reason = io_error_detail(failure.error);
+        let (title, message) =
+            save_notice_text(failure.subject, failure.problem, failure.path, &reason);
+        Self {
+            title,
+            summary: save_notice_summary(),
+            message,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Streak {
+    #[default]
+    Armed,
+    /// A notice is queued for a window's next turn and has not opened yet.
+    Pending(u64),
+    Shown,
+}
+
 #[derive(Default)]
 struct NoticeStreaks {
-    settings_shown: bool,
-    folder_views_shown: bool,
-    pending: Option<PendingSaveNotice>,
+    settings: Streak,
+    folder_views: Streak,
+    next_generation: u64,
 }
 
 struct NoticeFailure<'a> {
@@ -41,38 +64,161 @@ struct NoticeFailure<'a> {
 }
 
 impl NoticeStreaks {
-    fn arm(&mut self, subject: SaveSubject) {
+    fn streak(&self, subject: SaveSubject) -> Streak {
         match subject {
-            SaveSubject::Settings => self.settings_shown = false,
-            SaveSubject::FolderViews => self.folder_views_shown = false,
+            SaveSubject::Settings => self.settings,
+            SaveSubject::FolderViews => self.folder_views,
         }
     }
 
-    fn raise(&mut self, failure: NoticeFailure<'_>) -> bool {
-        let shown = match failure.subject {
-            SaveSubject::Settings => &mut self.settings_shown,
-            SaveSubject::FolderViews => &mut self.folder_views_shown,
-        };
-        if *shown {
+    fn streak_mut(&mut self, subject: SaveSubject) -> &mut Streak {
+        match subject {
+            SaveSubject::Settings => &mut self.settings,
+            SaveSubject::FolderViews => &mut self.folder_views,
+        }
+    }
+
+    fn arm(&mut self, subject: SaveSubject) {
+        *self.streak_mut(subject) = Streak::Armed;
+    }
+
+    fn begin_pending(&mut self, subject: SaveSubject) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        *self.streak_mut(subject) = Streak::Pending(generation);
+        generation
+    }
+
+    fn complete(&mut self, subject: SaveSubject, generation: u64, can_show: bool) -> bool {
+        let streak = self.streak_mut(subject);
+        if *streak != Streak::Pending(generation) {
             return false;
         }
-        *shown = true;
-        let reason = io_error_detail(failure.error);
-        let (title, message) =
-            save_notice_text(failure.subject, failure.problem, failure.path, &reason);
-        self.pending = Some(PendingSaveNotice {
-            title,
-            summary: save_notice_summary(),
-            message,
-        });
-        true
+        *streak = if can_show {
+            Streak::Shown
+        } else {
+            Streak::Armed
+        };
+        can_show
     }
+
+    fn cancel_pending(&mut self, subject: SaveSubject, generation: u64) {
+        let streak = self.streak_mut(subject);
+        if *streak == Streak::Pending(generation) {
+            *streak = Streak::Armed;
+        }
+    }
+}
+
+struct StoreWindow {
+    id: u64,
+    later: WeakLater<App>,
+    is_chooser: bool,
+    active: bool,
+    on_screen: bool,
+}
+
+impl StoreWindow {
+    fn can_show_notice(&self) -> bool {
+        !self.is_chooser && self.on_screen && self.active && self.later.is_live()
+    }
+}
+
+struct QueuedNotice {
+    target: Later<App>,
+    subject: SaveSubject,
+    generation: u64,
+    notice: PendingSaveNotice,
+}
+
+/// Re-arms a pending streak if the target window drops before running its queued delivery.
+struct PendingNoticeGuard {
+    store: Rc<RefCell<Store>>,
+    subject: SaveSubject,
+    generation: u64,
+    completed: bool,
+}
+
+impl PendingNoticeGuard {
+    fn complete(&mut self, can_show: bool) -> bool {
+        self.completed = true;
+        self.store
+            .borrow_mut()
+            .notices
+            .complete(self.subject, self.generation, can_show)
+    }
+}
+
+impl Drop for PendingNoticeGuard {
+    fn drop(&mut self) {
+        if !self.completed
+            && let Ok(mut store) = self.store.try_borrow_mut()
+        {
+            store.notices.cancel_pending(self.subject, self.generation);
+        }
+    }
+}
+
+fn notice_target(windows: &mut Vec<StoreWindow>, preferred: Option<u64>) -> Option<Later<App>> {
+    windows.retain(|window| window.later.is_live());
+    if let Some(id) = preferred
+        && let Some(later) = windows
+            .iter()
+            .find(|window| window.id == id && window.can_show_notice())
+            .and_then(|window| window.later.upgrade())
+    {
+        return Some(later);
+    }
+    windows
+        .iter()
+        .find(|window| window.can_show_notice())
+        .and_then(|window| window.later.upgrade())
+}
+
+fn prepare_notice(
+    notices: &mut NoticeStreaks,
+    windows: &mut Vec<StoreWindow>,
+    preferred: Option<u64>,
+    failure: NoticeFailure<'_>,
+) -> Option<QueuedNotice> {
+    if notices.streak(failure.subject) != Streak::Armed {
+        return None;
+    }
+    let target = notice_target(windows, preferred)?;
+    let generation = notices.begin_pending(failure.subject);
+    let notice = PendingSaveNotice::from_failure(&failure);
+    Some(QueuedNotice {
+        target,
+        subject: failure.subject,
+        generation,
+        notice,
+    })
+}
+
+fn dispatch_notice(shared: &Rc<RefCell<Store>>, queued: QueuedNotice) {
+    let mut guard = PendingNoticeGuard {
+        store: Rc::clone(shared),
+        subject: queued.subject,
+        generation: queued.generation,
+        completed: false,
+    };
+    let notice = queued.notice;
+    queued.target.then(move |app: &mut App, tx: &mut Tx| {
+        crate::settings_dialog::deliver_save_notice(
+            app,
+            notice,
+            |can_show| guard.complete(can_show),
+            tx,
+        )
+    });
+    crate::host::queues::wake_pending();
 }
 
 struct Store {
     preferences: Preferences,
     transparency: TransparencyPreferences,
     saving: Saving,
+    notices: NoticeStreaks,
     /// Live preview pushed from any window's custom theme editor.
     theme_preview: Option<ThemePreview>,
     theme_preview_generation: u64,
@@ -81,7 +227,7 @@ struct Store {
     /// Moves with every change any window makes.
     version: u64,
     /// The windows reading the store, each by its [`Saved::id`], to be told of a change.
-    windows: Vec<(u64, WeakLater<App>)>,
+    windows: Vec<StoreWindow>,
     /// The id the next window's [`Saved`] takes.
     next: u64,
     /// Forces non-blocking async system appearance startup for this process (e.g. D-Bus service).
@@ -90,16 +236,50 @@ struct Store {
 
 impl Store {
     fn tell_others(&mut self, changed_by: u64) {
-        self.windows.retain(|(_, later)| later.is_live());
-        for (id, later) in &self.windows {
-            if *id == changed_by {
+        self.windows.retain(|window| window.later.is_live());
+        for window in &self.windows {
+            if window.id == changed_by {
                 continue;
             }
-            if let Some(later) = later.upgrade() {
+            if let Some(later) = window.later.upgrade() {
                 later.then(crate::shell::follow_another_window);
             }
         }
         crate::host::queues::wake_pending();
+    }
+
+    fn finish_save(shared: &Rc<RefCell<Store>>, window_id: u64, finished: FinishedSave) {
+        let queued = {
+            let mut store = shared.borrow_mut();
+            let outcome = store.saving.saved(finished);
+            match outcome {
+                SaveOutcome::Saved => {
+                    store.notices.arm(SaveSubject::Settings);
+                    None
+                }
+                SaveOutcome::Failed { path, error } => {
+                    tracing::warn!(%error, path = %path.display(), "unable to save the settings");
+                    let Store {
+                        notices, windows, ..
+                    } = &mut *store;
+                    prepare_notice(
+                        notices,
+                        windows,
+                        Some(window_id),
+                        NoticeFailure {
+                            subject: SaveSubject::Settings,
+                            problem: NoticeProblem::WriteFailed,
+                            path: &path,
+                            error: &error,
+                        },
+                    )
+                }
+                SaveOutcome::Superseded => None,
+            }
+        };
+        if let Some(queued) = queued {
+            dispatch_notice(shared, queued);
+        }
     }
 }
 
@@ -134,14 +314,12 @@ pub(crate) struct Saved {
     transparency: TransparencyPreferences,
     custom_themes_version: u64,
     version: u64,
-    later: Option<Later<App>>,
-    notices: NoticeStreaks,
 }
 
 impl Drop for Saved {
     fn drop(&mut self) {
         if let Ok(mut store) = self.store.try_borrow_mut() {
-            store.windows.retain(|(id, _)| *id != self.id);
+            store.windows.retain(|window| window.id != self.id);
         }
     }
 }
@@ -154,6 +332,7 @@ impl Saved {
             preferences: preferences.clone(),
             transparency: rune.transparency,
             saving,
+            notices: NoticeStreaks::default(),
             theme_preview: None,
             theme_preview_generation: 0,
             custom_themes_version: 0,
@@ -169,8 +348,6 @@ impl Saved {
             transparency: rune.transparency,
             custom_themes_version: 0,
             version: 0,
-            later: None,
-            notices: NoticeStreaks::default(),
         }
     }
 
@@ -186,16 +363,33 @@ impl Saved {
             transparency: store.transparency,
             custom_themes_version: store.custom_themes_version,
             version: store.version,
-            later: None,
-            notices: NoticeStreaks::default(),
         }
     }
 
-    pub(crate) fn report_to(&mut self, later: Later<App>) {
+    pub(crate) fn report_to(&mut self, later: Later<App>, is_chooser: bool) {
         let mut store = self.store.borrow_mut();
-        store.windows.retain(|(id, _)| *id != self.id);
-        store.windows.push((self.id, later.downgrade()));
-        self.later = Some(later);
+        store.windows.retain(|window| window.id != self.id);
+        store.windows.push(StoreWindow {
+            id: self.id,
+            later: later.downgrade(),
+            is_chooser,
+            active: true,
+            on_screen: true,
+        });
+    }
+
+    pub(crate) fn set_window_active(&self, active: bool) {
+        let mut store = self.store.borrow_mut();
+        if let Some(window) = store.windows.iter_mut().find(|window| window.id == self.id) {
+            window.active = active;
+        }
+    }
+
+    pub(crate) fn set_window_on_screen(&self, on_screen: bool) {
+        let mut store = self.store.borrow_mut();
+        if let Some(window) = store.windows.iter_mut().find(|window| window.id == self.id) {
+            window.on_screen = on_screen;
+        }
     }
 
     /// Marks this process's shared settings so system appearance discovery stays non-blocking.
@@ -343,7 +537,7 @@ impl Saved {
         store
             .windows
             .iter()
-            .filter(|(_, later)| later.is_live())
+            .filter(|window| window.later.is_live())
             .count()
     }
 
@@ -421,12 +615,11 @@ impl Saved {
         true
     }
 
-    pub(crate) fn take_notice(&mut self) -> Option<PendingSaveNotice> {
-        self.notices.pending.take()
-    }
-
     pub(crate) fn folder_views_saved(&mut self) {
-        self.notices.arm(SaveSubject::FolderViews);
+        self.store
+            .borrow_mut()
+            .notices
+            .arm(SaveSubject::FolderViews);
     }
 
     pub(crate) fn report_folder_views_problem(
@@ -435,12 +628,28 @@ impl Saved {
         path: &Path,
         error: &io::Error,
     ) -> bool {
-        self.notices.raise(NoticeFailure {
-            subject: SaveSubject::FolderViews,
-            problem,
-            path,
-            error,
-        })
+        let queued = {
+            let mut store = self.store.borrow_mut();
+            let Store {
+                notices, windows, ..
+            } = &mut *store;
+            prepare_notice(
+                notices,
+                windows,
+                Some(self.id),
+                NoticeFailure {
+                    subject: SaveSubject::FolderViews,
+                    problem,
+                    path,
+                    error,
+                },
+            )
+        };
+        let Some(queued) = queued else {
+            return false;
+        };
+        dispatch_notice(&self.store, queued);
+        true
     }
 
     pub(crate) fn store_view(&mut self, view: ViewPreferences) {
@@ -471,46 +680,66 @@ impl Saved {
 
     pub(crate) fn commit(&mut self) {
         let shared = Rc::clone(&self.store);
-        let store = &mut *shared.borrow_mut();
-        self.publish_changed(store);
-        store.tell_others(self.id);
-        let Commit { save, problem, .. } = store.saving.commit_rune(
-            &self.preferences,
-            RunePreferences {
-                transparency: self.transparency,
-            },
-        );
-        match problem {
-            Some(SaveProblem::UnreadableAtStartup { path }) => {
-                if let Some(error) = store.saving.load_failure() {
-                    self.notices.raise(NoticeFailure {
-                        subject: SaveSubject::Settings,
-                        problem: NoticeProblem::UnreadableAtStartup,
-                        path: &path,
-                        error,
-                    });
+        let (save, queued) = {
+            let store = &mut *shared.borrow_mut();
+            self.publish_changed(store);
+            store.tell_others(self.id);
+            let Commit { save, problem, .. } = store.saving.commit_rune(
+                &self.preferences,
+                RunePreferences {
+                    transparency: self.transparency,
+                },
+            );
+            let Store {
+                saving,
+                notices,
+                windows,
+                ..
+            } = store;
+            let queued = match problem {
+                Some(SaveProblem::UnreadableAtStartup { path }) => {
+                    saving.load_failure().and_then(|error| {
+                        prepare_notice(
+                            notices,
+                            windows,
+                            Some(self.id),
+                            NoticeFailure {
+                                subject: SaveSubject::Settings,
+                                problem: NoticeProblem::UnreadableAtStartup,
+                                path: &path,
+                                error,
+                            },
+                        )
+                    })
                 }
-            }
-            Some(SaveProblem::Snapshot { path, error }) => {
-                tracing::warn!(%error, path = %path.display(), "unable to save the settings");
-                self.notices.raise(NoticeFailure {
-                    subject: SaveSubject::Settings,
-                    problem: NoticeProblem::WriteFailed,
-                    path: &path,
-                    error: &error,
-                });
-            }
-            None => {}
+                Some(SaveProblem::Snapshot { path, error }) => {
+                    tracing::warn!(%error, path = %path.display(), "unable to save the settings");
+                    prepare_notice(
+                        notices,
+                        windows,
+                        Some(self.id),
+                        NoticeFailure {
+                            subject: SaveSubject::Settings,
+                            problem: NoticeProblem::WriteFailed,
+                            path: &path,
+                            error: &error,
+                        },
+                    )
+                }
+                None => None,
+            };
+            (save, queued)
+        };
+        if let Some(queued) = queued {
+            dispatch_notice(&shared, queued);
         }
         let Some(save) = save else {
             return;
         };
-        let later = self.later.clone();
+        let window_id = self.id;
         glib::MainContext::default().spawn_local(async move {
             let finished = save.finished().await;
-            if let Some(later) = later {
-                later.then(move |app: &mut App, _| crate::shell::saved(app).saved(finished));
-            }
+            Store::finish_save(&shared, window_id, finished);
         });
     }
 
@@ -522,26 +751,6 @@ impl Saved {
             strata_desktop::tabs_session::remove();
         }
         self.commit();
-    }
-
-    fn saved(&mut self, finished: FinishedSave) -> bool {
-        let outcome = self.store.borrow_mut().saving.saved(finished);
-        match outcome {
-            SaveOutcome::Saved => {
-                self.notices.arm(SaveSubject::Settings);
-                false
-            }
-            SaveOutcome::Failed { path, error } => {
-                tracing::warn!(%error, path = %path.display(), "unable to save the settings");
-                self.notices.raise(NoticeFailure {
-                    subject: SaveSubject::Settings,
-                    problem: NoticeProblem::WriteFailed,
-                    path: &path,
-                    error: &error,
-                })
-            }
-            SaveOutcome::Superseded => false,
-        }
     }
 }
 

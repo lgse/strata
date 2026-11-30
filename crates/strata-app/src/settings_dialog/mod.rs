@@ -55,6 +55,7 @@ mod theme_editor;
 mod transparency_section;
 mod updates;
 
+pub(crate) use notice::deliver as deliver_save_notice;
 pub(crate) use updates::{
     AvailableUpdate, available_update, register_window as register_updates_window,
     schedule_startup_check as schedule_startup_update_check, shutdown as shutdown_updates,
@@ -583,11 +584,10 @@ impl Part for SettingsDialog {
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        let mut changed = notice::poll(app, tx);
         if !app.settings_dialog.open {
-            changed |= updates::poll_background(app, tx);
-            return changed;
+            return updates::poll_background(app, tx);
         }
+        let mut changed = false;
         changed |= sync_open_settings(app);
         changed |= controls::search_handle().tick(app, clock, tx);
         changed |= keyboard::follow_search(app, false);

@@ -1,7 +1,7 @@
 ---
 id: SET-16
 title: "Save-failure and unreadable-settings notices are per-window and show dialogs inside chooser/inactive windows"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -51,3 +51,10 @@ In `strata-next`, `NoticeStreaks` lives per-window on `Saved` instead of process
 1. Move `NoticeStreaks` from `Saved` onto the shared `Store` in `crates/strata-app/src/settings.rs` so `arm()`, `raise()`, and `take_notice()` coordinate process-wide across all windows.
 2. In `crates/strata-app/src/settings_dialog/notice.rs:28-41` (and when queueing/delivering notices), gate modal dialog presentation on `!app.browser.is_chooser_mode() && app.window.active`; if no active browser window is available, log the error and leave the streak armed rather than marking it shown.
 3. Add multi-window and chooser-mode unit tests covering duplicate suppression across windows, cross-window re-arming after recovery, and silent-log behavior in chooser/inactive windows (`qa/sweeps/settings.md:105-106`).
+
+## Resolution
+
+- Moved `NoticeStreaks` (tracking independent `Armed` / `Pending(generation)` / `Shown` streaks for `SaveSubject::Settings` and `SaveSubject::FolderViews`) from per-window `Saved` onto the process-shared `Store` in `crates/strata-app/src/settings.rs`.
+- Tracked per-window eligibility (`is_chooser`, `active`, `on_screen`) in `Store` via `Saved::report_to`, `Saved::set_window_active` (`shell/chrome.rs`), and `Saved::set_window_on_screen` (`shell/presence.rs`), routing notices directly to an active, on-screen browser window and re-arming pending deliveries if the target window hides, loses focus, or closes before presentation.
+- Replaced unconditional `notice::poll` with gated `settings_dialog::deliver_save_notice` (`crates/strata-app/src/settings_dialog/notice.rs`) so portal file choosers and inactive or hidden windows never open save-failure modal dialogs, leave the streak armed, and never queue stale notices for later focus.
+- Added multi-window, chooser, inactive-window, hidden-window, and folder-views notice tests in `crates/strata-app/src/settings/tests.rs`.
