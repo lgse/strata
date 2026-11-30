@@ -7,11 +7,15 @@ use super::{MODULE, settings_file};
 use crate::{
     App,
     host::offscreen::Offscreen,
+    shell,
     test_support::{
         PATIENCE, send_key,
         view::{self, hosted_with},
     },
 };
+
+const COMPACT: &str = "frame_density = \"compact\"\n\
+                       browser_density = \"compact\"\n";
 
 const SAVED: &str = "frame_density = \"airy\"\n\
                      browser_density = \"custom\"\n\
@@ -182,6 +186,169 @@ fn a_sliders_change_is_saved_and_drawn_at_once() {
                     .iter()
                     .any(|text| text == "Compact · 4 px"),
                 "live value summary updates after snap"
+            );
+        },
+    );
+}
+
+fn knob_center(host: &Offscreen, key: &str) -> (f32, f32) {
+    let rect = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is drawn"))
+        .visible;
+    (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+}
+
+#[test]
+fn open_popover_sliders_sync_live_when_another_window_changes_density() {
+    hosted_with(
+        MODULE,
+        "columns",
+        COMPACT.to_owned(),
+        "density::open_popover_sliders_sync_live_when_another_window_changes_density",
+        |mut first| {
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            idle(&mut first);
+            idle(&mut second);
+
+            open_popover(&mut first);
+            open_popover(&mut second);
+            assert_eq!(drawn(&first), (0.0, 4.0));
+            assert_eq!(
+                slider(&first, "appearance-frame"),
+                (
+                    "Frame".to_owned(),
+                    "Compact · 0 px".to_owned(),
+                    [true, false]
+                )
+            );
+            assert_eq!(
+                slider(&first, "appearance-content"),
+                (
+                    "Content".to_owned(),
+                    "Compact · 4 px".to_owned(),
+                    [true, false]
+                )
+            );
+
+            // Change both Frame and Content density to Airy from Window B.
+            focus(&mut second, "appearance-frame-snap-1");
+            press(&mut second, Key::Enter);
+            focus(&mut second, "appearance-content-snap-1");
+            press(&mut second, Key::Enter);
+            assert_eq!(drawn(&second), (4.0, 8.0));
+
+            // Window A's already-open Appearance popover updates live without reopening.
+            idle(&mut first);
+            assert_eq!(drawn(&first), (4.0, 8.0));
+            assert_eq!(
+                slider(&first, "appearance-frame"),
+                ("Frame".to_owned(), "Airy · 4 px".to_owned(), [false, true])
+            );
+            assert_eq!(
+                slider(&first, "appearance-content"),
+                (
+                    "Content".to_owned(),
+                    "Airy · 8 px".to_owned(),
+                    [false, true]
+                )
+            );
+            let shown = drawn_texts(&first);
+            for expected in ["Airy · 4 px", "Airy · 8 px"] {
+                assert!(
+                    shown.iter().any(|text| text == expected),
+                    "expected live label {expected:?} in Window A: {shown:?}"
+                );
+            }
+            for stale in ["Compact · 0 px", "Compact · 4 px"] {
+                assert!(
+                    !shown.iter().any(|text| text == stale),
+                    "stale label {stale:?} remained in Window A: {shown:?}"
+                );
+            }
+
+            // Custom density steps from Window B also update Window A's open popover live.
+            focus(&mut second, "appearance-content");
+            press(&mut second, Key::Right);
+            idle(&mut first);
+            assert_eq!(drawn(&first), (4.0, 9.0));
+            assert_eq!(
+                slider(&first, "appearance-content"),
+                (
+                    "Content".to_owned(),
+                    "Custom · 9 px".to_owned(),
+                    [false, false]
+                )
+            );
+            assert!(
+                drawn_texts(&first)
+                    .iter()
+                    .any(|text| text == "Custom · 9 px"),
+                "live custom value summary updates across windows"
+            );
+        },
+    );
+}
+
+#[test]
+fn active_drag_is_not_overwritten_while_another_window_changes_density() {
+    hosted_with(
+        MODULE,
+        "columns",
+        COMPACT.to_owned(),
+        "density::active_drag_is_not_overwritten_while_another_window_changes_density",
+        |mut first| {
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            idle(&mut first);
+            idle(&mut second);
+
+            open_popover(&mut first);
+            open_popover(&mut second);
+
+            // Grab the Frame slider knob in Window A without moving it yet.
+            let (kx, ky) = knob_center(&first, "appearance-frame-knob");
+            first.runtime().pointer_move(kx, ky);
+            first.runtime().pointer_down(kx, ky);
+            idle(&mut first);
+
+            // Window B switches both densities to Airy while Window A is mid-drag on Frame.
+            focus(&mut second, "appearance-frame-snap-1");
+            press(&mut second, Key::Enter);
+            focus(&mut second, "appearance-content-snap-1");
+            press(&mut second, Key::Enter);
+            idle(&mut first);
+
+            // The non-dragged Content slider syncs immediately; the actively dragged Frame
+            // slider is not yanked away from the pointer.
+            assert_eq!(
+                slider(&first, "appearance-content"),
+                (
+                    "Content".to_owned(),
+                    "Airy · 8 px".to_owned(),
+                    [false, true]
+                )
+            );
+            assert_eq!(
+                slider(&first, "appearance-frame"),
+                (
+                    "Frame".to_owned(),
+                    "Compact · 0 px".to_owned(),
+                    [true, false]
+                )
+            );
+
+            // Releasing without moving reconciles the Frame slider with the saved preference.
+            first.runtime().pointer_up(kx, ky);
+            idle(&mut first);
+            assert_eq!(
+                slider(&first, "appearance-frame"),
+                ("Frame".to_owned(), "Airy · 4 px".to_owned(), [false, true])
+            );
+            assert!(
+                drawn_texts(&first).iter().any(|text| text == "Airy · 4 px"),
+                "released Frame slider reconciles to saved Airy label"
             );
         },
     );

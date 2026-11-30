@@ -93,8 +93,7 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     let state = &mut app.appearance.popover;
     state.open = !state.open;
     if state.open {
-        FRAME.follow_saved(app);
-        CONTENT.follow_saved(app);
+        density::follow_saved(app);
         tx.focus(SHOW_COLUMNS, tx.by_keys());
     }
     Outcome::Ran
@@ -127,11 +126,14 @@ pub(crate) fn face(app: &App) -> Face {
 }
 
 pub(super) fn follow(app: &mut App, tx: &Tx) -> bool {
-    if !app.appearance.popover.open || !focus_left(tx, BUTTON, &stops(app), &[]) {
+    if !app.appearance.popover.open {
         return false;
     }
-    close(app);
-    true
+    if focus_left(tx, BUTTON, &stops(app), &[]) {
+        close(app);
+        return true;
+    }
+    density::follow_saved(app)
 }
 
 /// Whether the List view is shown: "Customize columns…" is there only.
