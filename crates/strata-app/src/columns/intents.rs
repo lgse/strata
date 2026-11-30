@@ -292,8 +292,19 @@ fn strip_dropped(app: &mut App, dropped: Dropped, tx: &mut Tx) {
 
 fn strip_hover(app: &mut App, hover: DropHover, offer: &DropOffer, tx: &mut Tx) {
     app.columns.strip_refused = (hover == DropHover::Rejecting).then(|| offer.offers(URI_LIST));
-    if hover == DropHover::Left {
-        strip_over(app, None, tx);
+    match hover {
+        DropHover::Left => strip_over(app, None, tx),
+        DropHover::Rejecting if app.columns.strip_refused == Some(false) => {
+            strip_over(app, None, tx);
+        }
+        DropHover::Rejecting => {
+            for depth in 0..app.columns.state.len() {
+                if let Some(col) = app.columns.state.column_mut(depth) {
+                    col.collection.set_drop_over(None);
+                }
+            }
+        }
+        DropHover::Accepting => {}
     }
 }
 

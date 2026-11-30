@@ -955,11 +955,13 @@ pub(super) fn drag_over<S: 'static>(
     tx: &mut Tx,
 ) -> bool {
     let p = (sh.parts_mut)(s);
+    let before = p.state.drop_column();
     if p.state.drag_over(at) {
         tx.wake_after(std::time::Duration::ZERO);
     }
     let geo = geometry(p.state, p.look);
-    p.state.drag.hover(&geo)
+    p.state.drag.hover(&geo);
+    p.state.drop_column() != before
 }
 
 pub(super) fn blank_zone<S: 'static>(sh: &Rc<Shared<S>>) -> DropZone<S> {
@@ -1036,7 +1038,7 @@ fn drive<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, now: f64, tx: &mut Tx) -> bo
         return false;
     }
     let geo = geometry(p.state, p.look);
-    let before = p.state.drag.hovered();
+    let before = p.state.drop_column();
     let step = p.state.drag.step(now, &geo, p.look.animations);
     let strip = keys::strip(&p.state.key);
     match step.strip {
@@ -1059,7 +1061,7 @@ fn drive<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, now: f64, tx: &mut Tx) -> bo
     if step.wake {
         tx.wake_after(std::time::Duration::ZERO);
     }
-    p.state.drag.hovered() != before
+    p.state.drop_column() != before
 }
 
 /// The strip's row of columns and its blank space.

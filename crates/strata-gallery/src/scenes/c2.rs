@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col, row, text};
-use strata_components::collection::element::{Intent, LABEL, Slot};
+use strata_components::collection::element::{DropOver, Intent, LABEL, Slot};
 use strata_components::collection::keyboard::{KeySettings, Letters};
 use strata_components::collection::pointer::{ClickCount, ClickModes, PointerSettings};
 use strata_components::collection::selection::{CursorGone, Listing, SyncRule};
@@ -876,10 +876,11 @@ pub fn poll(g: &mut Gallery, t: f64, tx: &mut Tx) -> bool {
                 );
             }
             if let Some((depth, fx, fy)) = d.hold.take()
-                && let Some(c) = d.columns.column(depth)
+                && let Some(c) = d.columns.column_mut(depth)
             {
                 let v = c.collection.viewport();
                 if v.w > 0.0 {
+                    c.collection.set_drop_over(Some(DropOver::Background));
                     d.columns
                         .drag_over(Some(Point::new(v.x + v.w * fx, v.y + v.h * fy)));
                     changed = true;

@@ -7,7 +7,7 @@ use super::reveal::ColumnSpan;
 use super::sources::ColumnSources;
 use super::width::{self, Resize};
 use super::{drag_scroll::DragScroll, keys};
-use crate::collection::element::{CollectionState, viewport_path};
+use crate::collection::element::{CollectionState, DropOver, viewport_path};
 use crate::collection::keyboard::{KeyHandle, Keyboard};
 use crate::collection::marquee::Marquee;
 use crate::collection::pointer::PointerIntent;
@@ -327,9 +327,11 @@ impl ColumnsState {
         &self.autoscroll
     }
 
-    /// The column a held file drag would drop into, as of the last frame.
+    /// The column whose background a held file drag would drop into, as of the last frame.
     pub fn drop_column(&self) -> Option<usize> {
-        self.drag.pointer().and(self.drag.hovered())
+        let depth = self.drag.pointer().and(self.drag.hovered())?;
+        (self.columns.get(depth)?.collection.drop_over() == Some(DropOver::Background))
+            .then_some(depth)
     }
 
     /// Whether the pointer is on the edge of the last column (the one that meets the preview) or resizing it.
@@ -979,7 +981,8 @@ impl ColumnsState {
         self.edge_lit = None;
         self.drag.reset();
         self.strip_bar.release();
-        for c in &self.columns {
+        for c in &mut self.columns {
+            c.collection.set_drop_over(None);
             c.bar.release();
         }
     }
