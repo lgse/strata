@@ -337,3 +337,162 @@ fn sidebar_context_menu_honors_remapped_tenxer_context_menu_key() {
         },
     );
 }
+
+fn open_sibling_chooser(
+    ui: crate::startup::UiThread,
+    first: &Offscreen,
+    folder: &Path,
+) -> Offscreen {
+    use crate::{
+        chooser::source::ChooserFileSource,
+        portal::{ChooserKind, ChooserRequest},
+    };
+    let request = ChooserRequest {
+        token: "tenxer-sync-chooser".into(),
+        kind: ChooserKind::Open {
+            directory: false,
+            multiple: false,
+        },
+        title: "Open".into(),
+        accept_label: "Open".into(),
+        modal: false,
+        parent: None,
+        initial_directory: folder.to_path_buf(),
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+        parent_size_hint: None,
+    };
+    let app = App::new_chooser(
+        &ui,
+        shell::share_settings(first.app()),
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(|_| {}),
+        ),
+    );
+    let mut host = Offscreen::from_app(ui, app, (1200.0, 800.0));
+    open_location(&mut host, folder);
+    host
+}
+
+fn shortcuts_row_keys(host: &Offscreen, action: &str) -> Option<String> {
+    crate::shortcuts::row_keys(host.app(), action)
+}
+
+fn assert_sibling_tenxer_dispatch(
+    first: &mut Offscreen,
+    second: &mut Offscreen,
+    chooser: &mut Offscreen,
+) {
+    use strata_desktop::keys::{Active, Map};
+
+    let toggle = Mods {
+        ctrl: true,
+        cmd: true,
+        shift: true,
+        ..Mods::default()
+    };
+    tap(first, Key::Command('m'), toggle);
+    assert!(second.run_until(PATIENCE, |h| shell::preferences(h.app()).tenxer_mode));
+    assert!(chooser.run_until(PATIENCE, |h| shell::preferences(h.app()).tenxer_mode));
+
+    focus_key(second, crate::columns::VIEW);
+    tap(second, char_key("g"), Mods::default());
+    assert_eq!(
+        node_name(second, "footer-chord-pill").as_deref(),
+        Some("g-")
+    );
+    assert_eq!(Map::active(), Map::Tenxer);
+    assert!(!shell::live_keys(second.app()).type_to_search_active());
+    tap(second, Key::Escape, Mods::default());
+
+    focus_key(chooser, crate::columns::VIEW);
+    tap(chooser, char_key("y"), Mods::default());
+    assert_eq!(
+        node_name(chooser, "footer-flash").as_deref(),
+        Some("Not available in the file chooser")
+    );
+
+    // Exiting 10xer restores default type-to-search in Window B, then disabling type_to_search
+    // in Window A stops plain letters from opening the filter in Window B.
+    tap(first, Key::Command('m'), toggle);
+    assert!(second.run_until(PATIENCE, |h| !shell::preferences(h.app()).tenxer_mode));
+    assert!(chooser.run_until(PATIENCE, |h| !shell::preferences(h.app()).tenxer_mode));
+
+    focus_key(second, crate::columns::VIEW);
+    tap(second, char_key("a"), Mods::default());
+    assert!(!has_key(second, "footer-chord-pill"));
+    assert_eq!(Map::active(), Map::Default);
+    assert!(crate::filter::is_open(second.app()));
+
+    tap(second, Key::Escape, Mods::default());
+    assert!(!crate::filter::is_open(second.app()));
+    first.runtime().update(|app, _| {
+        shell::saved(app).change(|saved| saved.type_to_search = false);
+    });
+    assert!(second.run_until(PATIENCE, |h| !shell::preferences(h.app()).type_to_search));
+    focus_key(second, crate::columns::VIEW);
+    tap(second, char_key("a"), Mods::default());
+    assert!(!crate::filter::is_open(second.app()));
+}
+
+#[test]
+fn multi_window_tenxer_and_type_to_search_sync_updates_sibling_shortcuts_and_dispatch() {
+    crate::test_support::in_own_process(
+        &format!(
+            "{MODULE}::multi_window_tenxer_and_type_to_search_sync_updates_sibling_shortcuts_and_dispatch"
+        ),
+        &[],
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            std::fs::write(
+                file,
+                "tenxer_mode = false\ntype_to_search = true\n\n[keymap.default]\nrename = [\"F2\", \"o\"]\n",
+            )
+            .expect("settings");
+
+            let ui = crate::startup::UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, crate::startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let (_root, sub) = open_nested_folder(&mut first);
+            open_location(&mut second, &sub);
+            let mut chooser = open_sibling_chooser(ui, &first, &sub);
+
+            // Open Shortcuts Reference in Window B while type_to_search hides plain `o`.
+            focus_key(&mut second, crate::columns::VIEW);
+            tap(&mut second, Key::Function(1), Mods::default());
+            assert!(second.app().shortcuts.reference.is_open());
+            assert_eq!(shortcuts_row_keys(&second, "Rename").as_deref(), Some("F2"));
+
+            // Turning off type_to_search in Window A immediately updates Window B's Shortcuts.
+            first.runtime().update(|app, _| {
+                shell::saved(app).change(|saved| saved.type_to_search = false);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shortcuts_row_keys(h, "Rename").as_deref() == Some("F2 / o")
+                }),
+                "Window B Shortcuts Reference should show plain o once type_to_search turns off"
+            );
+
+            // Re-enabling type_to_search hides plain `o` again in Window B.
+            first.runtime().update(|app, _| {
+                shell::saved(app).change(|saved| saved.type_to_search = true);
+            });
+            assert!(
+                second.run_until(PATIENCE, |h| {
+                    shortcuts_row_keys(h, "Rename").as_deref() == Some("F2")
+                }),
+                "Window B Shortcuts Reference should hide plain O once type_to_search turns on"
+            );
+            tap(&mut second, Key::Escape, Mods::default());
+            assert!(!second.app().shortcuts.reference.is_open());
+
+            assert_sibling_tenxer_dispatch(&mut first, &mut second, &mut chooser);
+        },
+    );
+}

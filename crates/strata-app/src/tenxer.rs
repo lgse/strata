@@ -203,6 +203,9 @@ impl Part for Tenxer {
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let enabled = shell::preferences(app).tenxer_mode;
         let mut changed = false;
+        if app.tenxer.was_enabled != enabled {
+            shell::live_keys(app);
+        }
         if app.tenxer.was_enabled && !enabled {
             end_session(app, tx);
             changed = true;

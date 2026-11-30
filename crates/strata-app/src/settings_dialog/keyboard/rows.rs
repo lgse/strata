@@ -226,6 +226,7 @@ fn turn_off_typing(look: &Look, base: &str) -> El {
         .variant(ButtonVariant::Neutral)
         .on_press_tx(|app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| s.type_to_search = false);
+            shell::live_keys(app);
         })
         .build(&look.kit);
     row()
@@ -320,6 +321,7 @@ fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
         .filter(|kept| *kept != binding)
         .collect();
     shell::saved(app).change(|s| s.keymap.set_bindings(map, command, kept));
+    shell::live_keys(app);
 }
 
 fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, action: &str) -> El {
@@ -329,6 +331,7 @@ fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, act
         .on_press_tx(move |app: &mut App, tx: &mut Tx| {
             app.settings_dialog.keyboard.end_capture();
             shell::saved(app).change(|s| s.keymap.reset_binding(map, command));
+            shell::live_keys(app);
             tx.focus(add.clone(), true);
         })
         .build(&look.kit)

@@ -698,3 +698,140 @@ fn a_view_shown_later_is_rebuilt_from_the_browser_and_hears_it_from_then_on() {
         },
     );
 }
+
+fn open_chooser_sibling(
+    ui: crate::startup::UiThread,
+    first: &Offscreen,
+    folder: &std::path::Path,
+) -> Offscreen {
+    use crate::{
+        chooser::source::ChooserFileSource,
+        portal::{ChooserKind, ChooserRequest},
+    };
+    let request = ChooserRequest {
+        token: "live-keys-chooser-test".into(),
+        kind: ChooserKind::Open {
+            directory: false,
+            multiple: false,
+        },
+        title: "Open".into(),
+        accept_label: "Open".into(),
+        modal: false,
+        parent: None,
+        initial_directory: folder.to_path_buf(),
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+        parent_size_hint: None,
+    };
+    let chooser_app = App::new_chooser(
+        &ui,
+        shell::share_settings(first.app()),
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(|_| {}),
+        ),
+    );
+    Offscreen::from_app(ui, chooser_app, (1200.0, 800.0))
+}
+
+fn follow_and_snapshot_live_keys(
+    host: &mut Offscreen,
+) -> (
+    bool,
+    bool,
+    strata_desktop::keys::Map,
+    Vec<strata_desktop::keys::Binding>,
+) {
+    use strata_desktop::keys::{Active, Map, bindings::HIDDEN_FILES};
+    let mut snapshot = None;
+    host.runtime().update(|app, tx| {
+        assert!(
+            shell::follow_another_window(app, tx),
+            "sibling follows shared settings change"
+        );
+        // Inspect `app.window.keys` directly (without `shell::live_keys`) so the check
+        // fails if `follow_another_window` omits syncing `Live`.
+        let live = &app.window.keys;
+        snapshot = Some((
+            live.tenxer_mode(),
+            live.type_to_search_active(),
+            Map::active(),
+            live.keymap().bindings(Map::Default, HIDDEN_FILES).to_vec(),
+        ));
+    });
+    snapshot.expect("follow snapshot")
+}
+
+#[test]
+fn follow_another_window_syncs_live_keymap_across_browser_and_chooser_windows() {
+    use strata_desktop::keys::{
+        Binding, Key as DesktopKey, Map, Modifiers, bindings::HIDDEN_FILES,
+    };
+
+    crate::test_support::in_own_process(
+        &format!(
+            "{MODULE}::follow_another_window_syncs_live_keymap_across_browser_and_chooser_windows"
+        ),
+        &[],
+        || {
+            write_settings("tenxer_mode = false\ntype_to_search = true\n");
+            let folder = fixture();
+            let ui = crate::startup::UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, crate::startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser_sibling(ui, &first, folder.path());
+            let toggle = Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Mods::default()
+            };
+
+            // Ctrl+Shift+M in Window A immediately syncs Live keymap in Window B and Chooser.
+            press(&mut first, Key::Command('m'), toggle);
+            assert!(shell::preferences(first.app()).tenxer_mode);
+            for sibling in [&mut second, &mut chooser] {
+                let (tenxer, typing, active_map, _) = follow_and_snapshot_live_keys(sibling);
+                assert!(tenxer, "sibling Live.tenxer_mode follows 10xer toggle");
+                assert!(
+                    !typing,
+                    "sibling Live.type_to_search_active clears in 10xer"
+                );
+                assert_eq!(active_map, Map::Tenxer);
+            }
+
+            // Leaving 10xer, toggling type_to_search, and remapping a key sync before view().
+            let remapped = Binding::new(DesktopKey::from_char('j'), Modifiers::CONTROL_MASK);
+            press(&mut first, Key::Command('m'), toggle);
+            act(&mut first, move |app, _| {
+                shell::saved(app).change(move |saved| {
+                    saved.type_to_search = false;
+                    saved
+                        .keymap
+                        .set_bindings(Map::Default, HIDDEN_FILES, vec![remapped]);
+                });
+            });
+            for sibling in [&mut second, &mut chooser] {
+                let (tenxer, typing, active_map, bindings) = follow_and_snapshot_live_keys(sibling);
+                assert!(!tenxer, "sibling Live.tenxer_mode clears on exit");
+                assert!(!typing, "sibling Live.type_to_search_active follows off");
+                assert_eq!(active_map, Map::Default);
+                assert_eq!(bindings, vec![remapped]);
+            }
+
+            // Re-enabling type_to_search in Window A immediately syncs to sibling Live instances.
+            act(&mut first, |app, _| {
+                shell::saved(app).change(|saved| saved.type_to_search = true);
+            });
+            for sibling in [&mut second, &mut chooser] {
+                let (tenxer, typing, active_map, _) = follow_and_snapshot_live_keys(sibling);
+                assert!(!tenxer);
+                assert!(typing, "sibling Live.type_to_search_active follows on");
+                assert_eq!(active_map, Map::Default);
+            }
+        },
+    );
+}
