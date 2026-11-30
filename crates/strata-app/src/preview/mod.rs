@@ -544,11 +544,8 @@ pub(crate) fn owns_focus(app: &App) -> bool {
 }
 
 /// Whether focus is currently inside a preview drawer showing an entry from column `depth`.
-pub(crate) fn owns_focus_for_depth(app: &App, depth: usize, focused: Option<&str>) -> bool {
-    app.preview.drawer.is_open()
-        && app.preview.current_depth == Some(depth)
-        && (owns_focus(app)
-            || focused.is_some_and(|key| key == "preview" || key.starts_with("preview-")))
+pub(crate) fn owns_focus_for_depth(app: &App, depth: usize, tx: &Tx) -> bool {
+    app.preview.current_depth == Some(depth) && preview_owns_focus(app, tx)
 }
 
 /// Whether the preview drawer is currently open.

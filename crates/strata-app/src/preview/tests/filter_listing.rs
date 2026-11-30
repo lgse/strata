@@ -663,3 +663,85 @@ fn route_eyebrow_shows_in_results_and_returns_to_folder_on_clear() {
         },
     );
 }
+
+#[test]
+fn leaving_preview_focus_closes_columns_filter_on_the_same_turn() {
+    hosted(
+        MODULE,
+        "filter_listing::leaving_preview_focus_closes_columns_filter_on_the_same_turn",
+        |mut host| {
+            START_DECODER.set(Some(ten_second_video));
+            let provider = Recorded::default();
+            install(&mut host, &provider);
+            disable_thumbnails_and_auto_preview(&mut host);
+            let folder = listed_with(
+                &mut host,
+                &[
+                    ("alpha_1.mp4", MP4),
+                    ("alpha_2.mp4", MP4),
+                    ("beta_1.mp4", MP4),
+                ],
+            );
+            probed(&mut host, &["alpha_1.mp4", "alpha_2.mp4", "beta_1.mp4"]);
+
+            let alpha_1 = Location::local(folder.path().join("alpha_1.mp4"));
+            select(&mut host, &alpha_1);
+            open_filter(&mut host, "alpha", 2);
+
+            select(&mut host, &alpha_1);
+            focus_view(&mut host);
+            space(&mut host);
+            answer_media(&mut host, &provider, 0, "alpha_1.mp4", "video/mp4", false);
+
+            let first_in_results = Position {
+                index: 1,
+                count: 2,
+                results: true,
+            };
+            wait_media(
+                &mut host,
+                |s| s.clip().position == Some(first_in_results),
+                "1 of 2 in results",
+            );
+
+            // Moving focus into the preview keeps the Columns filter open and sets cached owns_focus.
+            host.runtime().update(|_: &mut App, tx: &mut Tx| {
+                tx.focus(format!("{MEDIA_KEY}-frame"), true);
+            });
+            while host.turn() {}
+            assert!(crate::preview::owns_focus(host.app()));
+            assert!(filter::is_open(host.app()));
+
+            // Leaving the preview to the sidebar must close the Columns filter on the first
+            // poll after focus moves, even though Filter::poll runs before Preview::poll
+            // updates cached owns_focus. (Frame 1 applies tx.focus; Frame 2 runs Filter::poll.)
+            host.runtime().update(|_: &mut App, tx: &mut Tx| {
+                tx.focus("sidebar-place-home", true);
+            });
+            host.runtime().frame(0.0);
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("sidebar-place-home"),
+                "focus moved to the sidebar"
+            );
+            host.runtime().frame(0.0);
+            assert!(
+                !filter::is_open(host.app()),
+                "moving focus out of preview must close the Columns filter on the first poll"
+            );
+
+            while host.turn() {}
+            let first_in_folder = Position {
+                index: 1,
+                count: 3,
+                results: false,
+            };
+            wait_media(
+                &mut host,
+                |s| s.clip().position == Some(first_in_folder),
+                "1 of 3 in folder after filter blurs closed",
+            );
+            assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
+        },
+    );
+}
