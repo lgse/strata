@@ -185,6 +185,16 @@ impl UpdatesState {
         self.method.unwrap_or(UpdateMethod::InPlace)
     }
 
+    #[cfg(test)]
+    pub(in crate::settings_dialog) fn set_test_install(
+        &mut self,
+        method: UpdateMethod,
+        managed: Option<ManagedInstall>,
+    ) {
+        self.method = Some(method);
+        self.managed_override = Some(managed);
+    }
+
     pub(super) fn managed(&self) -> Option<&ManagedInstall> {
         #[cfg(test)]
         if let Some(override_val) = &self.managed_override {

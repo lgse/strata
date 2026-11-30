@@ -28,7 +28,7 @@ use super::{
 use crate::{
     buttons,
     settings_dialog::controls::{
-        ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, control_border,
+        ChoiceOption, ChoiceSpec, DISABLED_OPACITY, PageCtx, RowSpec, choice_menu, control_border,
         first_section_heading, group_card, option_row, section_heading, switch_row,
     },
     shell,
@@ -152,7 +152,7 @@ fn channel_row(
     }
     let look = &app.look;
     let kit = &look.kit;
-    let copy = col()
+    let mut copy = col()
         .min_w(0.0)
         .gap(3.0)
         .child(
@@ -165,7 +165,10 @@ fn channel_row(
                 .color(kit.c.text_muted)
                 .wrap(),
         );
-    let mut line = if ctx.layout.compact_content {
+    if disabled {
+        copy = copy.layer_opacity(DISABLED_OPACITY);
+    }
+    let line = if ctx.layout.compact_content {
         col()
             .w_full()
             .min_w(0.0)
@@ -185,9 +188,6 @@ fn channel_row(
             .child(copy.grow(1.0))
             .child(menu)
     };
-    if disabled {
-        line = line.layer_opacity(0.45);
-    }
     ctx.search.row(app, look, "channel", line)
 }
 
