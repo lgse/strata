@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-04
 title: "Settings → Actions `PROBLEMS` error text overflows card border and window edge"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -80,3 +80,9 @@ In Settings → **Actions**, broken custom-action error messages under **PROBLEM
 
 - In `crates/strata-app/src/settings_dialog/actions/view.rs:384-395`, add `.min_w(0.0).grow(1.0)` to `text(line).wrap()` (or switch the outer container from `row()` to `col().w_full()` and give the text `.w_full()`).
 - Add a headless layout test with a long `ActionLoadFailure` message asserting that the rendered label's right edge stays strictly inside `settings-action-problem-<dir>`'s right edge and wraps across multiple lines.
+
+## Resolution
+
+- Switched `problem_row` in `crates/strata-app/src/settings_dialog/actions/view.rs` to `col().w_full().min_w(0.0)` and constrained its error label with `.w_full().min_w(0.0).wrap_anywhere()` so both multi-word validation messages and long unbroken tokens wrap cleanly within the `PROBLEMS` card bounds across desktop and narrow widths while preserving `settings-action-problem-<directory>` and the Settings search highlight wrapper.
+- Updated `action_row`'s summary label in `crates/strata-app/src/settings_dialog/actions/view.rs` with `.w_full().min_w(0.0).wrap_anywhere()` so long unbroken unavailable executable tokens also wrap cleanly inside the row without overflowing into adjacent controls.
+- Added `problem_and_action_rows_wrap_long_messages_and_tokens_inside_card_bounds` in `crates/strata-app/src/settings_dialog/actions/tests.rs`.
