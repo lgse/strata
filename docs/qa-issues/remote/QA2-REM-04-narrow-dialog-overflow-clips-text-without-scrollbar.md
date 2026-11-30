@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-04
 title: "Narrow-window overflow in Verify server identity and Connect to server clips warning/error text with no visible scrollbar"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass2
@@ -52,3 +52,7 @@ When `StrataDialog` bodies overflow vertically in narrow or short windows (e.g.,
 
 1. Attach a `strata_components::scroll::Bar` (e.g., via an internal or keyed `Bar` handle / Rune scroll-bar component) to `StrataDialog`'s `{key}-body` scroll container in `crates/strata-components/src/dialog/action.rs:448-466` so any overflowing `StrataDialog` automatically renders a visible scrollbar when `content_height > viewport_height` (and also consider adding bottom padding `.pb(space.sm)` inside the scroll child so the last control isn't flush with the footer edge).
 2. Add a visual/layout test in `crates/strata-components/src/dialog/` verifying that an overflowing `StrataDialog` exposes and renders its scrollbar indicator when constrained to a short viewport (e.g., `420×360`).
+
+## Resolution
+
+Attached a `strata_components::scroll::Bar` overlay (`BarMode::Always`, styled via `BarLook::app(look)` and persisted per `(runtime_id, dialog_key)` with automatic unmounted pruning) to `StrataDialog`'s `{key}-body` scroll container (`crates/strata-components/src/dialog/action.rs`). Any overflowing `StrataDialog` body now renders a visible, draggable, wheel-forwarding scrollbar (`{key}-body-scrollbar`) whenever content overflows its viewport and keeps it hidden when content fits. Moved `space.sm` of vertical spacing from the footer's top padding into the body's bottom padding so bottom controls stay clear of the scroll clip edge without increasing non-overflowing dialog height. Added behavioral regression tests in `crates/strata-components/src/dialog/tests.rs`.
