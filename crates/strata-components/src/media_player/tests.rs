@@ -586,32 +586,67 @@ fn an_error_turns_play_off() {
 // A host with no `on_intent`, polling in the documented order: advance, tick, drain.
 
 mod host {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::time::Duration;
 
-    use rune::{Cx, El, Env, Runtime, Tx};
+    use rune::{Cx, DragItem, El, Env, Runtime, Tx};
     use strata_kit::look::Look;
 
     use super::super::*;
+    use crate::contract::{
+        Dnd, DragSource, EntryId,
+        dnd::{DragPayload, ElementKey},
+    };
+
+    type DragLog = Rc<RefCell<Vec<(String, Vec<String>)>>>;
 
     pub(super) struct Host {
         pub(super) media: MediaState,
         pub(super) clock: FakeClock,
         pub(super) look: Look,
+        pub(super) drag_uri: Option<String>,
+        pub(super) started_drags: DragLog,
+        pub(super) handed_off: Vec<Option<Duration>>,
     }
 
     fn view(h: &Host, cx: &mut Cx<Host>) -> El {
-        MediaPlayer::new(
+        let mut player = MediaPlayer::new(
             &h.media,
             |h: &mut Host| &mut h.media,
             |h: &mut Host| &mut h.media.viewport,
-        )
-        .build(&h.look, cx)
+        );
+        if h.drag_uri.is_some() {
+            let log = Rc::clone(&h.started_drags);
+            let dnd = Dnd::custom_keyed(
+                |el, _, _| el,
+                move |el: El, key: &ElementKey, source: DragSource<Host>| {
+                    let log = Rc::clone(&log);
+                    let key_name = key.key().to_owned();
+                    el.key(key.key()).drag_out(move |h: &Host| {
+                        let payload = source.payload(h)?;
+                        log.borrow_mut()
+                            .push((key_name.clone(), payload.uris.clone()));
+                        Some(DragItem::new().text(payload.uris.join("\n")))
+                    })
+                },
+            );
+            let source = DragSource::new(|h: &Host| {
+                let uri = h.drag_uri.clone()?;
+                Some(DragPayload::new(vec![EntryId::new(1)], vec![uri]))
+            });
+            player = player.drag_source(dnd, source);
+        }
+        player.build(&h.look, cx)
     }
 
     fn poll(h: &mut Host, t: f64, tx: &mut Tx) -> bool {
         h.clock.advance(t);
         let changed = h.media.tick(&h.clock, t, tx);
         for i in h.media.drain_intents() {
+            if let MediaIntent::HandOff { at } = i {
+                h.handed_off.push(at);
+            }
             h.clock.apply(&i);
         }
         changed
@@ -635,6 +670,9 @@ mod host {
             media,
             clock,
             look: Look::fallback(false),
+            drag_uri: None,
+            started_drags: Rc::new(RefCell::new(Vec::new())),
+            handed_off: Vec::new(),
         };
         let mut rt = Runtime::new(host, view, (640.0, 480.0), Env::new(false, 1.0));
         rt.poll = Some(poll);
@@ -642,6 +680,31 @@ mod host {
             rt.frame(DT);
         }
         rt
+    }
+
+    pub(super) fn drag_across(rt: &mut Runtime<Host>, from: (f32, f32), by: (f32, f32)) {
+        rt.pointer_move(from.0, from.1);
+        rt.pointer_down(from.0, from.1);
+        rt.frame(DT);
+        for i in 1..=5 {
+            let t = i as f32 / 5.0;
+            rt.pointer_move(from.0 + by.0 * t, from.1 + by.1 * t);
+            rt.frame(DT);
+        }
+        rt.pointer_up(from.0 + by.0, from.1 + by.1);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+    }
+
+    pub(super) fn click_at(rt: &mut Runtime<Host>, at: (f32, f32)) {
+        rt.pointer_move(at.0, at.1);
+        rt.pointer_down(at.0, at.1);
+        rt.frame(DT);
+        rt.pointer_up(at.0, at.1);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
     }
 
     pub(super) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
@@ -1227,4 +1290,143 @@ fn promote_to_video_switches_audio_view_clears_audio_state_and_requests_storyboa
     });
     anim.promote_to_video();
     assert_eq!(anim.clip().kind, MediaKind::Animation);
+}
+
+#[test]
+fn video_frame_drag_source_starts_drag_while_preserving_clicks_handoff_and_controls() {
+    let mut rt = host::mount();
+    rt.state.drag_uri = Some("file:///tmp/clip.mp4".into());
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "clip.mp4".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_frame(Some([640, 360]));
+    rt.invalidate();
+    for _ in 0..10 {
+        rt.frame(host::DT);
+    }
+
+    let frame = host::rect(&rt, "media-frame");
+    let center = (frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0);
+
+    // Dragging past threshold initiates a file drag from `media-frame` without toggling playback.
+    assert!(!rt.state.media.playing());
+    host::drag_across(&mut rt, center, (40.0, 0.0));
+    assert_eq!(
+        *rt.state.started_drags.borrow(),
+        vec![("media-frame".into(), vec!["file:///tmp/clip.mp4".into()])],
+        "dragging past threshold starts file drag on video frame"
+    );
+    assert!(
+        !rt.state.media.playing(),
+        "dragging video frame must not toggle playback"
+    );
+
+    // Single click toggles play/pause without starting a drag; Enter on the focused frame hands off.
+    host::click_at(&mut rt, center);
+    assert!(rt.state.media.playing(), "single click starts playback");
+    assert_eq!(rt.state.started_drags.borrow().len(), 1);
+    rt.key(key(Key::Enter, Mods::default()));
+    for _ in 0..6 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.playing(), "Enter handoff pauses playback");
+    assert_eq!(rt.state.handed_off.len(), 1, "Enter triggers HandOff");
+
+    // Double-click within slop toggles twice without falsely starting a drag.
+    host::click_at(&mut rt, center);
+    host::click_at(&mut rt, center);
+    assert!(!rt.state.media.playing());
+    assert_eq!(rt.state.started_drags.borrow().len(), 1);
+
+    // Timeline scrubbing and volume dragging remain unaffected and never start a file drag.
+    let timeline = host::rect(&rt, "media-timeline");
+    let tl_start = (
+        timeline[0] + timeline[2] * 0.2,
+        timeline[1] + timeline[3] / 2.0,
+    );
+    host::drag_across(&mut rt, tl_start, (timeline[2] * 0.5, 0.0));
+    assert!(
+        rt.state.clock.position() >= secs(65),
+        "timeline drag seeks cleanly: {:?}",
+        rt.state.clock.position()
+    );
+    let volume = host::rect(&rt, "media-volume");
+    let vol_start = (volume[0] + volume[2] * 0.6, volume[1] + volume[3] / 2.0);
+    host::drag_across(&mut rt, vol_start, (-volume[2] * 0.4, 0.0));
+    assert!(
+        rt.state.media.volume() < 0.4,
+        "volume drag adjusts volume cleanly: {}",
+        rt.state.media.volume()
+    );
+    assert_eq!(
+        rt.state.started_drags.borrow().len(),
+        1,
+        "timeline and volume controls must never start file drags"
+    );
+}
+
+#[test]
+fn animation_frame_drags_out_and_audio_surface_does_not() {
+    let mut rt = host::mount();
+    rt.state.drag_uri = Some("file:///tmp/anim.gif".into());
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Animation,
+        name: "anim.gif".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_frame(Some([200, 150]));
+    rt.invalidate();
+    for _ in 0..10 {
+        rt.frame(host::DT);
+    }
+
+    let frame = host::rect(&rt, "media-frame");
+    let center = (frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0);
+    host::drag_across(&mut rt, center, (40.0, 0.0));
+    assert_eq!(
+        *rt.state.started_drags.borrow(),
+        vec![("media-frame".into(), vec!["file:///tmp/anim.gif".into()])],
+        "dragging animation frame initiates file drag"
+    );
+    assert!(
+        !rt.state.media.playing(),
+        "dragging animation frame must not toggle playback"
+    );
+
+    host::click_at(&mut rt, center);
+    assert!(
+        rt.state.media.playing(),
+        "clicking animation frame toggles playback"
+    );
+    assert_eq!(rt.state.started_drags.borrow().len(), 1);
+
+    // Audio view does not attach the media frame drag source.
+    rt.state.drag_uri = Some("file:///tmp/song.mp3".into());
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Audio,
+        name: "song.mp3".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_art(Some(Art {
+        id: 1,
+        pixels: rune::Pixels::new(),
+        size: [128, 128],
+    }));
+    rt.invalidate();
+    for _ in 0..10 {
+        rt.frame(host::DT);
+    }
+    let art = host::rect(&rt, "media-art-1");
+    host::drag_across(
+        &mut rt,
+        (art[0] + art[2] / 2.0, art[1] + art[3] / 2.0),
+        (40.0, 0.0),
+    );
+    assert_eq!(
+        rt.state.started_drags.borrow().len(),
+        1,
+        "dragging audio view must not initiate a file drag"
+    );
 }

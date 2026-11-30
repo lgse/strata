@@ -860,6 +860,7 @@ pub(super) fn build_view(media: &MediaViewer, app: &App, cx: &mut Cx<App>) -> El
     MediaPlayer::new(&media.state, media_mut, viewport_mut)
         .key(MEDIA_KEY)
         .video(&media.pixels)
+        .drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source())
         .on_intent(|app: &mut App, intent, tx| {
             apply(app, intent, tx);
         })

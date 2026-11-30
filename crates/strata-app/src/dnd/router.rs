@@ -38,6 +38,7 @@ struct Core {
     in_window: RefCell<Option<InWindowDrag>>,
     serial: Cell<u64>,
     swallow_until_up: Cell<bool>,
+    source_pressed: Cell<Option<[f32; 2]>>,
 }
 
 impl Default for Wiring {
@@ -56,6 +57,7 @@ impl Wiring {
             in_window: RefCell::new(None),
             serial: Cell::new(0),
             swallow_until_up: Cell::new(false),
+            source_pressed: Cell::new(None),
         }))
     }
 
@@ -187,7 +189,6 @@ impl Wiring {
             wiring: self.clone(),
             key: key.key().to_owned(),
             source,
-            pressed: Cell::new(None),
         };
         el.key(key.key())
             .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| offscreen.on_drag(app, d, tx))
@@ -657,7 +658,6 @@ struct OffscreenSource {
     wiring: Wiring,
     key: String,
     source: DragSource<App>,
-    pressed: Cell<Option<[f32; 2]>>,
 }
 
 impl OffscreenSource {
@@ -665,11 +665,11 @@ impl OffscreenSource {
         match d.phase {
             Phase::Down => {
                 self.wiring.arm();
-                self.pressed.set(Some(d.window_point()));
+                self.wiring.0.source_pressed.set(Some(d.window_point()));
             }
             Phase::Move => self.moved(app, d, tx),
             Phase::Up => {
-                self.pressed.set(None);
+                self.wiring.0.source_pressed.set(None);
                 self.wiring.release(app, d, tx);
             }
         }
@@ -702,7 +702,9 @@ impl OffscreenSource {
 
     fn past_slop(&self, d: &Drag) -> bool {
         let [wx, wy] = d.window_point();
-        self.pressed
+        self.wiring
+            .0
+            .source_pressed
             .get()
             .is_some_and(|[sx, sy]| (wx - sx).abs().max((wy - sy).abs()) > SOURCE_SLOP)
     }

@@ -97,7 +97,9 @@ impl TailProbe {
 
 impl InWindowDrag {
     fn started_in_preview(&self) -> bool {
-        self.source_key == "preview-handle" || self.source_key.ends_with("-picture")
+        self.source_key == "preview-handle"
+            || self.source_key.ends_with("-picture")
+            || self.source_key == "preview-media-frame"
     }
 
     fn started_in_single_pane(&self) -> bool {

@@ -10,6 +10,7 @@ use super::data::{Details, MediaKind};
 use super::state::MediaState;
 use super::time;
 use super::{Emit, commit_after};
+use crate::contract::{Dnd, DragSource};
 use crate::viewers::layout::{self, Areas};
 use crate::viewers::viewport::{Interaction, Viewport, ViewportState};
 
@@ -36,11 +37,22 @@ pub(crate) fn video<S: 'static>(
     emit: Emit<S>,
     key: &str,
     pixels: Option<&Pixels>,
+    drag: Option<(Dnd<S>, DragSource<S>)>,
     plain: bool,
     look: &Look,
     cx: &mut Cx<S>,
 ) -> El {
-    let content = frame(st, access, viewport, emit.clone(), key, pixels, look, cx);
+    let content = frame(
+        st,
+        access,
+        viewport,
+        emit.clone(),
+        key,
+        pixels,
+        drag,
+        look,
+        cx,
+    );
     let aspect = st.aspect().unwrap_or(DEFAULT_ASPECT);
     if plain {
         // Strata's plain media shows no title, and a GIF's bar is its play toggle alone.
@@ -165,6 +177,7 @@ fn frame<S: 'static>(
     emit: Emit<S>,
     key: &str,
     pixels: Option<&Pixels>,
+    drag: Option<(Dnd<S>, DragSource<S>)>,
     look: &Look,
     cx: &mut Cx<S>,
 ) -> El {
@@ -180,8 +193,9 @@ fn frame<S: 'static>(
         MediaKind::Video => st.labels().video_frame.clone(),
         MediaKind::Audio | MediaKind::Plain | MediaKind::Animation => String::new(),
     };
+    let frame_key = format!("{key}-frame");
     let mut frame = el()
-        .key(format!("{key}-frame"))
+        .key(frame_key.clone())
         .label(name)
         .w_full()
         .h_full()
@@ -204,6 +218,9 @@ fn frame<S: 'static>(
         })
         .on_key(frame_keys(access, emit, format!("{key}-play")))
         .child(surface);
+    if let Some((dnd, source)) = drag {
+        frame = dnd.drag_source_keyed(frame, frame_key, source);
+    }
     if st.stand_in_shown() {
         let mut stand_in = el()
             .key(format!("{key}-stand-in"))
