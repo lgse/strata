@@ -49,7 +49,7 @@ pub struct RowState {
     pub provisional: bool,
     /// The cursor's entry.
     pub cursor: bool,
-    /// The cursor's entry, with the cursor outline showing (keyboard mode, active column).
+    /// The cursor's entry, with the cursor outline showing (keyboard mode, active column, focused).
     pub cursor_shown: bool,
     /// A drag hovering the collection would drop on this folder.
     pub drop_target: bool,

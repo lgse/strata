@@ -160,10 +160,15 @@ impl Part for Columns {
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+        let focused = tx.focused() == Some(VIEW) && !crate::preview::owns_focus(app);
+        let focus_changed = app.columns.state.focused() != focused;
+        if focus_changed {
+            app.columns.state.set_focused(focused);
+        }
         let said = app.columns.watch_surface(clock, tx);
         let pruned = thumbs::poll(app, clock, tx);
         fills::poll(app, clock, tx);
-        view(app).tick(app, clock, tx) | said | pruned | redate(app, clock, tx)
+        view(app).tick(app, clock, tx) | said | pruned | redate(app, clock, tx) | focus_changed
     }
 }
 

@@ -461,6 +461,14 @@ impl Viewer {
 
     pub(super) fn poll(&mut self, clock: f64, look: &Look, tx: &mut Tx) -> bool {
         match self {
+            Self::Archive(archive) => {
+                let focused = tx.focused() == Some(archive::ARCHIVE_KEY);
+                let changed = archive.coll.focused() != focused;
+                if changed {
+                    archive.coll.set_focused(focused);
+                }
+                changed
+            }
             Self::Code(code) => code.poll(tx),
             Self::Document(doc) => doc.poll(clock, look, tx),
             _ => false,

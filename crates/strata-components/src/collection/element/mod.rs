@@ -689,8 +689,12 @@ impl<S: 'static> Collection<S> {
                 });
         }
         if !cfg.keys_by_host {
+            let focus_cfg = cfg.clone();
             root = root
                 .focusable(true)
+                .on_focus_change(move |s: &mut S, focused, tx| {
+                    route::on_focus_change(&focus_cfg, s, focused, tx);
+                })
                 .on_key(move |s: &mut S, e, tx| route::on_key(&key_cfg, s, e, tx) != KeyTaken::No);
         }
         if let Some(name) = &cfg.name {

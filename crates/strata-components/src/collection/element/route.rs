@@ -585,6 +585,21 @@ pub(crate) enum KeyTaken {
     ByController,
 }
 
+/// `on_focus_change` on a self-focusable container.
+pub(super) fn on_focus_change<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    focused: bool,
+    tx: &mut Tx,
+) {
+    let st = (cfg.get_mut)(s).1;
+    if st.focused == focused {
+        tx.live_only();
+    } else {
+        st.focused = focused;
+    }
+}
+
 /// `on_key` on the container: the host's hook, then the controllers.
 pub(super) fn on_key<S: 'static>(
     cfg: &Rc<Config<S>>,

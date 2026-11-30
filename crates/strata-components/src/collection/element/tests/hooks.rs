@@ -251,3 +251,82 @@ fn the_viewport_hears_wheels_first_and_scrolls_those_it_leaves() {
         "a wheel left to it scrolls"
     );
 }
+
+fn paints_row_focus_outline<S: 'static>(rt: &Runtime<S>, row_key: &str) -> bool {
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(row_key))
+        .unwrap_or_else(|| panic!("row `{row_key}` must be mounted"));
+    let [rx, ry, rw, rh] = row.rect;
+    rt.instances.iter().any(|inst| {
+        inst.params[1] == rune::render::KIND_RECT
+            && inst.fill[3] == 0.0
+            && inst.border[3] > 0.5
+            && inst.rect[0] >= rx - 1.0
+            && inst.rect[1] >= ry - 1.0
+            && inst.rect[0] + inst.rect[2] <= rx + rw + 1.0
+            && inst.rect[1] + inst.rect[3] <= ry + rh + 1.0
+    })
+}
+
+#[test]
+fn cursor_focus_ring_paints_only_while_collection_owns_focus() {
+    let mut state = host(6);
+    state.coll.controllers.keyboard = Some(Box::new(crate::collection::keyboard::Keyboard::new(
+        crate::collection::keyboard::KeyHandle::default(),
+    )));
+    let mut rt = Runtime::new(
+        state,
+        |s: &Host, _: &mut Cx<Host>| {
+            let list = Collection::new(
+                "list",
+                |s: &Host| (&s.src as &dyn EntrySource, &s.coll),
+                |s: &mut Host| (&s.src as &dyn EntrySource, &mut s.coll),
+                |s: &Host| &s.look,
+                |_: &Host| 1,
+            );
+            rune::col()
+                .size(W, H)
+                .child(rune::el().key("other").size(W, 24.0).focusable(true))
+                .child(rune::col().w(W).h(H - 24.0).child(list.build(s)))
+        },
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Unfocused mount never paints a cursor focus ring even if keyboard_moved() is called.
+    rt.update(|s, _| {
+        s.coll
+            .selection
+            .move_cursor(&s.src, 0, crate::collection::selection::AnchorRule::Keep);
+        s.coll.keyboard_moved();
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.coll.focused());
+    assert!(!rt.state.coll.cursor_shown());
+    assert!(!paints_row_focus_outline(&rt, "row-0"));
+
+    // Focusing the collection enables the bright cursor ring.
+    rt.update(|_, tx| tx.focus("list", true));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.coll.focused());
+    assert!(rt.state.coll.cursor_shown());
+    assert!(paints_row_focus_outline(&rt, "row-0"));
+
+    // Moving keyboard focus to a sibling clears cursor_shown and removes the painted outline.
+    rt.update(|_, tx| tx.focus("other", true));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.coll.focused());
+    assert!(!rt.state.coll.cursor_shown());
+    assert!(!paints_row_focus_outline(&rt, "row-0"));
+
+    // Returning focus restores cursor_shown and repaints the outline immediately.
+    rt.update(|_, tx| tx.focus("list", true));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.coll.focused());
+    assert!(rt.state.coll.cursor_shown());
+    assert!(paints_row_focus_outline(&rt, "row-0"));
+}
