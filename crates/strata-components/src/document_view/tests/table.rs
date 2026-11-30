@@ -917,3 +917,283 @@ fn rectangular_cell_range_drag_shift_click_escape_and_tsv_copy() {
         Some("Lead paragraph\n")
     );
 }
+
+#[test]
+fn variable_height_rows_keep_exact_hit_testing_after_resort_and_resize() {
+    let long_wrap = "Long wrapping multi-line description that spans several visual lines inside a narrow column to exercise variable row heights.";
+    let mut rt = runtime(vec![table(&[
+        &["Key", "Group", "Notes"],
+        &["01-top", "0", "top"],
+        &["02-mid", "1", long_wrap],
+        &["03-mid", "1", "short"],
+        &["04-end", "2", "end"],
+    ])]);
+    rt.poll = Some(host_poll);
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    let r0_before = rect(&rt, "doc-u0/r0c0");
+    let r3_before = rect(&rt, "doc-u0/r3c0");
+
+    // Sort by Notes desc then Group asc -> swaps middle rows 1 & 2 while
+    // row 0 ("01-top") and row 3 ("04-end") keep their exact geometry.
+    header_click(&mut rt, 0, 2);
+    header_click(&mut rt, 0, 2);
+    header_click(&mut rt, 0, 1);
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![1, 3, 2, 4]));
+
+    let r0_after = rect(&rt, "doc-u0/r0c0");
+    let r3_after = rect(&rt, "doc-u0/r3c0");
+    assert!((r0_after[1] - r0_before[1]).abs() <= 0.5);
+    assert!((r3_after[1] - r3_before[1]).abs() <= 0.5);
+
+    // Drag across unchanged row 0 -> unchanged row 3 must hit rows 0..=3, not snap to middle rows.
+    let from = mid(rect(&rt, "doc-u0/r0c0"));
+    let to = mid(rect(&rt, "doc-u0/r3c1"));
+    drag(&mut rt, from, to);
+    assert_eq!(
+        rt.state.doc.table_selected_range(0),
+        Some(CellRange {
+            top: 0,
+            left: 0,
+            bottom: 3,
+            right: 1,
+        })
+    );
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("01-top\t0\n03-mid\t1\n02-mid\t1\n04-end\t2")
+    );
+
+    // Resize column 0 while keeping row 0 & row 3 bounds valid; drag on row 0 alone (col 0..=1).
+    let handle0 = mid(rect(&rt, "doc-u0/doc-u0-th0-resize"));
+    drag(&mut rt, handle0, (handle0.0 - 20.0, handle0.1));
+    let from_top = mid(rect(&rt, "doc-u0/r0c0"));
+    let to_top = mid(rect(&rt, "doc-u0/r0c1"));
+    drag(&mut rt, from_top, to_top);
+    assert_eq!(
+        rt.state.doc.table_selected_range(0),
+        Some(CellRange {
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 1,
+        })
+    );
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("01-top\t0")
+    );
+}
+
+#[test]
+fn virtualized_table_single_cell_selection_is_not_whole_document() {
+    let mut rows = Vec::with_capacity(501);
+    rows.push(vec![Cell::header("Key"), Cell::header("Value")]);
+    for i in (0..500).rev() {
+        rows.push(vec![
+            Cell::new(format!("row-{i:03}")),
+            Cell::new(format!("val-{i:03}")),
+        ]);
+    }
+    let mut rt = runtime(vec![table_with_cells(rows)]);
+    rt.poll = Some(host_poll);
+
+    // Select a single cell in the virtualized-table-only document (as double-click or context menu does).
+    let cell_selector: String = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("r0c0"))
+        .expect("mounted r0c0 cell")
+        .path
+        .split('/')
+        .filter(|seg| !seg.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("/");
+    rt.update(move |_, tx| {
+        tx.clear_text_selection();
+        tx.select_text(cell_selector, 0.."row-000".len());
+    });
+    settle(&mut rt);
+
+    let sel = rt.selection();
+    assert!(sel.is_some(), "single cell selection should be active");
+    assert!(
+        !rt.state.doc.selects_whole(sel.as_ref()),
+        "single selected cell in a virtualized table must not be treated as whole document"
+    );
+    assert_eq!(
+        rt.state.doc.selected_text(sel.as_ref()).as_deref(),
+        Some("row-000")
+    );
+
+    // Ctrl+A selects the entire virtualized table.
+    rt.update(|_, tx| tx.focus("doc", true));
+    settle(&mut rt);
+    command(&mut rt, 'a');
+    let all_sel = rt.selection();
+    assert!(
+        rt.state.doc.selects_whole(all_sel.as_ref()),
+        "Ctrl+A on a virtualized table must report selects_whole == true"
+    );
+    let copied = rt
+        .state
+        .doc
+        .selected_text(all_sel.as_ref())
+        .expect("whole virtualized table text");
+    assert_eq!(copied.lines().count(), 501);
+}
+
+#[test]
+fn scrolled_virtualized_table_supports_drag_shift_click_and_sticky_header_x_sync() {
+    let mut rows = Vec::with_capacity(201);
+    rows.push(vec![
+        Cell::header("Col0"),
+        Cell::header("Col1"),
+        Cell::header("Col2"),
+        Cell::header("Col3"),
+        Cell::header("Col4"),
+        Cell::header("Col5"),
+    ]);
+    for i in (0..200).rev() {
+        rows.push(vec![
+            Cell::new(format!("key-{i:03}-wide-label")),
+            Cell::new(format!("c1-{i:03}-wide-value")),
+            Cell::new(format!("c2-{i:03}-wide-value")),
+            Cell::new(format!("c3-{i:03}-wide-value")),
+            Cell::new(format!("c4-{i:03}-wide-value")),
+            Cell::new(format!("c5-{i:03}-wide-value")),
+        ]);
+    }
+    let mut rt = runtime(vec![table_with_cells(rows)]);
+    rt.poll = Some(host_poll);
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    let vp = table_scroll_rect(&rt, 0);
+    let at = mid(vp);
+    let header_before = rect(&rt, "doc-u0/doc-u0-th0");
+
+    // Scroll vertically far enough that early rows unmount.
+    rt.pointer_move(at.0, at.1);
+    for _ in 0..8 {
+        rt.wheel_xy(at.0, at.1, 0.0, -300.0);
+        settle(&mut rt);
+    }
+    assert!(
+        rt.state.doc.table_vbar(0).expect("vbar").offset()[1] > 100.0,
+        "wide virtualized table scrolled vertically"
+    );
+
+    // Pick two consecutive mounted rows clearly inside the visible viewport.
+    let visible_drs: Vec<usize> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| {
+            let dr = e
+                .key
+                .as_deref()?
+                .strip_prefix("doc-u0-tr")?
+                .parse::<usize>()
+                .ok()?;
+            (e.rect[1] >= vp[1] + 20.0 && e.rect[1] + e.rect[3] <= vp[1] + vp[3] - 20.0)
+                .then_some(dr)
+        })
+        .collect();
+    let dr_a = visible_drs[0];
+    let dr_b = dr_a + 1;
+    assert!(
+        dr_a > 0,
+        "visible row after vertical scroll must be past row 0"
+    );
+
+    // Drag-select a 2x2 range while vertically scrolled and copy TSV.
+    let c_a0 = mid(rect(&rt, &format!("doc-u0/r{dr_a}c0")));
+    let c_b1 = mid(rect(&rt, &format!("doc-u0/r{dr_b}c1")));
+    drag(&mut rt, c_a0, c_b1);
+    assert_eq!(
+        rt.state.doc.table_selected_range(0),
+        Some(CellRange {
+            top: dr_a,
+            left: 0,
+            bottom: dr_b,
+            right: 1,
+        })
+    );
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some(
+            format!(
+                "key-{dr_a:03}-wide-label\tc1-{dr_a:03}-wide-value\n\
+                 key-{dr_b:03}-wide-label\tc1-{dr_b:03}-wide-value"
+            )
+            .as_str()
+        )
+    );
+
+    // Click + Shift+click while vertically scrolled selects rectangular range cleanly.
+    let c_a1 = mid(rect(&rt, &format!("doc-u0/r{dr_a}c1")));
+    let c_b2 = mid(rect(&rt, &format!("doc-u0/r{dr_b}c2")));
+    click(&mut rt, c_a1);
+    settle(&mut rt);
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Mods::default()
+    }));
+    click(&mut rt, c_b2);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    settle(&mut rt);
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some(
+            format!(
+                "c1-{dr_a:03}-wide-value\tc2-{dr_a:03}-wide-value\n\
+                 c1-{dr_b:03}-wide-value\tc2-{dr_b:03}-wide-value"
+            )
+            .as_str()
+        )
+    );
+
+    // Scroll horizontally and confirm sticky header syncs X while staying pinned on Y.
+    rt.pointer_move(at.0, at.1);
+    for _ in 0..4 {
+        rt.wheel_xy(at.0, at.1, -240.0, 0.0);
+        settle(&mut rt);
+    }
+    let scroll_x = rt.state.doc.table_bar(0).expect("hbar").offset()[0];
+    assert!(
+        scroll_x > 50.0,
+        "wide virtualized table scrolled horizontally: {scroll_x}"
+    );
+    let header_after = rect(&rt, "doc-u0/doc-u0-th0");
+    assert!(
+        (header_after[1] - header_before[1]).abs() <= 0.5,
+        "header stayed pinned vertically while scrolled horizontally"
+    );
+    assert!(
+        (header_before[0] - header_after[0] - scroll_x).abs() <= 2.0,
+        "sticky header X must track horizontal scroll offset (before={}, after={}, scroll_x={scroll_x})",
+        header_before[0],
+        header_after[0]
+    );
+
+    // Drag-select visible trailing columns while both vertically and horizontally scrolled.
+    let c_a4 = mid(rect(&rt, &format!("doc-u0/r{dr_a}c4")));
+    let c_b5 = mid(rect(&rt, &format!("doc-u0/r{dr_b}c5")));
+    drag(&mut rt, c_a4, c_b5);
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some(
+            format!(
+                "c4-{dr_a:03}-wide-value\tc5-{dr_a:03}-wide-value\n\
+                 c4-{dr_b:03}-wide-value\tc5-{dr_b:03}-wide-value"
+            )
+            .as_str()
+        )
+    );
+}

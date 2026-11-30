@@ -202,7 +202,6 @@ impl TableState {
             return;
         }
         self.selection = None;
-        self.layout.clear_rows();
         let prev = std::mem::replace(&mut self.sort, spec);
         if self.sort.is_empty() || self.body_count <= 1 {
             self.order = (0..self.body_count as u32).collect();
@@ -283,7 +282,6 @@ impl TableState {
             } else if !self.fitted.is_empty() {
                 self.drawn = self.fitted.clone();
             }
-            self.layout.clear_rows();
         }
     }
 
@@ -310,7 +308,6 @@ impl TableState {
         });
         widths[column] = width.clamp(MIN_WIDTH, MAX_WIDTH);
         self.drawn = widths.clone();
-        self.layout.clear_rows();
     }
 
     /// Double-click auto-fit: snaps column `column` back to its content-measured width.

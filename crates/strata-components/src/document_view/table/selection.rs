@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use rune::Live;
+
 use super::super::model::Cell;
 
 /// A table cell by its display row index (in current sort order) and column index.
@@ -65,40 +67,78 @@ impl CellSelection {
     }
 }
 
-#[derive(Debug, Default)]
 struct LayoutInner {
     body_top: StdCell<f32>,
+    drawn_body: Live<[f32; 4]>,
     row_bounds: RefCell<HashMap<usize, (f32, f32)>>,
     visible: StdCell<(usize, usize)>,
     row_h: StdCell<f32>,
 }
 
-/// Live per-table body geometry collected from `on_layout_tx` for variable-height row hit-testing.
-#[derive(Clone, Debug, Default)]
+impl Default for LayoutInner {
+    fn default() -> Self {
+        Self {
+            body_top: StdCell::new(0.0),
+            drawn_body: Live::new([0.0; 4]),
+            row_bounds: RefCell::new(HashMap::new()),
+            visible: StdCell::new((0, 0)),
+            row_h: StdCell::new(0.0),
+        }
+    }
+}
+
+/// Live per-table body geometry collected from layout/draw passes for variable-height row hit-testing.
+#[derive(Clone, Default)]
 pub(crate) struct TableLayout(Rc<LayoutInner>);
 
+impl std::fmt::Debug for TableLayout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableLayout")
+            .field("body_top", &self.0.body_top.get())
+            .field("visible", &self.0.visible.get())
+            .finish()
+    }
+}
+
 impl TableLayout {
+    pub(crate) fn drawn_body(&self) -> &Live<[f32; 4]> {
+        &self.0.drawn_body
+    }
+
     pub(crate) fn set_body_top(&self, top: f32) {
         self.0.body_top.set(top);
     }
 
-    pub(crate) fn set_row(&self, dr: usize, top: f32, bottom: f32) {
-        self.0.row_bounds.borrow_mut().insert(dr, (top, bottom));
+    pub(crate) fn set_row(&self, dr: usize, win_top: f32, win_bottom: f32) {
+        let origin = self.0.body_top.get();
+        self.0
+            .row_bounds
+            .borrow_mut()
+            .insert(dr, (win_top - origin, win_bottom - origin));
     }
 
     pub(crate) fn set_visible(&self, range: Range<usize>) {
         self.0.visible.set((range.start, range.end));
+        if range.end > range.start {
+            let keep_start = range.start.saturating_sub(32);
+            let keep_end = range.end.saturating_add(32);
+            self.0
+                .row_bounds
+                .borrow_mut()
+                .retain(|&dr, _| dr >= keep_start && dr < keep_end);
+        }
+    }
+
+    pub(crate) fn visible_range(&self) -> Option<Range<usize>> {
+        let (start, end) = self.0.visible.get();
+        (end > start).then_some(start..end)
     }
 
     pub(crate) fn set_row_h(&self, h: f32) {
         self.0.row_h.set(h);
     }
 
-    pub(crate) fn clear_rows(&self) {
-        self.0.row_bounds.borrow_mut().clear();
-    }
-
-    /// Resolves a drag point's local `y` (relative to the body container) to a display row index.
+    /// Resolves a drag point's local `y` (relative to the drawn body container) to a display row index.
     pub(crate) fn row_at(
         &self,
         local_y: f32,
@@ -108,7 +148,14 @@ impl TableLayout {
         if body_count == 0 {
             return None;
         }
-        let win_y = self.0.body_top.get() + local_y;
+        // `Drag::y` is relative to the body's drawn rect, while `row_bounds` are stored relative
+        // to the body's laid-out top (`virtual_rows` rebases its drawn rect as rows mount/unmount).
+        let drawn = self.0.drawn_body.get();
+        let content_y = if drawn[3] > 0.0 {
+            drawn[1] + local_y - self.0.body_top.get()
+        } else {
+            local_y
+        };
         let window = self.candidate_window(body_count, virtualized);
         let bounds = self.0.row_bounds.borrow();
         let mut first_row: Option<(usize, f32)> = None;
@@ -118,7 +165,7 @@ impl TableLayout {
             if !window.contains(&dr) {
                 continue;
             }
-            if win_y >= top && win_y < bottom {
+            if content_y >= top && content_y < bottom {
                 return Some(dr);
             }
             if first_row.is_none_or(|(_, t)| top < t) {
@@ -127,10 +174,10 @@ impl TableLayout {
             if last_row.is_none_or(|(_, b)| bottom > b) {
                 last_row = Some((dr, bottom));
             }
-            let dist = if win_y < top {
-                top - win_y
+            let dist = if content_y < top {
+                top - content_y
             } else {
-                win_y - bottom
+                content_y - bottom
             };
             if nearest.is_none_or(|(_, d)| dist < d) {
                 nearest = Some((dr, dist));
@@ -138,12 +185,12 @@ impl TableLayout {
         }
         drop(bounds);
         if let Some((dr, top)) = first_row
-            && win_y < top
+            && content_y < top
         {
-            return Some(if local_y <= 0.0 { 0 } else { dr });
+            return Some(if content_y <= 0.0 { 0 } else { dr });
         }
         if let Some((dr, bottom)) = last_row
-            && win_y >= bottom
+            && content_y >= bottom
         {
             return Some(dr.min(body_count - 1));
         }
@@ -151,7 +198,7 @@ impl TableLayout {
             return Some(dr);
         }
         let est = self.0.row_h.get().max(1.0);
-        Some(((local_y / est).max(0.0) as usize).min(body_count - 1))
+        Some(((content_y / est).max(0.0) as usize).min(body_count - 1))
     }
 
     fn candidate_window(&self, body_count: usize, virtualized: bool) -> Range<usize> {

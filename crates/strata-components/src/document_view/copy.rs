@@ -193,18 +193,35 @@ pub(crate) fn reads_whole(state: &Content, sel: &TextSelection) -> bool {
         }
         last = Some(loc);
     }
-    let matches_edge = |found: Option<Option<(usize, Part)>>, target: (usize, Part)| {
-        found == Some(Some(target))
-            || matches!(
-                (found, target),
-                (Some(Some((u, Part::Cell(_, _)))), (tu, Part::Cell(_, _)))
-                    if u == tu && state.is_virtualized_table(tu)
-            )
-    };
-    if !matches_edge(first, doc_first) {
+    if doc_first != doc_last && !sel.truncated() && first == last {
         return false;
     }
-    matches_edge(last, doc_last) || sel.truncated()
+    if !matches_virtual_edge(state, first, doc_first, false) {
+        return false;
+    }
+    matches_virtual_edge(state, last, doc_last, true) || sel.truncated()
+}
+
+fn matches_virtual_edge(
+    state: &Content,
+    found: Option<Option<(usize, Part)>>,
+    target: (usize, Part),
+    is_end: bool,
+) -> bool {
+    if found == Some(Some(target)) {
+        return true;
+    }
+    let (Some(Some((u, Part::Cell(dr, _)))), (tu, Part::Cell(_, _))) = (found, target) else {
+        return false;
+    };
+    if u != tu || !state.is_virtualized_table(tu) {
+        return false;
+    }
+    match state.table_visible_rows(tu) {
+        Some(vis) if is_end => dr + 1 >= vis.end,
+        Some(vis) => dr <= vis.start,
+        None => true,
+    }
 }
 
 /// The first non-empty displayed body cell of table unit `unit`: `(display_row, col, text_len)`.

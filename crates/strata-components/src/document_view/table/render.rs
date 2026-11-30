@@ -119,6 +119,7 @@ fn build_compact<S: 'static>(tb: &TableBuild<'_, S>) -> El {
     let top_layout = tb.layout.clone();
     let mut body = col()
         .w(total_w)
+        .drawn_rect_into(tb.layout.drawn_body())
         .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
             tx.live_only();
             top_layout.set_body_top(rect[1]);
@@ -129,15 +130,15 @@ fn build_compact<S: 'static>(tb: &TableBuild<'_, S>) -> El {
             body = body.child(body_row_inner(
                 tb.ctx,
                 tb.st,
-                RowMeta {
+                RowSpec {
                     unit: tb.unit,
                     dr,
                     src,
+                    cells,
+                    widths: &tb.widths,
+                    selected: tb.selected,
+                    layout: tb.layout.clone(),
                 },
-                cells,
-                &tb.widths,
-                tb.selected,
-                tb.layout.clone(),
             ));
         }
     }
@@ -152,21 +153,42 @@ fn build_compact<S: 'static>(tb: &TableBuild<'_, S>) -> El {
 
 fn build_virtualized<S: 'static>(tb: &TableBuild<'_, S>) -> El {
     let p = &tb.ctx.paint;
-    let total_w = tb.total_width();
+    let body_list = virtual_body_list(tb);
+    let body_area = virtual_body_area(tb, body_list);
+    let header_strip = col()
+        .role("none")
+        .w_full()
+        .fill(p.table_head_fill)
+        .clip_soft(0.0)
+        .child(header_row(tb).live_offset(&tb.strip_x));
+
+    col()
+        .key(format!("{}-table", tb.row_key))
+        .role("table")
+        .w_full()
+        .border(1.0, p.table_rule)
+        .radius(p.radius)
+        .fill(p.surface)
+        .clip_soft(0.0)
+        .child(header_strip)
+        .child(body_area)
+}
+
+fn virtual_body_list<S: 'static>(tb: &TableBuild<'_, S>) -> El {
+    let p = &tb.ctx.paint;
     let row_count = tb.order.len();
     let est_row_h = (p.body.line_px() + 2.0 * CELL_PAD_Y).ceil();
-    let scroll_key = format!("{}-tscroll-{}", tb.row_key, tb.scroll_gen);
     let row_prefix = format!("{}-tr", tb.row_key);
     let rows_ctx = tb.ctx.clone();
     let unit = tb.unit;
     let vis_layout = tb.layout.clone();
     let top_layout = tb.layout.clone();
 
-    let body_list = attach_body_drag(
+    attach_body_drag(
         col()
             .key(format!("{}-trows", tb.row_key))
             .role("none")
-            .w(total_w)
+            .w(tb.total_width())
             .growth(GrowthSpec::default())
             .virtual_rows(
                 row_count,
@@ -179,14 +201,19 @@ fn build_virtualized<S: 'static>(tb: &TableBuild<'_, S>) -> El {
                 vis_layout.set_visible(range);
                 false
             })
+            .drawn_rect_into(tb.layout.drawn_body())
             .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
                 tx.live_only();
                 top_layout.set_body_top(rect[1]);
             }),
         tb.ctx.get_mut,
         unit,
-    );
+    )
+}
 
+fn virtual_body_area<S: 'static>(tb: &TableBuild<'_, S>, body_list: El) -> El {
+    let p = &tb.ctx.paint;
+    let scroll_key = format!("{}-tscroll-{}", tb.row_key, tb.scroll_gen);
     let feed = tb.feed.clone();
     let hbar = tb.bar.clone();
     let vbar = tb.vbar.clone();
@@ -218,27 +245,8 @@ fn build_virtualized<S: 'static>(tb: &TableBuild<'_, S>) -> El {
         &scroll_key,
         p.vbar_look,
     );
-    let body_area = tb
-        .bar
-        .area(tb.vbar.area(overlay(viewport, [vbar_el, hbar_el])));
-
-    let header_strip = col()
-        .role("none")
-        .w_full()
-        .fill(p.table_head_fill)
-        .clip_soft(0.0)
-        .child(header_row(tb).live_offset(&tb.strip_x));
-
-    col()
-        .key(format!("{}-table", tb.row_key))
-        .role("table")
-        .w_full()
-        .border(1.0, p.table_rule)
-        .radius(p.radius)
-        .fill(p.surface)
-        .clip_soft(0.0)
-        .child(header_strip)
-        .child(body_area)
+    tb.bar
+        .area(tb.vbar.area(overlay(viewport, [vbar_el, hbar_el])))
 }
 
 fn build_virtual_row<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, unit: usize, dr: usize) -> El {
@@ -255,15 +263,15 @@ fn build_virtual_row<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, unit: usize, dr: usize
     body_row_inner(
         ctx,
         st,
-        RowMeta {
+        RowSpec {
             unit,
             dr,
             src: row_snap.src,
+            cells,
+            widths: &row_snap.widths,
+            selected: row_snap.selected,
+            layout: row_snap.layout,
         },
-        cells,
-        &row_snap.widths,
-        row_snap.selected,
-        row_snap.layout,
     )
 }
 
@@ -406,25 +414,21 @@ fn divider<S: 'static>(tb: &TableBuild<'_, S>, c: usize, w: f32, name: &str) -> 
         .on_double_press(move |s: &mut S| get_mut(s).fit_table_column(unit, c))
 }
 
-#[derive(Clone, Copy)]
-struct RowMeta {
+struct RowSpec<'a> {
     unit: usize,
     dr: usize,
     src: usize,
-}
-
-fn body_row_inner<S: 'static>(
-    ctx: &Rc<Ctx<S>>,
-    st: &DocumentState,
-    meta: RowMeta,
-    cells: &[Cell],
-    widths: &[f32],
+    cells: &'a [Cell],
+    widths: &'a [f32],
     selected: Option<CellRange>,
     layout: TableLayout,
-) -> El {
+}
+
+fn body_row_inner<S: 'static>(ctx: &Rc<Ctx<S>>, st: &DocumentState, spec: RowSpec<'_>) -> El {
     let p = &ctx.paint;
-    let total_w: f32 = widths.iter().sum();
-    let dr = meta.dr;
+    let total_w: f32 = spec.widths.iter().sum();
+    let dr = spec.dr;
+    let layout = spec.layout;
     let mut line = row()
         .role("row")
         .w(total_w)
@@ -437,12 +441,12 @@ fn body_row_inner<S: 'static>(
         line = line.border_sides([1.0, 0.0, 0.0, 0.0], p.table_rule);
     }
     let header_font = header_font_for(p.body);
-    let cols = widths.len();
-    for (c, &w) in widths.iter().enumerate() {
-        let cell = cells.get(c);
+    let cols = spec.widths.len();
+    for (c, &w) in spec.widths.iter().enumerate() {
+        let cell = spec.cells.get(c);
         let content = cell.map_or_else(String::new, |c| c.text.clone());
         let mut cell_style = styled(cell.map_or(&[][..], |c| &c.spans[..]), p);
-        cell_style.highlight = st.cell_highlight(meta.unit, (dr, c), content.len());
+        cell_style.highlight = st.cell_highlight(spec.unit, (dr, c), content.len());
         let is_header = cell.is_some_and(|c| c.header);
         let (style, color) = if is_header {
             (header_font, p.accent)
@@ -450,10 +454,10 @@ fn body_row_inner<S: 'static>(
             (p.body, p.text)
         };
         let key = format!("r{dr}c{c}");
-        let scope = format!("{}/r{}c{c}", meta.unit, meta.src);
+        let scope = format!("{}/r{}c{c}", spec.unit, spec.src);
         let t = styled_text(ctx, content, cell_style, (style, color), &key, scope, true);
         let right_border = if c + 1 < cols { 1.0 } else { 0.0 };
-        let in_range = selected.is_some_and(|r| r.contains(dr, c));
+        let in_range = spec.selected.is_some_and(|r| r.contains(dr, c));
         let mut cell_box = col()
             .w(w)
             .px(CELL_PAD_X)

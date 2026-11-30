@@ -120,6 +120,13 @@ impl Content {
         body > table::VIRTUAL_ROW_THRESHOLD
     }
 
+    pub(crate) fn table_visible_rows(&self, i: usize) -> Option<Range<usize>> {
+        self.tables
+            .borrow()
+            .get(&i)
+            .and_then(|t| t.layout.visible_range())
+    }
+
     /// The shown text of unit `i`, and its spans.
     pub fn shown(&self, i: usize) -> (&str, &[super::model::Span]) {
         match &self.shown[i] {
