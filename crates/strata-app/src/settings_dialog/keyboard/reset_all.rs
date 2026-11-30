@@ -25,6 +25,7 @@ fn confirm(app: &mut App) {
     if let Some(map) = app.settings_dialog.keyboard.confirm.take() {
         shell::saved(app).change(|s| s.keymap.reset_map(map));
         shell::live_keys(app);
+        crate::preview::sync_media_keys(app);
     }
 }
 
