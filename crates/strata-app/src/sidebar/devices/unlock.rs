@@ -433,7 +433,7 @@ fn open_unlocked_identity(window_later: WeakLater<App>, mount: DeviceMount) {
     let row_id = mount.row_id;
     if let Some(later) = window_later.upgrade() {
         later.then(move |app: &mut App, tx: &mut Tx| {
-            super::refresh(app);
+            super::refresh(app, Some(tx));
             if let Some(location) = location {
                 invalidate_mount_snapshot();
                 match unlock_view_follow_up(
@@ -478,8 +478,8 @@ fn handle_device_mount_error(
         refresh_all_sidebars();
         let message = (!mount_error_is_cancelled(&error)).then(|| gio_device_error_message(&error));
         if let Some(later) = window_later.upgrade() {
-            later.then(move |app: &mut App, _: &mut Tx| {
-                super::refresh(app);
+            later.then(move |app: &mut App, tx: &mut Tx| {
+                super::refresh(app, Some(tx));
                 if let Some(message) = message {
                     error_dialog::show(app, Error::new(tr("Unable to mount volume"), message));
                 }
@@ -613,8 +613,8 @@ fn await_started_drive_volume(window_later: WeakLater<App>, mount: DeviceMount) 
             mount.guard.finish();
             refresh_all_sidebars();
             if let Some(later) = window_later.upgrade() {
-                later.then(move |app: &mut App, _: &mut Tx| {
-                    super::refresh(app);
+                later.then(move |app: &mut App, tx: &mut Tx| {
+                    super::refresh(app, Some(tx));
                     error_dialog::show(
                         app,
                         Error::new(

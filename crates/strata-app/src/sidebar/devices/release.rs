@@ -195,8 +195,8 @@ pub(super) fn refresh_all_sidebars() {
             .collect()
     });
     for later in laters {
-        later.then(|app: &mut App, _: &mut Tx| {
-            super::refresh(app);
+        later.then(|app: &mut App, tx: &mut Tx| {
+            super::refresh(app, Some(tx));
             true
         });
     }
@@ -429,7 +429,7 @@ where
 pub(super) fn begin_release_with<F, Fut>(
     app: &mut App,
     target: ReleaseTarget,
-    (tx, on_settled): (Option<&mut Tx>, Box<dyn FnOnce()>),
+    (mut tx, on_settled): (Option<&mut Tx>, Box<dyn FnOnce()>),
     run_gio: F,
 ) -> bool
 where
@@ -444,9 +444,9 @@ where
         .away_root
         .as_ref()
         .map_or_else(WayBack::default, |root| {
-            leave_device_across_all(app, root, tx)
+            leave_device_across_all(app, root, tx.as_deref_mut())
         });
-    super::redress(app);
+    super::redress(app, tx);
     refresh_all_sidebars();
 
     let window_later = shell::window_later(app).downgrade();
@@ -459,8 +459,8 @@ where
         on_settled();
         refresh_all_sidebars();
         if let Some(later) = window_later.upgrade() {
-            later.then(move |app: &mut App, _: &mut Tx| {
-                settle_release(app, finished, decision);
+            later.then(move |app: &mut App, tx: &mut Tx| {
+                settle_release(app, finished, decision, tx);
                 true
             });
         }
@@ -663,7 +663,12 @@ fn finish_release(key: &ReleaseKey) -> Option<FinishedRelease> {
     })
 }
 
-fn settle_release(app: &mut App, finished: Option<FinishedRelease>, decision: ReleaseDecision) {
+fn settle_release(
+    app: &mut App,
+    finished: Option<FinishedRelease>,
+    decision: ReleaseDecision,
+    tx: &mut Tx,
+) {
     if let Some(finished) = finished {
         if decision.safe_to_remove && finished.overlay_shown && !finished.dismissed {
             mount_prompts::show_release_safe_to_remove(
@@ -675,7 +680,7 @@ fn settle_release(app: &mut App, finished: Option<FinishedRelease>, decision: Re
             mount_prompts::dismiss_release_overlay(app, finished.overlay_id);
         }
     }
-    super::refresh(app);
+    super::refresh(app, Some(tx));
     if let (Some(title), Some(message)) = (decision.dialog_title, decision.dialog_message) {
         error_dialog::show(app, Error::new(tr(&title), message));
     }
@@ -817,8 +822,8 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
         };
         refresh_all_sidebars();
         if let Some(later) = window_later.upgrade() {
-            later.then(move |app: &mut App, _: &mut Tx| {
-                super::refresh(app);
+            later.then(move |app: &mut App, tx: &mut Tx| {
+                super::refresh(app, Some(tx));
                 if let Some(message) = error_message {
                     error_dialog::show(app, Error::new(tr("Unable to disconnect"), message));
                 }

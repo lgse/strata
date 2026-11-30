@@ -202,28 +202,29 @@ fn place_row(seen: &Seen) -> Option<places::Row> {
     })
 }
 
-pub(super) fn start(app: &mut App) {
+pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
     app.sidebar.devices.sidebar_watch = Some(release::register_sidebar(app));
     if !cfg!(test) {
         app.sidebar.devices.watch = Some(Watch::new(&app.sidebar.later));
     }
-    refresh(app);
+    refresh(app, tx);
 }
 
 /// Reads the monitor again. None in this crate's tests: they never list the machine's drives.
-pub(super) fn refresh(app: &mut App) {
+pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     let local_only = app.browser.is_chooser_mode();
     if !cfg!(test) {
         app.sidebar.devices.seen = listing::read(local_only);
     }
-    redress(app);
+    redress(app, tx);
 }
 
-/// Draws the rows again, and marks the active location's row again.
-pub(super) fn redress(app: &mut App) {
+/// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
+pub(super) fn redress(app: &mut App, tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
     app.sidebar.devices.dress(&labels);
     app.sidebar.follow(&app.browser);
+    super::menu::devices_changed(app, tx);
 }
 
 struct Watch {
@@ -244,9 +245,9 @@ impl Watch {
                 return;
             };
             let queued = Rc::clone(&queued);
-            later.then(move |app: &mut App, _: &mut Tx| {
+            later.then(move |app: &mut App, tx: &mut Tx| {
                 queued.set(false);
-                refresh(app);
+                refresh(app, Some(tx));
                 true
             });
         });
@@ -560,7 +561,13 @@ pub(super) fn leaves(active: &Location, root: &Location) -> bool {
 #[cfg(test)]
 fn seed_for_test(app: &mut App, groups: Vec<Vec<Seen>>) {
     app.sidebar.devices.seen = groups;
-    redress(app);
+    redress(app, None);
+}
+
+#[cfg(test)]
+fn seed_for_test_tx(app: &mut App, groups: Vec<Vec<Seen>>, tx: &mut Tx) {
+    app.sidebar.devices.seen = groups;
+    refresh(app, Some(tx));
 }
 
 #[cfg(test)]

@@ -392,7 +392,8 @@ fn a_press_held_across_a_relist_opens_nothing_on_its_release() {
             host.runtime().pointer_move(x, y);
             host.runtime().pointer_down(x, y);
             host.turn();
-            host.runtime().update(|app: &mut App, _| super::relist(app));
+            host.runtime()
+                .update(|app: &mut App, tx| super::relist(app, Some(tx)));
             host.turn();
             host.runtime().pointer_up(x, y);
             idle(&mut host);

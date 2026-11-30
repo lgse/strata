@@ -132,7 +132,7 @@ pub(super) fn move_place(app: &mut App, from: usize, landing: Landing) {
     }
     let order: Vec<String> = order.into_iter().map(str::to_owned).collect();
     shell::saved(app).change(move |settings| settings.sidebar_order = order);
-    relist(app);
+    relist(app, None);
 }
 
 pub(super) fn move_pin(app: &App, from: usize, landing: Landing) {

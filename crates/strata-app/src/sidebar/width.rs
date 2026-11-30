@@ -27,7 +27,7 @@ fn stepped(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         return Outcome::Ran;
     }
     if !app.sidebar.started {
-        super::start(app);
+        super::start(app, Some(tx));
     }
     let step = app.sidebar.state.width.advance();
     app.sidebar.state.scroll_bar.release();
