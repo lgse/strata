@@ -31,15 +31,18 @@ fn install_fill(fixture: &Fixture, full_sort: bool) -> RequestId {
         },
     );
     if full_sort {
-        fixture.browser.sort_awaiting_fill.replace(Some(SortFill {
-            media: None,
-            generation: 1,
-            depth: 0,
-            origin: SortOrigin::Chosen,
-            fill_request: request_id,
-            directory_request: fixture.request(),
-            preferences: fixture.browser.preferences(),
-        }));
+        fixture.browser.sort_awaiting_fill.borrow_mut().insert(
+            0,
+            SortFill {
+                media: None,
+                generation: 1,
+                depth: 0,
+                origin: SortOrigin::Chosen,
+                fill_request: request_id,
+                directory_request: fixture.request(),
+                preferences: fixture.browser.preferences(),
+            },
+        );
     }
     request_id
 }
@@ -121,7 +124,7 @@ fn metadata_observers_can_navigate_during_all_fill_routes() {
             Some(Location::local("/replacement"))
         );
         assert!(fixture.browser.fill_tokens.borrow().is_empty());
-        assert!(fixture.browser.sort_awaiting_fill.borrow().is_none());
+        assert!(fixture.browser.sort_awaiting_fill.borrow().is_empty());
         assert_eq!(
             fixture
                 .browser

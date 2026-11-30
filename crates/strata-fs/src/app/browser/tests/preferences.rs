@@ -85,7 +85,15 @@ fn delayed_sort_cannot_restore_stale_hidden_file_preferences() {
         .borrow_mut()
         .navigate(Location::local("/fixture"), RequestId(1));
     let pending = browser.preferences();
-    browser.pending_sort.set(Some((1, 0)));
+    browser.pending_sorts.borrow_mut().insert(
+        0,
+        PendingSort {
+            generation: 1,
+            applied: false,
+            requested: None,
+            debounce: None,
+        },
+    );
     browser.apply_default_preferences(ViewPreferences {
         show_hidden: true,
         ..pending

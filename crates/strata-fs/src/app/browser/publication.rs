@@ -146,7 +146,14 @@ impl Browser {
                     self.ensure_sorted_after_load(depth);
                 }
             }
-            PublishTerminal::SortingFinished => self.finish_sorting(depth),
+            PublishTerminal::SortingFinished => {
+                let mut pending = self.pending_sorts.borrow_mut();
+                if pending.get(&depth).is_some_and(|sort| sort.applied) {
+                    pending.remove(&depth);
+                }
+                drop(pending);
+                self.finish_sorting(depth);
+            }
         }
         tracing::debug!(
             depth,
@@ -183,13 +190,13 @@ impl Browser {
     pub(super) fn drop_staged_publish(&self, depth: usize) {
         let staged = self.staged_publishes.borrow_mut().remove(&depth);
         if staged.as_ref().is_some_and(StagedPublish::finishes_sorting)
-            && self.pending_sort_applied.get()
             && self
-                .pending_sort
-                .get()
-                .is_some_and(|(_, pending_depth)| pending_depth == depth)
+                .pending_sorts
+                .borrow()
+                .get(&depth)
+                .is_some_and(|pending| pending.applied)
         {
-            self.pending_sort.set(None);
+            self.pending_sorts.borrow_mut().remove(&depth);
             self.finish_sorting(depth);
         }
     }

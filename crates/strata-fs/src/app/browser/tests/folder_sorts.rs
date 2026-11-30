@@ -157,7 +157,11 @@ fn a_sort_chosen_just_before_its_column_shows_another_folder_is_not_saved_for_it
     browser.set_sort(1, SortKey::Type, SortDirection::Descending);
     browser.descend(0, Location::local("/fixture/other"));
     pump_until_settled(&browser, || {
-        browser.pending_sort.get().is_none() || browser.pending_sort_applied.get()
+        browser
+            .pending_sorts
+            .borrow()
+            .get(&1)
+            .is_none_or(|sort| sort.applied)
     });
 
     assert_eq!(
@@ -393,7 +397,9 @@ fn a_resync_is_not_held_up_by_a_superseded_metadata_sort() {
     browser.navigate(Location::local("/fixture"));
     browser.descend(0, Location::local("/fixture/child"));
     browser.set_sort(0, SortKey::Size, SortDirection::Ascending);
-    pump_until_settled(&browser, || browser.sort_awaiting_fill.borrow().is_some());
+    pump_until_settled(&browser, || {
+        browser.sort_awaiting_fill.borrow().contains_key(&0)
+    });
     browser.set_sort(1, SortKey::Type, SortDirection::Descending);
     pump_until_settled(&browser, || {
         sorting(&browser, 1) == Some((SortKey::Type, SortDirection::Descending))

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use super::super::{SortFill, SortOrigin};
+use super::super::{PendingSort, SortFill, SortOrigin};
 use super::*;
 use crate::{
     model::{EntryKind, FileEntry, Location, MetadataValue, SortKey, ViewPreferences},
@@ -111,7 +111,15 @@ fn pump_until(done: impl Fn() -> bool) {
 
 /// Applies a sort through the metadata-fill path or the debounced one.
 fn apply_sort(fixture: &Fixture, awaited: bool) {
-    fixture.browser.pending_sort.set(Some((17, 0)));
+    fixture.browser.pending_sorts.borrow_mut().insert(
+        0,
+        PendingSort {
+            generation: 17,
+            applied: false,
+            requested: None,
+            debounce: None,
+        },
+    );
     if awaited {
         fixture.browser.finish_awaited_sort(SortFill {
             media: None,

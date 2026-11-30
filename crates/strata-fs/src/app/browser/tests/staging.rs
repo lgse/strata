@@ -215,10 +215,10 @@ fn refresh_drops_staging_and_its_sort() {
 
     browser.set_sort(0, SortKey::Size, SortDirection::Ascending);
     pump_until(|| !source.fill_calls.borrow().is_empty());
-    assert!(browser.sort_awaiting_fill.borrow().is_some());
+    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
     browser.refresh_column(0);
-    assert!(browser.sort_awaiting_fill.borrow().is_none());
-    assert!(browser.pending_sort.get().is_none());
+    assert!(browser.sort_awaiting_fill.borrow().is_empty());
+    assert!(browser.pending_sorts.borrow().is_empty());
     assert_eq!(start_count(&events), 1);
     assert_eq!(finish_count(&events), 1);
     assert_eq!(replaced_count(&events), 1);
@@ -263,7 +263,7 @@ fn close_column_clears_the_truncated_depth() {
 
     browser.set_sort(1, SortKey::Size, SortDirection::Ascending);
     pump_until(|| !source.fill_calls.borrow().is_empty());
-    assert!(browser.sort_awaiting_fill.borrow().is_some());
+    assert!(browser.sort_awaiting_fill.borrow().contains_key(&1));
 
     browser.descend(1, Location::local("/fixture/sub/deep"));
     let (deep_id, deep_emit) = source.enumerate_calls.borrow()[2].clone();
@@ -277,8 +277,8 @@ fn close_column_clears_the_truncated_depth() {
     assert!(!browser.staging.borrow().contains_key(&2));
     assert!(!browser.metadata_pending.borrow().contains_key(&1));
     assert!(!browser.sort_loads.borrow().contains_key(&1));
-    assert!(browser.sort_awaiting_fill.borrow().is_none());
-    assert!(browser.pending_sort.get().is_none());
+    assert!(browser.sort_awaiting_fill.borrow().is_empty());
+    assert!(browser.pending_sorts.borrow().is_empty());
     assert_eq!(start_count(&events), 1);
     assert_eq!(finish_count(&events), 1);
     assert_eq!(replaced_count(&events), published);
@@ -388,7 +388,7 @@ fn incomplete_native_metadata_uses_name_order_until_a_full_retry_finishes() {
         vec!["alpha".to_owned(), "beta".to_owned()]
     );
     assert_eq!(start_count(&events), 1);
-    assert!(browser.sort_awaiting_fill.borrow().is_some());
+    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
     let fills = source.fill_calls.borrow();
     assert_eq!(fills.len(), 1);
     assert!(fills[0].full);
