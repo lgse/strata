@@ -919,3 +919,186 @@ fn clear_preview_cache_drops_idle_entries_and_preserves_in_flight_gates() {
         "dropped gate evicted on subsequent clear_preview_cache"
     );
 }
+
+#[test]
+fn appimage_thumbnails_route_through_the_browser_worker_protocol() {
+    let directory = tempfile::tempdir().expect("fixture");
+    let path = directory.path().join("demo.AppImage");
+    std::fs::write(&path, b"placeholder").expect("fixture");
+
+    let cancelled = Cancellation::default();
+    cancelled.cancel();
+    assert_eq!(
+        thumbnail(&path, ParseOperation::ThumbnailAppImage, &cancelled)
+            .err()
+            .as_deref(),
+        Some("Browser request cancelled"),
+    );
+    assert_eq!(
+        thumbnail(&path, ParseOperation::PreviewImage, &cancelled)
+            .err()
+            .as_deref(),
+        Some("Not a browser thumbnail operation"),
+    );
+    assert_eq!(
+        thumbnail(
+            directory.path(),
+            ParseOperation::ThumbnailAppImage,
+            &Cancellation::default(),
+        )
+        .err()
+        .as_deref(),
+        Some("Browser input is not a regular file"),
+    );
+
+    assert_eq!(
+        Operation::parse(Operation::AppImage as u8).expect("wire operation"),
+        Operation::AppImage
+    );
+    assert_eq!(
+        parse_operation(Operation::AppImage),
+        ParseOperation::ThumbnailAppImage
+    );
+    assert!(
+        check_input_size(
+            Operation::AppImage,
+            super::super::MAX_RASTER_INPUT_BYTES + 1,
+            false
+        )
+        .is_ok()
+    );
+
+    let pool = Pool {
+        state: Mutex::new(PoolState {
+            count: 2,
+            idle: (0..2)
+                .map(|_| IdleWorker {
+                    worker: Worker::OneShot,
+                    since: Instant::now(),
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        changed: Condvar::new(),
+        limit: AtomicUsize::new(2),
+        idle_timeout: DEFAULT_WORKER_IDLE_TIMEOUT,
+        cache: Mutex::default(),
+    };
+    let lease = pool
+        .acquire(Operation::AppImage, &Cancellation::default())
+        .expect("appimage lease");
+    assert_eq!(pool.state.lock().expect("pool").slow_running, 1);
+    drop(lease);
+    assert_eq!(pool.state.lock().expect("pool").slow_running, 0);
+}
+
+fn synthetic_appimage(path: &Path, mksquashfs: &Path, icon_bytes: &[u8]) {
+    let staging = tempfile::tempdir().expect("appimage staging");
+    let appdir = staging.path().join("appdir");
+    std::fs::create_dir(&appdir).expect("appdir");
+    std::fs::write(appdir.join(".DirIcon"), icon_bytes).expect("icon");
+    let squashfs = staging.path().join("payload.sqfs");
+    let status = std::process::Command::new(mksquashfs)
+        .arg(&appdir)
+        .arg(&squashfs)
+        .args(["-noappend", "-quiet", "-no-progress"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("mksquashfs");
+    assert!(status.success(), "mksquashfs failed");
+    let payload = std::fs::read(&squashfs).expect("squashfs payload");
+
+    let shoff = 0x40u64;
+    let mut image = vec![0u8; shoff as usize];
+    image[0..4].copy_from_slice(b"\x7fELF");
+    image[4] = 2;
+    image[5] = 1;
+    image[0x28..0x30].copy_from_slice(&shoff.to_le_bytes());
+    image[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+    image[0x3c..0x3e].copy_from_slice(&1u16.to_le_bytes());
+    let mut section = [0u8; 64];
+    section[4..8].copy_from_slice(&1u32.to_le_bytes());
+    section[24..32].copy_from_slice(&0x40u64.to_le_bytes());
+    section[32..40].copy_from_slice(&0x40u64.to_le_bytes());
+    image.extend_from_slice(&section);
+    image.extend_from_slice(&payload);
+    std::fs::write(path, image).expect("write appimage");
+}
+
+fn fixture_png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([0x33, 0x66, 0x99, 0xff]));
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("encode fixture PNG");
+    bytes
+}
+
+#[test]
+fn appimage_thumbnails_render_valid_and_reject_corrupt_inputs_in_the_decoder() {
+    let directory = tempfile::tempdir().expect("fixture");
+    let corrupt = directory.path().join("corrupt.AppImage");
+    std::fs::write(&corrupt, b"not an ELF or SquashFS AppImage").expect("corrupt fixture");
+
+    let corrupt_response = crate::sandbox_helper::browser_render(&corrupt, Operation::AppImage);
+    assert!(corrupt_response.png.is_empty());
+    assert!(corrupt_response.metadata.is_empty());
+
+    let corrupt_output = directory.path().join("corrupt.png");
+    assert!(
+        crate::sandbox_helper::run(&[
+            "thumbnail-appimage".into(),
+            corrupt.to_string_lossy().into_owned(),
+            corrupt_output.to_string_lossy().into_owned(),
+            "256".into(),
+            "software".into(),
+        ])
+        .is_err()
+    );
+    assert!(!corrupt_output.exists());
+
+    let (Some(mksquashfs), Some(_unsquashfs)) = (
+        super::super::sandbox_tool("mksquashfs"),
+        super::super::sandbox_tool("unsquashfs"),
+    ) else {
+        return;
+    };
+
+    let png_icon = fixture_png(16, 16);
+    let svg_icon = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#336699"/></svg>"##;
+    for (name, icon, expected_dims) in [
+        ("png.AppImage", png_icon.as_slice(), (16, 16)),
+        ("svg.AppImage", svg_icon.as_slice(), (32, 32)),
+    ] {
+        let appimage = directory.path().join(name);
+        synthetic_appimage(&appimage, &mksquashfs, icon);
+
+        let response = crate::sandbox_helper::browser_render(&appimage, Operation::AppImage);
+        assert!(
+            super::super::valid_output(ParseOperation::ThumbnailAppImage, &response.png),
+            "{name}: browser_render must emit a valid bounded PNG"
+        );
+        let decoded = image::load_from_memory_with_format(&response.png, image::ImageFormat::Png)
+            .expect("decode thumbnail PNG");
+        assert_eq!((decoded.width(), decoded.height()), expected_dims, "{name}");
+
+        let helper_output = directory.path().join(format!("{name}.png"));
+        crate::sandbox_helper::run(&[
+            "thumbnail-appimage".into(),
+            appimage.to_string_lossy().into_owned(),
+            helper_output.to_string_lossy().into_owned(),
+            "256".into(),
+            "software".into(),
+        ])
+        .expect("one-shot thumbnail-appimage helper");
+        let helper_png = std::fs::read(&helper_output).expect("read helper PNG");
+        assert!(super::super::valid_output(
+            ParseOperation::ThumbnailAppImage,
+            &helper_png
+        ));
+    }
+}
