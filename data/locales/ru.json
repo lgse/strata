@@ -576,6 +576,7 @@
   "No matching files or folders": "Нет подходящих файлов или папок",
   "No matching folders": "Подходящих папок нет",
   "No matching shortcuts": "Подходящих комбинаций клавиш нет",
+  "No matching themes": "Подходящих тем нет",
   "No password": "Без пароля",
   "No preview for this selection": "Для выбранного нет предпросмотра",
   "No previous folder handler was recorded and Nautilus was not detected. Choose another default file manager first, then retry Restore default.": "Предыдущий обработчик папок не был сохранён, а Nautilus не обнаружен. Сначала выберите другой файловый менеджер по умолчанию, затем снова нажмите «Восстановить значение по умолчанию».",

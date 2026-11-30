@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-07
 title: "Theme Library collapses to a 4 px empty sliver with no empty-state text when `Search themes` has no matches"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -57,3 +57,9 @@ When a query in Settings → Appearance → `Search themes` matches zero themes 
 
 1. In `theme_catalog_scroller()` (or `build_catalog_cards()`) in `crates/strata-app/src/settings_dialog/appearance_page.rs:416-445`, when `cards.is_empty()`, render a padded muted empty-state message (`tr("No matching themes")`) inside the card frame so it keeps a clean height and announces the empty state to assistive technology.
 2. Add a localized catalog string if not already present (or reuse existing phrasing) and add an offscreen test asserting the empty-state label appears when searching `"zzzzzz"` in `Search themes`.
+
+## Resolution
+
+- Rendered a centered, padded `status` live-region empty state (`tr("No matching themes")`, key `settings-theme-catalog-empty`) inside `theme_catalog_scroller()` in `crates/strata-app/src/settings_dialog/appearance_page.rs` whenever `cards.is_empty()`, using semantic `Look` spacing, typography, and muted text tokens.
+- Added `"No matching themes"` translations across all 13 `data/locales/*.json` catalogs.
+- Added offscreen regression test `settings_dialog::tests::theme_catalog_shows_empty_state_when_search_has_no_matches` verifying the empty state appears on `"zzzzzz"` and clears back to theme cards when the search query is cleared.

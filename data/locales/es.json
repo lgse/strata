@@ -576,6 +576,7 @@
   "No matching files or folders": "No hay archivos ni carpetas coincidentes",
   "No matching folders": "No hay carpetas coincidentes",
   "No matching shortcuts": "No hay atajos coincidentes",
+  "No matching themes": "No hay temas coincidentes",
   "No password": "Sin contraseña",
   "No preview for this selection": "No hay vista previa para esta selección",
   "No previous folder handler was recorded and Nautilus was not detected. Choose another default file manager first, then retry Restore default.": "No se registró ningún gestor de carpetas anterior y no se detectó Nautilus. Elige primero otro gestor de archivos predeterminado y vuelve a intentar «Restaurar valor predeterminado».",

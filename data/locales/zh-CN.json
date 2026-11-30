@@ -576,6 +576,7 @@
   "No matching files or folders": "没有匹配的文件或文件夹",
   "No matching folders": "没有匹配的文件夹",
   "No matching shortcuts": "没有匹配的快捷键",
+  "No matching themes": "没有匹配的主题",
   "No password": "无密码",
   "No preview for this selection": "无法预览所选项目",
   "No previous folder handler was recorded and Nautilus was not detected. Choose another default file manager first, then retry Restore default.": "未记录之前的文件夹默认打开方式，也未检测到 Nautilus。请先选择其他默认文件管理器，然后重试“恢复默认”。",

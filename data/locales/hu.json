@@ -576,6 +576,7 @@
   "No matching files or folders": "Nincsenek egyező fájlok vagy mappák",
   "No matching folders": "Nincsenek egyező mappák",
   "No matching shortcuts": "Nincsenek egyező gyorsbillentyűk",
+  "No matching themes": "Nincsenek egyező témák",
   "No password": "Nincs jelszó",
   "No preview for this selection": "Nincs előnézet ehhez a kijelöléshez",
   "No previous folder handler was recorded and Nautilus was not detected. Choose another default file manager first, then retry Restore default.": "Nem lett rögzítve a korábbi mappakezelő, és a Nautilus nem található. Válasszon előbb egy másik alapértelmezett fájlkezelőt, majd próbálja újra az alapértelmezett visszaállítása műveletet.",
