@@ -28,6 +28,7 @@ pub(in crate::settings_dialog) const SAVE_KEY: &str = "settings-theme-editor-sav
 #[cfg(test)]
 pub(in crate::settings_dialog) const DELETE_CONFIRM_KEY: &str = "settings-theme-delete-primary";
 pub(in crate::settings_dialog) const EDITOR_PANEL_KEY: &str = "settings-theme-editor";
+pub(in crate::settings_dialog) const EDITOR_HEADING_KEY: &str = "settings-theme-editor-heading";
 
 const ERROR_KEY: &str = "settings-theme-editor-error";
 
@@ -97,13 +98,16 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
         .key(EDITOR_PANEL_KEY)
         .w_full()
         .min_w(0.0)
-        .padding(18.0)
+        .px(18.0)
+        .pb(18.0)
         .gap(12.0)
         .radius(look.round(10.0))
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
         .child(
             text(heading)
+                .key(EDITOR_HEADING_KEY)
+                .pt(18.0)
                 .font(look.kit.ty.ui_medium)
                 .color(look.kit.c.text_base),
         )

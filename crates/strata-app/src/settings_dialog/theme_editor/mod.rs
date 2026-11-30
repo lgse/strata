@@ -27,10 +27,12 @@ use crate::{
     },
 };
 
+use super::controls::PAGE_SCROLL;
 #[cfg(test)]
-pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, EDITOR_PANEL_KEY, SAVE_KEY};
+pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, SAVE_KEY};
 pub(super) use view::{
-    NAME_KEY, build_delete_dialog, build_footer_and_editor, custom_card_actions,
+    EDITOR_HEADING_KEY, EDITOR_PANEL_KEY, NAME_KEY, build_delete_dialog, build_footer_and_editor,
+    custom_card_actions,
 };
 
 type PickerGet = fn(&App) -> &ColorPickerState;
@@ -333,12 +335,21 @@ pub(super) fn picker(field: ColorField) -> ColorPicker<App> {
         .on_close(move |app, changed, _| on_color_close(app, field, changed))
 }
 
+fn focus_and_reveal_editor(tx: &mut Tx) {
+    tx.focus_when_shown(NAME_KEY, tx.focus_visible() || tx.by_keys());
+    // Reveal the full panel first; on viewports shorter than the panel, follow up with the
+    // heading and focused name field so the top of the editor is not scrolled past the top edge.
+    tx.scroll_into_view_in(PAGE_SCROLL, EDITOR_PANEL_KEY);
+    tx.scroll_into_view_in(PAGE_SCROLL, EDITOR_HEADING_KEY);
+    tx.scroll_into_view_in(PAGE_SCROLL, NAME_KEY);
+}
+
 /// Opens the inline editor in Create mode seeded with the selected theme's colors.
 pub(super) fn open_create(app: &mut App, tx: &mut Tx) {
     if app.settings_dialog.theme_editor.open
         && app.settings_dialog.theme_editor.mode == EditorMode::Create
     {
-        tx.focus_when_shown(NAME_KEY, tx.focus_visible() || tx.by_keys());
+        focus_and_reveal_editor(tx);
         return;
     }
     cancel_own_preview(app, Some(tx));
@@ -351,7 +362,7 @@ pub(super) fn open_create(app: &mut App, tx: &mut Tx) {
     state.error = None;
     state.saving = false;
     state.open = true;
-    tx.focus_when_shown(NAME_KEY, tx.focus_visible() || tx.by_keys());
+    focus_and_reveal_editor(tx);
 }
 
 /// Opens the inline editor in Edit mode seeded with an existing custom theme.
@@ -369,7 +380,7 @@ pub(super) fn open_edit(app: &mut App, id: &str, tx: &mut Tx) {
     state.error = None;
     state.saving = false;
     state.open = true;
-    tx.focus_when_shown(NAME_KEY, tx.focus_visible() || tx.by_keys());
+    focus_and_reveal_editor(tx);
 }
 
 /// Discards the draft and any live preview started by this editor, and collapses the panel.
