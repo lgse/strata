@@ -355,6 +355,7 @@ impl<S: 'static> Render<'_, S> {
             .border(1.0, look.transparency.frosted_border(kit.c.border_base))
             .label(spec.name.to_owned())
             .keeps_text_selection()
+            .child(surface_shield(spec.prefix))
             .child(body);
         if look.transparency.frosted_glass {
             surface = surface.backdrop_blur(look.transparency.backdrop_blur);
@@ -539,6 +540,20 @@ impl<S: 'static> Render<'_, S> {
             }
         }
     }
+}
+
+/// Full-surface pointer shield mounted behind a menu's rows so hover and clicks on disabled
+/// items, separators, section labels, or frame padding never pass through to an occluded parent
+/// menu row or the backdrop scrim.
+fn surface_shield(prefix: &str) -> El {
+    el().key(format!("{prefix}-shield"))
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .a11y_hidden()
+        .cursor(rune::Cursor::Default)
+        .preserve_focus_on_press(true)
+        .on_press_tx_any(|tx| tx.live_only())
 }
 
 fn header_entries(look: &Look, prefix: &str, header: &[String], has_body: bool) -> Vec<El> {

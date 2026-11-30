@@ -2698,3 +2698,164 @@ fn fractional_scale_narrow_and_right_edge_submenus_stay_clamped_and_unflattened(
         assert_eq!(wide.state.heard, ["new-window Some(4)"]);
     }
 }
+
+#[test]
+fn overlapping_submenu_blocks_hover_and_click_passthrough_to_occluded_parent_rows() {
+    use strata_kit::icons::IconName;
+
+    let model = MenuModel::new().section(Section::new([
+        Item::new("open", "Open")
+            .icon(IconName::FolderOpen)
+            .shortcut("Enter"),
+        Item::submenu(
+            "open-in",
+            "Open in…",
+            [
+                Section::new([
+                    Item::new("new-tab", "New Tab")
+                        .icon(IconName::Plus)
+                        .shortcut("Ctrl+Enter"),
+                    Item::new("unavailable", "Open in Split")
+                        .icon(IconName::FolderOpen)
+                        .shortcut("Ctrl+Shift+Enter")
+                        .enabled(false),
+                ]),
+                Section::new([Item::new("new-window", "New Window")
+                    .icon(IconName::FolderOpen)
+                    .shortcut("Shift+Enter")]),
+            ],
+        )
+        .icon(IconName::FolderOpen),
+        Item::new("copy", "Copy")
+            .icon(IconName::Copy)
+            .shortcut("Ctrl+C"),
+        Item::new("rename", "Rename…")
+            .icon(IconName::Check)
+            .shortcut("F2"),
+        Item::new("trash", "Move to Trash")
+            .icon(IconName::Trash)
+            .shortcut("Delete"),
+    ]));
+
+    let mut rt = runtime_sized(420.0, 300.0);
+    rt.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut rt);
+
+    key(&mut rt, Key::Tab);
+    open_at(&mut rt, Point::new(320.0, 90.0), model);
+    // Open the submenu via keyboard so focus rests on its first enabled item.
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open"));
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open-in"));
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-open-in-sub-item-new-tab")
+    );
+
+    let parent_rows: Vec<[f32; 4]> = [
+        "m-item-open-in",
+        "m-item-copy",
+        "m-item-rename",
+        "m-item-trash",
+    ]
+    .into_iter()
+    .map(|k| {
+        live(&rt, k)
+            .unwrap_or_else(|| panic!("missing parent row {k}"))
+            .rect
+    })
+    .collect();
+    let sub_rect = live(&rt, "m-item-open-in-sub-menu").expect("submenu").rect;
+    let disabled_rect = live(&rt, "m-item-open-in-sub-item-unavailable")
+        .expect("disabled submenu item")
+        .rect;
+    let sep_rect = live(&rt, "m-item-open-in-sub-sep-section-new-window")
+        .expect("submenu separator")
+        .rect;
+
+    let overlap_point_in = |r: [f32; 4], label: &str| -> (f32, f32) {
+        let y = r[1] + r[3] * 0.5;
+        let occluded = parent_rows
+            .iter()
+            .find(|p| y >= p[1] && y <= p[1] + p[3])
+            .unwrap_or_else(|| panic!("{label} (rect={r:?}) must vertically overlap a parent row"));
+        let left = r[0].max(occluded[0]);
+        let right = (r[0] + r[2]).min(occluded[0] + occluded[2]);
+        assert!(
+            right - left > 10.0,
+            "{label} (rect={r:?}) must horizontally overlap occluded parent row {occluded:?}"
+        );
+        ((left + right) * 0.5, y)
+    };
+
+    let disabled_pt = overlap_point_in(disabled_rect, "disabled submenu item");
+    let sep_pt = overlap_point_in(sep_rect, "submenu separator");
+    // Left border / list padding of the submenu directly over an occluded parent row.
+    let pad_y = disabled_rect[1] + disabled_rect[3] * 0.5;
+    let pad_pt = (sub_rect[0] + 1.0, pad_y);
+    assert!(
+        parent_rows.iter().any(|p| {
+            pad_pt.0 >= p[0]
+                && pad_pt.0 <= p[0] + p[2]
+                && pad_pt.1 >= p[1]
+                && pad_pt.1 <= p[1] + p[3]
+        }),
+        "submenu padding point {pad_pt:?} must lie over an occluded parent row"
+    );
+
+    for (label, (x, y)) in [
+        ("disabled submenu item", disabled_pt),
+        ("submenu separator", sep_pt),
+        ("submenu frame padding", pad_pt),
+    ] {
+        rt.pointer_move(x, y);
+        step(&mut rt);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("m-item-open-in-sub-item-new-tab"),
+            "hovering {label} at ({x:.1}, {y:.1}) must not focus an occluded parent row"
+        );
+
+        rt.pointer_down(x, y);
+        step(&mut rt);
+        rt.pointer_up(x, y);
+        step(&mut rt);
+        assert!(
+            rt.state.heard.is_empty(),
+            "clicking {label} at ({x:.1}, {y:.1}) must not activate an occluded parent row, heard={:?}",
+            rt.state.heard
+        );
+        assert_eq!(rt.state.dismissed, 0, "clicking {label} must not dismiss");
+        assert!(rt.state.menu.is_open(), "clicking {label} keeps menu open");
+        assert_eq!(
+            rt.state.menu.submenu(),
+            [1],
+            "clicking {label} keeps submenu open"
+        );
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("m-item-open-in-sub-item-new-tab"),
+            "clicking {label} preserves submenu focus"
+        );
+    }
+
+    // Secondary click on the disabled submenu item also does not activate or dismiss.
+    rt.secondary_down(disabled_pt.0, disabled_pt.1);
+    step(&mut rt);
+    rt.secondary_up(disabled_pt.0, disabled_pt.1);
+    step(&mut rt);
+    assert!(rt.state.heard.is_empty());
+    assert_eq!(rt.state.dismissed, 0);
+    assert!(rt.state.menu.is_open());
+    assert_eq!(rt.state.menu.submenu(), [1]);
+
+    // Internal shield nodes must stay out of AccessKit.
+    assert_no_internal_anchor_keys_in_a11y(&rt, &["m-shield", "m-item-open-in-sub-shield"]);
+
+    // Enabled submenu items remain directly clickable after blocked interactions.
+    tap(&mut rt, "m-item-open-in-sub-item-new-window");
+    assert_eq!(rt.state.heard, ["new-window Some(4)"]);
+    assert!(!rt.state.menu.is_open());
+}
