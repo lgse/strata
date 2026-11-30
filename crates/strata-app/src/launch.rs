@@ -224,6 +224,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     leave_launch_folder();
     spawn_stale_portal_refresh();
     let ui = startup::UiThread::claim()?;
+    crate::settings_dialog::schedule_rollback_cleanup();
     application::attach(primary);
     if service {
         await_first_request();

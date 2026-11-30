@@ -523,6 +523,11 @@ fn in_place_install_progress_cancel_failure_and_restart_work_end_to_end() {
                     UpdatePhase::Installed { .. }
                 )
             }));
+            assert!(
+                restarted.load(Ordering::SeqCst),
+                "completing an install automatically initiates restart"
+            );
+            assert!(shell::close_requested(host.app()));
             assert_eq!(
                 view::text(
                     find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("restart btn"),
@@ -530,8 +535,6 @@ fn in_place_install_progress_cancel_failure_and_restart_work_end_to_end() {
                 ),
                 tr("Restart now")
             );
-            click(&mut host, ACTION_BUTTON_KEY);
-            assert!(restarted.load(Ordering::SeqCst));
         },
     );
 }
@@ -1071,6 +1074,169 @@ fn installed_release_notes_expander_lazily_fetches_renders_and_handles_fallbacks
                     .collect::<Vec<_>>(),
                 vec![&found_url, &"https://example.test/log".to_owned()]
             );
+        },
+    );
+}
+
+#[test]
+fn auto_restart_on_install_respects_close_guards_and_runs_when_settings_is_closed() {
+    use strata_core::model::Location;
+
+    use crate::{
+        error_dialog,
+        startup::{self, UiThread},
+        test_support::{fixture, held, in_own_process},
+    };
+
+    in_own_process(
+        &format!(
+            "{MODULE}::auto_restart_on_install_respects_close_guards_and_runs_when_settings_is_closed"
+        ),
+        &[],
+        || {
+            let folder = fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+
+            // 1. Active close guard in a sibling window blocks auto-restart, leaves Restart now
+            //    ready, and once the guard clears clicking Restart now proceeds.
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for host in [&mut first, &mut second] {
+                host.app().open(Location::local(folder.path()));
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .with_column_entries(0, |entries| {
+                            entries.iter().any(|entry| entry.display_name == "todo.txt")
+                        })
+                        .unwrap_or(false)
+                }));
+            }
+
+            let install_sessions: InstallSessions = Rc::new(RefCell::new(Vec::new()));
+            let install_hook_sessions = Rc::clone(&install_sessions);
+            let restarts = Arc::new(AtomicUsize::new(0));
+            let restarts_hook = Arc::clone(&restarts);
+            let check_txs: Rc<RefCell<Vec<mpsc::Sender<UpdateCheck>>>> =
+                Rc::new(RefCell::new(Vec::new()));
+            let check_hook_txs = Rc::clone(&check_txs);
+            {
+                let updates = &mut first.app_mut().settings_dialog.updates;
+                updates.method = Some(UpdateMethod::InPlace);
+                updates.managed_override = Some(None);
+                updates.check_hook = Some(Rc::new(move |_, _, _, _| {
+                    let (tx, rx) = mpsc::channel();
+                    check_hook_txs.borrow_mut().push(tx);
+                    rx
+                }));
+                updates.install_hook = Some(Rc::new(move |_, cancel| {
+                    let (tx, rx) = mpsc::channel();
+                    install_hook_sessions.borrow_mut().push((cancel, tx));
+                    rx
+                }));
+                updates.restart_hook = Some(Rc::new(move || {
+                    restarts_hook.fetch_add(1, Ordering::SeqCst);
+                }));
+            }
+
+            open_updates(&mut first);
+            click(&mut first, ACTION_BUTTON_KEY);
+            let (release, install) = sample_release("9.4.0", BuildKind::Stable, "");
+            check_txs
+                .borrow()
+                .last()
+                .unwrap()
+                .send(UpdateCheck::Available { release, install })
+                .unwrap();
+            assert!(first.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available { .. }
+                )
+            }));
+            click(&mut first, ACTION_BUTTON_KEY);
+            assert_eq!(install_sessions.borrow().len(), 1);
+
+            second.runtime().update(|app, _| {
+                held::busy(&app.browser, "todo.txt");
+            });
+            install_sessions.borrow()[0]
+                .1
+                .send(UpdateInstall::Installed)
+                .unwrap();
+            assert!(first.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Installed { .. }
+                )
+            }));
+            assert_eq!(
+                restarts.load(Ordering::SeqCst),
+                0,
+                "active close guard blocks automatic restart"
+            );
+            assert!(!shell::close_requested(first.app()));
+            assert!(!shell::close_requested(second.app()));
+            assert!(
+                error_dialog::shown_details(first.app()).is_some(),
+                "close-guard refusal notice shown"
+            );
+
+            // Dismiss refusal, clear busy sibling, and click the still-ready Restart now button.
+            press(&mut first, Key::Escape, Mods::default());
+            assert!(error_dialog::shown_details(first.app()).is_none());
+            drop(second);
+            assert_eq!(
+                view::text(
+                    find_by_key(&first.tree(), ACTION_BUTTON_KEY).expect("restart button"),
+                    "name"
+                ),
+                tr("Restart now")
+            );
+            click(&mut first, ACTION_BUTTON_KEY);
+            assert_eq!(restarts.load(Ordering::SeqCst), 1);
+            assert!(shell::close_requested(first.app()));
+            drop(first);
+
+            // 2. Closing Settings during download still auto-restarts once Installed arrives.
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            while host.turn() {}
+            let bg_sessions: InstallSessions = Rc::new(RefCell::new(Vec::new()));
+            let bg_hook_sessions = Rc::clone(&bg_sessions);
+            let bg_restarts = Arc::new(AtomicUsize::new(0));
+            let bg_restarts_hook = Arc::clone(&bg_restarts);
+            {
+                let updates = &mut host.app_mut().settings_dialog.updates;
+                updates.method = Some(UpdateMethod::InPlace);
+                updates.managed_override = Some(None);
+                updates.install_hook = Some(Rc::new(move |_, cancel| {
+                    let (tx, rx) = mpsc::channel();
+                    bg_hook_sessions.borrow_mut().push((cancel, tx));
+                    rx
+                }));
+                updates.restart_hook = Some(Rc::new(move || {
+                    bg_restarts_hook.fetch_add(1, Ordering::SeqCst);
+                }));
+            }
+            open_updates(&mut host);
+            assert!(matches!(
+                host.app().settings_dialog.updates.phase,
+                UpdatePhase::Available { .. }
+            ));
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert_eq!(bg_sessions.borrow().len(), 1);
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+
+            bg_sessions.borrow()[0]
+                .1
+                .send(UpdateInstall::Installed)
+                .unwrap();
+            assert!(
+                host.run_until(PATIENCE, |_| bg_restarts.load(Ordering::SeqCst) == 1),
+                "background install auto-restarts even after Settings closed"
+            );
+            assert!(shell::close_requested(host.app()));
         },
     );
 }

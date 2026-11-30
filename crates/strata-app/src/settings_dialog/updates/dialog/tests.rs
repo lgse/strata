@@ -592,7 +592,7 @@ fn finalizing_and_committed_cancel_block_every_dismisser_until_completion() {
             );
             assert!(InstallLock::is_locked());
 
-            // Installed unlocks every dismisser, releases lock, and enables Restart now.
+            // Installed unlocks every dismisser, releases lock, enables Restart now, and auto-restarts.
             sessions.borrow()[0]
                 .2
                 .send(UpdateInstall::Installed)
@@ -603,8 +603,11 @@ fn finalizing_and_committed_cancel_block_every_dismisser_until_completion() {
             }));
             assert!(!InstallLock::is_locked());
             assert!(find_by_key(&host.tree(), CLOSE_KEY).is_some());
-            click(&mut host, PRIMARY_KEY);
-            assert!(restarted.load(Ordering::SeqCst));
+            assert!(
+                restarted.load(Ordering::SeqCst),
+                "standalone update dialog auto-restarts on Installed"
+            );
+            assert!(shell::close_requested(host.app()));
             press(&mut host, Key::Escape, Mods::default());
             assert!(!host.app().settings_dialog.updates.dialog_open());
 
@@ -844,6 +847,100 @@ fn channel_change_withdraws_ineligible_offer_live_and_turns_primary_into_close()
                     "{method:?}: must not launch package manager"
                 );
             }
+        },
+    );
+}
+
+#[test]
+fn dialog_auto_restart_respects_close_guards_and_keeps_restart_button_ready() {
+    use strata_core::model::Location;
+
+    use crate::{
+        error_dialog,
+        test_support::{fixture, held},
+    };
+
+    in_own_process(
+        &format!(
+            "{MODULE}::dialog_auto_restart_respects_close_guards_and_keeps_restart_button_ready"
+        ),
+        &[],
+        || {
+            let folder = fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for host in [&mut first, &mut second] {
+                host.app().open(Location::local(folder.path()));
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .with_column_entries(0, |entries| {
+                            entries.iter().any(|entry| entry.display_name == "todo.txt")
+                        })
+                        .unwrap_or(false)
+                }));
+            }
+
+            let sessions = attach_install_hook(&mut first);
+            let restarts = Arc::new(AtomicUsize::new(0));
+            let restarts_hook = Arc::clone(&restarts);
+            first.app_mut().settings_dialog.updates.restart_hook = Some(Rc::new(move || {
+                restarts_hook.fetch_add(1, Ordering::SeqCst);
+            }));
+
+            let (release, install) = sample_release("9.7.0", BuildKind::Stable, "");
+            open_dialog_directly(
+                &mut first,
+                release,
+                install,
+                UpdateMethod::InPlace,
+                UpdateOffer::Available,
+                None,
+            );
+            click(&mut first, PRIMARY_KEY);
+
+            // Busy sibling blocks auto-restart when Installed arrives.
+            second.runtime().update(|app, _| {
+                held::busy(&app.browser, "todo.txt");
+            });
+            sessions.borrow()[0]
+                .2
+                .send(UpdateInstall::Installed)
+                .unwrap();
+            assert!(first.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app()
+                        .settings_dialog
+                        .updates
+                        .dialog
+                        .active
+                        .as_ref()
+                        .map(|active| &active.phase),
+                    Some(super::DialogPhase::Installed)
+                )
+            }));
+            assert!(!InstallLock::is_locked());
+            assert_eq!(restarts.load(Ordering::SeqCst), 0);
+            assert!(!shell::close_requested(first.app()));
+            assert!(!shell::close_requested(second.app()));
+            assert!(error_dialog::shown_details(first.app()).is_some());
+
+            // Dismiss refusal, clear busy sibling, and verify Restart now + Close X are ready.
+            press(&mut first, Key::Escape, Mods::default());
+            assert!(error_dialog::shown_details(first.app()).is_none());
+            drop(second);
+            assert_eq!(
+                view::text(
+                    find_by_key(&first.tree(), PRIMARY_KEY).expect("primary"),
+                    "name"
+                ),
+                tr("Restart now")
+            );
+            assert!(find_by_key(&first.tree(), CLOSE_KEY).is_some());
+            click(&mut first, PRIMARY_KEY);
+            assert_eq!(restarts.load(Ordering::SeqCst), 1);
+            assert!(shell::close_requested(first.app()));
         },
     );
 }

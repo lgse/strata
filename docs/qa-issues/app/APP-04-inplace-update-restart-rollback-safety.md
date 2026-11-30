@@ -1,7 +1,7 @@
 ---
 id: APP-04
 title: "In-place update restart lacks 20s crash-rollback recovery, 60s cleanup, auto-restart, and safe waiter hygiene"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass1
@@ -60,3 +60,12 @@ The in-place update restart path in `strata-next` omits four critical safety mec
 - Call `schedule_rollback_cleanup()` on startup in `crates/strata-app/src/launch.rs` (60 s timer).
 - Trigger automatic restart in `apply_install_event` (`updates/mod.rs:433-436`) on `UpdateInstall::Installed` (respecting active close guards).
 - Port `main`'s `src/ui/settings/tests/restart.rs` unit tests.
+
+## Resolution
+
+Ported all four in-place update restart safety mechanisms from `main` to `strata-next`:
+
+- Added `crates/strata-app/src/settings_dialog/updates/restart.rs` and `shell::restart_application_async`: resolves the installed executable and spawns the relaunch waiter off the UI thread (`gio::spawn_blocking`) via `strata_core::trusted_command` and `strata_fs::child_environment::restore_command`, verifies `/proc/$pid/stat` start time against PID reuse, settles 0.5 s after exit, restores and execs `.strata-update-rollback` if the updated binary exits abnormally within 20 s, deduplicates concurrent restarts, and kills/reaps the waiter if a close guard activates or the requesting window closes before shutdown.
+- Scheduled the 60-second off-UI-thread `.strata-update-rollback` cleanup (`schedule_rollback_cleanup`) during primary startup in `crates/strata-app/src/launch.rs` (unlinking only if the preserved regular file's device and inode are unchanged).
+- Triggered automatic restart on `UpdateInstall::Installed` in both Settings (`crates/strata-app/src/settings_dialog/updates/mod.rs`, including background installs when Settings is closed) and the standalone Update Dialog (`crates/strata-app/src/settings_dialog/updates/dialog/mod.rs`), while respecting active close guards and keeping the `"Restart now"` button ready when blocked.
+- Ported and extended behavioral tests in `crates/strata-app/src/settings_dialog/updates/restart/tests.rs`, `updates/tests.rs`, and `updates/dialog/tests.rs`.
