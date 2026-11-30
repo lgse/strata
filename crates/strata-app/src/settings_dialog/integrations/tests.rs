@@ -882,6 +882,7 @@ fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
                     move || {
                         if let Some(pair) = gate.lock().expect("gate").take() {
                             let _ = pair.started.send(());
+                            glib::MainContext::default().wakeup();
                             let _ = pair.release.recv();
                         }
                         vec![entry_data.clone()]
