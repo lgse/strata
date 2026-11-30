@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use rune::{El, Tx};
 use strata_components::preview_drawer::{
@@ -89,6 +89,8 @@ pub(crate) struct Preview {
     media_checks: media::Checks,
     /// A step between media files, until the file it moved to shows (`media::Stepped`).
     stepped: Option<media::Stepped>,
+    /// A file opened externally, held from autoplaying until played by hand or replaced.
+    handed_off: Option<Location>,
 }
 
 /// A preview load paused while a file operation holds a release fence.
@@ -341,6 +343,7 @@ impl Part for Preview {
             was_in_band: false,
             media_checks: media::Checks::default(),
             stepped: None,
+            handed_off: None,
         }
     }
 
@@ -621,7 +624,10 @@ fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
             app.preview.child_pane = false;
             session::clear_target(app, tx);
         }
-        DrawerIntent::Open => open_current(app),
+        DrawerIntent::Open => {
+            open_current(app);
+            shell::settle(app, tx);
+        }
         DrawerIntent::ShowView(view) => show_document_view(app, view, tx),
         DrawerIntent::SetWrap(wrap) => {
             app.preview.viewer.set_wrap(wrap);
@@ -697,6 +703,21 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
     {
         tx.wake_after(std::time::Duration::ZERO);
     }
+}
+
+/// Records an external open so an in-flight load will not autoplay beside the
+/// player, pauses a matching media preview, and returns its video handoff time.
+pub(crate) fn prepare_handoff(app: &mut App, location: &Location, tx: &mut Tx) -> Option<Duration> {
+    app.preview.handed_off = Some(location.clone());
+    if app
+        .preview
+        .current
+        .as_ref()
+        .is_none_or(|entry| entry.location != *location)
+    {
+        return None;
+    }
+    media::prepare_handoff(app, tx)
 }
 
 pub(super) fn open_current(app: &mut App) {

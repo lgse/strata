@@ -6,7 +6,8 @@ use rune::{Cx, El, Pixels, Tx};
 use strata_components::{
     media_player::{
         Clip, Details, Labels, MediaCommand, MediaError, MediaIntent, MediaKeys, MediaKind,
-        MediaPlayer, MediaState, audio::spectrum as spectrum_bars,
+        MediaPlayer, MediaState, PlaybackClock, audio::spectrum as spectrum_bars,
+        time as media_time,
     },
     viewers::{layout::Position, viewport::ViewportState},
 };
@@ -187,7 +188,9 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         .stepped
         .take()
         .filter(|stepped| stepped.to == entry.location && family.is_some());
-    let wants_play = opening.autoplay || stepped.as_ref().is_some_and(|stepped| stepped.playing);
+    let handed_off = app.preview.handed_off.as_ref() == Some(&entry.location);
+    let wants_play = !handed_off
+        && (opening.autoplay || stepped.as_ref().is_some_and(|stepped| stepped.playing));
     let resume_on_unsuspend = wants_play && suspended;
     if wants_play && !suspended {
         stream.play(now);
@@ -560,6 +563,14 @@ impl MediaViewer {
         self.storyboard = None;
     }
 
+    fn handoff_position(&self) -> Option<Duration> {
+        if self.family != Some(Family::Video) || !self.stream.has_video() {
+            return None;
+        }
+        let duration = self.stream.duration_us().map(Duration::from_micros);
+        media_time::hand_off_at(self.stream.position(), duration)
+    }
+
     #[cfg(test)]
     pub(super) fn audio_levels(&self) -> Option<(f32, bool)> {
         self.stream.audio_levels()
@@ -610,22 +621,32 @@ pub(super) fn command(app: &mut App, command: MediaCommand, tx: &mut Tx) -> bool
     true
 }
 
+pub(super) fn prepare_handoff(app: &mut App, tx: &mut Tx) -> Option<Duration> {
+    let Viewer::Media(media) = &mut app.preview.viewer else {
+        return None;
+    };
+    media.resume_on_unsuspend = false;
+    if media.stream.playing() {
+        media.stream.pause(tx.clock());
+        tx.wake_after(Duration::ZERO);
+    }
+    media.handoff_position()
+}
+
 /// What the player asked: to the clock, to Settings, to the listing, or to the desktop.
 fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
     match intent {
         MediaIntent::Step(by) => return step(app, by, tx),
+        MediaIntent::Play => {
+            app.preview.handed_off = None;
+        }
         MediaIntent::SetVolume { volume, muted } => {
             shell::saved(app).change(|settings| {
                 settings.preview_volume = f64::from(volume);
                 settings.preview_muted = muted;
             });
         }
-        MediaIntent::HandOff { .. } => {
-            if app.browser.is_chooser_mode() {
-                return false;
-            }
-            super::open_current(app);
-        }
+        MediaIntent::HandOff { at } => return hand_off(app, at, tx),
         _ => {}
     }
     let later = app.preview.loader.later.clone();
@@ -649,6 +670,22 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
         MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),
         MediaIntent::Step(_) | MediaIntent::HandOff { .. } => {}
     }
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
+fn hand_off(app: &mut App, at: Option<Duration>, tx: &mut Tx) -> bool {
+    if app.browser.is_chooser_mode() {
+        return false;
+    }
+    let Viewer::Media(media) = &app.preview.viewer else {
+        return false;
+    };
+    let location = media.entry.location.clone();
+    let has_video = media.family == Some(Family::Video) && media.stream.has_video();
+    let prepared = super::prepare_handoff(app, &location, tx);
+    let position = at.filter(|_| has_video).or(prepared);
+    crate::open_with::open_location_at(app, &location, position);
     tx.wake_after(Duration::ZERO);
     true
 }

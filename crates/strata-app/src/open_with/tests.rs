@@ -99,6 +99,8 @@ fn timed_player_command_lines_insert_start_flags_before_placeholders() {
     for (exec, seconds, expected) in [
         ("mpv -- %U", 12.5, Some("mpv --start=12.500 -- %U")),
         ("vlc %f", 3.0, Some("vlc --start-time=3.000 %f")),
+        ("celluloid %U", 8.5, Some("celluloid --mpv-start=8.500 %U")),
+        ("mplayer %f", 4.0, Some("mplayer -ss 4.000 %f")),
         (
             "env LC_ALL=C flatpak run io.mpv.Mpv @@u %U @@",
             7.25,

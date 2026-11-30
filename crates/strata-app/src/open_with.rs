@@ -24,11 +24,10 @@ use crate::{
     App,
     commands::{self, Action, Holds, Keys, Situation, Stage},
     error_dialog::{self, Error},
-    shell,
+    preview, shell,
     slots::{Later, Listener, Part, Place, Setup},
 };
 
-#[cfg(test)]
 pub(crate) use launch::open_location_at;
 pub(crate) use menu::{
     RefusalReport, cancel_target_lookup, open_selection_default, open_targets_in_view, prepare_menu,
@@ -116,7 +115,8 @@ impl Part for OpenWith {
             if let BrowserEvent::OpenRequested { location } = event {
                 let location = location.clone();
                 heard.then(move |app: &mut App, tx: &mut Tx| {
-                    launch::open_location_at(app, &location, None);
+                    let position = preview::prepare_handoff(app, &location, tx);
+                    launch::open_location_at(app, &location, position);
                     shell::settle(app, tx);
                     true
                 });

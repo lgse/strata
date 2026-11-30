@@ -1,7 +1,7 @@
 ---
 id: PRV-05
 title: "Video position handoff (mpv/VLC/Celluloid/MPlayer) and double-click autoplay hold are unwired"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -54,3 +54,11 @@ Although `strata-app` already implements `open_location_at(..., Option<Duration>
 2. In `crates/strata-app/src/preview/media/mod.rs:589`, pass `at` from `MediaIntent::HandOff { at }` directly through to `open_with::open_location_at` (after pausing and checking `!is_chooser_mode()`).
 3. In `crates/strata-app/src/preview/mod.rs:573-582` (`open_current`) and `crates/strata-app/src/open_with.rs:119`, call `preview::prepare_handoff(app, &location)` and forward the resulting `Option<Duration>` to `launch::open_location_at`.
 4. Add unit tests verifying `mpv`/`vlc` command arguments receive `--start`/`--start-time` on mid-playback handoff and that autoplay stays held when a video is opened mid-load.
+
+## Resolution
+
+- Added `preview::prepare_handoff(app, location, tx)` backed by `Preview::handed_off` and `media::prepare_handoff`, pausing any matching media preview (video or audio, including deferred autoplay on unsuspend), recording the location to hold autoplay for in-flight or debounced loads, and computing `hand_off_at(position, duration)` for video previews with decoded video streams.
+- Cleared the autoplay hold when switching to a different file in `session::show` or when the user manually starts playback (`MediaIntent::Play`).
+- Wired `MediaIntent::HandOff { at }` in `preview::media` to guard chooser mode, pause and record handoff state, and forward the playback position directly to `open_with::open_location_at`.
+- Wired `OpenWith`'s `BrowserEvent::OpenRequested` listener (covering listing activation and preview header `DrawerIntent::Open` via `open_current`, now settled synchronously on header click) to query `preview::prepare_handoff` and pass the resulting position to `launch::open_location_at`.
+- Added behavioral tests in `crates/strata-app/src/preview/tests/media_handoff.rs` and extended `crates/strata-app/src/open_with/tests.rs` covering `mpv`/`vlc`/`celluloid`/`mplayer` start flags, mid-load and debounced autoplay holds, audio handoff pause without timestamp, and chooser-mode blocking.
