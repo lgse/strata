@@ -22,8 +22,9 @@ use strata_fs::services::{ActionAvailability, ActionHandle};
 
 use super::{
     editor::{
-        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_ENTRYPOINT_KEY, EDITOR_PROGRAM_KEY, EditorDraft,
-        EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
+        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_DESCRIPTION_KEY, EDITOR_ENTRYPOINT_KEY,
+        EDITOR_NAME_KEY, EDITOR_PROGRAM_KEY, EditorDraft, EditorMode, EditorSession, GENERAL_TAB,
+        SCRIPT_TAB, draft_definition,
     },
     examples, folder_picker, icon_chooser, readiness,
     view::{IMPORT_ACTION_KEY, NEW_ACTION_KEY},
@@ -1291,6 +1292,185 @@ fn custom_action_row_controls_expose_unique_contextual_names_and_concise_tooltip
                 }),
                 "activating Beta Task switch by accessible name enables it"
             );
+        },
+    );
+}
+
+fn click_backdrop_outside_editor(host: &mut Offscreen) {
+    let editor_gen = host
+        .app()
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .expect("editor open")
+        .generation;
+    let dialog_key = format!("settings-action-editor-{editor_gen}-dialog");
+    let panel = node_bounds(&host.tree(), &dialog_key).expect("action editor dialog bounds");
+    let (x, y) = (5.0, 5.0);
+    assert!(
+        x < panel[0] || y < panel[1],
+        "backdrop point ({x}, {y}) must lie outside editor panel {panel:?}"
+    );
+    click_at(host, x, y);
+}
+
+fn open_actions_with_demo(host: &mut Offscreen) {
+    write_sample_action(
+        &config_directory().join("actions"),
+        "demo",
+        "Demo Action",
+        true,
+    );
+    open_actions(host);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            find_by_key(&h.tree(), "settings-action-row-demo").is_some()
+        }),
+        "demo action loads into Settings"
+    );
+}
+
+fn open_edit_demo(host: &mut Offscreen) {
+    click(host, "settings-action-edit-demo");
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().settings_dialog.actions.editor.is_some()
+        }),
+        "Edit action editor opens after async read"
+    );
+}
+
+fn focused_key(host: &Offscreen) -> Option<String> {
+    let tree = host.tree();
+    view::all(&tree, &|node| has_state(node, "focused"))
+        .into_iter()
+        .next()
+        .and_then(|node| node["key"].as_str().map(str::to_owned))
+}
+
+fn assert_editor_dismissed_to(host: &Offscreen, expected_focus: &str, context: &str) {
+    assert!(
+        host.app().settings_dialog.actions.editor.is_none(),
+        "{context}: editor should close"
+    );
+    assert!(
+        host.app().settings_dialog.is_open(),
+        "{context}: Settings should remain open"
+    );
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some(expected_focus),
+        "{context}: focus should return to {expected_focus}"
+    );
+}
+
+#[test]
+fn clean_action_editor_dismisses_on_backdrop_click_for_new_and_edit() {
+    hosted(
+        MODULE,
+        "clean_action_editor_dismisses_on_backdrop_click_for_new_and_edit",
+        |mut host| {
+            open_actions_with_demo(&mut host);
+
+            // Clean New action: switching tabs and dismissing popovers without edits stays clean.
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+            click(&mut host, examples::EXAMPLES_BTN_KEY);
+            press(&mut host, Key::Escape, Mods::default());
+            click(&mut host, "settings-action-editor-tabs-tab-2");
+            assert!(
+                !host
+                    .app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .is_dirty(),
+                "tab navigation without edits leaves New action clean"
+            );
+            click_backdrop_outside_editor(&mut host);
+            assert_editor_dismissed_to(&host, NEW_ACTION_KEY, "clean New action backdrop");
+
+            // Clean Edit action also dismisses on backdrop click back to Settings.
+            open_edit_demo(&mut host);
+            assert!(
+                !host
+                    .app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .is_dirty(),
+                "untouched Edit action starts clean"
+            );
+            click_backdrop_outside_editor(&mut host);
+            assert_editor_dismissed_to(
+                &host,
+                "settings-action-edit-demo",
+                "clean Edit action backdrop",
+            );
+        },
+    );
+}
+
+#[test]
+fn dirty_or_saving_action_editor_blocks_backdrop_click() {
+    hosted(
+        MODULE,
+        "dirty_or_saving_action_editor_blocks_backdrop_click",
+        |mut host| {
+            open_actions_with_demo(&mut host);
+
+            // Dirty Name blocks backdrop; Escape still closes only the editor.
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, EDITOR_NAME_KEY);
+            type_text(&mut host, "Draft");
+            click_backdrop_outside_editor(&mut host);
+            assert!(host.app().settings_dialog.actions.editor.is_some());
+            press(&mut host, Key::Escape, Mods::default());
+            assert_editor_dismissed_to(&host, NEW_ACTION_KEY, "dirty Name Escape");
+
+            // Dirty Command program blocks backdrop.
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+            click(&mut host, "settings-action-editor-runtime-2");
+            click(&mut host, EDITOR_PROGRAM_KEY);
+            type_text(&mut host, "sha256sum");
+            click_backdrop_outside_editor(&mut host);
+            assert!(host.app().settings_dialog.actions.editor.is_some());
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.app().settings_dialog.actions.editor.is_none());
+
+            // Changed icon blocks backdrop; reverting to default Play restores clean backdrop dismiss.
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-icon-terminal");
+            click_backdrop_outside_editor(&mut host);
+            assert!(host.app().settings_dialog.actions.editor.is_some());
+            click(&mut host, "settings-action-icon-play");
+            click_backdrop_outside_editor(&mut host);
+            assert_editor_dismissed_to(&host, NEW_ACTION_KEY, "reverted icon backdrop");
+
+            // Saving state blocks backdrop even when form fields are unchanged.
+            click(&mut host, NEW_ACTION_KEY);
+            host.runtime().update(|app, _| {
+                app.settings_dialog.actions.editor.as_mut().unwrap().saving = true;
+            });
+            idle(&mut host);
+            click_backdrop_outside_editor(&mut host);
+            assert!(host.app().settings_dialog.actions.editor.is_some());
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.app().settings_dialog.actions.editor.is_none());
+
+            // Dirty Edit action editor blocks backdrop while keeping Settings open.
+            open_edit_demo(&mut host);
+            click(&mut host, EDITOR_DESCRIPTION_KEY);
+            type_text(&mut host, "Updated");
+            click_backdrop_outside_editor(&mut host);
+            assert!(host.app().settings_dialog.actions.editor.is_some());
+            assert!(host.app().settings_dialog.is_open());
         },
     );
 }

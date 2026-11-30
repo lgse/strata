@@ -107,7 +107,7 @@ pub(super) fn build_dialog(app: &App, layer: &mut Vec<El>) {
     )
     .open(true)
     .stacked(true)
-    .blocking(true)
+    .blocking(session.blocks_backdrop())
     .width(EDITOR_DIALOG_WIDTH)
     .icon(action_icon(session.selected_icon.as_deref()))
     .subtitle(tr(

@@ -10,7 +10,7 @@ use super::editor::EditorSession;
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    custom_actions::{ACTION_ICON_SLUGS, action_icon_glyph, is_known_action_icon},
+    custom_actions::{ACTION_ICON_SLUGS, action_icon_glyph},
 };
 
 pub(super) const MORE_ICONS_BTN_KEY: &str = "settings-action-editor-more-icons";
@@ -92,11 +92,7 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
 }
 
 fn current_slug(session: &EditorSession) -> &str {
-    session
-        .selected_icon
-        .as_deref()
-        .filter(|slug| is_known_action_icon(slug))
-        .unwrap_or("play")
+    session.icon_slug()
 }
 
 fn icon_choice_button(look: &Look, slug: &'static str, selected: bool) -> El {
