@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-11
 title: "Wiring::repick is a no-op in windowed mode and Core::peeked does not re-pick or update port.status"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -58,3 +58,10 @@ In windowed mode (Wayland/X11), `Wiring::repick` only inspects `self.0.in_window
 2. In `crates/strata-app/src/dnd/router.rs:364-369`, when `self.0.windowed.get()` is true, call `self.0.p1.borrow().repick(tx)` alongside the `in_window` check.
 3. In `crates/strata-platform/src/dnd/window.rs:549-568`, have `Core::peeked` call `self.pick(tx)` (after inserting into `d.offer.peeked`) so drop action, `Hover::Accepting`/`Rejecting`, and `port.status(...)` all recompute immediately.
 4. Add unit tests in `crates/strata-platform/src/dnd/` covering `peeked` changing an offer from accepting to rejecting (e.g., web URL over Trash) and `Dnd::repick` updating `port.status` without a motion event.
+
+## Resolution
+
+- Added `Dnd::repick(&self, tx: &mut Tx)` in `crates/strata-platform/src/dnd/window.rs` to re-run `Core::pick(tx)` whenever a drag is active.
+- Updated `Wiring::repick` in `crates/strata-app/src/dnd/router.rs` to forward to `self.0.p1.borrow().repick(tx)` when `self.0.windowed.get()` is true alongside the `in_window` path (keeping `modifiers_changed` routed through `set_mods` + `in_window` to avoid duplicate picks).
+- Updated `Core::peeked` in `crates/strata-platform/src/dnd/window.rs` to record the peeked MIME/bytes, mark the drag's hover state dirty (`peek_dirty`), and call `self.pick(tx)` so target action, `Hover`, and `port.status(...)` recompute immediately without re-requesting already-peeked MIMEs.
+- Added headless unit tests in `crates/strata-platform/src/dnd/window/tests.rs` and `crates/strata-app/src/dnd/tests.rs`.

@@ -7,21 +7,24 @@ use strata_components::{
     contract::{
         EntryId,
         dnd::{
-            DragPayload, DropAction, DropActions, DropData, DropOffer, DropZone, Dropped, URI_LIST,
-            file_uri,
+            DragPayload, DropAction, DropActions, DropData, DropHover, DropOffer, DropZone,
+            Dropped, URI_LIST, file_uri,
         },
     },
+    sidebar::{DropSite as SidebarDropSite, ItemId},
     tabs::{TabId, tab_key},
 };
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_fs::services::{CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation};
 use strata_platform::dnd::{
-    Actions as P1Actions, DragAction as P1Action, DropData as P1Data, DropOffer as P1Offer,
+    Actions as P1Actions, Dnd as P1Dnd, DragAction as P1Action, DropData as P1Data,
+    DropOffer as P1Offer,
 };
 
 use crate::{
     commands::{On, Outcome, run},
     drop_dialog,
+    error_dialog::{self, Error as DialogError},
     host::offscreen::Offscreen,
     shell::{
         self,
@@ -800,6 +803,115 @@ fn external_offer_without_mods_honors_live_held_modifiers_on_hover_and_drop() {
             host.modifiers(Mods::default());
             wait_path(&mut host, &documents.join("readme.md"), true);
             wait_path(&mut host, &root.join("readme.md"), false);
+        },
+    );
+}
+
+#[test]
+fn wiring_repick_forwards_to_windowed_dnd() {
+    hosted(
+        MODULE,
+        "wiring_repick_forwards_to_windowed_dnd",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            open_listed(&mut host, root);
+            set_cross_volume_strategy(&mut host, CrossVolumeDropStrategy::Copy);
+
+            let p1 = P1Dnd::new();
+            let bind_p1 = p1.clone();
+            host.runtime().update(move |app, _| {
+                super::bind(app, bind_p1);
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Different));
+            });
+            idle(&mut host);
+
+            let outside = tempfile::tempdir().expect("outside dir");
+            let external = outside.path().join("note.txt");
+            std::fs::write(&external, "hi").expect("external file");
+            let target = label_centre(&mut host, "archive");
+            let uri = file_uri(&external);
+            let mut offer = P1Offer::for_test(
+                vec![URI_LIST.to_owned()],
+                P1Actions::COPY | P1Actions::MOVE,
+                Some(Mods::default()),
+            );
+            offer.peeked.push((
+                URI_LIST.to_owned(),
+                super::adapter::encode_uri_list(std::slice::from_ref(&uri)),
+            ));
+
+            let mut statuses = None;
+            host.runtime().update(|app, tx| {
+                statuses = Some(p1.enter_for_test(offer.clone(), target, app, tx));
+            });
+            host.turn();
+            let statuses = statuses.expect("enter_for_test statuses");
+            assert_eq!(
+                statuses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .last()
+                    .and_then(|(_, action)| *action),
+                Some(P1Action::Copy),
+                "cross-volume external drag starts with Copy status"
+            );
+
+            // Flip volume relation without pointer motion and invoke `dnd::repick`.
+            host.runtime().update(|app, tx| {
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Same));
+                super::repick(app, tx);
+            });
+            host.turn();
+            assert_eq!(
+                statuses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .last()
+                    .and_then(|(_, action)| *action),
+                Some(P1Action::Move),
+                "windowed dnd::repick must immediately recompute port.status to Move"
+            );
+        },
+    );
+}
+
+#[test]
+fn wiring_repick_keeps_in_window_working() {
+    hosted(
+        MODULE,
+        "wiring_repick_keeps_in_window_working",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            open_listed(&mut host, root);
+
+            let from = label_centre(&mut host, "todo.txt");
+            let trash = label_centre(&mut host, "Trash");
+            let trash_site = SidebarDropSite::Item(ItemId::Place("trash".to_owned()));
+            drag_steps(&mut host, from, trash, false);
+            assert!(super::is_dragging(host.app()));
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(trash_site.clone(), DropHover::Accepting)),
+                "dragging a file over Trash accepts before a modal blocks drops"
+            );
+
+            host.runtime().update(|app, tx| {
+                error_dialog::show(app, DialogError::new("Blocked", "modal active"));
+                super::repick(app, tx);
+            });
+            host.turn();
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(trash_site, DropHover::Rejecting)),
+                "in-window dnd::repick must immediately update hover to Rejecting without pointer motion"
+            );
+            escape_and_release(&mut host, trash);
         },
     );
 }

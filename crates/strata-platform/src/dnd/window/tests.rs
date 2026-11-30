@@ -55,6 +55,7 @@ impl<S: 'static> Dnd<S> {
             },
             at: (0.0, 0.0),
             peeks: HashSet::new(),
+            peek_dirty: false,
         });
         self.0.dropped(s, tx)
     }
@@ -97,23 +98,36 @@ fn failed_attach_leaves_dnd_handle_fields_untouched() {
 }
 
 type StatusLog = Arc<Mutex<Vec<(Option<String>, Option<DragAction>)>>>;
+type ReadLog = Arc<Mutex<Vec<String>>>;
+type FinishLog = Arc<Mutex<Vec<Option<DragAction>>>>;
 type JobLog = Arc<Mutex<Vec<Job>>>;
 
 struct MockPort {
     tracks_mods: bool,
+    read_bytes: Vec<u8>,
     statuses: StatusLog,
-    finished: Arc<Mutex<Vec<Option<DragAction>>>>,
+    reads: ReadLog,
+    finished: FinishLog,
 }
 
 impl MockPort {
     fn new(tracks_mods: bool) -> (Rc<Self>, StatusLog) {
+        let (port, statuses, _, _) = Self::with_read(tracks_mods, b"file:///tmp/demo.txt\r\n");
+        (port, statuses)
+    }
+
+    fn with_read(tracks_mods: bool, bytes: &[u8]) -> (Rc<Self>, StatusLog, ReadLog, FinishLog) {
         let statuses = Arc::new(Mutex::new(Vec::new()));
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let finished = Arc::new(Mutex::new(Vec::new()));
         let port = Rc::new(Self {
             tracks_mods,
+            read_bytes: bytes.to_vec(),
             statuses: statuses.clone(),
-            finished: Arc::new(Mutex::new(Vec::new())),
+            reads: reads.clone(),
+            finished: finished.clone(),
         });
-        (port, statuses)
+        (port, statuses, reads, finished)
     }
 }
 
@@ -129,8 +143,12 @@ impl InPort for MockPort {
             .push((accept.map(str::to_owned), action));
     }
 
-    fn read(&self, _mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
-        done(Ok(b"file:///tmp/demo.txt\r\n".to_vec()));
+    fn read(&self, mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
+        self.reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(mime.to_owned());
+        done(Ok(self.read_bytes.clone()));
     }
 
     fn dropped_action(&self, chosen: DragAction) -> DragAction {
@@ -409,4 +427,319 @@ fn set_mods_does_not_clobber_x11_port_modifiers() {
     assert_eq!(rt.state.drops.len(), 1);
     assert_eq!(rt.state.drops[0].action, DragAction::Copy);
     assert_eq!(rt.state.drops[0].offer.mods, Some(ctrl_mods()));
+}
+
+struct PeekState {
+    dnd: Dnd<PeekState>,
+    hovers: Vec<(&'static str, Hover, Option<Vec<u8>>)>,
+    drops: Vec<DropData>,
+    rejects: usize,
+    policy: Option<DragAction>,
+}
+
+fn peek_view(s: &PeekState, _: &mut Cx<PeekState>) -> El {
+    let trash = DropTarget::new(|s: &mut PeekState, data, _| s.drops.push(data))
+        .peek(&["text/uri-list"])
+        .on_hover(|s: &mut PeekState, hover, offer, _| {
+            s.hovers.push((
+                "trash",
+                hover,
+                offer.peeked("text/uri-list").map(<[u8]>::to_vec),
+            ));
+        })
+        .on_reject(|s: &mut PeekState, _, _| s.rejects += 1)
+        .action(
+            |_: &PeekState, offer, _| match offer.peeked("text/uri-list") {
+                None => Some(DragAction::Move),
+                Some(bytes) if bytes.starts_with(b"file://") => Some(DragAction::Move),
+                Some(_) => None,
+            },
+        );
+    let local_only = DropTarget::new(|s: &mut PeekState, data, _| s.drops.push(data))
+        .peek(&["text/uri-list"])
+        .on_hover(|s: &mut PeekState, hover, offer, _| {
+            s.hovers.push((
+                "local-only",
+                hover,
+                offer.peeked("text/uri-list").map(<[u8]>::to_vec),
+            ));
+        })
+        .on_reject(|s: &mut PeekState, _, _| s.rejects += 1)
+        .action(|_: &PeekState, offer, _| {
+            offer
+                .peeked("text/uri-list")
+                .is_some_and(|bytes| bytes.starts_with(b"file://"))
+                .then_some(DragAction::Copy)
+        });
+    let dynamic = DropTarget::new(|s: &mut PeekState, data, _| s.drops.push(data))
+        .on_hover(|s: &mut PeekState, hover, _, _| s.hovers.push(("dynamic", hover, None)))
+        .on_reject(|s: &mut PeekState, _, _| s.rejects += 1)
+        .action(|s: &PeekState, _, _| s.policy);
+    col()
+        .w_full()
+        .h_full()
+        .child(s.dnd.drop_target(el().size(200.0, 50.0), "trash", trash))
+        .child(
+            s.dnd
+                .drop_target(el().size(200.0, 50.0), "local-only", local_only),
+        )
+        .child(
+            s.dnd
+                .drop_target(el().size(200.0, 50.0), "dynamic", dynamic),
+        )
+}
+
+fn peek_runtime() -> (Runtime<PeekState>, JobLog) {
+    let jobs: JobLog = Arc::default();
+    let sink = jobs.clone();
+    let st = PeekState {
+        dnd: Dnd::new(),
+        hovers: Vec::new(),
+        drops: Vec::new(),
+        rejects: 0,
+        policy: Some(DragAction::Copy),
+    };
+    st.dnd.set_poster_for_test(Arc::new(move |job| {
+        sink.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(job);
+    }));
+    let mut rt = Runtime::new(st, peek_view, (240.0, 180.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    (rt, jobs)
+}
+
+fn route_peek_in(rt: &mut Runtime<PeekState>, ev: InEvent) {
+    let cell = std::cell::Cell::new(Some(ev));
+    rt.update_if(move |s, tx| {
+        if let Some(ev) = cell.take() {
+            s.dnd.clone().route_for_test(Routed::In(ev), s, tx);
+        }
+        true
+    });
+    rt.frame(0.0);
+}
+
+fn drain_peek_jobs(rt: &mut Runtime<PeekState>, jobs: &JobLog) {
+    let pending: Vec<Job> =
+        std::mem::take(&mut *jobs.lock().unwrap_or_else(PoisonError::into_inner));
+    for job in pending {
+        let cell = std::cell::Cell::new(Some(job));
+        rt.update_if(move |s, tx| match cell.take() {
+            Some(job) => s.dnd.clone().run_job_for_test(job, s, tx),
+            None => false,
+        });
+        rt.frame(0.0);
+    }
+}
+
+fn last_status(statuses: &StatusLog) -> Option<(Option<String>, Option<DragAction>)> {
+    statuses
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .last()
+        .cloned()
+}
+
+#[test]
+fn peeked_repicks_and_updates_status_and_hover_without_rerequesting_mime() {
+    let (mut rt, jobs) = peek_runtime();
+    let (tx, ty) = rt.find("trash").expect("trash zone");
+    let (lx, ly) = rt.find("local-only").expect("local-only zone");
+
+    // 1. Accepting -> Rejecting (e.g. web URL over Trash): status, hover, and drop landing update.
+    let web_uri = b"https://example.com\r\n";
+    let (port, statuses, reads, finished) = MockPort::with_read(false, web_uri);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(tx),
+            y: f64::from(ty),
+            mods: None,
+        },
+    );
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Move)))
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("trash", Hover::Accepting(DragAction::Move), None))
+    );
+    assert_eq!(
+        *reads.lock().unwrap_or_else(PoisonError::into_inner),
+        vec!["text/uri-list"]
+    );
+
+    drain_peek_jobs(&mut rt, &jobs);
+    assert_eq!(
+        last_status(&statuses),
+        Some((None, None)),
+        "peeked web URL over Trash must immediately clear port.status"
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("trash", Hover::Rejecting, Some(web_uri.to_vec()))),
+        "peeked web URL over Trash must immediately notify on_hover with Hover::Rejecting"
+    );
+    assert_eq!(
+        *reads.lock().unwrap_or_else(PoisonError::into_inner),
+        vec!["text/uri-list"],
+        "re-picking after peek must not re-request the already-peeked MIME"
+    );
+    route_peek_in(&mut rt, InEvent::Drop);
+    drain_peek_jobs(&mut rt, &jobs);
+    assert_eq!(rt.state.rejects, 1);
+    assert!(rt.state.drops.is_empty());
+    assert_eq!(
+        *finished.lock().unwrap_or_else(PoisonError::into_inner),
+        vec![None]
+    );
+
+    // 2. Accepting -> Accepting: on_hover receives peeked bytes and MIME is not re-requested.
+    let file_uri = b"file:///tmp/folder\r\n";
+    let (port, statuses, reads, _) = MockPort::with_read(false, file_uri);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(tx),
+            y: f64::from(ty),
+            mods: None,
+        },
+    );
+    drain_peek_jobs(&mut rt, &jobs);
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Move)))
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&(
+            "trash",
+            Hover::Accepting(DragAction::Move),
+            Some(file_uri.to_vec())
+        ))
+    );
+    assert_eq!(
+        *reads.lock().unwrap_or_else(PoisonError::into_inner),
+        vec!["text/uri-list"],
+        "Accepting -> Accepting re-pick must not re-request the already-peeked MIME"
+    );
+    route_peek_in(&mut rt, InEvent::Leave);
+
+    // 3. Rejecting -> Accepting: peek completes after moving onto a target waiting for peeked URIs.
+    let (port, statuses, reads, _) = MockPort::with_read(false, file_uri);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(tx),
+            y: f64::from(ty),
+            mods: None,
+        },
+    );
+    route_peek_in(
+        &mut rt,
+        InEvent::Motion {
+            x: f64::from(lx),
+            y: f64::from(ly),
+            mods: None,
+        },
+    );
+    assert_eq!(last_status(&statuses), Some((None, None)));
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("local-only", Hover::Rejecting, None))
+    );
+
+    drain_peek_jobs(&mut rt, &jobs);
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Copy))),
+        "peeked file URI must flip Rejecting target to Accepting and update port.status"
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&(
+            "local-only",
+            Hover::Accepting(DragAction::Copy),
+            Some(file_uri.to_vec())
+        ))
+    );
+    assert_eq!(
+        *reads.lock().unwrap_or_else(PoisonError::into_inner),
+        vec!["text/uri-list"]
+    );
+}
+
+#[test]
+fn repick_reevaluates_active_drag_without_pointer_motion() {
+    let (mut rt, _jobs) = peek_runtime();
+    let (dx, dy) = rt.find("dynamic").expect("dynamic zone");
+
+    // Calling repick with no active drag is a safe no-op.
+    rt.update_if(|s, tx| {
+        s.dnd.clone().repick(tx);
+        true
+    });
+    rt.frame(0.0);
+    assert!(rt.state.hovers.is_empty());
+
+    let (port, statuses) = MockPort::new(false);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(dx),
+            y: f64::from(dy),
+            mods: None,
+        },
+    );
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Copy)))
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("dynamic", Hover::Accepting(DragAction::Copy), None))
+    );
+
+    // Async state flips action Copy -> Move without pointer motion.
+    rt.update_if(|s, tx| {
+        s.policy = Some(DragAction::Move);
+        s.dnd.clone().repick(tx);
+        true
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Move)))
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("dynamic", Hover::Accepting(DragAction::Move), None))
+    );
+
+    // Async state flips acceptance Accepting -> Rejecting without pointer motion.
+    rt.update_if(|s, tx| {
+        s.policy = None;
+        s.dnd.clone().repick(tx);
+        true
+    });
+    rt.frame(0.0);
+    assert_eq!(last_status(&statuses), Some((None, None)));
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&("dynamic", Hover::Rejecting, None))
+    );
 }

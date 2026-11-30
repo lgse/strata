@@ -42,6 +42,7 @@ struct InDrag {
     landing: Landing,
     at: (f32, f32),
     peeks: HashSet<String>,
+    peek_dirty: bool,
 }
 
 /// Each type a drop read, as the reads finish.
@@ -163,7 +164,7 @@ impl<S: 'static> Core<S> {
                 serial,
                 mime,
                 bytes,
-            } => core.peeked(serial, mime, bytes, s, tx),
+            } => core.peeked(serial, mime, bytes, tx),
             Job::Icon { id, image } => {
                 hub::icon_ready(id, image);
                 false
@@ -325,6 +326,39 @@ impl<S: 'static> Dnd<S> {
         self.0.apply_mods(mods, tx);
     }
 
+    /// Re-evaluates the active drag's drop target and status at its last pointer position.
+    pub fn repick(&self, tx: &mut Tx) {
+        self.0.pick(tx);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn enter_for_test(
+        &self,
+        offer: DropOffer,
+        at: (f32, f32),
+        s: &mut S,
+        tx: &mut Tx,
+    ) -> TestStatusLog {
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let port = Rc::new(TestStatusPort {
+            statuses: statuses.clone(),
+        });
+        let peeks = offer.peeked.iter().map(|(m, _)| m.clone()).collect();
+        let _ = self.0.end_hover(s, tx);
+        *self.0.drag.borrow_mut() = Some(InDrag {
+            port,
+            offer,
+            local: None,
+            landing: Landing::Nowhere,
+            at,
+            peeks,
+            peek_dirty: false,
+        });
+        self.0.pick(tx);
+        statuses
+    }
+
     fn begin(&self, tx: &mut Tx, item: DragItem, end: Option<EndFn<S>>) -> Result<(), Error> {
         #[cfg(not(test))]
         if self.0.key.borrow().is_none() {
@@ -396,6 +430,7 @@ impl<S: 'static> Core<S> {
                     landing: Landing::Nowhere,
                     at: (x as f32, y as f32),
                     peeks: HashSet::new(),
+                    peek_dirty: false,
                 });
                 self.pick(tx);
                 changed
@@ -467,7 +502,7 @@ impl<S: 'static> Core<S> {
         if seq != self.seq.get() {
             return;
         }
-        let (landing, old, offer, port, at) = {
+        let (landing, old, peek_dirty, offer, port, at) = {
             let drag = self.drag.borrow();
             let Some(d) = drag.as_ref() else {
                 return;
@@ -486,6 +521,7 @@ impl<S: 'static> Core<S> {
             (
                 landing,
                 d.landing.clone(),
+                d.peek_dirty,
                 d.offer.clone(),
                 d.port.clone(),
                 d.at,
@@ -495,9 +531,10 @@ impl<S: 'static> Core<S> {
             Landing::Accepting { action, accept, .. } => port.status(Some(accept), Some(*action)),
             _ => port.status(None, None),
         }
-        if old != landing {
+        if old != landing || peek_dirty {
             if let Some(d) = self.drag.borrow_mut().as_mut() {
                 d.landing = landing.clone();
+                d.peek_dirty = false;
             }
             if old.key() != landing.key()
                 && let Some(t) = old.key().and_then(|k| self.target(k))
@@ -572,25 +609,18 @@ impl<S: 'static> Core<S> {
         }
     }
 
-    fn peeked(&self, serial: u64, mime: String, bytes: Vec<u8>, s: &mut S, tx: &mut Tx) -> bool {
-        let (key, hover, offer) = {
+    fn peeked(self: &Rc<Self>, serial: u64, mime: String, bytes: Vec<u8>, tx: &mut Tx) -> bool {
+        {
             let mut drag = self.drag.borrow_mut();
             let Some(d) = drag.as_mut().filter(|d| d.offer.serial == serial) else {
                 return false;
             };
+            d.peeks.insert(mime.clone());
             d.offer.peeked.push((mime, bytes));
-            let Some(key) = d.landing.key().map(str::to_owned) else {
-                return false;
-            };
-            (key, d.landing.hover(), d.offer.clone())
-        };
-        match self.target(&key).and_then(|t| t.on_hover) {
-            Some(f) => {
-                f(s, hover, &offer, tx);
-                true
-            }
-            None => false,
+            d.peek_dirty = true;
         }
+        self.pick(tx);
+        false
     }
 
     /// The drag left, ended or failed: its target hears it leave.
@@ -727,6 +757,35 @@ fn next_read(next: &NextReadFn, data: &DropData) -> Option<String> {
     let failed = data.failed.iter().map(|(m, _)| m);
     let unread = !read.chain(failed).any(|m| *m == mime);
     (unread && data.offer.mimes.contains(&mime)).then_some(mime)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub type TestStatusLog = Arc<Mutex<Vec<(Option<String>, Option<DragAction>)>>>;
+
+#[cfg(any(test, feature = "test-support"))]
+struct TestStatusPort {
+    statuses: TestStatusLog,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl InPort for TestStatusPort {
+    fn status(&self, accept: Option<&str>, action: Option<DragAction>) {
+        self.statuses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((accept.map(str::to_owned), action));
+    }
+
+    fn read(&self, _mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
+        done(Err(ReadError::NotOffered));
+    }
+
+    fn dropped_action(&self, chosen: DragAction) -> DragAction {
+        chosen
+    }
+
+    fn finish(&self, _action: Option<DragAction>) {}
 }
 
 #[cfg(test)]
