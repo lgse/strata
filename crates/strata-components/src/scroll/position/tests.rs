@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{ScrollPos, Tx};
+use rune::{Cx, Env, Phase, Runtime, ScrollPos, Tx, el};
 use strata_kit::look::Look;
 
-use super::{Position, PositionKeys};
+use super::{MAX_STEP_IDLE_POLLS, Position, PositionKeys, PositionSync, SAID_SETTLE_SECS};
 use crate::scroll::BarLook;
 
 fn bar(n: usize) -> Position {
@@ -116,4 +116,119 @@ fn reset_clears_armed_step_state() {
         !p.take_stepped(true),
         "reset must clear any pending keyboard-step flag"
     );
+}
+
+struct SyncHost {
+    pos: Position,
+    sync: PositionSync,
+    commits: usize,
+}
+
+fn sync_runtime(pos: Position) -> Runtime<SyncHost> {
+    let mut rt = Runtime::new(
+        SyncHost {
+            pos,
+            sync: PositionSync::default(),
+            commits: 0,
+        },
+        |_: &SyncHost, _: &mut Cx<SyncHost>| el().size(100.0, 100.0),
+        (100.0, 100.0),
+        Env::new(false, 1.0),
+    );
+    rt.poll = Some(|h, _, tx| {
+        let changed = h.sync.poll(&h.pos, false, false, tx);
+        if changed {
+            h.commits += 1;
+        }
+        changed
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+#[test]
+fn poll_bounds_stale_pending_step_and_stops_waking() {
+    let p = bar(100);
+    let heights = vec![10.0; 100];
+    scroll(&p, 0.0, &heights);
+    let mut rt = sync_runtime(p);
+    assert_eq!(rt.wake_deadline(), None);
+
+    // Jump to an unmounted row far outside visible 0..10 so `pending` is armed,
+    // then never mount that row so `pending` stays unresolved with no scroll movement.
+    rt.update(|h, tx| h.pos.go_step(60.0, tx));
+    assert!(rt.state.pos.is_stepped());
+    assert!(rt.state.pos.has_pending());
+
+    for _ in 0..=MAX_STEP_IDLE_POLLS {
+        rt.frame(1.0 / 60.0);
+    }
+
+    assert!(
+        !rt.state.pos.is_stepped(),
+        "stale stepped flag must clear after bounded idle polls"
+    );
+    assert!(
+        !rt.state.pos.has_pending(),
+        "stale pending target must clear after bounded idle polls"
+    );
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "poll must stop scheduling Duration::ZERO wakes once bounded idle polls expire"
+    );
+}
+
+#[test]
+fn noop_step_and_pointer_drag_clear_stepped_so_scroll_respects_settle_window() {
+    let p = bar(100);
+    let heights = vec![10.0; 100];
+    scroll(&p, 0.0, &heights);
+    let mut rt = sync_runtime(p);
+
+    // 1. No-op step (Home while already at top) expires cleanly and stops waking.
+    rt.update(|h, tx| h.pos.go_step(0.0, tx));
+    for _ in 0..=MAX_STEP_IDLE_POLLS {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.state.pos.is_stepped());
+    assert_eq!(rt.wake_deadline(), None);
+
+    // A subsequent non-step scroll must defer by SAID_SETTLE_SECS, not commit immediately or spin.
+    let commits_before = rt.state.commits;
+    scroll(&rt.state.pos, 200.0, &heights);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.commits, commits_before,
+        "non-step scroll after no-op step must not bypass SAID_SETTLE_SECS"
+    );
+    let wake = rt.wake_deadline().expect("settle timer armed");
+    assert!(
+        wake - rt.clock >= SAID_SETTLE_SECS - 0.02,
+        "expected settle deadline ~{SAID_SETTLE_SECS}s ahead, got {}",
+        wake - rt.clock
+    );
+
+    // 2. Starting a pointer drag immediately clears an armed stepped flag.
+    rt.update(|h, tx| h.pos.go_step(0.0, tx));
+    assert!(rt.state.pos.is_stepped());
+    rt.update(|h, tx| h.pos.drag(Phase::Down, 50.0, tx));
+    assert!(
+        !rt.state.pos.is_stepped(),
+        "pointer drag start must clear any earlier stepped flag"
+    );
+    rt.update(|h, tx| h.pos.drag(Phase::Up, 50.0, tx));
+}
+
+#[test]
+fn set_said_value_ignores_nan() {
+    let p = bar(100);
+    let heights = vec![10.0; 100];
+    scroll(&p, 0.0, &heights);
+    let mut rt = sync_runtime(p);
+    rt.update(|h, tx| h.pos.set_said_value(f64::NAN, tx));
+    assert!(!rt.state.pos.is_stepped());
+    assert!(!rt.state.pos.has_pending());
+    assert_eq!(rt.wake_deadline(), None);
 }

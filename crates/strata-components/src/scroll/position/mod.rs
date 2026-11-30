@@ -21,6 +21,9 @@ pub(crate) use view::{PositionBarSpec, PositionConfig, configure_position_bar, p
 /// Quiet interval after the last scroll step before rebuilding to update `a11y_value`.
 const SAID_SETTLE_SECS: f64 = 0.15;
 
+/// Maximum consecutive non-moving polls while waiting for a keyboard/AT step to settle.
+const MAX_STEP_IDLE_POLLS: u8 = 3;
+
 /// The geometry the view lays out with, set on every build.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PositionKeys {
@@ -174,6 +177,11 @@ impl Position {
 
     pub fn has_pending(&self) -> bool {
         self.0.pending.get().is_some()
+    }
+
+    pub fn clear_stepped(&self) {
+        self.0.stepped.set(false);
+        self.0.pending.set(None);
     }
 
     pub fn take_stepped(&self, progress_changed: bool) -> bool {
@@ -457,6 +465,7 @@ impl Position {
             return;
         }
         if phase == rune::Phase::Down {
+            i.stepped.set(false);
             i.dragging.set(true);
             self.tint();
             let on_thumb = (start..=start + len).contains(&y);
@@ -527,6 +536,9 @@ impl Position {
     }
 
     pub fn set_said_value(&self, value: f64, tx: &mut Tx) {
+        if value.is_nan() {
+            return;
+        }
         let range = (self.0.rows.get() as f64 - self.span()).max(0.0);
         let said_max = self.0.said_max.get();
         let at = if said_max > 0.0 && value >= said_max - 1e-6 {
@@ -567,6 +579,8 @@ pub(crate) struct PositionSync {
     last_scroll_offset: f32,
     /// Clock deadline after scrolling pauses when `said` should commit its updated value.
     scroll_settled_at: Option<f64>,
+    /// Consecutive non-moving polls while an armed keyboard/AT step is still pending.
+    step_idle_polls: u8,
 }
 
 impl Default for PositionSync {
@@ -576,6 +590,7 @@ impl Default for PositionSync {
             said: u32::MAX,
             last_scroll_offset: 0.0,
             scroll_settled_at: None,
+            step_idle_polls: 0,
         }
     }
 }
@@ -589,6 +604,7 @@ impl PositionSync {
         self.said = u32::MAX;
         self.last_scroll_offset = 0.0;
         self.scroll_settled_at = None;
+        self.step_idle_polls = 0;
     }
 
     pub fn poll(
@@ -612,19 +628,16 @@ impl PositionSync {
         if self.said == u32::MAX || already_changed || changed {
             self.said = said;
             self.scroll_settled_at = None;
+            if !moved && !position.has_pending() {
+                self.step_idle_polls = 0;
+                position.clear_stepped();
+            }
             return changed;
         }
         if position.is_stepped() {
-            if moved || position.has_pending() {
-                tx.wake_after(std::time::Duration::ZERO);
-                return false;
-            }
-            if position.take_stepped(said != self.said) {
-                self.said = said;
-                self.scroll_settled_at = None;
-                return true;
-            }
+            return self.poll_stepped(position, said, moved, tx);
         }
+        self.step_idle_polls = 0;
         if said == self.said {
             self.scroll_settled_at = None;
             return false;
@@ -642,6 +655,32 @@ impl PositionSync {
             .unwrap_or(now + SAID_SETTLE_SECS);
         self.scroll_settled_at = Some(due);
         tx.wake_at(due);
+        false
+    }
+
+    fn poll_stepped(&mut self, position: &Position, said: u32, moved: bool, tx: &mut Tx) -> bool {
+        self.scroll_settled_at = None;
+        if moved {
+            self.step_idle_polls = 0;
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+        if !position.has_pending() && position.take_stepped(said != self.said) {
+            self.step_idle_polls = 0;
+            self.said = said;
+            return true;
+        }
+        self.step_idle_polls = self.step_idle_polls.saturating_add(1);
+        if self.step_idle_polls < MAX_STEP_IDLE_POLLS {
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+        self.step_idle_polls = 0;
+        position.clear_stepped();
+        if said != self.said {
+            self.said = said;
+            return true;
+        }
         false
     }
 }
