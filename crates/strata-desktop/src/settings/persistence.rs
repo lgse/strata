@@ -76,6 +76,14 @@ const ENTRY_MERGED_SETTINGS: [&str; 5] = [
     "device_labels",
 ];
 
+/// Desktop-detected defaults omitted from an initial `settings.toml` unless explicitly changed,
+/// so moving an otherwise default profile across desktops keeps following each session's policy.
+const SESSION_DEFAULT_SETTINGS: [&str; 3] = [
+    "window_show_close",
+    "window_show_minimize",
+    "window_show_maximize",
+];
+
 pub fn record_changes(
     changed: &mut BTreeSet<SettingKey>,
     before: &toml::Table,
@@ -137,7 +145,7 @@ pub(super) fn merged_settings_observing(
         None
     };
     let merged = match on_disk {
-        None => snapshot.clone(),
+        None => initial_settings_table(snapshot, changed),
         Some(contents) => {
             let mut table: toml::Table = toml::from_str(&contents)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -149,6 +157,16 @@ pub(super) fn merged_settings_observing(
     };
     let contents = toml::to_string_pretty(&merged).map_err(io::Error::other)?;
     Ok((contents.into_bytes(), lock))
+}
+
+fn initial_settings_table(snapshot: &toml::Table, changed: &BTreeSet<SettingKey>) -> toml::Table {
+    let mut table = snapshot.clone();
+    for key in SESSION_DEFAULT_SETTINGS {
+        if !changed.iter().any(|(changed_key, _)| changed_key == key) {
+            table.remove(key);
+        }
+    }
+    table
 }
 
 fn record_entry_changes(

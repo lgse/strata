@@ -1,7 +1,7 @@
 ---
 id: SET-18
 title: "First save with no `settings.toml` writes `window_show_*` keys, pinning desktop-default buttons across DEs"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -57,3 +57,7 @@ Both `main` and `strata-next` serialize the full `Preferences` snapshot (`snapsh
 
 1. Either serialize only `changed` keys (plus required baseline keys like `mode`/`theme`) when `on_disk == None` in `merged_settings()`, or model `window_show_close` / `window_show_minimize` / `window_show_maximize` as `Option<bool>` (`skip_serializing_if = "Option::is_none"`) resolved via `default_window_buttons()` at read time so untouched defaults are never persisted.
 2. Add a unit test in `crates/strata-desktop/src/settings/persistence` verifying that starting with no `settings.toml` under `XDG_CURRENT_DESKTOP=GNOME`, changing `unit_system`, and reloading under `XDG_CURRENT_DESKTOP=Hyprland` keeps Hyprland's default window-button visibility.
+
+## Resolution
+
+Updated `merged_settings_observing` (`crates/strata-desktop/src/settings/persistence.rs`) to strip untouched desktop-detected `window_show_close`, `window_show_minimize`, and `window_show_maximize` keys from the initial `settings.toml` table when no file exists on disk (`on_disk.is_none()`), keeping any key present in `changed` and preserving explicit keys on subsequent saves. Added cross-desktop behavioral persistence tests in `crates/strata-desktop/src/settings/saving/tests.rs`.
