@@ -145,7 +145,7 @@ fn follow_system_row(ctx: PageCtx<'_>, follows_system: bool) -> Option<El> {
         ),
         follows_system,
         |app, on, tx| {
-            app.settings_dialog.theme_editor.clear_preview_tracking();
+            theme_editor::discard_for_switch(app);
             shell::saved(app).clear_theme_preview();
             let mode = if on { "system" } else { "theme" };
             shell::saved(app).change(|s| s.mode = mode.to_owned());
@@ -168,13 +168,8 @@ fn follow_omarchy_rows(
         ),
         follows_omarchy,
         |app, on, tx| {
-            if on {
-                theme_editor::dismiss(app, tx);
-                shell::saved(app).clear_theme_preview();
-            } else {
-                app.settings_dialog.theme_editor.clear_preview_tracking();
-                shell::saved(app).clear_theme_preview();
-            }
+            theme_editor::discard_for_switch(app);
+            shell::saved(app).clear_theme_preview();
             let mode = if on { "omarchy" } else { "theme" };
             shell::saved(app).change(|s| s.mode = mode.to_owned());
             shell::follow_look_tx(app, tx);
@@ -593,7 +588,7 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
 }
 
 fn select_theme_id(app: &mut App, id: &str, tx: &mut Tx) {
-    app.settings_dialog.theme_editor.clear_preview_tracking();
+    theme_editor::discard_for_switch(app);
     shell::saved(app).clear_theme_preview();
     let keep_system =
         shell::themes(app).system_available() && shell::preferences(app).mode == "system";

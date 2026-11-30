@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-06
 title: "Selecting another theme card while Custom Theme Editor is open leaves the editor open with stale swatches (and duplicate `\"Add theme\"` button names)"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -65,3 +65,9 @@ When the inline `Add a theme` (or `Edit theme`) editor is open and the user clic
 1. In `select_theme_id()` (`crates/strata-app/src/settings_dialog/appearance_page.rs:597-609`), call `theme_editor::dismiss(app, tx)` whenever `app.settings_dialog.theme_editor.is_open()` so switching themes closes the editor cleanly.
 2. In `library_footer()` (`crates/strata-app/src/settings_dialog/theme_editor/view.rs:44-56`), disable or hide `ADD_THEME_KEY` while the Create editor is already open (or label the submit button `"Save theme"` / `"Create theme"` to eliminate the duplicate accessible name).
 3. Add a unit/offscreen test verifying that clicking a theme card closes an open editor and that no duplicate `"Add theme"` button names coexist.
+
+## Resolution
+
+- Added `theme_editor::discard_for_switch(app)` and invoked it in `select_theme_id`, `follow_system_row`, and `follow_omarchy_rows` before clearing preview state and applying the newly chosen theme/mode, so selecting another theme card or switching theme modes cleanly closes any open Create or Edit editor without flashing or reverting the selection.
+- Updated `library_footer()` in `crates/strata-app/src/settings_dialog/theme_editor/view.rs` to hide the footer `settings-theme-add` trigger while the Create editor is open (and routed delete-dialog return focus to the name field when Create mode is open), ensuring only one `"Add theme"` button exists in the accessibility tree at a time.
+- Added offscreen regression coverage in `crates/strata-app/src/settings_dialog/theme_editor/tests.rs` verifying both Create/Edit dismissal on theme card click, mode-switch dismissal, and unique `"Add theme"` button naming.

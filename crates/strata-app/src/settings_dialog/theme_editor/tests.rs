@@ -10,9 +10,9 @@ use strata_desktop::settings::{TextSize, settings_path};
 use strata_kit::theme::{DEFAULT_ID, Rgba8, Source, parse_custom};
 
 use super::{
-    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, EditorError, NAME_KEY, SAVE_KEY,
-    ask_delete, confirm_delete, dismiss, finish_save, on_color_change, open_create, open_edit,
-    save,
+    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, EDITOR_PANEL_KEY, EditorError,
+    NAME_KEY, SAVE_KEY, ask_delete, confirm_delete, dismiss, finish_save, on_color_change,
+    open_create, open_edit, save,
 };
 use crate::{
     App,
@@ -851,7 +851,7 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
             set_picker_color(&mut first, ColorField::Accent, preview_accent);
             assert!(shell::saved_previewing(first.app()));
 
-            // Toggling Follow system light/dark mode clears the active preview across windows.
+            // Toggling Follow system light/dark mode closes the editor and clears preview across windows.
             click(&mut first, "settings-switch-system-light-dark-mode");
             let latte_accent = shell::themes(first.app())
                 .library()
@@ -860,6 +860,7 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
                 .kit
                 .c
                 .bg_accent;
+            assert!(!first.app().settings_dialog.theme_editor.is_open());
             assert!(!shell::saved_previewing(first.app()));
             assert_eq!(first.app().look.kit.c.bg_accent, latte_accent);
             assert!(second.run_until(PATIENCE, |h| {
@@ -867,6 +868,8 @@ fn mode_switches_clear_and_override_live_theme_preview_across_windows() {
             }));
 
             // Starting a preview in Window 1 and toggling Follow Omarchy in Window 2 clears preview.
+            first.runtime().update(open_create);
+            idle(&mut first);
             set_picker_color(&mut first, ColorField::Accent, preview_accent);
             assert!(second.run_until(PATIENCE, |h| shell::saved_previewing(h.app())));
             click(&mut second, "settings-switch-omarchy");
@@ -1274,6 +1277,92 @@ fn delete_confirmation_isolates_settings_a11y_and_confirms_or_dismisses_cleanly(
             );
             assert!(host.app().settings_dialog.is_open());
             assert!(!themes_directory().join("qa-custom.toml").exists());
+        },
+    );
+}
+
+fn assert_unique_add_theme_button(host: &Offscreen, expected_key: &str) {
+    let tree = host.tree();
+    let add_buttons = view::all(&tree, &|n| {
+        matches!(n["role"].as_str(), Some("button" | "default-button"))
+            && view::text(n, "name") == "Add theme"
+    });
+    assert_eq!(
+        add_buttons.len(),
+        1,
+        "expected exactly one Add theme button in AccessKit, found {}",
+        add_buttons.len()
+    );
+    assert_eq!(add_buttons[0]["key"], expected_key);
+}
+
+fn filter_theme_catalog(host: &mut Offscreen, query: &str) {
+    let query = query.to_owned();
+    host.runtime().update(move |app: &mut App, _| {
+        app.settings_dialog.theme_query.replace_text(query);
+    });
+    idle(host);
+}
+
+fn assert_editor_closed_with_theme(host: &Offscreen, expected_id: &str) {
+    let expected_accent = shell::themes(host.app())
+        .library()
+        .resolve(Some(expected_id))
+        .look()
+        .kit
+        .c
+        .bg_accent;
+    assert!(!host.app().settings_dialog.theme_editor.is_open());
+    assert!(
+        view::all(&host.tree(), &|n| n["key"] == EDITOR_PANEL_KEY).is_empty(),
+        "theme editor panel must be unmounted after selecting {expected_id}"
+    );
+    assert!(!shell::saved_previewing(host.app()));
+    assert_eq!(shell::preferences(host.app()).theme, expected_id);
+    assert_eq!(host.app().look.kit.c.bg_accent, expected_accent);
+    assert_unique_add_theme_button(host, ADD_THEME_KEY);
+}
+
+#[test]
+fn selecting_theme_card_closes_create_and_edit_editors_and_dedupes_add_theme_button() {
+    hosted(
+        MODULE,
+        "selecting_theme_card_closes_create_and_edit_editors_and_dedupes_add_theme_button",
+        |mut host| {
+            write_custom_theme_file("qa-custom", "QA Custom", "#22aa44");
+            host.runtime().update(|app: &mut App, _| {
+                shell::reload_custom_themes(app);
+            });
+            open_appearance_settings(&mut host);
+            assert_unique_add_theme_button(&host, ADD_THEME_KEY);
+
+            // Create mode: opening hides footer Add theme so only the editor submit button carries
+            // that name; clicking Catppuccin Latte closes the editor and applies Catppuccin Latte.
+            click(&mut host, ADD_THEME_KEY);
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+            assert!(!view::all(&host.tree(), &|n| n["key"] == EDITOR_PANEL_KEY).is_empty());
+            assert_unique_add_theme_button(&host, SAVE_KEY);
+            set_name(&mut host, "Stale Create Draft");
+            set_picker_color(&mut host, ColorField::Accent, Srgba::rgb(0xdd, 0x22, 0x88));
+            assert!(shell::saved_previewing(host.app()));
+
+            filter_theme_catalog(&mut host, "Catppuccin Latte");
+            click(&mut host, "settings-theme-card-catppuccin-latte");
+            assert_editor_closed_with_theme(&host, "catppuccin-latte");
+
+            // Edit mode: footer Add theme remains unique alongside Save changes; clicking another
+            // theme card closes the editor and applies the newly clicked theme without reverting.
+            filter_theme_catalog(&mut host, "QA Custom");
+            click(&mut host, "settings-theme-edit-qa-custom");
+            assert!(host.app().settings_dialog.theme_editor.is_open());
+            assert!(!view::all(&host.tree(), &|n| n["key"] == EDITOR_PANEL_KEY).is_empty());
+            assert_unique_add_theme_button(&host, ADD_THEME_KEY);
+            set_picker_color(&mut host, ColorField::Accent, Srgba::rgb(0x11, 0x99, 0xee));
+            assert!(shell::saved_previewing(host.app()));
+
+            filter_theme_catalog(&mut host, "Azure Glow");
+            click(&mut host, "settings-theme-card-azure-glow");
+            assert_editor_closed_with_theme(&host, "azure-glow");
         },
     );
 }

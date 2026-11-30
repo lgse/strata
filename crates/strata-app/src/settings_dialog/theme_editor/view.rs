@@ -27,8 +27,8 @@ pub(in crate::settings_dialog) const CANCEL_KEY: &str = "settings-theme-editor-c
 pub(in crate::settings_dialog) const SAVE_KEY: &str = "settings-theme-editor-save";
 #[cfg(test)]
 pub(in crate::settings_dialog) const DELETE_CONFIRM_KEY: &str = "settings-theme-delete-primary";
+pub(in crate::settings_dialog) const EDITOR_PANEL_KEY: &str = "settings-theme-editor";
 
-const EDITOR_PANEL_KEY: &str = "settings-theme-editor";
 const ERROR_KEY: &str = "settings-theme-editor-error";
 
 pub(in crate::settings_dialog) fn build_footer_and_editor(
@@ -50,6 +50,15 @@ fn library_footer(ctx: PageCtx<'_>, disabled: bool) -> El {
         .font(kit.ty.small)
         .color(kit.c.text_muted)
         .wrap();
+    // Hide the footer trigger while Create mode is open so its "Add theme" submit button is unique.
+    if ctx.app.settings_dialog.theme_editor.is_creating() {
+        return row()
+            .w_full()
+            .min_w(0.0)
+            .px(4.0)
+            .items_center()
+            .child(location.grow(1.0).min_w(0.0));
+    }
     let add_btn = Button::new(tr("Add theme"))
         .variant(ButtonVariant::Neutral)
         .disabled(disabled)
@@ -346,6 +355,11 @@ pub(in crate::settings_dialog) fn build_delete_dialog(app: &App, frame: &mut Fra
     let Some(confirm) = app.settings_dialog.theme_editor.delete_confirm.as_ref() else {
         return;
     };
+    let return_focus = if app.settings_dialog.theme_editor.is_creating() {
+        NAME_KEY
+    } else {
+        ADD_THEME_KEY
+    };
     StrataDialog::new(
         "settings-theme-delete",
         tr("Delete this theme?"),
@@ -362,7 +376,7 @@ pub(in crate::settings_dialog) fn build_delete_dialog(app: &App, frame: &mut Fra
     .secondary(tr("Cancel"), dismiss_delete)
     .primary_tx(tr("Delete"), confirm_delete)
     .initial_focus(Focus::Primary)
-    .return_focus(ADD_THEME_KEY)
+    .return_focus(return_focus)
     .close_label(tr("Close dialog"))
     .width(MESSAGE_WIDTH)
     .build(&app.look, frame.layer);
