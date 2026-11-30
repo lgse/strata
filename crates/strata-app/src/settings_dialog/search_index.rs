@@ -568,6 +568,7 @@ pub(super) struct Availability {
     pub(super) system: bool,
     pub(super) omarchy: bool,
     pub(super) udiskie: bool,
+    pub(super) update_channel: bool,
     pub(super) update_release: bool,
     pub(super) update_notes: bool,
 }
@@ -689,6 +690,7 @@ fn target_available(target: &TargetDef, avail: &Availability) -> bool {
         "system-light-dark-mode" => avail.system,
         "omarchy" | "omarchy-variant" => avail.omarchy,
         "udiskie-unlock" => avail.udiskie,
+        "channel" => updater_enabled() && avail.update_channel,
         "release" => updater_enabled() && avail.update_release,
         "notes" => updater_enabled() && avail.update_notes,
         _ if target.page == "updates" => updater_enabled(),

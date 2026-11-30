@@ -42,7 +42,7 @@ use install::{
     InstallLock, InstallProgressState, aur_update_action_label, launch_managed_update,
     restart_after_install, spawn_install,
 };
-use messages::{effective_update_channel, offer_still_eligible};
+use messages::{effective_update_channel, offer_still_eligible, show_release_channel};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -221,6 +221,10 @@ impl UpdatesState {
 
     pub(in crate::settings_dialog) fn release_picker_bar(&self) {
         self.release_picker.release_bar();
+    }
+
+    pub(super) fn has_release_channel(&self) -> bool {
+        updater_enabled() && show_release_channel(self.method, self.managed())
     }
 
     pub(super) fn has_release_picker(&self) -> bool {

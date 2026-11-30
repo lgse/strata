@@ -298,6 +298,7 @@ impl SettingsDialog {
             system: true,
             omarchy: false,
             udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
+            update_channel: updates.has_release_channel(),
             update_release: updates.has_release_picker(),
             update_notes: updates.has_release_notes(),
         };
@@ -642,6 +643,7 @@ fn search_availability(app: &App) -> search_index::Availability {
         system: shell::themes(app).system_available(),
         omarchy: shell::themes(app).omarchy_available(),
         udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
+        update_channel: app.settings_dialog.updates.has_release_channel(),
         update_release: app.settings_dialog.updates.has_release_picker(),
         update_notes: app.settings_dialog.updates.has_release_notes(),
     }
@@ -677,6 +679,10 @@ fn sync_open_settings(app: &mut App) -> bool {
     if app.settings_dialog.open_choice == Some("omarchy-variant")
         && (!avail.omarchy || shell::preferences(app).mode != "omarchy")
     {
+        app.settings_dialog.open_choice = None;
+        changed = true;
+    }
+    if app.settings_dialog.open_choice == Some("release-channel") && !avail.update_channel {
         app.settings_dialog.open_choice = None;
         changed = true;
     }

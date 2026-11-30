@@ -1,7 +1,7 @@
 ---
 id: APP-26
 title: "Release channel row is shown and enabled instead of hidden on markerless Omarchy and pacman installs"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -48,3 +48,9 @@ On markerless Omarchy and pacman package-managed installs (where no `install-sou
 - In `crates/strata-app/src/settings_dialog/updates/view.rs:72`, push `channel_row` only when `managed.is_some() || !method.is_package_managed()`.
 - Gate the Release channel row's search availability in `crates/strata-app/src/settings_dialog/search_index.rs` on the same predicate.
 - Add unit tests in `crates/strata-app/src/settings_dialog/updates/tests.rs` asserting the Release channel row is hidden for `UpdateMethod::Omarchy` and `UpdateMethod::Pacman` when `managed.is_none()`, and shown when `managed.is_some()` or `UpdateMethod::InPlace`.
+
+## Resolution
+
+- Added shared `show_release_channel(method, managed)` in `crates/strata-app/src/settings_dialog/updates/messages.rs` (`managed.is_some() || method.is_some_and(|m| !m.is_package_managed())`) and exposed `UpdatesState::has_release_channel()` in `crates/strata-app/src/settings_dialog/updates/mod.rs`.
+- Gated rendering of the **Release channel** row (and its choice menu) in `crates/strata-app/src/settings_dialog/updates/view.rs` on `updates.has_release_channel()`, closed any open `"release-channel"` choice popover in `sync_open_settings` when unavailable, and gated the `"channel"` search target in `crates/strata-app/src/settings_dialog/search_index.rs` via `Availability::update_channel`.
+- Added unit and offscreen regression tests in `crates/strata-app/src/settings_dialog/search_index/tests.rs` and `crates/strata-app/src/settings_dialog/updates/tests.rs` covering markerless package-managed installs, pending detection, managed installs with a marker, and in-place installs.
