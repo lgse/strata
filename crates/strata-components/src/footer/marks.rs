@@ -12,6 +12,10 @@ const PILL_WEIGHT: f32 = 700.0;
 const PILL_TRACKING: f32 = 0.5;
 
 pub fn pill(look: &Look, words: &str) -> El {
+    pill_el(look, words, false)
+}
+
+fn pill_el(look: &Look, words: &str, shrink: bool) -> El {
     let k = &look.kit;
     let accent = k.c.text_accent;
     let height = look.frame.control;
@@ -21,19 +25,22 @@ pub fn pill(look: &Look, words: &str) -> El {
         tracking: PILL_TRACKING,
         ..k.ty.small_medium
     };
-    row()
+    let mut label = text(words.to_owned())
+        .font(font)
+        .color(accent)
+        .a11y_hidden();
+    let mut el = row()
         .h(height)
         .px(look.space.md)
         .center()
         .radius(radius)
         .fill(k.alpha(accent, PILL_FILL_ALPHA))
-        .border(1.0, k.alpha(accent, PILL_BORDER_ALPHA))
-        .child(
-            text(words.to_owned())
-                .font(font)
-                .color(accent)
-                .a11y_hidden(),
-        )
+        .border(1.0, k.alpha(accent, PILL_BORDER_ALPHA));
+    if shrink {
+        label = label.truncate();
+        el = el.shrink().min_w(0.0);
+    }
+    el.child(label)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +71,7 @@ pub(super) fn tenxer(look: &Look, key: String, words: &str, name: &str, caveat: 
 
 /// The Files on clipboard badge: a status (polite already), so it is heard when it appears.
 pub(super) fn clipboard(look: &Look, key: String, words: &str, description: &str) -> El {
-    pill(look, words)
+    pill_el(look, words, true)
         .key(key)
         .role("status")
         .label(words.to_owned())
@@ -84,7 +91,6 @@ pub(super) fn filter(look: &Look, key: String, words: String, query: &str) -> El
 
 pub const MARK_MAX_CHARS: usize = 40;
 pub const HIT_FOLDER_MAX_CHARS: usize = 60;
-pub const HIT_NAME_MIN_CHARS: usize = 32;
 const CHAR_WIDTH: f32 = 0.6;
 
 pub(super) fn hit(look: &Look, key: String, path: &str) -> El {
@@ -114,13 +120,11 @@ pub(super) fn hit(look: &Look, key: String, path: &str) -> El {
                 .a11y_hidden(),
         );
     }
-    let name_chars = name.chars().count().min(HIT_NAME_MIN_CHARS);
     el.child(
         text(name.to_owned())
             .font(font)
             .color(k.c.text_muted)
             .truncate_middle()
-            .min_w(width(name_chars))
             .a11y_hidden(),
     )
 }

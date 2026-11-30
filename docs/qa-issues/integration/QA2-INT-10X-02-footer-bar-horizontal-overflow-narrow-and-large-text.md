@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-02
 title: "10xer footer bar overflows horizontally at narrow widths / large text sizes, pushing VISUAL, chord pill, item count, and 10X pill off-screen"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass2
@@ -63,3 +63,9 @@ At narrow window widths and/or large text sizes (`640×480` at `text_size = 24px
   - Keep high-priority modal indicators (`footer-tenxer`, `footer-chord-pill`, `footer-range`) non-shrinking so they remain anchored and readable inside `group#footer`.
   - Use tighter responsive horizontal gaps/padding when the footer is constrained.
 - Add a component layout test at `640×480` with `text_size = 24` and `text_size = 33` (with `shortcuts`, `clipboard`, `range`, `count`, `chord`, and `tenxer` all active) asserting that every footer child's right edge stays `<= 640.0`.
+
+## Resolution
+
+- Made lower-priority footer items shrink and truncate cleanly when constrained: `footer-shortcuts` (`bar.rs`), `footer-clipboard` (`marks.rs`), `footer-flash` (`filter_bar/flash.rs`), and the filename portion of `footer-hit` (`marks.rs`), while preserving full accessible labels, clickability, and unshrunk widths for high-priority modal indicators (`footer-range`, `footer-jobs`, `footer-chord-pill`, `footer-tenxer`).
+- Replaced the container-level `gap` in `Footer::build` with inter-item leading margins so the collapsible spacer adds no double gap when constrained while keeping the default `1200×760` layout unchanged.
+- Added offscreen layout and interaction tests in `crates/strata-components/src/footer/tests.rs` and `crates/strata-app/src/tenxer/tests.rs` covering `640×480` at `text_size = 24`, `33`, and `48` as well as `1200×760` at `text_size = 13`.

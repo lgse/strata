@@ -830,3 +830,84 @@ fn go_chord_panel_tracks_window_width_and_stays_contained_at_large_text() {
         },
     );
 }
+
+#[test]
+fn narrow_large_text_footer_keeps_10xer_modal_indicators_inside_bounds() {
+    hosted(
+        MODULE,
+        "narrow_large_text_footer_keeps_10xer_modal_indicators_inside_bounds",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let _folder = open_and_focus(&mut host);
+
+            // Yank an item so "Files on clipboard" appears, start visual selection across two
+            // entries, and arm the `g-` chord so all modal badges are active together.
+            tap(&mut host, char_key("y"), Mods::default());
+            tap(&mut host, char_key("v"), Mods::default());
+            tap(&mut host, char_key("j"), Mods::default());
+            tap(&mut host, char_key("g"), Mods::default());
+            assert!(has_key(&host, "footer-clipboard"));
+            assert_eq!(
+                node_name(&host, "footer-range").as_deref(),
+                Some("Visual select")
+            );
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("g-"));
+            assert!(has_key(&host, "footer-tenxer"));
+
+            let rect = |host: &mut Offscreen, key: &str| -> [f32; 4] {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("expected element {key}"))
+                    .target
+            };
+
+            let keys = [
+                "footer-shortcuts",
+                "footer-clipboard",
+                "footer-range",
+                "footer-count",
+                "footer-chord-pill",
+                "footer-tenxer",
+            ];
+            for text_size in [24_u32, 33] {
+                host.runtime().update(|app, tx| {
+                    shell::saved(app).change(|s| {
+                        s.text_size = strata_desktop::settings::TextSize::new(text_size);
+                    });
+                    shell::follow_look_tx(app, tx);
+                });
+                host.runtime().set_viewport((640.0, 480.0), 1.0);
+                while host.turn() {}
+
+                let footer = rect(&mut host, "footer");
+                assert!(
+                    footer[0] >= -0.5 && footer[0] + footer[2] <= 640.0 + 0.5,
+                    "text_size={text_size}: footer {footer:?} overflows 640px viewport"
+                );
+                let mut prev_right = footer[0] - 0.5;
+                for key in keys {
+                    let r = rect(&mut host, key);
+                    assert!(
+                        r[0] >= footer[0] - 0.5 && r[0] + r[2] <= footer[0] + footer[2] + 0.5,
+                        "text_size={text_size}: {key} {r:?} overflows footer {footer:?}"
+                    );
+                    assert!(
+                        r[0] + 0.5 >= prev_right,
+                        "text_size={text_size}: {key} {r:?} overlaps previous item ending at {prev_right}"
+                    );
+                    prev_right = r[0] + r[2];
+                }
+                for key in ["footer-range", "footer-chord-pill", "footer-tenxer"] {
+                    assert!(
+                        rect(&mut host, key)[2] > 0.0,
+                        "text_size={text_size}: {key} must stay visible with positive width"
+                    );
+                }
+            }
+        },
+    );
+}
