@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-03
 title: "Preview header metadata (preview-details) overlaps header action buttons and clips vertically at text_size=24"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass2
@@ -88,3 +88,10 @@ In the preview drawer header, `group#preview-details` (Size · Modified · Type)
 1. Change `crates/strata-components/src/preview_drawer/header.rs:81` from `.h(look.frame.bar + 2.0 * look.frame.inset)` to `.min_h(look.frame.bar + 2.0 * look.frame.inset).py(look.frame.inset)` so `preview-header` fits `preview-handle` cleanly at `text_size=24` and above.
 2. In `details_row` (`header.rs:267-294`), clip overflow on `preview-details` (or combine/truncate segments into a single ellipsized metadata line / progressively drop trailing `· detail` pairs when they do not fit) so metadata text never paints outside `preview-handle` or over action buttons and never leaves a dangling `"·"`.
 3. Add component / `--qa` tests at both `(text_size=medium, date_format=iso, 300 px)` and `(text_size=24, 300 px)` asserting `preview-handle` fits vertically inside `preview-header` and no `preview-detail-*` box intersects any header button.
+
+## Resolution
+
+Fixed in `crates/strata-components/src/preview_drawer/header.rs` and `crates/strata-components/src/preview_drawer/mod.rs`:
+- Changed `preview-header` from fixed `.h(look.frame.bar + 2.0 * look.frame.inset)` to `.min_h(look.frame.bar + 2.0 * look.frame.inset).py(look.frame.inset)` so default text sizes keep the standard bar height while larger text sizes (`24`, `32`, `48`) grow vertically to enclose `preview-handle` without clipping.
+- Passed `solved.pane` into `header::header`, computed the exact handle/heading width remaining after header controls and icon, switched `preview-title` to `.w_full().truncate()`, clipped `preview-handle`, heading, and `preview-details`, and progressively included only `preview-detail-*` segments that fit with `.truncate().grow(1.0).min_w(0.0)` on the final visible segment so metadata never overlaps header action buttons or leaves a dangling `"·"` separator.
+- Added offscreen Rune layout tests in `crates/strata-components/src/preview_drawer/tests.rs` covering narrow `300 px` drawers at `text_size` 13, 14, 24, and 48 as well as wide `600 px` drawers.

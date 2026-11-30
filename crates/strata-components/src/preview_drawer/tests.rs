@@ -730,3 +730,337 @@ fn solve_keeps_drawer_floor_when_focused_column_exceeds_room_and_reserved_width_
     assert_eq!(columns_reserved_width(&R, 300.0, Some(420.0)), 421.0);
     assert_eq!(columns_reserved_width(&R, 300.0, Some(250.0)), 301.0);
 }
+
+struct HeaderPreviewCaps {
+    view: Option<DocumentView>,
+    wrap: Option<bool>,
+    searchable: bool,
+}
+
+impl HostedPreview for HeaderPreviewCaps {
+    fn document_view(&self) -> Option<DocumentView> {
+        self.view
+    }
+    fn wrap(&self) -> Option<bool> {
+        self.wrap
+    }
+    fn searchable(&self) -> bool {
+        self.searchable
+    }
+}
+
+struct HeaderLayoutHost {
+    drawer: DrawerState,
+    view: HeaderPreviewCaps,
+    header: HeaderInfo,
+    look: Look,
+}
+
+fn header_layout_view(host: &HeaderLayoutHost, cx: &mut rune::Cx<HeaderLayoutHost>) -> El {
+    PreviewDrawer::new(&host.drawer, |h: &mut HeaderLayoutHost| &mut h.drawer)
+        .arrangement(Arrangement::List)
+        .header(host.header.clone())
+        .hosted(&host.view, |h: &mut HeaderLayoutHost| &mut h.view)
+        .content(el().key("preview-doc").w_full().h_full())
+        .build(
+            el().key("files").focusable(true).w_full().h_full(),
+            &host.look,
+            cx,
+        )
+}
+
+fn rects_intersect(a: [f32; 4], b: [f32; 4]) -> bool {
+    let tol = 0.5;
+    a[2] > tol
+        && a[3] > tol
+        && b[2] > tol
+        && b[3] > tol
+        && a[0] < b[0] + b[2] - tol
+        && a[0] + a[2] > b[0] + tol
+        && a[1] < b[1] + b[3] - tol
+        && a[1] + a[3] > b[1] + tol
+}
+
+struct HeaderCase<'a> {
+    label: &'a str,
+    text_size: u16,
+    drawer_width: f32,
+    title: &'a str,
+    details: &'a [&'a str],
+    view: Option<DocumentView>,
+    wrap: Option<bool>,
+    searchable: bool,
+    min_details: usize,
+    max_details: usize,
+}
+
+fn run_header_case(case: &HeaderCase<'_>) -> Runtime<HeaderLayoutHost> {
+    use strata_kit::icons::IconName;
+    use strata_kit::look::LookParams;
+
+    let mut drawer = DrawerState::new();
+    drawer.open_at_once();
+    drawer.set_manual_width(&R, case.drawer_width);
+    let look = Look::fallback(false).with_params(&LookParams {
+        text_size: case.text_size,
+        animations: false,
+        ..LookParams::default()
+    });
+    let header = HeaderInfo::new(case.title)
+        .icon(look.icon(IconName::FileText))
+        .details(case.details.iter().copied());
+    let host = HeaderLayoutHost {
+        drawer,
+        view: HeaderPreviewCaps {
+            view: case.view,
+            wrap: case.wrap,
+            searchable: case.searchable,
+        },
+        header,
+        look,
+    };
+    let mut rt = Runtime::new(host, header_layout_view, (1200.0, 600.0), Env::default());
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn verify_header_case(case: &HeaderCase<'_>) {
+    let tol = 0.5;
+    let rt = run_header_case(case);
+    let active: Vec<rune::ElementInfo> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+    let by_key = |key: &str| {
+        active
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{}: missing element {key}", case.label))
+    };
+
+    let header = by_key("preview-header").rect;
+    let handle = by_key("preview-handle").rect;
+    let title = by_key("preview-title").rect;
+
+    // Header must completely enclose preview-handle vertically (no top/bottom clipping).
+    assert!(
+        handle[1] >= header[1] - tol && handle[1] + handle[3] <= header[1] + header[3] + tol,
+        "{}: preview-handle ({handle:?}) clips vertically outside preview-header ({header:?})",
+        case.label
+    );
+    // Title must stay within preview-handle horizontally.
+    assert!(
+        title[0] >= handle[0] - tol && title[0] + title[2] <= handle[0] + handle[2] + tol,
+        "{}: preview-title ({title:?}) overflows preview-handle ({handle:?})",
+        case.label
+    );
+
+    let button_keys = [
+        "preview-view-switch",
+        "preview-find",
+        "preview-open",
+        "preview-wrap",
+        "preview-close",
+    ];
+    let buttons: Vec<(&str, [f32; 4])> = active
+        .iter()
+        .filter_map(|e| {
+            let key = e.key.as_deref()?;
+            button_keys.contains(&key).then_some((key, e.rect))
+        })
+        .collect();
+    assert!(
+        !buttons.is_empty(),
+        "{}: expected header buttons",
+        case.label
+    );
+
+    for &(btn_key, btn_rect) in &buttons {
+        assert!(
+            !rects_intersect(title, btn_rect),
+            "{}: preview-title ({title:?}) intersects {btn_key} ({btn_rect:?})",
+            case.label
+        );
+    }
+
+    let detail_els: Vec<&rune::ElementInfo> = active
+        .iter()
+        .filter(|e| {
+            e.key.as_deref().is_some_and(|k| {
+                k.starts_with("preview-detail-") && !k.starts_with("preview-detail-sep-")
+            })
+        })
+        .collect();
+    let sep_els: Vec<&rune::ElementInfo> = active
+        .iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("preview-detail-sep-"))
+        })
+        .collect();
+
+    // No dangling trailing separator: every separator sits between two positive-width details.
+    assert_eq!(
+        sep_els.len(),
+        detail_els.len().saturating_sub(1),
+        "{}: separator count ({}) must equal detail count ({}) - 1",
+        case.label,
+        sep_els.len(),
+        detail_els.len()
+    );
+    assert!(
+        detail_els.len() >= case.min_details && detail_els.len() <= case.max_details,
+        "{}: expected {}..={} visible details, got {}",
+        case.label,
+        case.min_details,
+        case.max_details,
+        detail_els.len()
+    );
+
+    for el in detail_els.iter().chain(sep_els.iter()) {
+        let key = el.key.as_deref().unwrap_or("<unnamed>");
+        let rect = el.rect;
+        assert!(
+            rect[2] > 0.0 && rect[3] > 0.0,
+            "{}: {key} collapsed to empty rect {rect:?}",
+            case.label
+        );
+        assert!(
+            rect[0] >= handle[0] - tol && rect[0] + rect[2] <= handle[0] + handle[2] + tol,
+            "{}: {key} ({rect:?}) extends past preview-handle ({handle:?})",
+            case.label
+        );
+        for &(btn_key, btn_rect) in &buttons {
+            assert!(
+                !rects_intersect(rect, btn_rect),
+                "{}: {key} ({rect:?}) intersects {btn_key} ({btn_rect:?})",
+                case.label
+            );
+        }
+    }
+}
+
+#[test]
+fn preview_header_keeps_metadata_inside_handle_and_grows_height_with_text_size() {
+    let cases = [
+        HeaderCase {
+            label: "default text_size=13 narrow 300px iso markdown",
+            text_size: 13,
+            drawer_width: 300.0,
+            title: "rich.md",
+            details: &["12.4 kB", "2026-11-29 22:00", "text/markdown"],
+            view: Some(DocumentView::Rendered),
+            wrap: Some(true),
+            searchable: true,
+            min_details: 2,
+            max_details: 2,
+        },
+        HeaderCase {
+            label: "text_size=14 narrow 300px iso markdown",
+            text_size: 14,
+            drawer_width: 300.0,
+            title: "very_long_markdown_filename_without_spaces.md",
+            details: &["12.4 kB", "2026-11-29 22:00", "text/markdown"],
+            view: Some(DocumentView::Rendered),
+            wrap: Some(true),
+            searchable: true,
+            min_details: 1,
+            max_details: 2,
+        },
+        HeaderCase {
+            label: "text_size=24 narrow 300px text file",
+            text_size: 24,
+            drawer_width: 300.0,
+            title: "large_1.2m.txt",
+            details: &["1.3 MB", "2026-11-29 22:00", "text/plain"],
+            view: None,
+            wrap: Some(true),
+            searchable: true,
+            min_details: 1,
+            max_details: 1,
+        },
+        HeaderCase {
+            label: "text_size=24 narrow 300px markdown with all actions",
+            text_size: 24,
+            drawer_width: 300.0,
+            title: "rich.md",
+            details: &["12.4 kB", "2026-11-29 22:00", "text/markdown"],
+            view: Some(DocumentView::Rendered),
+            wrap: Some(true),
+            searchable: true,
+            min_details: 0,
+            max_details: 1,
+        },
+        HeaderCase {
+            label: "text_size=48 narrow 300px image",
+            text_size: 48,
+            drawer_width: 300.0,
+            title: "photo.png",
+            details: &["2.4 MB", "2026-11-29 22:00", "image/png"],
+            view: None,
+            wrap: None,
+            searchable: false,
+            min_details: 1,
+            max_details: 1,
+        },
+        HeaderCase {
+            label: "text_size=48 narrow 300px text file",
+            text_size: 48,
+            drawer_width: 300.0,
+            title: "large_1.2m.txt",
+            details: &["1.3 MB", "2026-11-29 22:00", "text/plain"],
+            view: None,
+            wrap: Some(true),
+            searchable: true,
+            min_details: 0,
+            max_details: 0,
+        },
+        HeaderCase {
+            label: "wide 600px text_size=14 renders all three details",
+            text_size: 14,
+            drawer_width: 600.0,
+            title: "rich.md",
+            details: &["12.4 kB", "2026-11-29 22:00", "text/markdown"],
+            view: Some(DocumentView::Rendered),
+            wrap: Some(true),
+            searchable: true,
+            min_details: 3,
+            max_details: 3,
+        },
+    ];
+    for case in &cases {
+        verify_header_case(case);
+    }
+
+    // Verify default text_size=13 preserves the standard bar height while text_size=24 and 48 grow.
+    let rt_default = run_header_case(&cases[0]);
+    let default_header = rt_default
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("preview-header"))
+        .expect("default preview-header");
+    let min_default = rt_default.state.look.frame.bar + 2.0 * rt_default.state.look.frame.inset;
+    assert!(
+        (default_header.rect[3] - min_default).abs() <= 0.5,
+        "default text_size=13 header height ({}) should stay aligned with frame.bar ({})",
+        default_header.rect[3],
+        min_default
+    );
+
+    for case in [&cases[2], &cases[4]] {
+        let rt_large = run_header_case(case);
+        let large_header = rt_large
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("preview-header"))
+            .expect("large preview-header");
+        let min_large = rt_large.state.look.frame.bar + 2.0 * rt_large.state.look.frame.inset;
+        assert!(
+            large_header.rect[3] > min_large,
+            "{}: header height ({}) should grow above fixed bar minimum ({})",
+            case.label,
+            large_header.rect[3],
+            min_large
+        );
+    }
+}
