@@ -307,11 +307,13 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
             if let Some(open) = app.filter.open_in.clone() {
                 open.place.drop_hits(app, open.depth, restore.as_ref(), tx);
                 shell::publish(app);
+                crate::preview::refresh_listing(app);
             }
         }
         FilterIntent::Closed => {
             refocus_on_close(app, tx);
             closed(app);
+            crate::preview::refresh_listing(app);
             crate::preview::follow_filter_close(app);
         }
         FilterIntent::Open { id } => {
@@ -425,12 +427,14 @@ fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
         let changed = open.place.set_in_place_filter(app, open.depth, None, tx);
         if changed {
             shell::publish(app);
+            crate::preview::refresh_listing(app);
         }
         return changed;
     }
     let _ = app.filter.state.shown(trimmed);
     open.place.set_in_place_filter(app, open.depth, filter, tx);
     shell::publish(app);
+    crate::preview::refresh_listing(app);
     tenxer::results_arrived(app, tx);
     if let Some(index) = take_reveal(app) {
         open.place.reveal_index(app, open.depth, index, tx);
@@ -636,6 +640,7 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     let built = build_hits(open.place.listing(app, open.depth), &app.filter.ids, &items);
     let update = hits_for_batch(&mut app.filter, open.folder.clone(), &items, built, &batch);
     open.show_hits(app, update, tx);
+    crate::preview::refresh_listing(app);
     tenxer::results_arrived(app, tx);
     if let Some(index) = take_reveal(app) {
         open.place.reveal_index(app, open.depth, index, tx);
@@ -664,6 +669,7 @@ pub(crate) fn show_test_hits(app: &mut App, query: &str, items: Vec<SearchItem>,
     };
     let update = hits_for_batch(&mut app.filter, open.folder.clone(), &items, built, &batch);
     open.show_hits(app, update, tx);
+    crate::preview::refresh_listing(app);
 }
 
 fn take_reveal(app: &mut App) -> Option<usize> {
@@ -787,6 +793,7 @@ fn apply_pruned_results(app: &mut App, gone: &HashSet<PathBuf>, tx: &mut Tx) -> 
     hits.apply(Edit::Replace(rows));
     hits.set_load(Load::Listed);
     open.show_hits(app, HitsUpdate::plain(hits, false), tx);
+    crate::preview::refresh_listing(app);
     true
 }
 

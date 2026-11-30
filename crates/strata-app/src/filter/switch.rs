@@ -49,10 +49,12 @@ pub(super) fn follow(app: &mut App, tx: &mut Tx) {
     if let Some((hits, position)) = carried {
         next.show_hits(app, HitsUpdate::plain(hits, false), tx);
         restore(app, place, next.depth, &position);
+        crate::preview::refresh_listing(app);
     } else if in_place {
         let filter = RowFilter::new(app.filter.state.text(), app.filter.state.tenxer());
         if next.place.set_in_place_filter(app, next.depth, filter, tx) {
             shell::publish(app);
+            crate::preview::refresh_listing(app);
         }
     }
     refocus(app, place, field, tx);

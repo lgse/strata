@@ -87,6 +87,9 @@ impl Checks {
             .filter_map(|entry| entry.location.native_path())
             .collect();
         self.answers.retain(|path, _| keep.contains(path.as_path()));
+        if let Some(reads) = &mut self.reads {
+            reads.covered.retain(|path| keep.contains(path.as_path()));
+        }
     }
 
     fn already_reading(&self, anchor: &Location, unread: &[(PathBuf, Fingerprint)]) -> bool {
@@ -164,12 +167,11 @@ pub(super) fn listing(
     family: Family,
     current: &Location,
     around: Option<&Location>,
-) -> Option<(Vec<FileEntry>, usize)> {
-    let depth = app.preview.current_depth?;
-    let show_hidden = app.browser.preferences().show_hidden;
-    let named: Vec<FileEntry> = (0..)
-        .map_while(|position| app.browser.entry_at(depth, position))
-        .filter(|file| (show_hidden || !file.is_hidden) && entry_family(file) == Some(family))
+) -> Option<(Vec<FileEntry>, usize, bool)> {
+    let (entries, results) = super::super::labels::active_listing(app)?;
+    let named: Vec<FileEntry> = entries
+        .into_iter()
+        .filter(|file| entry_family(file) == Some(family))
         .collect();
     let checks = &mut app.preview.media_checks;
     checks.keep_only(&named);
@@ -178,7 +180,7 @@ pub(super) fn listing(
     checks.read(current, unread, &later);
     let position = |location: &Location| files.iter().position(|entry| entry.location == *location);
     let index = around.and_then(position).or_else(|| position(current))?;
-    Some((files, index))
+    Some((files, index, results))
 }
 
 fn counted(
@@ -228,10 +230,15 @@ pub(super) fn step(
     tx: &mut Tx,
 ) -> Option<Location> {
     // Repeated presses outrun the preview's debounce, so step from the cursor.
-    let cursor = super::super::session::selected_entry(app)
-        .1
-        .map(|entry| entry.location);
-    let (files, index) = listing(app, family, current, cursor.as_ref())?;
+    let cursor = match app.preview.current_depth {
+        Some(depth) if crate::filter::targets::showing_at(app, depth) => {
+            crate::filter::targets::cursor_at(app, depth).map(|entry| entry.location)
+        }
+        _ => super::super::session::selected_entry(app)
+            .1
+            .map(|entry| entry.location),
+    };
+    let (files, index, _) = listing(app, family, current, cursor.as_ref())?;
     let target = index
         .checked_add_signed(isize::from(step))
         .and_then(|index| files.get(index))?;

@@ -188,6 +188,14 @@ impl RouteState {
         &self.data
     }
 
+    pub fn set_position(&mut self, position: Option<Position>) -> bool {
+        if self.data.position == position {
+            return false;
+        }
+        self.data.position = position;
+        true
+    }
+
     pub fn labels(&self) -> &RouteLabels {
         &self.labels
     }

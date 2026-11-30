@@ -57,6 +57,48 @@ pub(crate) fn preview_result(app: &App) -> Option<(usize, FileEntry)> {
     Some((depth, entry))
 }
 
+/// Whether column `depth` currently displays replacement search results.
+pub(crate) fn showing_at(app: &App, depth: usize) -> bool {
+    showing(app) == Some(depth)
+}
+
+/// The selected or focused result in column `depth`, when results replace its listing.
+pub(crate) fn cursor_at(app: &App, depth: usize) -> Option<FileEntry> {
+    if !showing_at(app, depth) {
+        return None;
+    }
+    preview_result(app)
+        .or_else(|| under_cursor(app))
+        .map(|(_, entry)| entry)
+}
+
+/// Filtered entries currently displayed in column `depth`, when a filter or search
+/// narrows or replaces that column's listing.
+pub(crate) fn displayed_at(app: &App, depth: usize) -> Option<Vec<FileEntry>> {
+    let open = app.filter.open_in.as_ref()?;
+    if open.depth != depth {
+        return None;
+    }
+    if open.place.shows_hits(app, depth) {
+        let (source, _) = open.place.shown_with_selection(app, depth)?;
+        let entries = (0..source.len())
+            .filter_map(|index| app.filter.found.get(&source.id_at(index)).cloned())
+            .collect();
+        return Some(entries);
+    }
+    if super::shows_in_place(app, depth) {
+        let column = open.place.listing(app, depth)?;
+        let entries = (0..column.len())
+            .filter_map(|index| {
+                let position = column.position_of(column.id_at(index))?;
+                app.browser.entry_at(depth, position)
+            })
+            .collect();
+        return Some(entries);
+    }
+    None
+}
+
 /// Result `id`'s entry, when column `depth` shows results.
 pub(crate) fn at(app: &App, depth: usize, id: EntryId) -> Option<FileEntry> {
     (showing(app)? == depth)

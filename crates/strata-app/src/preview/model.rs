@@ -107,6 +107,19 @@ fn file(app: &App, entry: &FileEntry, kind: ModelKind) -> ModelFile {
     }
 }
 
+/// Recomputes the open model's listing position eyebrow. True when it changed.
+pub(super) fn refresh_listing(app: &mut App) -> bool {
+    let Viewer::Model(model) = &app.preview.viewer else {
+        return false;
+    };
+    let entry = model.entry.clone();
+    let position = labels::listing_position(app, &entry, strata_fs::services::is_model);
+    let Viewer::Model(model) = &mut app.preview.viewer else {
+        return false;
+    };
+    model.state.set_position(position)
+}
+
 /// A stage of the provider's load, for the view's spinner.
 pub(super) fn progress(app: &mut App, stage: ModelPreviewStage) -> bool {
     let Viewer::Model(model) = &mut app.preview.viewer else {
