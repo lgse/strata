@@ -899,3 +899,77 @@ fn dialog_buttons_and_header_icon_scale_and_stay_contained_across_text_sizes() {
         }
     }
 }
+
+#[test]
+fn non_scrolling_body_shrinks_inner_scroll_list_to_keep_sibling_message_visible() {
+    const WARNING: &str = "These items will be permanently deleted. This action cannot be undone.";
+
+    let view = |_: &(), _cx: &mut Cx<()>| {
+        let look = Look::fallback(false).with_params(&LookParams {
+            animations: false,
+            ..LookParams::default()
+        });
+        let rows = (0..30).map(|i| {
+            rune::text(format!("item-{i:02}.txt"))
+                .font(look.kit.ty.ui)
+                .color(look.kit.c.text_base)
+                .h(24.0)
+        });
+        let list = col()
+            .key("d-items")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .max_h(256.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(col().w_full().children(rows));
+        let mut layer = Vec::new();
+        super::StrataDialog::new("d", "Permanently delete 30 items?", |_: &mut ()| {})
+            .open(true)
+            .close_label("Close")
+            .width(super::MESSAGE_WIDTH)
+            .tone(super::Tone::Danger)
+            .body_scroll(false)
+            .child(list)
+            .message(WARNING)
+            .secondary("Cancel", |_: &mut ()| {})
+            .primary("Delete", |_: &mut ()| {})
+            .build(&look, &mut layer);
+        rune_kit::root(col(), layer)
+    };
+
+    let mut rt = Runtime::new((), view, (440.0, 420.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let elements = rt.elements();
+    let dialog = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("d-dialog"))
+        .expect("dialog");
+    let items = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("d-items"))
+        .expect("items scroll viewport");
+    let warning = elements
+        .iter()
+        .find(|el| el.label.as_deref() == Some(WARNING))
+        .expect("warning message");
+
+    assert!(items.clips && items.scroll_axes == [false, true]);
+    assert!(
+        items.rect[3] > 0.0 && items.rect[3] < 256.0,
+        "list should shrink below 256 px in a 420 px viewport, got {:.1}",
+        items.rect[3]
+    );
+    assert!(
+        warning.visible[3] >= warning.rect[3] - 1.0
+            && warning.rect[1] + warning.rect[3] <= dialog.rect[1] + dialog.rect[3] + 0.5,
+        "warning must stay completely visible inside dialog (warning={:?} visible={:?} dialog={:?})",
+        warning.rect,
+        warning.visible,
+        dialog.rect
+    );
+}

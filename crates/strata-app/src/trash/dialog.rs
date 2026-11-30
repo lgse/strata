@@ -16,6 +16,10 @@ use crate::{App, shell, slots::Frame};
 
 /// `DELETE_CONFIRMATION_MAX_ROWS`: more collapse into one line.
 const MAX_ROWS: usize = 50;
+/// Cap the file list height so confirmation warnings stay visible below it.
+const LIST_MAX_HEIGHT: f32 = 256.0;
+const LIST_RADIUS: f32 = 3.0;
+const LIST_FILL_ALPHA: f32 = 0.42;
 
 /// Why the confirmation asks (`DeleteDialog`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,43 +116,81 @@ impl Confirm {
     }
 }
 
-/// One listed item: its name, described by its path, and its size or kind.
-fn item_row(app: &App, entry: &FileEntry, metadata: &str) -> El {
+/// One listed item: its icon, middle-truncated name described by its path, and its size or kind.
+fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
     let look = &app.look;
     let kit = &look.kit;
+    let fallback = if entry.is_directory() {
+        IconName::Folder
+    } else {
+        IconName::File
+    };
+    let art = look
+        .icon_named(crate::entry_icon::entry_icon(entry))
+        .unwrap_or_else(|| look.icon(fallback));
+    let icon = rune::icon(art, look.icon_size.md)
+        .key("icon")
+        .color(kit.c.icon_accent)
+        .a11y_hidden();
     let name = rune::text(entry.display_name.clone())
+        .key("name")
         .font(kit.ty.ui)
         .color(kit.c.text_base)
-        .single_line()
+        .truncate_middle()
         .grow(1.0)
         .min_w(0.0)
         .description(entry.location.display_path());
     let size = rune::text(metadata.to_owned())
+        .key("size")
         .font(kit.ty.small)
         .color(kit.c.text_muted);
     rune::row()
+        .key(format!("item-{index}"))
         .w_full()
+        .min_h(look.frame.control)
+        .center_y()
         .gap(look.space.md)
+        .child(icon)
         .child(name)
         .child(size)
 }
 
-/// The listed items, and a line for those past the first 50 (`delete_file_list`).
-fn item_list(app: &App, confirm: &Confirm) -> El {
-    let mut list = rune::col().w_full().gap(app.look.space.xxs);
-    for (entry, metadata) in confirm.entries.iter().zip(&confirm.metadata) {
-        list = list.child(item_row(app, entry, metadata));
+/// The listed items in a bounded scrollable container, and a line for those past the first 50.
+fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
+    let look = &app.look;
+    let kit = &look.kit;
+    let mut rows = rune::col()
+        .w_full()
+        .py(look.space.md)
+        .px(look.space.lg)
+        .gap(look.space.xxs);
+    for (index, (entry, metadata)) in confirm.entries.iter().zip(&confirm.metadata).enumerate() {
+        rows = rows.child(item_row(app, index, entry, metadata));
     }
     let hidden = confirm.entries.len().saturating_sub(MAX_ROWS);
     if hidden > 0 {
-        let kit = &app.look.kit;
-        list = list.child(
+        rows = rows.child(
             rune::text(count("more_items", hidden))
                 .font(kit.ty.small)
                 .color(kit.c.text_muted),
         );
     }
-    list
+    let radius = look.round(LIST_RADIUS);
+    let fill = kit.alpha(look.fill.highlight, look.fill.highlight.a * LIST_FILL_ALPHA);
+    let viewport = rune::col()
+        .key(key)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .max_h(LIST_MAX_HEIGHT)
+        .radius(radius)
+        .clip_rounded(radius)
+        .fill(fill)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(rows);
+    kit.scroll_bar(viewport)
 }
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
@@ -173,7 +215,8 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .icon(IconName::Trash)
         .tone(tone)
         .loading(loading)
-        .child(item_list(app, confirm).key(format!("{key}-items")));
+        .body_scroll(false)
+        .child(item_list(app, confirm, format!("{key}-items")));
     for paragraph in confirm.paragraphs() {
         dialog = dialog.message(paragraph);
     }
@@ -192,3 +235,6 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     dialog.build(&app.look, frame.layer);
     None
 }
+
+#[cfg(test)]
+mod tests;

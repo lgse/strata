@@ -149,6 +149,7 @@ pub struct StrataDialog<S> {
     loading: Option<String>,
     close_label: String,
     closable: bool,
+    body_scroll: bool,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
 }
@@ -183,6 +184,7 @@ impl<S: 'static> StrataDialog<S> {
             loading: None,
             close_label: String::new(),
             closable: true,
+            body_scroll: true,
             dismiss,
         }
     }
@@ -397,6 +399,13 @@ impl<S: 'static> StrataDialog<S> {
         self
     }
 
+    /// Whether the body scrolls as a whole (`true`, the default). Disable when a child owns
+    /// its own scroll viewport and sibling messages must stay visible beneath it.
+    pub fn body_scroll(mut self, scroll: bool) -> Self {
+        self.body_scroll = scroll;
+        self
+    }
+
     /// Pushes the dialog onto `layer`, the overlays `rune_kit::root` mounts, when open.
     pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
         if !self.primary_enabled
@@ -508,25 +517,31 @@ impl<S: 'static> StrataDialog<S> {
             );
         }
 
-        let body = col()
-            .key(format!("{}-body", self.key))
+        let body_content = col()
             .w_full()
-            .shrink()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(
-                col()
-                    .w_full()
-                    .gap(space.lg)
-                    .px(space.xl)
-                    .pt(space.lg)
-                    .children(self.body.into_iter().map(|b| match b {
-                        Body::El(e) => *e,
-                        Body::Message(m) => paragraph(look, &m),
-                    })),
-            );
+            .gap(space.lg)
+            .px(space.xl)
+            .pt(space.lg)
+            .children(self.body.into_iter().map(|b| match b {
+                Body::El(e) => *e,
+                Body::Message(m) => paragraph(look, &m),
+            }));
+        let body = if self.body_scroll {
+            col()
+                .key(format!("{}-body", self.key))
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body_content)
+        } else {
+            body_content
+                .key(format!("{}-body", self.key))
+                .shrink()
+                .min_h(0.0)
+        };
 
         let dismiss = self.dismiss.clone();
         let close_key = format!("{}-close", self.key);
