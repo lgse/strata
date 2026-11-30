@@ -80,11 +80,18 @@ pub(super) const COMMANDS: &[Action<App>] = &[
             &[Keys::at(Stage::PreviewPasswordEscape, &[ESCAPE_ANY_SHIFT])
                 .when(password_prompt_focused)],
         ),
-    Action::new("preview-open-archive", open_archive_in_columns).keys(&[Keys {
-        stage: Stage::PreviewNavigation,
-        reads: Reads::Press(opens_archive_key),
-        when: opens_archive_in_columns,
-    }]),
+    Action::new("preview-open-archive", open_archive_in_columns).keys(&[
+        Keys {
+            stage: Stage::PreviewNavigation,
+            reads: Reads::Press(opens_archive_key),
+            when: opens_archive_in_columns,
+        },
+        Keys {
+            stage: Stage::PreviewNavigation,
+            reads: Reads::Press(opens_archive_enter_key),
+            when: opens_archive_on_enter_in_columns,
+        },
+    ]),
     Action::new("preview-enter", enter_preview)
         .command(RIGHT)
         .keys(&[Keys::at(
@@ -115,7 +122,11 @@ fn password_prompt_focused(app: &App, _: &Situation) -> bool {
 }
 
 fn opens_archive_key(press: &KeyPress) -> bool {
-    press.is(RIGHT) || press.is(ENTER) || press.is(SPACE)
+    press.is(RIGHT) || press.is(SPACE)
+}
+
+fn opens_archive_enter_key(press: &KeyPress) -> bool {
+    press.is(ENTER)
 }
 
 fn opens_archive_in_columns(app: &App, at: &Situation) -> bool {
@@ -127,6 +138,10 @@ fn opens_archive_in_columns(app: &App, at: &Situation) -> bool {
             .browser
             .focused_entry()
             .is_some_and(|entry| archive::is_previewable_archive(&entry))
+}
+
+fn opens_archive_on_enter_in_columns(app: &App, at: &Situation) -> bool {
+    !app.browser.is_chooser_mode() && opens_archive_in_columns(app, at)
 }
 
 fn in_preview_outside_find(app: &App, at: &Situation) -> bool {
