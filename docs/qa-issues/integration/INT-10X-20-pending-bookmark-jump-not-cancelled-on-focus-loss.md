@@ -1,7 +1,7 @@
 ---
 id: INT-10X-20
 title: "Pending '<letter> bookmark jump is not cancelled immediately on focus loss"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -56,3 +56,10 @@ When jumping to a letter bookmark (`'<letter>`), Strata runs an asynchronous fol
   ```
   (Because `cancel_chord` clears `bookmark_pending` and bumps `bookmark_revision`, any in-flight `finish_jump` callback is cleanly discarded.)
 - Add a unit test with a delayed bookmark probe that blurs focus out of the listing, runs a poll/frame, returns focus to the listing, resolves the probe, and asserts that navigation does NOT occur.
+
+## Resolution
+
+- Cancelled pending `'<letter>` bookmark jumps immediately whenever keyboard focus leaves the active file listing:
+  - `Tenxer::poll` (`crates/strata-app/src/tenxer.rs`) checks `app.tenxer.bookmark_pending && !Situation::of(app, tx).in_view()` and calls `cancel_chord(app)`, clearing `bookmark_pending`, incrementing `bookmark_revision`, and clearing the footer `'-` chord indicator.
+  - `Placed::build` (`crates/strata-app/src/shell/chrome.rs`) attaches `on_focus_within_change` to the `Slot::View` element so focus transitions leaving the view (including programmatic `tx.focus`/`tx.blur`) cancel `bookmark_pending` immediately in the same commit without waiting for an extra frame.
+- Added headless regression tests in `crates/strata-app/src/tenxer/tests.rs` covering focus loss to the sidebar, location bar, header, and window blur before probe completion, plus the control case where focus remains in the listing.

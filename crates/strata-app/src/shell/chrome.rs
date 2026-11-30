@@ -452,7 +452,15 @@ impl Placed {
         let tabs = strip.and_then(|strip| (strip.build)(app, close, frame));
         let location = built(app, Slot::Location, frame).pop();
         let sidebar = built(app, Slot::Sidebar, frame).pop();
-        let mut files = built(app, Slot::View, frame).pop();
+        let mut files = built(app, Slot::View, frame).pop().map(|view| {
+            view.on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
+                if !within && app.tenxer.bookmark_pending {
+                    crate::tenxer::cancel_chord(app);
+                } else {
+                    tx.live_only();
+                }
+            })
+        });
         if let Some(wrap) = app.window.here.parts.drawer() {
             files = files.map(|files| wrap(app, files, frame));
         }
