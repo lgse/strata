@@ -823,7 +823,12 @@ fn each_rows_menu_lists_gtks_rows_in_its_order() {
         .flat_map(|s| s.items)
         .find(|i| &*i.action == "empty-trash")
         .expect("Empty Trash row");
-    assert_eq!(empty.icon, Some(strata_kit::icons::IconName::Trash));
+    assert_eq!(
+        empty.icon,
+        Some(strata_components::context_menu::MenuIcon::Named(
+            strata_kit::icons::IconName::Trash
+        ))
+    );
     assert!(empty.danger);
 }
 

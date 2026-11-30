@@ -2859,3 +2859,143 @@ fn overlapping_submenu_blocks_hover_and_click_passthrough_to_occluded_parent_row
     assert_eq!(rt.state.heard, ["new-window Some(4)"]);
     assert!(!rt.state.menu.is_open());
 }
+
+fn solid_pixels(rgba: [u8; 4]) -> rune::Pixels {
+    let px = rune::Pixels::new();
+    px.set(2, 2, rgba.repeat(4));
+    px
+}
+
+fn has_live_descendant(rt: &Runtime<Host>, ancestor_key: &str, child_key: &str) -> bool {
+    let segment = format!("/{ancestor_key}/");
+    rt.elements().iter().any(|el| {
+        !el.exiting
+            && el.key.as_deref() == Some(child_key)
+            && (el.path.contains(&segment) || el.path.starts_with(&format!("{ancestor_key}/")))
+    })
+}
+
+#[test]
+fn section_heading_and_item_pixel_icons_render_with_clean_accessibility() {
+    use strata_kit::icons::IconName;
+
+    let heading_px = solid_pixels([0x22, 0x88, 0xff, 0xff]);
+    let action_px = solid_pixels([0x22, 0xcc, 0x66, 0xff]);
+    let sub_px = solid_pixels([0xee, 0xaa, 0x22, 0xff]);
+
+    let m = MenuModel::new()
+        .section(
+            Section::new([
+                Item::new("sync", "Sync Now").icon(action_px),
+                Item::submenu(
+                    "more",
+                    "More Options",
+                    [Section::new([
+                        Item::new("child", "Cloud Child").icon(IconName::Cloud)
+                    ])],
+                )
+                .icon(sub_px),
+                Item::new("plain", "Plain Action"),
+            ])
+            .labelled("MockCloud Sync")
+            .icon(heading_px),
+        )
+        .section(Section::new([Item::new("other", "Other Action")]).labelled("Plain Provider"));
+    let mut rt = opened_with(m);
+
+    assert!(
+        has_live_descendant(&rt, "m-label-section-MockCloud Sync", "heading-icon"),
+        "section with heading icon must render heading-icon"
+    );
+    assert!(
+        !has_live_descendant(&rt, "m-label-section-Plain Provider", "heading-icon"),
+        "section without heading icon must not render heading-icon"
+    );
+    assert!(
+        has_live_descendant(&rt, "m-item-sync", "icon")
+            && !has_live_descendant(&rt, "m-item-sync", "icon-spacer"),
+        "leaf item with pixel icon must render icon instead of icon-spacer"
+    );
+    assert!(
+        has_live_descendant(&rt, "m-item-more", "icon")
+            && !has_live_descendant(&rt, "m-item-more", "icon-spacer"),
+        "submenu item with pixel icon must render icon instead of icon-spacer"
+    );
+    assert!(
+        has_live_descendant(&rt, "m-item-plain", "icon-spacer")
+            && !has_live_descendant(&rt, "m-item-plain", "icon"),
+        "item without icon in a menu with icons must keep icon-spacer alignment"
+    );
+
+    // Heading and row icons stay hidden from AccessKit; section label and row names stay clean.
+    assert_no_internal_anchor_keys_in_a11y(&rt, &["heading-icon", "icon", "icon-spacer"]);
+    let mut stack = vec![rt.accessibility_json()];
+    let mut heading_node = None;
+    let mut sync_node = None;
+    while let Some(node) = stack.pop() {
+        if node["key"] == "m-label-section-MockCloud Sync" {
+            heading_node = Some(node.clone());
+        }
+        if node["key"] == "m-item-sync" {
+            sync_node = Some(node.clone());
+        }
+        if let Some(children) = node["children"].as_array() {
+            stack.extend(children.iter().cloned());
+        }
+    }
+    let heading_node = heading_node.expect("section heading in AccessKit");
+    let heading_children = heading_node["children"]
+        .as_array()
+        .map_or(0, std::vec::Vec::len);
+    assert!(
+        heading_children <= 1,
+        "heading icon must stay a11y_hidden so AccessKit sees only the heading text: {heading_node}"
+    );
+    let sync_node = sync_node.expect("sync menu item in AccessKit");
+    assert_eq!(sync_node["name"], "Sync Now");
+
+    tap(&mut rt, "m-item-sync");
+    assert_eq!(rt.state.heard, ["sync Some(4)"]);
+    assert!(!rt.state.menu.is_open());
+}
+
+#[test]
+fn menu_icon_equality_and_heading_width_track_icon_changes() {
+    use strata_kit::icons::IconName;
+
+    let px_a = solid_pixels([0x10, 0x20, 0x30, 0xff]);
+    let px_b = solid_pixels([0x40, 0x50, 0x60, 0xff]);
+
+    assert_eq!(
+        MenuIcon::Pixels(px_a.clone()),
+        MenuIcon::Pixels(px_a.clone())
+    );
+    assert_ne!(
+        MenuIcon::Pixels(px_a.clone()),
+        MenuIcon::Pixels(px_b.clone())
+    );
+    assert_ne!(
+        MenuIcon::Named(IconName::Cloud),
+        MenuIcon::Pixels(px_a.clone())
+    );
+    assert_ne!(
+        MenuIcon::Named(IconName::Cloud),
+        MenuIcon::Named(IconName::Smartphone)
+    );
+
+    let plain_section =
+        Section::new([Item::new("a", "A")]).labelled("Very Long Cloud Provider Heading");
+    let icon_section_a = plain_section.clone().icon(px_a.clone());
+    let icon_section_b = plain_section.clone().icon(px_b);
+    assert_ne!(plain_section, icon_section_a);
+    assert_ne!(icon_section_a, icon_section_b);
+    assert_eq!(icon_section_a, plain_section.clone().icon(px_a));
+
+    let look = Look::fallback(false);
+    let plain_w = MenuModel::new().section(plain_section).width(&look);
+    let icon_w = MenuModel::new().section(icon_section_a).width(&look);
+    assert!(
+        icon_w > plain_w,
+        "heading icon must reserve extra width for long section labels ({icon_w} <= {plain_w})"
+    );
+}

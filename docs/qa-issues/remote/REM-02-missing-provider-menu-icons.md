@@ -1,7 +1,7 @@
 ---
 id: REM-02
 title: "Provider menu icons (heading, per-action PNG, and category fallback) are missing"
-status: open
+status: fixed
 severity: P1
 area: remote
 source_pass: pass1
@@ -66,3 +66,10 @@ External file provider context menu sections and items omit all icons in `strata
 2. Render `MenuIcon::Pixels` via `.pixels_fit(px, SurfaceFit::Fit)` (14–16 px) in `leading_icon` and before the heading text in `label_row` (`crates/strata-components/src/context_menu/view.rs`), updating `sections_equal` / `ItemKey` in `crates/strata-app/src/file_providers/menus.rs` so icon changes trigger menu refresh.
 3. Retain `heading_icon: Option<Pixels>` and `category: Option<Category>` on `hub::Provider` (`hub.rs:32-42,127-150`), attach them in `build_sections_and_leaves` / `build_item`, and reuse `category_icon` fallback logic (shared with `settings_dialog/integrations/view.rs:140-149`).
 4. Add unit/render tests in `crates/strata-components/src/context_menu/` and `crates/strata-app/src/file_providers/tests.rs` covering manifest heading icons, per-action PNG icons, and all four category fallbacks.
+
+## Resolution
+
+- Registered semantic `IconName::{Cloud, Smartphone, GitBranch, Blocks}` in `crates/strata-kit/src/icons.rs` and `crates/strata-kit/src/icons/lucide/semantic.rs` for the bundled `strata-cloud`, `strata-smartphone`, `strata-git-branch`, and `strata-blocks` Lucide assets, and shared `file_providers::category_icon` with `settings_dialog::integrations::view`.
+- Extended `strata_components::context_menu` with `MenuIcon::{Named, Pixels}` (with `Pixels::signature()` equality), optional heading icon on `Section`, and rendering in `leading_icon` and `label_row` (14 px heading icon, `.a11y_hidden()`, accounted for in menu width calculation).
+- Retained `heading_icon: Option<Pixels>` and `category: Option<Category>` on `file_providers::hub::Provider`, wired manifest heading icons, per-action PNG icons (leaves and submenus), and `Send to…` manifest/category fallback icons in `file_providers::menus`, and switched `OpenMenu::refresh` equality to `self.sections == sections` so icon updates trigger live menu refreshes.
+- Added unit and offscreen render tests in `strata-kit`, `strata-components`, and `strata-app` covering manifest heading PNG icons, per-action PNG icons, nested submenus, all four category fallbacks, and icon-change refreshes.

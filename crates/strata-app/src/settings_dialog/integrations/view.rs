@@ -138,14 +138,7 @@ pub(super) fn logo_tile(look: &Look, pixels: Option<&Pixels>, category: Category
 }
 
 pub(super) fn category_icon(look: &Look, category: Category) -> &'static Icon {
-    let (asset, fallback) = match category {
-        Category::Cloud => ("strata-cloud", IconName::Network),
-        Category::Devices => ("strata-smartphone", IconName::Phone),
-        Category::VersionControl => ("strata-git-branch", IconName::Route),
-        Category::Other => ("strata-blocks", IconName::Properties),
-    };
-    look.icon_named(asset)
-        .unwrap_or_else(|| look.icon(fallback))
+    look.icon(crate::file_providers::category_icon(Some(category)))
 }
 
 pub(super) struct IconLabelButton {

@@ -246,6 +246,14 @@ icon_names! {
     Bug = "bug" => line!(r#"<rect x="5" y="5.5" width="6" height="7" rx="3"/><path d="M6 5.5V4M10 5.5V4M2.5 7.5H5M11 7.5h2.5M2.5 10.5H5M11 10.5h2.5"/>"#),
     /// License or legal terms.
     Scale = "scale" => line!(r#"<path d="M8 3v10M4 13h8M3 6h10M4 6l-1.5 3.5h3L4 6M12 6l-1.5 3.5h3L12 6"/>"#),
+    /// Cloud services and cloud file providers.
+    Cloud = "cloud" => line!(r#"<path d="M5 12h6.5a2.5 2.5 0 0 0 .4-5A4 4 0 0 0 4.3 6.2 2.8 2.8 0 0 0 5 12z"/>"#),
+    /// Phones and nearby device integrations.
+    Smartphone = "smartphone" => line!(r#"<rect x="4.5" y="2" width="7" height="12" rx="1.2"/><circle cx="8" cy="11.5" r="0.6" fill="currentColor" stroke="none"/>"#),
+    /// Version-control integrations.
+    GitBranch = "git_branch" => line!(r#"<circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><circle cx="5" cy="12" r="1.5"/><path d="M5 5.5v5M11 7a4 4 0 0 1-6 3.5"/>"#),
+    /// General or uncategorized integrations.
+    Blocks = "blocks" => line!(r#"<rect x="2.5" y="8" width="5" height="5" rx="0.8"/><rect x="8.5" y="8" width="5" height="5" rx="0.8"/><rect x="8.5" y="2.5" width="5" height="5" rx="0.8"/>"#),
     /// Strata's monochrome brand mark.
     StrataLogo = "strata_logo" => (284.0, r#"<g fill="currentColor"><path d="M38 82 142 22 174 40 70 100v24l104 62-32 18L38 142Z"/><path d="M142 88l104 60v60l-104 60-32-18 104-60v-24l-104-60Z"/><path d="M174 74l32-18 40 23v36l-72-41Z"/><path d="M38 176l72 42-32 18-40-23Z"/></g>"#),
 
