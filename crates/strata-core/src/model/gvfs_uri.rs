@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 /// Non-credential GVfs device schemes whose authority may use bracketed host
 /// identifiers (such as `gphoto2://[usb:001,003]/`, `mtp://[usb:001,002]/`,
@@ -123,4 +123,47 @@ fn is_valid_bracketed_inner(inner: &str) -> bool {
         }
     }
     true
+}
+
+/// Byte span of the host component inside a `scheme://` URI's authority,
+/// excluding user-info and port while keeping `[...]` around bracketed literals.
+pub fn authority_host_span(uri: &str) -> Option<Range<usize>> {
+    let authority_start = uri.find("://")? + 3;
+    let authority_end = authority_start
+        + uri[authority_start..]
+            .find(['/', '?', '#'])
+            .unwrap_or(uri.len() - authority_start);
+    let authority = &uri[authority_start..authority_end];
+    let host_start = match authority.find('@') {
+        Some(at) => authority_start + at + 1,
+        None => authority_start,
+    };
+    let hostport = &uri[host_start..authority_end];
+    if hostport.is_empty() {
+        return None;
+    }
+    if let Some(bracketed) = hostport.strip_prefix('[') {
+        let close = bracketed.find(']')?;
+        Some(host_start..host_start + close + 2)
+    } else {
+        let len = hostport.find(':').unwrap_or(hostport.len());
+        (len > 0).then_some(host_start..host_start + len)
+    }
+}
+
+/// Replaces only the authority host component in `serialized` with the verbatim
+/// host from `original` when it contains no unescaped `@`, space, or control bytes.
+pub fn restore_authority_host(original: &str, mut serialized: String) -> String {
+    let Some(raw_span) = authority_host_span(original) else {
+        return serialized;
+    };
+    let raw_host = &original[raw_span];
+    if raw_host.contains('@') || raw_host.bytes().any(|byte| byte <= 0x20 || byte == 0x7f) {
+        return serialized;
+    }
+    let Some(norm_span) = authority_host_span(&serialized) else {
+        return serialized;
+    };
+    serialized.replace_range(norm_span, raw_host);
+    serialized
 }

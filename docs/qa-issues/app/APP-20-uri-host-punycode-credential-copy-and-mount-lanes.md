@@ -1,7 +1,7 @@
 ---
 id: APP-20
 title: "URI host punycode, credential-copying Location::parent, replacen corruption, and mount_lanes IDNA bugs remain from main"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -57,3 +57,12 @@ All four known shared URI bugs in `strata-core` and `strata-fs` from `main` (`lg
 - Replace `normalized.replacen(...)` in `crates/strata-fs/src/services/file_source.rs:270-278` with structured authority-component replacement that safely preserves non-ASCII and bracketed `[usb:...]` hosts (coordinating with `QA2-DEV-02`).
 - Update `crates/strata-fs/src/adapters/volume/mount_lanes.rs` to extract raw authority hosts when DNS parsing rejects an MTP/camera URI.
 - Add unit tests in `strata-core` and `strata-fs` covering credential stripping, non-ASCII hosts, username==punycode-host, bracketed USB hosts, and dual IDNA-rejected mount lanes.
+
+## Resolution
+
+- Added structured authority-host span helpers (`authority_host_span`, `restore_authority_host`) in `crates/strata-core/src/model/gvfs_uri.rs` to extract and splice only the host component of a URI authority (never user-info, port, or path, and skipping raw `@`/space/control hosts).
+- Updated `uri_parent` in `crates/strata-core/src/model/mod.rs` to parse and build with `GIO_URI_PARSE_FLAGS | UriFlags::NON_DNS` and `GIO_URI_BUILD_FLAGS | UriFlags::NON_DNS`, omit user-info whenever `uri_contains_credentials` is true (preserving plain usernames for SFTP/SMB navigation), and restore the verbatim host via `restore_authority_host`.
+- Updated `parse_display_uri` in `crates/strata-core/src/model/mod.rs` to pass `UriFlags::NON_DNS`, so `Location::display_path` and `diagnostic_uri` show decoded non-ASCII and IDNA-rejected hosts instead of `xn--` punycode or `<invalid-uri>`.
+- Replaced `host_text`/`replacen` in `to_str_preserving_host` (`crates/strata-fs/src/services/file_source.rs`) with `restore_authority_host` and enabled `UriFlags::NON_DNS` in `sanitize_uri_credentials`, preventing username corruption when usernames match punycoded hosts and accepting IDNA-rejected MTP device hosts.
+- Updated `mount_lanes::authority` in `crates/strata-fs/src/adapters/volume/mount_lanes.rs` to parse with `GIO_URI_BUILD_FLAGS | UriFlags::NON_DNS`, lowercase scheme and host, and fall back to `authority_host_span` when GLib still rejects a host, keeping distinct IDNA-rejected devices on separate mount lanes.
+- Added behavioral unit tests in `crates/strata-core/src/model/tests.rs`, `crates/strata-fs/src/services/file_source/tests.rs`, and `crates/strata-fs/src/adapters/volume/mount_lanes/tests.rs`.

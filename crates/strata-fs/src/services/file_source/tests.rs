@@ -139,12 +139,65 @@ fn sanitized_uris_keep_gio_percent_encoding() {
 
 #[test]
 fn non_ascii_hosts_are_preserved_verbatim() {
+    let long_mtp = format!("mtp://Xiaomi_{}_1/DCIM/", "X".repeat(70));
+    for uri in [
+        "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/",
+        "mtp://Phone%C2%A0X/DCIM/",
+        long_mtp.as_str(),
+        "sftp://büro.local/dir/file",
+        "sftp://xn--bro-hoa.local@büro.local/path",
+        "sftp://xn--bro-hoa.local@büro.local:2222/xn--bro-hoa.local",
+    ] {
+        assert_eq!(
+            sanitize_uri_credentials(uri),
+            Ok((uri.to_owned(), None)),
+            "{uri:?}"
+        );
+    }
     assert_eq!(
-        sanitize_uri_credentials("mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/"),
+        sanitize_uri_credentials("sftp://xn--bro-hoa.local:secret@büro.local:2222/path"),
         Ok((
-            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/".to_owned(),
-            None
+            "sftp://xn--bro-hoa.local@büro.local:2222/path".to_owned(),
+            Some(UriCredentials {
+                username: "xn--bro-hoa.local".to_owned(),
+                password: "secret".to_owned(),
+            }),
         )),
+    );
+    assert_eq!(
+        sanitize_uri_credentials("sftp://a@b@c/x"),
+        Ok(("sftp://a@b%40c/x".to_owned(), None)),
+    );
+    assert_eq!(
+        sanitize_uri_credentials("smb://MY SERVER/share"),
+        Ok(("smb://MY%20SERVER/share".to_owned(), None)),
+    );
+}
+
+#[test]
+fn preserving_host_rewrites_only_the_authority_host_span() {
+    let input = "sftp://xn--bro-hoa.local@büro.local:2222/xn--bro-hoa.local";
+    let dns_parsed = glib::Uri::parse(input, crate::model::GIO_URI_PARSE_FLAGS)
+        .expect("DNS-parsed URI with matching punycode username and host");
+    assert_eq!(
+        dns_parsed.to_str(),
+        "sftp://xn--bro-hoa.local@xn--bro-hoa.local:2222/xn--bro-hoa.local"
+    );
+    assert_eq!(
+        super::to_str_preserving_host(input, &dns_parsed),
+        input,
+        "username and path matching the punycoded host must stay untouched"
+    );
+
+    let bracketed_input = "gphoto2://[usb:001,002]/DCIM";
+    let placeholder = glib::Uri::parse(
+        "gphoto2://strata-bracketed-device/DCIM",
+        crate::model::GIO_URI_PARSE_FLAGS,
+    )
+    .expect("placeholder URI");
+    assert_eq!(
+        super::to_str_preserving_host(bracketed_input, &placeholder),
+        bracketed_input
     );
 }
 

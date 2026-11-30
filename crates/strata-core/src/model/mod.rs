@@ -23,7 +23,7 @@ pub use action::{
     WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
 };
 pub use archive::ArchiveFormat;
-pub use gvfs_uri::BracketedDeviceUri;
+pub use gvfs_uri::{BracketedDeviceUri, authority_host_span, restore_authority_host};
 pub use load_handle::LoadHandle;
 
 /// A browsable destination. Native paths remain byte-safe and URI locations remain explicit.
@@ -125,7 +125,7 @@ fn format_display_uri(
 }
 
 fn parse_display_uri(uri: &str) -> Result<gio::glib::Uri, gio::glib::Error> {
-    let encoded = gio::glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS);
+    let encoded = gio::glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS | gio::glib::UriFlags::NON_DNS);
     if encoded
         .as_ref()
         .is_ok_and(|parsed| path_has_encoded_slash(&parsed.path()))
@@ -134,7 +134,9 @@ fn parse_display_uri(uri: &str) -> Result<gio::glib::Uri, gio::glib::Error> {
     }
     gio::glib::Uri::parse(
         uri,
-        gio::glib::UriFlags::HAS_PASSWORD | gio::glib::UriFlags::HAS_AUTH_PARAMS,
+        gio::glib::UriFlags::HAS_PASSWORD
+            | gio::glib::UriFlags::HAS_AUTH_PARAMS
+            | gio::glib::UriFlags::NON_DNS,
     )
     .or(encoded)
 }
@@ -216,9 +218,7 @@ fn uri_parent(uri: &str) -> Option<String> {
         .map(BracketedDeviceUri::with_placeholder_host);
     let parsed = gio::glib::Uri::parse(
         parse_input.as_deref().unwrap_or(uri),
-        gio::glib::UriFlags::HAS_PASSWORD
-            | gio::glib::UriFlags::HAS_AUTH_PARAMS
-            | gio::glib::UriFlags::ENCODED,
+        GIO_URI_PARSE_FLAGS | gio::glib::UriFlags::NON_DNS,
     )
     .ok()?;
     let path = parsed.path();
@@ -231,12 +231,15 @@ fn uri_parent(uri: &str) -> Option<String> {
         Some((parent, _)) => parent,
         None => return None,
     };
+    let user = (!uri_contains_credentials(&parsed))
+        .then(|| parsed.user())
+        .flatten();
     let parent_uri = gio::glib::Uri::build_with_user(
-        gio::glib::UriFlags::ENCODED,
+        GIO_URI_BUILD_FLAGS | gio::glib::UriFlags::NON_DNS,
         &parsed.scheme(),
-        parsed.user().as_deref(),
-        parsed.password().as_deref(),
-        parsed.auth_params().as_deref(),
+        user.as_deref(),
+        None,
+        None,
         parsed.host().as_deref(),
         parsed.port(),
         parent_path,
@@ -247,7 +250,7 @@ fn uri_parent(uri: &str) -> Option<String> {
     .to_string();
     let parent_uri = match bracketed {
         Some(device) => device.restore_authority(parent_uri),
-        None => parent_uri,
+        None => restore_authority_host(uri, parent_uri),
     };
     Some(if parent_uri.ends_with("///") {
         parent_uri

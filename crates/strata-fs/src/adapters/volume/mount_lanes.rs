@@ -599,21 +599,28 @@ pub(crate) fn authority(uri: &str) -> String {
         return format!(
             "{}://@{}:-1",
             device.scheme.to_ascii_lowercase(),
-            device.decoded_host()
+            device.decoded_host().to_lowercase()
         );
     }
-    match glib::Uri::parse(uri, glib::UriFlags::NONE) {
+    let flags = crate::model::GIO_URI_BUILD_FLAGS | glib::UriFlags::NON_DNS;
+    match glib::Uri::parse(uri, flags) {
         Ok(parsed) => format!(
             "{}://{}@{}:{}",
-            parsed.scheme(),
+            parsed.scheme().to_ascii_lowercase(),
             parsed.userinfo().unwrap_or_default(),
-            parsed.host().unwrap_or_default(),
+            parsed.host().unwrap_or_default().to_lowercase(),
             parsed.port()
         ),
-        Err(_) => uri
-            .split_once(':')
-            .map_or(uri, |(scheme, _)| scheme)
-            .to_owned(),
+        Err(_) => {
+            let scheme = uri
+                .split_once(':')
+                .map_or(uri, |(scheme, _)| scheme)
+                .to_ascii_lowercase();
+            match crate::model::authority_host_span(uri) {
+                Some(span) => format!("{scheme}://@{}:-1", uri[span].to_lowercase()),
+                None => scheme,
+            }
+        }
     }
 }
 
