@@ -170,6 +170,7 @@ fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
             ..
         }) => {
             model.render = None;
+            app.preview.loader.reset_held_retry();
             decode(app, id, png, mesh);
             return false;
         }

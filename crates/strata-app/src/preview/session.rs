@@ -177,6 +177,7 @@ pub(super) fn show_after_focus_change(
         return;
     }
     app.preview.released_from = None;
+    app.preview.loader.focus_archive_on_ready = false;
     if !app.preview.drawer.is_open() {
         show(app, entry, depth, tx);
         return;

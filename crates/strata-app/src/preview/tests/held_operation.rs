@@ -4,7 +4,11 @@ use std::time::Duration;
 
 use rune::{Key, Mods};
 use strata_core::{file_activity::HELD_FOR_OPERATION, model::Location};
-use strata_fs::{adapters::ActiveOperation, services::PreviewContent};
+use strata_fs::{
+    adapters::ActiveOperation,
+    services::{MediaPreviewSize, PreviewContent, SandboxedMedia},
+};
+use strata_preview::sandbox::MediaPreviewBackend;
 
 use super::{
     disable_auto_preview, focus_view, listed, press,
@@ -13,7 +17,7 @@ use super::{
 };
 use crate::{
     host::offscreen::Offscreen,
-    preview::viewer::Viewer,
+    preview::{media::START_DECODER, viewer::Viewer},
     test_support::{PATIENCE, hosted},
 };
 
@@ -316,6 +320,127 @@ fn pdf_page_held_for_operation_defers_and_reloads_on_lift() {
                 }),
                 "PDF reloads cleanly once Notice::Lifted fires"
             );
+        },
+    );
+}
+
+#[test]
+fn pdf_page_post_lift_held_retries_are_bounded() {
+    hosted(
+        MODULE,
+        "pdf_page_post_lift_held_retries_are_bounded",
+        |mut host| {
+            let folder = listed_with(&mut host, &[("doc.pdf", "")]);
+            disable_auto_preview(&mut host);
+            let provider = Recorded::default();
+            install(&mut host, &provider);
+
+            let doc = Location::local(folder.path().join("doc.pdf"));
+            select(&mut host, &doc);
+            focus_view(&mut host);
+            space(&mut host);
+
+            assert!(!strata_core::file_activity::is_releasing());
+            for attempt in 0..4 {
+                let primary = attempt * 2;
+                let secondary = primary + 1;
+                provider.wait_for(&mut host, primary);
+                provider.answer_as(
+                    primary,
+                    "application/pdf",
+                    PreviewContent::Pdf {
+                        png: png(120, 160),
+                        page: 0,
+                        pages: 2,
+                        text_layer: None,
+                    },
+                );
+                provider.wait_for(&mut host, secondary);
+                provider.fail(secondary, HELD_FOR_OPERATION);
+            }
+
+            host.run_until(Duration::from_millis(150), |_| false);
+            // If PdfState pops another page render after PageReply::Failed, failing it must
+            // still see the saturated retry budget and never trigger another primary reload.
+            let mut next = 8;
+            while next < provider.count() {
+                provider.fail(next, HELD_FOR_OPERATION);
+                next += 1;
+                while host.turn() {}
+            }
+            host.run_until(Duration::from_millis(150), |_| false);
+
+            let primary_loads = (0..provider.count())
+                .filter(|&index| provider.request(index).id.0 < u64::MAX / 2)
+                .count();
+            assert_eq!(
+                primary_loads, 4,
+                "initial PDF load plus 3 retries must not reset across primary Ready events"
+            );
+            assert!(
+                matches!(host.app().preview.viewer, Viewer::Pdf(_)),
+                "exhausted secondary PDF retry falls back to page failure without looping"
+            );
+        },
+    );
+}
+
+#[test]
+fn media_stream_post_lift_held_retries_stay_stopped_across_polls() {
+    hosted(
+        MODULE,
+        "media_stream_post_lift_held_retries_stay_stopped_across_polls",
+        |mut host| {
+            let folder = listed_with(&mut host, &[("clip.mp4", "\0\0\0\u{18}ftypmp42\0\0\0\0")]);
+            disable_auto_preview(&mut host);
+            let provider = Recorded::default();
+            install(&mut host, &provider);
+            START_DECODER.set(Some(|_, _| Err(HELD_FOR_OPERATION.to_owned())));
+
+            let clip_path = folder.path().join("clip.mp4");
+            let clip = Location::local(&clip_path);
+            select(&mut host, &clip);
+            focus_view(&mut host);
+            space(&mut host);
+
+            assert!(!strata_core::file_activity::is_releasing());
+            for attempt in 0..4 {
+                provider.wait_for(&mut host, attempt);
+                provider.answer_as(
+                    attempt,
+                    "video/mp4",
+                    PreviewContent::SandboxedMedia {
+                        media: SandboxedMedia {
+                            path: clip_path.clone(),
+                            size: MediaPreviewSize::new(320, 240),
+                            backend: MediaPreviewBackend::Software,
+                            audio_only: false,
+                            input_owner: None,
+                        },
+                    },
+                );
+            }
+
+            let failed = host.run_until(PATIENCE, |host| {
+                matches!(&host.app().preview.viewer, Viewer::Media(media) if media.state.error().is_some())
+            });
+            assert!(
+                failed,
+                "exhausted media retries fall back to media error state"
+            );
+
+            // Repeated poll turns must see the saturated retry budget and never restart.
+            for _ in 0..8 {
+                host.step_virtual(0.1);
+                while host.turn() {}
+            }
+            assert_eq!(
+                provider.count(),
+                4,
+                "saturated retry budget prevents media::poll from looping forever"
+            );
+
+            START_DECODER.set(None);
         },
     );
 }

@@ -332,6 +332,10 @@ impl Stream {
         self.error.as_ref().map(StreamError::message)
     }
 
+    pub(super) fn has_received_media(&self) -> bool {
+        self.header.is_some() || self.first_frame
+    }
+
     fn is_busy(&self) -> bool {
         self.error.as_ref().is_some_and(StreamError::is_busy)
     }

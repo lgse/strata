@@ -203,7 +203,7 @@ impl Loader {
             _ => 0,
         };
         if attempts >= MAX_HELD_RETRIES {
-            self.held_retry = None;
+            self.held_retry = Some((location.clone(), MAX_HELD_RETRIES));
             return false;
         }
         self.held_retry = Some((location.clone(), attempts + 1));
@@ -420,7 +420,9 @@ pub(super) fn on_event(
         PreviewEvent::Ready(loaded) => {
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
-            app.preview.loader.reset_held_retry();
+            if !defers_secondary_load(&loaded.content) {
+                app.preview.loader.reset_held_retry();
+            }
             render_ready(app, loaded, tx);
             super::wake_if_focus_handoff(app, tx);
             true
@@ -468,6 +470,15 @@ fn render_password_prompt(
     app.preview.viewer = Viewer::ArchivePrompt(prompt);
 }
 
+fn defers_secondary_load(content: &PreviewContent) -> bool {
+    matches!(
+        content,
+        PreviewContent::SandboxedMedia { .. }
+            | PreviewContent::Pdf { .. }
+            | PreviewContent::Model { .. }
+    )
+}
+
 pub(super) fn handle_held_for_operation(app: &mut App, entry: &FileEntry, tx: &mut Tx) -> bool {
     if !app.preview.enabled {
         return false;
@@ -483,6 +494,7 @@ pub(super) fn handle_held_for_operation(app: &mut App, entry: &FileEntry, tx: &m
         return true;
     }
     super::ensure_operations_watch(app);
+    app.preview.loader.cancel();
     app.preview.loader.reset_held_retry();
     app.preview.viewer.stop();
     app.preview.viewer = Viewer::Empty;

@@ -291,9 +291,13 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let Some(media) = shown(app, viewer) else {
         return true;
     };
+    let received_ok = media.stream.error().is_none() && media.stream.has_received_media();
     let _ = media.sync_error();
     if media.family.is_some() && !media.stream.has_video() {
         media.maybe_start_peaks(later, tx);
+    }
+    if received_ok {
+        app.preview.loader.reset_held_retry();
     }
     // The poll's tick reads the clock: the duration, the first frame, an error.
     tx.wake_after(Duration::ZERO);
