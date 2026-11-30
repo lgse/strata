@@ -301,17 +301,16 @@ pub(crate) fn set_default_sort(app: &mut App, options: SortOptions, tx: &mut Tx)
     crate::shell::settle(app, tx);
 }
 
+/// Also clears what another Strata process saved and this one has not merged yet.
 pub(crate) fn forget_all(app: &mut App, tx: &mut Tx) {
     change_sorts(
         app,
         |views| {
-            let had = !views.is_empty();
             views.clear();
-            had
+            true
         },
         tx,
     );
-    app.window.folder_views().sorts_moved();
     follow_sorts_moved(app);
 }
 

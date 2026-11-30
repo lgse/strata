@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-20
 title: "folder_views::forget_all skips writing to disk when in-memory views are empty"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -68,3 +68,7 @@ In `main`, resetting/forgetting all saved per-folder views explicitly clears ent
   }
   ```
 - Add a unit test in `crates/strata-app/src/folder_views/tests.rs` where an external write populates `folder-views.toml` while an empty store calls `forget_all`, asserting the disk file is cleared.
+
+## Resolution
+
+Updated `crates/strata-app/src/folder_views.rs::forget_all` to return `true` unconditionally after `views.clear()` (matching `main` and removing the redundant `sorts_moved()` call now covered by `change_sorts`), so `FolderViews`'s `cleared` marker is always scheduled and persisted to `folder-views.toml` even when the local in-memory map is empty. Added regression tests in `crates/strata-app/src/folder_views/tests.rs` covering both empty-in-memory external-write clearing and non-empty clearing.
