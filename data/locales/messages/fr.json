@@ -729,6 +729,7 @@
   "Compact · %{px} px": "Compacte · %{px} px",
   "Airy · %{px} px": "Aérée · %{px} px",
   "Custom · %{px} px": "Personnalisée · %{px} px",
+  "Text size: %{size}px": "Taille du texte : %{size} px",
   "That attempt wasn’t accepted. Try again.": "Cette tentative n’a pas été acceptée. Réessayez.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Le module %{scheme}:// n’est pas installé sur ce système ; les emplacements %{scheme}:// ne peuvent donc pas être ouverts. Installez le module GVfs correspondant de votre distribution, puis réessayez.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "Le module %{scheme}:// n’est pas installé. Installez le module GVfs %{scheme} de votre distribution, généralement fourni par le paquet %{package} ou %{alternative}, puis réessayez.",

@@ -248,6 +248,10 @@ fn the_stepper_changes_the_text_size_and_stays_open() {
                 shell::preferences(host.app()).text_size.root_font_px() == 14
             });
             assert!(grew, "Increase text size");
+            assert!(
+                crate::transfer::dock_notices(host.app()).is_empty(),
+                "Appearance popover Increase must not emit a dock notice"
+            );
             assert!(is_open(&host), "the stepper left the popover open");
             let reset = row(&host, "appearance-text-reset");
             assert_eq!(
@@ -263,11 +267,31 @@ fn the_stepper_changes_the_text_size_and_stays_open() {
                 "Decrease text size (Ctrl+−)"
             );
 
+            return_on(&mut host, "appearance-text-smaller");
+            let shrank = host.run_until(PATIENCE, |host| {
+                shell::preferences(host.app()).text_size.root_font_px() == 13
+            });
+            assert!(shrank, "Decrease text size");
+            assert!(
+                crate::transfer::dock_notices(host.app()).is_empty(),
+                "Appearance popover Decrease must not emit a dock notice"
+            );
+
+            return_on(&mut host, "appearance-text-larger");
+            let grew_again = host.run_until(PATIENCE, |host| {
+                shell::preferences(host.app()).text_size.root_font_px() == 14
+            });
+            assert!(grew_again, "Increase text size before reset");
+
             return_on(&mut host, "appearance-text-reset");
             let reset = host.run_until(PATIENCE, |host| {
                 shell::preferences(host.app()).text_size.root_font_px() == 13
             });
             assert!(reset, "the size's button reset it");
+            assert!(
+                crate::transfer::dock_notices(host.app()).is_empty(),
+                "Appearance popover Reset must not emit a dock notice"
+            );
         },
     );
 }

@@ -1105,6 +1105,16 @@ pub(crate) fn show_notice(
     app.progress_dock.ops.dock.notice(notice, tx);
 }
 
+#[cfg(test)]
+pub(crate) fn dock_notices(app: &App) -> Vec<strata_components::progress_dock::Notice> {
+    app.progress_dock
+        .ops
+        .dock
+        .notices()
+        .map(|entry| entry.notice.clone())
+        .collect()
+}
+
 /// Shows a dock countdown card with an action button (such as Leftovers' "Review").
 pub(crate) fn show_notice_card(
     app: &mut App,

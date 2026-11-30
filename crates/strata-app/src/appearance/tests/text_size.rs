@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, Mods};
+use rune::{Key, KeyEvent, Mods};
 use strata_kit::look::{Look, LookParams};
 
 use super::{ICONS, MODULE, ctrl, settings_file};
@@ -8,10 +8,39 @@ use crate::{
     host::offscreen::Offscreen,
     shell,
     test_support::{
-        PATIENCE, fixture,
-        view::{field, hosted_with, open, open_menu, press, right_click},
+        PATIENCE, fixture, send_key,
+        view::{all, field, hosted_with, idle, open, open_menu, press, right_click, text},
     },
+    transfer,
 };
+
+fn status_notice_texts(host: &Offscreen) -> Vec<String> {
+    let tree = host.tree();
+    all(&tree, &|node| {
+        node["role"] == "status"
+            && node["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("dock-notice-"))
+    })
+    .into_iter()
+    .map(|node| text(node, "name").to_owned())
+    .collect()
+}
+
+fn assert_text_size_notice(host: &Offscreen, expected_px: u16, context: &str) {
+    let expected = format!("Text size: {expected_px}px");
+    let notices = transfer::dock_notices(host.app());
+    assert_eq!(notices.len(), 1, "{context}: expected single notice");
+    let notice = &notices[0];
+    assert_eq!(notice.text, expected, "{context}");
+    assert!(!notice.check, "{context}: status notice has no check icon");
+    assert!(
+        (notice.shown_for - 1.2).abs() < 1e-6,
+        "{context}: shown_for {}",
+        notice.shown_for
+    );
+    assert_eq!(status_notice_texts(host), vec![expected], "{context}");
+}
 
 /// The size `settings.toml` holds, once the window has written it.
 fn saved_size() -> Option<i64> {
@@ -54,6 +83,73 @@ fn the_text_size_keys_step_the_saved_size_and_the_look_follows() {
             for (key, size) in [('=', 48), ('+', 48), ('-', 47), ('0', 13)] {
                 step(&mut host, key, size);
             }
+        },
+    );
+}
+
+#[test]
+fn text_size_shortcuts_show_replacing_status_notice_including_clamp_while_settings_stays_silent() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "text_size = 47\n".to_owned(),
+        "text_size::text_size_shortcuts_show_replacing_status_notice_including_clamp_while_settings_stays_silent",
+        |mut host| {
+            host.step_virtual(0.0);
+            assert!(transfer::dock_notices(host.app()).is_empty());
+
+            // Step to max, clamp at max, step down, and reset: each emits a single status notice.
+            for (key, expected) in [('=', 48), ('+', 48), ('-', 47), ('0', 13)] {
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Command(key),
+                        mods: ctrl(),
+                    },
+                );
+                host.step_virtual(0.0);
+                assert_text_size_notice(&host, expected, &format!("Ctrl+{key}"));
+            }
+
+            // Rapid repeat replaces rather than stacking, and clamping at min still shows notice.
+            host.runtime().update(|app, _| {
+                shell::saved(app)
+                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(8));
+                shell::follow_look(app);
+            });
+            host.step_virtual(0.0);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('-'),
+                    mods: ctrl(),
+                },
+            );
+            host.step_virtual(0.0);
+            assert_text_size_notice(&host, 8, "clamped at min Ctrl+-");
+
+            // Notice stays alive before 1.2 s and expires once 1.2 s elapses.
+            host.step_virtual(1.1);
+            assert_eq!(transfer::dock_notices(host.app()).len(), 1);
+            host.step_virtual(0.2);
+            assert!(
+                transfer::dock_notices(host.app()).is_empty(),
+                "status notice should expire after 1.2 s"
+            );
+
+            // Changing text size via the Settings dialog stays silent (no dock notice).
+            crate::settings_dialog::tests::click(&mut host, "header-settings");
+            crate::settings_dialog::tests::click(&mut host, "settings-nav-theme");
+            host.runtime()
+                .update(|_, tx| tx.focus("settings-text-size-input", true));
+            idle(&mut host);
+            press(&mut host, Key::Up, Mods::default());
+            idle(&mut host);
+            assert_eq!(shell::preferences(host.app()).text_size.root_font_px(), 9);
+            assert!(
+                transfer::dock_notices(host.app()).is_empty(),
+                "Settings text size change must not emit a dock notice"
+            );
         },
     );
 }

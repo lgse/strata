@@ -63,7 +63,7 @@ pub(crate) fn heard(app: &mut App, e: WheelEvent, tx: &mut Tx) -> bool {
     let steps = zoom.steps.steps(&e);
     match (steps, sizes) {
         (0, _) => tx.live_only(),
-        (steps, Sizes::Text) => super::text_size::step(app, steps),
+        (steps, Sizes::Text) => super::text_size::step(app, steps, tx),
         (steps, Sizes::Tiles) => icons::size::step(app, steps, tx),
     }
     true

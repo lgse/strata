@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-31
 title: "Keyboard and wheel text-size shortcuts never show the 'Text size: Npx' dock notice"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -58,3 +58,8 @@ In `main` (`lgse/strata#1721`), changing UI text size via keyboard shortcuts (`C
   ```
 - Keep `appearance/popover.rs` stepper buttons and Settings dialog changes silent.
 - Add offscreen tests verifying the `"Text size: Npx"` notice appears on keyboard/`Ctrl+wheel` steps and resets (including clamping at min/max) and does not appear when using the Appearance popover or Settings.
+
+## Resolution
+
+- Resolved together with `OPS-DND-14`: threaded `tx: &mut Tx` into `LARGER`, `SMALLER`, `RESET`, and `step()` in `crates/strata-app/src/appearance/{text_size.rs,wheel.rs}` to emit a replacing 1.2 s `"Text size: %{size}px"` dock status notice (including when clamped at min/max), restored the localized message across all 13 `data/locales/messages/*.json` catalogs, and routed `appearance/popover.rs` stepper buttons through silent helpers so popover and Settings changes emit no notice.
+- Added offscreen regression tests in `crates/strata-app/src/appearance/tests/{text_size.rs,wheel.rs,popover.rs}`.

@@ -83,6 +83,15 @@ fn ctrl_wheel_steps_the_text_size(mode: &'static str, shape: Shape, name: &str) 
                 TextSize::new(22),
                 "{mode}: two notches of Ctrl+wheel"
             );
+            let notices = crate::transfer::dock_notices(host.app());
+            assert_eq!(
+                notices.len(),
+                1,
+                "{mode}: consecutive Ctrl+wheel notches replace a single notice"
+            );
+            assert_eq!(notices[0].text, "Text size: 22px", "{mode}");
+            assert!(!notices[0].check, "{mode}: status notice has no check");
+            assert!((notices[0].shown_for - 1.2).abs() < 1e-6, "{mode}");
 
             let alt = Mods {
                 alt: true,

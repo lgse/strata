@@ -1318,3 +1318,184 @@ fn dock_view_return_focus_restores_target_on_enter_and_unmount() {
     rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
     assert_eq!(focused.as_deref(), Some("listing"));
 }
+
+#[test]
+fn completed_card_pauses_countdown_on_keyboard_focus_and_resumes_on_blur() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        let root = rune::col()
+            .w_full()
+            .h_full()
+            .child(rune::el().key("listing").focusable(true).size(200.0, 200.0));
+        rune_kit::root(root, layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+    };
+    let mut tx = Tx::default();
+    host.dock.start(1, copy(1), &mut tx);
+    host.dock.complete(1, "Copy complete", &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        s.dock.tick(0.0, tx);
+        s.dock.tick(1.5, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    let ended = |rt: &rune::Runtime<Host>| {
+        rt.state
+            .dock
+            .op(1)
+            .expect("completed card 1")
+            .shown
+            .ended
+            .clone()
+            .expect("ended")
+    };
+    assert!(!ended(&rt).paused);
+    assert_eq!(ended(&rt).words, "closing in 4s");
+
+    // Focus Pin, Dismiss, and Complete in turn without pointer hover: countdown stays paused
+    // well past the 5-second timeout.
+    for (button, tick_at) in [
+        ("dock-card-1-pin", 10.0),
+        ("dock-card-1-cancel", 20.0),
+        ("dock-card-1-complete", 30.0),
+    ] {
+        rt.update(|_, tx| tx.focus(button, true));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| {
+            s.dock.tick(1.5, tx);
+            s.dock.tick(tick_at, tx);
+        });
+        rt.frame(1.0 / 60.0);
+        let state = ended(&rt);
+        assert!(state.paused, "{button}: countdown should be paused");
+        assert_eq!(state.words, "paused", "{button}: footer text");
+        let meta = find_el(&rt.elements(), "dock-card-1-meta");
+        assert_eq!(meta.text.as_deref(), Some("· paused"), "{button}");
+    }
+
+    // Moving keyboard focus outside the card resumes the remaining 3.5 s countdown.
+    rt.update(|_, tx| tx.focus("listing", true));
+    rt.frame(1.0 / 60.0);
+    assert!(!ended(&rt).paused, "blurring card resumes countdown");
+    let end = wake_to_wake(&mut rt.state.dock, 40.0, 10.0);
+    assert!(rt.state.dock.op(1).is_none());
+    assert!(
+        (end - 40.0 - 3.5 - FADE).abs() < 1e-6,
+        "remaining 3.5 s after blur: {end}"
+    );
+}
+
+#[test]
+fn hover_and_focus_overlap_keep_completed_card_paused_until_both_leave() {
+    for unhover_first in [true, false] {
+        let mut dock = Dock::new();
+        let mut tx = Tx::default();
+        dock.start(1, copy(1), &mut tx);
+        dock.complete(1, "Copy complete", &mut tx);
+        dock.tick(0.0, &mut tx);
+        dock.tick(1.2, &mut tx);
+
+        if unhover_first {
+            dock.hover(1, true, &mut tx);
+            dock.tick(1.2, &mut tx);
+            dock.focus(1, true, &mut tx);
+            dock.tick(1.5, &mut tx);
+            dock.hover(1, false, &mut tx);
+        } else {
+            dock.focus(1, true, &mut tx);
+            dock.tick(1.2, &mut tx);
+            dock.hover(1, true, &mut tx);
+            dock.tick(1.5, &mut tx);
+            dock.focus(1, false, &mut tx);
+        }
+        wake_to_wake(&mut dock, 1.5, 30.0);
+        let op = dock
+            .op(1)
+            .expect("card stays alive while the other pause source remains");
+        let ended = op.shown.ended.as_ref().expect("ended");
+        assert!(ended.paused, "unhover_first={unhover_first}");
+        assert_eq!(ended.words, "paused", "unhover_first={unhover_first}");
+
+        if unhover_first {
+            dock.focus(1, false, &mut tx);
+        } else {
+            dock.hover(1, false, &mut tx);
+        }
+        let end = wake_to_wake(&mut dock, 40.0, 10.0);
+        assert!(dock.op(1).is_none());
+        assert!(
+            (end - 40.0 - 3.8 - FADE).abs() < 1e-6,
+            "unhover_first={unhover_first}: remaining 3.8 s ended at {end}"
+        );
+    }
+}
+
+#[test]
+fn a_card_that_finishes_with_keyboard_focus_starts_its_countdown_paused() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        let root = rune::col()
+            .w_full()
+            .h_full()
+            .child(rune::el().key("listing").focusable(true).size(200.0, 200.0));
+        rune_kit::root(root, layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+    };
+    let mut tx = Tx::default();
+    host.dock.start(1, copy(1), &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("dock-card-1-cancel", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        s.dock.complete(1, "Copy complete", tx);
+    });
+    rt.frame(1.0 / 60.0);
+
+    wake_to_wake(&mut rt.state.dock, 1.0, 30.0);
+    let ended = rt
+        .state
+        .dock
+        .op(1)
+        .expect("focused card stays alive after completion")
+        .shown
+        .ended
+        .as_ref()
+        .expect("ended");
+    assert!(ended.paused);
+    assert_eq!(ended.words, "paused");
+
+    rt.update(|_, tx| tx.focus("listing", true));
+    rt.frame(1.0 / 60.0);
+    let end = wake_to_wake(&mut rt.state.dock, 40.0, 10.0);
+    assert!(rt.state.dock.op(1).is_none());
+    assert!(
+        (end - 40.0 - 5.0 - FADE).abs() < 1e-6,
+        "full 5 s after blur: {end}"
+    );
+}
