@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Đang tìm vị trí khôi phục…",
   "Restore": "Khôi phục",
   "Restore items": "Khôi phục mục",
-  "Unable to restore": "Không thể khôi phục"
+  "Unable to restore": "Không thể khôi phục",
+  "Cancel emptying Trash": "Hủy dọn sạch Thùng rác",
+  "Emptying Trash": "Đang dọn sạch Thùng rác",
+  "This may take a moment": "Việc này có thể mất một lúc"
 }

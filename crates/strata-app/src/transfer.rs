@@ -41,6 +41,7 @@ mod words;
 pub(crate) use chosen::transfer_to_chosen;
 pub(crate) use dock::{outcome_detail, present_report, reported};
 pub(crate) use tenxer::{paste_preferring, start_in_place_transfer};
+pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {
@@ -86,8 +87,9 @@ impl Transfer {
     }
 }
 
+/// Whether any blocking operation progress dialog is currently open.
 pub(crate) fn dialog_open(app: &App) -> bool {
-    app.transfer.ops.dialog_holds_keyboard()
+    app.transfer.ops.dialog_holds_keyboard() || crate::trash::empty::dialog_open(app)
 }
 
 pub(crate) struct TransferDialog;

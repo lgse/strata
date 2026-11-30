@@ -76,6 +76,12 @@ pub(super) struct Restore {
     confirmed: Option<(u64, Vec<RestoreTrashItem>)>,
 }
 
+impl Restore {
+    pub(super) fn is_confirmed(&self) -> bool {
+        self.confirmed.is_some()
+    }
+}
+
 impl Drop for Restore {
     fn drop(&mut self) {
         if let Some(task) = self.finding.take() {
@@ -102,6 +108,7 @@ pub(super) fn request(app: &mut App, entries: Vec<FileEntry>) {
     if entries.is_empty()
         || app.trash.open
         || app.trash.empty.open
+        || app.trash.empty.is_running()
         || app.trash.restore.open
         || app.trash.restore.confirmed.is_some()
         || !entries

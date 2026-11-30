@@ -1104,5 +1104,6 @@
   "Restore %{value1}": "%{value1} 복원",
   "Restore %{value1}?": "%{value1}를 복원할까요?",
   "This item will be moved back to the original location shown above.": "이 항목은 위에 표시된 원래 위치로 돌아갑니다.",
-  "These items will be moved back to the original locations shown above.": "이 항목들은 위에 표시된 원래 위치로 돌아갑니다."
+  "These items will be moved back to the original locations shown above.": "이 항목들은 위에 표시된 원래 위치로 돌아갑니다.",
+  "%{items} deleted": "%{items} 삭제됨"
 }

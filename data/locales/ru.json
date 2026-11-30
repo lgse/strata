@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Поиск мест восстановления…",
   "Restore": "Восстановить",
   "Restore items": "Восстановить элементы",
-  "Unable to restore": "Не удалось восстановить"
+  "Unable to restore": "Не удалось восстановить",
+  "Cancel emptying Trash": "Отменить очистку корзины",
+  "Emptying Trash": "Очистка корзины",
+  "This may take a moment": "Это может занять некоторое время"
 }

@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Helyreállítási célok keresése…",
   "Restore": "Helyreállítás",
   "Restore items": "Elemek helyreállítása",
-  "Unable to restore": "Nem állítható helyre"
+  "Unable to restore": "Nem állítható helyre",
+  "Cancel emptying Trash": "Kuka ürítésének megszakítása",
+  "Emptying Trash": "Kuka ürítése",
+  "This may take a moment": "Ez eltarthat néhány percig"
 }

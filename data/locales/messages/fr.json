@@ -1104,5 +1104,6 @@
   "Restore %{value1}": "Restaurer %{value1}",
   "Restore %{value1}?": "Restaurer %{value1} ?",
   "This item will be moved back to the original location shown above.": "Cet élément sera replacé à l’emplacement d’origine indiqué ci-dessus.",
-  "These items will be moved back to the original locations shown above.": "Ces éléments seront replacés dans les emplacements d’origine indiqués ci-dessus."
+  "These items will be moved back to the original locations shown above.": "Ces éléments seront replacés dans les emplacements d’origine indiqués ci-dessus.",
+  "%{items} deleted": "Suppression : %{items}"
 }

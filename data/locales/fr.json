@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Recherche des destinations de restauration…",
   "Restore": "Restaurer",
   "Restore items": "Restaurer les éléments",
-  "Unable to restore": "Restauration impossible"
+  "Unable to restore": "Restauration impossible",
+  "Cancel emptying Trash": "Annuler le vidage de la corbeille",
+  "Emptying Trash": "Vidage de la corbeille",
+  "This may take a moment": "Cela peut prendre un moment"
 }

@@ -1104,5 +1104,6 @@
   "Restore %{value1}": "%{value1}を復元",
   "Restore %{value1}?": "%{value1}を復元しますか？",
   "This item will be moved back to the original location shown above.": "この項目は上に表示された元の場所へ戻されます。",
-  "These items will be moved back to the original locations shown above.": "これらの項目は上に表示された元の場所へ戻されます。"
+  "These items will be moved back to the original locations shown above.": "これらの項目は上に表示された元の場所へ戻されます。",
+  "%{items} deleted": "%{items}を削除済み"
 }
