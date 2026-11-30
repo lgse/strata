@@ -4,7 +4,7 @@ use std::{collections::VecDeque, path::Path, rc::Rc};
 
 use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
-use strata_fs::app::Browser;
+use strata_fs::app::{Browser, Presence};
 
 use super::{App, preferences, publish, settle};
 use crate::{
@@ -368,7 +368,7 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
             events: &window.events,
             folder_views: &window.folder_views,
             power_saver: window.power_saver,
-            presence: super::presence::of(window),
+            presence: Presence::Hidden,
         },
         (&browser, parts),
         &setup,
@@ -412,6 +412,7 @@ pub(crate) fn show(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     app.window.tabs.parked.push((left, parked));
     app.window.shown.follow(app.window.here.parts);
     catch_up(app, held, tx);
+    super::presence::follow(app);
     let parts = app.window.here.parts;
     super::retitle_now(app, tx);
     for part in parts.active() {

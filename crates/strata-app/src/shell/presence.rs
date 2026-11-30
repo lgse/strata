@@ -8,7 +8,7 @@ use strata_fs::app::{Browser, FreshnessInput, Presence};
 use super::Window;
 use crate::App;
 
-/// The presence `window` gives its browsers.
+/// The presence `window` gives its active tab's browser.
 pub(super) fn of(window: &Window) -> Presence {
     match (window.on_screen, window.active) {
         (false, _) => Presence::Hidden,
@@ -28,13 +28,12 @@ pub(super) fn give(browser: &Rc<Browser>, presence: Presence) {
     }
 }
 
-/// Every tab's browser follows the window's presence as it is now.
+/// Gives the active tab's browser the window's presence and parks every other tab as hidden.
 pub(super) fn follow(app: &App) {
-    let presence = of(&app.window);
-    give(&app.browser, presence);
+    give(&app.browser, of(&app.window));
     app.window
         .tabs
-        .for_each_parked(|browser, _| give(browser, presence));
+        .for_each_parked(|browser, _| give(browser, Presence::Hidden));
 }
 
 /// Rune's visibility hook: the window went off screen, or came back.
