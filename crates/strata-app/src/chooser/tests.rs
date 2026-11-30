@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod filter_confirm;
+mod sidebar;
 mod tenxer_hints;
 mod tenxer_tab;
 
