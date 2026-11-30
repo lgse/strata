@@ -278,6 +278,11 @@ impl Bar {
         self.0.dragging.get()
     }
 
+    /// Whether another owner (such as a mounted element's handlers) shares this bar.
+    pub(crate) fn is_shared(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+
     pub(crate) fn reveal(&self) {
         self.0.reveal();
     }

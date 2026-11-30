@@ -2,6 +2,8 @@
 
 //! The action dialog: a header, a body and a footer of buttons, in the shell.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -13,6 +15,7 @@ use strata_kit::typography;
 use super::shell::DialogShell;
 use super::text::{attach_leading_bullets, keep_words_whole};
 use super::{FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS};
+use crate::scroll::{Bar, BarLook, BarMode, anchor};
 
 /// The dialog's emphasis: its icon box, its primary button and its focus ring.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +44,7 @@ pub const RESERVED: &[&str] = &[
     "dialog",
     "layer",
     "body",
+    "body-scrollbar",
     "title",
     "subtitle",
     "primary",
@@ -48,6 +52,50 @@ pub const RESERVED: &[&str] = &[
     "loading",
     "close",
 ];
+
+const BODY_BAR_EDGE_INSET: f32 = 2.0;
+const BODY_BAR_END_INSET: f32 = 4.0;
+const MAX_KEPT_BARS: usize = 64;
+
+thread_local! {
+    static BODY_BARS: RefCell<HashMap<(u64, String), Bar>> = RefCell::new(HashMap::new());
+}
+
+fn body_bar(key: &str) -> Bar {
+    let id = (rune::current_runtime_id(), key.to_owned());
+    BODY_BARS.with(|bars| {
+        let mut bars = bars.borrow_mut();
+        if let Some(existing) = bars.get(&id)
+            && existing.is_shared()
+        {
+            return existing.clone();
+        }
+        bars.retain(|_, bar| bar.is_shared());
+        if bars.len() >= MAX_KEPT_BARS {
+            bars.clear();
+        }
+        let bar = Bar::new();
+        bar.set_mode(BarMode::Always);
+        bars.insert(id, bar.clone());
+        bar
+    })
+}
+
+fn release_body_bar(key: &str) {
+    let id = (rune::current_runtime_id(), key.to_owned());
+    BODY_BARS.with(|bars| {
+        let mut bars = bars.borrow_mut();
+        bars.remove(&id);
+        bars.retain(|_, bar| bar.is_shared());
+    });
+}
+
+fn body_bar_look(look: &Look) -> BarLook {
+    let mut bar_look = BarLook::app(look);
+    bar_look.edge = BODY_BAR_EDGE_INSET;
+    bar_look.ends = BODY_BAR_END_INSET;
+    bar_look
+}
 
 /// A body item: an element, or message text drawn with the look at build time.
 enum Body {
@@ -434,6 +482,10 @@ impl<S: 'static> StrataDialog<S> {
 
     /// Pushes the dialog onto `layer`, the overlays `rune_kit::root` mounts, when open.
     pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
+        if !self.shell.is_open() {
+            release_body_bar(&self.key);
+            return;
+        }
         if !self.primary_enabled
             && let Some(p) = &mut self.primary
         {
@@ -485,13 +537,15 @@ impl<S: 'static> StrataDialog<S> {
         let initial = initial_key.filter(|k| focusable.iter().any(|&i| footer[i].0.key == *k));
         let footer_keys: Vec<String> = focusable.iter().map(|&i| footer[i].0.key.clone()).collect();
 
+        let footer_pt = (space.lg - space.sm).max(0.0);
         let mut buttons = row()
             .w_full()
             .flex_wrap()
             .justify_end()
             .gap(space.md)
             .px(space.xl)
-            .py(space.lg);
+            .pt(footer_pt)
+            .pb(space.lg);
         for (i, (action, variant, ring)) in footer.iter().enumerate() {
             let mut b = action.button(look, *variant, *ring);
             if initial.as_deref() == Some(action.key.as_str()) {
@@ -548,34 +602,7 @@ impl<S: 'static> StrataDialog<S> {
             );
         }
 
-        let body_content = col()
-            .w_full()
-            .gap(space.lg)
-            .px(space.xl)
-            .pt(space.lg)
-            .children(self.body.into_iter().map(|b| match b {
-                Body::El(e) => *e,
-                Body::Message(m) => paragraph(look, &m),
-            }));
-        let body = if self.flex_body {
-            body_content
-                .key(format!("{}-body", self.key))
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-        } else {
-            col()
-                .key(format!("{}-body", self.key))
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(body_content)
-        };
+        let body = build_body::<S>(&self.key, self.flex_body, self.body, look);
 
         let dismiss = self.dismiss.clone();
         let close_key = format!("{}-close", self.key);
@@ -605,6 +632,53 @@ impl<S: 'static> StrataDialog<S> {
         }
         shell.build(look, layer);
     }
+}
+
+fn build_body<S: 'static>(key: &str, flex_body: bool, items: Vec<Body>, look: &Look) -> El {
+    let space = look.space;
+    let body_content = col()
+        .w_full()
+        .gap(space.lg)
+        .px(space.xl)
+        .pt(space.lg)
+        .pb(space.sm)
+        .children(items.into_iter().map(|b| match b {
+            Body::El(e) => *e,
+            Body::Message(m) => paragraph(look, &m),
+        }));
+    let scroll_key = format!("{key}-body");
+    let bar_key = format!("{key}-body-scrollbar");
+    let bar = body_bar(key);
+    let viewport = if flex_body {
+        body_content
+            .key(scroll_key.clone())
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(bar.watch())
+    } else {
+        col()
+            .key(scroll_key.clone())
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(bar.watch())
+            .child(body_content)
+    };
+    let bar_el = bar
+        .build::<S>(&bar_key, &scroll_key, body_bar_look(look))
+        .wheel_scrolls(scroll_key);
+    col()
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .child(viewport)
+        .child(anchor(0.0, 0.0, bar_el))
 }
 
 pub(super) fn icon_box_side(look: &Look) -> f32 {

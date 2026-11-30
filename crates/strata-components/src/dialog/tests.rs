@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col, text_input};
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, Checkbox, Kit};
 use strata_kit::icons::IconName;
 use strata_kit::look::{Look, LookParams};
 use strata_kit::typography;
@@ -982,6 +982,7 @@ fn flex_body_shrinks_inner_scroll_list_and_clips_overflow_at_large_text_sizes() 
         };
         let dialog = find("d-dialog");
         let body = find("d-body");
+        let scrollbar = find("d-body-scrollbar");
         let items = find("d-items");
         let cancel = find("d-secondary");
         let confirm = find("d-primary");
@@ -1014,6 +1015,14 @@ fn flex_body_shrinks_inner_scroll_list_and_clips_overflow_at_large_text_sizes() 
                 warning.rect
             );
         }
+        let body_overflows = warning.visible[3] < warning.rect[3] - 0.5;
+        assert_eq!(
+            scrollbar.opacity > 0.99 && scrollbar.rect[3] > 0.0,
+            body_overflows,
+            "text_size={text_size} vp={viewport:?}: scrollbar visibility (opacity={} rect={:?}) must match body overflow ({body_overflows})",
+            scrollbar.opacity,
+            scrollbar.rect
+        );
 
         // Body clips above footer buttons so warning text never paints over them.
         let footer_top = cancel.rect[1].min(confirm.rect[1]);
@@ -1199,5 +1208,289 @@ fn message_paragraphs_wrap_long_bulleted_paths_without_orphaning_bullets_or_over
     assert_eq!(
         plain_ranges, anywhere_ranges,
         "wrap_anywhere must preserve normal word-boundary wrapping"
+    );
+}
+
+struct BodyScrollState {
+    look: Look,
+    open: bool,
+    paragraphs: Vec<&'static str>,
+    pinned: bool,
+}
+
+fn body_scroll_view(s: &BodyScrollState, _cx: &mut Cx<BodyScrollState>) -> El {
+    let mut layer = Vec::new();
+    let mut dialog =
+        super::StrataDialog::new("d", "Verify server identity", |s: &mut BodyScrollState| {
+            s.open = false;
+        })
+        .open(s.open)
+        .close_label("Close")
+        .subtitle("First connection to this host")
+        .icon(IconName::Warning)
+        .tone(super::Tone::Danger)
+        .width(super::MESSAGE_WIDTH);
+    for p in &s.paragraphs {
+        dialog = dialog.message(*p);
+    }
+    dialog
+        .child(
+            Checkbox::new(s.pinned)
+                .label("Pin to sidebar")
+                .on_toggle(|s: &mut BodyScrollState| s.pinned = !s.pinned)
+                .build(&s.look.kit)
+                .key("d-pin"),
+        )
+        .secondary("Cancel", |s: &mut BodyScrollState| s.open = false)
+        .primary("Log In Anyway", |_: &mut BodyScrollState| {})
+        .build(&s.look, &mut layer);
+    rune_kit::root(col(), layer)
+}
+
+fn find_scroll_el(rt: &Runtime<BodyScrollState>, key_name: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key_name))
+        .unwrap_or_else(|| panic!("expected element {key_name}"))
+}
+
+fn find_body_thumb(rt: &Runtime<BodyScrollState>) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("thumb"))
+        .expect("expected body scrollbar thumb")
+}
+
+#[test]
+fn overflowing_dialog_body_renders_visible_scrollbar_and_scrolls_to_bottom_content() {
+    const LONG_WARNING: &str = "The identity of the remote computer (192.0.2.10:2222) is unknown. \
+        This happens when you log in to a computer the first time. \
+        The identity sent by the remote computer is SHA256:abcdef0123456789abcdef0123456789.";
+    const SECOND_WARNING: &str = "If the server did not provide a fingerprint, verify it outside \
+        Strata before continuing so you can be sure no third party is intercepting the connection.";
+
+    for (text_size, paragraphs) in [
+        (14u16, vec![LONG_WARNING, SECOND_WARNING]),
+        (
+            24u16,
+            vec![
+                "The sftp:// backend isn't installed. Install your distribution's gvfs SFTP package.",
+            ],
+        ),
+    ] {
+        let look = Look::fallback(false).with_params(&LookParams {
+            text_size,
+            animations: false,
+            ..LookParams::default()
+        });
+        let state = BodyScrollState {
+            look,
+            open: true,
+            paragraphs,
+            pinned: false,
+        };
+        let mut rt = Runtime::new(
+            state,
+            body_scroll_view,
+            (420.0, 360.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let scrollbar = find_scroll_el(&rt, "d-body-scrollbar");
+        let thumb = find_body_thumb(&rt);
+        let pin_before = find_scroll_el(&rt, "d-pin");
+
+        assert!(
+            pin_before.visible[3] < pin_before.rect[3] - 0.5,
+            "text_size={text_size}: bottom checkbox should start clipped below the fold: visible={:?} rect={:?}",
+            pin_before.visible,
+            pin_before.rect
+        );
+        assert!(
+            scrollbar.opacity > 0.99 && scrollbar.rect[3] > 0.0,
+            "text_size={text_size}: overflowing body must render visible scrollbar: opacity={} rect={:?}",
+            scrollbar.opacity,
+            scrollbar.rect
+        );
+        assert!(
+            thumb.rect[2] > 0.0 && thumb.rect[3] > 0.0 && thumb.rect[3] < scrollbar.rect[3],
+            "text_size={text_size}: thumb {:?} must fit proportionally inside track {:?}",
+            thumb.rect,
+            scrollbar.rect
+        );
+
+        // Drag the scrollbar thumb to the bottom of the track to reveal the checkbox.
+        let drag_x = scrollbar.rect[0] + scrollbar.rect[2] * 0.5;
+        let drag_start_y = thumb.rect[1] + thumb.rect[3] * 0.5;
+        let drag_end_y = scrollbar.rect[1] + scrollbar.rect[3];
+        rt.pointer_move(drag_x, drag_start_y);
+        rt.pointer_down(drag_x, drag_start_y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(drag_x, drag_end_y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(drag_x, drag_end_y);
+        rt.frame(1.0 / 60.0);
+
+        let body_after = find_scroll_el(&rt, "d-body");
+        let pin_after = find_scroll_el(&rt, "d-pin");
+        let thumb_after = find_body_thumb(&rt);
+        assert!(
+            thumb_after.rect[1] > thumb.rect[1],
+            "text_size={text_size}: dragging scrollbar down must move thumb downward ({:.1} -> {:.1})",
+            thumb.rect[1],
+            thumb_after.rect[1]
+        );
+        assert!(
+            pin_after.visible[3] >= pin_after.rect[3] - 0.5,
+            "text_size={text_size}: scrolling to bottom must reveal checkbox cleanly: visible={:?} rect={:?}",
+            pin_after.visible,
+            pin_after.rect
+        );
+        assert!(
+            pin_after.rect[1] + pin_after.rect[3] < body_after.rect[1] + body_after.rect[3] - 0.5,
+            "text_size={text_size}: bottom padding must keep checkbox clear of clip edge: pin={:?} body={:?}",
+            pin_after.rect,
+            body_after.rect
+        );
+
+        // Clicking the revealed checkbox triggers a full view rebuild; the scrollbar stays visible and scrolled.
+        let cx = pin_after.visible[0] + pin_after.visible[2] * 0.5;
+        let cy = pin_after.visible[1] + pin_after.visible[3] * 0.5;
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+
+        assert!(
+            rt.state.pinned,
+            "text_size={text_size}: revealed bottom checkbox must be clickable"
+        );
+        let scrollbar_after_rebuild = find_scroll_el(&rt, "d-body-scrollbar");
+        assert!(
+            scrollbar_after_rebuild.opacity > 0.99 && scrollbar_after_rebuild.rect[3] > 0.0,
+            "text_size={text_size}: scrollbar must remain visible across view rebuilds"
+        );
+        let pin_after_rebuild = find_scroll_el(&rt, "d-pin");
+        assert!(
+            pin_after_rebuild.visible[3] >= pin_after_rebuild.rect[3] - 0.5,
+            "text_size={text_size}: scroll position must survive state rebuilds"
+        );
+    }
+}
+
+#[test]
+fn fitting_dialog_body_hides_scrollbar_and_tracks_resize_and_reopen() {
+    let look = Look::fallback(false).with_params(&LookParams {
+        text_size: 14,
+        animations: false,
+        ..LookParams::default()
+    });
+    let state = BodyScrollState {
+        look,
+        open: true,
+        paragraphs: vec![
+            "The identity of the remote computer (192.0.2.10:2222) is unknown. \
+             This happens when you log in to a computer the first time. \
+             The identity sent by the remote computer is SHA256:abcdef0123456789abcdef0123456789.",
+            "If the server did not provide a fingerprint, verify it outside Strata before \
+             continuing so you can be sure no third party is intercepting the connection.",
+        ],
+        pinned: false,
+    };
+    let mut rt = Runtime::new(
+        state,
+        body_scroll_view,
+        (800.0, 720.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Tall viewport: content fits completely, so no scrollbar renders.
+    let pin = find_scroll_el(&rt, "d-pin");
+    let scrollbar = find_scroll_el(&rt, "d-body-scrollbar");
+    assert!(
+        pin.visible[3] >= pin.rect[3] - 0.5,
+        "fitting dialog should show all body controls without scrolling"
+    );
+    assert!(
+        scrollbar.opacity == 0.0 && scrollbar.rect[3] == 0.0,
+        "fitting dialog must not render a visible scrollbar: opacity={} rect={:?}",
+        scrollbar.opacity,
+        scrollbar.rect
+    );
+
+    // Shrink viewport so the body overflows: scrollbar appears and wheel over it scrolls the body.
+    rt.set_viewport((420.0, 360.0), 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    let scrollbar = find_scroll_el(&rt, "d-body-scrollbar");
+    assert!(
+        scrollbar.opacity > 0.99 && scrollbar.rect[3] > 0.0,
+        "shrinking viewport into overflow must reveal scrollbar: opacity={} rect={:?}",
+        scrollbar.opacity,
+        scrollbar.rect
+    );
+    let pin_y_before = find_scroll_el(&rt, "d-pin").rect[1];
+    let sx = scrollbar.rect[0] + scrollbar.rect[2] * 0.5;
+    let sy = scrollbar.rect[1] + scrollbar.rect[3] * 0.5;
+    rt.wheel(sx, sy, -400.0);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let pin_after_wheel = find_scroll_el(&rt, "d-pin");
+    assert!(
+        pin_after_wheel.rect[1] < pin_y_before,
+        "wheel over the scrollbar must scroll the dialog body downward"
+    );
+
+    // Grow viewport back so content fits again: scrollbar disappears.
+    rt.set_viewport((800.0, 720.0), 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let scrollbar = find_scroll_el(&rt, "d-body-scrollbar");
+    assert!(
+        scrollbar.opacity == 0.0 && scrollbar.rect[3] == 0.0,
+        "returning to a fitting viewport must hide the scrollbar: opacity={} rect={:?}",
+        scrollbar.opacity,
+        scrollbar.rect
+    );
+
+    // Close and reopen in a short viewport: fresh scrollbar mounts cleanly at top and scrolls.
+    rt.set_viewport((420.0, 360.0), 1.0);
+    rt.update(|s, _| s.open = false);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.update(|s, _| s.open = true);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    let scrollbar = find_scroll_el(&rt, "d-body-scrollbar");
+    let pin_reopened = find_scroll_el(&rt, "d-pin");
+    assert!(
+        pin_reopened.visible[3] < pin_reopened.rect[3] - 0.5,
+        "reopened dialog should start at the top with bottom control clipped"
+    );
+    assert!(
+        scrollbar.opacity > 0.99 && scrollbar.rect[3] > 0.0,
+        "reopened overflowing dialog must show scrollbar cleanly: opacity={} rect={:?}",
+        scrollbar.opacity,
+        scrollbar.rect
+    );
+    let sx = scrollbar.rect[0] + scrollbar.rect[2] * 0.5;
+    let sy = scrollbar.rect[1] + scrollbar.rect[3] * 0.5;
+    rt.wheel(sx, sy, -400.0);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        find_scroll_el(&rt, "d-pin").rect[1] < pin_reopened.rect[1],
+        "reopened dialog scrollbar must remain interactive"
     );
 }
