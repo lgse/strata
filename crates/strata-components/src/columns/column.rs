@@ -302,7 +302,8 @@ fn resize<S: 'static>(
             }
         }
         Phase::Up => {
-            let st = (sh.parts_mut)(s).state;
+            let p = (sh.parts_mut)(s);
+            let st = p.state;
             let Some(r) = st.resize.take().filter(|r| r.depth == depth) else {
                 return;
             };
@@ -313,6 +314,7 @@ fn resize<S: 'static>(
             // A click that moved nothing still settles the width under the area, and spreads.
             let w = width::dragged(r.start, d.dx, scale, st.cap());
             st.spread(w);
+            st.reveal_active(p.look, tx);
             tx.motion(MOTION);
             sh.emit(s, ColumnsIntent::Width(w), tx);
         }
@@ -325,8 +327,9 @@ fn autofit<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, scale: f32, 
         let drawn = fit::content_width(p.sources, p.state, p.look, depth);
         width::fitted(drawn, scale, p.state.cap())
     };
-    let st = (sh.parts_mut)(s).state;
-    st.set_column_width(depth, w);
+    let p = (sh.parts_mut)(s);
+    p.state.set_column_width(depth, w);
+    p.state.reveal_active(p.look, tx);
     tx.motion(MOTION);
     sh.emit(s, ColumnsIntent::Width(w), tx);
 }

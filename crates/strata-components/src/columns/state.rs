@@ -757,6 +757,27 @@ impl ColumnsState {
         }
     }
 
+    /// Limits any open column wider than the current cap without changing its saved width.
+    pub fn narrow_to_cap(&mut self, look: &Look, tx: &mut Tx) -> bool {
+        let Some(cap) = self.cap else {
+            return false;
+        };
+        let scale = width::scale(look);
+        let floor = width::drawn(width::STANDARD, scale);
+        let target = cap.max(floor);
+        let mut narrowed = false;
+        for c in &mut self.columns {
+            if width::drawn(c.width, scale).min(c.limit.unwrap_or(f32::INFINITY)) > target {
+                c.limit = Some(cap);
+                narrowed = true;
+            }
+        }
+        if narrowed {
+            tx.instant();
+        }
+        narrowed
+    }
+
     pub(super) fn tick_widths(&mut self, look: &Look, tx: &mut Tx) -> bool {
         let scale = width::scale(look);
         let mut changed = false;
@@ -773,25 +794,11 @@ impl ColumnsState {
         let Narrow::Armed(at, arrived) = self.narrow else {
             return changed;
         };
-        let Some(cap) = self.cap else {
-            return changed;
-        };
-        if !arrived && self.ticks < at + 2 {
+        if self.cap.is_none() || (!arrived && self.ticks < at + 2) {
             return changed;
         }
         self.narrow = Narrow::Idle;
-        let floor = width::drawn(width::STANDARD, scale);
-        let mut narrowed = false;
-        for c in &mut self.columns {
-            if width::drawn(c.width, scale).min(c.limit.unwrap_or(f32::INFINITY)) > cap.max(floor) {
-                c.limit = Some(cap);
-                narrowed = true;
-            }
-        }
-        if narrowed {
-            tx.instant();
-        }
-        changed | narrowed
+        changed | self.narrow_to_cap(look, tx)
     }
 
     pub(super) fn tick_reveal(&mut self, now: f64, look: &Look, tx: &mut Tx) {

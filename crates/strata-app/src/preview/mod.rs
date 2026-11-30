@@ -256,6 +256,7 @@ impl Part for Preview {
         };
         let msg_focus = app.preview.sync_message_focus(tx);
         let focus_changed = sync_preview_focus(app, tx);
+        layout::sync_column_width_cap_cached(app);
         let sidebar_rail = layout::sync_sidebar_rail_cached(app);
         let viewer = app.preview.viewer.poll(clock, &app.look, tx);
         let archive = viewer::tick_archive_if_active(app, tx);

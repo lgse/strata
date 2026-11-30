@@ -49,7 +49,7 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
 | Rule | Value |
 | --- | --- |
 | Standard column width | 300 px (`DrawerRules::STRATA.standard_column`, user-resizable per column) |
-| Column maximum | the visible browser area: the preview split minus its divider and the sidebar at full width (even while railed), never below the standard width; bounds drags, autofit, new columns, text-size changes, and widths restored from settings, but a window resize does not narrow open columns |
+| Column maximum | the visible browser area: the preview split minus the open or reserved preview drawer's minimum width (and divider) and the sidebar at full width (even while railed), never below the standard width; bounds drags, autofit, new columns, text-size changes, and widths restored from settings; opening or reserving the preview narrows open columns to the cap, while a window resize does not narrow open columns |
 | Columns preview minimum | one standard column, 300 px (`DrawerRules::STRATA.standard_column`) |
 | Icons and List preview minimum | 240 px (`DrawerRules::STRATA.auto_min`) |
 | Narrow-window hide threshold | 240 px (`DrawerRules::STRATA.hide_below`) |

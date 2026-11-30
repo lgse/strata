@@ -218,8 +218,16 @@ fn an_autofit_beside_a_railed_sidebar_stops_where_the_full_sidebar_would_leave_r
                 })
                 .expect("the preview split")
                 .visible;
-            let line = strata_components::preview_drawer::DrawerRules::STRATA.line;
-            let area = split[2] - line - held_back;
+            let standard = strata_components::columns::width::drawn(
+                strata_components::columns::width::STANDARD,
+                strata_components::columns::width::scale(&host.app().look),
+            );
+            let reserved = strata_components::preview_drawer::columns_reserved_width(
+                &strata_components::preview_drawer::DrawerRules::STRATA,
+                standard,
+                None,
+            );
+            let area = split[2] - reserved - held_back;
 
             let [x, y, w, h] = root_column(&host, &root);
             let edge = (x + w - 3.0, y + h / 2.0);

@@ -694,3 +694,39 @@ fn find_input_keeps_focus_when_status_switches_bar_to_stacked_layout() {
         "switching between single-row and stacked find bar must keep input focus"
     );
 }
+
+#[test]
+fn solve_keeps_drawer_floor_when_focused_column_exceeds_room_and_reserved_width_matches() {
+    // Oversized focused column (998 px in a 999 px split) must not crush the drawer to 0 px.
+    let oversized = ColumnsFit::new(&R, 998.0, 998.0)
+        .keep_focused_standard(300.0)
+        .standard_column(300.0);
+    let solved = solve(&R, &Arrangement::Columns(oversized), 999.0, None);
+    assert!(solved.fits);
+    assert_eq!(solved.width, 300.0);
+    assert_eq!(solved.pane, 300.0);
+    assert!(solved.width + R.line <= 999.0);
+
+    // Tight split where room - keep_standard is between hide_below (240) and standard (300).
+    let tight = ColumnsFit::new(&R, 500.0, 500.0)
+        .keep_focused_standard(300.0)
+        .standard_column(300.0);
+    let solved_tight = solve(&R, &Arrangement::Columns(tight), 551.0, None);
+    assert!(solved_tight.fits);
+    assert_eq!(solved_tight.width, 250.0);
+    assert_eq!(solved_tight.pane, 250.0);
+
+    // Narrow split where room - keep_standard < hide_below still hides the preview.
+    let narrow = ColumnsFit::new(&R, 300.0, 300.0)
+        .keep_focused_standard(300.0)
+        .standard_column(300.0);
+    let solved_narrow = solve(&R, &Arrangement::Columns(narrow), 501.0, None);
+    assert!(!solved_narrow.fits);
+
+    // Reserved width matches the solver's divider line + floor for default, scaled, and manual sizes.
+    assert_eq!(columns_reserved_width(&R, 300.0, None), 301.0);
+    assert_eq!(columns_reserved_width(&R, 450.0, None), 451.0);
+    assert_eq!(columns_reserved_width(&R, 210.0, None), 241.0);
+    assert_eq!(columns_reserved_width(&R, 300.0, Some(420.0)), 421.0);
+    assert_eq!(columns_reserved_width(&R, 300.0, Some(250.0)), 301.0);
+}
