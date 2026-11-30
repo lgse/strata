@@ -312,9 +312,9 @@ pub(crate) fn focus_visible_results(app: &App, tx: &mut Tx) -> bool {
     true
 }
 
-fn cursor_on_first_result(app: &mut App, tx: &mut Tx) {
+fn cursor_on_first_result(app: &mut App, tx: &mut Tx) -> bool {
     let Some(open) = app.filter.open_in.clone() else {
-        return;
+        return false;
     };
     let without_cursor = open.place.shows_hits(app, open.depth)
         && open
@@ -324,11 +324,11 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) {
                 !source.is_empty() && selection.cursor_index(source).is_none()
             });
     if !without_cursor {
-        return;
+        return false;
     }
     if open.place == Where::Columns {
         app.columns.move_cursor_to(open.depth, 0, tx);
-        return;
+        return true;
     }
     {
         let (source, collection) = app.filter.pane.parts_mut();
@@ -336,8 +336,31 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) {
             .selection
             .move_cursor(source, 0, AnchorRule::Keep);
         collection.note_selection(source);
+        collection.keyboard_moved();
     }
     app.filter.pane.reveal_index(open.place.view_key(), 0, tx);
+    true
+}
+
+fn mark_results_keyboard(app: &mut App) {
+    let Some(open) = app.filter.open_in.as_ref() else {
+        return;
+    };
+    if !open.place.shows_hits(app, open.depth) {
+        return;
+    }
+    let has_cursor = open
+        .place
+        .shown_with_selection(app, open.depth)
+        .is_some_and(|(source, selection)| selection.cursor_index(source).is_some());
+    if !has_cursor {
+        return;
+    }
+    if open.place == Where::Columns {
+        app.columns.keyboard_moved(open.depth);
+    } else {
+        app.filter.pane.parts_mut().1.keyboard_moved();
+    }
 }
 
 pub(super) fn results_arrived(app: &mut App, tx: &mut Tx) {
@@ -349,16 +372,15 @@ pub(super) fn results_arrived(app: &mut App, tx: &mut Tx) {
         .open_in
         .as_ref()
         .is_some_and(|open| tx.focused().is_none_or(|key| key == open.place.view_key()));
-    if waiting {
-        cursor_on_first_result(app, tx);
-    } else {
+    if !waiting || cursor_on_first_result(app, tx) {
         app.filter.focus_on_arrival = false;
     }
 }
 
 fn focus_results_or_view(app: &mut App, tx: &mut Tx) {
     app.filter.focus_on_arrival = app.filter.open_in.is_some();
-    cursor_on_first_result(app, tx);
+    let _ = cursor_on_first_result(app, tx);
+    mark_results_keyboard(app);
     if !focus_visible_results(app, tx)
         && let Some(view) = shell::view_focus(app)
     {

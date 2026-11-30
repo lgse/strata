@@ -182,7 +182,23 @@ impl Columns {
             .selection
             .move_cursor(shown, index, AnchorRule::Keep);
         state.collection.note_selection(shown);
+        state.collection.keyboard_moved();
         state.collection.reveal(&key, shown, index, tx);
+    }
+
+    /// Records keyboard navigation on column `depth` so its cursor outline renders.
+    pub(crate) fn keyboard_moved(&mut self, depth: usize) {
+        if let Some(state) = self.state.column_mut(depth) {
+            state.collection.keyboard_moved();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn collection(
+        &self,
+        depth: usize,
+    ) -> Option<&strata_components::collection::element::CollectionState> {
+        Some(&self.state.column(depth)?.collection)
     }
 
     fn note(&mut self, depth: usize) {

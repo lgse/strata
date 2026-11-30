@@ -192,6 +192,11 @@ impl CollectionState {
         self.keyboard
     }
 
+    /// Whether the collection draws the keyboard cursor outline.
+    pub fn cursor_shown(&self) -> bool {
+        self.keyboard && self.active
+    }
+
     /// Whether rows draw hover now: off after keyboard navigation until the pointer moves.
     pub fn row_hover(&self) -> bool {
         self.hover_live

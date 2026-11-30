@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-03
 title: "Committing 10xer f filter or s search with Return draws no visual focus ring / cursor indicator on the focused first result (all 3 views)"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass2
@@ -55,3 +55,9 @@ Immediately after committing a 10xer `f` filter or `s` recursive search with `Re
   - Call `collection.keyboard_moved()` when placing the cursor on index `0` from keyboard commit (`Return`) or on arrival after `focus_results_or_view`.
   - Also ensure that if a cursor was already set before `Return` (e.g. via `Down` while typing in the prompt), `focus_results_or_view` still marks `collection.keyboard_moved()` on the results collection.
 - Add offscreen tests for Columns, List, and Icons verifying `collection.is_keyboard()` (and visible cursor ring) is `true` immediately after committing `f` and `s` with `Return`.
+
+## Resolution
+
+- Added `CollectionState::cursor_shown()` (`keyboard && active`) in `crates/strata-components/src/collection/element/state.rs` and wired `Collection::build` to use it.
+- Marked keyboard navigation via `CollectionState::keyboard_moved()` in `Columns::move_cursor_to` and `filter::tenxer::cursor_on_first_result` (including when async `s` search results arrive after `Return`) and ensured `filter::tenxer::focus_results_or_view` marks the focused results collection as keyboard-driven even when a cursor was already set before `Return`.
+- Added offscreen behavioral tests in `crates/strata-app/src/filter/tests/tenxer_focus.rs` covering `f` filter + `Return`, `s` recursive search + `Return` (both pre-loaded and async post-`Return` arrival), `Down` + `Return`, pre-existing cursor re-commit, and pointer clicks clearing keyboard mode across Columns, List, and Icons.

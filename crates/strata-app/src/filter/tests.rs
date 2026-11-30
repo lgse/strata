@@ -297,4 +297,5 @@ mod hosted {
     }
 }
 
+mod tenxer_focus;
 mod thumbs;
