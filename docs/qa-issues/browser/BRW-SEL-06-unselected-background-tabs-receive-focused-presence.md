@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-06
 title: "Unselected background tabs receive Presence::Focused instead of Presence::Hidden, causing continuous network polling"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -63,3 +63,7 @@ consolidated_ids: []
    ```
 2. Verify that tab creation and tab switching in `crates/strata-app/src/shell/tabs.rs` call `presence::follow(app)` so the newly active tab gets `of(&app.window)` and the newly parked tab immediately transitions to `Presence::Hidden`.
 3. Update `crates/strata-app/src/shell/presence/tests.rs` to assert `[Focused, Hidden]`, `[Visible, Hidden]`, `[Hidden, Hidden]`, and verify that switching active tabs swaps which browser holds `Focused` vs `Hidden`.
+
+## Resolution
+
+Updated `shell::presence::follow` to give the active tab's browser the window's `Presence` (`Focused`/`Visible`/`Hidden`) and every parked tab `Presence::Hidden`. New tabs in `shell::tabs::open` attach with `Presence::Hidden`, and `shell::tabs::show` calls `presence::follow` after `catch_up` so outgoing tabs immediately transition to `Presence::Hidden` and incoming tabs transition from `Hidden` to the window's current `Presence` (firing `Hidden -> Focused` return freshness checks when focused). Added behavioral regression tests in `crates/strata-app/src/shell/presence/tests.rs`.

@@ -126,7 +126,7 @@ pub(super) struct TabAttach<'a> {
     pub(super) events: &'a Inbox<App>,
     pub(super) folder_views: &'a folder_views::Kept,
     pub(super) power_saver: bool,
-    /// The window's presence, which the new tab's browser starts with ([`presence`]).
+    /// The presence the new tab's browser starts with ([`presence`]).
     pub(super) presence: strata_fs::app::Presence,
 }
 
