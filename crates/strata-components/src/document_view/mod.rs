@@ -337,7 +337,7 @@ fn copy_shortcut(st: &mut DocumentState, ev: &KeyEvent, plain: bool, tx: &mut Tx
             tx.copy(st.copy_all());
             return true;
         }
-        st.clear_all_selected();
+        st.sync_caret_from_selection(tx.text_selection());
     }
     if let Some(text) = st.copy_keyboard_if_valid(tx.text_selection()) {
         tx.copy(text);

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use rune::{SelectedText, TextSelection};
 
-use super::caret::{DocPos, is_table_selected, is_text_unit};
+use super::caret::{DocPos, clamp_char_boundary, is_table_selected, is_text_unit};
 use super::model::UnitKind;
 use super::state::{Content, ExpectedSelect};
 
@@ -226,11 +226,11 @@ fn part_bounds(state: &Content, t: &SelectedText) -> Option<(DocPos, DocPos)> {
     }
     match part {
         Part::Text if is_text_unit(state, unit) => {
-            let len = state.shown(unit).0.len();
+            let text = state.shown(unit).0;
             let r = t.range();
             Some((
-                DocPos::new(unit, r.start.min(len)),
-                DocPos::new(unit, r.end.min(len)),
+                DocPos::new(unit, clamp_char_boundary(text, r.start)),
+                DocPos::new(unit, clamp_char_boundary(text, r.end)),
             ))
         }
         Part::Cell(_, _) => Some((DocPos::new(unit, 0), DocPos::new(unit, 1))),
@@ -306,10 +306,15 @@ pub(crate) fn copy_range(state: &Content, lo: DocPos, hi: DocPos) -> String {
 
 fn copy_text_slice(state: &Content, i: usize, (lo, hi): (DocPos, DocPos), out: &mut String) {
     let unit = &state.doc.units[i];
-    let len = state.shown(i).0.len();
-    let from = if i == lo.unit { lo.offset.min(len) } else { 0 };
+    let shown_text = state.shown(i).0;
+    let len = shown_text.len();
+    let from = if i == lo.unit {
+        clamp_char_boundary(shown_text, lo.offset)
+    } else {
+        0
+    };
     let to = if i == hi.unit {
-        hi.offset.min(len)
+        clamp_char_boundary(shown_text, hi.offset)
     } else {
         len
     };

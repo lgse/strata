@@ -126,14 +126,15 @@ pub(crate) fn unit_local_range(
     if unit < lo.unit || unit > hi.unit || !is_text_unit(content, unit) {
         return None;
     }
-    let len = content.shown(unit).0.len();
+    let text = content.shown(unit).0;
+    let len = text.len();
     let start = if unit == lo.unit {
-        lo.offset.min(len)
+        clamp_char_boundary(text, lo.offset)
     } else {
         0
     };
     let end = if unit == hi.unit {
-        hi.offset.min(len)
+        clamp_char_boundary(text, hi.offset)
     } else {
         len
     };
@@ -362,9 +363,13 @@ fn move_line(content: &Content, pos: DocPos, down: bool) -> DocPos {
     if is_text_unit(content, pos.unit) {
         let text = content.shown(pos.unit).0;
         let (start, end) = line_bounds(text, pos.offset);
-        col = text[start..pos.offset.min(end)].graphemes(true).count();
-        if let Some(in_unit) = step_line_in_text(text, (start, end), col, down) {
-            return DocPos::new(pos.unit, in_unit);
+        let visible_end = skip_hidden_backward(content, pos.unit, end);
+        let clamped = clamp_char_boundary(text, pos.offset).min(visible_end);
+        col = text[start..clamped].graphemes(true).count();
+        if let Some((target_start, target_end)) = next_line_bounds(text, (start, end), down) {
+            let target_visible_end = skip_hidden_backward(content, pos.unit, target_end);
+            let offset = advance_graphemes(text, target_start, target_visible_end, col);
+            return DocPos::new(pos.unit, offset);
         }
     }
     let adj = if down {
@@ -373,7 +378,11 @@ fn move_line(content: &Content, pos: DocPos, down: bool) -> DocPos {
         prev_selectable_unit(content, pos.unit)
     };
     let Some(adj) = adj else {
-        let edge = if down { unit_len(content, pos.unit) } else { 0 };
+        let edge = if down {
+            skip_hidden_backward(content, pos.unit, unit_len(content, pos.unit))
+        } else {
+            0
+        };
         return DocPos::new(pos.unit, edge);
     };
     if is_table_unit(content, adj) {
@@ -382,16 +391,16 @@ fn move_line(content: &Content, pos: DocPos, down: bool) -> DocPos {
     let adj_text = content.shown(adj).0;
     let probe = if down { 0 } else { adj_text.len() };
     let (target_start, target_end) = line_bounds(adj_text, probe);
-    let offset = advance_graphemes(adj_text, target_start, target_end, col);
+    let target_visible_end = skip_hidden_backward(content, adj, target_end);
+    let offset = advance_graphemes(adj_text, target_start, target_visible_end, col);
     DocPos::new(adj, offset)
 }
 
-fn step_line_in_text(
+fn next_line_bounds(
     text: &str,
     (start, end): (usize, usize),
-    col: usize,
     down: bool,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     let target_start = if down {
         let nl = text[end..].find('\n')?;
         end + nl + 1
@@ -407,8 +416,7 @@ fn step_line_in_text(
         };
         line_bounds(text, prev_at).0
     };
-    let (_, target_end) = line_bounds(text, target_start);
-    Some(advance_graphemes(text, target_start, target_end, col))
+    Some(line_bounds(text, target_start))
 }
 
 fn advance_graphemes(text: &str, start: usize, end: usize, col: usize) -> usize {
@@ -444,7 +452,7 @@ fn skip_hidden_backward(content: &Content, unit: usize, offset: usize) -> usize 
     at
 }
 
-fn clamp_char_boundary(text: &str, at: usize) -> usize {
+pub(crate) fn clamp_char_boundary(text: &str, at: usize) -> usize {
     let mut i = at.min(text.len());
     while i > 0 && !text.is_char_boundary(i) {
         i -= 1;

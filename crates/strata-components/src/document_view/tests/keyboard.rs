@@ -473,3 +473,220 @@ fn keyboard_selection_handles_code_button_room_inline_math_tables_and_external_c
     assert_eq!(rt.state.doc.unit_highlight(1), None);
     assert_eq!(rt.state.doc.cell_highlight(2, (0, 0), 1), None);
 }
+
+#[test]
+fn table_anchored_keyboard_selection_survives_extension_and_copies() {
+    let mut rt = make_rt(
+        vec![
+            make_table(&[&["Name", "Val"], &["B", "2"], &["A", "1"]]),
+            Unit::new(UnitKind::Paragraph, "Trailing paragraph"),
+        ],
+        (600.0, 320.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+    let copied = || clip.text().map(|t| t.to_string());
+
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Right, mods_shift());
+    assert_eq!(
+        rt.state.doc.keyboard_selection(),
+        Some((DocPos::new(0, 0), DocPos::new(0, 1)))
+    );
+    assert!(
+        rt.selected_text().is_some(),
+        "table-anchored keyboard selection must select the first table cell in Rune"
+    );
+
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Name\tVal\nB\t2\nA\t1\n"));
+
+    // Extending from the table into the following paragraph must stay anchored and copy both.
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        copied().as_deref(),
+        Some("Name\tVal\nB\t2\nA\t1\nTrailing paragraph\n")
+    );
+
+    send(&mut rt, Key::Right, Mods::default());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    assert_eq!(rt.selected_text(), None);
+}
+
+#[test]
+fn unwrapped_document_keyboard_selection_selects_extends_and_copies() {
+    let mut rt = make_rt(
+        vec![
+            Unit::new(UnitKind::Paragraph, "Unwrapped paragraph line"),
+            Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: Some("rust".into()),
+                },
+                "let unwrapped = true;",
+            ),
+            Unit::new(UnitKind::Paragraph, "Closing line"),
+        ],
+        (480.0, 260.0),
+    );
+    rt.update(|h, _| h.doc.set_wrap(Some(false)));
+    settle(&mut rt);
+
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+    let copied = || clip.text().map(|t| t.to_string());
+
+    send(&mut rt, Key::Home, mods_ctrl());
+    for _ in 0..9 {
+        send(&mut rt, Key::Right, mods_shift());
+    }
+    assert!(
+        rt.selected_text().is_some(),
+        "unwrapped text selection must resolve through the `wide` wrapper in Rune"
+    );
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Unwrapped"));
+
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        copied().as_deref(),
+        Some("Unwrapped paragraph line\nlet unwrapped = true;")
+    );
+}
+
+#[test]
+fn external_clear_after_ctrl_a_resets_caret_so_shift_left_and_right_do_not_reselect_all() {
+    let mut rt = make_rt(
+        vec![
+            Unit::new(UnitKind::Paragraph, "Alpha"),
+            Unit::new(UnitKind::Paragraph, "Beta"),
+            Unit::new(UnitKind::Paragraph, "Gamma"),
+        ],
+        (480.0, 240.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // 1. Ctrl+A -> external clear -> plain Right must not jump to document end.
+    send_cmd(&mut rt, 'a');
+    assert!(rt.state.doc.all_selected());
+    rt.update(|_, tx: &mut Tx| tx.clear_text_selection());
+    settle(&mut rt);
+    assert!(!rt.state.doc.all_selected());
+    assert_eq!(rt.selected_text(), None);
+
+    send(&mut rt, Key::Right, Mods::default());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    send(&mut rt, Key::Right, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(clip.text().map(|t| t.to_string()).as_deref(), Some("A"));
+
+    // 2. Ctrl+A -> external clear -> Shift+Left must not re-select the document from stale end caret.
+    send_cmd(&mut rt, 'a');
+    assert!(rt.state.doc.all_selected());
+    rt.update(|_, tx: &mut Tx| tx.clear_text_selection());
+    settle(&mut rt);
+    assert!(!rt.state.doc.all_selected());
+
+    send(&mut rt, Key::Left, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    assert_eq!(rt.selected_text(), None);
+}
+
+#[test]
+fn vertical_navigation_skips_code_button_room_and_stale_utf8_offsets_never_panic() {
+    let mut rt = make_rt(
+        vec![
+            Unit::new(
+                UnitKind::Paragraph,
+                "A very long heading line above the code",
+            ),
+            Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: Some("rust".into()),
+                },
+                "let x = 1;\nlet longer_second_line = 42;",
+            ),
+            Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: Some("rust".into()),
+                },
+                "fn end() {}",
+            ),
+        ],
+        (600.0, 320.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+    let copied = || clip.text().map(|t| t.to_string());
+
+    // Shift+Down from a long preceding line onto a code block's first line must clamp before
+    // BUTTON_ROOM (byte 10), so one Shift+Left immediately removes `;`.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::End, Mods::default());
+    send(&mut rt, Key::Down, mods_shift());
+    assert_eq!(
+        rt.state.doc.keyboard_selection(),
+        Some((
+            DocPos::new(0, "A very long heading line above the code".len()),
+            DocPos::new(1, "let x = 1;".len()),
+        ))
+    );
+    send(&mut rt, Key::Left, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("let x = 1"));
+
+    // Shift+Up from a longer second code line onto the first line must also clamp before BUTTON_ROOM.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, Mods::default());
+    send(&mut rt, Key::Up, mods_shift());
+    assert_eq!(
+        rt.state.doc.keyboard_selection(),
+        Some((
+            DocPos::new(1, "let x = 1;".len()),
+            DocPos::new(
+                1,
+                "let x = 1;".len()
+                    + state::BUTTON_ROOM.len()
+                    + "\nlet longer_second_line = 42;".len(),
+            ),
+        ))
+    );
+
+    // Shift+Down at the bottom edge of a trailing single-line code block clamps before BUTTON_ROOM.
+    send(&mut rt, Key::End, mods_ctrl());
+    send(&mut rt, Key::Home, Mods::default());
+    send(&mut rt, Key::Down, mods_shift());
+    assert_eq!(
+        rt.state.doc.keyboard_selection(),
+        Some((DocPos::new(2, 0), DocPos::new(2, "fn end() {}".len())))
+    );
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("fn end() {}"));
+
+    // Mid-character UTF-8 offsets (byte 2 inside 'é' bytes 1..3) must clamp without panicking.
+    let mut utf8_doc = DocumentState::new(Arc::new(Document::new(vec![Unit::new(
+        UnitKind::Paragraph,
+        "héllo",
+    )])));
+    let content = utf8_doc.content();
+    assert_eq!(
+        copy::copy_range(&content, DocPos::new(0, 0), DocPos::new(0, 2)),
+        "h"
+    );
+    assert_eq!(
+        caret::unit_local_range(&content, DocPos::new(0, 0), DocPos::new(0, 2), 0),
+        Some(0..1)
+    );
+    let mut tx = Tx::default();
+    utf8_doc.restore_selection_range(DocPos::new(0, 0), DocPos::new(0, 2), &mut tx);
+    assert_eq!(utf8_doc.copy_keyboard().as_deref(), Some("h"));
+}

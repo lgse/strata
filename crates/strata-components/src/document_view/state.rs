@@ -340,10 +340,6 @@ impl DocumentState {
         self.content.all.get()
     }
 
-    pub(crate) fn clear_all_selected(&mut self) {
-        self.content.all.set(false);
-    }
-
     pub(crate) fn reads_whole(&self, sel: &TextSelection) -> bool {
         copy::reads_whole(&self.content, sel)
     }
@@ -509,6 +505,7 @@ impl DocumentState {
         }
         if self.content.all.get() && !sel.is_some_and(|s| copy::reads_whole(&self.content, s)) {
             self.content.all.set(false);
+            self.caret = sel.and_then(|s| copy::span(&self.content, s));
         }
         false
     }
@@ -617,6 +614,23 @@ impl DocumentState {
         }
     }
 
+    fn text_selector(&self, unit: usize) -> String {
+        let row = self.row_key(unit);
+        if self.wraps() {
+            format!("{row}/t")
+        } else {
+            format!("{row}/wide/t")
+        }
+    }
+
+    fn cell_selector(&self, unit: usize, dr: usize, col: usize) -> String {
+        let row = self.row_key(unit);
+        format!(
+            "{row}/{row}-table/{row}-tscroll-{}/r{dr}c{col}",
+            self.content.scroll_gen
+        )
+    }
+
     fn first_nonempty_rune_select(
         &self,
         lo: DocPos,
@@ -626,17 +640,13 @@ impl DocumentState {
         for unit in lo.unit..=last {
             if let Some(r) = caret::unit_local_range(&self.content, lo, hi, unit) {
                 let expected = ExpectedSelect::Unit(unit, r.start, r.end);
-                return Some((expected, format!("{}/t", self.row_key(unit)), r));
+                return Some((expected, self.text_selector(unit), r));
             }
             if caret::is_table_selected(lo, hi, unit)
                 && let Some((dr, c, len)) = copy::first_table_cell(&self.content, unit)
             {
                 let expected = ExpectedSelect::Cell(unit, dr, c, 0, len);
-                return Some((
-                    expected,
-                    format!("{}/r{dr}c{c}", self.row_key(unit)),
-                    0..len,
-                ));
+                return Some((expected, self.cell_selector(unit, dr, c), 0..len));
             }
         }
         None
