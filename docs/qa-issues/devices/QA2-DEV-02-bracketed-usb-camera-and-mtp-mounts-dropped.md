@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-02
 title: "Bracketed USB GVfs camera (`gphoto2://[usb:BUS,DEV]/`) and MTP (`mtp://[usb:BUS,DEV]/`) mounts are silently dropped from `DEVICES`"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass2
@@ -64,3 +64,7 @@ Standard GVfs USB camera (`gphoto2://[usb:001,003]/`) and MTP phone (`mtp://[usb
 1. In `crates/strata-fs/src/services/file_source.rs` (`sanitize_uri_credentials`), detect non-credential GVfs USB/device URI schemes whose authority uses GVfs bracketed host syntax (such as `gphoto2://[...]` and `mtp://[...]`, and `afc://` / `obex://` if applicable — specifically schemes that never carry `user:pass@` credentials and whose authority starts with `[` without `@`): validate scheme + bracketed authority cleanly and return `Ok((input.to_owned(), None))` without passing them through `glib::Uri::parse` (also verify `Location::parent`, `Location::is_camera_photo_root`, `display_path`, and `gio_file_for_location` round-trip `gphoto2://[usb:001,003]/DCIM/100CANON/IMG_0001.JPG` cleanly without calling `glib::Uri::parse` on the bracketed host!).
 2. Audit all callers of `glib::Uri::parse` in `strata-core` and `strata-fs` (including `Location::parent` and `camera_photos`) to confirm bracketed `[usb:BUS,DEV]` URIs work end-to-end from sidebar listing through flat camera photo loading and thumbnailing.
 3. Add unit tests in `crates/strata-fs/src/services/file_source` and `crates/strata-fs/src/adapters/gio_location/tests.rs` for `gphoto2://[usb:001,003]/`, `gphoto2://[usb:001,003]/DCIM/IMG_0001.JPG`, and `mtp://[usb:001,002]/Internal%20storage/`.
+
+## Resolution
+
+Added `BracketedDeviceUri` in `crates/strata-core/src/model/gvfs_uri.rs` to recognize non-credential GVfs device URIs (`gphoto2`, `mtp`, `afc`, `obex`) with raw (`[...]`) or percent-encoded (`%5B...%5D`) bracketed host authorities, validate their path/query/fragment via `glib::Uri::parse` with a placeholder host, and restore the bracketed authority verbatim. Wired this into `sanitize_uri_credentials` and `reveal_target_for_file` (fixing `location_for_file` and sidebar `DEVICES` listing while keeping credential scrubbing and validation unchanged for network schemes), `Location` (`parent`, `child`, `rebase`, `is_within`, `display_path`, `diagnostic_uri`, `uri_leaf_name`), `camera_preview::root_uri`, and `mount_lanes::authority`. Added behavioral regression tests in `strata-core`, `strata-fs`, and `strata-preview`.

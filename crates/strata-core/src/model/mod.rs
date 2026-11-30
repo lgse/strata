@@ -12,6 +12,7 @@ use gio::prelude::*;
 
 pub mod action;
 mod archive;
+mod gvfs_uri;
 pub mod hidden_names;
 mod load_handle;
 
@@ -22,6 +23,7 @@ pub use action::{
     WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
 };
 pub use archive::ArchiveFormat;
+pub use gvfs_uri::BracketedDeviceUri;
 pub use load_handle::LoadHandle;
 
 /// A browsable destination. Native paths remain byte-safe and URI locations remain explicit.
@@ -96,14 +98,28 @@ pub const GIO_URI_BUILD_FLAGS: gio::glib::UriFlags = gio::glib::UriFlags::ENCODE
 
 /// Removes user-info (including an SMB domain), query, and fragment from a URI for logs.
 pub fn diagnostic_uri(uri: &str) -> String {
-    parse_display_uri(uri)
-        .map(|uri| {
-            uri.to_string_partial(
-                gio::glib::UriHideFlags::USERINFO
-                    | gio::glib::UriHideFlags::QUERY
-                    | gio::glib::UriHideFlags::FRAGMENT,
-            )
-            .to_string()
+    format_display_uri(uri, |_| {
+        gio::glib::UriHideFlags::USERINFO
+            | gio::glib::UriHideFlags::QUERY
+            | gio::glib::UriHideFlags::FRAGMENT
+    })
+}
+
+fn format_display_uri(
+    uri: &str,
+    hide_flags: impl FnOnce(&gio::glib::Uri) -> gio::glib::UriHideFlags,
+) -> String {
+    let bracketed = BracketedDeviceUri::parse(uri);
+    let parse_input = bracketed
+        .as_ref()
+        .map(BracketedDeviceUri::with_placeholder_host);
+    parse_display_uri(parse_input.as_deref().unwrap_or(uri))
+        .map(|parsed| {
+            let formatted = parsed.to_string_partial(hide_flags(&parsed)).to_string();
+            match bracketed {
+                Some(device) => device.restore_authority(formatted),
+                None => formatted,
+            }
         })
         .unwrap_or_else(|_| "<invalid-uri>".into())
 }
@@ -131,8 +147,12 @@ fn uri_display_name(uri: &str, file_name: Option<OsString>) -> String {
 }
 
 fn uri_leaf_name(uri: &str) -> String {
+    let bracketed = BracketedDeviceUri::parse(uri);
+    let parse_input = bracketed
+        .as_ref()
+        .map(BracketedDeviceUri::with_placeholder_host);
     let flags = GIO_URI_PARSE_FLAGS.union(gio::glib::UriFlags::NON_DNS);
-    let Ok(parsed) = gio::glib::Uri::parse(uri, flags) else {
+    let Ok(parsed) = gio::glib::Uri::parse(parse_input.as_deref().unwrap_or(uri), flags) else {
         return uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -147,6 +167,9 @@ fn uri_leaf_name(uri: &str) -> String {
         .next()
         .unwrap_or_default();
     if segment.is_empty() {
+        if let Some(device) = bracketed {
+            return device.decoded_host().into_owned();
+        }
         return parsed
             .host()
             .filter(|host| !host.is_empty())
@@ -183,6 +206,53 @@ pub fn administrator_access_available() -> bool {
             .supported_uri_schemes()
             .iter()
             .any(|scheme| scheme.as_str() == ADMIN_SCHEME)
+    })
+}
+
+fn uri_parent(uri: &str) -> Option<String> {
+    let bracketed = BracketedDeviceUri::parse(uri);
+    let parse_input = bracketed
+        .as_ref()
+        .map(BracketedDeviceUri::with_placeholder_host);
+    let parsed = gio::glib::Uri::parse(
+        parse_input.as_deref().unwrap_or(uri),
+        gio::glib::UriFlags::HAS_PASSWORD
+            | gio::glib::UriFlags::HAS_AUTH_PARAMS
+            | gio::glib::UriFlags::ENCODED,
+    )
+    .ok()?;
+    let path = parsed.path();
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parent_path = match trimmed.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((parent, _)) => parent,
+        None => return None,
+    };
+    let parent_uri = gio::glib::Uri::build_with_user(
+        gio::glib::UriFlags::ENCODED,
+        &parsed.scheme(),
+        parsed.user().as_deref(),
+        parsed.password().as_deref(),
+        parsed.auth_params().as_deref(),
+        parsed.host().as_deref(),
+        parsed.port(),
+        parent_path,
+        parsed.query().as_deref(),
+        parsed.fragment().as_deref(),
+    )
+    .to_str()
+    .to_string();
+    let parent_uri = match bracketed {
+        Some(device) => device.restore_authority(parent_uri),
+        None => parent_uri,
+    };
+    Some(if parent_uri.ends_with("///") {
+        parent_uri
+    } else {
+        parent_uri.trim_end_matches('/').to_owned()
     })
 }
 
@@ -285,42 +355,7 @@ impl Location {
             LocationKind::Uri(uri) => {
                 // Walk the URI path. GVfs File::parent() can SIGSEGV on gphoto2
                 // and similar backends when many tests call it concurrently.
-                let parsed = gio::glib::Uri::parse(
-                    uri,
-                    gio::glib::UriFlags::HAS_PASSWORD
-                        | gio::glib::UriFlags::HAS_AUTH_PARAMS
-                        | gio::glib::UriFlags::ENCODED,
-                )
-                .ok()?;
-                let path = parsed.path();
-                let trimmed = path.trim_end_matches('/');
-                if trimmed.is_empty() {
-                    return None;
-                }
-                let parent_path = match trimmed.rsplit_once('/') {
-                    Some(("", _)) => "/",
-                    Some((parent, _)) => parent,
-                    None => return None,
-                };
-                let parent_uri = gio::glib::Uri::build_with_user(
-                    gio::glib::UriFlags::ENCODED,
-                    &parsed.scheme(),
-                    parsed.user().as_deref(),
-                    parsed.password().as_deref(),
-                    parsed.auth_params().as_deref(),
-                    parsed.host().as_deref(),
-                    parsed.port(),
-                    parent_path,
-                    parsed.query().as_deref(),
-                    parsed.fragment().as_deref(),
-                )
-                .to_str()
-                .to_string();
-                let canonical = if parent_uri.ends_with("///") {
-                    parent_uri
-                } else {
-                    parent_uri.trim_end_matches('/').to_owned()
-                };
+                let canonical = uri_parent(uri)?;
                 let location = Self::uri(canonical);
                 (&location != self).then_some(location)
             }
@@ -351,8 +386,14 @@ impl Location {
         match &self.kind {
             LocationKind::Native(path) => Some(Self::local(path.join(name))),
             LocationKind::Uri(uri) => {
-                let child = gio::File::for_uri(uri).child(name);
-                Some(Self::uri(child.uri().to_string()))
+                let child = match BracketedDeviceUri::parse(uri) {
+                    Some(device) => {
+                        let child = gio::File::for_uri(&device.with_placeholder_base()).child(name);
+                        device.restore_authority(child.uri().to_string())
+                    }
+                    None => gio::File::for_uri(uri).child(name).uri().to_string(),
+                };
+                Some(Self::uri(child))
             }
         }
     }
@@ -369,22 +410,53 @@ impl Location {
         {
             return rebase_path(path, from, to).map(Self::local);
         }
-        let (file, from, target) = (self.gio_file(), from.gio_file(), to.gio_file());
-        let relocated = if file.equal(&from) {
-            target
-        } else {
-            target.resolve_relative_path(from.relative_path(&file)?)
-        };
-        match to.kind {
+        let self_bracketed = self.uri_value().and_then(BracketedDeviceUri::parse);
+        let from_bracketed = from.uri_value().and_then(BracketedDeviceUri::parse);
+        match (&self_bracketed, &from_bracketed) {
+            (Some(child), Some(root)) if !child.same_device(root) => return None,
+            (Some(_), None) | (None, Some(_)) => return None,
+            _ => {}
+        }
+        let file = self.gio_file_for_rebase(false);
+        let from_file = from.gio_file_for_rebase(false);
+        if file.equal(&from_file) {
+            return Some(to.clone());
+        }
+        let relative = from_file.relative_path(&file).or_else(|| {
+            from_bracketed
+                .filter(|device| device.tail == "/")
+                .and_then(|device| {
+                    gio::File::for_uri(&device.with_placeholder_root_prefix()).relative_path(&file)
+                })
+        })?;
+        let relocated = to.gio_file_for_rebase(true).resolve_relative_path(relative);
+        match &to.kind {
             LocationKind::Native(_) => relocated.path().map(Self::local),
-            LocationKind::Uri(_) => Some(Self::uri(relocated.uri())),
+            LocationKind::Uri(to_uri) => {
+                let uri = relocated.uri().to_string();
+                let uri = match BracketedDeviceUri::parse(to_uri) {
+                    Some(device) => device.restore_authority(uri),
+                    None => uri,
+                };
+                Some(Self::uri(uri))
+            }
         }
     }
 
-    fn gio_file(&self) -> gio::File {
+    fn gio_file_for_rebase(&self, as_target: bool) -> gio::File {
         match &self.kind {
             LocationKind::Native(path) => gio::File::for_path(path),
-            LocationKind::Uri(uri) => gio::File::for_uri(uri),
+            LocationKind::Uri(uri) => BracketedDeviceUri::parse(uri).map_or_else(
+                || gio::File::for_uri(uri),
+                |device| {
+                    let placeholder = if as_target {
+                        device.with_placeholder_base()
+                    } else {
+                        device.with_placeholder_host()
+                    };
+                    gio::File::for_uri(&placeholder)
+                },
+            ),
         }
     }
 
@@ -395,8 +467,22 @@ impl Location {
         let (Some(uri), Some(parent_uri)) = (self.uri_value(), other.uri_value()) else {
             return false;
         };
-        let file = gio::File::for_uri(uri);
-        let parent = gio::File::for_uri(parent_uri);
+        let (file, parent) = match (
+            BracketedDeviceUri::parse(uri),
+            BracketedDeviceUri::parse(parent_uri),
+        ) {
+            (Some(child), Some(root)) => {
+                if !child.same_device(&root) {
+                    return false;
+                }
+                (
+                    gio::File::for_uri(&child.with_placeholder_host()),
+                    gio::File::for_uri(&root.with_placeholder_host()),
+                )
+            }
+            (None, None) => (gio::File::for_uri(uri), gio::File::for_uri(parent_uri)),
+            _ => return false,
+        };
         file.equal(&parent) || file.has_prefix(&parent)
     }
 
@@ -430,16 +516,13 @@ impl Location {
     pub fn display_path(&self) -> String {
         match &self.kind {
             LocationKind::Native(path) => path.to_string_lossy().into_owned(),
-            LocationKind::Uri(uri) => parse_display_uri(uri)
-                .map(|uri| {
-                    let hidden = if uri_contains_credentials(&uri) {
-                        gio::glib::UriHideFlags::USERINFO
-                    } else {
-                        gio::glib::UriHideFlags::empty()
-                    };
-                    uri.to_string_partial(hidden).to_string()
-                })
-                .unwrap_or_else(|_| "<invalid-uri>".into()),
+            LocationKind::Uri(uri) => format_display_uri(uri, |parsed| {
+                if uri_contains_credentials(parsed) {
+                    gio::glib::UriHideFlags::USERINFO
+                } else {
+                    gio::glib::UriHideFlags::empty()
+                }
+            }),
         }
     }
 

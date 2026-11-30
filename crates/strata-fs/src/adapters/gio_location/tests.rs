@@ -64,6 +64,25 @@ fn gvfs_backed_files_use_their_uri_even_when_a_fuse_path_exists() {
 }
 
 #[test]
+fn bracketed_usb_gvfs_mounts_round_trip_without_being_dropped() {
+    for uri in [
+        "gphoto2://[usb:001,004]/",
+        "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG",
+        "gphoto2://%5Busb:001,004%5D/",
+        "gphoto2://%5Busb%3A001%2C004%5D/",
+        "mtp://[usb:002,005]/",
+        "mtp://[usb:002,005]/Internal%20storage/",
+        "mtp://%5Busb:002,005%5D/Internal%20storage/",
+    ] {
+        let file = gio::File::for_uri(uri);
+        let location =
+            location_for_file(&file).unwrap_or_else(|| panic!("{uri} should not be dropped"));
+        assert_eq!(location, Location::uri(file.uri().as_str()), "{uri}");
+        assert!(gio_file_for_location(&location).equal(&file), "{uri}");
+    }
+}
+
+#[test]
 fn gio_files_with_embedded_credentials_are_sanitized() {
     let location = location_for_file(&gio::File::for_uri("smb://user:secret@host/share"))
         .expect("credential URI should produce a sanitized location");
@@ -92,6 +111,38 @@ fn reveal_target_for_file_spells_the_child_like_the_listing() {
             Location::uri("sftp://host/a%20b"),
             Location::uri(listed.uri())
         ))
+    );
+
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG"
+        )),
+        Some((
+            Location::uri("gphoto2://[usb:001,004]/DCIM/100CANON"),
+            Location::uri("gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "mtp://[usb:002,005]/Internal%20storage/photo%201.jpg"
+        )),
+        Some((
+            Location::uri("mtp://[usb:002,005]/Internal%20storage"),
+            Location::uri("mtp://[usb:002,005]/Internal%20storage/photo%201.jpg"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "mtp://[usb:002,005]/Internal%20storage"
+        )),
+        Some((
+            Location::uri("mtp://[usb:002,005]"),
+            Location::uri("mtp://[usb:002,005]/Internal%20storage"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri("gphoto2://[usb:001,004]/")),
+        None
     );
 }
 
