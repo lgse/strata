@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::HashMap, future::Future, rc::Rc};
 
 use gio::prelude::*;
 use rune::Tx;
 use strata_components::progress_dock::OpId;
-use strata_core::model::Location;
+use strata_core::{i18n::tr, model::Location};
 use strata_desktop::keys::{
     Modifiers,
     bindings::{REDO, UNDO},
@@ -13,13 +13,15 @@ use strata_desktop::keys::{
 use strata_fs::{
     adapters::probes::{self, Presence},
     app::Browser,
-    services::{MoveRecord, UndoMoveItem},
+    services::{ItemIdentity, MoveRecord, UndoMoveItem},
 };
+use strata_kit::icons::IconName;
 
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Stage},
     conflict_dialog::{self, ConflictActions, ConflictChoice, ConflictPrompt},
+    error_dialog::{self, Error, Offer},
     shell,
     slots::{Frame, Part, Place, Setup, TabKey},
     transfer::{self, PreparingRow},
@@ -227,26 +229,32 @@ fn folder_row(item: &Location, destination: &Location) -> PreparingRow {
     PreparingRow::for_folder(item.display_name(), &folder)
 }
 
-fn check(
+fn check_with<T, F>(
     app: &mut App,
-    request: CheckRequest,
-    resume: impl FnOnce(&mut App, Vec<Presence>, Option<OpId>) + 'static,
-) -> bool {
-    if app.undo.is_checking(request.replay) {
+    replay: Replay,
+    row: PreparingRow,
+    probe: impl FnOnce(gio::Cancellable) -> F,
+    resume: impl FnOnce(&mut App, T, Option<OpId>) + 'static,
+) -> bool
+where
+    T: 'static,
+    F: Future<Output = T> + 'static,
+{
+    if app.undo.is_checking(replay) {
         return true;
     }
     let origin_tab = shell::tabs::shown_tab(app);
-    let op_id = transfer::start_preparing_dialog(app, origin_tab, request.row);
+    let op_id = transfer::start_preparing_dialog(app, origin_tab, row);
     let cancellable = gio::Cancellable::new();
     app.undo.push_checking(CheckingTask {
-        replay: request.replay,
+        replay,
         op_id,
         cancellable: cancellable.clone(),
     });
     let later = shell::window_later(app);
-    let locations = request.locations;
+    let future = probe(cancellable.clone());
     glib::MainContext::default().spawn_local(async move {
-        let presence = probes::presence(&locations, &cancellable).await;
+        let result = future.await;
         later.then(move |app, tx| {
             let active = ActiveCheck {
                 origin_tab,
@@ -254,7 +262,7 @@ fn check(
                 cancellable,
             };
             finish_checking(app, active, move |app, handoff| {
-                resume(app, presence, handoff);
+                resume(app, result, handoff);
             });
             shell::settle(app, tx);
             true
@@ -262,6 +270,21 @@ fn check(
         crate::host::queues::wake_pending();
     });
     true
+}
+
+fn check(
+    app: &mut App,
+    request: CheckRequest,
+    resume: impl FnOnce(&mut App, Vec<Presence>, Option<OpId>) + 'static,
+) -> bool {
+    let locations = request.locations;
+    check_with(
+        app,
+        request.replay,
+        request.row,
+        move |cancellable| async move { probes::presence(&locations, &cancellable).await },
+        resume,
+    )
 }
 
 fn finish_checking(
@@ -348,34 +371,57 @@ fn undo_merge(
     })
 }
 
+struct CheckedMove {
+    sorted: Sorted,
+    stranded: Vec<(Location, ItemIdentity)>,
+}
+
 /// `replay_move`: each record's two ends are checked, and what can move moves.
 fn replay_move(app: &mut App, replay: Replay, records: Vec<MoveRecord>, grouped: bool) -> bool {
     let Some((item, destination)) = records.first().map(|record| replay.ends(record)) else {
         replay.discard(&app.browser);
         return false;
     };
-    let locations = records
+    let locations: Vec<_> = records
         .iter()
         .flat_map(|record| <[Location; 2]>::from(replay.ends(record)))
         .collect();
-    let request = CheckRequest {
-        replay,
-        row: folder_row(&item, &destination),
-        locations,
-    };
+    let row = folder_row(&item, &destination);
     let target = MoveReplay { replay, grouped };
-    check(app, request, move |app, presence, preparing_op| {
-        let sorted = Sorted::of(records, &presence);
-        resume_move(app, target, sorted, preparing_op);
-    })
+    check_with(
+        app,
+        replay,
+        row,
+        move |cancellable| async move {
+            let presence = probes::presence(&locations, &cancellable).await;
+            let sorted = Sorted::of(records, &presence);
+            let stranded = if sorted.accepted.is_empty() && sorted.collisions.is_empty() {
+                let candidates = sorted.missing_replaced_originals(replay);
+                probes::trashed_originals(&candidates, &cancellable).await
+            } else {
+                Vec::new()
+            };
+            CheckedMove { sorted, stranded }
+        },
+        move |app, checked, preparing_op| {
+            resume_move(app, target, checked, preparing_op);
+        },
+    )
 }
 
-fn resume_move(app: &mut App, target: MoveReplay, sorted: Sorted, preparing_op: Option<OpId>) {
+fn resume_move(
+    app: &mut App,
+    target: MoveReplay,
+    checked: CheckedMove,
+    preparing_op: Option<OpId>,
+) {
     let MoveReplay { replay, grouped } = target;
+    let CheckedMove { sorted, stranded } = checked;
     let Sorted {
         accepted,
         collisions,
         missing,
+        ..
     } = sorted;
     if accepted.is_empty() && collisions.is_empty() {
         if let Some(op_id) = preparing_op {
@@ -386,6 +432,9 @@ fn resume_move(app: &mut App, target: MoveReplay, sorted: Sorted, preparing_op: 
                 .discard_group_keep_folder(replay.redo, replay.generation);
         } else {
             replay.discard(&app.browser);
+        }
+        if !stranded.is_empty() {
+            error_dialog::show(app, stranded_originals_notice(replay.redo, stranded));
         }
         return;
     }
@@ -406,6 +455,59 @@ fn resume_move(app: &mut App, target: MoveReplay, sorted: Sorted, preparing_op: 
         transfer::dismiss_preparing(app, op_id);
     }
     resolve_replay_collisions(app, pending);
+}
+
+fn stranded_originals_notice(redo: bool, stranded: Vec<(Location, ItemIdentity)>) -> Error {
+    let single = stranded.len() == 1;
+    let (title, summary, message) = if single {
+        let name = stranded[0].0.display_name();
+        let message = if redo {
+            rust_i18n::t!(
+                "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.",
+                name = name
+            )
+            .into_owned()
+        } else {
+            rust_i18n::t!(
+                "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.",
+                name = name
+            )
+            .into_owned()
+        };
+        (
+            tr("Replaced original is still in Trash"),
+            tr("The moved item could not be found"),
+            message,
+        )
+    } else {
+        let message = if redo {
+            tr(
+                "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.",
+            )
+        } else {
+            tr(
+                "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.",
+            )
+        };
+        (
+            tr("Replaced originals are still in Trash"),
+            tr("The moved items could not be found"),
+            message,
+        )
+    };
+    let locations: Vec<_> = stranded
+        .iter()
+        .map(|(location, _)| location.clone())
+        .collect();
+    let originals: HashMap<_, _> = stranded.into_iter().collect();
+    Error::information(title, summary, message).offering(Offer::new(
+        tr("Restore from Trash"),
+        IconName::Undo,
+        move |app| {
+            app.browser
+                .restore_originals(locations.clone(), originals.clone());
+        },
+    ))
 }
 
 fn dispatch_replay(app: &mut App, pending: PendingReplay, preparing_op: Option<OpId>) {

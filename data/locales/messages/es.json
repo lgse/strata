@@ -1159,5 +1159,13 @@
   "Edit %{name}": "Editar %{name}",
   "Export %{name}": "Exportar %{name}",
   "Discard removes this step from undo history without changing any files.": "Descartar elimina este paso del historial de deshacer sin modificar ningún archivo.",
-  "Discard removes this step from redo history without changing any files.": "Descartar elimina este paso del historial de rehacer sin modificar ningún archivo."
+  "Discard removes this step from redo history without changing any files.": "Descartar elimina este paso del historial de rehacer sin modificar ningún archivo.",
+  "Replaced original is still in Trash": "El original reemplazado sigue en la papelera",
+  "Replaced originals are still in Trash": "Los originales reemplazados siguen en la papelera",
+  "The moved item could not be found": "No se encontró el elemento movido",
+  "The moved items could not be found": "No se encontraron los elementos movidos",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "«%{name}» ya no está ahí, así que no se pudo deshacer el movimiento. El original reemplazado sigue en la papelera.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "«%{name}» ya no está ahí, así que no se pudo rehacer el movimiento. El original reemplazado sigue en la papelera.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo deshacer el movimiento. Sus originales reemplazados siguen en la papelera.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo rehacer el movimiento. Sus originales reemplazados siguen en la papelera."
 }

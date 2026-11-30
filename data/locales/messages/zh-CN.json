@@ -1159,5 +1159,13 @@
   "Edit %{name}": "编辑 %{name}",
   "Export %{name}": "导出 %{name}",
   "Discard removes this step from undo history without changing any files.": "选择“丢弃”会从撤销历史记录中移除此步骤，不会更改任何文件。",
-  "Discard removes this step from redo history without changing any files.": "选择“丢弃”会从重做历史记录中移除此步骤，不会更改任何文件。"
+  "Discard removes this step from redo history without changing any files.": "选择“丢弃”会从重做历史记录中移除此步骤，不会更改任何文件。",
+  "Replaced original is still in Trash": "被替换的原项目仍在回收站中",
+  "Replaced originals are still in Trash": "被替换的原项目仍在回收站中",
+  "The moved item could not be found": "找不到已移动的项目",
+  "The moved items could not be found": "找不到已移动的项目",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。"
 }

@@ -1159,5 +1159,13 @@
   "Edit %{name}": "%{name} 편집",
   "Export %{name}": "%{name} 내보내기",
   "Discard removes this step from undo history without changing any files.": "버리기를 선택하면 파일을 변경하지 않고 이 단계를 실행 취소 기록에서 제거합니다.",
-  "Discard removes this step from redo history without changing any files.": "버리기를 선택하면 파일을 변경하지 않고 이 단계를 다시 실행 기록에서 제거합니다."
+  "Discard removes this step from redo history without changing any files.": "버리기를 선택하면 파일을 변경하지 않고 이 단계를 다시 실행 기록에서 제거합니다.",
+  "Replaced original is still in Trash": "대체된 원본이 아직 휴지통에 있습니다",
+  "Replaced originals are still in Trash": "대체된 원본이 아직 휴지통에 있습니다",
+  "The moved item could not be found": "이동한 항목을 찾을 수 없습니다",
+  "The moved items could not be found": "이동한 항목을 찾을 수 없습니다",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” 항목이 더 이상 그 위치에 없어 이동을 실행 취소할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 실행 취소할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다."
 }

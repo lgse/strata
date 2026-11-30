@@ -1159,5 +1159,13 @@
   "Edit %{name}": "Modifica %{name}",
   "Export %{name}": "Esporta %{name}",
   "Discard removes this step from undo history without changing any files.": "Scarta rimuove questo passaggio dalla cronologia di annullamento senza modificare alcun file.",
-  "Discard removes this step from redo history without changing any files.": "Scarta rimuove questo passaggio dalla cronologia di ripetizione senza modificare alcun file."
+  "Discard removes this step from redo history without changing any files.": "Scarta rimuove questo passaggio dalla cronologia di ripetizione senza modificare alcun file.",
+  "Replaced original is still in Trash": "L’originale sostituito è ancora nel cestino",
+  "Replaced originals are still in Trash": "Gli originali sostituiti sono ancora nel cestino",
+  "The moved item could not be found": "Impossibile trovare l’elemento spostato",
+  "The moved items could not be found": "Impossibile trovare gli elementi spostati",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” non è più lì, quindi lo spostamento non può essere annullato. L’originale sostituito è ancora nel cestino.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” non è più lì, quindi lo spostamento non può essere ripetuto. L’originale sostituito è ancora nel cestino.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere annullato. I relativi originali sostituiti sono ancora nel cestino.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere ripetuto. I relativi originali sostituiti sono ancora nel cestino."
 }
