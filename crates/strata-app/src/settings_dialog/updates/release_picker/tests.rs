@@ -579,3 +579,79 @@ fn release_picker_visibility_and_search_navigation_require_in_place_method() {
         },
     );
 }
+
+#[test]
+fn structural_aliases_navigate_and_dismiss_release_picker_popover() {
+    hosted(
+        MODULE,
+        "structural_aliases_navigate_and_dismiss_release_picker_popover",
+        |mut host| {
+            use strata_desktop::keys::{
+                Binding, Key as DesktopKey, Map,
+                bindings::{DOWN, ESCAPE},
+            };
+
+            let lists = attach_list_hook(&mut host);
+            open_updates_in_place(&mut host);
+
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|settings| {
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                    settings.keymap.set_bindings(
+                        Map::Default,
+                        DOWN,
+                        vec![
+                            Binding::plain(DesktopKey::Down),
+                            Binding::plain(DesktopKey::j),
+                            Binding::ctrl(DesktopKey::j),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            click(&mut host, TOGGLE_KEY);
+            lists.borrow()[0]
+                .1
+                .send(Ok(vec![
+                    sample_choice("1.2.2", BuildKind::Stable),
+                    sample_choice("1.2.1", BuildKind::Stable),
+                ]))
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), &option_key(1)).is_some()
+            }));
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('j'), ctrl);
+            let first = focused_key(&mut host);
+            press(&mut host, Key::Command('j'), ctrl);
+            let second = focused_key(&mut host);
+            assert_ne!(
+                second, first,
+                "Ctrl+J (down alias) navigates options inside the release picker modal"
+            );
+
+            press(&mut host, Key::Command('['), ctrl);
+            assert!(
+                find_by_key(&host.tree(), POPOVER_KEY).is_none(),
+                "Ctrl+[ (escape alias) dismisses the release picker popover"
+            );
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "dismissing release picker popover keeps Settings open"
+            );
+        },
+    );
+}
