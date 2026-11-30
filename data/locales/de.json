@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Wiederherstellungsziele werden gesucht…",
   "Restore": "Wiederherstellen",
   "Restore items": "Elemente wiederherstellen",
-  "Unable to restore": "Wiederherstellung nicht möglich"
+  "Unable to restore": "Wiederherstellung nicht möglich",
+  "Cancel emptying Trash": "Leeren des Papierkorbs abbrechen",
+  "Emptying Trash": "Papierkorb wird geleert",
+  "This may take a moment": "Dies kann einen Moment dauern"
 }

@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "복원 위치 찾는 중…",
   "Restore": "복원",
   "Restore items": "항목 복원",
-  "Unable to restore": "복원할 수 없음"
+  "Unable to restore": "복원할 수 없음",
+  "Cancel emptying Trash": "휴지통 비우기 취소",
+  "Emptying Trash": "휴지통 비우는 중",
+  "This may take a moment": "잠시 시간이 걸릴 수 있습니다"
 }

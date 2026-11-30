@@ -288,7 +288,7 @@ pub(crate) fn is_busy(app: &App, key: TabKey) -> bool {
     let browser_busy = tab_browser(app, key).is_some_and(|browser| {
         browser.has_background_operations() || browser.has_foreground_operation()
     });
-    browser_busy || is_preparing(app, key)
+    browser_busy || is_preparing(app, key) || is_emptying_trash(app, key)
 }
 
 fn is_preparing(app: &App, key: TabKey) -> bool {
@@ -304,6 +304,19 @@ fn is_preparing(app: &App, key: TabKey) -> bool {
         .is_some_and(crate::transfer::Transfer::has_preparing)
 }
 
+fn is_emptying_trash(app: &App, key: TabKey) -> bool {
+    if key == app.window.here.key {
+        return crate::trash::empty::is_running(app);
+    }
+    app.window
+        .tabs
+        .parked
+        .iter()
+        .find(|(parked, _)| *parked == key)
+        .and_then(|(_, parked)| parked.parts.trash.as_ref())
+        .is_some_and(crate::trash::Trash::is_emptying)
+}
+
 /// Runs `f` on tab `key`'s `Browser` and `Transfer`, whether `key` is shown or parked.
 /// Returns `None` if `key` has been closed.
 pub(crate) fn with_tab_transfer<R>(
@@ -317,6 +330,21 @@ pub(crate) fn with_tab_transfer<R>(
     let parked = app.window.tabs.parked_mut(key)?;
     let transfer = parked.parts.transfer.as_mut()?;
     Some(f(&parked.browser, transfer))
+}
+
+/// Runs `f` on tab `key`'s `Browser` and `Trash`, whether `key` is shown or parked.
+/// Returns `None` if `key` has been closed.
+pub(crate) fn with_tab_trash<R>(
+    app: &mut App,
+    key: TabKey,
+    f: impl FnOnce(&Rc<Browser>, &mut crate::trash::Trash) -> R,
+) -> Option<R> {
+    if key == app.window.here.key {
+        return Some(f(&app.browser, &mut app.trash));
+    }
+    let parked = app.window.tabs.parked_mut(key)?;
+    let trash = parked.parts.trash.as_mut()?;
+    Some(f(&parked.browser, trash))
 }
 
 pub(crate) fn operations_active(app: &mut App) {
@@ -360,7 +388,10 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
     };
     let tab_parts = TabParts::new(&setup);
     if let Some(transfer) = tab_parts.transfer.as_ref() {
-        super::siblings::register_tab_preparing(app.window.id, transfer.preparing_count());
+        super::siblings::register_tab_activity(app.window.id, transfer.preparing_count());
+    }
+    if let Some(trash) = tab_parts.trash.as_ref() {
+        super::siblings::register_tab_activity(app.window.id, trash.emptying_count());
     }
     let window = &app.window;
     here.grouped = super::attach(

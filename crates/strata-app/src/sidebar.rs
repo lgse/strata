@@ -43,6 +43,10 @@ pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
 pub(crate) use width::toggle_face;
 
+pub(crate) fn refresh_trash(app: &mut App) {
+    trash::refresh(app);
+}
+
 use menu::OPEN_IN_TAB;
 use places::{Environment, Listed, Navigation};
 

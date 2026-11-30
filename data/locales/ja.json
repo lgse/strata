@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "復元先を確認中…",
   "Restore": "復元",
   "Restore items": "項目を復元",
-  "Unable to restore": "復元できません"
+  "Unable to restore": "復元できません",
+  "Cancel emptying Trash": "ゴミ箱を空にする操作をキャンセル",
+  "Emptying Trash": "ゴミ箱を空にしています",
+  "This may take a moment": "しばらくかかる場合があります"
 }

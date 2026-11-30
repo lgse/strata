@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-03
 title: "Empty Trash lacks progress dialog, cancellation, concurrency guard, and window close guard"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -53,3 +53,10 @@ After confirming `"Empty Trash?"`, `strata-next` spawns `empty_trash` with a no-
 2. Forward `empty_trash`'s progress callback to update live item counts (`Progress::Count(n)`) in the `"Emptying Trash"` dialog, and wire Cancel / Escape to trigger the `gio::Cancellable` and refresh `trash:///`.
 3. Reject re-entry in `trash::empty::run` whenever `empty.emptying.is_some()` and expose `trash::empty::is_running(app)` to `shell/tabs.rs::is_busy` so window/tab close guards protect in-flight emptying.
 4. Add unit/offscreen tests using `empty::use_test_root` covering live progress reporting, re-entry blocking, cancellation, and close-guard activation.
+
+## Resolution
+
+- Added `gio::Cancellable` support to `strata_fs::adapters::trash::empty_trash` so preview release, enumeration, batch reads, and item deletions stop promptly on cancellation.
+- Updated `crates/strata-app/src/trash/empty.rs` to track active Empty Trash runs (`EmptyingOp` with `OpId`, `gio::Cancellable`, `JoinHandle`, and `Drop` cleanup), present a blocking `"Emptying Trash"` `ProgressDialog` (`Placement::Dialog`) with live `"%{items} deleted"` (`Progress::Count(n)`) updates, wire Cancel / Escape to cancel deletion and refresh `trash:///` and sidebar Trash state, and display partial-failure / error dialogs matching `main`.
+- Guarded re-entry in `trash::empty::run`, `trash::restore::request`, `trash::show`, and `Trash::poll` while emptying is active, wired `trash::empty::is_running(app)` into `shell/tabs.rs::is_busy` and sibling-window close guards, and restored the 4 Empty Trash strings across all 13 locales.
+- Added unit and offscreen behavioral tests in `crates/strata-fs/src/adapters/trash/tests.rs` and `crates/strata-app/src/trash/empty/tests.rs`.

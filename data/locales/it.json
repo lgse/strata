@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Ricerca delle destinazioni di ripristino…",
   "Restore": "Ripristina",
   "Restore items": "Ripristina elementi",
-  "Unable to restore": "Impossibile ripristinare"
+  "Unable to restore": "Impossibile ripristinare",
+  "Cancel emptying Trash": "Annulla svuotamento del cestino",
+  "Emptying Trash": "Svuotamento del cestino",
+  "This may take a moment": "Potrebbe volerci un momento"
 }

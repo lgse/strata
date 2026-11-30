@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Finding restore destinations…",
   "Restore": "Restore",
   "Restore items": "Restore items",
-  "Unable to restore": "Unable to restore"
+  "Unable to restore": "Unable to restore",
+  "Cancel emptying Trash": "Cancel emptying Trash",
+  "Emptying Trash": "Emptying Trash",
+  "This may take a moment": "This may take a moment"
 }

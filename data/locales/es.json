@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "Buscando los destinos de restauración…",
   "Restore": "Restaurar",
   "Restore items": "Restaurar elementos",
-  "Unable to restore": "No se puede restaurar"
+  "Unable to restore": "No se puede restaurar",
+  "Cancel emptying Trash": "Cancelar el vaciado de la papelera",
+  "Emptying Trash": "Vaciando la papelera",
+  "This may take a moment": "Esto puede tardar un momento"
 }

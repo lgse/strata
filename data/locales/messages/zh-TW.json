@@ -1104,5 +1104,6 @@
   "Restore %{value1}": "還原 %{value1}",
   "Restore %{value1}?": "還原 %{value1}？",
   "This item will be moved back to the original location shown above.": "此項目將移回上方顯示的原始位置。",
-  "These items will be moved back to the original locations shown above.": "這些項目將移回上方顯示的原始位置。"
+  "These items will be moved back to the original locations shown above.": "這些項目將移回上方顯示的原始位置。",
+  "%{items} deleted": "%{items} 已刪除"
 }

@@ -19,7 +19,7 @@ struct RegisteredWindow {
     id: u64,
     later: WeakLater<App>,
     browsers: Vec<Weak<Browser>>,
-    preparing: Vec<Weak<Cell<usize>>>,
+    activity: Vec<Weak<Cell<usize>>>,
 }
 
 impl RegisteredWindow {
@@ -30,12 +30,12 @@ impl RegisteredWindow {
                 browser.has_background_operations() || browser.has_foreground_operation()
             })
         });
-        self.preparing.retain(|held| held.strong_count() > 0);
-        let preparing_busy = self
-            .preparing
+        self.activity.retain(|held| held.strong_count() > 0);
+        let activity_busy = self
+            .activity
             .iter()
             .any(|held| held.upgrade().is_some_and(|count| count.get() > 0));
-        browser_busy || preparing_busy
+        browser_busy || activity_busy
     }
 }
 
@@ -77,7 +77,7 @@ pub(super) fn register(id: u64, later: &Later<App>, browser: &Rc<Browser>) {
             id,
             later: later.downgrade(),
             browsers: vec![Rc::downgrade(browser)],
-            preparing: Vec::new(),
+            activity: Vec::new(),
         });
     });
 }
@@ -101,8 +101,8 @@ pub(super) fn register_tab_browser(id: u64, browser: &Rc<Browser>) {
     with_window(id, |window| push_weak(&mut window.browsers, browser));
 }
 
-pub(super) fn register_tab_preparing(id: u64, count: &Rc<Cell<usize>>) {
-    with_window(id, |window| push_weak(&mut window.preparing, count));
+pub(super) fn register_tab_activity(id: u64, count: &Rc<Cell<usize>>) {
+    with_window(id, |window| push_weak(&mut window.activity, count));
 }
 
 pub(super) fn unregister(id: u64) {

@@ -1494,5 +1494,8 @@
   "Finding restore destinations…": "正在尋找還原目的地…",
   "Restore": "還原",
   "Restore items": "還原項目",
-  "Unable to restore": "無法還原"
+  "Unable to restore": "無法還原",
+  "Cancel emptying Trash": "取消清空垃圾桶",
+  "Emptying Trash": "正在清空垃圾桶",
+  "This may take a moment": "這可能需要一些時間"
 }

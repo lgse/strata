@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use rune::Tx;
 use strata_core::model::{FileEntry, Location};
@@ -61,10 +61,20 @@ pub(crate) struct Trash {
     foreground_trashing: Option<(OperationRequestId, Vec<FileEntry>)>,
     /// Entries for docked background Move to Trash operations, keyed by request id.
     docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
-    /// Empty Trash's dialog ([`empty`]).
+    /// Empty Trash's dialog and active progress ([`empty`]).
     empty: empty::Empty,
     /// Manual Restore from Trash's dialog ([`restore`]).
     restore: restore::Restore,
+}
+
+impl Trash {
+    pub(crate) fn is_emptying(&self) -> bool {
+        self.empty.is_running()
+    }
+
+    pub(crate) fn emptying_count(&self) -> &Rc<Cell<usize>> {
+        self.empty.running_count()
+    }
 }
 
 impl Part for Trash {
@@ -81,7 +91,7 @@ impl Part for Trash {
             opened: 0,
             foreground_trashing: None,
             docked_trashing: HashMap::new(),
-            empty: empty::Empty::default(),
+            empty: empty::Empty::new(),
             restore: restore::Restore::default(),
         }
     }
@@ -131,11 +141,14 @@ impl Part for Trash {
         }))
     }
 
-    fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
-        let emptying = empty::poll(app);
+    fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+        let emptying = empty::poll(app, clock, tx);
         let restoring = restore::poll(app);
         let queued = std::mem::take(&mut app.trash.queued);
-        let modal_open = app.trash.open || app.trash.empty.open || app.trash.restore.open;
+        let modal_open = app.trash.open
+            || app.trash.empty.open
+            || app.trash.empty.is_running()
+            || app.trash.restore.open;
         let mut waiting = app.trash.waiting.take_if(|_| !modal_open);
         if queued.is_empty() && waiting.is_none() {
             if restoring {
@@ -481,7 +494,11 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
 }
 
 fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
-    if app.trash.open || app.trash.empty.open || app.trash.restore.open {
+    if app.trash.open
+        || app.trash.empty.open
+        || app.trash.empty.is_running()
+        || app.trash.restore.open
+    {
         app.trash.waiting = Some((entries, kind));
         return;
     }

@@ -68,9 +68,13 @@ fn empty_trash_deletes_every_top_level_entry_in_bounded_batches() {
     let last_progress = Rc::new(Cell::new(0_usize));
     let progress_tick = last_progress.clone();
     let outcome = PrivateContext::new()
-        .block_on(empty_trash(&gio::File::for_path(&root), move |processed| {
-            progress_tick.set(processed);
-        }))
+        .block_on(empty_trash(
+            &gio::File::for_path(&root),
+            &gio::Cancellable::new(),
+            move |processed| {
+                progress_tick.set(processed);
+            },
+        ))
         .expect("a plain directory tree should empty without error");
     std::fs::remove_dir_all(&root).expect("the trash fixture root should be removed");
 
@@ -103,7 +107,10 @@ fn aborting_empty_trash_stops_deletion_mid_flight() {
             let progress_tick = progress.clone();
             let trash_root = gio::File::for_path(&root);
             let task = context.spawn_local(async move {
-                empty_trash(&trash_root, move |processed| progress_tick.set(processed)).await
+                empty_trash(&trash_root, &gio::Cancellable::new(), move |processed| {
+                    progress_tick.set(processed)
+                })
+                .await
             });
 
             for _ in 0..1_000 {
@@ -156,6 +163,7 @@ fn deletion_caps_errors_and_still_processes_successful_siblings() {
     let outcome = PrivateContext::new()
         .block_on(empty_trash(
             &gio::File::for_path(root.path()),
+            &gio::Cancellable::new(),
             |processed| progress.push(processed),
         ))
         .expect("deletion outcome");
@@ -221,6 +229,7 @@ fn emptying_the_trash_releases_a_preview_of_a_trashed_file() {
         .block_on(empty_releasing(
             &gio::File::for_path(&root),
             vec![root.clone()],
+            &gio::Cancellable::new(),
             |_| {},
         ))
         .expect("a plain directory tree should empty without error");
@@ -233,4 +242,92 @@ fn emptying_the_trash_releases_a_preview_of_a_trashed_file() {
         "the preview stops before anything is deleted"
     );
     assert_eq!((outcome.deleted, outcome.failed), (1, 0));
+}
+
+#[test]
+fn cancelling_empty_trash_via_cancellable_stops_deletion_mid_flight() {
+    let pre = tempfile::tempdir().expect("pre-cancelled fixture");
+    std::fs::write(pre.path().join("keep.txt"), b"keep").expect("file");
+    let pre_cancelled = gio::Cancellable::new();
+    pre_cancelled.cancel();
+    let pre_err = PrivateContext::new()
+        .block_on(empty_trash(
+            &gio::File::for_path(pre.path()),
+            &pre_cancelled,
+            |_| panic!("pre-cancelled empty_trash must not report progress"),
+        ))
+        .err()
+        .expect("pre-cancelled empty_trash must return Cancelled");
+    assert!(pre_err.matches(gio::IOErrorEnum::Cancelled));
+    assert!(
+        pre.path().join("keep.txt").exists(),
+        "pre-cancelled empty_trash must not delete any entry"
+    );
+
+    let root = tempfile::tempdir().expect("mid-flight fixture");
+    let total_files = 200;
+    for index in 0..total_files {
+        std::fs::write(root.path().join(format!("file-{index}.txt")), b"content")
+            .expect("fixture file");
+    }
+
+    let context = PrivateContext::new();
+    let (progress_before_cancel, progress_after_cancel, result) = context
+        .with_thread_default(|| {
+            let progress = Rc::new(Cell::new(0_usize));
+            let progress_tick = progress.clone();
+            let cancellable = gio::Cancellable::new();
+            let task_cancellable = cancellable.clone();
+            let trash_root = gio::File::for_path(root.path());
+            let finished = Rc::new(std::cell::RefCell::new(None));
+            let finished_slot = finished.clone();
+            let _task = context.spawn_local(async move {
+                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed| {
+                    progress_tick.set(processed);
+                })
+                .await;
+                finished_slot.replace(Some(outcome));
+            });
+
+            for _ in 0..1_000 {
+                if progress.get() > 0 {
+                    break;
+                }
+                context.iteration(true);
+            }
+            let progress_before_cancel = progress.get();
+            cancellable.cancel();
+
+            for _ in 0..1_000 {
+                if finished.borrow().is_some() {
+                    break;
+                }
+                context.iteration(true);
+            }
+
+            let result = finished.borrow_mut().take();
+            (progress_before_cancel, progress.get(), result)
+        })
+        .expect("main context");
+
+    let remaining = std::fs::read_dir(root.path())
+        .expect("fixture root")
+        .count();
+    assert!(
+        progress_before_cancel > 0 && progress_before_cancel < total_files,
+        "expected partial progress before cancel, got {progress_before_cancel}"
+    );
+    assert_eq!(
+        progress_after_cancel, progress_before_cancel,
+        "cancelling must stop further batch progress"
+    );
+    let err = result
+        .expect("cancelled task should resolve")
+        .err()
+        .expect("cancelled task should return Cancelled error");
+    assert!(err.matches(gio::IOErrorEnum::Cancelled), "got {err}");
+    assert!(
+        remaining > 0,
+        "cancelling mid-flight must leave undeleted entries behind"
+    );
 }
