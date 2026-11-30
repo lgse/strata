@@ -294,6 +294,7 @@ fn complete_mount_success(
 fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {
     if matches!(mount.goal, MountGoal::Navigate { .. }) {
         app.browser.cancel_deferred_reveal();
+        crate::properties::clear_pending_reveal(app);
         crate::location::clear_typed(app);
     }
     let message = mount_failure_message(&mount.location, error);
@@ -362,6 +363,7 @@ fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
         return;
     }
     app.browser.cancel_deferred_reveal();
+    crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);
     let handled = mount
         .connect_attempt_id()

@@ -23,7 +23,8 @@ use strata_fs::{
         CONTENT_TYPE_ATTRIBUTES, content_type_of, directory_summary::DirectorySummary,
         gio_file_for_location, info_is_hidden,
     },
-    services::refine_reported_content_type,
+    app::{Browser, BrowserEvent},
+    services::{LocationValidationError, refine_reported_content_type},
 };
 use strata_kit::icons::IconName;
 
@@ -32,7 +33,7 @@ use crate::{
     clipboard::paths::is_trash_root,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
     filter, menus,
-    slots::{Later, Part, Place, Setup},
+    slots::{Heard, Later, Listener, Part, Place, Setup},
 };
 
 #[derive(Default)]
@@ -101,6 +102,11 @@ struct Notice {
     generation: u64,
 }
 
+struct PendingReveal {
+    directory: Location,
+    generation: u64,
+}
+
 pub(crate) struct Properties {
     later: Later<App>,
     dialog: Option<Dialog>,
@@ -109,6 +115,7 @@ pub(crate) struct Properties {
     notice: Option<Notice>,
     notice_open: bool,
     notices: u64,
+    pending_reveal: Option<PendingReveal>,
     tasks: Tasks,
 }
 
@@ -124,8 +131,13 @@ impl Part for Properties {
             notice: None,
             notice_open: false,
             notices: 0,
+            pending_reveal: None,
             tasks: Tasks::default(),
         }
+    }
+
+    fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
+        Some(Box::new(hear_reveal))
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
@@ -133,6 +145,7 @@ impl Part for Properties {
     }
 
     fn tab_hidden(app: &mut App, _tx: &mut Tx) {
+        app.properties.pending_reveal = None;
         dismiss(app);
     }
 
@@ -217,6 +230,123 @@ fn show_focused(app: &mut App) -> Outcome {
     let depth = app.browser.focused_item().map(|(depth, _, _)| depth);
     show_entry(app, entry, depth);
     Outcome::Ran
+}
+
+/// Arms Properties to open once `directory` finishes loading in this tab.
+pub(crate) fn arm_pending_reveal(app: &mut App, directory: Location) {
+    let generation = app.browser.navigation_generation();
+    app.properties.pending_reveal = Some(PendingReveal {
+        directory,
+        generation,
+    });
+}
+
+/// Clears any pending `FileManager1::ShowItemProperties` reveal request for this tab.
+pub(crate) fn clear_pending_reveal(app: &mut App) {
+    app.properties.pending_reveal = None;
+}
+
+/// Opens Properties immediately for an in-place reveal whose item is already focused.
+pub(crate) fn show_in_place_reveal(app: &mut App, directory: &Location) {
+    if show_focused_reveal(app, directory) {
+        // Ensure a redraw runs even when invoked from `App::start` outside an update.
+        app.properties.later.then(|_, _| true);
+    }
+}
+
+fn show_focused_reveal(app: &mut App, directory: &Location) -> bool {
+    let Some((depth, _, entry)) = Browser::focused_item(&app.browser) else {
+        return false;
+    };
+    if app.browser.location_at(depth).as_ref() != Some(directory) {
+        return false;
+    }
+    show_entry(app, entry, Some(depth));
+    true
+}
+
+fn open_locations(browser: &Browser) -> Vec<Location> {
+    (0..)
+        .map_while(|depth| browser.location_at(depth))
+        .collect()
+}
+
+fn hear_reveal(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_, App>) {
+    let generation = browser.navigation_generation();
+    match event {
+        BrowserEvent::LoadFinished { depth, .. } => {
+            if let Some(loaded) = browser.location_at(*depth) {
+                heard.then(move |app, _| complete_pending_reveal(app, &loaded, generation));
+            }
+        }
+        BrowserEvent::LoadFailed { depth, .. } => {
+            if let Some(failed) = browser.location_at(*depth) {
+                heard.then(move |app, _| {
+                    clear_pending_reveal_for(app, &failed, generation);
+                    false
+                });
+            }
+        }
+        BrowserEvent::Reset => {
+            let root = browser.location_at(0);
+            heard.then(move |app, _| {
+                if let Some(pending) = &app.properties.pending_reveal
+                    && generation >= pending.generation
+                    && root.as_ref() != Some(&pending.directory)
+                {
+                    app.properties.pending_reveal = None;
+                }
+                false
+            });
+        }
+        BrowserEvent::ColumnsTruncated { .. } => {
+            let open = open_locations(browser);
+            heard.then(move |app, _| {
+                if let Some(pending) = &app.properties.pending_reveal
+                    && generation >= pending.generation
+                    && !open.contains(&pending.directory)
+                {
+                    app.properties.pending_reveal = None;
+                }
+                false
+            });
+        }
+        BrowserEvent::LocationNavigationRejected { location, error }
+            if !matches!(
+                error,
+                LocationValidationError::NotMounted(_) | LocationValidationError::Mountable(_)
+            ) =>
+        {
+            let rejected = location.clone();
+            heard.then(move |app, _| {
+                clear_pending_reveal_for(app, &rejected, generation);
+                false
+            });
+        }
+        _ => {}
+    }
+}
+
+fn complete_pending_reveal(app: &mut App, loaded: &Location, generation: u64) -> bool {
+    let matches = app
+        .properties
+        .pending_reveal
+        .as_ref()
+        .is_some_and(|pending| generation >= pending.generation && &pending.directory == loaded);
+    if !matches {
+        return false;
+    }
+    app.properties.pending_reveal = None;
+    show_focused_reveal(app, loaded)
+}
+
+fn clear_pending_reveal_for(app: &mut App, location: &Location, generation: u64) {
+    if let Some(pending) = &app.properties.pending_reveal
+        && generation >= pending.generation
+        && &pending.directory == location
+    {
+        app.properties.pending_reveal = None;
+    }
 }
 
 /// The location whose Properties are open, for a test of who opens them.
