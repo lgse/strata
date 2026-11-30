@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-04
 title: "Disabled dropdown rows (`Release channel`, `Decoding backend`, `Omarchy variant`) are double-dimmed to ~0.20 opacity, nearly invisible in both dark and light themes"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -54,3 +54,7 @@ When a Settings row containing a `choice_menu` dropdown is disabled (such as `Up
 
 1. Dim only once for disabled option rows: either apply `.layer_opacity(0.45)` only to the `copy` (title/description) column in `inline_option_row`/`stacked_option_row`/`channel_row` so each control renders its own disabled styling once, OR remove the redundant `.layer_opacity(0.45)` from `choice_toggle_button` when the row already dims it (keeping single-dim when a `choice_menu` is disabled standalone inside an enabled row, like `Default sort direction` under `Unsorted`).
 2. Verify visually via dark and light screenshots of Updates (`Release channel`), General (`Decoding backend`, `Default sort direction`), and Appearance (`Omarchy variant`).
+
+## Resolution
+
+Applied `DISABLED_OPACITY` (`0.45`) only to the copy column (`build_row_copy` in `crates/strata-app/src/settings_dialog/controls.rs` and the managed `channel_row` branch in `crates/strata-app/src/settings_dialog/updates/view.rs`) instead of wrapping the entire disabled row container. Controls inside disabled rows (`choice_toggle_button`, `Switch`, `Slider`, and `NumberField`) now dim once through their own disabled styling, while standalone disabled controls inside enabled rows (such as `Default sort direction` under `Unsorted`) continue to dim once cleanly. Added regression tests in `crates/strata-app/src/settings_dialog/controls/tests.rs` verifying effective `layer_opacity` across inline/stacked/managed `Release channel`, `Decoding backend`, `Omarchy variant`, standalone `Default sort direction`, and disabled transparency rows.

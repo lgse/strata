@@ -26,9 +26,13 @@ use crate::{
     shell,
 };
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const PAGE_SCROLL: &str = "settings-page";
 pub(super) const SCROLLBAR_EDGE_INSET: f32 = 2.0;
 pub(super) const SCROLLBAR_END_INSET: f32 = 4.0;
+pub(super) const DISABLED_OPACITY: f32 = 0.45;
 
 /// A Settings scroll bar: shown whenever its viewport overflows, hidden when it fits.
 pub(super) fn settings_bar() -> Bar {
@@ -323,6 +327,9 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
                 .wrap(),
         );
     }
+    if spec.disabled {
+        copy = copy.layer_opacity(DISABLED_OPACITY);
+    }
     copy
 }
 
@@ -332,7 +339,7 @@ fn inline_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Option
     }
     let look = &ctx.app.look;
     let copy = build_row_copy(ctx, &spec, false);
-    let mut line = row()
+    let line = row()
         .w_full()
         .min_w(0.0)
         .pl(if spec.indented { 28.0 } else { 18.0 })
@@ -342,9 +349,6 @@ fn inline_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Option
         .items_center()
         .child(copy)
         .child(control);
-    if spec.disabled {
-        line = line.layer_opacity(0.45);
-    }
     ctx.search.row(ctx.app, look, spec.key, line)
 }
 
@@ -354,7 +358,7 @@ fn stacked_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Optio
     }
     let look = &ctx.app.look;
     let copy = build_row_copy(ctx, &spec, true);
-    let mut line = col()
+    let line = col()
         .w_full()
         .min_w(0.0)
         .pl(if spec.indented { 28.0 } else { 18.0 })
@@ -363,9 +367,6 @@ fn stacked_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Optio
         .gap(look.space.sm)
         .child(copy)
         .child(col().w_full().min_w(0.0).child(control));
-    if spec.disabled {
-        line = line.layer_opacity(0.45);
-    }
     ctx.search.row(ctx.app, look, spec.key, line)
 }
 
@@ -553,7 +554,7 @@ fn choice_toggle_button(
         toggle.min_w(160.0)
     };
     if disabled {
-        return toggle.layer_opacity(0.45);
+        return toggle.layer_opacity(DISABLED_OPACITY);
     }
     let first_opt_key = first_opt_key.to_owned();
     toggle
