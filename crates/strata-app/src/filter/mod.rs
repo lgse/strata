@@ -297,6 +297,7 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
             app.filter.typed.clear();
             if let Some(open) = app.filter.open_in.clone() {
                 open.place.drop_hits(app, open.depth, restore.as_ref(), tx);
+                shell::publish(app);
             }
         }
         FilterIntent::Closed => {
@@ -314,6 +315,9 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
         FilterIntent::FocusResults { id } => {
             if let Some(open) = app.filter.open_in.clone() {
                 open.place.land(app, open.depth, id, tx);
+                if shows_in_place(app, open.depth) {
+                    shell::publish(app);
+                }
             }
         }
         FilterIntent::Preview => preview_from_field(app, tx),
@@ -399,10 +403,15 @@ fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
     let trimmed = text.trim();
     let filter = RowFilter::new(trimmed, app.filter.state.tenxer());
     if filter.is_none() {
-        return open.place.set_in_place_filter(app, open.depth, None, tx);
+        let changed = open.place.set_in_place_filter(app, open.depth, None, tx);
+        if changed {
+            shell::publish(app);
+        }
+        return changed;
     }
     let _ = app.filter.state.shown(trimmed);
     open.place.set_in_place_filter(app, open.depth, filter, tx);
+    shell::publish(app);
     tenxer::results_arrived(app, tx);
     if let Some(index) = take_reveal(app) {
         open.place.reveal_index(app, open.depth, index, tx);
@@ -1177,6 +1186,13 @@ fn on_results(app: &App, at: &Situation) -> bool {
     let Some(open) = app.filter.open_in.as_ref() else {
         return false;
     };
+    at.in_view() && open.place.shows_hits(app, open.depth) && !app.filter.state.text().is_empty()
+}
+
+fn on_filtered_view(app: &App, at: &Situation) -> bool {
+    let Some(open) = app.filter.open_in.as_ref() else {
+        return false;
+    };
     let focused_here = match open.place {
         Where::Columns => app.columns.active() == open.depth,
         _ => open.place.depth_shown(app, open.depth),
@@ -1289,7 +1305,9 @@ impl Part for Filter {
             .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
-            .keys(&[Keys::at(Stage::FilterAndLocationCommands, &[ESCAPE_ANY]).when(on_results)]),
+            .keys(&[
+                Keys::at(Stage::FilterAndLocationCommands, &[ESCAPE_ANY]).when(on_filtered_view)
+            ]),
         Action::new("filter-result-vim", tenxer::result_vim_arrow).keys(&[Keys {
             stage: Stage::SearchResultKeys,
             reads: Reads::Press(|press| tenxer::fallback_vim_arrow(press).is_some()),

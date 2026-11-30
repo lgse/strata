@@ -603,12 +603,24 @@ fn assert_tenxer_f_filter_on_non_local(mode: &'static str, place: Where, name: &
                 "{mode}: committing 10xer `f` should return focus to view"
             );
 
+            // Visual range Escape order: first Escape ends the visual range while keeping the `f` filter.
+            press(&mut host, Key::Text("v".to_owned()), Mods::default());
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                is_open(host.app()) && shows_in_place(host.app(), 0),
+                "{mode}: first Escape in 10xer should end visual range before dismissing in-place `f` filter"
+            );
+            assert_eq!(
+                shown_names(host.app(), place, 0),
+                vec!["alpha_log.txt", "beta_log.txt"],
+            );
+
             press(&mut host, Key::Escape, Mods::default());
             assert!(!is_open(host.app()));
             assert_eq!(
                 shown_names(host.app(), place, 0),
                 vec!["alpha_log.txt", "beta_log.txt", "readme.md"],
-                "{mode}: Escape in 10xer should clear non-local `f` filter"
+                "{mode}: second Escape in 10xer should clear non-local `f` filter"
             );
         },
     );
@@ -638,5 +650,104 @@ fn tenxer_f_filter_on_non_local_in_list() {
         "list",
         Where::List,
         "tenxer_f_filter_on_non_local_in_list",
+    );
+}
+
+fn assert_space_preview_and_select_all_on_in_place_rows(
+    mode: &'static str,
+    place: Where,
+    name: &str,
+) {
+    let source = RemoteFileSource::new();
+    source.mark_mounted("sftp://server/share");
+    source.set_listing(
+        "sftp://server/share",
+        vec![
+            remote_file_entry(
+                Location::uri("sftp://server/share/alpha_log.txt"),
+                "alpha_log.txt",
+            ),
+            remote_file_entry(
+                Location::uri("sftp://server/share/beta_log.txt"),
+                "beta_log.txt",
+            ),
+            remote_file_entry(Location::uri("sftp://server/share/readme.md"), "readme.md"),
+        ],
+    );
+    hosted_in_with_source(
+        (MODULE, name),
+        mode,
+        move || Rc::new(source),
+        |mut host| {
+            open_non_local(&mut host, place, "sftp://server/share", 3);
+            focus_view(&mut host, place);
+
+            press(&mut host, Key::Text("f".to_owned()), ctrl());
+            type_text(&mut host, "log");
+            assert_eq!(
+                shown_names(host.app(), place, 0),
+                vec!["alpha_log.txt", "beta_log.txt"],
+            );
+
+            // Move focus onto the filtered row and trigger Space quick preview.
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(focused_key(&mut host).as_deref(), Some(place.view_key()));
+            press(&mut host, Key::Text(" ".to_owned()), Mods::default());
+            assert!(
+                crate::preview::is_open(host.app()),
+                "{mode}: Space on a focused in-place filtered row should open quick preview"
+            );
+            press(&mut host, Key::Text(" ".to_owned()), Mods::default());
+            assert!(
+                !crate::preview::is_open(host.app()),
+                "{mode}: Space again should close quick preview"
+            );
+
+            // Select All must select ONLY the visible matching rows in Browser, never filtered-out rows.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let _ = crate::commands::run(app, "select-all", crate::commands::On::Column(0), tx);
+            });
+            idle(&mut host);
+            let mut selected: Vec<String> = host
+                .app()
+                .browser()
+                .selected_entries()
+                .into_iter()
+                .map(|entry| entry.display_name)
+                .collect();
+            selected.sort();
+            assert_eq!(
+                selected,
+                vec!["alpha_log.txt", "beta_log.txt"],
+                "{mode}: select-all on an in-place filtered view must not select filtered-out entries"
+            );
+        },
+    );
+}
+
+#[test]
+fn space_preview_and_select_all_on_in_place_rows_in_columns() {
+    assert_space_preview_and_select_all_on_in_place_rows(
+        "columns",
+        Where::Columns,
+        "space_preview_and_select_all_on_in_place_rows_in_columns",
+    );
+}
+
+#[test]
+fn space_preview_and_select_all_on_in_place_rows_in_icons() {
+    assert_space_preview_and_select_all_on_in_place_rows(
+        "icons",
+        Where::Icons,
+        "space_preview_and_select_all_on_in_place_rows_in_icons",
+    );
+}
+
+#[test]
+fn space_preview_and_select_all_on_in_place_rows_in_list() {
+    assert_space_preview_and_select_all_on_in_place_rows(
+        "list",
+        Where::List,
+        "space_preview_and_select_all_on_in_place_rows_in_list",
     );
 }

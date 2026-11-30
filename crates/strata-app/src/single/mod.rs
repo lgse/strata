@@ -723,7 +723,14 @@ pub(crate) const fn rows<V: SinglePane>() -> Rows<App> {
             Some(_) => filter::pane::select_only::<V>(app, id, tx),
             None => V::single_mut(app).pane.select_only(depth, id),
         },
-        select_all: |app, depth| app.browser.select_all(depth),
+        select_all: |app, depth| {
+            if app.filter.pane.shows() {
+                app.filter.pane.select_all();
+            } else {
+                V::single_mut(app).pane.select_all(depth);
+                publish::<V>(app);
+            }
+        },
         reveal: reveal_row::<V>,
     }
 }

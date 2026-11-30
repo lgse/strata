@@ -295,12 +295,11 @@ pub(crate) fn end_tenxer_filters(app: &mut App, tx: &mut Tx) {
     }
 }
 
-/// Whether filter or search results show in place of the listing.
+/// Whether filter or search results show in place of the listing (replaced or narrowed in place).
 pub(crate) fn results_shown(app: &App) -> bool {
-    app.filter
-        .open_in
-        .as_ref()
-        .is_some_and(|open| open.place.shows_hits(app, open.depth))
+    app.filter.open_in.as_ref().is_some_and(|open| {
+        open.place.shows_hits(app, open.depth) || shows_in_place(app, open.depth)
+    })
 }
 
 /// Focuses visible filter/search results in the shown view, returning `false` when none show.
@@ -333,12 +332,16 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) -> bool {
     }
     if open.place == Where::Columns {
         app.columns.move_cursor_to(open.depth, 0, tx);
+        if !shows_hits {
+            shell::publish(app);
+        }
         return true;
     }
     if !shows_hits {
         if let Some(pane) = open.place.pane_mut(app) {
             pane.move_cursor_to(open.depth, 0, tx);
         }
+        shell::publish(app);
         return true;
     }
     {

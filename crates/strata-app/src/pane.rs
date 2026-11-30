@@ -620,6 +620,28 @@ impl Pane {
         self.collection.reveal(self.scope, column, index, tx);
     }
 
+    /// Selects every currently shown row of column `depth`, respecting any in-place filter.
+    pub(crate) fn select_all(&mut self, depth: usize) {
+        let Some(column) = self
+            .columns
+            .get(depth)
+            .filter(|_| self.shown == Some(depth))
+        else {
+            return;
+        };
+        let Some(last) = column.len().checked_sub(1) else {
+            return;
+        };
+        let selection = &mut self.collection.selection;
+        let anchor = match selection.anchor() {
+            Some(_) => AnchorRule::Keep,
+            None => AnchorRule::Move,
+        };
+        let _ = selection.select_all(column);
+        let _ = selection.move_cursor(column, last, anchor);
+        self.collection.note_selection(column);
+    }
+
     pub(crate) fn keyboard_moved(&mut self) {
         self.collection.keyboard_moved();
     }
