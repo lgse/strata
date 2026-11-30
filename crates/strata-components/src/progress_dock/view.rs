@@ -40,6 +40,7 @@ pub struct DockView<S> {
     get_mut: fn(&mut S) -> &mut Dock,
     on_intent: Intent<S>,
     bottom: Option<f32>,
+    return_focus: Option<String>,
 }
 
 impl<S: 'static> DockView<S> {
@@ -54,6 +55,7 @@ impl<S: 'static> DockView<S> {
             get_mut,
             on_intent: Rc::new(|_, _, _| {}),
             bottom: None,
+            return_focus: None,
         }
     }
 
@@ -66,6 +68,12 @@ impl<S: 'static> DockView<S> {
     /// The dock's distance from the window's bottom, [`DOCK_BOTTOM`] by default.
     pub fn bottom(mut self, points: f32) -> Self {
         self.bottom = Some(points);
+        self
+    }
+
+    /// Where focus returns if a focused dock card unmounts without another focus target.
+    pub fn return_focus(mut self, key: impl Into<String>) -> Self {
+        self.return_focus = Some(key.into());
         self
     }
 
@@ -173,6 +181,7 @@ impl<S: 'static> DockView<S> {
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
                 .build(&accent_kit)
                 .key(format!("{key}-pin"))
+                .press_on_return()
                 .checked(end.pinned)
                 .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
                     if !get_mut(s).focus_control(id, 1, focused, tx) {
@@ -186,6 +195,7 @@ impl<S: 'static> DockView<S> {
                 self.card_close_button(op, dock, look)
                     .build(&accent_kit)
                     .key(format!("{key}-cancel"))
+                    .press_on_return()
                     .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
                         if !get_mut(s).focus_control(id, 2, focused, tx) {
                             tx.live_only();
@@ -300,6 +310,7 @@ impl<S: 'static> DockView<S> {
                         })
                         .build(k)
                         .key(format!("{key}-complete"))
+                        .press_on_return()
                         .label(label)
                         .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
                             if !get_mut(s).focus_control(id, 4, focused, tx) {
@@ -353,6 +364,9 @@ impl<S: 'static> DockView<S> {
             hover(s).hover(id, h, tx);
             tx.live_only();
         });
+        if let Some(target) = &self.return_focus {
+            card = card.focus_return(target.clone());
+        }
         if let Some(fade) = &op.fade {
             card = card.live_opacity(fade);
         }

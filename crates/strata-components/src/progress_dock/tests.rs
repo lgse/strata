@@ -1257,3 +1257,64 @@ fn warning_and_notice_cards_wrap_info_without_eliding_or_overflowing() {
         assert_text_inside(&info, inner_left, inner_right, label);
     }
 }
+
+#[test]
+fn dock_view_return_focus_restores_target_on_enter_and_unmount() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+        intents: Vec<DockIntent>,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .return_focus("listing")
+            .on_intent(|s: &mut Host, intent, _| s.intents.push(intent))
+            .build(s, &s.look, &mut layer);
+        let root = rune::col()
+            .w_full()
+            .h_full()
+            .child(rune::el().key("listing").focusable(true).size(200.0, 200.0))
+            .child(
+                rune::el()
+                    .key("footer-shortcuts")
+                    .focusable(true)
+                    .size(120.0, 28.0),
+            );
+        rune_kit::root(root, layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+        intents: Vec::new(),
+    };
+    let mut tx = Tx::default();
+    host.dock.start(1, copy(1), &mut tx);
+    host.dock.complete(1, "Copy complete", &mut tx);
+    host.dock.start(2, copy(2), &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Focusing Complete and pressing Enter dismisses card 1 and returns focus to "listing".
+    rt.update(|_, tx| tx.focus("dock-card-1-complete", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.dock.op(1).is_none());
+    assert_eq!(rt.state.intents, vec![DockIntent::Dismissed(1)]);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("listing"));
+
+    // Unmounting focused running card 2 also returns focus to "listing", not "footer-shortcuts".
+    rt.update(|_, tx| tx.focus("dock-card-2-cancel", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| s.dock.remove(2));
+    rt.frame(1.0 / 60.0);
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("listing"));
+}
