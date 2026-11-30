@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-12
 title: "File chooser sidebar context menus erroneously offer \"Open in New Tab\" on places and pins"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -49,3 +49,7 @@ In the portal file chooser, right-clicking any built-in place (`Home`, `Document
 1. Add `chooser: bool` to `rows()` (and `model()` if applicable) in `crates/strata-app/src/sidebar/menu.rs:90-108`, prepending `vec![OPEN_IN_TAB]` only when `!chooser`.
 2. Pass `app.browser.is_chooser_mode()` from `open()` (`sidebar/menu.rs:191-203`).
 3. Add a unit test in `crates/strata-app/src/sidebar/tests.rs` asserting `rows(..., chooser = true)` omits `OPEN_IN_TAB` for places and pins while `chooser = false` includes it.
+
+## Resolution
+
+Updated `rows()` and `model()` in `crates/strata-app/src/sidebar/menu.rs` to accept `chooser: bool`, prepending the `OPEN_IN_TAB` section only when `!chooser` (avoiding any stray leading section/separator), and passed `app.browser.is_chooser_mode()` from both `open()` and `contents_changed()`. Added unit and offscreen behavioral tests in `crates/strata-app/src/sidebar/tests.rs` and `crates/strata-app/src/sidebar/menu/tests.rs` covering places, Trash, pins, and devices in both browser mode and file chooser mode.

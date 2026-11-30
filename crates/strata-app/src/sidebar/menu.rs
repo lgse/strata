@@ -25,6 +25,9 @@ use crate::{
     shell,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// The menu's key: its surface is `sidebar-menu-menu`, its rows `sidebar-menu-item-<action>`.
 const KEY: &str = "sidebar-menu";
 
@@ -93,9 +96,13 @@ fn is_trash(item: &ItemId) -> bool {
     matches!(item, ItemId::Place(id) if id == "trash")
 }
 
-pub(super) fn rows(row: &Row, trash: Contents) -> Vec<Vec<MenuRow>> {
+pub(super) fn rows(row: &Row, trash: Contents, chooser: bool) -> Vec<Vec<MenuRow>> {
+    let mut sections = Vec::new();
+    if !chooser {
+        sections.push(vec![OPEN_IN_TAB]);
+    }
     if is_trash(&row.item) {
-        let mut sections = vec![vec![OPEN_IN_TAB], vec![UNPIN, PROPERTIES]];
+        sections.push(vec![UNPIN, PROPERTIES]);
         if trash == Contents::NonEmpty {
             sections.push(vec![EMPTY_TRASH]);
         }
@@ -110,7 +117,8 @@ pub(super) fn rows(row: &Row, trash: Contents) -> Vec<Vec<MenuRow>> {
         actions.push(CUSTOMIZE);
     }
     actions.push(PROPERTIES);
-    vec![vec![OPEN_IN_TAB], actions]
+    sections.push(actions);
+    sections
 }
 
 pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuRow>> {
@@ -171,8 +179,8 @@ fn sections_to_model(sections: Vec<Vec<MenuRow>>) -> MenuModel {
         })
 }
 
-pub(super) fn model(row: &Row, trash: Contents) -> MenuModel {
-    sections_to_model(rows(row, trash))
+pub(super) fn model(row: &Row, trash: Contents, chooser: bool) -> MenuModel {
+    sections_to_model(rows(row, trash, chooser))
 }
 
 /// What a menu was opened on: a place/pin row, or a device row.
@@ -189,12 +197,13 @@ enum Target {
 }
 
 pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx: &mut Tx) -> bool {
+    let chooser = app.browser.is_chooser_mode();
     let (model, target, opens_trash) = match item {
         ItemId::Device(id) => {
             let Some(info) = app.sidebar.devices.menu_info(id) else {
                 return false;
             };
-            let sections = device_rows(&info, app.browser.is_chooser_mode());
+            let sections = device_rows(&info, chooser);
             if sections.is_empty() {
                 return false;
             }
@@ -212,8 +221,12 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
             let Some(row) = app.sidebar.location_of(item) else {
                 return false;
             };
+            let sections = rows(row, app.sidebar.trash.contents, chooser);
+            if sections.is_empty() {
+                return false;
+            }
             (
-                model(row, app.sidebar.trash.contents),
+                sections_to_model(sections),
                 Target::Place {
                     item: item.clone(),
                     location: row.location.clone(),
@@ -282,7 +295,11 @@ pub(super) fn contents_changed(app: &mut App) {
     let Some(row) = app.sidebar.location_of(item) else {
         return;
     };
-    let model = model(row, app.sidebar.trash.contents);
+    let model = model(
+        row,
+        app.sidebar.trash.contents,
+        app.browser.is_chooser_mode(),
+    );
     app.sidebar.menu.update_model(model);
 }
 
