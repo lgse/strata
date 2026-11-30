@@ -159,6 +159,7 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
+    let followed = app.window.settings.follow();
     let reload_custom = app.window.settings.take_custom_themes_reload();
     if reload_custom {
         app.window.themes.ensure_custom_watch();
@@ -166,7 +167,7 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
             .themes
             .reload_custom(app.window.settings.preferences());
     }
-    if !app.window.settings.follow() && !reload_custom {
+    if !followed && !reload_custom {
         return false;
     }
     tracing::trace!(

@@ -27,6 +27,7 @@ use crate::{App, slots::WeakLater};
 mod tests;
 
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(75);
+const MAX_SYMLINK_HOPS: usize = 40;
 
 #[derive(Debug)]
 pub(super) enum CustomThemeWarning {
@@ -121,16 +122,40 @@ pub(super) fn linked_theme_targets(directory: &Path) -> Vec<PathBuf> {
 }
 
 /// Resolves a `.toml` symlink to its canonical target path. A missing target still resolves
-/// through its canonical parent directory so its folder is watched until the file appears.
+/// through its symlink chain and canonical parent directory so its folder is watched until the
+/// file appears.
 fn resolve_theme_link(link: &Path) -> Option<PathBuf> {
-    fs::canonicalize(link).ok().or_else(|| {
-        let target = link.parent()?.join(fs::read_link(link).ok()?);
-        Some(
-            fs::canonicalize(target.parent()?)
-                .ok()?
-                .join(target.file_name()?),
-        )
-    })
+    if let Ok(canonical) = fs::canonicalize(link) {
+        return Some(canonical);
+    }
+    let mut current = link.to_path_buf();
+    for _ in 0..MAX_SYMLINK_HOPS {
+        let Ok(raw_target) = fs::read_link(&current) else {
+            break;
+        };
+        current = current.parent()?.join(raw_target);
+    }
+    if fs::read_link(&current).is_ok() {
+        return None;
+    }
+    Some(
+        fs::canonicalize(current.parent()?)
+            .ok()?
+            .join(current.file_name()?),
+    )
+}
+
+/// Returns `(existing_ancestor, expected_child)` for a missing `directory` so the watcher can
+/// observe external creation of `directory` (or its missing parent) after startup.
+fn nearest_missing_step(directory: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut child = directory;
+    while let Some(parent) = child.parent() {
+        if parent.is_dir() {
+            return Some((parent.to_path_buf(), child.to_path_buf()));
+        }
+        child = parent;
+    }
+    None
 }
 
 fn is_toml_extension(path: &Path) -> bool {
@@ -152,12 +177,15 @@ struct WatcherInner {
     directory: PathBuf,
     later: WeakLater<App>,
     folder_monitor: RefCell<Option<LoadHandle>>,
+    ancestor_monitor: RefCell<Option<(PathBuf, LoadHandle)>>,
     linked_targets: RefCell<Vec<PathBuf>>,
     linked_monitors: RefCell<Vec<(PathBuf, LoadHandle)>>,
     pending_refresh: RefCell<Option<glib::SourceId>>,
     generation: Cell<u64>,
     #[cfg(test)]
     reload_count: Cell<usize>,
+    #[cfg(test)]
+    ancestor_live: Cell<bool>,
 }
 
 /// Watches `themes_directory()` and every resolved `.toml` symlink target directory with a 75 ms
@@ -173,20 +201,23 @@ impl CustomThemeWatcher {
             directory,
             later,
             folder_monitor: RefCell::new(None),
+            ancestor_monitor: RefCell::new(None),
             linked_targets: RefCell::new(Vec::new()),
             linked_monitors: RefCell::new(Vec::new()),
             pending_refresh: RefCell::new(None),
             generation: Cell::new(0),
             #[cfg(test)]
             reload_count: Cell::new(0),
+            #[cfg(test)]
+            ancestor_live: Cell::new(false),
         });
-        ensure_folder_watch(&inner);
+        sync_folder_watch(&inner, false);
         rebind_linked_monitors(&inner, targets);
         Self { inner }
     }
 
     pub(super) fn ensure_folder_watch(&self) {
-        ensure_folder_watch(&self.inner);
+        sync_folder_watch(&self.inner, false);
     }
 
     /// Rebinds symlink target watches after a synchronous reload and invalidates stale in-flight reads.
@@ -221,6 +252,16 @@ impl CustomThemeWatcher {
     pub(super) fn has_folder_watch(&self) -> bool {
         self.inner.folder_monitor.borrow().is_some()
     }
+
+    #[cfg(test)]
+    pub(super) fn has_ancestor_watch(&self) -> bool {
+        self.inner.ancestor_monitor.borrow().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_ancestor_watch_live(&self) -> bool {
+        self.inner.ancestor_live.get()
+    }
 }
 
 impl Drop for CustomThemeWatcher {
@@ -229,14 +270,24 @@ impl Drop for CustomThemeWatcher {
             source.remove();
         }
         self.inner.folder_monitor.borrow_mut().take();
+        self.inner.ancestor_monitor.borrow_mut().take();
         self.inner.linked_monitors.borrow_mut().clear();
     }
 }
 
-fn ensure_folder_watch(inner: &Rc<WatcherInner>) {
-    if inner.folder_monitor.borrow().is_some() || !inner.directory.is_dir() {
+fn sync_folder_watch(inner: &Rc<WatcherInner>, schedule_on_promote: bool) {
+    if inner.folder_monitor.borrow().is_some() {
         return;
     }
+    if inner.directory.is_dir() {
+        install_folder_watch(inner, schedule_on_promote);
+        return;
+    }
+    install_ancestor_watch(inner);
+}
+
+fn install_folder_watch(inner: &Rc<WatcherInner>, schedule_on_promote: bool) {
+    inner.ancestor_monitor.borrow_mut().take();
     let changed_inner = Rc::downgrade(inner);
     let live_inner = Rc::downgrade(inner);
     let monitor = watch(
@@ -257,6 +308,49 @@ fn ensure_folder_watch(inner: &Rc<WatcherInner>) {
         },
     );
     inner.folder_monitor.replace(Some(monitor));
+    if schedule_on_promote {
+        schedule_refresh(inner);
+    }
+}
+
+fn install_ancestor_watch(inner: &Rc<WatcherInner>) {
+    let Some((ancestor, expected_child)) = nearest_missing_step(&inner.directory) else {
+        return;
+    };
+    if inner
+        .ancestor_monitor
+        .borrow()
+        .as_ref()
+        .is_some_and(|(watched, _)| *watched == ancestor)
+    {
+        return;
+    }
+    #[cfg(test)]
+    inner.ancestor_live.set(false);
+    let changed_inner = Rc::downgrade(inner);
+    let live_inner = Rc::downgrade(inner);
+    let monitor = watch(
+        &Location::local(&ancestor),
+        Watched::Folder,
+        move |file, other_file| {
+            let Some(inner) = changed_inner.upgrade() else {
+                return;
+            };
+            let matches =
+                |candidate: &gio::File| candidate.path().is_some_and(|path| path == expected_child);
+            if matches(file) || other_file.is_some_and(matches) {
+                sync_folder_watch(&inner, true);
+            }
+        },
+        move || {
+            if let Some(inner) = live_inner.upgrade() {
+                #[cfg(test)]
+                inner.ancestor_live.set(true);
+                sync_folder_watch(&inner, true);
+            }
+        },
+    );
+    inner.ancestor_monitor.replace(Some((ancestor, monitor)));
 }
 
 fn rebind_linked_monitors(inner: &Rc<WatcherInner>, targets: Vec<PathBuf>) {
@@ -359,7 +453,14 @@ fn trigger_reload(inner: &Rc<WatcherInner>) {
         let Some(later) = weak_later.upgrade() else {
             return;
         };
+        let check_inner = Rc::downgrade(&inner);
         later.then(move |app: &mut App, tx: &mut Tx| {
+            if check_inner
+                .upgrade()
+                .is_none_or(|inner| inner.generation.get() != generation)
+            {
+                return false;
+            }
             if crate::shell::adopt_custom_themes(app, snapshot) {
                 crate::shell::follow_look_tx(app, tx);
                 return true;

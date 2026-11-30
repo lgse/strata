@@ -214,6 +214,16 @@ impl ThemeEngine {
     }
 
     #[cfg(test)]
+    pub(crate) fn has_custom_ancestor_watch(&self) -> bool {
+        self.custom_watch.has_ancestor_watch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_custom_ancestor_watch_live(&self) -> bool {
+        self.custom_watch.is_ancestor_watch_live()
+    }
+
+    #[cfg(test)]
     pub(crate) fn watched_linked_directories(&self) -> Vec<PathBuf> {
         self.custom_watch.watched_linked_directories()
     }
