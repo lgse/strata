@@ -1,7 +1,7 @@
 ---
 id: PRV-29
 title: "Closing a video before its decoder header arrives forgets its remembered resume position"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -56,3 +56,7 @@ This existing `main` bug (known gap `#186` in `features/preview/preview-panel/me
 
 1. In `crates/strata-app/src/preview/media/stream.rs:983`, return early before touching `positions` whenever `self.header.is_none()` (the stream never finished preparing, so no meaningful playback position was established).
 2. Add a unit test in `crates/strata-app/src/preview/media/` pre-seeding a remembered position for a video path, opening a `MediaStream`, calling `close()` before `Event::Prepared`, and asserting `positions` still holds the saved timestamp.
+
+## Resolution
+
+Updated `Stream::close` in `crates/strata-app/src/preview/media/stream.rs` to return early before modifying `positions` when `self.header` is `None`, after shutting down the decoder pump, audio output, and buffers. Added unit tests in `crates/strata-app/src/preview/media/stream/tests.rs` verifying pre-header closes preserve remembered resume positions and post-header closes retain existing remember/forget semantics.

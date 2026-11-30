@@ -21,7 +21,7 @@ use strata_preview::{
 
 use super::{
     AUDIO_HEARD_US, AUDIO_STUCK_TIMEOUT, MAX_STALL_RECOVERIES, PAUSED_IDLE, PROGRESS_TIMEOUT,
-    START, Start, Stream, ease_in,
+    START, Start, Stream, ease_in, positions,
 };
 use crate::{
     App,
@@ -177,16 +177,13 @@ fn media_entry(path: PathBuf, name: &str) -> FileEntry {
     }
 }
 
-fn open_media(
-    host: &mut Offscreen,
-    name: &str,
-    content_type: &str,
-    autoplay: bool,
-) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("temp dir for media fixture");
-    let path = dir.path().join(name);
-    std::fs::write(&path, b"").expect("placeholder media file");
-    let entry = media_entry(path.clone(), name);
+fn open_media_at(host: &mut Offscreen, path: PathBuf, content_type: &str, autoplay: bool) {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("media")
+        .to_owned();
+    let entry = media_entry(path.clone(), &name);
     let media = SandboxedMedia {
         path,
         size: MediaPreviewSize::new(320, 180),
@@ -209,6 +206,18 @@ fn open_media(
         );
         tx.wake_after(Duration::ZERO);
     });
+}
+
+fn open_media(
+    host: &mut Offscreen,
+    name: &str,
+    content_type: &str,
+    autoplay: bool,
+) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir for media fixture");
+    let path = dir.path().join(name);
+    std::fs::write(&path, b"").expect("placeholder media file");
+    open_media_at(host, path, content_type, autoplay);
     dir
 }
 
@@ -1361,6 +1370,170 @@ fn stall_recovery_does_not_rearm_or_linger_on_autoplay_ease_in() {
             let media = viewer(&host).expect("media viewer");
             assert!(!media.stream.is_easing_in());
             assert!((media.audio_levels().expect("reopened audio output").0 - target).abs() < 1e-4);
+        },
+    );
+}
+
+struct PositionGuard(PathBuf);
+
+impl Drop for PositionGuard {
+    fn drop(&mut self) {
+        positions::forget(&self.0);
+    }
+}
+
+fn close_media(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        app.preview.viewer.stop();
+        app.preview.viewer = Viewer::Empty;
+        tx.wake_after(Duration::ZERO);
+    });
+    host.turn();
+}
+
+fn set_video_start(host: &mut Offscreen, percent: u32) {
+    host.runtime().update(move |app: &mut App, _: &mut Tx| {
+        crate::shell::saved(app).change(|prefs| prefs.preview_video_start = percent);
+    });
+}
+
+fn media_fixture(dir: &tempfile::TempDir, name: &str) -> (PathBuf, PositionGuard) {
+    let path = dir.path().join(name);
+    std::fs::write(&path, b"").expect("placeholder media file");
+    (path.clone(), PositionGuard(path))
+}
+
+#[test]
+fn closing_video_before_header_preserves_remembered_resume_position() {
+    hosted(
+        MODULE,
+        "closing_video_before_header_preserves_remembered_resume_position",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("temp dir for media fixture");
+            let (clip, _clip_guard) = media_fixture(&dir, "clip.mp4");
+            let (fresh, _fresh_guard) = media_fixture(&dir, "fresh.mp4");
+            let saved_us = 4_500_000;
+            positions::remember(clip.clone(), saved_us);
+
+            // Closing before START_DWELL / Event::Prepared leaves the saved resume position intact.
+            {
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                assert!(viewer(&host).expect("media viewer").stream.header.is_none());
+                close_media(&mut host);
+            }
+            assert_eq!(positions::recall(&clip), Some(saved_us));
+            assert_eq!(positions::resume(&clip), Some(saved_us));
+
+            // Failing before Event::Prepared and closing also preserves the saved resume position.
+            {
+                let _decoder = DecoderGuard::scripted([ScriptedOutcome::FailImmediately]);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                wait_until(&mut host, |m| m.state.error().is_some(), "pre-header error");
+                assert!(viewer(&host).expect("media viewer").stream.header.is_none());
+                close_media(&mut host);
+            }
+            assert_eq!(positions::recall(&clip), Some(saved_us));
+
+            // Reopening after those early closes still resumes at the saved timestamp.
+            {
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                wait_until(
+                    &mut host,
+                    |m| m.stream.first_frame && m.stream.position_us >= 4_400_000,
+                    "reopened video resumes at preserved position",
+                );
+                assert!(start_ticks().contains(&media::seek_tick(saved_us, 10_000_000)));
+                close_media(&mut host);
+            }
+
+            // With preview_video_start > 0, closing before Event::Prepared keeps an existing 0
+            // marker and does not mark a never-prepared video as already previewed.
+            set_video_start(&mut host, 25);
+            positions::remember(clip.clone(), 0);
+            {
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                close_media(&mut host);
+                open_media_at(&mut host, fresh.clone(), "video/mp4", false);
+                close_media(&mut host);
+            }
+            assert_eq!(positions::recall(&clip), Some(0));
+            assert_eq!(positions::recall(&fresh), None);
+        },
+    );
+}
+
+#[test]
+fn closing_prepared_media_updates_or_forgets_resume_position() {
+    hosted(
+        MODULE,
+        "closing_prepared_media_updates_or_forgets_resume_position",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("temp dir for media fixture");
+            let (clip, _clip_guard) = media_fixture(&dir, "clip.mp4");
+            let (brief, _brief_guard) = media_fixture(&dir, "brief.mp4");
+            let (track, _track_guard) = media_fixture(&dir, "track.flac");
+
+            // 1. Closing a prepared video partway through remembers its new position.
+            {
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                wait_until(&mut host, |m| m.stream.first_frame, "clip ready");
+                let forward = MediaCommand::Seek(Seek::Forward(Duration::from_secs(4)));
+                send_media_command(&mut host, forward);
+                wait_until(
+                    &mut host,
+                    |m| m.stream.first_frame && m.stream.position_us >= 4_000_000,
+                    "sought partway through clip",
+                );
+                close_media(&mut host);
+            }
+            assert!(positions::recall(&clip).is_some_and(|us| us >= 4_000_000));
+
+            // 2. Seeking back to start forgets at start_percent == 0 and records 0 at > 0.
+            for (start_percent, expected) in [(0, None), (25, Some(0))] {
+                positions::remember(clip.clone(), 4_500_000);
+                set_video_start(&mut host, start_percent);
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, clip.clone(), "video/mp4", false);
+                wait_until(
+                    &mut host,
+                    |m| m.stream.first_frame && m.stream.position_us >= 4_400_000,
+                    "resumed before seeking back to start",
+                );
+                send_media_command(&mut host, MediaCommand::Seek(Seek::Start));
+                wait_until(
+                    &mut host,
+                    |m| m.stream.first_frame && m.stream.position_us <= positions::RESTORE_MIN_US,
+                    "sought back to start",
+                );
+                close_media(&mut host);
+                assert_eq!(positions::recall(&clip), expected);
+                assert_eq!(positions::resume(&clip), None);
+            }
+
+            // 3. Playing to end with start_percent == 0 forgets the remembered position.
+            set_video_start(&mut host, 0);
+            positions::remember(brief.clone(), 5_000_000);
+            {
+                let _decoder = DecoderGuard::install(brief_video);
+                open_media_at(&mut host, brief.clone(), "video/mp4", true);
+                wait_until(&mut host, |m| m.stream.ended, "brief video reached end");
+                close_media(&mut host);
+            }
+            assert_eq!(positions::recall(&brief), None);
+
+            // 4. Prepared audio-only media never retains a resume position.
+            positions::remember(track.clone(), 4_500_000);
+            {
+                let _decoder = DecoderGuard::install(ten_second_audio);
+                open_media_at(&mut host, track.clone(), "audio/flac", false);
+                wait_until(&mut host, |m| m.stream.first_frame, "audio track prepared");
+                close_media(&mut host);
+            }
+            assert_eq!(positions::recall(&track), None);
         },
     );
 }
