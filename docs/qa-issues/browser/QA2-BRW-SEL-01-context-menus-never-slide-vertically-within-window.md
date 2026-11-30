@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-01
 title: "Context menus never slide vertically within the window, clipping actions behind a scrollbar even when the full menu fits"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass2
@@ -60,3 +60,7 @@ Right-clicking a file or folder (or pressing `Shift+F10`) anchors the context me
    - Anchor horizontally (`Side::Right` / `Align::Start` on the `0×0` point, where the vertical axis is the cross axis and slides freely within `[8, window_h - 8]` while only clamping height when taller than `window_h - 16`), or
    - Compute explicit window-clamped `(x, y)` coordinates with `max_h(window_h - 16.0)` so the menu starts at `self.at`, slides vertically inside `[8, window_h - 8]` to show whole whenever `menu_h <= window_h - 16`, and only scrolls when `menu_h > window_h - 16`.
 2. Add a runtime layout test in `crates/strata-components/src/context_menu/tests.rs` opening a 688 px menu at `y = 111`, `y = 371`, and `y = 579` in a `1200×760` window and asserting the rendered `menu` height equals the full `rows` height with zero scrolling, while a menu taller than `window_h - 16` clamps to `window_h - 16` and scrolls.
+
+## Resolution
+
+Replaced the single `Placement::BottomStart` anchor for top-level point-anchored context menus in `crates/strata-components/src/context_menu/view.rs` with a two-stage anchor (`push_point_anchors`): stage 1 anchors a zero-height horizontal carrier of the menu's width below `self.at` (with `.instant_changes()` on both the point and carrier) so Rune flips or slides `x` within `[8, window_w - 8]` without half-viewport width clamping; stage 2 anchors the menu surface to a `0×0` edge anchor at the carrier's left edge with `Placement::RightStart`, making the vertical axis the cross axis so menus flip above/below or slide whole inside `[8, window_h - 8]` and only scroll when taller than `window_h - 16`. Added offscreen Rune runtime tests in `crates/strata-components/src/context_menu/tests.rs` covering vertical sliding across top/middle/bottom clicks, horizontal clamping in right-edge and narrow windows without width crushing, scrolling when taller than `window_h - 16`, submenu interaction, and accessibility-tree hygiene.
