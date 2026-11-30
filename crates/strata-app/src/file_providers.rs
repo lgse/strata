@@ -492,7 +492,8 @@ fn reset_window_for_reload(app: &mut App) -> bool {
 }
 
 /// Stops running providers and rediscovers registrations under the providers config directory.
-pub(crate) fn reload(app: &mut App) {
+/// Returns whether the calling window's visible provider state changed and needs a redraw.
+pub(crate) fn reload(app: &mut App) -> bool {
     let self_id = app.file_providers.slot_id;
     let others = {
         let mut shared = app.file_providers.shared.borrow_mut();
@@ -501,13 +502,14 @@ pub(crate) fn reload(app: &mut App) {
         shared.live_windows()
     };
     SharedHub::start_timer(&app.file_providers.shared);
-    reset_window_for_reload(app);
+    let changed = reset_window_for_reload(app);
     for (id, later) in others {
         if id != self_id {
             later.then(|other, _| reset_window_for_reload(other));
         }
     }
     crate::host::queues::wake_pending();
+    changed
 }
 
 /// Stops the shared hub's timer and provider clients when the process shuts down.

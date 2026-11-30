@@ -1005,3 +1005,89 @@ fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
         },
     );
 }
+
+fn write_menu_provider(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = root.join(id);
+    fs::create_dir_all(&dir).expect("provider dir");
+    let script = r#"import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("method") == "menu":
+        reply = {"version": 1, "id": req["id"], "actions": [{"id": "old-act", "label": "Old Cloud Action"}]}
+    else:
+        reply = {"version": 1, "id": req["id"], "decorations": []}
+    sys.stdout.write(json.dumps(reply) + "\n")
+    sys.stdout.flush()
+"#;
+    let manifest_path = dir.join("provider.json");
+    let manifest = serde_json::json!({
+        "version": 1,
+        "id": id,
+        "name": "Old Cloud",
+        "command": ["/usr/bin/python3", "-u", "-c", script],
+        "icons": {},
+    });
+    fs::write(&manifest_path, manifest.to_string()).expect("write manifest");
+    fs::set_permissions(&manifest_path, fs::Permissions::from_mode(0o600)).expect("chmod manifest");
+    dir
+}
+
+#[test]
+fn mutation_completing_after_settings_close_redraws_open_context_menu() {
+    use strata_components::contract::EntrySource as _;
+
+    hosted(
+        MODULE,
+        "mutation_completing_after_settings_close_redraws_open_context_menu",
+        |mut host| {
+            let folder = crate::test_support::fixture();
+            let providers_root =
+                strata_fs::services::file_providers::config_root().expect("isolated root");
+            let provider_dir = write_menu_provider(&providers_root, "oldcloud");
+
+            let todo_loc = strata_core::model::Location::local(folder.path().join("todo.txt"));
+            host.app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().columns.listing(0).is_some_and(|c| !c.is_empty())
+            }));
+            idle(&mut host);
+            let todo_id = crate::shell::known_id(host.app(), &todo_loc).expect("todo.txt id");
+
+            // Start an Integrations mutation while Settings is open, then close Settings before
+            // completion so `finish_mutation` runs with `owned == false` and `show_in_page == false`.
+            open_integrations(&mut host);
+            let (release_tx, release_rx) = mpsc::channel::<()>();
+            super::probe::run_mutation(host.app_mut(), "oldcloud".to_owned(), None, move || {
+                let _ = release_rx.recv();
+                fs::remove_dir_all(&provider_dir).map_err(|err| err.to_string())
+            });
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+            assert!(host.app().settings_dialog.integrations.busy.is_empty());
+
+            // Open the file context menu in the same window and confirm the provider row is painted.
+            let request = crate::menus::Request {
+                depth: 0,
+                entry: Some(todo_id),
+                anchor: strata_components::contract::Rect::new(10.0, 10.0, 0.0, 0.0),
+            };
+            host.runtime()
+                .update(move |app, tx| crate::menus::open(app, request, tx));
+            let has_old_item =
+                |h: &Offscreen| find_by_key(&h.tree(), "menu-item-provider:0:old-act").is_some();
+            assert!(host.run_until(PATIENCE, has_old_item));
+
+            // Completing the mutation removing the last provider must rebuild the painted menu
+            // immediately so the stale provider row disappears from the rendered element tree.
+            release_tx.send(()).expect("release mutation");
+            assert!(
+                host.run_until(PATIENCE, |h| !has_old_item(h)),
+                "completing a reload mutation after closing Settings must redraw the open context menu"
+            );
+            assert!(host.app().menu.state.is_open());
+        },
+    );
+}

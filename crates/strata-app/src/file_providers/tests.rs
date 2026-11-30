@@ -935,7 +935,9 @@ fn reload_in_sibling_window_strips_stale_provider_items_and_repopulates_open_men
 
             // Remove oldcloud and reload from Window A: Window B immediately drops stale items.
             fs::remove_dir_all(providers_root.join("oldcloud")).expect("remove oldcloud");
-            host_a.runtime().update(|app, _| super::reload(app));
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
             host_b.turn();
 
             assert!(host_b.app().menu.state.is_open());
@@ -963,7 +965,9 @@ fn reload_in_sibling_window_strips_stale_provider_items_and_repopulates_open_men
                     log_path: &log_path,
                 },
             );
-            host_a.runtime().update(|app, _| super::reload(app));
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
             assert!(host_b.run_until(crate::test_support::PATIENCE, |h| {
                 provider_actions_in_menu(h.app())
                     == vec![(
@@ -979,6 +983,52 @@ fn reload_in_sibling_window_strips_stale_provider_items_and_repopulates_open_men
                 fs::read_to_string(&log_path)
                     .is_ok_and(|text| text.contains("newcloud:new-act:new-ctx"))
             }));
+        },
+    );
+}
+
+#[test]
+fn reload_returns_whether_calling_window_needs_redraw() {
+    crate::test_support::in_own_process(
+        "file_providers::tests::reload_returns_whether_calling_window_needs_redraw",
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let log_path = folder.path().join("activations.log");
+            let providers_root = protocol::config_root().expect("isolated providers root");
+            install_script_provider(
+                &providers_root,
+                ScriptProvider {
+                    id: "oldcloud",
+                    name: "Old Cloud",
+                    actions: serde_json::json!([
+                        {"id": "old-act", "label": "Old Cloud Action", "context": "old-ctx"},
+                    ]),
+                    log_path: &log_path,
+                },
+            );
+
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let app = crate::App::new(&ui, crate::startup::load_settings());
+            let mut host = crate::host::offscreen::Offscreen::from_app(ui, app, (900.0, 650.0));
+            let todo_id = open_fixture_folder_and_todo_id(&mut host, folder.path());
+            open_entry_menu(&mut host, todo_id);
+            assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    .iter()
+                    .any(|(a, _)| a == "provider:0:old-act")
+            }));
+
+            fs::remove_dir_all(providers_root.join("oldcloud")).expect("remove oldcloud");
+            assert!(
+                super::reload(host.app_mut()),
+                "reload must report true when stripping provider sections from the calling window's open menu"
+            );
+            assert!(provider_actions_in_menu(host.app()).is_empty());
+            assert!(
+                !super::reload(host.app_mut()),
+                "reload must report false when the calling window has no visible provider state to clear"
+            );
         },
     );
 }
@@ -1013,7 +1063,9 @@ fn dismissing_open_menu_before_or_during_reload_clears_watcher_and_prevents_repo
             press_escape(&mut host_b);
             assert!(!host_b.app().menu.state.is_open());
             assert!(host_b.app().file_providers.open_menu.key().is_none());
-            host_a.runtime().update(|app, _| super::reload(app));
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
             wait_for_providers(&mut host_b);
             assert!(!host_b.app().menu.state.is_open());
             assert!(host_b.app().file_providers.open_menu.key().is_none());
@@ -1025,7 +1077,9 @@ fn dismissing_open_menu_before_or_during_reload_clears_watcher_and_prevents_repo
                     .iter()
                     .any(|(a, _)| a == "provider:0:new-act")
             }));
-            host_a.runtime().update(|app, _| super::reload(app));
+            host_a.runtime().update(|app, _| {
+                let _ = super::reload(app);
+            });
             host_b.turn();
             assert!(host_b.app().menu.state.is_open());
             press_escape(&mut host_b);
