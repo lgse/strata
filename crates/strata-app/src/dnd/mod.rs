@@ -199,8 +199,9 @@ pub(crate) fn with_marks(app: &App, id: EntryId, mut marks: RowMarks) -> RowMark
     marks
 }
 
-pub(crate) fn can_pin_location(location: &Location) -> bool {
-    !clipboard::paths::is_trash(location)
+pub(crate) fn can_pin_location(location: &Location, local_only: bool) -> bool {
+    (!local_only || location.native_path().is_some())
+        && !clipboard::paths::is_trash(location)
         && !location.is_recent_location()
         && !location.uri_value().is_some_and(has_web_scheme)
 }
@@ -220,11 +221,12 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
         .all(|entry| clipboard::paths::can_remove(&entry.location));
     let actions = adapter::allowed_actions(can_move);
     let payload = DragPayload::new(ids.clone(), uris).actions(actions);
+    let local_only = app.browser.is_chooser_mode();
     let all_folders = entries.iter().all(FileEntry::is_directory);
     let folders = (all_folders
         && entries
             .iter()
-            .all(|entry| can_pin_location(&entry.location)))
+            .all(|entry| can_pin_location(&entry.location, local_only)))
     .then(|| {
         entries
             .iter()
@@ -253,6 +255,15 @@ pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, 
     if wiring.start(app, launch, tx).is_err() {
         on_drag_ended(app, tx);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn install_entries_drag_for_test(app: &mut App, entries: &[FileEntry]) {
+    let Some((_, active)) = build_entries_payload(app, entries) else {
+        return;
+    };
+    let all_folders = entries.iter().all(FileEntry::is_directory);
+    install_active_drag(app, active, all_folders.then_some(TabOpen::AtEnd));
 }
 
 pub(crate) fn preview_drag_source() -> DragSource<App> {

@@ -670,7 +670,15 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
             serial,
             uris,
             local,
-        } => drops::pin_hover(app, serial, uris, local),
+        } => drops::pin_hover(
+            app,
+            drops::PinHover {
+                serial,
+                uris,
+                local,
+            },
+            tx,
+        ),
         SidebarIntent::PinDrop { gap, dropped } => drops::pin_drop(app, gap, dropped, tx),
         SidebarIntent::RowDragStart { item } => drops::row_drag_start(app, &item),
         SidebarIntent::RowDragMove { landing, at, .. } => {

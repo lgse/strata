@@ -49,7 +49,18 @@ pub(super) fn drop_into(app: &mut App, item: &ItemId, dropped: Dropped, tx: &mut
     dnd::commit_file_drop(app, destination, &dropped, tx);
 }
 
-pub(super) fn pin_hover(app: &mut App, serial: u64, uris: Option<Vec<String>>, local: bool) {
+pub(super) struct PinHover {
+    pub(super) serial: u64,
+    pub(super) uris: Option<Vec<String>>,
+    pub(super) local: bool,
+}
+
+pub(super) fn pin_hover(app: &mut App, hover: PinHover, tx: &mut Tx) {
+    let PinHover {
+        serial,
+        uris,
+        local,
+    } = hover;
     if local {
         return;
     }
@@ -67,9 +78,11 @@ pub(super) fn pin_hover(app: &mut App, serial: u64, uris: Option<Vec<String>>, l
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Checking));
         return;
     };
-    let Some(locations) = valid_pin_locations(&uris) else {
+    let local_only = app.browser.is_chooser_mode();
+    let Some(locations) = valid_pin_locations(&uris, local_only) else {
         app.sidebar.foreign_pins = Some((serial, None));
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Refused));
+        dnd::repick(app, tx);
         return;
     };
     app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Checking));
@@ -108,17 +121,22 @@ pub(super) fn pin_drop(app: &mut App, gap: Gap, dropped: Dropped, _tx: &mut Tx) 
 }
 
 fn known_pin_folders(app: &App, dropped: &Dropped) -> Option<Option<Vec<(Location, String)>>> {
+    let local_only = app.browser.is_chooser_mode();
     if dropped.offer.local {
-        return Some(dnd::local_pin_folders(app).map(<[(Location, String)]>::to_vec));
+        let folders = dnd::local_pin_folders(app)
+            .filter(|folders| pinnable_folders(folders, local_only))
+            .map(<[(Location, String)]>::to_vec);
+        return Some(folders);
     }
     let (serial, cached) = app.sidebar.foreign_pins.clone()?;
+    let cached = cached.filter(|folders| pinnable_folders(folders, local_only));
     (serial == dropped.offer.serial).then_some(cached)
 }
 
 /// Checks a foreign drop's folders, then pins them between `around`'s two pins.
 fn validate_and_pin(app: &App, dropped: &Dropped, around: (Option<Location>, Option<Location>)) {
     let uris = dropped.data.uris();
-    let Some(locations) = valid_pin_locations(&uris) else {
+    let Some(locations) = valid_pin_locations(&uris, app.browser.is_chooser_mode()) else {
         return;
     };
     let later = app.sidebar.later.clone();
@@ -136,10 +154,20 @@ fn validate_and_pin(app: &App, dropped: &Dropped, around: (Option<Location>, Opt
     });
 }
 
-fn valid_pin_locations(uris: &[String]) -> Option<Vec<Location>> {
+fn pinnable_folders(folders: &[(Location, String)], local_only: bool) -> bool {
+    !folders.is_empty()
+        && folders
+            .iter()
+            .all(|(location, _)| dnd::can_pin_location(location, local_only))
+}
+
+fn valid_pin_locations(uris: &[String], local_only: bool) -> Option<Vec<Location>> {
     let locations = dnd::locations_from_uris(uris)?;
-    (locations.len() == uris.len() && locations.iter().all(dnd::can_pin_location))
-        .then_some(locations)
+    (locations.len() == uris.len()
+        && locations
+            .iter()
+            .all(|location| dnd::can_pin_location(location, local_only)))
+    .then_some(locations)
 }
 
 fn shown_pin_locations(app: &App) -> Vec<Location> {
@@ -219,3 +247,6 @@ pub(crate) fn spring_open(app: &mut App, item: &ItemId, tx: &mut Tx) {
     shell::settle(app, tx);
     tx.focus(row.item.key(KEY), false);
 }
+
+#[cfg(test)]
+mod tests;
