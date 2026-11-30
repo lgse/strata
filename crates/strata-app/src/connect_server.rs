@@ -170,7 +170,7 @@ fn poll_pending(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
 }
 
-fn cancel_waiting(app: &mut App) {
+pub(crate) fn cancel_waiting(app: &mut App) {
     let cancellable = app
         .connect_server
         .form
@@ -184,6 +184,7 @@ fn cancel_waiting(app: &mut App) {
         });
     if let Some(cancellable) = cancellable {
         cancellable.cancel();
+        open_failed::cancel_active_mount_if_same(app, &cancellable);
         open_failed::clear_pending_credentials(app);
         app.browser.bump_navigation_generation();
     }
@@ -317,13 +318,20 @@ pub(crate) fn fail_pending(app: &mut App, error: &LocationValidationError) -> bo
     let Some(form) = state.form.as_mut() else {
         return false;
     };
-    let Some(Pending::Waiting { started_at, .. }) = form.pending.take() else {
+    let Some(Pending::Waiting {
+        started_at,
+        cancellable,
+        ..
+    }) = form.pending.take()
+    else {
         return false;
     };
     form.pending = Some(Pending::Failed {
         message: error.message(),
         started_at,
     });
+    cancellable.cancel();
+    open_failed::cancel_active_mount_if_same(app, &cancellable);
     true
 }
 

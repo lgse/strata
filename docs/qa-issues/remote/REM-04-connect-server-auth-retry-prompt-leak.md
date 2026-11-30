@@ -1,7 +1,7 @@
 ---
 id: REM-04
 title: "Connect-to-Server auth-retry prompts are not tracked in active_mount and leak on tab close or reset"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass1
@@ -62,3 +62,9 @@ Mounts initiated from the **Connect to server** dialog clear `app.open_failed.ac
 1. Add a helper `open_failed::track_active_mount(app: &mut App, cancellable: gio::Cancellable)` in `crates/strata-app/src/open_failed.rs` that calls `cancel_active_mount(app)` and stores `ActiveMount { cancellable, retry_prompt: None }`, and call it in the `Some((_, cancellable))` arm of `open_failed/mounting.rs:95-101`.
 2. In `crates/strata-app/src/connect_server.rs:173-190` (`cancel_waiting`), call `open_failed::cancel_active_mount(app)` (or clear/withdraw the active mount matching `cancellable`) so cancelling the Connect-to-Server dialog also withdraws any open retry prompt.
 3. Add an offscreen unit test in `crates/strata-app/src/open_failed/tests.rs` (mirroring `navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt`) for a Connect-to-Server auth-retry prompt withdrawn on tab drop, navigation reset, and `cancel_waiting`.
+
+## Resolution
+
+- Added `open_failed::track_active_mount` and `open_failed::cancel_active_mount_if_same` in `crates/strata-app/src/open_failed.rs`, and registered Connect-to-Server mounts via `track_active_mount` in `crates/strata-app/src/open_failed/mounting.rs` so auth-retry prompts are tracked and cleared across mount completion, cancellation, navigation resets, and tab drop.
+- Updated `connect_server::cancel_waiting` and `connect_server::fail_pending` in `crates/strata-app/src/connect_server.rs` to cancel and withdraw any matching active mount retry prompt.
+- Added offscreen behavioral tests in `crates/strata-app/src/open_failed/tests.rs` covering `connect_server::cancel_waiting`, navigation reset, active tab close, parked tab close, and non-interference with another tab's active prompt.

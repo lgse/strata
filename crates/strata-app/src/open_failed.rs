@@ -129,22 +129,40 @@ fn take_pending_credentials(app: &mut App, target: &Location) -> Option<MountCre
     same_location(&stored, target).then_some(credentials)
 }
 
-pub(crate) fn cancel_active_mount(app: &mut App) {
-    if let Some(active) = app.open_failed.active_mount.take() {
-        active.cancellable.cancel();
-        if let Some((id, _)) = active.retry_prompt {
-            withdraw_prompt(app, id);
-        }
+pub(crate) fn cancel_active_mount(app: &mut App) -> bool {
+    let Some(active) = app.open_failed.active_mount.take() else {
+        return false;
+    };
+    active.cancellable.cancel();
+    if let Some((id, _)) = active.retry_prompt {
+        withdraw_prompt(app, id);
+        return true;
+    }
+    false
+}
+
+pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
+    if app
+        .open_failed
+        .active_mount
+        .as_ref()
+        .is_some_and(|active| &active.cancellable == cancellable)
+    {
+        cancel_active_mount(app);
     }
 }
 
-pub(super) fn replace_active_mount(app: &mut App) -> gio::Cancellable {
+pub(crate) fn track_active_mount(app: &mut App, cancellable: gio::Cancellable) {
     cancel_active_mount(app);
-    let cancellable = gio::Cancellable::new();
     app.open_failed.active_mount = Some(ActiveMount {
-        cancellable: cancellable.clone(),
+        cancellable,
         retry_prompt: None,
     });
+}
+
+pub(super) fn replace_active_mount(app: &mut App) -> gio::Cancellable {
+    let cancellable = gio::Cancellable::new();
+    track_active_mount(app, cancellable.clone());
     cancellable
 }
 
@@ -343,9 +361,9 @@ impl Part for OpenFailed {
             BrowserEvent::Reset => {
                 heard.then(|app: &mut App, _| {
                     clear_pending_credentials(app);
-                    cancel_active_mount(app);
+                    let withdrew = cancel_active_mount(app);
                     app.open_failed.mounted_attempt = None;
-                    false
+                    withdrew
                 });
             }
             BrowserEvent::NavigationRejected {
