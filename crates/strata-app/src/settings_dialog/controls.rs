@@ -109,7 +109,7 @@ fn on_search_navigate(app: &mut App, to: Navigate, tx: &mut Tx) {
         PageId::General => super::desktop_integration::on_page_selected(app, page),
         PageId::Actions => super::actions::ensure_observing(app),
         PageId::Keyboard => {
-            super::keyboard::follow_search(app, to.row.is_some());
+            super::keyboard::on_shown(app, to.row.is_some());
         }
         PageId::Integrations => super::integrations::ensure_scanned(app),
         PageId::Updates => super::updates::ensure_method_detected(app),

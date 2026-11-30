@@ -148,6 +148,14 @@ pub(super) fn policy(app: &App) -> Policy {
     }
 }
 
+/// Ensures the shared custom-action registry is initialized and observed when
+/// Keyboard is shown, then follows any active Settings-wide search.
+pub(super) fn on_shown(app: &mut App, force_follow_search: bool) {
+    super::actions::ensure_observing(app);
+    let _ = crate::custom_actions::shared_registry(app);
+    follow_search(app, force_follow_search);
+}
+
 /// Switches to the other keymap table when Settings-wide search leaves no rows
 /// in the shown table while matching at least one in the hidden table.
 pub(super) fn follow_search(app: &mut App, force: bool) -> bool {

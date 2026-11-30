@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-02
 title: "`ActionRegistry` is instantiated per window instead of shared process-wide"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -50,3 +50,10 @@ Each Strata window creates its own independent `ActionRegistry` instead of shari
 - Share `ActionRegistry` via a thread-local `Weak<ActionRegistry>` in `crates/strata-app/src/custom_actions/shared.rs` (mirroring `JobService`'s `shared::join()` pattern so unit tests remain isolated when all windows drop).
 - Observe the shared registry from Settings → Actions and Settings → Keyboard (and trigger `shared_registry(app)` when Settings → Keyboard opens) so slot labels and action lists update immediately across all windows.
 - Add a two-window unit test in `crates/strata-app/src/custom_actions/tests.rs` verifying that creating or renaming an action in Window 1 immediately updates Window 2's catalog and slot names.
+
+## Resolution
+
+- Shared `ActionRegistry` process-wide via a thread-local `Weak<ActionRegistry>` (`shared::join_registry` and `shared::loaded_catalog`) in `crates/strata-app/src/custom_actions/shared.rs`, matching `JobService`'s weak-singleton pattern so dropping all windows releases the registry cleanly.
+- Updated `CustomActions::ensure_services` and `CustomActions::catalog` in `crates/strata-app/src/custom_actions.rs` to join and read from the shared registry.
+- Ensured Settings → Actions and Settings → Keyboard observe the shared registry, wake sibling windows via `host::queues::wake_pending()`, and resync the Settings search index immediately on registry mutations.
+- Added multi-window behavioral regression tests in `crates/strata-app/src/custom_actions/tests.rs` and `crates/strata-app/src/settings_dialog/keyboard/tests.rs`.

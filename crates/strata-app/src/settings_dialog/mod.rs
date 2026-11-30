@@ -654,10 +654,9 @@ fn sync_search_index(app: &mut App) {
     let avail = search_availability(app);
     let keymap = shell::live_keys(app).keymap();
     let catalog = app
-        .settings_dialog
-        .actions
-        .loaded_catalog()
-        .or_else(|| app.custom_actions.catalog());
+        .custom_actions
+        .catalog()
+        .or_else(|| app.settings_dialog.actions.loaded_catalog());
     let state = &mut app.settings_dialog;
     controls::sync_search_index_if_needed(
         &mut state.index,
@@ -716,7 +715,7 @@ fn sync_open_settings(app: &mut App) -> bool {
     }
     sync_search_index(app);
     match app.settings_dialog.page {
-        PageId::Actions if !app.settings_dialog.actions.is_observing() => {
+        PageId::Actions | PageId::Keyboard if !app.settings_dialog.actions.is_observing() => {
             actions::ensure_observing(app);
         }
         PageId::Integrations => integrations::ensure_scanned(app),
@@ -1084,7 +1083,7 @@ fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
         PageId::General => desktop_integration::on_page_selected(app, page),
         PageId::Actions => actions::ensure_observing(app),
         PageId::Keyboard => {
-            keyboard::follow_search(app, false);
+            keyboard::on_shown(app, false);
         }
         PageId::Integrations => integrations::ensure_scanned(app),
         PageId::Updates => updates::on_updates_page_shown(app),
