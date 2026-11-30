@@ -434,7 +434,8 @@ pub(crate) fn styled_text<S: 'static>(
         });
     }
     if wrap {
-        t.wrap().w_full()
+        // Break overlong unbroken tokens (URLs, identifiers) within the column while still wrapping normal words at spaces.
+        t.wrap_anywhere().w_full().min_w(0.0)
     } else {
         // Keyed so a script can tell an unwrapped row from a wrapped one.
         col().key("wide").w_full().scroll_x().child(t)
@@ -508,7 +509,8 @@ fn code<S: 'static>(
         t = t.uncopied(at..at + BUTTON_ROOM.len()).label(u.text.clone());
     }
     let t = if wrap {
-        t.wrap().w_full()
+        // Break overlong unbroken tokens within the panel instead of overflowing its border.
+        t.wrap_anywhere().w_full().min_w(0.0)
     } else {
         // Keyed so a script can tell an unwrapped row from a wrapped one.
         col().key("wide").w_full().scroll_x().child(t)
@@ -539,6 +541,9 @@ fn code<S: 'static>(
         .pt(if u.first { CODE_PAD } else { 0.0 })
         .pb(if u.last { CODE_PAD } else { 0.0 })
         .child(t);
+    if wrap {
+        panel = panel.clip_soft(0.0);
+    }
     if has_copy_button(u) {
         let copied = st.copied.is_some_and(|(at, _)| at == i);
         let label = if copied {
