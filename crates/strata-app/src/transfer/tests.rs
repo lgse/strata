@@ -30,6 +30,7 @@ use crate::{
 const MODULE: &str = "transfer::tests";
 
 mod deletion_dock;
+mod preparing;
 
 fn ctrl() -> Mods {
     Mods {

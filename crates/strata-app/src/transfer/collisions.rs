@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use strata_components::progress_dock::OpId;
 use strata_core::{
     i18n::{join_sentences, tr},
     model::Location,
@@ -197,7 +198,20 @@ fn apply_transfer_choice(
     (accepted, rest)
 }
 
-fn start_resolved_transfer(app: &mut App, plan: TransferPlan, accepted: Vec<PasteItem>) {
+pub(super) fn start_resolved_transfer(
+    app: &mut App,
+    plan: TransferPlan,
+    accepted: Vec<PasteItem>,
+    preparing_op: Option<OpId>,
+) {
+    if accepted.is_empty() {
+        if let Some(op_id) = preparing_op {
+            shell::tabs::with_tab_transfer(app, plan.origin_tab, |_, transfer| {
+                transfer.ops.dismiss_preparing(op_id);
+            });
+        }
+        return;
+    }
     let destination = plan.destination;
     let pending_navigate = plan.navigate_if_unrevealed.then(|| destination.clone());
     let send_to = plan.send_to.map(|ctx| PendingSendToCompletion {
@@ -210,9 +224,18 @@ fn start_resolved_transfer(app: &mut App, plan: TransferPlan, accepted: Vec<Past
         let started = browser.last_started_operation();
         if started != before {
             transfer.pending_navigate = pending_navigate;
-            if let (Some(request_id), Some(completion)) = (started, send_to) {
-                transfer.ops.set_pending_send_to(request_id, completion);
+            if let Some(request_id) = started {
+                if let Some(completion) = send_to {
+                    transfer.ops.set_pending_send_to(request_id, completion);
+                }
+                if let Some(op_id) = preparing_op {
+                    transfer.ops.set_preparing_handoff(request_id, op_id);
+                }
+            } else if let Some(op_id) = preparing_op {
+                transfer.ops.dismiss_preparing(op_id);
             }
+        } else if let Some(op_id) = preparing_op {
+            transfer.ops.dismiss_preparing(op_id);
         }
     });
 }
@@ -224,9 +247,7 @@ pub(super) fn resolve(
     accepted: Vec<PasteItem>,
 ) {
     if collisions.is_empty() {
-        if !accepted.is_empty() {
-            start_resolved_transfer(app, plan, accepted);
-        }
+        start_resolved_transfer(app, plan, accepted, None);
         return;
     }
     let collision = collisions.remove(0);

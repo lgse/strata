@@ -4,15 +4,15 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{El, Tx};
 use strata_components::progress_dock::{
-    Dock, DockIntent, DockView, Notice, OpId, OpSpec, Placement, Progress, ProgressDialog, Sample,
-    Transfer as TransferCounts, reveal_after,
+    Dock, DockIntent, DockView, Notice, OpId, OpSpec, Placement, Progress, ProgressDialog,
+    REVEAL_DELAY, Sample, Transfer as TransferCounts, reveal_after,
 };
 use strata_core::{
     i18n::{capitalize_first, count, integer, list, quoted, tr},
     model::Location,
 };
 use strata_fs::{
-    app::{Browser, BrowserEvent},
+    app::{Browser, BrowserEvent, folder_destination_texts},
     services::{
         Holder, KeptCause, KeptItem, OperationRequestId, PasswordFailure, RenameCause, RenamedItem,
         SkippedItem, SpecialKind, TransferReport, io_error_detail,
@@ -55,6 +55,8 @@ pub(super) struct Ops {
     next_id: OpId,
     foreground: Option<TrackedOp>,
     background: HashMap<OperationRequestId, TrackedOp>,
+    preparing_dialogs: Vec<OpId>,
+    preparing_handoffs: HashMap<OperationRequestId, OpId>,
     pending_send_to: HashMap<OperationRequestId, PendingSendToCompletion>,
     finished_send_to: Option<FinishedSendToCompletion>,
     pub(super) just_docked: Option<OperationRequestId>,
@@ -70,6 +72,8 @@ impl Default for Ops {
             next_id: 0,
             foreground: None,
             background: HashMap::new(),
+            preparing_dialogs: Vec::new(),
+            preparing_handoffs: HashMap::new(),
             pending_send_to: HashMap::new(),
             finished_send_to: None,
             just_docked: None,
@@ -94,11 +98,28 @@ impl Ops {
         self.pending_send_to.remove(&request_id)
     }
 
+    pub(super) fn set_preparing_handoff(&mut self, request_id: OperationRequestId, op_id: OpId) {
+        self.preparing_handoffs.insert(request_id, op_id);
+    }
+
+    fn take_preparing_handoff(&mut self, request_id: OperationRequestId) -> Option<OpId> {
+        let op_id = self.preparing_handoffs.remove(&request_id)?;
+        self.preparing_dialogs.retain(|&id| id != op_id);
+        Some(op_id)
+    }
+
+    pub(super) fn dismiss_preparing(&mut self, op_id: OpId) {
+        self.preparing_dialogs.retain(|&id| id != op_id);
+        self.preparing_handoffs.retain(|_, &mut id| id != op_id);
+        self.dock.remove(op_id);
+    }
+
     fn allocate_id(&mut self) -> OpId {
         self.next_id += 1;
         self.next_id
     }
 
+    #[cfg(test)]
     pub(super) fn foreground_op_id(&self) -> Option<OpId> {
         self.foreground.as_ref().map(|op| op.op_id)
     }
@@ -108,13 +129,26 @@ impl Ops {
         self.background.get(&request_id).map(|op| op.op_id)
     }
 
-    pub(super) fn dialog_holds_keyboard(&self) -> bool {
-        let Some(op_id) = self.foreground_op_id() else {
-            return false;
-        };
+    fn is_open_dialog(&self, op_id: OpId) -> bool {
         self.dock.op(op_id).is_some_and(|op| {
             op.revealed() && op.spec.placement == Placement::Dialog && op.ended().is_none()
         })
+    }
+
+    pub(super) fn dialog_op_id(&self) -> Option<OpId> {
+        if let Some(fg) = &self.foreground
+            && self.is_open_dialog(fg.op_id)
+        {
+            return Some(fg.op_id);
+        }
+        self.preparing_dialogs
+            .iter()
+            .copied()
+            .find(|&op_id| self.is_open_dialog(op_id))
+    }
+
+    pub(super) fn dialog_holds_keyboard(&self) -> bool {
+        self.dialog_op_id().is_some()
     }
 
     fn request_for_op(&self, op_id: OpId) -> Option<OperationRequestId> {
@@ -243,7 +277,7 @@ pub(super) fn build_overlay(app: &App, frame: &mut Frame<'_, App>) -> Option<El>
 }
 
 pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
-    let op_id = app.transfer.ops.foreground_op_id()?;
+    let op_id = app.transfer.ops.dialog_op_id()?;
     let mut dialog = ProgressDialog::new(
         "progress",
         |app: &App| &app.transfer.ops.dock,
@@ -266,16 +300,83 @@ fn on_dock_intent(app: &mut App, intent: DockIntent, _: &mut Tx) {
 }
 
 fn on_dialog_intent(app: &mut App, intent: DockIntent) {
-    if let DockIntent::Cancel(op_id) = intent {
+    if let DockIntent::Cancel(op_id) = intent
+        && !super::cancel_preparing(app, op_id)
+    {
         app.transfer.ops.queued_cancels.push(op_id);
     }
 }
 
 pub(super) fn cancel_op(app: &mut App, op_id: OpId) {
+    if super::cancel_preparing(app, op_id) {
+        return;
+    }
     match app.transfer.ops.request_for_op(op_id) {
         Some(request_id) => app.browser.cancel_operation(request_id),
         None => app.browser.cancel_file_operation(),
     }
+}
+
+struct TransferSpec {
+    moving: bool,
+    info: String,
+    destination: String,
+    destination_description: String,
+    placement: Placement,
+    reveal_after: f64,
+}
+
+fn transfer_op_spec(spec: TransferSpec) -> OpSpec {
+    let (icon, title, cancel_label) = if spec.moving {
+        (IconName::Folder, tr("Moving items"), tr("Cancel moving"))
+    } else {
+        (IconName::Copy, tr("Copying items"), tr("Cancel copying"))
+    };
+    let mut op = OpSpec::new(icon, title, spec.info);
+    op.subtitle = Some(tr("Cancelling will not undo completed changes"));
+    op.destination = (!spec.destination.is_empty()).then_some(spec.destination);
+    op.destination_description =
+        (!spec.destination_description.is_empty()).then_some(spec.destination_description);
+    op.cancel_label = cancel_label;
+    op.transfer = true;
+    op.placement = spec.placement;
+    op.reveal_after = spec.reveal_after;
+    op
+}
+
+pub(super) fn start_preparing(
+    ops: &mut Ops,
+    moving: bool,
+    info: String,
+    destination: &Location,
+) -> OpId {
+    let op_id = ops.allocate_id();
+    let (destination_description, destination_label) = folder_destination_texts(destination);
+    let placement = if moving {
+        Placement::Dialog
+    } else {
+        Placement::Dock
+    };
+    let spec = transfer_op_spec(TransferSpec {
+        moving,
+        info,
+        destination: destination_label,
+        destination_description,
+        placement,
+        reveal_after: REVEAL_DELAY,
+    });
+    if moving {
+        ops.preparing_dialogs.push(op_id);
+    }
+    let mut tx = Tx::default();
+    ops.dock.start(op_id, spec, &mut tx);
+    ops.dock.progress(
+        op_id,
+        Sample::new(Progress::Transfer(TransferCounts::default())),
+        0.0,
+        &mut tx,
+    );
+    op_id
 }
 
 pub(super) fn on_transfer_started(app: &mut App, start: StartedTransfer, tx: &mut Tx) {
@@ -289,28 +390,35 @@ pub(super) fn on_transfer_started(app: &mut App, start: StartedTransfer, tx: &mu
     if docked.is_some() {
         super::chosen::forget_navigation(app);
     }
-    let op_id = app.transfer.ops.allocate_id();
+    let request_id = docked.or(start.request_id);
+    let handoff = request_id.and_then(|req_id| app.transfer.ops.take_preparing_handoff(req_id));
+    let handoff_revealed = handoff.is_some_and(|prep_id| {
+        app.transfer
+            .ops
+            .dock
+            .op(prep_id)
+            .is_some_and(|op| op.revealed())
+    });
+    let op_id = handoff.unwrap_or_else(|| app.transfer.ops.allocate_id());
     let placement = if docked.is_some() {
         Placement::Dock
     } else {
         Placement::Dialog
     };
-    let (icon, title, cancel_label) = if start.moving {
-        (IconName::Folder, tr("Moving items"), tr("Cancel moving"))
+    let reveal_after = if handoff_revealed {
+        0.0
     } else {
-        (IconName::Copy, tr("Copying items"), tr("Cancel copying"))
+        reveal_after((start.total > 0).then_some(start.total))
     };
-    let mut spec = OpSpec::new(icon, title, start.info);
-    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
-    spec.destination = (!start.destination.is_empty()).then_some(start.destination);
-    spec.destination_description =
-        (!start.destination_description.is_empty()).then_some(start.destination_description);
-    spec.cancel_label = cancel_label;
-    spec.transfer = true;
-    spec.placement = placement;
-    spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
+    let spec = transfer_op_spec(TransferSpec {
+        moving: start.moving,
+        info: start.info,
+        destination: start.destination,
+        destination_description: start.destination_description,
+        placement,
+        reveal_after,
+    });
 
-    let request_id = docked.or(start.request_id);
     let send_to = request_id.and_then(|req_id| app.transfer.ops.take_pending_send_to(req_id));
     if docked.is_none() {
         app.transfer.ops.finished_send_to = None;
