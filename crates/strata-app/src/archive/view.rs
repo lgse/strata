@@ -121,14 +121,14 @@ fn peek_button(look: &Look, key: &str, revealed: bool) -> El {
     } else {
         (IconName::Eye, tr("Show password"))
     };
-    IconButton::new(look.icon(icon))
+    let button = IconButton::new(look.icon(icon))
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(label)
         .on_press(super::toggle_reveal)
         .build(&look.accent_icon_kit())
-        .focusable(false)
-        .key(format!("{key}-reveal"))
+        .focus_ring(2.0, 0.0, look.kit.c.border_focus);
+    crate::buttons::on_return(format!("{key}-reveal"), button)
 }
 
 fn field_frame(look: &Look, inner: El, focused: bool, invalid: bool) -> El {

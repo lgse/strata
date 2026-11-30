@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-01
 title: "Mount authentication and passphrase dialogs make the Show/Hide password toggle unreachable by keyboard"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass2
@@ -68,3 +68,9 @@ In `Authentication required` and `Passphrase required` mount dialogs (used for S
 
 1. Remove `.focusable(false)` and `.no_focus_ring()` from `crates/strata-components/src/mount_prompts/view.rs:333-334` (preserving disabled non-focusability via `.disabled(disabled)` already set on line `326`), and ensure the reveal toggle renders an appropriate visible focus ring and activates on `Space` (while keeping `Return` submitting the default button or activating the focused reveal button cleanly per dialog key routing).
 2. Add a keyboard-tabbing test in `crates/strata-components/src/mount_prompts/` verifying `Tab` moves from `{dk}-secret` to `{dk}-reveal` and toggling reveals/hides the secret.
+
+## Resolution
+
+- Removed `.focusable(false)` and `.no_focus_ring()` from `{dk}-reveal` in `crates/strata-components/src/mount_prompts/view.rs`, adding a keyboard-only `.focus_ring(2.0, 0.0, kit.c.border_focus)` and `.press_on_return()` so `Tab` / `Shift+Tab` reaches the toggle (while disabled state still excludes it when Anonymous is selected) and `Space` / `Return` toggle visibility without submitting the dialog.
+- Applied the same keyboard focusability, focus ring, and Return activation (`buttons::on_return`) to the archive Extract password reveal button (`crates/strata-app/src/archive/view.rs`) and Compress password reveal buttons (`crates/strata-app/src/compress/view.rs`).
+- Added behavioral keyboard tests in `crates/strata-components/src/mount_prompts/tests.rs`, `crates/strata-app/src/archive/tests.rs`, and `crates/strata-app/src/compress/tests.rs` verifying `Tab` focus with visible focus ring, `Space` / `Return` toggling without dialog submission, and `Return` in the secret field still submitting cleanly.

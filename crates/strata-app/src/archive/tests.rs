@@ -233,8 +233,39 @@ fn encrypted_archive_prompts_validates_empty_reopens_on_wrong_password_and_extra
             ));
             assert!(!folder.path().join("protected.txt").exists());
 
-            // Correct password extracts protected.txt.
+            // Correct password extracts protected.txt; Tab reaches the reveal toggle first.
             type_text(&mut host, "secret");
+            let reveal_key = format!(
+                "{}-reveal",
+                super::view::password_key(
+                    host.app().archive.form.as_ref().expect("form").generation
+                )
+            );
+            press(&mut host, Key::Tab, Mods::default());
+            assert!(
+                host.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(reveal_key.as_str())
+                        && el.focused
+                        && el.focus_visible),
+                "Tab from Extract password field focuses reveal toggle with visible ring"
+            );
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.app().archive.form.as_ref().expect("form").revealed);
+            assert!(host.app().archive.open);
+            assert!(has_a11y_node(&host.tree(), "button", "Hide password"));
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(!host.app().archive.form.as_ref().expect("form").revealed);
+            assert!(host.app().archive.open);
+            assert!(has_a11y_node(&host.tree(), "button", "Show password"));
+            press(
+                &mut host,
+                Key::Tab,
+                Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
             press(&mut host, Key::Enter, Mods::default());
             let extracted = folder.path().join("protected.txt");
             assert!(
