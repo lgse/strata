@@ -383,8 +383,10 @@ fn spawn_device_mount(
             on_unmount_progress: None,
         },
     );
+    let activity = shell::begin_activity_later(window_later.clone(), tr("Connecting…"));
     glib::MainContext::default().spawn_local(async move {
         let result = mount.device.run(bound.operation()).await;
+        drop(activity);
         let outcome = bound.finish(result);
         finish_device_mount(window_later, mount, outcome);
     });
@@ -533,9 +535,24 @@ fn prompt_device_retry(
     });
 }
 
+pub(super) async fn run_foreign_mount_wait<Fut>(
+    window_later: WeakLater<App>,
+    wait: Fut,
+) -> ForeignVolumeWaitOutcome
+where
+    Fut: std::future::Future<Output = ForeignVolumeWaitOutcome>,
+{
+    let _activity = shell::begin_activity_later(window_later, tr("Connecting…"));
+    wait.await
+}
+
 fn await_foreign_mount(window_later: WeakLater<App>, mount: DeviceMount) {
     glib::MainContext::default().spawn_local(async move {
-        let outcome = mount.device.wait_for_foreign_mount(&mount.waited).await;
+        let outcome = run_foreign_mount_wait(
+            window_later.clone(),
+            mount.device.wait_for_foreign_mount(&mount.waited),
+        )
+        .await;
         let successor = foreign_wait_successor(outcome, &mount.waited);
         match foreign_volume_wait_follow_up(outcome, mount.attempt.already_waited, successor) {
             ForeignVolumeWaitFollowUp::Navigate => open_unlocked_identity(window_later, mount),

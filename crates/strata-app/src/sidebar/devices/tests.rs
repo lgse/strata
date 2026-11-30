@@ -33,15 +33,16 @@ use super::{
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
     probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
     release::{
-        DeviceIds, ReleaseKey, ReleaseKind, body_for_progress, clear_pending_for_test,
-        collect_all_browsers, decide_gio, device_matches, leave_device_across_all,
-        push_pending_for_test, refresh_all_sidebars, release_error_is_quiet,
+        DeviceIds, ReleaseKey, ReleaseKind, ReleaseTarget, begin_release_with, body_for_progress,
+        clear_pending_for_test, collect_all_browsers, decide_gio, device_matches,
+        leave_device_across_all, push_pending_for_test, refresh_all_sidebars,
+        release_error_is_quiet,
     },
     release_action, seed_for_test, seed_for_test_tx,
     unlock::{
         DeviceKeys, ForeignVolumeWaitFollowUp, ForeignVolumeWaitOutcome, UnlockSlotGuard,
         UnlockViewFollowUp, VolumeSuccessorKind, device_volume_mount_is_ready,
-        foreign_volume_wait_follow_up, unlock_view_follow_up,
+        foreign_volume_wait_follow_up, run_foreign_mount_wait, unlock_view_follow_up,
         volume_error_is_authentication_failure, volume_error_is_in_flight_mount,
     },
 };
@@ -2461,6 +2462,286 @@ fn cross_window_release_moves_unvisited_restored_and_background_tabs_off_device(
             let remaining = collect_all_browsers(win2.app());
             assert_eq!(remaining.len(), 1);
             assert!(Rc::ptr_eq(&remaining[0], &win2_browser));
+        },
+    );
+}
+
+struct AsyncSlot<T> {
+    inner: Rc<RefCell<(Option<T>, Option<std::task::Waker>)>>,
+}
+
+impl<T> Clone for AsyncSlot<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl<T> Default for AsyncSlot<T> {
+    fn default() -> Self {
+        Self {
+            inner: Rc::new(RefCell::new((None, None))),
+        }
+    }
+}
+
+impl<T> AsyncSlot<T> {
+    fn complete(&self, value: T) {
+        let waker = {
+            let mut state = self.inner.borrow_mut();
+            state.0 = Some(value);
+            state.1.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    async fn wait(self) -> T {
+        std::future::poll_fn(|cx| {
+            let mut state = self.inner.borrow_mut();
+            if let Some(value) = state.0.take() {
+                std::task::Poll::Ready(value)
+            } else {
+                state.1 = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+fn header_activity_in(tree: &Value) -> Option<&Value> {
+    let header = keyed(tree, "header")?;
+    keyed(header, shell::ACTIVITY_KEY)
+}
+
+fn assert_header_activity(host: &mut crate::host::offscreen::Offscreen, expected: &str) {
+    let tree = host.tree();
+    let spinner = header_activity_in(&tree)
+        .unwrap_or_else(|| panic!("expected header activity spinner ({expected}) in {tree}"));
+    assert_eq!(spinner["role"], "progress-indicator");
+    assert_eq!(spinner["name"], expected);
+    assert_eq!(spinner["description"], expected);
+    let help = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(shell::ACTIVITY_KEY))
+        .and_then(|el| el.help);
+    assert_eq!(help.as_deref(), Some(expected));
+}
+
+#[test]
+fn held_release_shows_header_activity_after_hide_sidebar_collapse_and_tab_switch() {
+    hosted(
+        MODULE,
+        "held_release_shows_header_activity_after_hide_sidebar_collapse_and_tab_switch",
+        |mut host| {
+            let root = fixture();
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(Location::local(root.path()))
+            }));
+            idle(&mut host);
+            assert!(header_activity_in(&host.tree()).is_none());
+
+            let gate: AsyncSlot<Result<(), glib::Error>> = AsyncSlot::default();
+            let release_gate = gate.clone();
+            let settled = Rc::new(Cell::new(false));
+            let settled_cb = Rc::clone(&settled);
+            let target = ReleaseTarget {
+                key: ReleaseKey {
+                    unix_device: Some("/dev/sdz1".to_owned()),
+                    uuid: Some("slow-usb-uuid".to_owned()),
+                    mount_root: None,
+                    display_name: "Slow USB".to_owned(),
+                },
+                kind: ReleaseKind::Eject,
+                unplug: true,
+                sync_root: None,
+                away_root: None,
+            };
+            host.runtime().update(move |app, tx| {
+                let started = begin_release_with(
+                    app,
+                    target,
+                    (
+                        Some(tx),
+                        Box::new(move || {
+                            settled_cb.set(true);
+                        }),
+                    ),
+                    move |_| release_gate.wait(),
+                );
+                assert!(started, "release should start");
+            });
+            idle(&mut host);
+            assert_header_activity(&mut host, "Writing to device…");
+
+            // Wait for the release progress overlay to appear, then click Hide.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    keyed(&h.tree(), "device-release-dialog").is_some()
+                }),
+                "release overlay should appear after the progress delay"
+            );
+            idle(&mut host);
+            click_key(&mut host, "device-release-primary", false);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    keyed(&h.tree(), "device-release-dialog").is_none()
+                }),
+                "Hide should dismiss the release overlay"
+            );
+            assert_header_activity(&mut host, "Writing to device…");
+
+            // Collapsing the sidebar to Rail and then Hidden keeps the header spinner visible.
+            for _ in 0..2 {
+                host.runtime().update(|app, tx| {
+                    let _ =
+                        crate::commands::run(app, "toggle-sidebar", crate::commands::On::Focus, tx);
+                });
+                idle(&mut host);
+                assert_header_activity(&mut host, "Writing to device…");
+            }
+
+            // Opening and switching to another tab keeps the window-scoped spinner visible.
+            let second_dir = fixture();
+            let second_loc = Location::local(second_dir.path());
+            host.runtime().update({
+                let second_loc = second_loc.clone();
+                move |app, tx| {
+                    let _ = shell::tabs::open(app, Some(second_loc), 1, tx);
+                }
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(second_loc.clone())
+            }));
+            idle(&mut host);
+            assert_header_activity(&mut host, "Writing to device…");
+
+            // Completing the release clears the header activity indicator.
+            gate.complete(Ok(()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    settled.get() && header_activity_in(&h.tree()).is_none()
+                }),
+                "header activity spinner should clear once the release completes"
+            );
+            clear_pending_for_test();
+        },
+    );
+}
+
+#[test]
+fn foreign_mount_wait_shows_connecting_header_activity_and_clears_on_outcome() {
+    hosted(
+        MODULE,
+        "foreign_mount_wait_shows_connecting_header_activity_and_clears_on_outcome",
+        |mut host| {
+            let root = fixture();
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(Location::local(root.path()))
+            }));
+            idle(&mut host);
+
+            for expected_outcome in [
+                ForeignVolumeWaitOutcome::Mounted,
+                ForeignVolumeWaitOutcome::StillLocked,
+            ] {
+                let gate: AsyncSlot<ForeignVolumeWaitOutcome> = AsyncSlot::default();
+                let wait_gate = gate.clone();
+                let observed = Rc::new(Cell::new(None));
+                let observed_cb = Rc::clone(&observed);
+                let window_later = shell::window_later(host.app()).downgrade();
+                glib::MainContext::default().spawn_local(async move {
+                    let outcome = run_foreign_mount_wait(window_later, wait_gate.wait()).await;
+                    observed_cb.set(Some(outcome));
+                });
+
+                assert!(
+                    host.run_until(PATIENCE, |h| header_activity_in(&h.tree()).is_some()),
+                    "header spinner should appear during foreign-mount wait ({expected_outcome:?})"
+                );
+                assert_header_activity(&mut host, "Connecting…");
+
+                gate.complete(expected_outcome);
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        observed.get() == Some(expected_outcome)
+                            && header_activity_in(&h.tree()).is_none()
+                    }),
+                    "header spinner should clear after foreign-mount wait resolves ({expected_outcome:?})"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn overlapping_header_activities_stay_visible_until_last_guard_drops_and_survive_window_close() {
+    hosted(
+        MODULE,
+        "overlapping_header_activities_stay_visible_until_last_guard_drops_and_survive_window_close",
+        |mut host| {
+            let root = fixture();
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(Location::local(root.path()))
+            }));
+            idle(&mut host);
+
+            let first = Rc::new(RefCell::new(None));
+            let second = Rc::new(RefCell::new(None));
+            host.runtime().update({
+                let first = Rc::clone(&first);
+                let second = Rc::clone(&second);
+                move |app, _| {
+                    *first.borrow_mut() = Some(shell::begin_activity(app, "Writing to device…"));
+                    *second.borrow_mut() = Some(shell::begin_activity(app, "Connecting…"));
+                }
+            });
+            idle(&mut host);
+            // Latest active description takes precedence.
+            assert_header_activity(&mut host, "Connecting…");
+
+            // Dropping the latest guard reveals the earlier still-active description.
+            second.borrow_mut().take();
+            idle(&mut host);
+            assert_header_activity(&mut host, "Writing to device…");
+
+            // Dropping the first while a newer guard is held keeps the newer one until it drops.
+            host.runtime().update({
+                let second = Rc::clone(&second);
+                move |app, _| {
+                    *second.borrow_mut() = Some(shell::begin_activity(app, "Connecting…"));
+                }
+            });
+            idle(&mut host);
+            assert_header_activity(&mut host, "Connecting…");
+            first.borrow_mut().take();
+            idle(&mut host);
+            assert_header_activity(&mut host, "Connecting…");
+            second.borrow_mut().take();
+            idle(&mut host);
+            assert!(header_activity_in(&host.tree()).is_none());
+
+            // Dropping a guard after its window closes must not panic or leak.
+            let leaked_past_close = Rc::new(RefCell::new(None));
+            host.runtime().update({
+                let leaked_past_close = Rc::clone(&leaked_past_close);
+                move |app, _| {
+                    *leaked_past_close.borrow_mut() =
+                        Some(shell::begin_activity(app, "Writing to device…"));
+                }
+            });
+            idle(&mut host);
+            assert_header_activity(&mut host, "Writing to device…");
+            drop(host);
+            drop(leaked_past_close.borrow_mut().take());
         },
     );
 }
