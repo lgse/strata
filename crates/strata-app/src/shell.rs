@@ -367,7 +367,7 @@ impl App {
             }
             launch::Initial::Reveal(request) => crate::application::open_reveal(self, request),
             launch::Initial::Unlock(target) => {
-                tabs::session::queue_present_start(self);
+                tabs::session::queue_clean_start(self);
                 crate::sidebar::unlock_argument::begin(self, target);
             }
         }

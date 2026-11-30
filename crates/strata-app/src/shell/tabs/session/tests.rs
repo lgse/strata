@@ -367,7 +367,7 @@ fn restoring_does_not_save_midway_and_empty_tabs_never_clobber_session() {
             host.runtime().update(|app, tx| {
                 let extra = tabs(app)[1];
                 close(app, extra, tx);
-                restore_session(app, restored, tx);
+                assert!(restore_session(app, restored, tx));
             });
             assert_eq!(tabs(host.app()).len(), 3);
             assert_eq!(
@@ -536,6 +536,61 @@ fn unsupported_session_version_is_refused_and_overwritten_with_version_one() {
             assert_eq!(
                 raw.get("version").and_then(toml::Value::as_integer),
                 Some(1)
+            );
+        },
+    );
+}
+
+#[test]
+fn plain_start_with_open_modal_falls_back_to_default_folder_without_stealing_modal_focus() {
+    in_own_process(
+        &format!(
+            "{MODULE}::plain_start_with_open_modal_falls_back_to_default_folder_without_stealing_modal_focus"
+        ),
+        &[],
+        || {
+            let root = strata_core::storage::config_directory().join("modal-fallback-root");
+            let folders = make_folders(&root, &["saved-a", "saved-b", "default"]);
+            let default_dir = Location::local(&folders[2]);
+            write_settings(&format!(
+                "restore_tabs = true\ndefault_directory = {:?}\n",
+                folders[2].to_string_lossy()
+            ));
+            seed_session(
+                &[Location::local(&folders[0]), Location::local(&folders[1])],
+                1,
+            );
+
+            let settings = startup::load_settings();
+            let Initial::Plain(Some(restored)) =
+                launch::initial(None, &settings).expect("plain launch")
+            else {
+                panic!("expected restored session");
+            };
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, settings);
+
+            host.runtime().update(|app, _| {
+                crate::error_dialog::show(
+                    app,
+                    crate::error_dialog::Error::new("Startup notice", "Modal already open"),
+                );
+            });
+            idle(&mut host);
+            assert!(shell::modal_open(host.app()));
+
+            act(&mut host, |app, tx| {
+                super::start_plain(app, Some(restored), tx);
+            });
+
+            wait_locations(&mut host, &[Some(default_dir)]);
+            assert_eq!(tabs(host.app()).len(), 1);
+            assert!(host.app().sidebar.is_started());
+            assert!(shell::modal_open(host.app()));
+            assert_ne!(
+                focused_key(&mut host).as_deref(),
+                shell::view_focus(host.app()),
+                "fallback startup must not steal focus from the open modal"
             );
         },
     );
