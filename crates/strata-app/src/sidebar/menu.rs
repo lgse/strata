@@ -76,6 +76,12 @@ pub(super) const EMPTY_TRASH: MenuRow = MenuRow {
 pub(super) const UNLOCK: MenuRow = MenuRow::new("device-unlock", "Unlock", IconName::Lock);
 pub(super) const LOCK: MenuRow = MenuRow::new("device-lock", "Lock", IconName::Unlock);
 pub(super) const MOUNT: MenuRow = MenuRow::new("device-mount", "Mount", IconName::Drive);
+pub(super) const FORMAT: MenuRow = MenuRow {
+    danger: true,
+    ..MenuRow::new("device-format", "Format…", IconName::Shredder)
+};
+pub(super) const SET_LABEL: MenuRow =
+    MenuRow::new("device-set-label", "Set label…", IconName::Rename);
 pub(super) const EJECT: MenuRow = MenuRow::new("device-eject", "Eject", IconName::Eject);
 pub(super) const UNMOUNT: MenuRow = MenuRow::new("device-unmount", "Unmount", IconName::Eject);
 pub(super) const DISCONNECT: MenuRow = MenuRow {
@@ -142,7 +148,13 @@ pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuR
     if info.can_mount && info.root.is_none() && info.lock != Some(LockState::Locked) {
         actions.push(MOUNT);
     }
-    if info.root.is_some() {
+    if info.can_format {
+        actions.push(FORMAT);
+    }
+    if info.can_label {
+        actions.push(SET_LABEL);
+    }
+    if info.has_properties {
         actions.push(PROPERTIES);
     }
     if !actions.is_empty() {
@@ -165,8 +177,15 @@ pub(super) fn model(row: &Row, trash: Contents) -> MenuModel {
 
 /// What a menu was opened on: a place/pin row, or a device row.
 enum Target {
-    Place { item: ItemId, location: Location },
-    Device { id: String, root: Option<Location> },
+    Place {
+        item: ItemId,
+        location: Location,
+    },
+    Device {
+        id: String,
+        root: Option<Location>,
+        network: bool,
+    },
 }
 
 pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx: &mut Tx) -> bool {
@@ -184,6 +203,7 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
                 Target::Device {
                     id: info.id,
                     root: info.root,
+                    network: info.network,
                 },
                 false,
             )
@@ -296,11 +316,18 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
                 commands::run(app, &action, On::Place(location.clone()), tx);
             }
         }
-        Target::Device { id, root } => chosen_device(app, (id, root.as_ref()), &action, tx),
+        Target::Device { id, root, network } => {
+            chosen_device(app, (id, root.as_ref(), *network), &action, tx);
+        }
     }
 }
 
-fn chosen_device(app: &mut App, (id, root): (&str, Option<&Location>), action: &str, tx: &mut Tx) {
+fn chosen_device(
+    app: &mut App,
+    (id, root, network): (&str, Option<&Location>, bool),
+    action: &str,
+    tx: &mut Tx,
+) {
     match action {
         action if action == OPEN_IN_TAB.id => {
             if let Some(root) = root {
@@ -308,10 +335,16 @@ fn chosen_device(app: &mut App, (id, root): (&str, Option<&Location>), action: &
             }
         }
         action if action == PROPERTIES.id => {
-            if let Some(root) = root {
-                commands::run(app, PROPERTIES.id, On::Place(root.clone()), tx);
+            if network {
+                if let Some(root) = root {
+                    commands::run(app, PROPERTIES.id, On::Place(root.clone()), tx);
+                }
+            } else {
+                devices::open_properties(app, id, tx);
             }
         }
+        action if action == SET_LABEL.id => devices::open_set_label(app, id, tx),
+        action if action == FORMAT.id => devices::open_format(app, id, tx),
         action if action == UNLOCK.id => devices::unlock(app, id),
         action if action == LOCK.id => devices::lock(app, id),
         action if action == MOUNT.id => devices::mount(app, id),

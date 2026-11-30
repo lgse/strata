@@ -277,6 +277,14 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     if sync_width && step == Step::Hidden {
         leave_hidden_sidebar(app, tx);
     }
+    devices::redress(app);
+}
+
+/// Refreshes sidebar device display names (e.g. after updating Strata device labels).
+pub(crate) fn redress_devices(app: &mut App) {
+    if app.sidebar.started {
+        devices::redress(app);
+    }
 }
 
 /// Rebuilds the active tab's sidebar rows when sidebar settings changed while it is shown.

@@ -55,6 +55,9 @@ pub(super) struct DeviceMenuInfo {
     pub(super) lock: Option<LockState>,
     pub(super) release: Option<MediaRelease>,
     pub(super) can_mount: bool,
+    pub(super) can_format: bool,
+    pub(super) can_label: bool,
+    pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) pending: bool,
 }
@@ -109,6 +112,9 @@ impl Devices {
             lock: seen.lock,
             release: seen.release,
             can_mount: seen.can_mount,
+            can_format: seen.can_format,
+            can_label: seen.has_properties && seen.label_id.is_some(),
+            has_properties: seen.has_properties,
             network: seen.network,
             pending: release::is_pending(&seen.ids),
         })
@@ -172,13 +178,9 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
 pub(super) fn display_name(label_id: Option<&str>, name: &str, labels: &Labels) -> String {
     label_id
         .and_then(|id| labels.get(id))
-        .filter(|label| is_shown_label(label))
+        .filter(|label| crate::device_labels::is_shown_label(label))
         .cloned()
         .unwrap_or_else(|| name.to_owned())
-}
-
-fn is_shown_label(label: &str) -> bool {
-    !label.trim().is_empty() && label.chars().count() <= 255 && !label.chars().any(char::is_control)
 }
 
 fn place_row(seen: &Seen) -> Option<places::Row> {
@@ -438,6 +440,87 @@ async fn release_mount_media(
             mount
                 .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
+        }
+    }
+}
+
+/// Opens Drive Properties for a non-network device row.
+pub(super) fn open_properties(app: &mut App, id: &str, tx: &mut Tx) {
+    let Some(seen) = app.sidebar.devices.find(id).cloned() else {
+        return;
+    };
+    if !seen.has_properties {
+        return;
+    }
+    let Some(target) = drive_target_for(&seen) else {
+        return;
+    };
+    let release_action = seen.release.map(|action| {
+        let id = id.to_owned();
+        let label = match action {
+            MediaRelease::EjectVolume | MediaRelease::EjectMount => "Eject",
+            MediaRelease::UnmountMount => "Unmount",
+        };
+        crate::drive_dialogs::PropertiesRelease {
+            label,
+            run: Rc::new(move |app, tx| release(app, &id, tx)),
+        }
+    });
+    crate::drive_dialogs::open_properties(app, target, release_action, tx);
+}
+
+/// Opens the Set label… dialog for a device row with a label identity.
+pub(super) fn open_set_label(app: &mut App, id: &str, tx: &mut Tx) {
+    let Some(seen) = app.sidebar.devices.find(id).cloned() else {
+        return;
+    };
+    if !seen.has_properties || seen.label_id.is_none() {
+        return;
+    }
+    let Some(target) = drive_target_for(&seen) else {
+        return;
+    };
+    crate::drive_dialogs::open_set_label(app, target, tx);
+}
+
+/// Opens Format Drive for an eligible removable volume row.
+pub(super) fn open_format(app: &mut App, id: &str, tx: &mut Tx) {
+    let Some(seen) = app.sidebar.devices.find(id).cloned() else {
+        return;
+    };
+    if !seen.can_format {
+        return;
+    }
+    let Some(target) = drive_target_for(&seen) else {
+        return;
+    };
+    crate::drive_dialogs::open_format(app, target, tx);
+}
+
+fn drive_target_for(seen: &Seen) -> Option<crate::drive_dialogs::DriveTarget> {
+    use crate::drive_dialogs::DriveTarget;
+    match &seen.source {
+        Source::Volume(volume) => Some(DriveTarget::from_volume(volume, seen.label_id.clone())),
+        Source::Mount(mount) => Some(DriveTarget::from_mount(mount, seen.label_id.clone())),
+        Source::PasswordDrive(_) => None,
+        #[cfg(test)]
+        Source::Synthetic | Source::SyntheticObserved { .. } => {
+            let mount_root = seen
+                .root
+                .as_ref()
+                .map(strata_fs::adapters::gio_file_for_location);
+            Some(DriveTarget {
+                name: seen.name.clone(),
+                label_id: seen.label_id.clone(),
+                block_device: seen
+                    .ids
+                    .unix_device
+                    .as_deref()
+                    .map(std::path::PathBuf::from),
+                mount_root,
+                eligible_format: seen.can_format,
+                volume: None,
+            })
         }
     }
 }

@@ -304,7 +304,8 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
     let stacked = crate::transfer::dialog_open(app)
         || conflict_dialog::is_open(app)
         || app.settings_dialog.dialog_open()
-        || drop_dialog::is_open(app);
+        || drop_dialog::is_open(app)
+        || crate::drive_dialogs::is_open(app);
     let built = StrataDialog::new("error", error.title.clone(), close)
         .open(dialog.open)
         .stacked(stacked)

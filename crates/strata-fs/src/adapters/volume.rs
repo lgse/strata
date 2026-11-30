@@ -373,3 +373,21 @@ pub fn block_device_is_exclusively_held(unix_device: &str) -> bool {
         .err()
         .is_some_and(|error| error.raw_os_error() == Some(libc::EBUSY))
 }
+
+/// Total and available bytes for a mounted path, or `None` when the
+/// filesystem does not report capacity.
+pub fn filesystem_usage(path: &Path) -> Option<(u64, u64)> {
+    let stat = rustix::fs::statvfs(path).ok()?;
+    if stat.f_blocks == 0 {
+        return None;
+    }
+    let block = if stat.f_frsize > 0 {
+        stat.f_frsize
+    } else {
+        stat.f_bsize.max(1)
+    };
+    Some((
+        stat.f_blocks.saturating_mul(block),
+        stat.f_bavail.saturating_mul(block),
+    ))
+}

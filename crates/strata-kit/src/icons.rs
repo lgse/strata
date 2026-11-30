@@ -161,6 +161,8 @@ icon_names! {
     Unpin = "unpin" => line!(r#"<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5v4"/><path d="M2.5 2.5l11 11"/>"#),
     Trash = "trash" => line!(r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l0.7 9h5.6l0.7-9"/>"#),
     TrashFull = "trash_full" => line!(r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l0.7 9h5.6l0.7-9"/><path d="M6.8 7v4.5M9.2 7v4.5"/>"#),
+    /// Formatting or erasing a drive.
+    Shredder = "shredder" => line!(r#"<path d="M2.5 8.5h11M4 8.5V3h6l2 2v3.5M5 11v2.5M8 11v2.5M11 11v2.5"/>"#),
     /// A drag handle for reordering (C8 pins, C4 headings).
     Grip = "grip" => line!(r#"<circle cx="6" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="10" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="6" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="6" cy="12" r="0.9" fill="currentColor" stroke="none"/><circle cx="10" cy="12" r="0.9" fill="currentColor" stroke="none"/>"#),
 

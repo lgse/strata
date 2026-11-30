@@ -48,7 +48,10 @@ mod conflict_dialog;
 mod connect_server;
 mod custom_actions;
 mod customize;
+mod device_labels;
 mod dnd;
+mod drive_dialogs;
+mod drive_ops;
 mod drop_dialog;
 mod error_dialog;
 mod file_providers;
@@ -59,6 +62,7 @@ mod leftovers;
 mod list;
 mod location;
 mod menus;
+mod missing_tools;
 mod motion;
 mod mount_prompts;
 mod new_item;
@@ -135,6 +139,7 @@ slots::parts! {
     terminal: terminal::Terminal,
     preview: preview::Preview,
     properties: properties::Properties,
+    drive_dialogs: drive_dialogs::DriveDialogs,
     settings_dialog: settings_dialog::SettingsDialog,
     portal_offer: portal_offer::PortalOffer,
     dnd: dnd::Dnd,

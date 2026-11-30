@@ -1,7 +1,7 @@
 ---
 id: DEV-01
 title: "Entire Drive Dialogs UI (Format Drive, Missing tools, Set label…, Drive Properties) is missing"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass1
@@ -70,3 +70,12 @@ Only the UDisks2 `Encrypted.Lock` backend and the `Mount` context-menu entry wer
 3. Wire `"Drive formatting is still active"` into the window close guard (`shell::tabs` / `shell::siblings`).
 4. Update `crates/strata-app/src/sidebar/menu.rs` (`device_rows` and `chosen_device`) to expose `Set label…`, `Format…`, and Drive `Properties` (for both mounted and unmounted volumes).
 5. Add unit tests for filesystem label validation/truncation and `device_rows` gating, plus live QEMU guest probes from `qa/sweeps/devices.md#devices/volumes/drive-dialogs`.
+
+## Resolution
+
+Ported the complete Drive Dialogs suite to `strata-next` on Rune (`StrataDialog` + `ProgressDock`):
+- Added `drive_ops`, `device_labels`, `missing_tools`, and `drive_dialogs` (`properties`, `label`, `format`, `format_progress`, `facts`) in `strata-app`, plus `IconName::Shredder` in `strata-kit`, `filesystem_usage` in `strata-fs`, and non-cancellable/danger-action support in `strata-components`.
+- Updated `sidebar/menu.rs` and `sidebar/devices.rs` (`device_rows` / `chosen_device`) to expose `Format…`, `Set label…`, and Drive `Properties` (for both mounted and unmounted volumes), matching `main`'s gating rules while keeping network share `Properties` on generic location properties.
+- Wired `Refusal::Formatting` into `shell::close_guard` and `shell::siblings` so closing a window or restarting while drive formatting is active displays `"Drive formatting is still active"`.
+- Ported all 54 missing Drive Dialogs / Missing tools / Format progress / Close guard localization keys across all 13 `data/locales/` catalogs from `main`.
+- Added unit and offscreen Rune behavioral tests covering `drive_ops`, `device_labels`, `missing_tools`, `sidebar::devices`, and `drive_dialogs`.

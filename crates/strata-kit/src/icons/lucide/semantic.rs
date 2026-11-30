@@ -41,6 +41,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::Unpin => i::STRATA_PIN,
         IconName::Trash => i::STRATA_TRASH,
         IconName::TrashFull => i::STRATA_TRASH,
+        IconName::Shredder => i::STRATA_SHREDDER,
         IconName::Grip => i::STRATA_KIT_GRIP_VERTICAL,
 
         // Navigation.
