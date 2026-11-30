@@ -41,9 +41,9 @@ pub(crate) use held::{held_modifiers, modifiers};
 pub(crate) use preferences::set_system_dark;
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
-    follow_another_window, follow_look, follow_look_tx, language_restart_required, reload_omarchy,
-    resync_column_sorts, sync_default_preferences, sync_folder_sorts, sync_freshness,
-    sync_live_preferences, themes,
+    adopt_custom_themes, follow_another_window, follow_look, follow_look_tx,
+    language_restart_required, reload_custom_themes, reload_omarchy, resync_column_sorts,
+    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences, themes,
 };
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{live_update_preferences, share_settings, window_id, window_later};

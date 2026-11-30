@@ -12,7 +12,7 @@ use super::{App, Window, preferences, shown_view};
 use crate::{
     settings::Saved,
     slots::{Later, View},
-    theme::{LookContext, ThemeEngine},
+    theme::{CustomThemeSnapshot, LookContext, ThemeEngine},
 };
 
 pub(super) struct PowerMonitorGuard {
@@ -159,12 +159,15 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
+    let followed = app.window.settings.follow();
     let reload_custom = app.window.settings.take_custom_themes_reload();
     if reload_custom {
         app.window.themes.ensure_custom_watch();
-        app.window.themes.reload_custom();
+        app.window
+            .themes
+            .reload_custom(app.window.settings.preferences());
     }
-    if !app.window.settings.follow() && !reload_custom {
+    if !followed && !reload_custom {
         return false;
     }
     tracing::trace!(
@@ -218,6 +221,20 @@ pub(crate) fn themes(app: &App) -> &ThemeEngine {
 pub(crate) fn set_system_dark(app: &mut App, dark: Option<bool>) {
     app.window.themes.override_system_dark(dark);
     follow_look(app);
+}
+
+pub(crate) fn reload_custom_themes(app: &mut App) -> bool {
+    let Window {
+        themes, settings, ..
+    } = &mut app.window;
+    themes.reload_custom(settings.preferences())
+}
+
+pub(crate) fn adopt_custom_themes(app: &mut App, snapshot: CustomThemeSnapshot) -> bool {
+    let Window {
+        themes, settings, ..
+    } = &mut app.window;
+    themes.adopt_custom_themes(settings.preferences(), snapshot)
 }
 
 pub(crate) fn reload_omarchy(app: &mut App) -> bool {

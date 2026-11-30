@@ -544,7 +544,7 @@ fn finish_save(
     if generation != app.settings_dialog.theme_editor.save_generation {
         if outcome.is_ok() {
             app.window.themes_mut().ensure_custom_watch();
-            if app.window.themes_mut().reload_custom() {
+            if shell::reload_custom_themes(app) {
                 shell::follow_look_tx(app, tx);
             }
             shell::saved(app).notify_custom_themes_changed();
@@ -556,7 +556,7 @@ fn finish_save(
     match outcome {
         Ok(id) => {
             app.window.themes_mut().ensure_custom_watch();
-            app.window.themes_mut().reload_custom();
+            shell::reload_custom_themes(app);
             app.settings_dialog.theme_editor.preview_generation = None;
             shell::saved(app).clear_theme_preview();
             shell::saved(app).notify_custom_themes_changed();
@@ -634,7 +634,7 @@ fn finish_delete(app: &mut App, confirm: DeleteConfirm, outcome: std::io::Result
             {
                 dismiss(app, tx);
             }
-            app.window.themes_mut().reload_custom();
+            shell::reload_custom_themes(app);
             shell::saved(app).notify_custom_themes_changed();
             let active_removed = shell::preferences(app).theme == confirm.id
                 && shell::themes(app).library().get(&confirm.id).is_none();
