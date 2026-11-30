@@ -1598,5 +1598,6 @@
   "Volume label (optional)": "Nhãn phân vùng (không bắt buộc)",
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Hãy đợi định dạng xong trước khi đóng cửa sổ này. Không rút ổ đĩa.",
   "unknown device": "thiết bị không xác định",
-  "unknown size": "không rõ dung lượng"
+  "unknown size": "không rõ dung lượng",
+  "Discard": "Loại bỏ"
 }

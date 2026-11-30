@@ -1598,5 +1598,6 @@
   "Volume label (optional)": "Kötetcímke (nem kötelező)",
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Várjon, amíg a formázás befejeződik, mielőtt bezárja ezt az ablakot. Ne távolítsa el a meghajtót.",
   "unknown device": "ismeretlen eszköz",
-  "unknown size": "ismeretlen méret"
+  "unknown size": "ismeretlen méret",
+  "Discard": "Elvetés"
 }

@@ -184,6 +184,7 @@ fn apply_transfer_choice(
         ConflictChoice::Replace => TransferConflict::ReplaceExisting,
         ConflictChoice::Merge => TransferConflict::Merge,
         ConflictChoice::KeepBoth => TransferConflict::KeepBoth,
+        ConflictChoice::Discard => unreachable!("discard is not offered for transfer conflicts"),
     };
     accepted.push(current.clone().paste_item(conflict));
     if !apply_to_all {
@@ -265,6 +266,7 @@ pub(super) fn resolve(
         replace: collision.kinds.replaceable,
         keep_both: true,
         merge: allow_merge,
+        discard: false,
         focus: plan.focus,
     };
     conflict_dialog::prompt(

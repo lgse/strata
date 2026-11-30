@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Xóa %{name}",
   "Duplicate %{name}": "Nhân bản %{name}",
   "Edit %{name}": "Sửa %{name}",
-  "Export %{name}": "Xuất %{name}"
+  "Export %{name}": "Xuất %{name}",
+  "Discard removes this step from undo history without changing any files.": "Loại bỏ sẽ xóa bước này khỏi lịch sử hoàn tác mà không thay đổi bất kỳ tệp nào.",
+  "Discard removes this step from redo history without changing any files.": "Loại bỏ sẽ xóa bước này khỏi lịch sử làm lại mà không thay đổi bất kỳ tệp nào."
 }

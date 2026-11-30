@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Удалить %{name}",
   "Duplicate %{name}": "Создать копию %{name}",
   "Edit %{name}": "Изменить %{name}",
-  "Export %{name}": "Экспортировать %{name}"
+  "Export %{name}": "Экспортировать %{name}",
+  "Discard removes this step from undo history without changing any files.": "«Отбросить» удалит этот шаг из истории отмены, не изменяя файлы.",
+  "Discard removes this step from redo history without changing any files.": "«Отбросить» удалит этот шаг из истории повтора, не изменяя файлы."
 }

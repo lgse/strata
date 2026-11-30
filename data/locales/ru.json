@@ -1598,5 +1598,6 @@
   "Volume label (optional)": "Метка тома (необязательно)",
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Дождитесь завершения форматирования перед закрытием окна. Не отключайте диск.",
   "unknown device": "неизвестное устройство",
-  "unknown size": "размер неизвестен"
+  "unknown size": "размер неизвестен",
+  "Discard": "Отбросить"
 }

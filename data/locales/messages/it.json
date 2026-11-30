@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Elimina %{name}",
   "Duplicate %{name}": "Duplica %{name}",
   "Edit %{name}": "Modifica %{name}",
-  "Export %{name}": "Esporta %{name}"
+  "Export %{name}": "Esporta %{name}",
+  "Discard removes this step from undo history without changing any files.": "Scarta rimuove questo passaggio dalla cronologia di annullamento senza modificare alcun file.",
+  "Discard removes this step from redo history without changing any files.": "Scarta rimuove questo passaggio dalla cronologia di ripetizione senza modificare alcun file."
 }

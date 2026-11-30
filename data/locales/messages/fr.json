@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Supprimer %{name}",
   "Duplicate %{name}": "Dupliquer %{name}",
   "Edit %{name}": "Modifier %{name}",
-  "Export %{name}": "Exporter %{name}"
+  "Export %{name}": "Exporter %{name}",
+  "Discard removes this step from undo history without changing any files.": "Abandonner retire cette étape de l’historique d’annulation sans modifier aucun fichier.",
+  "Discard removes this step from redo history without changing any files.": "Abandonner retire cette étape de l’historique de rétablissement sans modifier aucun fichier."
 }

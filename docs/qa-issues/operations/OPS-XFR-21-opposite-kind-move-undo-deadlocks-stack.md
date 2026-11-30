@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-21
 title: "Move undo/redo where every item collides with an opposite-kind item deadlocks the undo stack"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -72,3 +72,10 @@ When undoing or redoing a move where every remaining item collides with an oppos
 
 - When `!applicable` and `!collision.kinds.replaceable` (zero items can possibly replay), offer an explicit **Discard** (or **Skip & discard**) action alongside **Cancel** in `resolve_replay_collisions` (`crates/strata-app/src/undo.rs:264-299`) that calls `pending.replay.discard(&app.browser)` to pop the unresolvable entry and unblock older undo history.
 - Add a regression unit test in `crates/strata-app/src/undo/tests.rs` verifying that an opposite-kind move collision can be discarded so a preceding undo entry executes on the next `Ctrl+Z`.
+
+## Resolution
+
+- Added `ConflictChoice::Discard` and `ConflictActions::discard` in `crates/strata-app/src/conflict_dialog.rs` so conflict prompts can expose a neutral **Discard** button alongside **Cancel** (keeping initial focus on **Cancel**).
+- Replaced `replay_prompt_visibility` with `replay_prompt_options` in `crates/strata-app/src/undo/replay.rs`: when zero items in a move undo/redo can replay (`!applicable && !replace`), the prompt offers **Discard** alongside **Cancel** and appends a localized note explaining that **Discard** removes the step from undo/redo history without changing files on disk.
+- Handled `ConflictChoice::Discard` in `resolve_replay_collisions` (`crates/strata-app/src/undo.rs`) by calling `pending.replay.discard(&app.browser)`, popping the unresolvable undo or redo entry so earlier/later history is unblocked while **Cancel** leaves the entry and disk untouched.
+- Added localized **Discard** button and undo/redo history explanation strings across all 13 locales under `data/locales/`, and added regression tests in `crates/strata-app/src/undo/tests.rs` and `crates/strata-app/src/conflict_dialog/tests.rs`.

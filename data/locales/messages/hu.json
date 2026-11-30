@@ -1155,5 +1155,7 @@
   "Delete %{name}": "%{name} törlése",
   "Duplicate %{name}": "%{name} kettőzése",
   "Edit %{name}": "%{name} szerkesztése",
-  "Export %{name}": "%{name} exportálása"
+  "Export %{name}": "%{name} exportálása",
+  "Discard removes this step from undo history without changing any files.": "Az Elvetés eltávolítja ezt a lépést a visszavonási előzményekből a fájlok módosítása nélkül.",
+  "Discard removes this step from redo history without changing any files.": "Az Elvetés eltávolítja ezt a lépést az ismétlési előzményekből a fájlok módosítása nélkül."
 }

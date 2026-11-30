@@ -1155,5 +1155,7 @@
   "Delete %{name}": "%{name} löschen",
   "Duplicate %{name}": "%{name} duplizieren",
   "Edit %{name}": "%{name} bearbeiten",
-  "Export %{name}": "%{name} exportieren"
+  "Export %{name}": "%{name} exportieren",
+  "Discard removes this step from undo history without changing any files.": "Verwerfen entfernt diesen Schritt aus dem Rückgängig-Verlauf, ohne Dateien zu ändern.",
+  "Discard removes this step from redo history without changing any files.": "Verwerfen entfernt diesen Schritt aus dem Wiederholen-Verlauf, ohne Dateien zu ändern."
 }

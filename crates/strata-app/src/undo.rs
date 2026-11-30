@@ -17,7 +17,7 @@ use strata_fs::{
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Stage},
-    conflict_dialog::{self, ConflictActions, ConflictPrompt},
+    conflict_dialog::{self, ConflictActions, ConflictChoice, ConflictPrompt},
     slots::{Frame, Later, Part, Place, Setup},
 };
 
@@ -25,7 +25,7 @@ mod replay;
 
 use replay::{
     GroupReplay, PendingReplay, Replay, Sorted, found, replay_conflict_explanation,
-    replay_destination, replay_prompt_visibility,
+    replay_destination, replay_prompt_options,
 };
 
 pub(crate) struct Undo {
@@ -285,22 +285,26 @@ fn resolve_replay_collisions(app: &mut App, mut pending: PendingReplay) {
     let collision = pending.collisions.remove(0);
     let redo = pending.replay.redo;
     let name = replay_destination(&collision.record, redo).display_name();
-    let explanation = replay_conflict_explanation(&collision, redo);
-    let (apply_to_all_visible, skip_visible) =
-        replay_prompt_visibility(&pending.collisions, pending.accepted.len());
+    let options = replay_prompt_options(&collision, &pending.collisions, pending.accepted.len());
+    let explanation = replay_conflict_explanation(&collision, redo, options.discard);
     conflict_dialog::prompt(
         app,
         ConflictPrompt {
             name,
             explanation,
-            apply_to_all_visible,
-            skip_visible,
+            apply_to_all_visible: options.apply_to_all,
+            skip_visible: options.skip,
             actions: ConflictActions {
-                replace: collision.kinds.replaceable,
+                replace: options.replace,
+                discard: options.discard,
                 ..ConflictActions::default()
             },
         },
         move |app, choice, apply_to_all| {
+            if choice == ConflictChoice::Discard {
+                pending.replay.discard(&app.browser);
+                return;
+            }
             let next = pending
                 .clone()
                 .apply_choice(&collision, choice, apply_to_all);

@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Eliminar %{name}",
   "Duplicate %{name}": "Duplicar %{name}",
   "Edit %{name}": "Editar %{name}",
-  "Export %{name}": "Exportar %{name}"
+  "Export %{name}": "Exportar %{name}",
+  "Discard removes this step from undo history without changing any files.": "Descartar elimina este paso del historial de deshacer sin modificar ningún archivo.",
+  "Discard removes this step from redo history without changing any files.": "Descartar elimina este paso del historial de rehacer sin modificar ningún archivo."
 }
