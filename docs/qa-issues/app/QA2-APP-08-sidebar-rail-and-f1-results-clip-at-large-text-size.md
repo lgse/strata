@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-08
 title: "Collapsed sidebar rail stays 32px wide (slicing icons) and F1 results collapse to half a line at large text_size"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass2
@@ -75,3 +75,9 @@ At large `text_size` values (`32`–`48`), two core chrome layouts break: the co
   - Replace fixed `.h(look.frame.control)` on compact category pills with `.min_h(look.frame.control)` + vertical padding so pill text never slices vertically.
   - Cap the combined non-results chrome (or allow single-line horizontal scroll / tighter cap on the compact category strip and bottom note) so `shortcuts-results` always retains meaningful minimum height at `text_size=32`/`48`.
 - Add layout tests at `text_size=48` verifying `rail_width >= look.icon_size.sm + 2 * ROW_INSET` and that `shortcuts-results` height comfortably displays at least one full shortcut row + key chip.
+
+## Resolution
+
+- **Sidebar rail width**: Already fixed on `strata-next` by `ffb7f4d72` (`QA2-DEV-03`), which replaced the fixed `ICON_BOX` constant in `strata_kit::slots::sidebar::rail_width` with `icon_box(look) + 2.0 * (ROW_INSET + look.space.xs)` (keeping `32 px` at default `text_size = 13` while scaling cleanly through `text_size = 32` and `48`). Extended the slot and sidebar rail tests to include `text_size = 32` alongside `8, 13, 25, 38, 48`.
+- **F1 Shortcut Reference**: Updated `crates/strata-components/src/footer/reference/view.rs` so compact category pills use `.min_h(look.frame.control)` + vertical padding on a single horizontally scrollable row (`scroll_x`), added `on_focus_change` scroll-into-view for keyboard navigation across off-screen pills, and changed the bottom hint note to a single horizontally scrollable line (`scroll_x`) so `shortcuts-results` retains full space for section headings, shortcut rows, and key chips at `text_size = 32` and `48` without altering default `text_size = 13` layout.
+- Added offscreen Rune tests in `crates/strata-components/src/footer/reference/tests.rs` verifying unclipped compact pills, single-line note, fully visible first shortcut row + keycap at `text_size = 13`, `32`, and `48` in `1200×760`, and keyboard roving/activation across off-screen compact category pills at `text_size = 48`.

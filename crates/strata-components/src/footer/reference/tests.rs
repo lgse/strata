@@ -500,6 +500,7 @@ struct ScrollHost {
     data: ShortcutData,
     keys: ReferenceKeys,
     look: Look,
+    viewport: (f32, f32),
     views: Cell<usize>,
     passed_keys: Vec<KeyEvent>,
 }
@@ -542,7 +543,7 @@ fn scroll_host_view(s: &ScrollHost, _cx: &mut Cx<ScrollHost>) -> El {
     .keys(s.keys.clone())
     .reduced_motion(true)
     .build(s, &s.look, &mut layer);
-    rune_kit::root(col().size(1200.0, 800.0), layer)
+    rune_kit::root(col().size(s.viewport.0, s.viewport.1), layer)
 }
 
 fn mounted_reference() -> Runtime<ScrollHost> {
@@ -557,6 +558,7 @@ fn mounted_reference_with_keys(keys: ReferenceKeys) -> Runtime<ScrollHost> {
         data: long_data(),
         keys,
         look: Look::fallback(false),
+        viewport: (1200.0, 800.0),
         views: Cell::new(0),
         passed_keys: Vec::new(),
     };
@@ -835,5 +837,236 @@ fn composing_in_search_yields_escape_tilde_and_scroll_until_composition_ends() {
     assert!(
         !rt.state.reference.is_open(),
         "Escape closes the reference again once composition ends"
+    );
+}
+
+fn realistic_sections() -> ShortcutData {
+    let section = |title: &str, rows: &[(&str, &str)]| Section {
+        title: title.to_owned(),
+        rows: rows
+            .iter()
+            .map(|(action, keys)| Shortcut::new(*action, Keys::one(*keys)))
+            .collect(),
+    };
+    ShortcutData {
+        sections: vec![
+            section(
+                "List navigation",
+                &[
+                    ("Move between items", "\u{2191} / \u{2193}"),
+                    ("Open selected item", "Enter"),
+                    ("Go to parent folder", "Alt+\u{2191}"),
+                    ("Go back in history", "Alt+\u{2190}"),
+                ],
+            ),
+            section(
+                "Places",
+                &[("Go to Home", "Alt+Home"), ("Toggle sidebar", "Ctrl+B")],
+            ),
+            section(
+                "Files and selection",
+                &[("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"), ("Rename", "F2")],
+            ),
+            section("Preview", &[("Toggle preview", "Space")]),
+            section(
+                "Search and tools",
+                &[("Find in folder", "Ctrl+F"), ("Global search", "Ctrl+K")],
+            ),
+            section("Preview media", &[("Play or pause", "Space")]),
+            section("Custom actions", &[("Open terminal here", "Ctrl+Shift+T")]),
+        ],
+        revision: 1,
+    }
+}
+
+fn look_at_text_size(text_size: u16) -> Look {
+    Look::fallback(false).with_params(&strata_kit::shape::LookParams {
+        text_size,
+        ..strata_kit::shape::LookParams::default()
+    })
+}
+
+fn mounted_reference_at(text_size: u16, size: (f32, f32)) -> Runtime<ScrollHost> {
+    let mut reference = ReferenceState::new();
+    reference.open();
+    let state = ScrollHost {
+        reference,
+        data: realistic_sections(),
+        keys: ReferenceKeys::default(),
+        look: look_at_text_size(text_size),
+        viewport: size,
+        views: Cell::new(0),
+        passed_keys: Vec::new(),
+    };
+    let mut rt = Runtime::new(state, scroll_host_view, size, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn element_rect(rt: &Runtime<ScrollHost>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element with key {key:?}"))
+        .rect
+}
+
+fn focused_key(rt: &Runtime<ScrollHost>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.focused)
+        .and_then(|e| e.key)
+}
+
+#[test]
+fn large_text_size_keeps_category_pills_unclipped_and_first_shortcut_row_fully_visible() {
+    for text_size in [13, 32, 48] {
+        let rt = mounted_reference_at(text_size, (1200.0, 760.0));
+        let strip = element_rect(&rt, "ref-categories-scroll");
+        let results = element_rect(&rt, "ref-results");
+        let note_rect = element_rect(&rt, "ref-note");
+        let first_row = element_rect(&rt, "ref-row-0-0");
+        let min_pill_h = rt.state.look.frame.control;
+        let note_line = strata_kit::typography::line_of(rt.state.look.kit.ty.text_xsmall);
+        let note_pad = 2.0 * (rt.state.look.space.lg + rt.state.look.space.xxs) + 2.0;
+
+        // Compact category pills stay on one unclipped horizontal row inside their scroll strip,
+        // and each pill's label stays vertically inside its pill bounds.
+        let elements = rt.elements();
+        let mut first_pill_y: Option<f32> = None;
+        for i in 0..=7 {
+            let key = format!("ref-category-{i}");
+            let (pill_idx, pill) = elements
+                .iter()
+                .enumerate()
+                .find(|(_, e)| !e.exiting && e.key.as_deref() == Some(key.as_str()))
+                .map(|(idx, e)| (idx, e.rect))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                pill[3] >= min_pill_h - 0.5,
+                "text_size={text_size} pill {i}: height {} below min control height {min_pill_h}",
+                pill[3]
+            );
+            assert!(
+                pill[1] >= strip[1] - 0.5 && pill[1] + pill[3] <= strip[1] + strip[3] + 0.5,
+                "text_size={text_size} pill {i}: {pill:?} clips vertically against strip {strip:?}"
+            );
+            let label = elements
+                .iter()
+                .find(|e| !e.exiting && e.parent == Some(pill_idx))
+                .expect("pill label child")
+                .rect;
+            assert!(
+                label[1] >= pill[1] - 0.5 && label[1] + label[3] <= pill[1] + pill[3] + 0.5,
+                "text_size={text_size} pill {i}: label {label:?} clips vertically inside pill {pill:?}"
+            );
+            if let Some(y) = first_pill_y {
+                assert!(
+                    (pill[1] - y).abs() <= 0.5,
+                    "text_size={text_size} pill {i}: wrapped to another row ({pill:?} vs y={y})"
+                );
+            } else {
+                first_pill_y = Some(pill[1]);
+            }
+        }
+
+        // Bottom note stays single-line instead of wrapping into multiple tall rows.
+        assert!(
+            note_rect[3] <= note_line + note_pad + 2.0,
+            "text_size={text_size}: note {note_rect:?} wrapped past one line (line={note_line}, pad={note_pad})"
+        );
+
+        // Results viewport comfortably contains the entire first shortcut row (action + keycap).
+        assert!(
+            first_row[1] >= results[1] - 0.5
+                && first_row[1] + first_row[3] <= results[1] + results[3] + 0.5,
+            "text_size={text_size}: first row {first_row:?} clips inside results viewport {results:?}"
+        );
+
+        // Verify the keycap cell inside the first row also sits inside the visible results viewport.
+        let row_idx = elements
+            .iter()
+            .position(|e| !e.exiting && e.key.as_deref() == Some("ref-row-0-0"))
+            .expect("first row");
+        let row_children: Vec<[f32; 4]> = elements
+            .iter()
+            .filter(|e| !e.exiting && e.parent == Some(row_idx))
+            .map(|e| e.rect)
+            .collect();
+        assert_eq!(
+            row_children.len(),
+            2,
+            "text_size={text_size}: first shortcut row should have action and keycap cells"
+        );
+        let keycap = row_children[1];
+        assert!(
+            keycap[1] >= results[1] - 0.5 && keycap[1] + keycap[3] <= results[1] + results[3] + 0.5,
+            "text_size={text_size}: keycap {keycap:?} must be fully visible inside results {results:?}"
+        );
+
+        if text_size == 13 {
+            assert!(
+                results[3] >= 500.0,
+                "default text_size=13 must keep spacious results viewport, got {}",
+                results[3]
+            );
+        }
+    }
+}
+
+#[test]
+fn keyboard_navigation_reveals_and_activates_offscreen_compact_category_at_large_text_size() {
+    let mut rt = mounted_reference_at(48, (1200.0, 760.0));
+    rt.check_live_only(true);
+    let strip = element_rect(&rt, "ref-categories-scroll");
+
+    // Tab from search into the compact category strip, then step right to the last category.
+    rt.key(key(Key::Tab, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_key(&rt).as_deref(), Some("ref-category-0"));
+
+    for expected in 1..=7 {
+        rt.key(key(Key::Right, Mods::default()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some(format!("ref-category-{expected}").as_str()),
+            "Right arrow moves focus to category {expected}"
+        );
+    }
+    // Settle scroll animation so the revealed last pill lands inside the horizontal viewport.
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "focusing compact category pills must stay live-only: {:?}",
+        rt.live_only_warnings()
+    );
+
+    let last_pill = element_rect(&rt, "ref-category-7");
+    let visible_left = strip[0];
+    let visible_right = strip[0] + strip[2];
+    assert!(
+        last_pill[0] >= visible_left - 1.0 && last_pill[0] + last_pill[2] <= visible_right + 1.0,
+        "focused last pill {last_pill:?} must scroll into view inside strip {strip:?}"
+    );
+
+    rt.key(key(Key::Enter, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.category().as_deref(),
+        Some("Custom actions"),
+        "Enter activates the revealed category pill"
+    );
+
+    rt.key(key(Key::Tab, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        focused_key(&rt).as_deref(),
+        Some("ref-results"),
+        "Tab moves from compact category strip into the results table"
     );
 }

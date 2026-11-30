@@ -75,7 +75,7 @@ fn sidebar_icon_box_and_rail_width_scale_with_text_size_and_respect_overrides() 
     assert_eq!(sidebar::rail_width(&default), 32.0);
 
     let mut prev_rail = 0.0;
-    for text_size in [8, 13, 25, 38, 48] {
+    for text_size in [8, 13, 25, 32, 38, 48] {
         let look = Look::fallback(false).with_params(&LookParams {
             text_size,
             ..LookParams::default()

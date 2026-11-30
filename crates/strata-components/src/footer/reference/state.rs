@@ -26,8 +26,6 @@ pub struct ReferenceState {
     /// stepped eagerly on scroll keys so held repeats accumulate before the next frame draws.
     scroll: Rc<Cell<ScrollTrack>>,
     pub(super) width: Option<f32>,
-    /// The panel's height as last laid out: the compact category pills take at most a quarter.
-    pub(super) height: Option<f32>,
     cache: RefCell<Cache>,
 }
 
@@ -70,7 +68,6 @@ impl ReferenceState {
             category: RefCell::new(None),
             scroll: Rc::new(Cell::new(ScrollTrack::default())),
             width: None,
-            height: None,
             cache: RefCell::default(),
         }
     }
