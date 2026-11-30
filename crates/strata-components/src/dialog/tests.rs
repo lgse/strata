@@ -499,3 +499,167 @@ fn close_label_defaults_empty_and_uses_supplied_text() {
         assert_eq!(close.label.as_deref().unwrap_or(""), expected);
     }
 }
+
+struct RingCase {
+    open: bool,
+    tone: super::Tone,
+    initial: super::Focus,
+    ring_override: Option<bool>,
+}
+
+fn ring_view(s: &RingCase, _cx: &mut Cx<RingCase>) -> El {
+    let mut look = strata_kit::look::Look::fallback(false);
+    look.animations = false;
+    let mut layer = Vec::new();
+    let mut dialog = super::StrataDialog::new("d", "Confirm?", |s: &mut RingCase| {
+        s.open = false;
+    })
+    .open(s.open)
+    .tone(s.tone)
+    .secondary("Cancel", |s: &mut RingCase| s.open = false)
+    .primary("Delete", |s: &mut RingCase| s.open = false)
+    .initial_focus(s.initial.clone());
+    if let Some(show) = s.ring_override {
+        dialog = dialog.initial_focus_ring(show);
+    }
+    dialog.build(&look, &mut layer);
+    let opener = Button::new("Open").build(&look.kit).key("opener");
+    rune_kit::root(col().child(opener), layer)
+}
+
+fn find_ring_el(rt: &Runtime<RingCase>, key_name: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key_name))
+        .unwrap_or_else(|| panic!("expected element {key_name}"))
+}
+
+fn open_from_pointer(
+    tone: super::Tone,
+    initial: super::Focus,
+    ring_override: Option<bool>,
+) -> Runtime<RingCase> {
+    let mut rt = Runtime::new(
+        RingCase {
+            open: false,
+            tone,
+            initial,
+            ring_override,
+        },
+        ring_view,
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    // Pointer modality before opening (e.g. clicked a file, then pressed Shift+Delete).
+    rt.update(|_, tx| tx.focus("opener", false));
+    rt.frame(1.0 / 60.0);
+    assert!(!find_ring_el(&rt, "opener").focus_visible);
+    rt.update(|s, _| s.open = true);
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+#[test]
+fn initial_focus_ring_shows_on_danger_and_opted_in_dialogs_from_pointer_modality() {
+    for (tone, initial, ring_override, key_name, want_visible) in [
+        (
+            super::Tone::Danger,
+            super::Focus::Primary,
+            None,
+            "d-primary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Secondary,
+            None,
+            "d-secondary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Close,
+            None,
+            "d-close",
+            true,
+        ),
+        (
+            super::Tone::Accent,
+            super::Focus::Primary,
+            None,
+            "d-primary",
+            false,
+        ),
+        (
+            super::Tone::Accent,
+            super::Focus::Primary,
+            Some(true),
+            "d-primary",
+            true,
+        ),
+        (
+            super::Tone::Danger,
+            super::Focus::Primary,
+            Some(false),
+            "d-primary",
+            false,
+        ),
+    ] {
+        let mut rt = open_from_pointer(tone, initial.clone(), ring_override);
+        let initial_el = find_ring_el(&rt, key_name);
+        assert!(
+            initial_el.focused,
+            "{tone:?} {initial:?} {ring_override:?}: {key_name} focused"
+        );
+        assert_eq!(
+            initial_el.focus_visible, want_visible,
+            "{tone:?} {initial:?} {ring_override:?}: {key_name} focus_visible"
+        );
+
+        if initial == super::Focus::Primary && want_visible {
+            rt.key(key(Key::Left));
+            rt.frame(1.0 / 60.0);
+            let secondary = find_ring_el(&rt, "d-secondary");
+            let primary = find_ring_el(&rt, "d-primary");
+            assert!(secondary.focused && secondary.focus_visible);
+            assert!(!primary.focused && !primary.focus_visible);
+        }
+    }
+}
+
+#[test]
+fn initial_focus_ring_skips_later_pointer_focus_and_repromotes_on_reopen() {
+    let mut rt = open_from_pointer(super::Tone::Danger, super::Focus::Primary, None);
+    let primary = find_ring_el(&rt, "d-primary");
+    assert!(primary.focused && primary.focus_visible);
+
+    // Move focus off primary, then return to primary under pointer modality: no ring.
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert!(find_ring_el(&rt, "d-secondary").focused);
+
+    rt.update(|_, tx| tx.focus("d-primary", false));
+    rt.frame(1.0 / 60.0);
+    let primary = find_ring_el(&rt, "d-primary");
+    assert!(primary.focused);
+    assert!(
+        !primary.focus_visible,
+        "later pointer focus on the initial button must not show a keyboard ring"
+    );
+
+    // Close and reopen the same dialog key under pointer modality: mount promotes again.
+    rt.update(|s, _| s.open = false);
+    rt.frame(1.0 / 60.0);
+    rt.update(|_, tx| tx.focus("opener", false));
+    rt.frame(1.0 / 60.0);
+    assert!(!find_ring_el(&rt, "opener").focus_visible);
+
+    rt.update(|s, _| s.open = true);
+    rt.frame(1.0 / 60.0);
+    let primary = find_ring_el(&rt, "d-primary");
+    assert!(
+        primary.focused && primary.focus_visible,
+        "reopening the same dialog key must promote focus_visible again"
+    );
+}

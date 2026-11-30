@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-04
 title: "Keyboard-opened confirmation dialogs render zero visible focus ring or danger halo on initial confirm button"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass2
@@ -67,3 +67,9 @@ When destructive or action confirmation dialogs — including `Permanently delet
 - Propagate keyboard-origin focus visibility (`tx.focus_visible() || tx.by_keys()`) when opening `StrataDialog` confirmation dialogs — either by calling `tx.focus_when_shown(initial_key, true)` when keyboard-opened (matching `reset_all.rs:21`) or by passing a `show_focus_ring: bool` flag into `StrataDialog` so `.autofocus()` / modal mount activates `focus_visible` whenever the dialog opened from keyboard input.
 - Verify across all `StrataDialog` callers: `Permanently delete`, `/dev/shm` fallback, Conflict `Replace`, `Run this program?`, and `Completed with errors`.
 - Add a headless visual/state regression test asserting `focus_visible` is `true` immediately after opening `Permanently delete` via `Shift+Delete`.
+
+## Resolution
+
+- Added `StrataDialog::initial_focus_ring(bool)` (defaulting to `true` for `Tone::Danger` dialogs and `false` otherwise) in `crates/strata-components/src/dialog/action.rs` so dialogs with `initial_focus_ring(true)` promote `!tx.focus_visible()` once on mount (`El::on_mount`) via `tx.focus(key, true)` when prior modality was pointer (such as after `Shift+Delete`, `Delete`, `Ctrl+V`, or asynchronous prompts), without firing on later pointer focus re-entries.
+- Opted non-danger confirmation and error dialogs (`trash/dialog.rs`, `error_dialog.rs`, `drop_dialog.rs`) into `.initial_focus_ring(true)`. Chained `tx.focus_when_shown(..., false)` suppression remains preserved on dialogs with `initial_focus_ring(false)` (the default for non-danger dialogs).
+- Added headless regression coverage in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-app/src/{trash,conflict_dialog,error_dialog,run}/tests.rs` verifying `focus_visible` on initial open, focus-ring movement on arrow navigation, absence of spurious rings on later pointer focus, and re-promotion on reopen.

@@ -120,6 +120,16 @@ fn keyboard_navigation_apply_to_all_and_escape_dismissal_work_across_chained_pro
             });
             while host.turn() {}
             assert!(is_open(host.app()));
+            let replace = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|el| !el.exiting && el.key.as_deref() == Some("conflict-1-primary"))
+                .expect("conflict primary button");
+            assert!(
+                replace.focused && replace.focus_visible,
+                "Conflict Replace button must show focus ring on initial open"
+            );
 
             press(&mut host, Key::Escape, false);
             assert!(!is_open(host.app()));

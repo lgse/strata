@@ -69,6 +69,22 @@ fn focused(node: &Value, name: &str) -> bool {
 fn run_focused(host: &mut Offscreen) {
     let shown = host.run_until(PATIENCE, |host| focused(&host.tree(), "Run"));
     assert!(shown, "Run has the keyboard when the confirmation opens");
+    let button = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| {
+            !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("run-confirm-") && k.ends_with("-primary"))
+        })
+        .expect("run confirm primary button");
+    assert!(
+        button.focused && button.focus_visible,
+        "Run button must show focus ring on initial open"
+    );
 }
 
 #[test]
