@@ -38,16 +38,40 @@ pub(super) struct ModelViewer {
     id: u64,
     entry: FileEntry,
     render: Option<LoadHandle>,
+    active_render: Option<u64>,
+    decode_generation: u64,
     next_request: u64,
 }
 
 impl ModelViewer {
     pub(super) fn stop(&mut self) {
-        self.render = None;
+        self.invalidate_render();
     }
 
-    fn shows(&self, entry: &FileEntry) -> bool {
+    /// Cancels an active camera or palette render; returns whether one was in flight.
+    pub(super) fn cancel_render(&mut self) -> bool {
+        let was_active = self.render.take().is_some();
+        if was_active {
+            self.active_render = None;
+            self.decode_generation = self.decode_generation.wrapping_add(1);
+        }
+        was_active
+    }
+
+    /// Cancels any active render and invalidates any in-flight PNG decode.
+    pub(super) fn invalidate_render(&mut self) {
+        self.render = None;
+        self.active_render = None;
+        self.decode_generation = self.decode_generation.wrapping_add(1);
+    }
+
+    pub(super) fn shows(&self, entry: &FileEntry) -> bool {
         self.entry.location == entry.location
+    }
+
+    #[cfg(test)]
+    pub(super) fn pixels(&self) -> &Pixels {
+        &self.pixels
     }
 }
 
@@ -63,6 +87,8 @@ pub(super) fn opening(app: &App, entry: &FileEntry) -> Option<Viewer> {
         id: NEXT_VIEWER.with(|next| next.replace(next.get().wrapping_add(1))),
         entry: entry.clone(),
         render: None,
+        active_render: None,
+        decode_generation: 0,
         next_request: 1,
     })))
 }
@@ -105,12 +131,14 @@ pub(super) fn ready(
     png: Vec<u8>,
     mesh: Option<ModelMesh>,
 ) -> Viewer {
-    let viewer = match std::mem::replace(&mut app.preview.viewer, Viewer::Empty) {
+    let mut viewer = match std::mem::replace(&mut app.preview.viewer, Viewer::Empty) {
         Viewer::Model(model) if model.shows(&entry) => Viewer::Model(model),
         _ => opening(app, &entry).unwrap_or(Viewer::Loading),
     };
-    if let Viewer::Model(model) = &viewer {
-        decode(app, model.id, png, mesh);
+    if let Viewer::Model(model) = &mut viewer {
+        model.decode_generation = model.decode_generation.wrapping_add(1);
+        let generation = model.decode_generation;
+        decode(app, model.id, generation, png, mesh);
     }
     viewer
 }
@@ -128,6 +156,24 @@ pub(super) fn palette(look: &Look) -> ModelPalette {
 
 /// A camera button turned the camera: the provider renders that view.
 pub(super) fn render_view(app: &mut App, view: CameraView, _: &mut Tx) {
+    request_view(app, view);
+}
+
+/// Re-renders the open model with the current palette, keeping its active camera view.
+pub(super) fn rerender(app: &mut App) -> bool {
+    let Viewer::Model(model) = &mut app.preview.viewer else {
+        return false;
+    };
+    if model.state.failed().is_some() {
+        return false;
+    }
+    let view = model.state.camera();
+    model.state.begin_render();
+    request_view(app, view);
+    true
+}
+
+fn request_view(app: &mut App, view: CameraView) {
     let provider = app.preview.loader.provider();
     let later = app.preview.loader.later.clone();
     let palette = palette(&app.look);
@@ -137,6 +183,8 @@ pub(super) fn render_view(app: &mut App, view: CameraView, _: &mut Tx) {
     let edge = load::DEFAULT_MEDIA_EDGE;
     let serial = model.next_request;
     model.next_request = serial.wrapping_add(1);
+    model.active_render = Some(serial);
+    model.decode_generation = model.decode_generation.wrapping_add(1);
     let id = model.id;
     let request = PreviewRequest {
         // Apart from the preview's own requests: the reply is routed by its closure.
@@ -151,15 +199,18 @@ pub(super) fn render_view(app: &mut App, view: CameraView, _: &mut Tx) {
         archive_password: None,
     };
     let emit = Rc::new(move |event: PreviewEvent| {
-        later.then(move |app: &mut App, tx: &mut Tx| rendered(app, id, event, tx));
+        later.then(move |app: &mut App, tx: &mut Tx| rendered(app, id, serial, event, tx));
     });
     model.render = Some(provider.load(request, emit));
 }
 
-fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
+fn rendered(app: &mut App, id: u64, serial: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
     let Some(model) = viewer_mut(app, id) else {
         return false;
     };
+    if model.active_render != Some(serial) {
+        return false;
+    }
     match event {
         PreviewEvent::Progress { stage, .. } => {
             model.state.progress(stage_of(stage));
@@ -170,8 +221,11 @@ fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
             ..
         }) => {
             model.render = None;
+            model.active_render = None;
+            model.decode_generation = model.decode_generation.wrapping_add(1);
+            let generation = model.decode_generation;
             app.preview.loader.reset_held_retry();
-            decode(app, id, png, mesh);
+            decode(app, id, generation, png, mesh);
             return false;
         }
         PreviewEvent::Failed { message, .. }
@@ -179,6 +233,7 @@ fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
         {
             let entry = model.entry.clone();
             model.render = None;
+            model.active_render = None;
             if load::handle_held_for_operation(app, &entry, tx) {
                 return true;
             }
@@ -191,11 +246,12 @@ fn rendered(app: &mut App, id: u64, event: PreviewEvent, tx: &mut Tx) -> bool {
         _ => model.state.view_failed(tr("Preview unavailable")),
     }
     model.render = None;
+    model.active_render = None;
     true
 }
 
-/// Decodes `png` off the UI thread; the viewer `id` takes it if it is still shown.
-fn decode(app: &App, id: u64, png: Vec<u8>, mesh: Option<ModelMesh>) {
+/// Decodes `png` off the UI thread; the viewer `id` takes it if `generation` is still current.
+fn decode(app: &App, id: u64, generation: u64, png: Vec<u8>, mesh: Option<ModelMesh>) {
     let later = app.preview.loader.later.clone();
     glib::MainContext::default().spawn_local(async move {
         let decoded = gio::spawn_blocking(move || {
@@ -205,16 +261,20 @@ fn decode(app: &App, id: u64, png: Vec<u8>, mesh: Option<ModelMesh>) {
         })
         .await;
         let decoded = decoded.unwrap_or_else(|_| Err(tr("Preview unavailable")));
-        later.then(move |app: &mut App, _: &mut Tx| show(app, id, decoded, mesh));
+        later.then(move |app: &mut App, _: &mut Tx| show(app, id, generation, decoded, mesh));
     });
 }
 
 fn show(
     app: &mut App,
     id: u64,
+    generation: u64,
     decoded: Result<image::RgbaImage, String>,
     mesh: Option<ModelMesh>,
 ) -> bool {
+    if viewer_mut(app, id).is_none_or(|model| model.decode_generation != generation) {
+        return false;
+    }
     let embedded = mesh.is_none();
     let opened = embedded.then(|| {
         let entry = viewer_mut(app, id).map(|model| model.entry.clone());

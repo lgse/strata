@@ -26,8 +26,8 @@ use strata_desktop::settings::{
 use strata_fs::{
     adapters::LocalPreviewProvider,
     services::{
-        DocumentLayout, INCORRECT_ARCHIVE_PASSWORD, LoadHandle, MediaPreviewSize, Preview,
-        PreviewContent, PreviewEvent, PreviewProvider, PreviewRequest, PreviewRequestId,
+        DocumentLayout, INCORRECT_ARCHIVE_PASSWORD, LoadHandle, MediaPreviewSize, ModelPalette,
+        Preview, PreviewContent, PreviewEvent, PreviewProvider, PreviewRequest, PreviewRequestId,
         SecretString, normalize_preview_text,
     },
 };
@@ -41,7 +41,7 @@ use strata_preview::sandbox::{DocumentFormat, MediaPreviewBackend, polaris_gpu_a
 use super::{
     archive,
     document::{DocumentSpec, RenderedDocument, diagram_palette},
-    model, pictures, sheet,
+    model, pictures, route, sheet,
     viewer::{CodeSource, RenderedBody, Viewer, build_code_state},
 };
 use crate::{
@@ -120,6 +120,7 @@ pub(super) struct Loader {
     highlighter: Option<Highlighter>,
     blocks: Option<CodeBlocks>,
     last_editor: Option<Editor>,
+    last_model_palette: Option<ModelPalette>,
     next_request: u64,
     pub(super) current_request: Option<PreviewRequestId>,
     active_load: Option<LoadHandle>,
@@ -146,6 +147,7 @@ impl Loader {
             highlighter: None,
             blocks: None,
             last_editor: None,
+            last_model_palette: None,
             next_request: 1,
             current_request: None,
             active_load: None,
@@ -219,6 +221,12 @@ impl Loader {
         if let Some(highlighter) = &self.highlighter {
             highlighter.set_theme(Arc::new(syntect_theme(look)));
         }
+    }
+
+    pub(super) fn note_model_palette(&mut self, palette: ModelPalette) -> bool {
+        self.last_model_palette
+            .replace(palette)
+            .is_some_and(|previous| previous != palette)
     }
 
     pub(super) fn poll_blocks(&mut self) -> bool {
@@ -337,6 +345,8 @@ fn start_request(
     app.preview.raw.load(&entry, later);
     let focus_archive = std::mem::replace(&mut app.preview.loader.focus_archive_on_ready, false);
     app.preview.loader.cancel();
+    let model_palette = model::palette(&app.look);
+    app.preview.loader.last_model_palette = Some(model_palette);
     if app.preview.drawer.is_suspended() {
         app.preview.loader.defer_on_resume = true;
         app.preview.loader.focus_archive_on_ready = focus_archive;
@@ -356,6 +366,9 @@ fn start_request(
     let emit = Rc::new(move |event: PreviewEvent| {
         later.then(move |app: &mut App, tx: &mut Tx| on_event(app, request_id, event, tx));
     });
+    if matches!(app.preview.viewer, Viewer::Decoding(_)) {
+        app.preview.viewer = Viewer::Empty;
+    }
     if let Some(frame) = model::opening(app, &entry) {
         app.preview.viewer.stop();
         app.preview.viewer = frame;
@@ -367,12 +380,92 @@ fn start_request(
         render_document,
         pdf_page: 0,
         media_size: MediaPreviewSize::for_viewport(DEFAULT_MEDIA_EDGE, DEFAULT_MEDIA_EDGE, 1),
-        model_palette: model::palette(&app.look),
+        model_palette,
         model_view: Default::default(),
         archive_password,
     };
     let handle = app.preview.loader.provider.load(request, emit);
     app.preview.loader.active_load = Some(handle);
+}
+
+fn uses_model_palette(entry: &FileEntry) -> bool {
+    strata_fs::services::is_model(entry)
+        || strata_fs::services::route_preview::RouteFormat::for_name(&entry.native_name).is_some()
+}
+
+/// Re-renders (or marks deferred while narrow-suspended) an open model or route preview
+/// when the active `ModelPalette` changes.
+pub(super) fn sync_palette(app: &mut App) -> bool {
+    let palette = model::palette(&app.look);
+    if !app.preview.loader.note_model_palette(palette) {
+        return false;
+    }
+    reload_for_palette(app)
+}
+
+fn reload_for_palette(app: &mut App) -> bool {
+    if !app.preview.enabled
+        || app.preview.reload_on_tab_shown
+        || app.preview.focus_timer.borrow().is_some()
+    {
+        return false;
+    }
+    let Some(entry) = app.preview.current.clone().filter(uses_model_palette) else {
+        return false;
+    };
+    if app.preview.drawer.is_suspended() {
+        defer_palette_reload(app);
+        return false;
+    }
+    if !app.preview.drawer.is_open() {
+        return false;
+    }
+    if app.preview.loader.is_active() || matches!(app.preview.viewer, Viewer::Decoding(_)) {
+        reload_keeping_view(app, entry);
+        return true;
+    }
+    match &app.preview.viewer {
+        Viewer::Model(model) if model.shows(&entry) => model::rerender(app),
+        Viewer::Route(route) if route.shows(&entry) => route::rerender(app),
+        _ => false,
+    }
+}
+
+fn defer_palette_reload(app: &mut App) {
+    match &mut app.preview.viewer {
+        Viewer::Model(model) if model.state.failed().is_none() => {
+            model.invalidate_render();
+            app.preview.loader.defer_on_resume = true;
+        }
+        Viewer::Route(route) => {
+            route.invalidate_render();
+            app.preview.loader.defer_on_resume = true;
+        }
+        Viewer::Decoding(_) => {
+            app.preview.loader.defer_on_resume = true;
+        }
+        _ if app.preview.loader.is_active() => {
+            app.preview.loader.cancel();
+            app.preview.loader.defer_on_resume = true;
+        }
+        _ => {}
+    }
+}
+
+/// Reloads a deferred preview when drawer space returns, preserving model camera or route state.
+pub(super) fn resume_deferred(app: &mut App, entry: FileEntry) {
+    let in_place = match &app.preview.viewer {
+        Viewer::Model(model)
+            if model.shows(&entry) && model.state.has_image() && model.state.failed().is_none() =>
+        {
+            model::rerender(app)
+        }
+        Viewer::Route(route) if route.shows(&entry) => route::rerender(app),
+        _ => false,
+    };
+    if !in_place {
+        start(app, entry);
+    }
 }
 
 fn schedule_spinner(app: &mut App, expected: PreviewRequestId) {

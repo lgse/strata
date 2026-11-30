@@ -248,7 +248,7 @@ impl Viewer {
             Self::Document(doc) => doc.stop(),
             Self::Pdf(pdf) => pdf.stop(),
             Self::Model(model) => model.stop(),
-            Self::Route(route) => route.state.pause(),
+            Self::Route(route) => route.stop(),
             Self::Media(media) => media.stop(),
             _ => {}
         }

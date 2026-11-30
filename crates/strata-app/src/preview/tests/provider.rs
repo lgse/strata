@@ -190,12 +190,46 @@ pub(super) fn install(host: &mut Offscreen, provider: &Recorded) {
 
 /// A blank PNG `width` × `height`.
 pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
-    let page = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
+    png_rgba(width, height, [255, 255, 255, 255])
+}
+
+/// A solid-color PNG `width` × `height`.
+pub(super) fn png_rgba(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let page = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
     let mut png = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(page)
         .write_to(&mut png, image::ImageFormat::Png)
         .expect("a PNG");
     png.into_inner()
+}
+
+/// Switches the app's manual theme to `theme_id` and flushes the runtime.
+pub(super) fn switch_theme(host: &mut Offscreen, theme_id: &'static str) {
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        crate::shell::saved(app).change(|prefs| {
+            prefs.mode = "manual".to_owned();
+            prefs.theme = theme_id.to_owned();
+        });
+        crate::shell::follow_look_tx(app, tx);
+    });
+    while host.turn() {}
+}
+
+/// Narrows or widens the offscreen viewport until the preview drawer reaches `suspended`.
+pub(super) fn set_drawer_suspended(host: &mut Offscreen, suspended: bool) {
+    let size = if suspended {
+        (360.0, 900.0)
+    } else {
+        (1440.0, 900.0)
+    };
+    host.runtime().set_viewport(size, 1.0);
+    let settled = host.run_until(PATIENCE, |host| {
+        host.app().preview.drawer.is_suspended() == suspended
+    });
+    assert!(
+        settled,
+        "drawer should reach suspended={suspended} via layout"
+    );
 }
 
 /// The canonical fixture with `files` added, listed.
