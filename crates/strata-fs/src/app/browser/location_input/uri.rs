@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{
-    model::{GIO_URI_BUILD_FLAGS, GIO_URI_PARSE_FLAGS, Location, lexically_normalized},
+    model::{Location, lexically_normalized},
     services::{LocationValidationError, validate_uri_credentials},
 };
 
@@ -23,6 +23,7 @@ pub(super) fn location_from_uri(input: &str) -> Result<Location, LocationValidat
             | "ftps"
             | "dav"
             | "davs"
+            | "mtp"
             | "trash"
             | "network"
             | "recent"
@@ -51,27 +52,14 @@ fn location_from_file_uri(uri: &str) -> Result<Location, LocationValidationError
 /// GVfs folds a URI's query and fragment into the mount spec, so a backend that ignores them,
 /// as SFTP does, mounts a spec the location never matches and its listing fails as not
 /// mounted. No accepted scheme addresses files with either, so typed addresses drop both.
-fn without_query_or_fragment(uri: String) -> String {
-    let Ok(parsed) = glib::Uri::parse(&uri, GIO_URI_PARSE_FLAGS) else {
-        return uri;
-    };
-    if parsed.query().is_none() && parsed.fragment().is_none() {
-        return uri;
+/// Truncate the already-validated URI in place rather than rebuilding through `glib::Uri`,
+/// which would IDNA-punycode non-ASCII hosts and fail on bracketed GVfs device hosts.
+fn without_query_or_fragment(mut uri: String) -> String {
+    let start = uri.find("://").map_or(0, |index| index + 3);
+    if let Some(offset) = uri[start..].find(['?', '#']) {
+        uri.truncate(start + offset);
     }
-    glib::Uri::build_with_user(
-        GIO_URI_BUILD_FLAGS,
-        &parsed.scheme(),
-        parsed.user().as_deref(),
-        None,
-        None,
-        parsed.host().as_deref(),
-        parsed.port(),
-        &parsed.path(),
-        None,
-        None,
-    )
-    .to_str()
-    .to_string()
+    uri
 }
 
 /// GIO's spelling of the roots of schemes without a host, which it also reads from
