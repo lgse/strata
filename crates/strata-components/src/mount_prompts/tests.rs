@@ -567,3 +567,155 @@ fn picking_connect_as_and_storage_by_click_and_keyboard_tracks_checked_and_disab
         )]
     );
 }
+
+#[test]
+fn update_processes_refreshes_in_place_without_replacing_ticket_and_preserves_focus() {
+    let busy = |pids: &[u32]| ProcessesRequest {
+        message: "Volume is busy\nClose programs using it.".into(),
+        processes: pids
+            .iter()
+            .map(|&pid| BlockingProcess {
+                pid,
+                name: format!("app{pid}"),
+                command: Some(format!("app{pid} --open")),
+            })
+            .collect(),
+        choices: vec![Choice::new("Unmount Anyway"), Choice::new("Cancel")],
+    };
+
+    let mut state = MountPromptState::<u32>::default();
+    assert!(!state.update_processes(busy(&[10])));
+    let _ = state.open(MountRequest::Question(host_key()), 1);
+    assert!(!state.update_processes(busy(&[10])));
+
+    let mut rt = mount(MountRequest::Processes(busy(&[10, 11])));
+    let focus = focused(&rt);
+    assert_eq!(focus.as_deref(), Some("m-processes-secondary"));
+    let mut updated = false;
+    rt.update(|s, _| updated = s.prompt.update_processes(busy(&[11])));
+    assert!(updated);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    let visible_keys = keys(&rt);
+    assert!(!visible_keys.contains(&"m-processes-process-10".to_owned()));
+    assert!(visible_keys.contains(&"m-processes-process-11".to_owned()));
+    assert_eq!(rt.state.prompt.ticket(), Some(&7));
+    assert_eq!(focused(&rt), focus, "focus stays on Cancel");
+    assert!(rt.state.answers.is_empty());
+}
+
+#[derive(Default)]
+struct ProcessHost {
+    prompt: MountPromptState<u32>,
+    answers: Vec<(u32, MountResponse)>,
+    ended: Vec<u32>,
+    text_size: u16,
+}
+
+fn process_view(s: &ProcessHost, _cx: &mut Cx<ProcessHost>) -> El {
+    let look = Look::fallback(false).with_params(&LookParams {
+        text_size: s.text_size,
+        ..LookParams::default()
+    });
+    let mut layer = Vec::new();
+    MountPrompts::new(
+        "m",
+        |s: &ProcessHost| &s.prompt,
+        |s: &mut ProcessHost| &mut s.prompt,
+        |s: &mut ProcessHost, ticket, answer| s.answers.push((ticket, answer)),
+    )
+    .on_end_process(|s: &mut ProcessHost, pid| s.ended.push(pid))
+    .build(&look, s, &mut layer);
+    rune_kit::root(col(), layer)
+}
+
+#[test]
+fn processes_dialog_end_process_keyboard_and_choices_work_across_text_sizes() {
+    let request = || {
+        MountRequest::Processes(ProcessesRequest {
+            message: "Volume is busy\nClose programs using it.".into(),
+            processes: vec![
+                BlockingProcess {
+                    pid: 101,
+                    name: "sleep".into(),
+                    command: Some("sleep 60".into()),
+                },
+                BlockingProcess {
+                    pid: 202,
+                    name: "vim".into(),
+                    command: Some("vim notes.md".into()),
+                },
+            ],
+            choices: vec![Choice::new("Unmount Anyway"), Choice::new("Cancel")],
+        })
+    };
+
+    for text_size in [13u16, 24, 48] {
+        let mut host = ProcessHost {
+            text_size,
+            ..ProcessHost::default()
+        };
+        assert!(host.prompt.open(request(), 7).is_none());
+        let mut rt = Runtime::new(host, process_view, (800.0, 700.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.3);
+
+        // Pointer click on End process fires callback without closing the dialog.
+        let (x, y) = rt
+            .find("m-processes-end-101")
+            .unwrap_or_else(|| panic!("text_size={text_size}: missing end-101 button"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.ended, [101], "text_size={text_size}");
+        assert!(rt.state.prompt.is_open(), "text_size={text_size}");
+
+        // Return and Space on a focused End process button fire callback without answering.
+        rt.update(|_, tx| tx.focus("m-processes-end-202", true));
+        rt.frame(1.0 / 60.0);
+        for key in [Key::Enter, Key::Text(" ".into())] {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.ended, [101, 202, 202], "text_size={text_size}");
+        assert!(rt.state.answers.is_empty(), "text_size={text_size}");
+
+        // Escape aborts cleanly.
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.answers,
+            [(7, MountResponse::Abort)],
+            "text_size={text_size}"
+        );
+
+        // Reopen and click primary choice button.
+        rt.update(|s, _| {
+            let _ = s.prompt.open(request(), 9);
+        });
+        rt.frame(0.0);
+        rt.frame(0.3);
+        let (x, y) = rt
+            .find("m-processes-primary")
+            .unwrap_or_else(|| panic!("text_size={text_size}: missing primary button"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.answers,
+            [(7, MountResponse::Abort), (9, MountResponse::Choice(0))],
+            "text_size={text_size}"
+        );
+    }
+}

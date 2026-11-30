@@ -27,6 +27,8 @@ use strata_fs::{
 use super::{PromptTicket, next_id, open_prompt, withdraw_prompt};
 use crate::{App, slots::WeakLater};
 
+mod processes;
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct MountCredentials {
     pub(crate) anonymous: bool,
@@ -237,6 +239,7 @@ pub(crate) struct BoundOperation {
     operation: gio::MountOperation,
     later: WeakLater<App>,
     pending: PendingPrompts,
+    processes: processes::ProcessesState,
     attempted: Rc<RefCell<Option<RetryDefaults>>>,
     details: Rc<RefCell<Option<MountPromptDetails>>>,
     question_declined: Rc<Cell<bool>>,
@@ -246,6 +249,7 @@ impl BoundOperation {
     pub(crate) fn new(later: WeakLater<App>, options: OperationOptions) -> Self {
         let operation = gio::MountOperation::new();
         let pending: PendingPrompts = Rc::default();
+        let processes = processes::ProcessesState::default();
         let initial_attempted = options
             .supplied
             .as_ref()
@@ -277,15 +281,27 @@ impl BoundOperation {
                 declined: Rc::clone(&question_declined),
             },
         );
+        processes::connect_show_processes(
+            &operation,
+            later.clone(),
+            Rc::clone(&pending),
+            processes.clone(),
+        );
         if let Some(on_progress) = options.on_unmount_progress {
             connect_unmount_progress(&operation, on_progress);
         }
-        connect_aborted(&operation, later.clone(), Rc::clone(&pending));
+        connect_aborted(
+            &operation,
+            later.clone(),
+            Rc::clone(&pending),
+            processes.clone(),
+        );
 
         Self {
             operation,
             later,
             pending,
+            processes,
             attempted,
             details,
             question_declined,
@@ -297,7 +313,7 @@ impl BoundOperation {
     }
 
     pub(crate) fn finish(self, result: Result<(), glib::Error>) -> MountOutcome {
-        withdraw_all(&self.later, &self.pending);
+        withdraw_all(&self.later, &self.pending, &self.processes);
         MountOutcome {
             result: trust_question_result(result, self.question_declined.get()),
             attempted: self.attempted.borrow().clone(),
@@ -308,7 +324,7 @@ impl BoundOperation {
 
 impl Drop for BoundOperation {
     fn drop(&mut self) {
-        withdraw_all(&self.later, &self.pending);
+        withdraw_all(&self.later, &self.pending, &self.processes);
     }
 }
 
@@ -485,8 +501,9 @@ fn connect_aborted(
     operation: &gio::MountOperation,
     later: WeakLater<App>,
     pending: PendingPrompts,
+    processes: processes::ProcessesState,
 ) {
-    operation.connect_aborted(move |_| withdraw_all(&later, &pending));
+    operation.connect_aborted(move |_| withdraw_all(&later, &pending, &processes));
 }
 
 fn enqueue_prompt(
@@ -509,7 +526,12 @@ fn enqueue_prompt(
     });
 }
 
-fn withdraw_all(later: &WeakLater<App>, pending: &PendingPrompts) {
+fn withdraw_all(
+    later: &WeakLater<App>,
+    pending: &PendingPrompts,
+    processes: &processes::ProcessesState,
+) {
+    processes.invalidate();
     let ids: Vec<u64> = pending
         .borrow_mut()
         .drain(..)

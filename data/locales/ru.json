@@ -1543,5 +1543,9 @@
   "Loading release notes…": "Загрузка примечаний к выпуску…",
   "No release notes were provided for this release.": "Для этого выпуска нет примечаний.",
   "Release notes are unavailable because this version's tag was not found.": "Примечания к выпуску недоступны: тег этой версии не найден.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Не удалось загрузить примечания к выпуску: запрос неожиданно прервался."
+  "Couldn't load release notes because the request ended unexpectedly.": "Не удалось загрузить примечания к выпуску: запрос неожиданно прервался.",
+  "Programs using the volume": "Программы, использующие том",
+  "PID": "PID",
+  "End process": "Завершить процесс",
+  "Unknown process": "Неизвестный процесс"
 }

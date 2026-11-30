@@ -1543,5 +1543,9 @@
   "Loading release notes…": "Đang tải ghi chú phát hành…",
   "No release notes were provided for this release.": "Bản phát hành này không có ghi chú phát hành.",
   "Release notes are unavailable because this version's tag was not found.": "Không có ghi chú phát hành vì không tìm thấy thẻ của phiên bản này.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Không thể tải ghi chú phát hành vì yêu cầu kết thúc bất ngờ."
+  "Couldn't load release notes because the request ended unexpectedly.": "Không thể tải ghi chú phát hành vì yêu cầu kết thúc bất ngờ.",
+  "Programs using the volume": "Các chương trình đang dùng phân vùng",
+  "PID": "PID",
+  "End process": "Kết thúc tiến trình",
+  "Unknown process": "Tiến trình không xác định"
 }

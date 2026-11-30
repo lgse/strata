@@ -100,6 +100,19 @@ impl<T> MountPromptState<T> {
         self.active.take().map(|a| a.ticket)
     }
 
+    /// Replaces an active process list in place without dropping or replacing its ticket.
+    pub fn update_processes(&mut self, request: ProcessesRequest) -> bool {
+        let Some(Active {
+            prompt: Prompt::Processes(active),
+            ..
+        }) = &mut self.active
+        else {
+            return false;
+        };
+        *active = request;
+        true
+    }
+
     pub fn is_open(&self) -> bool {
         self.active.is_some()
     }

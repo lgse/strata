@@ -1,7 +1,7 @@
 ---
 id: DEV-04
 title: "`gio::MountOperation::show-processes` busy-processes dialog is completely unwired"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass1
@@ -63,3 +63,10 @@ When GVfs emits `show-processes` during a busy device unmount, eject, or network
    - Attach `.on_end_process(...)` sending `SIGTERM` (safely verifying PID > 0 and ignoring `ESRCH`) so ending a process lets GVfs re-emit `show-processes` with the updated list.
    - Translate `processes`, `pid`, and `end_process` in `translated_labels()`.
 3. Add unit tests in `crates/strata-app/src/mount_prompts/operation/tests.rs` emitting `show-processes` on a `gio::MountOperation` and asserting choice reply, abort reply, and live process list refresh, plus a busy SFTP disconnect test.
+
+## Resolution
+
+- Connected `gio::MountOperation::show-processes` in `crates/strata-app/src/mount_prompts/operation/processes.rs` (wired from `BoundOperation::new` in `operation.rs`): extracts positive unique PIDs from GIO's `GArray<GPid>`, inspects `/proc/<pid>/comm` and `/proc/<pid>/cmdline` off-thread via `gio::spawn_blocking` with vanished/non-UTF-8/empty-cmdline fallbacks, maps choices via `question_choices`, updates active `Processes` prompts in place via `MountPromptState::update_processes` without stacking or replying prematurely, replies `Handled` with the chosen index or `Aborted` on dismissal/window close, and cancels/withdraws cleanly on `aborted` or operation finish/drop.
+- Wired `MountPrompts::on_end_process` in `crates/strata-app/src/mount_prompts/view.rs` to validate `pid > 0` and `pid != self`, send `libc::SIGTERM`, ignore `ESRCH`, and warn on other errors.
+- Added localized strings for `Programs using the volume`, `PID`, `End process`, and `Unknown process` across all 13 `data/locales/*.json` catalogs and wired them in `translated_labels()`.
+- Added unit and offscreen tests in `crates/strata-components/src/mount_prompts/tests.rs` and `crates/strata-app/src/mount_prompts/operation/tests.rs`.

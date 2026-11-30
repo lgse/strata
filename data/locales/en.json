@@ -1543,5 +1543,9 @@
   "Loading release notes…": "Loading release notes…",
   "No release notes were provided for this release.": "No release notes were provided for this release.",
   "Release notes are unavailable because this version's tag was not found.": "Release notes are unavailable because this version's tag was not found.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Couldn't load release notes because the request ended unexpectedly."
+  "Couldn't load release notes because the request ended unexpectedly.": "Couldn't load release notes because the request ended unexpectedly.",
+  "Programs using the volume": "Programs using the volume",
+  "PID": "PID",
+  "End process": "End process",
+  "Unknown process": "Unknown process"
 }

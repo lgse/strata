@@ -1543,5 +1543,9 @@
   "Loading release notes…": "릴리스 정보 불러오는 중…",
   "No release notes were provided for this release.": "이 릴리스에는 릴리스 정보가 제공되지 않았습니다.",
   "Release notes are unavailable because this version's tag was not found.": "이 버전의 태그를 찾을 수 없어 릴리스 정보를 표시할 수 없습니다.",
-  "Couldn't load release notes because the request ended unexpectedly.": "요청이 예기치 않게 종료되어 릴리스 정보를 불러올 수 없습니다."
+  "Couldn't load release notes because the request ended unexpectedly.": "요청이 예기치 않게 종료되어 릴리스 정보를 불러올 수 없습니다.",
+  "Programs using the volume": "볼륨을 사용 중인 프로그램",
+  "PID": "PID",
+  "End process": "프로세스 종료",
+  "Unknown process": "알 수 없는 프로세스"
 }
