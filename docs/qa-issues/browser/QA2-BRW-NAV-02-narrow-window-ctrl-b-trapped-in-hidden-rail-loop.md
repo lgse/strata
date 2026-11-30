@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-02
 title: "Narrow-window `Ctrl+B` / sidebar toggle is trapped in a `Hidden <-> Rail` loop and can never show Full sidebar"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass2
@@ -65,3 +65,7 @@ Whenever a window is narrow enough to trigger sidebar auto-rail (for example, `6
    - When the user explicitly advances to `Step::Full` via `Ctrl+B` or the header toggle while `wants_rail` is already true, suppress re-railing until either the window widens past the release margin or the user further narrows the window / opens a preview that increases demand.
    - Still auto-release `auto_rail` when room exceeds `needs + RAIL_RELEASE_MARGIN`.
 2. Add an offscreen test resizing to `680×600`, asserting auto-rail engages, then pressing `Ctrl+B` twice and asserting the sidebar reaches Full width and stays Full across subsequent layout frames.
+
+## Resolution
+
+Replaced level-triggered `Sidebar::set_auto_rail` with edge-triggered `Sidebar::observe_fit(SidebarFit)` backed by the sidebar-independent content width (`split_width + sidebar_layout_width`), and reconciled cached fit during `Preview::poll` when preview presence changes without a window resize. Stepping `Hidden → Full` via `Ctrl+B` or the header toggle in a narrow window now stays Full until a new space-shortage edge occurs, while wide→narrow auto-collapse, preview-arrival auto-collapse, and narrow→wide auto-restore continue to work. Added offscreen regression tests in `crates/strata-app/src/preview/layout/tests.rs`.

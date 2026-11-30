@@ -83,6 +83,7 @@ pub(crate) struct Preview {
     released_from: Option<Option<usize>>,
     operations: Option<file_activity::Subscription>,
     last_split_width: Option<f32>,
+    last_content_width: Option<f32>,
     was_in_band: bool,
     /// Which files of the shown player's kind hold media (`media::sequence`).
     media_checks: media::Checks,
@@ -217,6 +218,7 @@ impl Part for Preview {
             released_from: None,
             operations: None,
             last_split_width: None,
+            last_content_width: None,
             was_in_band: false,
             media_checks: media::Checks::default(),
             stepped: None,
@@ -254,6 +256,7 @@ impl Part for Preview {
         };
         let msg_focus = app.preview.sync_message_focus(tx);
         let focus_changed = sync_preview_focus(app, tx);
+        let sidebar_rail = layout::sync_sidebar_rail_cached(app);
         let viewer = app.preview.viewer.poll(clock, &app.look, tx);
         let archive = viewer::tick_archive_if_active(app, tx);
         let pdf = pdf::poll(app, clock, tx);
@@ -270,6 +273,7 @@ impl Part for Preview {
             | band_synced
             | msg_focus
             | focus_changed
+            | sidebar_rail
     }
 
     fn switched(app: &mut App, tx: &mut Tx) {
@@ -295,6 +299,7 @@ impl Part for Preview {
         app.preview.stepped = None;
         app.preview.viewer.stop();
         app.preview.viewer = Viewer::Empty;
+        app.preview.last_content_width = None;
         clear_focus_handoff(app);
         app.preview.content_focus = ContentFocus::None;
         session::evict_current(app);

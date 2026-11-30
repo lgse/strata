@@ -53,6 +53,13 @@ pub(crate) enum PinState {
     Unavailable,
 }
 
+/// Whether the full sidebar fits beside the content, and whether a preview took part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SidebarFit {
+    pub(crate) fits: bool,
+    pub(crate) preview: bool,
+}
+
 /// The key every element of the sidebar's starts with.
 const KEY: &str = "sidebar";
 
@@ -88,6 +95,7 @@ pub(crate) struct Sidebar {
     foreign_pins: drops::ForeignPinCache,
     /// DEVICES ([`devices`]).
     devices: devices::Devices,
+    last_fit: Option<SidebarFit>,
     started: bool,
 }
 
@@ -137,6 +145,7 @@ impl Part for Sidebar {
             trash: trash::Probe::default(),
             foreign_pins: None,
             devices: devices::Devices::default(),
+            last_fit: None,
             started: false,
         }
     }
@@ -376,18 +385,39 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn chosen_full(&self) -> bool {
-        self.state.width.chosen() == Step::Full
+    pub(crate) fn full_width(&self) -> f32 {
+        self.state.width.full_width()
+    }
+
+    pub(crate) fn shown_width(&self, look: &Look) -> f32 {
+        if !self.started {
+            return 0.0;
+        }
+        match self.state.width.shown() {
+            Step::Full => self.state.width.full_width(),
+            Step::Rail => strata_kit::slots::sidebar::rail_width(look),
+            Step::Hidden => 0.0,
+        }
     }
 
     pub(crate) fn is_auto_railed(&self) -> bool {
         self.state.width.auto_rail()
     }
 
-    /// Applies the preview split's fit rule to a full sidebar, returning whether it changed.
-    pub(crate) fn set_auto_rail(&mut self, rail: bool) -> bool {
+    /// Applies an edge-triggered fit verdict to a full sidebar, returning whether auto-rail changed.
+    pub(crate) fn observe_fit(&mut self, fit: SidebarFit) -> bool {
+        let prev = self.last_fit.replace(fit);
+        if prev == Some(fit) {
+            return false;
+        }
         let before = self.state.width.auto_rail();
-        self.state.width.set_auto_rail(rail);
+        if fit.fits {
+            self.state.width.set_auto_rail(false);
+        } else if self.state.width.chosen() == Step::Full
+            && prev.is_none_or(|prev| prev.fits || (!prev.preview && fit.preview))
+        {
+            self.state.width.set_auto_rail(true);
+        }
         let changed = self.state.width.auto_rail() != before;
         if changed {
             self.state.scroll_bar.release();
