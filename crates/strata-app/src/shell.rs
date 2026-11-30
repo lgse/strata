@@ -169,6 +169,7 @@ fn browser_for_window(
 pub(super) struct TabAttach<'a> {
     pub(super) events: &'a Inbox<App>,
     pub(super) folder_views: &'a folder_views::Kept,
+    pub(super) freshness_hold: &'a Rc<Cell<bool>>,
     pub(super) power_saver: bool,
     /// The presence the new tab's browser starts with ([`presence`]).
     pub(super) presence: strata_fs::app::Presence,
@@ -199,6 +200,8 @@ fn attach(
     browser.observe(move |event| follow_item_lifecycle(event, &observed, &queue));
     crate::transfer::observe_tab_operations(browser, key, ctx.events.later());
     ctx.folder_views.follow_sorts(browser, setup.settings);
+    let hold = Rc::clone(ctx.freshness_hold);
+    browser.set_freshness_hold(move || hold.get());
     sync_browser_freshness(
         browser,
         parts.shown(),
@@ -749,6 +752,7 @@ impl FirstTab {
             TabAttach {
                 events,
                 folder_views: &folder_views,
+                freshness_hold: &here.freshness_hold,
                 power_saver,
                 // A window starts with the keyboard, as `Window::build` says it does.
                 presence: strata_fs::app::Presence::Focused,
@@ -1044,6 +1048,11 @@ pub(crate) fn listing_viewports(app: &App) -> Vec<String> {
     }
 }
 
+pub(crate) fn sync_freshness_hold(app: &App) {
+    let held = app.rename.holds_freshness() || app.new_item.is_pending();
+    app.window.here.freshness_hold.set(held);
+}
+
 pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let mut ran = settle(app, tx);
     folder_views::poll(app, clock, tx);
@@ -1055,6 +1064,7 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         ran |= settle(app, tx);
     }
     grab::follow(app);
+    sync_freshness_hold(app);
     ran
 }
 
@@ -1069,6 +1079,7 @@ pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     publish(app);
     let changed = apply_queued(app, tx);
     publish(app);
+    sync_freshness_hold(app);
     changed
 }
 

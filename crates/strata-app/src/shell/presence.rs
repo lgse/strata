@@ -30,6 +30,7 @@ pub(super) fn give(browser: &Rc<Browser>, presence: Presence) {
 
 /// Gives the active tab's browser the window's presence and parks every other tab as hidden.
 pub(super) fn follow(app: &App) {
+    super::sync_freshness_hold(app);
     give(&app.browser, of(&app.window));
     app.window
         .tabs
