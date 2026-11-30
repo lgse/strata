@@ -3,6 +3,7 @@
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_components::{
     collection::keyboard::{Command as Nav, RangeKind, Target, Vertical},
+    context_menu::menu_chord,
     contract::Direction,
 };
 use strata_core::i18n::tr;
@@ -108,19 +109,13 @@ fn tenxer_stage(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         cancel_chord(app);
         return Outcome::Declined;
     }
+    let input = preview_keys::Input {
+        press,
+        event: call.event,
+    };
     window_or_chord(app, press, &at, tx)
-        .or_else(|| chrome_or_escape(app, press, &at, tx))
-        .or_else(|| {
-            listing_or_unbound(
-                app,
-                preview_keys::Input {
-                    press,
-                    event: call.event,
-                },
-                &at,
-                tx,
-            )
-        })
+        .or_else(|| chrome_or_escape(app, input, &at, tx))
+        .or_else(|| listing_or_unbound(app, input, &at, tx))
         .unwrap_or(Outcome::Declined)
 }
 
@@ -131,6 +126,11 @@ fn window_or_chord(
     tx: &mut Tx,
 ) -> Option<Outcome> {
     if app.tenxer.armed.is_some() {
+        if at.within("sidebar")
+            && let Some(outcome) = open_sidebar_context_menu(app, press, tx)
+        {
+            return Some(outcome);
+        }
         return Some(chords::handle_armed_chord(app, press, tx));
     }
     if let Some(outcome) = crate::chooser::refuse_key(app, press, at, tx) {
@@ -145,23 +145,80 @@ fn window_or_chord(
 
 fn chrome_or_escape(
     app: &mut App,
-    press: &KeyPress,
+    input: preview_keys::Input<'_>,
     at: &Situation,
     tx: &mut Tx,
 ) -> Option<Outcome> {
     if at.within("sidebar")
-        && let Some(outcome) = tenxer_sidebar(app, press, tx)
+        && let Some(outcome) = tenxer_sidebar(app, input, tx)
     {
         return Some(outcome);
     }
-    if press.is(ESCAPE_ANY_SHIFT) && at.holds() != Some(Holds::Edit) {
+    if in_tenxer_header(at)
+        && let Some(outcome) = tenxer_header(app, input.press, tx)
+    {
+        return Some(outcome);
+    }
+    if input.press.is(ESCAPE_ANY_SHIFT) && at.holds() != Some(Holds::Edit) {
         escape_ladder(app, tx);
         return Some(Outcome::Ran);
     }
     None
 }
 
-fn tenxer_sidebar(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+fn in_tenxer_header(at: &Situation) -> bool {
+    if at.in_top_bar() || at.within("tabs") || at.within("window-close") {
+        return true;
+    }
+    if at.in_view() {
+        return false;
+    }
+    at.within(crate::columns::VIEW)
+        || at.within(crate::list::VIEW)
+        || at.within(crate::icons::VIEW)
+        || at.within("head")
+        || at.within("surface")
+}
+
+fn tenxer_header(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    let held = press.modifiers();
+    if held.intersects(Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK) {
+        return None;
+    }
+    // The held Shift, including one that typed a symbol, swallows the key.
+    if held.contains(Modifiers::SHIFT_MASK) && !press.is(FOCUS_PREVIOUS) {
+        return Some(Outcome::Ran);
+    }
+    if press.is_any(&[LEFT.alternates(), DOWN.alternates()]) {
+        if let Some(view) = shell::view_focus(app) {
+            tx.focus(view, true);
+        }
+        Some(Outcome::Ran)
+    } else if press.is(ENTER) || press.is(SPACE) {
+        Some(Outcome::Left)
+    } else if press.is(MOVE_TO_TRASH.in_map(Map::Default)) {
+        Some(Outcome::Ran)
+    } else {
+        None
+    }
+}
+
+fn open_sidebar_context_menu(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if !press.is(CONTEXT_MENU) {
+        return None;
+    }
+    if crate::sidebar::open_focused_context_menu(app, tx) {
+        cancel_chord(app);
+        return Some(Outcome::Ran);
+    }
+    None
+}
+
+fn tenxer_sidebar(app: &mut App, input: preview_keys::Input<'_>, tx: &mut Tx) -> Option<Outcome> {
+    let press = input.press;
+    if let Some(outcome) = open_sidebar_context_menu(app, press, tx) {
+        return Some(outcome);
+    }
     if press.is(SIDEBAR_FOCUS) {
         return None;
     }
@@ -169,15 +226,18 @@ fn tenxer_sidebar(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcom
     if held.intersects(Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK) {
         return None;
     }
-    if held.contains(Modifiers::SHIFT_MASK) {
+    if held.contains(Modifiers::SHIFT_MASK) && !press.is(FOCUS_PREVIOUS) {
         return Some(Outcome::Ran);
     }
     sidebar_chord_outcome(app, press, tx)
-        .or_else(|| sidebar_swallows(press).then_some(Outcome::Ran))
+        .or_else(|| sidebar_swallows(input).then_some(Outcome::Ran))
 }
 
-fn sidebar_swallows(press: &KeyPress) -> bool {
-    press.is(RIGHT) || press.is(MOVE_TO_TRASH.in_map(Map::Default))
+fn sidebar_swallows(input: preview_keys::Input<'_>) -> bool {
+    let press = input.press;
+    press.is(RIGHT)
+        || press.is(MOVE_TO_TRASH.in_map(Map::Default))
+        || input.event.is_some_and(|event| menu_chord(event).is_some())
 }
 
 fn sidebar_chord_outcome(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
@@ -487,3 +547,6 @@ fn claims_unbound_command(press: &KeyPress) -> bool {
             press.is(command.in_map(Map::Default)) && !press.is(command.in_map(Map::Tenxer))
         })
 }
+
+#[cfg(test)]
+mod tests;
