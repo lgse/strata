@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::ffi::OsStr;
+use std::{borrow::Cow, ffi::OsStr};
 
 use rune::{El, Tx};
 use strata_components::{
@@ -226,6 +226,14 @@ fn naming_of(entry: &FileEntry) -> Naming {
     }
 }
 
+fn initial_name(entry: &FileEntry) -> Cow<'_, str> {
+    if entry.location.native_path().is_some() && !entry.native_name.is_empty() {
+        entry.native_name.to_string_lossy()
+    } else {
+        Cow::Borrowed(&entry.display_name)
+    }
+}
+
 fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut Tx) -> bool {
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
@@ -233,7 +241,8 @@ fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut 
     let id = shell::id_of(app, &entry.location);
     optimistic::clear_for(app, id);
     // An edit still open ends for this one, and keeps its name: nothing to act on.
-    let Some(_ended) = (view.editing.begin)(app, (depth, id), tx) else {
+    let initial = initial_name(&entry).into_owned();
+    let Some(_ended) = (view.editing.begin)(app, (depth, id), &initial, tx) else {
         return false;
     };
     let naming = if entry.location.native_path().is_some() {
@@ -330,7 +339,7 @@ fn wanted(editing: &Editing, typed: &str) -> Option<Wanted> {
         Some(path) => path.name,
         None => typed.to_owned(),
     };
-    let changed = name != entry.display_name && validate_basename(&name).is_ok();
+    let changed = name != initial_name(entry).as_ref() && validate_basename(&name).is_ok();
     changed.then_some(Wanted::Name(name))
 }
 

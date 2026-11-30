@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-XFR-03
 title: "Non-UTF-8 files created by Duplicate/Paste carry a spurious \" (invalid encoding)\" suffix until F5, and F2 pre-fills it into the extension"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -72,3 +72,9 @@ Duplicating (`Ctrl+D`) or pasting a file with non-UTF-8 bytes in its filename in
 - For local native entries in `crates/strata-fs/src/adapters/local_files.rs:270`, derive `display_name` from `native_name.to_string_lossy().into_owned()` when `location.native_path().is_some()` (keeping `info.display_name()` only for virtual/non-native locations like Trash or remote GVfs mounts where `display_name` is a virtual label).
 - Ensure inline rename on local entries always initializes from `native_name.to_string_lossy()` rather than any synthetic display annotation.
 - Add a unit test in `crates/strata-fs/src/adapters/local_files/tests.rs` asserting that `query_entry` and native directory enumeration produce identical `display_name` values (without `" (invalid encoding)"`) for a non-UTF-8 filename `bad\xffname.txt`.
+
+## Resolution
+
+- Updated `entry_from_info` in `crates/strata-fs/src/adapters/local_files.rs` to derive `display_name` from `native_name.to_string_lossy().into_owned()` for local native entries when `native_name` is non-empty, matching `local_files/native.rs` and avoiding GLib's `" (invalid encoding)"` suffix while preserving virtual `info.display_name()` values for non-native entries (such as Trash, remote GVfs shares, and virtual shortcuts).
+- Updated inline rename initialization (`crates/strata-app/src/rename.rs`, `slots.rs`, `columns/editing.rs`, `columns/part.rs`, and `single/mod.rs`) to initialize local entries from `native_name.to_string_lossy()` while keeping `display_name` for virtual/remote entries.
+- Added behavioral regression tests in `crates/strata-fs/src/adapters/local_files/tests/enumeration.rs` and `crates/strata-app/src/rename/tests.rs` covering non-UTF-8 `query_file_entry` parity, `Ctrl+D` -> `F2` -> `Enter` end-to-end rename, empty-name fallback, and virtual display-name preservation.

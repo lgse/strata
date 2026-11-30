@@ -804,7 +804,12 @@ pub(crate) const fn editing<V: SinglePane>() -> Editing<App> {
     }
 }
 
-fn begin_rename<V: SinglePane>(app: &mut App, (depth, id): At, tx: &mut Tx) -> Option<Polled> {
+fn begin_rename<V: SinglePane>(
+    app: &mut App,
+    (depth, id): At,
+    name: &str,
+    tx: &mut Tx,
+) -> Option<Polled> {
     // A filter's result renames in the results, which the listing under them does not draw.
     if app.filter.pane.shows() {
         let hits = &app.filter.pane;
@@ -813,7 +818,7 @@ fn begin_rename<V: SinglePane>(app: &mut App, (depth, id): At, tx: &mut Tx) -> O
         let polled = app
             .rename
             .state
-            .begin(V::KEY, id, entry.name, entry.kind, Initial::Stem);
+            .begin(V::KEY, id, name, entry.kind, Initial::Stem);
         hits.reveal_index(V::KEY, index, tx);
         return Some(polled);
     }
@@ -824,7 +829,7 @@ fn begin_rename<V: SinglePane>(app: &mut App, (depth, id): At, tx: &mut Tx) -> O
     let entry = listing.entry(index);
     let polled = rename
         .state
-        .begin(V::KEY, id, entry.name, entry.kind, Initial::Stem);
+        .begin(V::KEY, id, name, entry.kind, Initial::Stem);
     pane.collection().reveal(V::KEY, listing, index, tx);
     Some(polled)
 }
