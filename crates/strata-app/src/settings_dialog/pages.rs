@@ -2,16 +2,24 @@
 
 //! Updates and About pages.
 
-use rune::{El, Tx, col, row, text};
+use rune::{Cursor, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::{AUTHOR, COMMIT, REPOSITORY, build_kind, displayed_version},
     services::BuildKind,
 };
+use strata_kit::{icons::IconName, look::Look};
 
-use super::controls::{PageCtx, RowSpec, group_card, option_row, section_heading};
+use super::controls::{PageCtx, group_card, section_heading};
 use crate::{App, buttons};
+
+pub(super) const ABOUT_LOGO_TILE_KEY: &str = "settings-about-logo-tile";
+pub(super) const ABOUT_LOGO_ICON_KEY: &str = "settings-about-logo-icon";
+pub(super) const ABOUT_LINK_WEBSITE_KEY: &str = "settings-about-link-website";
+pub(super) const ABOUT_LINK_SOURCE_KEY: &str = "settings-about-link-source";
+pub(super) const ABOUT_LINK_ISSUE_KEY: &str = "settings-about-link-issue";
+pub(super) const ABOUT_LINK_LICENSE_KEY: &str = "settings-about-link-license";
 
 pub(super) fn updates_page(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
     super::updates::build(ctx, menu_layer)
@@ -28,6 +36,24 @@ pub(super) fn about_page(ctx: PageCtx<'_>) -> Vec<El> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+fn about_logo_tile(look: &Look) -> El {
+    let kit = &look.kit;
+    let glyph = icon(look.icon(IconName::StrataLogo), 36.0)
+        .key(ABOUT_LOGO_ICON_KEY)
+        .color(kit.c.text_base)
+        .a11y_hidden();
+    el().key(ABOUT_LOGO_TILE_KEY)
+        .size(58.0, 58.0)
+        .min_w(58.0)
+        .min_h(58.0)
+        .radius(look.round(14.0))
+        .fill(kit.c.layer_01)
+        .border(1.0, kit.c.border_base)
+        .center()
+        .child(glyph)
+        .a11y_hidden()
 }
 
 fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
@@ -56,6 +82,7 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
         })
         .build(kit);
     let copy_action = buttons::on_return("settings-about-copy", copy_btn);
+    let logo = about_logo_tile(look);
     let identity_copy = col().min_w(0.0).gap(3.0).child(heading).child(
         text(tr("Navigate every layer."))
             .font(kit.ty.small)
@@ -63,13 +90,20 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
             .wrap(),
     );
     let line = if ctx.layout.compact_content {
+        let top = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(look.space.md)
+            .items_center()
+            .child(logo)
+            .child(identity_copy.grow(1.0));
         col()
             .w_full()
             .min_w(0.0)
             .px(18.0)
             .py(18.0)
             .gap(look.space.md)
-            .child(identity_copy.w_full())
+            .child(top)
             .child(copy_action)
     } else {
         row()
@@ -79,6 +113,7 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
             .py(18.0)
             .gap(look.space.xl)
             .items_center()
+            .child(logo)
             .child(identity_copy.grow(1.0))
             .child(copy_action)
     };
@@ -103,48 +138,121 @@ fn about_build_card(ctx: PageCtx<'_>) -> Option<El> {
     ctx.search.row(app, &app.look, "version", card)
 }
 
+struct AboutLink {
+    id: &'static str,
+    key: &'static str,
+    label: &'static str,
+    icon: IconName,
+    uri: String,
+    detail: &'static str,
+}
+
 fn about_links_card(ctx: PageCtx<'_>) -> Option<El> {
-    let app = ctx.app;
     let links = [
-        (
-            "website",
-            "Website",
-            "https://stratafiles.io/".to_owned(),
-            "",
-        ),
-        ("source", "Source code", REPOSITORY.to_owned(), ""),
-        (
-            "issue",
-            "Report an issue",
-            format!("{REPOSITORY}/issues/new/choose"),
-            "",
-        ),
-        (
-            "license",
-            "License",
-            format!("{REPOSITORY}/blob/main/LICENSE"),
-            "MIT",
-        ),
+        AboutLink {
+            id: "website",
+            key: ABOUT_LINK_WEBSITE_KEY,
+            label: "Website",
+            icon: IconName::Globe,
+            uri: "https://stratafiles.io/".to_owned(),
+            detail: "",
+        },
+        AboutLink {
+            id: "source",
+            key: ABOUT_LINK_SOURCE_KEY,
+            label: "Source code",
+            icon: IconName::Code,
+            uri: REPOSITORY.to_owned(),
+            detail: "",
+        },
+        AboutLink {
+            id: "issue",
+            key: ABOUT_LINK_ISSUE_KEY,
+            label: "Report an issue",
+            icon: IconName::Bug,
+            uri: format!("{REPOSITORY}/issues/new/choose"),
+            detail: "",
+        },
+        AboutLink {
+            id: "license",
+            key: ABOUT_LINK_LICENSE_KEY,
+            label: "License",
+            icon: IconName::Scale,
+            uri: format!("{REPOSITORY}/blob/main/LICENSE"),
+            detail: "MIT",
+        },
     ];
     let rows = links
         .into_iter()
-        .map(|(id, label, uri, detail)| {
-            let right = if detail.is_empty() {
-                uri
-            } else {
-                detail.to_owned()
-            };
-            option_row(
-                ctx,
-                RowSpec::new(id, label, ""),
-                text(right)
-                    .font(app.look.kit.ty.small)
-                    .color(app.look.kit.c.text_muted)
-                    .wrap(),
-            )
-        })
+        .map(|spec| about_link_row(ctx, spec))
         .collect();
-    group_card(&app.look, rows)
+    group_card(&ctx.app.look, rows).map(|card| card.clip_rounded(ctx.app.look.round(10.0)))
+}
+
+fn about_link_row(ctx: PageCtx<'_>, spec: AboutLink) -> Option<El> {
+    if !ctx.search.shows_row(ctx.app, spec.id) {
+        return None;
+    }
+    let look = &ctx.app.look;
+    let kit = &look.kit;
+    let icon_color = kit.alpha(kit.c.icon_accent, 0.65);
+    let label = tr(spec.label);
+    let pad_x = if ctx.layout.compact_content {
+        12.0
+    } else {
+        18.0
+    };
+    let pad_y = if ctx.layout.compact_content {
+        12.0
+    } else {
+        16.0
+    };
+    let gap = if ctx.layout.compact_content {
+        look.space.md
+    } else {
+        look.space.lg
+    };
+    let leading = icon(look.icon(spec.icon), 18.0)
+        .color(icon_color)
+        .a11y_hidden();
+    let title = ctx
+        .search
+        .title(ctx.app, look, &label, kit.ty.ui_medium)
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0)
+        .a11y_hidden();
+    let mut trailing = row().gap(look.space.md).items_center().a11y_hidden();
+    if !spec.detail.is_empty() {
+        trailing = trailing.child(text(spec.detail).font(kit.ty.small).color(kit.c.text_muted));
+    }
+    trailing = trailing.child(icon(look.icon(IconName::Open), 16.0).color(icon_color));
+    let uri = spec.uri;
+    let mut link = row()
+        .role("link")
+        .label(label)
+        .w_full()
+        .min_w(0.0)
+        .px(pad_x)
+        .py(pad_y)
+        .gap(gap)
+        .items_center()
+        .hover(kit.c.hover)
+        .press(kit.c.pressed)
+        .focusable(true)
+        .focus_ring(2.0, -2.0, kit.c.border_focus)
+        .cursor(Cursor::Pointer)
+        .child(leading)
+        .child(title)
+        .child(trailing)
+        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+            let _ = super::updates::open_uri(app, &uri);
+        });
+    if !spec.detail.is_empty() {
+        link = link.description(spec.detail);
+    }
+    let link = buttons::on_return(spec.key, link);
+    ctx.search.row(ctx.app, look, spec.id, link)
 }
 
 fn detail_row(ctx: PageCtx<'_>, label: &str, value: &str) -> El {
@@ -190,3 +298,6 @@ fn version_info_string() -> String {
     )
     .into_owned()
 }
+
+#[cfg(test)]
+mod tests;

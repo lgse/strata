@@ -221,3 +221,23 @@ fn single_colour_icons_honour_stroke_miterlimit_on_paths_and_groups() {
         "group stroke-miterlimit inherits to child paths"
     );
 }
+
+#[test]
+fn about_page_icons_resolve_and_strata_logo_takes_theme_tint() {
+    let expected = [
+        (IconName::Globe, "strata-globe"),
+        (IconName::Code, "strata-code-xml"),
+        (IconName::Bug, "strata-bug"),
+        (IconName::Scale, "strata-scale"),
+        (IconName::Open, "strata-external-link"),
+        (IconName::StrataLogo, "strata-logo"),
+    ];
+    for (name, asset) in expected {
+        let icon = (lucide::SET.icon)(name);
+        assert_eq!(icon.name, asset);
+        assert!(
+            icon.body.contains("currentColor") && !names_its_colours(icon),
+            "{asset} must tint via currentColor"
+        );
+    }
+}
