@@ -34,7 +34,8 @@ fn toggle_hidden(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-/// F5 reads every column again (`refresh_browser`); the pane menu's row reads its own.
+/// F5 reloads every open column in Columns view and only the active pane in Icons and List;
+/// the pane menu's row reloads its own column.
 fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let column = match call.on {
         On::Row((depth, _)) | On::Column(depth) => Some(depth),
@@ -44,7 +45,10 @@ fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     strata_fs::adapters::trash_support::forget_all();
     match column {
         Some(depth) => app.browser.retry_column(depth),
-        None => app.browser.refresh_all(),
+        None if shell::shown_view(app).is_some_and(|view| (view.shows)("columns")) => {
+            app.browser.refresh_all();
+        }
+        None => app.browser.reload_active(),
     }
     Outcome::Ran
 }

@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-08
 title: "F5 refreshes all open columns in Icons and List instead of only the active pane"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -55,3 +55,7 @@ Pressing `F5` (`refresh`) invokes `app.browser.refresh_all()` unconditionally re
 
 1. In `crates/strata-app/src/commands/browser.rs:45-48`, check whether `shell::shown_view(app)` is Columns (e.g., `shell::shown_view(app).is_some_and(|v| v.id == "columns")`): call `app.browser.refresh_all()` in Columns and `app.browser.reload_active()` in Icons and List.
 2. Add a hosted test in `crates/strata-app` navigating deep in Columns, switching to Icons and List, pressing `F5`, and asserting only the active depth is reloaded while ancestor columns are untouched.
+
+## Resolution
+
+Updated `crates/strata-app/src/commands/browser.rs::refresh` so `On::Focus` (`F5`) calls `app.browser.refresh_all()` only when Columns view is active (`shell::shown_view(app).is_some_and(|view| (view.shows)("columns"))`) and calls `app.browser.reload_active()` in Icons and List views, matching `main`. Added hosted regression tests in `crates/strata-app/src/commands/tests/refresh_scope.rs` verifying reload counts across Columns, Icons, and List (including failed-pane recovery).
