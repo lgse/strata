@@ -1007,7 +1007,7 @@ fn device_actions_scale_without_collision_or_row_overflow_across_text_sizes() {
     assert_eq!(strata_kit::slots::sidebar::icon_box(&default_look), 16.0);
     assert_eq!(strata_kit::slots::sidebar::rail_width(&default_look), 32.0);
 
-    for text_size in [8, 13, 25, 38, 48] {
+    for text_size in [8, 13, 25, 32, 38, 48] {
         let mut rt = mount_scaled_sidebar(text_size, Step::Full);
         let (lock1, eject1) = assert_device_action_bounds(&rt, "sdd1", text_size);
         let (lock2, eject2) = assert_device_action_bounds(&rt, "sdc1", text_size);
@@ -1073,7 +1073,7 @@ fn device_actions_scale_without_collision_or_row_overflow_across_text_sizes() {
 #[test]
 fn rail_mode_scales_width_and_encloses_icons_across_text_sizes() {
     let mut prev_rail_w = 0.0;
-    for text_size in [8, 13, 25, 38, 48] {
+    for text_size in [8, 13, 25, 32, 38, 48] {
         let mut rt = mount_scaled_sidebar(text_size, Step::Rail);
         let sidebar = element_rect(&rt, "places");
         let icon_size = rt.state.look.icon_size.md;

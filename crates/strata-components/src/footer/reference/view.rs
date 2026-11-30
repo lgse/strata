@@ -82,7 +82,6 @@ pub(super) fn panel<S: 'static>(r: &ShortcutReference<S>, s: &S, look: &Look) ->
     };
     let note = note(r, look);
     let on_key = route.clone();
-    let get_mut = r.get_mut;
     vec![
         col()
             .key(format!("{key}-content"))
@@ -92,12 +91,6 @@ pub(super) fn panel<S: 'static>(r: &ShortcutReference<S>, s: &S, look: &Look) ->
             .child(header)
             .child(body)
             .child(note)
-            .on_layout(move |s: &mut S, rect: [f32; 4]| {
-                let st = get_mut(s);
-                if st.height != Some(rect[3]) {
-                    st.height = Some(rect[3]);
-                }
-            })
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.panel_key(s, ev, tx))
             .fill(k.c.layer_01),
     ]
@@ -175,8 +168,6 @@ fn header<S: 'static>(
         .child(frame)
 }
 
-const PILLS_MIN: f32 = 60.0;
-const PILLS_MAX: f32 = 160.0;
 const COMPACT_PILL_RADIUS: f32 = 14.0;
 
 /// The search field's narrowest width (`.shortcut-reference-search`'s `min-width: 150px`).
@@ -200,9 +191,11 @@ fn category_tab<S: 'static>(
     let k = &look.kit;
     let get_mut = r.get_mut;
     let results = r.results_key();
+    let tab_key = r.category_key(entry.index);
+    let reveal_key = tab_key.clone();
     let pick = entry.pick.clone();
     let base = row()
-        .key(r.category_key(entry.index))
+        .key(tab_key)
         .role("tab")
         .label(entry.title.clone())
         .description((r.labels.count)(entry.count))
@@ -210,6 +203,12 @@ fn category_tab<S: 'static>(
         .focus_selected(entry.selected)
         .items_center()
         .hover(k.alpha(k.c.text_accent, CATEGORY_HOVER_ALPHA))
+        .on_focus_change(move |_: &mut S, focused: bool, tx: &mut Tx| {
+            if focused {
+                tx.scroll_into_view(reveal_key.clone());
+            }
+            tx.live_only();
+        })
         .on_press_tx(move |s: &mut S, tx: &mut Tx| {
             get_mut(s).set_category(pick.clone());
             tx.scroll_to_instant(results.clone(), 0.0, 0.0);
@@ -237,8 +236,9 @@ fn compact_category_tab(base: El, look: &Look, entry: CategoryEntry) -> El {
             k.c.text_muted,
         )
     };
-    base.h(height)
+    base.min_h(height)
         .px(look.space.md + look.space.xxs / 2.0)
+        .py(look.space.xxs)
         .radius(look.round(COMPACT_PILL_RADIUS).min(height / 2.0))
         .fill(fill)
         .border(1.0, border)
@@ -313,7 +313,7 @@ fn categories<S: 'static>(
             },
         )
     });
-    let list = if compact { row().flex_wrap() } else { col() };
+    let list = if compact { row() } else { col() };
     let list = list
         .key(format!("{}-categories", r.key))
         .role("tablist")
@@ -321,21 +321,15 @@ fn categories<S: 'static>(
         .focus_group()
         .children(tabs);
     if compact {
-        let cap = (r.get)(s)
-            .height
-            .map_or(PILLS_MAX, |h| (h / 4.0).clamp(PILLS_MIN, PILLS_MAX));
-        col()
+        // Single horizontally scrollable row keeps pills unclipped and leaves room for results.
+        row()
+            .key(format!("{}-categories-scroll", r.key))
             .w_full()
-            .max_h(cap)
-            .shrink()
-            .min_h(0.0)
+            .min_w(0.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], k.c.std_border)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
+            .scroll_x()
             .child(
-                list.w_full()
-                    .gap(look.space.md)
+                list.gap(look.space.md)
                     .px(look.space.lg)
                     .py(look.space.md + look.space.xxs),
             )
@@ -614,20 +608,14 @@ fn reference_keycap(at: &Placed<'_>, key_text: String, folded: &super::search::F
     }
 }
 
-/// The note: hint by hint, wrapping only between hints, each but the last followed by "·".
+/// The note: hint by hint on one horizontally scrollable line, each but the last followed by "·".
 fn note<S: 'static>(r: &ShortcutReference<S>, look: &Look) -> El {
     let k = &look.kit;
     let n = r.labels.note.len();
-    row()
-        .key(format!("{}-note", r.key))
-        .role("note")
-        .label(r.labels.note.join(" \u{b7} "))
-        .w_full()
-        .flex_wrap()
-        .gaps(0.0, look.space.sm)
+    let hints = row()
+        .gap(look.space.sm)
         .px(look.space.xl + look.space.xs)
         .py(look.space.lg + look.space.xxs)
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.std_border)
         .children(r.labels.note.iter().enumerate().map(|(i, hint)| {
             let words = if i + 1 < n {
                 format!("{hint} \u{b7}")
@@ -638,5 +626,14 @@ fn note<S: 'static>(r: &ShortcutReference<S>, look: &Look) -> El {
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)
                 .a11y_hidden()
-        }))
+        }));
+    row()
+        .key(format!("{}-note", r.key))
+        .role("note")
+        .label(r.labels.note.join(" \u{b7} "))
+        .w_full()
+        .min_w(0.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.std_border)
+        .scroll_x()
+        .child(hints)
 }
