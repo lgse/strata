@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "샘플 파일을 올바르게 처리했습니다.",
   "A sample file couldn't be processed.": "샘플 파일을 처리할 수 없습니다.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer가 설치되어 있지 않아 동영상 썸네일에 FFmpeg를 사용하므로 더 느리게 로드됩니다.",
+  "No audio output is available.": "사용할 수 있는 오디오 출력이 없습니다.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "RAW 변환기를 찾을 수 없어 RAW 사진은 내장된 미리 보기만 표시됩니다.",
   "Language definitions are installed.": "언어 정의가 설치되어 있습니다.",
   "No language definitions were found, so code previews show plain text.": "언어 정의를 찾을 수 없어 코드 미리 보기가 일반 텍스트로 표시됩니다.",

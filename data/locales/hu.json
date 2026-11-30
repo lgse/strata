@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "Egy mintafájl feldolgozása sikeresen megtörtént.",
   "A sample file couldn't be processed.": "Nem sikerült feldolgozni egy mintafájlt.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "Az ffmpegthumbnailer nincs telepítve, ezért a videóbélyegképek az FFmpeg-et használják, és lassabban töltődnek be.",
+  "No audio output is available.": "Nem érhető el hangkimenet.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "Nem található RAW-átalakító, ezért a RAW-fényképek csak a beágyazott előnézetüket jelenítik meg.",
   "Language definitions are installed.": "A nyelvi definíciók telepítve vannak.",
   "No language definitions were found, so code previews show plain text.": "Nem találhatók nyelvi definíciók, ezért a kódelőnézetek egyszerű szöveget jelenítenek meg.",

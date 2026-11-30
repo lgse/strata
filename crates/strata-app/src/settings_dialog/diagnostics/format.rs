@@ -126,6 +126,7 @@ fn sentence(finding: &Finding) -> &'static str {
         Finding::SlowVideoThumbnails => {
             "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly."
         }
+        Finding::NoAudioOutput => "No audio output is available.",
         Finding::NoRawConverter => {
             "No RAW converter was found, so RAW photos show only their embedded preview."
         }

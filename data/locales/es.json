@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "Se procesó correctamente un archivo de muestra.",
   "A sample file couldn't be processed.": "No se pudo procesar un archivo de muestra.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer no está instalado, así que las miniaturas de vídeo usan FFmpeg y tardan más en cargarse.",
+  "No audio output is available.": "No hay ninguna salida de audio disponible.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "No se encontró ningún conversor RAW, así que las fotos RAW solo muestran su vista previa incrustada.",
   "Language definitions are installed.": "Las definiciones de lenguajes están instaladas.",
   "No language definitions were found, so code previews show plain text.": "No se encontraron definiciones de lenguajes, así que las vistas previas de código se muestran como texto sin formato.",

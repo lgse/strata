@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "Tệp mẫu đã được xử lý đúng.",
   "A sample file couldn't be processed.": "Không thể xử lý tệp mẫu.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer chưa được cài đặt nên hình thu nhỏ video dùng FFmpeg và tải chậm hơn.",
+  "No audio output is available.": "Không có đầu ra âm thanh nào khả dụng.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "Không tìm thấy trình chuyển đổi RAW nên ảnh RAW chỉ hiển thị bản xem trước nhúng.",
   "Language definitions are installed.": "Định nghĩa ngôn ngữ đã được cài đặt.",
   "No language definitions were found, so code previews show plain text.": "Không tìm thấy định nghĩa ngôn ngữ nên bản xem trước mã hiển thị dạng văn bản thuần.",
