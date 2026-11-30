@@ -5,6 +5,7 @@ mod keyboard;
 mod perf;
 mod selection_perf;
 mod table;
+mod wrap;
 
 use std::sync::Arc;
 use std::time::Duration;

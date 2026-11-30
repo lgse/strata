@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-04
 title: "Rendered DocumentView fenced code blocks overflow past their border and clip off-screen on long unbroken tokens with Word Wrap ON"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass2
@@ -60,3 +60,9 @@ When Word Wrap is ON (the default), fenced code blocks (and long unbroken identi
 1. In `crates/strata-components/src/document_view/render.rs:484-485` (and `414-415` for prose with long unbroken URLs/identifiers), switch wrapped mode from `t.wrap().w_full()` to `t.wrap_anywhere().w_full().min_w(0.0)` (matching `code_view/render.rs:129`).
 2. Add overflow clipping on the wrapped code panel (`render.rs:497-515`) as defense-in-depth so glyphs can never paint outside the code block border.
 3. Add a `document_view` component layout test with a 100-character unbroken token inside a fenced code block at 350 px width asserting the text element's laid-out width does not exceed the code panel's inner width and wraps onto multiple lines.
+
+## Resolution
+
+- Switched wrapped fenced code blocks (`code`) and wrapped prose (`styled_text`) in `crates/strata-components/src/document_view/render.rs` from `.wrap().w_full()` to `.wrap_anywhere().w_full().min_w(0.0)`, matching `code_view/render.rs`. Rune's `wrap_anywhere()` still breaks normal multi-word text at spaces first and only breaks mid-token when a single token exceeds the line width.
+- Added `.clip_soft(0.0)` to wrapped code panels in `crates/strata-components/src/document_view/render.rs` so child glyphs can never paint outside the code block border while leaving Word Wrap OFF horizontal scroll containers intact.
+- Added regression tests in `crates/strata-components/src/document_view/tests/wrap.rs` covering 100-character unbroken code tokens and long prose URLs at 350 px width, word-boundary wrapping for normal prose, and horizontal scrolling in unwrapped mode.
