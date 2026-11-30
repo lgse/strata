@@ -134,7 +134,7 @@ impl Part for Trash {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let emptying = empty::poll(app, clock, tx);
-        let restoring = restore::poll(app);
+        let restoring = restore::poll(app, tx);
         let queued = std::mem::take(&mut app.trash.queued);
         let modal_open = app.trash.open
             || app.trash.empty.open
@@ -148,7 +148,7 @@ impl Part for Trash {
             return emptying || restoring;
         }
         for queued in queued {
-            apply_queued(app, queued, &mut waiting);
+            apply_queued(app, queued, &mut waiting, tx);
         }
         if let Some((entries, kind)) = waiting.filter(|(entries, _)| !entries.is_empty()) {
             show(app, entries, kind);
@@ -213,19 +213,24 @@ impl Part for Trash {
     ];
 }
 
-fn apply_queued(app: &mut App, queued: Queued, waiting: &mut Option<(Vec<FileEntry>, Kind)>) {
+fn apply_queued(
+    app: &mut App,
+    queued: Queued,
+    waiting: &mut Option<(Vec<FileEntry>, Kind)>,
+    tx: &mut Tx,
+) {
     match queued {
         Queued::Trash { entries } => {
             if let Some((asked, _)) = waiting {
                 not_again(asked, &entries);
             }
-            move_to_trash(app, entries);
+            move_to_trash(app, entries, tx);
         }
         Queued::Delete { entries, remote } => {
             if let Some((asked, _)) = waiting {
                 not_again(asked, &entries);
             }
-            delete_confirmed(app, entries, remote);
+            delete_confirmed(app, entries, remote, tx);
         }
         Queued::Cancel { cursor, entries } => return_cursor(app, cursor, &entries),
     }
@@ -351,8 +356,8 @@ fn leave_folder_being_deleted(app: &App, entries: &[FileEntry]) {
     }
 }
 
-pub(crate) fn trash_dropped(app: &mut App, entries: Vec<FileEntry>) {
-    let _ = request(app, entries, false);
+pub(crate) fn trash_dropped(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
+    let _ = request(app, entries, false, tx);
 }
 
 pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
@@ -360,7 +365,7 @@ pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
 }
 
 /// `request_delete`.
-fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> Outcome {
+fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx) -> Outcome {
     if entries.iter().any(|entry| !can_remove(&entry.location)) {
         return Outcome::Ran;
     }
@@ -369,7 +374,7 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> Outcome {
     } else if trash_unsupported(app, &entries) {
         show(app, entries, Kind::TrashUnavailable);
     } else {
-        move_to_trash(app, entries);
+        move_to_trash(app, entries, tx);
     }
     Outcome::Ran
 }
@@ -401,7 +406,7 @@ pub(crate) fn forget_docked_trashing(app: &mut App, tab: TabKey, request_id: Ope
 }
 
 /// `move_to_trash`.
-fn move_to_trash(app: &mut App, entries: Vec<FileEntry>) {
+fn move_to_trash(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
     leave_folder_being_deleted(app, &entries);
     let before = app.browser.last_started_operation();
     app.browser.delete(entries.clone(), false);
@@ -410,6 +415,7 @@ fn move_to_trash(app: &mut App, entries: Vec<FileEntry>) {
         .last_started_operation()
         .filter(|&id| Some(id) != before)
     {
+        crate::motion::prepare_trash_flight(app, request_id, &entries, tx);
         app.trash.foreground_trashing = Some((request_id, entries));
     }
     app.browser.focus_active();
@@ -427,17 +433,17 @@ fn targets(app: &App, on: &On) -> Option<(Vec<FileEntry>, bool)> {
 }
 
 /// Delete, and the Move to Trash row: for good in the Trash.
-fn trashed(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     match targets(app, &call.on) {
-        Some((entries, in_trash)) => request(app, entries, in_trash),
+        Some((entries, in_trash)) => request(app, entries, in_trash, tx),
         None => Outcome::Declined,
     }
 }
 
 /// Shift+Delete, and the Permanently Delete row.
-fn deleted(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+fn deleted(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     match targets(app, &call.on) {
-        Some((entries, _)) => request(app, entries, true),
+        Some((entries, _)) => request(app, entries, true, tx),
         None => Outcome::Declined,
     }
 }
@@ -608,9 +614,17 @@ fn not_again(asked: &mut Vec<FileEntry>, deleting: &[FileEntry]) {
     asked.retain(|entry| !deleting.iter().any(|gone| gone.location == entry.location));
 }
 
-fn delete_confirmed(app: &mut App, entries: Vec<FileEntry>, remote: bool) {
+fn delete_confirmed(app: &mut App, entries: Vec<FileEntry>, remote: bool, tx: &mut Tx) {
     leave_folder_being_deleted(app, &entries);
-    app.browser.delete_permanently(entries, remote);
+    let before = app.browser.last_started_operation();
+    app.browser.delete_permanently(entries.clone(), remote);
+    if let Some(request_id) = app
+        .browser
+        .last_started_operation()
+        .filter(|&id| Some(id) != before)
+    {
+        crate::motion::prepare_delete_dissolve(app, request_id, &entries, tx);
+    }
     app.browser.focus_active();
 }
 

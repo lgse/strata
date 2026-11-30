@@ -70,7 +70,7 @@ impl Effects {
     }
 
     pub fn dissolve(&mut self, dissolve: Dissolve, look: &Look, tx: &mut Tx) -> Option<EffectId> {
-        if !look.animations || dissolve.rows.is_empty() || self.dissolve.is_some() {
+        if !look.animations || dissolve.is_empty() || self.dissolve.is_some() {
             return None;
         }
         let id = self.id();

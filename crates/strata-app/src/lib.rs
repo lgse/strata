@@ -59,6 +59,7 @@ mod leftovers;
 mod list;
 mod location;
 mod menus;
+mod motion;
 mod mount_prompts;
 mod new_item;
 mod new_window;
@@ -123,6 +124,7 @@ slots::parts! {
     peek: peek::Peek,
     clipboard: clipboard::Clipboard,
     transfer: transfer::Transfer,
+    motion: motion::Motion,
     progress_dock: transfer::ProgressDock,
     transfer_dialog: transfer::TransferDialog,
     conflict_dialog: conflict_dialog::ConflictDialog,

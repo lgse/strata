@@ -180,7 +180,18 @@ fn status<V: SinglePane>(app: &App) -> Option<(Cow<'_, str>, bool)> {
         return Some((Cow::Owned(said), true));
     }
     let single = V::single(app);
-    single.surface.status(0, single.pane.listing()?)
+    let listing = single.pane.listing()?;
+    if listing.is_empty()
+        && !listing.is_loading()
+        && single
+            .pane
+            .depth()
+            .is_none_or(|depth| surface::failed(listing, depth).is_none())
+        && crate::motion::defers_empty_state(app, single.pane.depth())
+    {
+        return None;
+    }
+    single.surface.status(0, listing)
 }
 
 fn described<V: SinglePane>(app: &App) -> String {
@@ -698,12 +709,14 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
     } else {
         marks
     };
-    crate::peek::with_marks(app, V::KEY, id, marks)
+    let marks = crate::peek::with_marks(app, V::KEY, id, marks);
+    crate::motion::with_marks(app, id, marks)
 }
 
 pub(crate) fn result_marks(app: &App, id: EntryId) -> RowMarks {
     let marks = highlight::hit_marks(app, id, filter::pane::marks(app, id));
-    crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks))
+    let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    crate::motion::with_marks(app, id, marks)
 }
 
 /// What the context menu and the rename editor ask of the view's rows.

@@ -485,6 +485,7 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
     };
     if let Some(previous) = app.progress_dock.ops.foreground.remove(&tab) {
         app.progress_dock.ops.dock.remove(previous.op_id);
+        crate::motion::discard_for_op(app, tab, previous.request_id);
     }
     let docked = start
         .backgroundable
@@ -848,6 +849,7 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
     };
     if let Some(previous) = app.progress_dock.ops.foreground.remove(&tab) {
         app.progress_dock.ops.dock.remove(previous.op_id);
+        crate::motion::discard_for_op(app, tab, previous.request_id);
     }
     // No longer the browser's own: docked by someone else, or over before this ran.
     let backgrounded = start
@@ -884,10 +886,11 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
         Placement::Dialog
     };
     spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
+    let request_id = docked.or(start.request_id);
     let tracked = TrackedOp {
         op_id,
         tab,
-        request_id: docked.or(start.request_id),
+        request_id,
         docked: docked.is_some(),
         restoring: start.restoring,
         compressing: false,
@@ -912,6 +915,30 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
     app.progress_dock.ops.dock.start(op_id, spec, tx);
     let sample = removal_sample(0, start.total);
     app.progress_dock.ops.dock.progress(op_id, sample, now, tx);
+    if app
+        .progress_dock
+        .ops
+        .dock
+        .op(op_id)
+        .is_some_and(|op| op.revealed())
+    {
+        crate::motion::discard_for_op(app, tab, request_id);
+    }
+}
+
+/// Discards prepared animations for any tracked operation whose progress card/dialog has revealed.
+pub(super) fn discard_revealed_animations(app: &mut App) {
+    let ops = &app.progress_dock.ops;
+    let revealed: Vec<(TabKey, Option<OperationRequestId>)> = ops
+        .foreground
+        .values()
+        .chain(ops.background.values())
+        .filter(|tracked| ops.dock.op(tracked.op_id).is_some_and(|op| op.revealed()))
+        .map(|tracked| (tracked.tab, tracked.request_id))
+        .collect();
+    for (tab, request_id) in revealed {
+        crate::motion::discard_for_op(app, tab, request_id);
+    }
 }
 
 fn removal_sample(completed: usize, total: usize) -> Sample {
@@ -983,7 +1010,17 @@ pub(super) fn on_removal_finished(
     if succeeded && let Some(req_id) = bg {
         crate::trash::forget_docked_trashing(app, tab, req_id);
     }
-    let Some(tracked) = app.progress_dock.ops.take_tracked(tab, bg) else {
+    let tracked = app.progress_dock.ops.take_tracked(tab, bg);
+    let request_id = bg.or_else(|| tracked.as_ref().and_then(|op| op.request_id));
+    let revealed = tracked.as_ref().is_some_and(|op| {
+        app.progress_dock
+            .ops
+            .dock
+            .op(op.op_id)
+            .is_some_and(|shown| shown.revealed())
+    });
+    crate::motion::on_removal_finished(app, tab, request_id, succeeded, revealed, tx);
+    let Some(tracked) = tracked else {
         return false;
     };
     if succeeded && tracked.docked && !tracked.restoring {
@@ -1115,6 +1152,8 @@ pub(super) fn on_operation_failed(
         crate::trash::forget_docked_trashing(app, tab, req_id);
     }
     let tracked = app.progress_dock.ops.take_tracked(tab, bg);
+    let request_id = bg.or_else(|| tracked.as_ref().and_then(|op| op.request_id));
+    crate::motion::discard_for_op(app, tab, request_id);
     let from_background = bg.is_some() || tracked.as_ref().is_some_and(|op| op.docked);
     let detail = outcome_detail(outcome.message, &outcome.report);
     if from_background {
@@ -1164,9 +1203,11 @@ pub(super) fn on_operation_completed_with_errors(app: &mut App, tab: TabKey) -> 
     clear_tab_transfer_follow_ups(app, tab);
     app.progress_dock.ops.finished_send_to.remove(&tab);
     if let Some(tracked) = app.progress_dock.ops.take_tracked(tab, None) {
+        crate::motion::discard_for_op(app, tab, tracked.request_id);
         app.progress_dock.ops.dock.remove(tracked.op_id);
         return true;
     }
+    crate::motion::discard_for_op(app, tab, None);
     false
 }
 
@@ -1180,6 +1221,8 @@ pub(super) fn on_operation_cancelled(
         crate::trash::forget_docked_trashing(app, tab, req_id);
     }
     let tracked = app.progress_dock.ops.take_tracked(tab, bg);
+    let request_id = bg.or_else(|| tracked.as_ref().and_then(|op| op.request_id));
+    crate::motion::discard_for_op(app, tab, request_id);
     let from_background = bg.is_some() || tracked.as_ref().is_some_and(|op| op.docked);
     let mut earlier = None;
     if !from_background {
@@ -1310,6 +1353,7 @@ fn on_background_outcome(
             if let Some(tracked) = app.progress_dock.ops.take_tracked(tab, Some(request_id)) {
                 app.progress_dock.ops.dock.remove(tracked.op_id);
             }
+            crate::motion::discard_for_op(app, tab, Some(request_id));
             crate::trash::delete_error::background_completed_with_errors(
                 app,
                 tab,
