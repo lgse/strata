@@ -1,7 +1,7 @@
 ---
 id: INT-10X-04
 title: "< and > media stepping from the file listing is unwired, and toggling 10xer mode live does not update an open media player's keys"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -51,3 +51,9 @@ Two 10xer media-preview keybinding behaviors are missing in `strata-next`: (1) `
 - Dispatch `TENXER_MEDIA_PREVIOUS` and `TENXER_MEDIA_NEXT` when `shell::preferences(app).tenxer_mode` is true and a media preview is active (either in `crates/strata-app/src/preview/transport.rs` alongside `MEDIA_PREVIOUS`/`MEDIA_NEXT` or in `crates/strata-app/src/tenxer/keys.rs::listing_keys`), invoking `preview::media::command(app, MediaCommand::Previous / Next, tx)`.
 - Add a helper in `crates/strata-app/src/preview/media/mod.rs` to call `state.set_keys(if tenxer { MediaKeys::tenxer() } else { MediaKeys::default_map() })` on an active `Viewer::Media`, and call it from `preview::sync_preferences` and `tenxer::keys::toggle_mode`.
 - Add offscreen tests stepping between two media files with `<`/`>` from the listing (Columns, List, Icons) and toggling `Ctrl+Shift+M` while a media preview is open.
+
+## Resolution
+
+- Wired `TENXER_MEDIA_PREVIOUS` and `TENXER_MEDIA_NEXT` (`<` / `>`, including custom `[keymap.tenxer]` overrides) in `crates/strata-app/src/tenxer/preview_keys.rs` and `crates/strata-app/src/tenxer/keys.rs` via `preview::step_media`, stepping visible media previews from Columns, List, and Icons listings (and focused non-control media preview surfaces) without stealing focus or hijacking text inputs, chords, or non-media previews.
+- Added `preview::media::sync_keys` / `preview::sync_media_keys` and centralized live 10xer toggling in `tenxer::set_mode` (used by both `Ctrl+Shift+M` and the Settings switch), plus called `media::sync_keys` from `preview::sync_preferences` and `Tenxer::poll` so sibling windows, Settings toggles, and shortcut toggles immediately switch any open media player between `MediaKeys::tenxer()` and `MediaKeys::default_map()`.
+- Added offscreen behavioral tests in `crates/strata-app/src/preview/tests/media_tenxer.rs`.

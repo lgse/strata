@@ -277,14 +277,7 @@ fn columns_and_hints_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
                 .note(prefs.tenxer_mode.then_some(TENXER_EXPERIMENTAL)),
             prefs.tenxer_mode,
             |app, on, tx| {
-                shell::saved(app).change(|s| s.tenxer_mode = on);
-                shell::live_keys(app).follow(shell::preferences(app));
-                if on {
-                    crate::tenxer_fx::trigger(app, tx);
-                } else {
-                    crate::tenxer::end_session(app, tx);
-                    crate::tenxer_fx::cancel(app);
-                }
+                crate::tenxer::set_mode(app, on, tx);
             },
         ),
         pref_switch(

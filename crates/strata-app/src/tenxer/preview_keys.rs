@@ -96,6 +96,17 @@ pub(super) fn scroll(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Out
     Some(Outcome::Ran)
 }
 
+pub(super) fn media_step(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    let next = if press.is(TENXER_MEDIA_PREVIOUS) {
+        false
+    } else if press.is(TENXER_MEDIA_NEXT) {
+        true
+    } else {
+        return None;
+    };
+    preview::step_media(app, next, tx).then_some(Outcome::Ran)
+}
+
 /// A key press arriving from `Stage::TenxerKeys` alongside its raw Rune event for replay.
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
@@ -112,6 +123,11 @@ pub(super) fn in_preview(
 ) -> Option<Outcome> {
     let press = input.press;
     if let Some(outcome) = scroll(app, press, tx) {
+        return Some(outcome);
+    }
+    if !preview::is_control_focus(at)
+        && let Some(outcome) = media_step(app, press, tx)
+    {
         return Some(outcome);
     }
     if press.is(GO) && preview::has_top(app) && !preview::is_control_focus(at) {

@@ -322,14 +322,32 @@ pub(crate) fn sync_theme(app: &mut App) {
     let _ = app.preview.viewer.sync_theme(&app.look);
 }
 
+pub(crate) fn sync_media_keys(app: &mut App) {
+    media::sync_keys(app);
+}
+
 pub(crate) fn sync_preferences(app: &mut App) {
     let prefs = shell::preferences(app);
     let wrap = prefs.preview_text_wrap;
     let backend = load::effective_media_backend(prefs);
     app.preview.viewer.set_wrap(wrap);
     app.preview.loader.set_media_backend(backend);
+    media::sync_keys(app);
     refresh_header(app);
     sync_theme(app);
+}
+
+/// Steps a visible media preview to the previous or next sibling media file.
+pub(crate) fn step_media(app: &mut App, next: bool, tx: &mut Tx) -> bool {
+    if !is_visible(app) {
+        return false;
+    }
+    let command = if next {
+        strata_components::media_player::MediaCommand::Next
+    } else {
+        strata_components::media_player::MediaCommand::Previous
+    };
+    media::command(app, command, tx)
 }
 
 /// Drops idle process-wide preview caches without disturbing any visible viewer.
