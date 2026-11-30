@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-12
 title: "`Search themes` and `Search keybinds` place their `×` Clear button outside the input border, shrinking and misaligning the field"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -67,3 +67,9 @@ Unlike the sidebar `Search settings` input (which embeds its `×` Clear button c
 
 1. Refactor `controls::search_field()` (`crates/strata-app/src/settings_dialog/controls.rs:780-807`) to render a single bordered search field container (matching `SettingsSearch`'s `SearchInput` styling) with the `×` Clear button embedded inside the trailing edge of the frame (keeping fixed outer width whether empty or non-empty).
 2. Verify via `query: elements` and screenshots on both `Appearance` and `Keyboard` that typing text does not change the search input's outer width or right-edge alignment.
+
+## Resolution
+
+- Refactored `controls::search_field()` (`crates/strata-app/src/settings_dialog/controls.rs`) to embed the `Clear search` (`×`) `IconButton` inside `TextInput::trailing(...)` via shared `search_clear_button()` / `finish_search_input()` helpers, keeping the outer search field width constant whether empty or non-empty and preserving focus-within border styling, `buttons::on_return`, and focus restoration on clear.
+- Applied the same embedded trailing clear button pattern to `font_picker::search_bar()` (`Search fonts`, also letting `Return` activate the focused clear button instead of picking a font) and `actions/examples::search_bar()` (`Search templates`) so no Settings search field floats `×` outside its border.
+- Added headless behavioral/invariant coverage in `crates/strata-app/src/settings_dialog/controls/tests.rs` verifying constant outer bounds, embedded clear button containment and non-overlap, right-edge alignment with `Reset all` on Keyboard, and pointer/Return clear + focus return across desktop and compact layouts.
