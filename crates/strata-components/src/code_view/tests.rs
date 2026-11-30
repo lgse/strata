@@ -11,6 +11,7 @@ use super::rows::{CHUNK, Rows, columns_of};
 use super::state::{CodeState, Request};
 use crate::document_view::Folded;
 
+mod caret;
 pub(super) mod fixtures;
 mod gutter;
 mod perf;

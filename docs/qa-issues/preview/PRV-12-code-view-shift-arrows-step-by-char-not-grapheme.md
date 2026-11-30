@@ -1,7 +1,7 @@
 ---
 id: PRV-12
 title: "CodeView Shift+Left/Shift+Right steps by Unicode scalar (char) instead of grapheme cluster"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -49,3 +49,12 @@ In `CodeView`, keyboard text selection stepping with `Shift+Left` and `Shift+Rig
 1. Replace scalar stepping in `crates/strata-components/src/code_view/caret.rs:91-105` (`prev_char` / `next_char`, or rename to `prev_grapheme` / `next_grapheme`) with `unicode_segmentation::UnicodeSegmentation::grapheme_indices(true)` (or `GraphemeCursor` for O(1) backward/forward boundary lookup without scanning the whole line from byte 0).
 2. Ensure `prev_word` / `next_word` still respect grapheme boundaries when starting or ending inside a combining-mark sequence.
 3. Add unit tests in `crates/strata-components/src/code_view/` stepping forward and backward across `👨‍👩‍👧‍👦`, `👍🏽`, flag emoji `🇨🇭`, and `e\u{0301}`.
+
+## Resolution
+
+Replaced scalar (`char`) stepping in `crates/strata-components/src/code_view/caret.rs` with extended grapheme cluster stepping via `unicode_segmentation::GraphemeCursor` and `UnicodeSegmentation`:
+
+- Replaced `prev_char` / `next_char` with `prev_grapheme` / `next_grapheme` for horizontal caret movement and `Shift+Left` / `Shift+Right` selection.
+- Updated `prev_word` / `next_word` (`Ctrl+Shift+Left` / `Ctrl+Shift+Right`) to classify and step by extended grapheme clusters so combining-mark sequences stay attached to their words and emoji clusters are never split.
+- Updated `line_bounds`, `step_line` (`Shift+Up` / `Shift+Down`), and `CodeState::apply_caret_inner` to count columns by grapheme cluster and snap arbitrary byte offsets safely to extended grapheme boundaries.
+- Added behavioral tests in `crates/strata-components/src/code_view/tests/caret.rs` covering ZWJ emoji (`👨‍👩‍👧‍👦`), skin-tone modifiers (`👍🏽`), regional-indicator flags (`🇨🇭`, `🇯🇵`), combining marks (`e\u{0301}`), CRLF line breaks, vertical column clamping, and arbitrary byte-offset safety.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, KeyEvent, Tx};
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::state::CodeState;
 
@@ -56,8 +57,8 @@ fn step_horizontal(st: &mut CodeState, forward: bool, by_word: bool, tx: &mut Tx
     let text = st.text().clone();
     let (anchor, head) = st.caret_or_selection(tx.text_selection());
     let target = match (forward, by_word) {
-        (true, false) => next_char(&text, head),
-        (false, false) => prev_char(&text, head),
+        (true, false) => next_grapheme(&text, head),
+        (false, false) => prev_grapheme(&text, head),
         (true, true) => next_word(&text, head),
         (false, true) => prev_word(&text, head),
     };
@@ -75,7 +76,7 @@ fn plain_horizontal(st: &mut CodeState, forward: bool, tx: &mut Tx) -> Option<bo
         return None;
     }
     let (_, head) = st.caret()?;
-    let next = next_char(st.text(), head);
+    let next = next_grapheme(st.text(), head);
     st.apply_caret(next, next, tx);
     Some(true)
 }
@@ -88,45 +89,92 @@ fn step_vertical(st: &mut CodeState, down: bool, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn prev_char(text: &str, at: usize) -> usize {
-    let clamped = at.min(text.len());
-    text[..clamped]
-        .char_indices()
-        .next_back()
-        .map_or(0, |(idx, _)| idx)
-}
-
-pub(crate) fn next_char(text: &str, at: usize) -> usize {
-    let clamped = at.min(text.len());
-    text[clamped..]
-        .chars()
-        .next()
-        .map_or(text.len(), |ch| clamped + ch.len_utf8())
-}
-
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
-
-fn prev_word(text: &str, at: usize) -> usize {
+fn clamp_char_boundary(text: &str, at: usize) -> usize {
     let mut i = at.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Snaps `at` down to the nearest extended grapheme cluster boundary `<= at`.
+pub(crate) fn clamp_grapheme_boundary(text: &str, at: usize) -> usize {
+    let clamped = clamp_char_boundary(text, at);
+    if clamped == 0 || clamped >= text.len() {
+        return clamped;
+    }
+    let mut cursor = GraphemeCursor::new(clamped, text.len(), true);
+    if cursor.is_boundary(text, 0).unwrap_or(false) {
+        return clamped;
+    }
+    cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+}
+
+/// Snaps `at` up to the nearest extended grapheme cluster boundary `>= at`.
+fn ceil_grapheme_boundary(text: &str, at: usize) -> usize {
+    let capped = at.min(text.len());
+    if capped == 0 || capped == text.len() {
+        return capped;
+    }
+    let clamped = clamp_char_boundary(text, capped);
+    let mut cursor = GraphemeCursor::new(clamped, text.len(), true);
+    if clamped == capped && cursor.is_boundary(text, 0).unwrap_or(false) {
+        return clamped;
+    }
+    cursor
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
+}
+
+pub(crate) fn prev_grapheme(text: &str, at: usize) -> usize {
+    let capped = at.min(text.len());
+    if capped == 0 {
+        return 0;
+    }
+    let floor = clamp_grapheme_boundary(text, capped);
+    if floor < capped {
+        return floor;
+    }
+    let mut cursor = GraphemeCursor::new(floor, text.len(), true);
+    cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+}
+
+pub(crate) fn next_grapheme(text: &str, at: usize) -> usize {
+    let capped = at.min(text.len());
+    if capped >= text.len() {
+        return text.len();
+    }
+    let ceil = ceil_grapheme_boundary(text, capped);
+    if ceil > capped {
+        return ceil;
+    }
+    let mut cursor = GraphemeCursor::new(ceil, text.len(), true);
+    cursor
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
+}
+
+fn is_word_grapheme(g: &str) -> bool {
+    g.chars().any(|ch| ch.is_alphanumeric() || ch == '_')
+}
+
+pub(crate) fn prev_word(text: &str, at: usize) -> usize {
+    let mut i = ceil_grapheme_boundary(text, at);
     while i > 0 {
-        let prev = prev_char(text, i);
-        let Some(ch) = text[prev..i].chars().next() else {
-            break;
-        };
-        if is_word_char(ch) {
-            i = prev;
+        let prev = prev_grapheme(text, i);
+        let is_word = is_word_grapheme(&text[prev..i]);
+        i = prev;
+        if is_word {
             break;
         }
-        i = prev;
     }
     while i > 0 {
-        let prev = prev_char(text, i);
-        let Some(ch) = text[prev..i].chars().next() else {
-            break;
-        };
-        if !is_word_char(ch) {
+        let prev = prev_grapheme(text, i);
+        if !is_word_grapheme(&text[prev..i]) {
             break;
         }
         i = prev;
@@ -134,31 +182,28 @@ fn prev_word(text: &str, at: usize) -> usize {
     i
 }
 
-fn next_word(text: &str, at: usize) -> usize {
-    let mut i = at.min(text.len());
+pub(crate) fn next_word(text: &str, at: usize) -> usize {
+    let mut i = clamp_grapheme_boundary(text, at);
     while i < text.len() {
-        let Some(ch) = text[i..].chars().next() else {
-            break;
-        };
-        i += ch.len_utf8();
-        if is_word_char(ch) {
+        let next = next_grapheme(text, i);
+        let is_word = is_word_grapheme(&text[i..next]);
+        i = next;
+        if is_word {
             break;
         }
     }
     while i < text.len() {
-        let Some(ch) = text[i..].chars().next() else {
-            break;
-        };
-        if !is_word_char(ch) {
+        let next = next_grapheme(text, i);
+        if !is_word_grapheme(&text[i..next]) {
             break;
         }
-        i += ch.len_utf8();
+        i = next;
     }
     i
 }
 
 pub(crate) fn line_bounds(text: &str, at: usize) -> (usize, usize) {
-    let clamped = at.min(text.len());
+    let clamped = clamp_grapheme_boundary(text, at);
     let start = text[..clamped].rfind('\n').map_or(0, |i| i + 1);
     let nl = text[clamped..]
         .find('\n')
@@ -171,9 +216,10 @@ pub(crate) fn line_bounds(text: &str, at: usize) -> (usize, usize) {
     (start, end)
 }
 
-fn step_line(text: &str, at: usize, down: bool) -> usize {
+pub(crate) fn step_line(text: &str, at: usize, down: bool) -> usize {
     let (start, end) = line_bounds(text, at);
-    let col = text[start..at.min(end)].chars().count();
+    let clamped = clamp_grapheme_boundary(text, at).min(end);
+    let col = text[start..clamped].graphemes(true).count();
     let target_line_start = if down {
         let Some(nl) = text[end..].find('\n') else {
             return text.len();
@@ -194,7 +240,7 @@ fn step_line(text: &str, at: usize, down: bool) -> usize {
     let (_, target_end) = line_bounds(text, target_line_start);
     let slice = &text[target_line_start..target_end];
     slice
-        .char_indices()
+        .grapheme_indices(true)
         .nth(col)
         .map_or(target_end, |(idx, _)| target_line_start + idx)
 }

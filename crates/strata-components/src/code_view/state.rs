@@ -591,9 +591,8 @@ impl CodeState {
     }
 
     fn apply_caret_inner(&mut self, anchor: usize, head: usize, tx: &mut Tx) {
-        let len = self.content.rows.text.len();
-        let anchor = anchor.min(len);
-        let head = head.min(len);
+        let anchor = super::caret::clamp_grapheme_boundary(&self.content.rows.text, anchor);
+        let head = super::caret::clamp_grapheme_boundary(&self.content.rows.text, head);
         self.caret = Some((anchor, head));
         self.content.all.set(false);
         let (lo, hi) = (anchor.min(head), anchor.max(head));
