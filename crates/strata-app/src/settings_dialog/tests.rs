@@ -1035,6 +1035,50 @@ fn compact_rail_collapses_on_narrow_window_and_popover_search_filters_and_dismis
 }
 
 #[test]
+fn compact_search_popover_exposes_named_dialog_and_dismisses_on_escape() {
+    hosted(
+        MODULE,
+        "compact_search_popover_exposes_named_dialog_and_dismisses_on_escape",
+        |mut host| {
+            click(&mut host, "header-settings");
+            resize_window(&mut host, (640.0, 480.0));
+            assert_compact_rail(&host);
+
+            click_chrome(&mut host, COMPACT_SEARCH_KEY);
+            let tree = host.tree();
+            let dialogs = view::all(&tree, &|node| node["key"] == COMPACT_SEARCH_POPOVER_KEY);
+            assert_eq!(
+                dialogs.len(),
+                1,
+                "compact search popover should be exposed in AccessKit"
+            );
+            assert_eq!(dialogs[0]["role"], "dialog");
+            assert_eq!(view::text(dialogs[0], "name"), "Search settings");
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-search-field"),
+                "opening compact search popover focuses the search input"
+            );
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                !is_mounted(&host, COMPACT_SEARCH_POPOVER_KEY),
+                "Escape dismisses the compact search popover"
+            );
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "dismissing the compact search popover keeps Settings open"
+            );
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some(COMPACT_SEARCH_KEY),
+                "dismissing the compact search popover restores focus to Search settings"
+            );
+        },
+    );
+}
+
+#[test]
 fn language_restart_now_respects_sibling_close_guard_and_closes_all_windows() {
     use std::{
         rc::Rc,
