@@ -14,12 +14,16 @@ use strata_desktop::{
     },
     settings::{KeymapOverrides, resolve_keymap},
 };
-use strata_fs::services::{ActionAvailability, ActionCatalog, ActionHandle, ActionProgram};
+use strata_fs::services::{
+    ActionAvailability, ActionCatalog, ActionHandle, ActionLoadFailure, ActionProgram,
+    ActionStoreError,
+};
 
 use super::{
-    Availability, KEYBOARD_SHORTCUTS, TARGETS, build_index, build_index_in, section_heading,
+    Availability, CUSTOM_ACTIONS, IndexInputs, IndexStamp, KEYBOARD_SHORTCUTS, TARGETS,
+    build_index, build_index_in, section_heading,
 };
-use crate::settings_dialog::keyboard;
+use crate::settings_dialog::{actions, keyboard};
 
 struct Harness {
     search: SettingsSearchState,
@@ -131,7 +135,10 @@ fn keyboard_shortcuts_index_titles_live_bindings_and_custom_action_slots() {
     assert!(!s.shows_row(&h, &copy_id));
 
     let (page, h) = query(&index, "Resize images");
-    assert_eq!(page.as_deref(), Some("keyboard"));
+    assert_eq!(page.as_deref(), Some("actions"));
+    assert!(s.shows_row(&h, CUSTOM_ACTIONS));
+    assert!(s.shows_row(&h, &actions::action_target_id("resize")));
+    assert!(s.shows_page(&h, "keyboard"));
     assert!(s.shows_row(&h, KEYBOARD_SHORTCUTS));
     assert!(s.shows_row(&h, &slot_id));
     assert!(!s.shows_row(&h, &copy_id));
@@ -380,4 +387,166 @@ fn localized_section_headings_match_rows_including_desktop_integration_without_u
             );
         }
     }
+}
+
+fn action_handle(id: &str, name: &str, description: Option<&str>) -> Rc<ActionHandle> {
+    let desc_line = description.map_or_else(String::new, |d| format!("description = \"{d}\"\n"));
+    let def = ActionDefinition::parse(&format!(
+        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\n{desc_line}enabled = true\nmenu = \"submenu\"\n\n[when]\n\n[run]\nruntime = \"command\"\nprogram = \"true\"\nargs = [\"{{paths}}\"]\n"
+    ))
+    .expect("valid test action");
+    Rc::new(ActionHandle {
+        definition: def,
+        directory: PathBuf::from(format!("/tmp/actions/{id}")),
+        availability: ActionAvailability::Available(ActionProgram::Command {
+            program: OsString::from("/usr/bin/true"),
+            arguments: Vec::new(),
+        }),
+    })
+}
+
+#[test]
+fn custom_actions_and_load_failures_index_filter_and_jump() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let catalog = ActionCatalog::new(
+        vec![
+            action_handle(
+                "printer-mark",
+                "Printer Mark",
+                Some("Stamp PDFs with crop marks"),
+            ),
+            action_handle("backup-zip", "Backup Zip", Some("Compress selected folder")),
+        ],
+        vec![
+            ActionLoadFailure {
+                directory: "missing-tool".to_owned(),
+                error: ActionStoreError::MissingProgram("exiftool".to_owned()),
+            },
+            ActionLoadFailure {
+                directory: "bad-id".to_owned(),
+                error: ActionStoreError::IdMismatch {
+                    declared: "other".to_owned(),
+                    directory: "bad-id".to_owned(),
+                },
+            },
+        ],
+    );
+    let index = build_index_in("en", 1, all_available(), &keymap, Some(&catalog));
+    let s = search_control();
+
+    let printer_target = actions::action_target_id("printer-mark");
+    let backup_target = actions::action_target_id("backup-zip");
+    let missing_target = actions::problem_target_id("missing-tool");
+    let bad_id_target = actions::problem_target_id("bad-id");
+
+    // Installed action matches by name, id, and description and jumps to its row on Actions.
+    for q in ["Printer Mark", "printer-mark", "crop marks"] {
+        let (page, mut h) = query(&index, q);
+        assert_eq!(page.as_deref(), Some("actions"), "{q:?}");
+        assert!(s.shows_row(&h, CUSTOM_ACTIONS), "{q:?}");
+        assert!(s.shows_section(&h, "actions-group"), "{q:?}");
+        assert!(s.shows_row(&h, &printer_target), "{q:?}");
+        assert!(!s.shows_row(&h, &backup_target), "{q:?}");
+        assert!(!s.shows_row(&h, &missing_target), "{q:?}");
+        assert!(jump(&mut h), "{q:?}");
+        assert_eq!(
+            h.navigated,
+            Some(Navigate {
+                page: "actions".to_owned(),
+                row: Some(printer_target.clone()),
+            }),
+            "{q:?}"
+        );
+        assert_eq!(
+            h.search.highlighted(),
+            Some(printer_target.as_str()),
+            "{q:?}"
+        );
+    }
+
+    // Broken action failure matches by directory name and error detail and jumps to its problem row.
+    for q in ["missing-tool", "exiftool"] {
+        let (page, mut h) = query(&index, q);
+        assert_eq!(page.as_deref(), Some("actions"), "{q:?}");
+        assert!(s.shows_row(&h, CUSTOM_ACTIONS), "{q:?}");
+        assert!(s.shows_row(&h, &missing_target), "{q:?}");
+        assert!(!s.shows_row(&h, &bad_id_target), "{q:?}");
+        assert!(!s.shows_row(&h, &printer_target), "{q:?}");
+        assert!(jump(&mut h), "{q:?}");
+        assert_eq!(
+            h.navigated,
+            Some(Navigate {
+                page: "actions".to_owned(),
+                row: Some(missing_target.clone()),
+            }),
+            "{q:?}"
+        );
+        assert_eq!(
+            h.search.highlighted(),
+            Some(missing_target.as_str()),
+            "{q:?}"
+        );
+    }
+
+    // "problems" (and localized "PROBLÈMES") surfaces broken actions on Actions without valid actions.
+    let (_, h) = query(&index, "problems");
+    assert!(s.shows_page(&h, "actions"));
+    assert!(s.shows_row(&h, &missing_target));
+    assert!(s.shows_row(&h, &bad_id_target));
+    assert!(!s.shows_row(&h, &printer_target));
+
+    let fr_index = build_index_in("fr", 2, all_available(), &keymap, Some(&catalog));
+    let (_, h_fr) = query(&fr_index, "PROBLÈMES");
+    assert!(s.shows_page(&h_fr, "actions"));
+    assert!(s.shows_row(&h_fr, &missing_target));
+    assert!(!s.shows_row(&h_fr, &printer_target));
+
+    let healthy_catalog = ActionCatalog::new(
+        vec![action_handle("printer-mark", "Printer Mark", None)],
+        Vec::new(),
+    );
+    let healthy_index = build_index_in("en", 3, all_available(), &keymap, Some(&healthy_catalog));
+    let (_, h_healthy) = query(&healthy_index, "problems");
+    assert!(!s.shows_page(&h_healthy, "actions"));
+
+    // Broad "custom actions" shows every installed action and failure; "new custom action" hides both.
+    let (page, h) = query(&index, "custom actions");
+    assert_eq!(page.as_deref(), Some("actions"));
+    assert!(s.shows_row(&h, &printer_target));
+    assert!(s.shows_row(&h, &backup_target));
+    assert!(s.shows_row(&h, &missing_target));
+
+    let (page, h) = query(&index, "new custom action");
+    assert_eq!(page.as_deref(), Some("actions"));
+    assert!(!s.shows_row(&h, CUSTOM_ACTIONS));
+    assert!(!s.shows_row(&h, &printer_target));
+    assert!(!s.shows_row(&h, &missing_target));
+
+    // IndexStamp invalidates whenever the Rc<ActionCatalog> is replaced.
+    let rc_keymap = Rc::new(keymap);
+    let rc_first = Rc::new(catalog);
+    let rc_second = Rc::new(healthy_catalog);
+    let stamp = IndexStamp::new(
+        "en".to_owned(),
+        all_available(),
+        Some(Rc::clone(&rc_keymap)),
+        Some(Rc::clone(&rc_first)),
+    );
+    assert!(stamp.matches(
+        "en",
+        &IndexInputs {
+            avail: all_available(),
+            keymap: &rc_keymap,
+            catalog: Some(&rc_first),
+        }
+    ));
+    assert!(!stamp.matches(
+        "en",
+        &IndexInputs {
+            avail: all_available(),
+            keymap: &rc_keymap,
+            catalog: Some(&rc_second),
+        }
+    ));
 }

@@ -22,7 +22,7 @@ use strata_fs::services::{
     ListenerGuard,
 };
 
-pub(super) use view::build;
+pub(super) use view::{action_target_id, build, problem_target_id};
 
 use crate::{
     App, custom_actions,

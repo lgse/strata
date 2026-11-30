@@ -598,6 +598,7 @@ impl Part for SettingsDialog {
         let mut changed = false;
         changed |= sync_open_settings(app);
         changed |= controls::search_handle().tick(app, clock, tx);
+        changed |= follow_visible_search_page(app, tx);
         changed |= keyboard::follow_search(app, false);
         let hold_fields = crate::menus::field_menu_open(app, tx);
         app.settings_dialog.hold_number_fields(hold_fields);
@@ -667,6 +668,29 @@ fn sync_search_index(app: &mut App) {
             catalog: catalog.as_ref(),
         },
     );
+}
+
+fn follow_visible_search_page(app: &mut App, tx: &mut Tx) -> bool {
+    if !app.settings_dialog.search.searching() || app.settings_dialog.search.no_results() {
+        return false;
+    }
+    let search = controls::search_handle();
+    if search.shows_page(app, app.settings_dialog.page.key()) {
+        return false;
+    }
+    let Some(next) = NAVIGATION
+        .iter()
+        .find(|entry| entry_shown(entry) && search.shows_page(app, entry.key))
+        .map(|entry| entry.id)
+    else {
+        return false;
+    };
+    let tenxer_mode = shell::preferences(app).tenxer_mode;
+    if app.settings_dialog.select_page(next, tenxer_mode) {
+        tx.scroll_to_instant(controls::PAGE_SCROLL, 0.0, 0.0);
+        return true;
+    }
+    false
 }
 
 fn sync_open_settings(app: &mut App) -> bool {

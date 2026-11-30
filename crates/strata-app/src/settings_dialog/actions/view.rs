@@ -21,16 +21,27 @@ use super::{
 use crate::{
     App, buttons,
     custom_actions::action_icon_glyph,
-    settings_dialog::controls::{PageCtx, first_section_heading, group_card},
+    settings_dialog::{
+        controls::{PageCtx, first_section_heading, group_card},
+        search_index::CUSTOM_ACTIONS,
+    },
 };
 
 pub(super) const NEW_ACTION_KEY: &str = "settings-actions-new";
 pub(super) const IMPORT_ACTION_KEY: &str = "settings-actions-import";
 
+pub(in crate::settings_dialog) fn action_target_id(id: &str) -> String {
+    format!("action.{id}")
+}
+
+pub(in crate::settings_dialog) fn problem_target_id(directory: &str) -> String {
+    format!("action-problem.{directory}")
+}
+
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     let app = ctx.app;
     let search = ctx.search;
-    let show_list = search.shows_row(app, "custom-actions");
+    let show_list = search.shows_row(app, CUSTOM_ACTIONS);
     let show_new = search.shows_row(app, "new-action") || show_list;
     let show_import = search.shows_row(app, "import-action") || show_list;
     if !show_list && !show_new && !show_import {
@@ -53,14 +64,9 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     items.push(toolbar(look, show_new, show_import));
     if show_list {
         let catalog = app.settings_dialog.actions.catalog(app);
-        items.extend(installed_card(
-            look,
-            catalog.actions(),
-            catalog.failures(),
-            ctx.layout.compact_content,
-        ));
+        items.extend(installed_card(ctx, catalog.actions(), catalog.failures()));
         if !catalog.failures().is_empty() {
-            items.extend(problems_section(look, catalog.failures()));
+            items.extend(problems_section(ctx, catalog.failures()));
         }
     }
     items
@@ -124,11 +130,11 @@ fn toolbar_button(
 }
 
 fn installed_card(
-    look: &Look,
+    ctx: PageCtx<'_>,
     actions: &[Rc<ActionHandle>],
     failures: &[ActionLoadFailure],
-    compact: bool,
 ) -> Option<El> {
+    let look = &ctx.app.look;
     let mut rows = Vec::new();
     if actions.is_empty() && failures.is_empty() {
         rows.push(Some(
@@ -143,13 +149,19 @@ fn installed_card(
         ));
     } else {
         for action in actions {
-            rows.push(Some(action_row(look, action, compact)));
+            let target = action_target_id(action.id());
+            if !ctx.search.shows_row(ctx.app, &target) {
+                continue;
+            }
+            let row_el = action_row(ctx, action);
+            rows.push(ctx.search.row(ctx.app, look, &target, row_el));
         }
     }
     group_card(look, rows)
 }
 
-fn action_row(look: &Look, action: &Rc<ActionHandle>, compact: bool) -> El {
+fn action_row(ctx: PageCtx<'_>, action: &Rc<ActionHandle>) -> El {
+    let look = &ctx.app.look;
     let kit = &look.kit;
     let c = &kit.c;
     let id = action.id().to_owned();
@@ -168,9 +180,8 @@ fn action_row(look: &Look, action: &Rc<ActionHandle>, compact: bool) -> El {
         .min_w(0.0)
         .gap(2.0)
         .child(
-            text(name.clone())
-                .font(kit.ty.ui_medium)
-                .color(c.text_base)
+            ctx.search
+                .title(ctx.app, look, &name, kit.ty.ui_medium)
                 .truncate(),
         )
         .child(
@@ -187,7 +198,7 @@ fn action_row(look: &Look, action: &Rc<ActionHandle>, compact: bool) -> El {
     .a11y_hidden();
     let action_buttons = action_row_buttons(look, &id, &name);
     let key = format!("settings-action-row-{id}");
-    if compact {
+    if ctx.layout.compact_content {
         compact_action_row(look, key, (glyph, copy, enabled_switch), action_buttons)
     } else {
         row()
@@ -359,8 +370,23 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
     buttons::on_return(spec.key, btn)
 }
 
-fn problems_section(look: &Look, failures: &[ActionLoadFailure]) -> Vec<El> {
-    let mut items = vec![
+fn problems_section(ctx: PageCtx<'_>, failures: &[ActionLoadFailure]) -> Vec<El> {
+    let look = &ctx.app.look;
+    let rows: Vec<Option<El>> = failures
+        .iter()
+        .filter_map(|failure| {
+            let target = problem_target_id(&failure.directory);
+            if !ctx.search.shows_row(ctx.app, &target) {
+                return None;
+            }
+            let row_el = problem_row(look, failure);
+            Some(ctx.search.row(ctx.app, look, &target, row_el))
+        })
+        .collect();
+    let Some(card) = group_card(look, rows) else {
+        return Vec::new();
+    };
+    vec![
         text(tr("PROBLEMS"))
             .font(look.ty.heading)
             .color(look.kit.c.text_muted)
@@ -375,15 +401,8 @@ fn problems_section(look: &Look, failures: &[ActionLoadFailure]) -> Vec<El> {
         .px(4.0)
         .pb(10.0)
         .wrap(),
-    ];
-    let rows = failures
-        .iter()
-        .map(|failure| Some(problem_row(look, failure)))
-        .collect();
-    if let Some(card) = group_card(look, rows) {
-        items.push(card);
-    }
-    items
+        card,
+    ]
 }
 
 fn problem_row(look: &Look, failure: &ActionLoadFailure) -> El {

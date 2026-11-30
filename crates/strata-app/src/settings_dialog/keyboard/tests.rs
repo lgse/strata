@@ -484,8 +484,10 @@ fn settings_wide_search_filters_keyboard_switches_tables_and_refreshes_live() {
                 .is_empty()
             );
 
-            // Installed custom action name finds its Keyboard slot row.
+            // Installed custom action name opens Actions and still lists its Keyboard slot row.
             set_settings_search(&mut host, "Resize images");
+            assert_eq!(host.app().settings_dialog.page, PageId::Actions);
+            click(&mut host, "settings-nav-keyboard");
             assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
             assert!(!named(&host.tree(), "Resize images").is_empty());
             assert!(named(&host.tree(), "Add a key for “Copy”").is_empty());

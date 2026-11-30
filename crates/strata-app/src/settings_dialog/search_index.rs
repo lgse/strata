@@ -17,6 +17,7 @@ use strata_fs::services::ActionCatalog;
 #[cfg(test)]
 mod tests;
 
+pub(super) const CUSTOM_ACTIONS: &str = "custom-actions";
 pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
 
 struct TargetDef {
@@ -437,7 +438,7 @@ const TARGETS: &[TargetDef] = &[
         "appearance disable animations"
     ),
     row!(
-        "custom-actions",
+        CUSTOM_ACTIONS,
         "actions",
         "actions-group",
         "Custom actions",
@@ -727,6 +728,9 @@ fn build_index_in(
         }
         rows.push(entry);
     }
+    if let Some(catalog) = catalog {
+        append_custom_actions(&mut rows, locale, catalog);
+    }
     for target in super::keyboard::search_targets(keymap, catalog) {
         rows.push(
             IndexRow::member(target.id, "keyboard", KEYBOARD_SHORTCUTS, target.names)
@@ -737,6 +741,49 @@ fn build_index_in(
         revision,
         pages,
         rows,
+    }
+}
+
+fn append_custom_actions(rows: &mut Vec<IndexRow>, locale: &str, catalog: &ActionCatalog) {
+    for action in catalog.actions() {
+        let mut entry = IndexRow::member(
+            super::actions::action_target_id(action.id()),
+            "actions",
+            CUSTOM_ACTIONS,
+            action.id(),
+        )
+        .section("actions-group");
+        entry.title = Some(action.name().to_owned());
+        if let Some(description) = action
+            .definition
+            .description
+            .as_deref()
+            .filter(|text| !text.is_empty())
+        {
+            entry = entry.keywords(description);
+        }
+        rows.push(entry);
+    }
+    let localized_problems = translate_plain(locale, "PROBLEMS");
+    for failure in catalog.failures() {
+        let mut entry = IndexRow::member(
+            super::actions::problem_target_id(&failure.directory),
+            "actions",
+            CUSTOM_ACTIONS,
+            "problems",
+        )
+        .section("actions-group");
+        entry.title = Some(failure.directory.clone());
+        if !localized_problems.eq_ignore_ascii_case("problems") {
+            entry = entry.keywords(&localized_problems);
+        }
+        let user_error = failure.error.user_message();
+        let english_error = failure.error.to_string();
+        entry = entry.keywords(&user_error);
+        if english_error != user_error {
+            entry = entry.keywords(english_error);
+        }
+        rows.push(entry);
     }
 }
 

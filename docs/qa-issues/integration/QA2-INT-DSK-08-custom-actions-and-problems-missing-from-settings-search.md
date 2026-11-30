@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-08
 title: "Installed custom actions and broken-action `PROBLEMS` are missing from Settings search"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -59,3 +59,10 @@ Settings search indexes only three static rows for the **Actions** page (`Custom
 
 - Extend `settings_dialog::search_index` to dynamically append searchable entries for each loaded custom action (matching `name`, `id`, and `description`, targeting `settings-action-row-<id>` on the `"actions"` page) and each `ActionLoadFailure` (matching `directory` and error message, targeting `settings-action-problem-<directory>` on the `"actions"` page), ensuring `shared_registry(app)` is loaded when Settings search runs.
 - Add unit tests in `crates/strata-app/src/settings_dialog/` verifying that searching by a custom action's name, description, or broken manifest directory name returns the corresponding Settings search hit and navigates to the **Actions** page.
+
+## Resolution
+
+- Appended dynamic `IndexRow::member` entries under `"custom-actions"` on the `"actions"` page in `crates/strata-app/src/settings_dialog/search_index.rs` for each loaded `ActionHandle` (matching `name`, `id`, and `description`) and each `ActionLoadFailure` (matching `directory`, localized/English error message, and `"problems"` / localized `"PROBLEMS"`), invalidated live via `IndexStamp`'s `ActionCatalog` pointer check.
+- Updated `crates/strata-app/src/settings_dialog/actions/view.rs` to filter and wrap action and problem rows with `SettingsSearch::row` (preserving `settings-action-row-<id>` / `settings-action-problem-<directory>` keys while enabling scroll-into-view, jump flash highlight, and matched-title emphasis) and hide the `PROBLEMS` heading when no problem rows match.
+- Added `follow_visible_search_page` in `crates/strata-app/src/settings_dialog/mod.rs` so an active search moves off an empty page if an async catalog load populates matches on another page.
+- Added unit and hosted offscreen regression tests in `crates/strata-app/src/settings_dialog/search_index/tests.rs` and `crates/strata-app/src/settings_dialog/actions/tests.rs`.
