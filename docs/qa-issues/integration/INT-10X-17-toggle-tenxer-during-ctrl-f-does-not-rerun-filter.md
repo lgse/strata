@@ -1,7 +1,7 @@
 ---
 id: INT-10X-17
 title: "Toggling 10xer mode while a Ctrl+F filter is open does not re-run the filter with fuzzy/default matching"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -55,3 +55,7 @@ Toggling 10xer mode (`Ctrl+Shift+M` or via Settings) while a `Ctrl+F` listing fi
 - When `was_tenxer != tenxer` and the filter is open with a non-empty query (`let query = app.filter.state.text().to_owned(); !query.trim().is_empty()`), re-run the active filter (`schedule(app, query)` / in-place re-filter) so results immediately switch between fuzzy and substring matching.
 - Note: ensure toggling 10xer OFF still respects `tenxer::end_session`'s `filter::end_tenxer_filters` (closing 10xer `f`/`s` filters while re-running any default `Ctrl+F` filter if retained).
 - Add an offscreen test with `readme.md` and query `"rdm"` asserting that toggling `Ctrl+Shift+M` ON immediately yields `readme.md`.
+
+## Resolution
+
+Updated `sync_tenxer` in `crates/strata-app/src/filter/mod.rs` to re-run any open non-empty filter when `tenxer_mode` flips in both `Shows::Replace` (local folders) and `Shows::InPlace` (non-local locations) modes by restarting `FilterState` and flushing the search immediately (`searching` + `flush_search`) instead of only re-filtering `Shows::InPlace`. When `tenxer_mode` flips off while a 10xer-owned `f`/`s` filter is open, `sync_tenxer` skips restarting it so `Tenxer::poll`'s `end_session` -> `end_tenxer_filters` closes it cleanly without starting a wasted search, while retained `Ctrl+F` filters immediately re-run with substring matching. Added offscreen regression tests in `crates/strata-app/src/filter/tests.rs` covering Columns, List, and Icons views, `Ctrl+Shift+M` and preference-driven toggles, 10xer `f`/`s` cleanup on disable, and closed/empty filter no-ops.

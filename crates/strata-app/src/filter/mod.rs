@@ -989,15 +989,25 @@ fn sync_tenxer(app: &mut App, tx: &mut Tx) -> bool {
     let tenxer = shell::preferences(app).tenxer_mode;
     let changed = app.filter.state.tenxer() != tenxer;
     app.filter.state.set_tenxer(tenxer);
-    if changed
-        && app.filter.state.is_open()
-        && app.filter.state.shows() == Shows::InPlace
-        && !app.filter.state.text().trim().is_empty()
-    {
-        let text = app.filter.state.text().to_owned();
-        return apply_in_place(app, &text, tx);
+    let closing_tenxer = !tenxer && (app.filter.tenxer_owned || app.filter.forced_recursive);
+    if !changed || !app.filter.state.is_open() || closing_tenxer {
+        return false;
     }
-    false
+    let text = app.filter.state.text().to_owned();
+    if text.trim().is_empty() {
+        return false;
+    }
+    rerun_open_filter(app, &text, tx)
+}
+
+fn rerun_open_filter(app: &mut App, text: &str, tx: &mut Tx) -> bool {
+    app.filter.state.restart();
+    if app.filter.state.shows() == Shows::InPlace {
+        return apply_in_place(app, text, tx);
+    }
+    searching(app, tx);
+    flush_search(app, text, tx);
+    true
 }
 
 fn up_returns_to_field(app: &App) -> bool {
