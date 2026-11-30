@@ -88,6 +88,7 @@ pub(crate) struct Shared<S> {
     on_size: Option<SizeFn<S>>,
     on_visible: Option<VisibleFn<S>>,
     on_wheel: Option<WheelFn<S>>,
+    wheel_zoom: bool,
     scale: Option<f32>,
 }
 
@@ -106,6 +107,7 @@ impl<S> Clone for Shared<S> {
             on_size: self.on_size.clone(),
             on_visible: self.on_visible.clone(),
             on_wheel: self.on_wheel.clone(),
+            wheel_zoom: self.wheel_zoom,
             scale: self.scale,
         }
     }
@@ -166,6 +168,7 @@ impl<S: 'static> IconsGrid<S> {
                 on_size: None,
                 on_visible: None,
                 on_wheel: None,
+                wheel_zoom: true,
                 scale: None,
             },
         }
@@ -232,6 +235,12 @@ impl<S: 'static> IconsGrid<S> {
     /// Hears each wheel and trackpad delta over the grid before its size wheel does.
     pub fn on_wheel(mut self, f: impl Fn(&mut S, WheelEvent, &mut Tx) -> bool + 'static) -> Self {
         self.shared.on_wheel = Some(Rc::new(f));
+        self
+    }
+
+    /// Whether Ctrl+Shift+wheel over the grid steps tile sizes (enabled by default).
+    pub fn wheel_zoom(mut self, enabled: bool) -> Self {
+        self.shared.wheel_zoom = enabled;
         self
     }
 
@@ -598,6 +607,9 @@ fn apply_size<S: 'static>(shared: &Rc<Shared<S>>, s: &mut S, command: SizeComman
 fn on_wheel<S: 'static>(shared: &Rc<Shared<S>>, s: &mut S, e: WheelEvent, tx: &mut Tx) -> bool {
     if shared.on_wheel.as_ref().is_some_and(|f| f(s, e, tx)) {
         return true;
+    }
+    if !shared.wheel_zoom {
+        return false;
     }
     let grid = (shared.grid_mut)(s);
     let mut wheel = grid.wheel.get();

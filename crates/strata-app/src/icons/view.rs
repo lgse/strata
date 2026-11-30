@@ -143,9 +143,10 @@ pub(crate) fn results() -> IconsGrid<App> {
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let scale = frame.cx.env().scale;
     app.icons.single.set_scale(scale);
+    let wheel_zoom = !app.browser.is_chooser_mode();
     let body = match app.filter.pane.shows() {
-        true => results().scale(scale).build(app),
-        false => grid().scale(scale).build(app),
+        true => results().scale(scale).wheel_zoom(wheel_zoom).build(app),
+        false => grid().scale(scale).wheel_zoom(wheel_zoom).build(app),
     };
     Some(single::group::<Icons>(app, body, None))
 }

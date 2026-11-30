@@ -30,7 +30,7 @@ fn zooms(m: rune::Mods) -> bool {
 }
 
 fn claims(app: &App, e: &WheelEvent) -> Option<Sizes> {
-    if !zooms(e.mods) {
+    if app.browser.is_chooser_mode() || !zooms(e.mods) {
         return None;
     }
     if !e.mods.shift {

@@ -1,7 +1,7 @@
 ---
 id: APP-27
 title: "Portal file chooser allows Ctrl+Shift+wheel thumbnail zooming and Ctrl+wheel text-size zooming"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -54,3 +54,9 @@ Inside the XDG Desktop Portal file chooser on `strata-next`, `Ctrl+Shift+wheel` 
   }
   ```
 - Add a chooser-mode regression test in `crates/strata-app/src/appearance/tests/wheel.rs` asserting both `Ctrl+wheel` and `Ctrl+Shift+wheel` return `false` and leave text size and icon size unchanged.
+
+## Resolution
+
+- Returned `None` early in `crates/strata-app/src/appearance/wheel.rs::claims` when `app.browser.is_chooser_mode()` is `true`, leaving wheel events unclaimed without mutating text or thumbnail sizes.
+- Added `IconsGrid::wheel_zoom(bool)` in `crates/strata-components/src/icons_grid/mod.rs` and passed `.wheel_zoom(!app.browser.is_chooser_mode())` in `crates/strata-app/src/icons/view.rs` so the grid's own `Ctrl+Shift+wheel` tile-zoom handler is also disabled in chooser mode.
+- Added behavioral regression tests in `crates/strata-app/src/appearance/tests/wheel.rs` (Icons, Columns, and List chooser modes) and `crates/strata-components/src/icons_grid/tests/runtime.rs`.

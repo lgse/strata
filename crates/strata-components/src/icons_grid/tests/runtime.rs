@@ -33,6 +33,7 @@ struct Host {
     /// Wheels the host's `IconsGrid::on_wheel` heard, and whether it takes them.
     wheels: usize,
     takes_wheels: bool,
+    wheel_zoom: bool,
     w: f32,
     h: f32,
     /// A second grid over the same size, beside the first.
@@ -73,6 +74,7 @@ fn host(n: usize, w: f32, h: f32) -> Host {
         views: Rc::default(),
         wheels: 0,
         takes_wheels: false,
+        wheel_zoom: true,
         w,
         h,
         second: None,
@@ -126,6 +128,7 @@ fn grid(s: &Host) -> IconsGrid<Host> {
         s.wheels += 1;
         s.takes_wheels
     })
+    .wheel_zoom(s.wheel_zoom)
 }
 
 /// A second grid over the same source and size, with its own states.
@@ -366,21 +369,31 @@ fn the_hosts_wheel_hook_hears_each_wheel_before_the_size_wheel() {
         shift: true,
         ..Mods::default()
     };
-    // (case, modifiers, the host takes it, scrolls, resizes)
+    // (case, modifiers, the host takes it, wheel zoom enabled, scrolls, resizes)
     let cases = [
-        ("a plain wheel", Mods::default(), false, true, false),
-        ("Ctrl+Shift+wheel", resize, false, false, true),
+        ("a plain wheel", Mods::default(), false, true, true, false),
+        ("Ctrl+Shift+wheel", resize, false, true, false, true),
+        (
+            "Ctrl+Shift+wheel with wheel zoom disabled",
+            resize,
+            false,
+            false,
+            true,
+            false,
+        ),
         (
             "Ctrl+Shift+wheel the host takes",
             resize,
+            true,
             true,
             false,
             false,
         ),
     ];
-    for (case, mods, takes, scrolls, resizes) in cases {
+    for (case, mods, takes, wheel_zoom, scrolls, resizes) in cases {
         let mut h = host(400, 900.0, 600.0);
         h.takes_wheels = takes;
+        h.wheel_zoom = wheel_zoom;
         let mut rt = runtime(h, 1.0);
         let v = rt.state.coll.viewport();
         let (x, y) = (v.x + v.w / 2.0, v.y + v.h / 2.0);
