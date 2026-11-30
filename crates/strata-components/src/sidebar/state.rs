@@ -203,6 +203,9 @@ pub struct SidebarState {
     pub(crate) cancelled_press: Option<ItemId>,
     /// Each row's laid-out box, in window points: where a menu the keyboard opens on it goes.
     pub(crate) boxes: HashMap<ItemId, [f32; 4]>,
+    /// Device row whose inline action buttons currently hold keyboard focus, keeping that row
+    /// as the `focus_group` Tab representative until focus leaves its action buttons.
+    pub(crate) action_row: Option<ItemId>,
     pub(crate) resizing: bool,
     pub(crate) last_shown: Cell<Option<Step>>,
 }
@@ -222,6 +225,7 @@ impl Default for SidebarState {
             drag: None,
             cancelled_press: None,
             boxes: HashMap::new(),
+            action_row: None,
             resizing: false,
             last_shown: Cell::new(None),
         }

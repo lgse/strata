@@ -1313,3 +1313,421 @@ fn device_group_dividers_render_between_groups_in_full_and_rail_modes_without_af
         assert!(!mounted_key(&rt, "places-device-divider-d3a"));
     }
 }
+
+struct DeviceNavHost {
+    sidebar: SidebarState,
+    look: strata_kit::look::Look,
+    places: Vec<Place>,
+    devices: Vec<Device>,
+    current: Option<ItemId>,
+    tenxer: bool,
+    intents: Vec<SidebarIntent>,
+}
+
+fn device_nav_view(h: &DeviceNavHost, _: &mut rune::Cx<DeviceNavHost>) -> rune::El {
+    let data = SidebarData {
+        places: &h.places,
+        devices: &h.devices,
+        current: h.current.as_ref(),
+        labels: SidebarLabels {
+            pinned: "PINNED",
+            devices: "DEVICES",
+            rows: |n| format!("{n} items"),
+            ..SidebarLabels::default()
+        },
+        ..SidebarData::default()
+    };
+    let sidebar = PlacesSidebar::new(&h.sidebar, |h: &mut DeviceNavHost| &mut h.sidebar, data)
+        .tenxer(h.tenxer)
+        .on_intent(|h, intent, _| h.intents.push(intent))
+        .build(&h.look);
+    let stop = |k| {
+        rune::el()
+            .key(k)
+            .role("button")
+            .label(k)
+            .size(60.0, 28.0)
+            .focusable(true)
+    };
+    rune::row()
+        .w_full()
+        .h_full()
+        .child(stop("before-control"))
+        .child(sidebar)
+        .child(stop("after-control"))
+}
+
+fn mount_device_nav(devices: Vec<Device>, tenxer: bool) -> rune::Runtime<DeviceNavHost> {
+    let look = strata_kit::look::Look::default();
+    let host = DeviceNavHost {
+        sidebar: SidebarState::new(&look),
+        look,
+        places: vec![Place::folder("home", "Home", IconName::Home)],
+        devices,
+        current: Some(ItemId::Place("home".into())),
+        tenxer,
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        device_nav_view,
+        (460.0, 500.0),
+        rune::Env::new(true, 1.0),
+    );
+    settle_frames(&mut rt, 4);
+    rt
+}
+
+fn focus_state<S: 'static>(rt: &rune::Runtime<S>, key: &str) -> (bool, bool) {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .map(|e| (e.focused, e.focus_visible))
+        .unwrap_or_else(|| panic!("missing element {key}"))
+}
+
+fn current_focus<S: 'static>(rt: &rune::Runtime<S>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.focused)
+        .and_then(|e| e.key)
+}
+
+fn focus_and_frame<S: 'static>(rt: &mut rune::Runtime<S>, key: &'static str) {
+    rt.update(move |_, tx| tx.focus(key, true));
+    rt.frame(1.0 / 60.0);
+}
+
+fn send_key<S: 'static>(rt: &mut rune::Runtime<S>, key: rune::Key, shift: bool) {
+    rt.key(rune::KeyEvent {
+        key,
+        mods: rune::Mods {
+            shift,
+            ..rune::Mods::default()
+        },
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn device_action_buttons_are_keyboard_focusable_and_activate_on_return_and_space() {
+    use rune::Key;
+
+    let mut rt = mount_device_nav(
+        vec![
+            dev("vault")
+                .mounted(false)
+                .lock(LockState::Locked)
+                .release(Release::Eject),
+            dev("usb").mounted(true).release(Release::Unmount),
+            dev("plain").mounted(true),
+        ],
+        false,
+    );
+
+    // Non-device rows and 0-action devices leave the sidebar directly on Tab without leaking into device actions.
+    for start in ["places-place-home", "places-device-plain"] {
+        focus_and_frame(&mut rt, start);
+        send_key(&mut rt, Key::Tab, false);
+        assert_eq!(
+            current_focus(&rt).as_deref(),
+            Some("after-control"),
+            "Tab from {start}"
+        );
+    }
+
+    // Tab from vault visits Unlock -> Eject -> after-control (skipping usb's action button).
+    focus_and_frame(&mut rt, "places-device-vault");
+    assert_eq!(current_focus(&rt).as_deref(), Some("places-device-vault"));
+    for expected in [
+        "places-device-vault-lock",
+        "places-device-vault-eject",
+        "after-control",
+    ] {
+        send_key(&mut rt, Key::Tab, false);
+        assert_eq!(current_focus(&rt).as_deref(), Some(expected), "Tab");
+        assert_eq!(focus_state(&rt, expected), (true, true));
+    }
+
+    // Shift+Tab from vault-eject walks back through vault-lock -> vault -> before-control.
+    focus_and_frame(&mut rt, "places-device-vault-eject");
+    for expected in [
+        "places-device-vault-lock",
+        "places-device-vault",
+        "before-control",
+    ] {
+        send_key(&mut rt, Key::Tab, true);
+        assert_eq!(current_focus(&rt).as_deref(), Some(expected), "Shift+Tab");
+        assert_eq!(focus_state(&rt, expected), (true, true));
+    }
+
+    // Shift+Tab from places-device-usb leaves directly to before-control (not vault-eject).
+    focus_and_frame(&mut rt, "places-device-usb");
+    send_key(&mut rt, Key::Tab, true);
+    assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
+
+    // Shift+Tab from after-control enters the sidebar at the selected row, then leaves to before-control.
+    for (selected, expected) in [
+        (ItemId::Place("home".into()), "places-place-home"),
+        (ItemId::Device("vault".into()), "places-device-vault"),
+    ] {
+        rt.update(move |h, _| h.current = Some(selected));
+        settle_frames(&mut rt, 2);
+        focus_and_frame(&mut rt, "after-control");
+        send_key(&mut rt, Key::Tab, true);
+        assert_eq!(current_focus(&rt).as_deref(), Some(expected));
+        send_key(&mut rt, Key::Tab, true);
+        assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
+    }
+
+    // Even when a later row (usb) is selected, Tab out of vault's last action exits to after-control
+    // rather than jumping back into usb, and Shift+Tab from after-control still returns to usb.
+    rt.update(|h, _| h.current = Some(ItemId::Device("usb".into())));
+    settle_frames(&mut rt, 2);
+    focus_and_frame(&mut rt, "places-device-vault");
+    for expected in [
+        "places-device-vault-lock",
+        "places-device-vault-eject",
+        "after-control",
+    ] {
+        send_key(&mut rt, Key::Tab, false);
+        assert_eq!(
+            current_focus(&rt).as_deref(),
+            Some(expected),
+            "Tab with later row selected"
+        );
+    }
+    send_key(&mut rt, Key::Tab, true);
+    assert_eq!(current_focus(&rt).as_deref(), Some("places-device-usb"));
+
+    // Return and Space activate Unlock, Eject, and Lock without opening the device row.
+    focus_and_frame(&mut rt, "places-device-vault-lock");
+    send_key(&mut rt, Key::Enter, false);
+    send_key(&mut rt, Key::Text(" ".into()), false);
+    send_key(&mut rt, Key::Tab, false);
+    assert_eq!(
+        current_focus(&rt).as_deref(),
+        Some("places-device-vault-eject")
+    );
+    send_key(&mut rt, Key::Enter, false);
+    send_key(&mut rt, Key::Text(" ".into()), false);
+
+    rt.update(|h, _| h.devices[0].lock = Some(LockState::Unlocked));
+    settle_frames(&mut rt, 2);
+    focus_and_frame(&mut rt, "places-device-vault-lock");
+    send_key(&mut rt, Key::Enter, false);
+    send_key(&mut rt, Key::Text(" ".into()), false);
+    assert_eq!(
+        rt.state.intents,
+        [
+            SidebarIntent::Unlock("vault".into()),
+            SidebarIntent::Unlock("vault".into()),
+            SidebarIntent::Eject("vault".into()),
+            SidebarIntent::Eject("vault".into()),
+            SidebarIntent::Lock("vault".into()),
+            SidebarIntent::Lock("vault".into()),
+        ]
+    );
+
+    // Rail mode omits inline action buttons, so Tab steps directly from device row to after-control.
+    rt.update(|h, _| h.sidebar.width.choose(Step::Rail));
+    settle_frames(&mut rt, 40);
+    assert!(!mounted_key(&rt, "places-device-vault-lock"));
+    assert!(!mounted_key(&rt, "places-device-vault-eject"));
+    focus_and_frame(&mut rt, "places-device-vault");
+    send_key(&mut rt, Key::Tab, false);
+    assert_eq!(current_focus(&rt).as_deref(), Some("after-control"));
+}
+
+#[test]
+fn arrows_home_end_and_tenxer_step_rows_from_device_action_buttons() {
+    use rune::Key;
+
+    let devices = vec![
+        dev("vault")
+            .mounted(false)
+            .lock(LockState::Locked)
+            .release(Release::Eject),
+        dev("busy").mounted(true).pending(true),
+        dev("usb").mounted(true).release(Release::Unmount),
+    ];
+    let mut rt = mount_device_nav(devices.clone(), false);
+
+    // Down from Unlock skips pending row to usb; single-action Shift+Tab returns to usb; Up/Home/End step rows.
+    for (start, key, shift, expected) in [
+        (
+            "places-device-vault-lock",
+            Key::Down,
+            false,
+            "places-device-usb",
+        ),
+        (
+            "places-device-usb",
+            Key::Tab,
+            false,
+            "places-device-usb-eject",
+        ),
+        (
+            "places-device-usb-eject",
+            Key::Tab,
+            true,
+            "places-device-usb",
+        ),
+        (
+            "places-device-usb-eject",
+            Key::Up,
+            false,
+            "places-device-vault",
+        ),
+        (
+            "places-device-vault-eject",
+            Key::Up,
+            false,
+            "places-heading-devices",
+        ),
+        (
+            "places-device-vault-eject",
+            Key::Home,
+            false,
+            "places-place-home",
+        ),
+        (
+            "places-device-vault-lock",
+            Key::End,
+            false,
+            "places-device-usb",
+        ),
+        (
+            "places-device-usb-eject",
+            Key::Down,
+            false,
+            "places-device-usb-eject",
+        ),
+    ] {
+        focus_and_frame(&mut rt, start);
+        send_key(&mut rt, key, shift);
+        assert_eq!(
+            current_focus(&rt).as_deref(),
+            Some(expected),
+            "from {start}"
+        );
+    }
+
+    // Tenxer keys (j/k/l/h) work on the device row itself (combined with Tab) and on inline action buttons.
+    let mut tenxer_rt = mount_device_nav(devices, true);
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("l".into()), false);
+    send_key(&mut tenxer_rt, Key::Text("j".into()), false);
+    tenxer_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-usb")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("k".into()), false);
+    tenxer_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-heading-devices")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("h".into()), false);
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Tab, false);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-vault-lock")
+    );
+    // Modified keys rejected by the action button must not bubble into the parent row's tenxer_key.
+    for (key, mods) in [
+        (
+            Key::Left,
+            rune::Mods {
+                alt: true,
+                ..rune::Mods::default()
+            },
+        ),
+        (
+            Key::Backspace,
+            rune::Mods {
+                ctrl: true,
+                ..rune::Mods::default()
+            },
+        ),
+    ] {
+        tenxer_rt.key(rune::KeyEvent { key, mods });
+        tenxer_rt.frame(1.0 / 60.0);
+    }
+    send_key(&mut tenxer_rt, Key::Text("l".into()), false);
+    send_key(&mut tenxer_rt, Key::Text("j".into()), false);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-usb")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-usb-eject");
+    send_key(&mut tenxer_rt, Key::Text("k".into()), false);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-vault")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-usb-eject");
+    send_key(&mut tenxer_rt, Key::Text("h".into()), false);
+    assert_eq!(
+        tenxer_rt.state.intents,
+        [
+            SidebarIntent::Open {
+                item: ItemId::Device("vault".into()),
+                via: Via::Keyboard,
+            },
+            SidebarIntent::LeaveToFiles,
+            SidebarIntent::Unlock("vault".into()),
+            SidebarIntent::LeaveToFiles,
+        ]
+    );
+}
+
+#[test]
+fn pointer_clicking_device_action_button_activates_without_stealing_focus_or_showing_ring() {
+    let mut rt = mount_device_nav(
+        vec![
+            dev("vault")
+                .mounted(false)
+                .lock(LockState::Locked)
+                .release(Release::Eject),
+        ],
+        false,
+    );
+
+    // Clicking while another control holds focus keeps focus there and never focuses the action button.
+    focus_and_frame(&mut rt, "before-control");
+    let (lx, ly) = element_center(&rt, "places-device-vault-lock");
+    click_point(&mut rt, lx, ly);
+    assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
+    assert_eq!(focus_state(&rt, "places-device-vault-lock"), (false, false));
+
+    // Clicking while nothing is focused leaves nothing focused and paints no focus ring.
+    rt.update(|_, tx| tx.blur());
+    rt.frame(1.0 / 60.0);
+    let (ex, ey) = element_center(&rt, "places-device-vault-eject");
+    click_point(&mut rt, ex, ey);
+    assert_eq!(current_focus(&rt), None);
+    assert_eq!(
+        focus_state(&rt, "places-device-vault-eject"),
+        (false, false)
+    );
+
+    // Clicking an already keyboard-focused action button hides its keyboard focus ring.
+    focus_and_frame(&mut rt, "places-device-vault-eject");
+    assert_eq!(focus_state(&rt, "places-device-vault-eject"), (true, true));
+    click_point(&mut rt, ex, ey);
+    assert!(!focus_state(&rt, "places-device-vault-eject").1);
+
+    assert_eq!(
+        rt.state.intents,
+        [
+            SidebarIntent::Unlock("vault".into()),
+            SidebarIntent::Eject("vault".into()),
+            SidebarIntent::Eject("vault".into()),
+        ]
+    );
+}
