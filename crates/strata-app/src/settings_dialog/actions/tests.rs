@@ -17,8 +17,8 @@ use strata_fs::services::{ActionAvailability, ActionHandle};
 
 use super::{
     editor::{
-        BEHAVIOR_TAB, EditorDraft, EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB,
-        draft_definition,
+        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_ENTRYPOINT_KEY, EDITOR_PROGRAM_KEY, EditorDraft,
+        EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
     },
     examples, folder_picker, icon_chooser, readiness,
     view::{IMPORT_ACTION_KEY, NEW_ACTION_KEY},
@@ -27,7 +27,9 @@ use crate::{
     custom_actions, error_dialog,
     host::offscreen::Offscreen,
     preview,
-    settings_dialog::tests::{click, has_state, press},
+    settings_dialog::tests::{
+        click, click_at, has_state, node_bounds, press, resize_window, type_text,
+    },
     test_support::{
         PATIENCE, hosted,
         view::{self, idle},
@@ -938,6 +940,114 @@ fn action_editor_tab_and_runtime_switches_release_bars_cleanly() {
             assert!(!has_el(&host, "settings-action-script-python-bar"));
             click(&mut host, "settings-action-editor-runtime-2");
             assert!(!has_el(&host, "settings-action-script-bash-bar"));
+        },
+    );
+}
+
+struct ScriptTabCase<'a> {
+    size: (f32, f32),
+    entrypoint: &'a str,
+    program: &'a str,
+    args: &'a str,
+}
+
+fn assert_script_tab_fields_editable(host: &mut Offscreen, case: ScriptTabCase<'_>) {
+    resize_window(host, case.size);
+
+    // Python runtime: Script file input is reachable by pointer click.
+    click(host, "settings-action-editor-runtime-0");
+    host.runtime().update(|app, _| {
+        let editor = app
+            .settings_dialog
+            .actions
+            .editor
+            .as_mut()
+            .expect("editor open");
+        editor.entrypoint.replace_text("");
+        editor.program.replace_text("");
+        editor.arguments.replace_text("");
+    });
+    idle(host);
+    click(host, EDITOR_ENTRYPOINT_KEY);
+    type_text(host, case.entrypoint);
+    let editor = host
+        .app()
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .expect("editor open");
+    assert_eq!(
+        editor.entrypoint.text, case.entrypoint,
+        "Script file input accepts pointer focus and typing at {:?}",
+        case.size
+    );
+
+    // Command runtime: Program input is reachable by pointer click, and
+    // Arguments accepts clicks across the full width of the tab viewport.
+    click(host, "settings-action-editor-runtime-2");
+    click(host, EDITOR_PROGRAM_KEY);
+    type_text(host, case.program);
+    let editor = host
+        .app()
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .expect("editor open");
+    assert_eq!(
+        editor.program.text, case.program,
+        "Program input accepts pointer focus and typing at {:?}",
+        case.size
+    );
+
+    let tree = host.tree();
+    let scroll = node_bounds(&tree, "settings-action-editor-tab-1-scroll")
+        .expect("script tab scroll viewport bounds");
+    let args_rect = node_bounds(&tree, EDITOR_ARGUMENTS_KEY).expect("arguments textarea bounds");
+    let args_y = (args_rect[1] + 24.0).min(scroll[1] + scroll[3] - 8.0);
+    click_at(host, scroll[0] + scroll[2] * 0.75, args_y);
+    type_text(host, case.args);
+    let editor = host
+        .app()
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .expect("editor open");
+    assert_eq!(
+        editor.arguments.text, case.args,
+        "Arguments textarea accepts pointer focus across the full tab width at {:?}",
+        case.size
+    );
+}
+
+#[test]
+fn script_tab_fields_accept_pointer_focus_and_typing_across_runtimes_and_widths() {
+    hosted(
+        MODULE,
+        "script_tab_fields_accept_pointer_focus_and_typing_across_runtimes_and_widths",
+        |mut host| {
+            open_actions(&mut host);
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+
+            for case in [
+                ScriptTabCase {
+                    size: (1200.0, 760.0),
+                    entrypoint: "convert.py",
+                    program: "sha256sum",
+                    args: "{paths}",
+                },
+                ScriptTabCase {
+                    size: (640.0, 520.0),
+                    entrypoint: "narrow.py",
+                    program: "wc",
+                    args: "{path}",
+                },
+            ] {
+                assert_script_tab_fields_editable(&mut host, case);
+            }
         },
     );
 }

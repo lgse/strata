@@ -287,12 +287,16 @@ fn script_tab(app: &App, look: &Look, session: &EditorSession) -> El {
         },
     );
     let is_script = session.runtime != ActionRuntime::Command;
-    let secondary_field = launch_target_field(look, session, is_script);
+    let runtime_field = field_block(look, "Runtime", "How it starts", runtime_bar).w_fit();
+    let secondary_field = launch_target_field(look, session, is_script)
+        .grow(1.0)
+        .min_w(260.0);
     let top_row = row()
         .w_full()
+        .flex_wrap()
         .gap(18.0)
-        .child(field_block(look, "Runtime", "How it starts", runtime_bar))
-        .child(secondary_field.grow(1.0));
+        .child(runtime_field)
+        .child(secondary_field);
     let body_section = if is_script {
         script_editor_section(app, look, session)
     } else {
@@ -395,6 +399,7 @@ fn arguments_section(look: &Look, session: &EditorSession) -> El {
     })
     .label(tr("Arguments"))
     .description(tr("One argument per line; {path}, {paths}, or {parent}"))
+    .width(None)
     .rows(8)
     .build(kit)
     .key(EDITOR_ARGUMENTS_KEY);
