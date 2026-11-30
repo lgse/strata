@@ -1,7 +1,7 @@
 ---
 id: SET-04
 title: "Custom theme live watcher drops symlink targets, loses mid-write palette, and lacks debounce"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -58,3 +58,10 @@ consolidated_ids: []
 2. In `reload_custom()`, preserve the currently active non-bundled custom theme's last valid `Theme` inside `Library` while its file is temporarily unreadable or invalid on disk.
 3. Log `tracing::warn!` (with filename and error) whenever `parse_custom` fails in `read_custom_themes()`.
 4. Add tests mirroring `src/ui/theme/tests/live.rs` covering symlink rewrites, dangling link creation, mid-write truncation, burst writes, and invalid-TOML warning logging.
+
+## Resolution
+
+- Added `crates/strata-app/src/theme/watch.rs` (`CustomThemeWatcher`) with a 75 ms debounced, `.toml`-filtered folder watch on `themes_directory()` that resolves `.toml` symlink targets (and canonical parent folders for dangling links), rebinds linked target directory watches on every reload, runs disk scans off the UI thread via `storage::writer::run`, and cancels pending timers and monitor handles on drop.
+- Updated `ThemeEngine::reload_custom()` / `adopt_custom_themes()` to retain the active custom theme's last valid `Theme` while its `.toml` entry remains on disk during mid-write truncation or invalid edits, while still dropping it cleanly when the file is actually removed.
+- Emitted `tracing::warn!` (with path and error details) on custom theme read/parse failures.
+- Added behavioral tests in `crates/strata-app/src/theme/watch/tests.rs` covering symlink target edits, dangling link resolution and unbinding, mid-write truncation vs deletion, bundled override mid-write vs deletion, non-`.toml` filtering, 75 ms burst debounce, invalid-TOML warnings, and clean drop with an armed timer.

@@ -19,7 +19,7 @@ use strata_kit::{
     fonts::FAMILIES,
     icons::{catppuccin, lucide},
     look::{Look, LookParams},
-    theme::{Colors, Library, Source, Theme, omarchy, parse_custom, switch},
+    theme::{Colors, Library, Source, Theme, omarchy, switch},
     transparency::TransparencyParams,
 };
 
@@ -27,12 +27,15 @@ use crate::{App, settings::Saved, slots::Later};
 
 pub(crate) mod custom;
 mod system_appearance;
+mod watch;
 
 #[cfg(test)]
 pub(crate) use system_appearance::ColorScheme;
 pub(crate) use system_appearance::{
     StartupMode as SystemAppearanceStartup, SystemAppearance, SystemAppearanceGuard,
 };
+pub(crate) use watch::CustomThemeSnapshot;
+use watch::CustomThemeWatcher;
 
 #[cfg(test)]
 mod tests;
@@ -95,9 +98,8 @@ pub(crate) struct ThemeEngine {
     #[cfg(any(test, feature = "qa"))]
     animations_override: Option<bool>,
     _system_guard: SystemAppearanceGuard,
-    watches: Vec<LoadHandle>,
-    custom_watch_armed: bool,
-    later: Later<App>,
+    custom_watch: CustomThemeWatcher,
+    _omarchy_watches: Vec<LoadHandle>,
 }
 
 /// Default desktop text-scaling factor when no desktop preference or preset is active.
@@ -142,7 +144,10 @@ pub(crate) struct LookContext<'a> {
 
 impl ThemeEngine {
     pub(crate) fn load(settings: &mut Saved, later: Later<App>) -> Self {
-        let library = Library::new(read_custom_themes());
+        let directory = themes_directory();
+        let snapshot = watch::read_custom_themes_in(&directory);
+        watch::emit_warnings(&snapshot.warnings);
+        let library = Library::new(snapshot.themes);
         let mut omarchy = read_omarchy();
         if let Some(state) = &mut omarchy {
             state.slug =
@@ -158,8 +163,8 @@ impl ThemeEngine {
         };
         settings.normalize_themes(|id| library.get(id).is_some(), available);
         let (system, system_guard) = settings.system_appearance(later.downgrade());
-        let custom_watch_armed = themes_directory().is_dir();
-        let watches = install_watches(later.clone());
+        let custom_watch = CustomThemeWatcher::new(directory, later.downgrade());
+        let omarchy_watches = install_omarchy_watches(later);
         Self {
             library,
             omarchy,
@@ -169,9 +174,8 @@ impl ThemeEngine {
             #[cfg(any(test, feature = "qa"))]
             animations_override: None,
             _system_guard: system_guard,
-            watches,
-            custom_watch_armed,
-            later,
+            custom_watch,
+            _omarchy_watches: omarchy_watches,
         }
     }
 
@@ -191,11 +195,27 @@ impl ThemeEngine {
 
     /// Re-arms the custom themes directory watch once the directory exists on disk.
     pub(crate) fn ensure_custom_watch(&mut self) {
-        if self.custom_watch_armed || !themes_directory().is_dir() {
-            return;
-        }
-        self.custom_watch_armed = true;
-        self.watches.push(watch_custom_themes(self.later.clone()));
+        self.custom_watch.ensure_folder_watch();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn custom_reload_count(&self) -> usize {
+        self.custom_watch.reload_count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_custom_refresh(&self) -> bool {
+        self.custom_watch.has_pending_refresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_custom_folder_watch(&self) -> bool {
+        self.custom_watch.has_folder_watch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watched_linked_directories(&self) -> Vec<PathBuf> {
+        self.custom_watch.watched_linked_directories()
     }
 
     pub(crate) fn system_available(&self) -> bool {
@@ -348,13 +368,50 @@ impl ThemeEngine {
         switch(look, next, tx);
     }
 
-    pub(crate) fn reload_custom(&mut self) -> bool {
-        let next = Library::new(read_custom_themes());
+    pub(crate) fn reload_custom(&mut self, saved: &Preferences) -> bool {
+        let directory = themes_directory();
+        let snapshot = watch::read_custom_themes_in(&directory);
+        self.custom_watch
+            .sync_linked_targets(watch::linked_theme_targets(&directory));
+        self.adopt_custom_themes(saved, snapshot)
+    }
+
+    pub(crate) fn adopt_custom_themes(
+        &mut self,
+        saved: &Preferences,
+        mut snapshot: CustomThemeSnapshot,
+    ) -> bool {
+        watch::emit_warnings(&snapshot.warnings);
+        for id in self.retained_theme_ids(saved) {
+            if !snapshot.themes.iter().any(|theme| theme.id == id)
+                && snapshot.present_ids.contains(id)
+                && let Some(previous) = self.custom_theme(id).cloned()
+            {
+                snapshot.themes.push(previous);
+            }
+        }
+        let next = Library::new(snapshot.themes);
         if next.themes() == self.library.themes() {
             return false;
         }
         self.library = next;
         true
+    }
+
+    fn retained_theme_ids<'a>(&self, saved: &'a Preferences) -> [&'a str; 2] {
+        let selected = saved.theme.as_str();
+        let effective = self
+            .effective_system_dark(saved)
+            .map_or(selected, |dark| paired_theme_id(selected, dark));
+        [selected, effective]
+    }
+
+    fn effective_system_dark(&self, saved: &Preferences) -> Option<bool> {
+        self.system_dark_override().or_else(|| {
+            (saved.mode == "system")
+                .then(|| self.system.prefers_dark())
+                .flatten()
+        })
     }
 
     pub(crate) fn reload_omarchy(&mut self, settings: &mut Saved) -> bool {
@@ -377,29 +434,6 @@ pub(crate) fn themes_directory() -> PathBuf {
 
 fn omarchy_state_dir() -> PathBuf {
     crate::launch::home_directory().join(".local/state/omarchy/current")
-}
-
-fn read_custom_themes() -> Vec<Theme> {
-    let Ok(entries) = fs::read_dir(themes_directory()) else {
-        return Vec::new();
-    };
-    let mut custom = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        let Ok(contents) = fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Ok(theme) = parse_custom(stem, &contents) {
-            custom.push(theme);
-        }
-    }
-    custom
 }
 
 fn read_omarchy() -> Option<OmarchyState> {
@@ -430,18 +464,8 @@ fn paired_theme_id(id: &str, dark: bool) -> &str {
     id
 }
 
-fn watch_custom_themes(later: Later<App>) -> LoadHandle {
-    let custom_later = later.clone();
-    watch(
-        &Location::local(themes_directory()),
-        Watched::Folder,
-        move |_, _| queue_custom_reload(&custom_later),
-        move || queue_custom_reload(&later),
-    )
-}
-
-fn install_watches(later: Later<App>) -> Vec<LoadHandle> {
-    let mut watches = vec![watch_custom_themes(later.clone())];
+fn install_omarchy_watches(later: Later<App>) -> Vec<LoadHandle> {
+    let mut watches = Vec::new();
     for dir in omarchy_watch_dirs() {
         let om_later = later.clone();
         let om_live = later.clone();
@@ -470,16 +494,6 @@ fn omarchy_watch_dirs() -> Vec<PathBuf> {
                 .map(Path::to_path_buf),
         )
         .collect()
-}
-
-fn queue_custom_reload(later: &Later<App>) {
-    later.then(|app: &mut App, tx: &mut Tx| {
-        if app.window.themes_mut().reload_custom() {
-            crate::shell::follow_look_tx(app, tx);
-            return true;
-        }
-        false
-    });
 }
 
 fn queue_omarchy_reload(later: &Later<App>) {
