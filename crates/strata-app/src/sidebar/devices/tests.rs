@@ -17,8 +17,8 @@ use super::{
     },
     display_name, leaves,
     listing::{
-        Seen, Source, VolumeRowKey, device_identity, disambiguate_ids, finalize_rows,
-        is_network_share, is_system_loop, label_identity, volume_row_id,
+        Seen, Source, VolumeRowKey, deduplicate_mount_roots, device_identity, disambiguate_ids,
+        finalize_rows, is_network_share, is_system_loop, label_identity, volume_row_id,
     },
     lock::{
         ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
@@ -1613,4 +1613,65 @@ fn devices_dress_marks_group_boundaries_and_leaves_pending_standins_without_divi
     );
 
     clear_pending_for_test();
+}
+
+#[test]
+fn smb_domain_mounts_for_different_users_remain_distinct_device_rows() {
+    let mounts = deduplicate_mount_roots(
+        [
+            (
+                gio::File::for_uri("smb://DOMAIN;alice@corp.local/share"),
+                "Domain Alice",
+            ),
+            (
+                gio::File::for_uri("smb://DOMAIN;bob@corp.local/share"),
+                "Domain Bob",
+            ),
+        ],
+        false,
+    );
+    assert_eq!(
+        mounts.len(),
+        2,
+        "distinct SMB domain users must not collapse"
+    );
+    assert_eq!(mounts[0].1, "Domain Alice");
+    assert_eq!(mounts[1].1, "Domain Bob");
+    assert_eq!(
+        mounts[0].0.display_path().trim_end_matches('/'),
+        "smb://DOMAIN;alice@corp.local/share"
+    );
+    assert_eq!(
+        mounts[1].0.display_path().trim_end_matches('/'),
+        "smb://DOMAIN;bob@corp.local/share"
+    );
+    assert!(is_network_share(&mounts[0].0));
+    assert!(is_network_share(&mounts[1].0));
+
+    let rows: Vec<(DevicePlacement, Seen)> = mounts
+        .into_iter()
+        .map(|(location, name)| {
+            let id = location.uri_value().expect("SMB URI").to_owned();
+            let placement = DevicePlacement {
+                home: DeviceHome::Network,
+                name: name.to_owned(),
+                identity: Some(id.clone()),
+            };
+            let seen = synthetic_device(&id, name, Some(location), None, None, false, true);
+            (placement, seen)
+        })
+        .collect();
+    let groups = finalize_rows(rows);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].len(), 2);
+    assert_eq!(groups[0][0].name, "Domain Alice");
+    assert_eq!(groups[0][1].name, "Domain Bob");
+    assert_eq!(
+        groups[0][0].description.trim_end_matches('/'),
+        "smb://DOMAIN;alice@corp.local/share"
+    );
+    assert_eq!(
+        groups[0][1].description.trim_end_matches('/'),
+        "smb://DOMAIN;bob@corp.local/share"
+    );
 }

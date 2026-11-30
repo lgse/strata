@@ -93,6 +93,38 @@ fn gio_files_with_embedded_credentials_are_sanitized() {
             .trim_end_matches('/'),
         "smb://user@host/share"
     );
+
+    let domain_secret = location_for_file(&gio::File::for_uri(
+        "smb://DOMAIN;alice:secret@corp.local/share",
+    ))
+    .expect("SMB domain credential URI should produce a sanitized location");
+    assert_eq!(
+        domain_secret
+            .uri_value()
+            .expect("remote location should have a URI")
+            .trim_end_matches('/'),
+        "smb://DOMAIN;alice@corp.local/share"
+    );
+}
+
+#[test]
+fn smb_domain_user_mounts_stay_distinct_through_location_for_file() {
+    let alice_file = gio::File::for_uri("smb://DOMAIN;alice@corp.local/share");
+    let bob_file = gio::File::for_uri("smb://DOMAIN;bob@corp.local/share");
+    let alice = location_for_file(&alice_file).expect("alice mount location");
+    let bob = location_for_file(&bob_file).expect("bob mount location");
+
+    assert_eq!(
+        alice.uri_value().expect("alice URI").trim_end_matches('/'),
+        "smb://DOMAIN;alice@corp.local/share"
+    );
+    assert_eq!(
+        bob.uri_value().expect("bob URI").trim_end_matches('/'),
+        "smb://DOMAIN;bob@corp.local/share"
+    );
+    assert_ne!(alice, bob);
+    assert!(gio_file_for_location(&alice).equal(&alice_file));
+    assert!(gio_file_for_location(&bob).equal(&bob_file));
 }
 
 #[test]

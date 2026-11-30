@@ -38,10 +38,29 @@ pub struct Location {
     kind: LocationKind,
 }
 
+/// Returns `true` when `part` is a non-empty SMB domain or username without
+/// credential or parameter delimiters.
+pub fn is_plain_smb_userinfo_part(part: &str) -> bool {
+    !part.is_empty() && !part.contains([':', ';', '='])
+}
+
+/// Returns `true` when `uri` uses GVfs's passwordless `smb://DOMAIN;user@host/share`
+/// userinfo form rather than credential-bearing `auth_params`.
+pub fn is_smb_domain_user(uri: &gio::glib::Uri) -> bool {
+    if !uri.scheme().eq_ignore_ascii_case("smb") || uri.password().is_some() {
+        return false;
+    }
+    let (Some(domain), Some(user)) = (uri.user(), uri.auth_params()) else {
+        return false;
+    };
+    is_plain_smb_userinfo_part(&domain) && is_plain_smb_userinfo_part(&user)
+}
+
 pub fn uri_contains_credentials(uri: &gio::glib::Uri) -> bool {
-    uri.password().is_some()
-        || uri.auth_params().is_some()
-        || uri.user().is_some_and(|user| user.contains([':', ';']))
+    if uri.password().is_some() || uri.user().is_some_and(|user| user.contains([':', ';'])) {
+        return true;
+    }
+    uri.auth_params().is_some() && !is_smb_domain_user(uri)
 }
 
 pub fn transfer_file_name(file: &gio::File) -> Option<OsString> {
@@ -231,15 +250,22 @@ fn uri_parent(uri: &str) -> Option<String> {
         Some((parent, _)) => parent,
         None => return None,
     };
-    let user = (!uri_contains_credentials(&parsed))
-        .then(|| parsed.user())
-        .flatten();
+    let (user, auth_params) = if uri_contains_credentials(&parsed) {
+        (None, None)
+    } else {
+        (parsed.user(), parsed.auth_params())
+    };
+    let build_flags = if auth_params.is_some() {
+        GIO_URI_BUILD_FLAGS | gio::glib::UriFlags::HAS_AUTH_PARAMS | gio::glib::UriFlags::NON_DNS
+    } else {
+        GIO_URI_BUILD_FLAGS | gio::glib::UriFlags::NON_DNS
+    };
     let parent_uri = gio::glib::Uri::build_with_user(
-        GIO_URI_BUILD_FLAGS | gio::glib::UriFlags::NON_DNS,
+        build_flags,
         &parsed.scheme(),
         user.as_deref(),
         None,
-        None,
+        auth_params.as_deref(),
         parsed.host().as_deref(),
         parsed.port(),
         parent_path,

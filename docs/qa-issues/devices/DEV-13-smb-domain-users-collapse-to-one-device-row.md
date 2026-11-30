@@ -1,7 +1,7 @@
 ---
 id: DEV-13
 title: "SMB mounts of the same share by `DOMAIN;alice` and `DOMAIN;bob` collapse into one Devices row"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -65,3 +65,9 @@ In both `main` and `strata-next`, `sanitize_uri_credentials` treats GLib's `auth
    - `smb://DOMAIN;alice@host/share` and `smb://DOMAIN;bob@host/share` remain distinct and unchanged.
    - `smb://DOMAIN;alice:secret@host/share` strips `:secret` while preserving `smb://DOMAIN;alice@host/share`.
    - Non-SMB `;password=...` parameters are still stripped cleanly.
+
+## Resolution
+
+- Added `is_plain_smb_userinfo_part` and `is_smb_domain_user` in `strata-core::model` so passwordless GVfs `smb://DOMAIN;user@host/share` userinfo (non-empty domain and username with no `:`, `;`, or `=` and no password) is not treated as embedded credentials by `uri_contains_credentials`, while SMB URIs with `:password` (including `%3A`) or `=value` / extra `;` parameters and all non-SMB `;auth_params` continue to be flagged.
+- Preserved `auth_params` (with `HAS_AUTH_PARAMS` in build flags) in `Location::parent` when the URI has no credentials, and updated `sanitize_uri_credentials` (`strata-fs`) to preserve `smb://DOMAIN;user@host/share`, strip `:password` from `smb://DOMAIN;user:secret@host/share` into `UriCredentials { username, domain, password }` (wired into `MountCredentials::from_uri`), and continue stripping all credential-bearing `auth_params`.
+- Added unit tests across `strata-core`, `strata-fs`, `strata-desktop`, and `strata-app` covering `uri_contains_credentials`, `Location::parent`, `Location::display_path`, `sanitize_uri_credentials`, `validate_uri_credentials`, `location_for_file`, `location_input`, `credentials_from_location_input`, `tabs_session`, and sidebar device mount deduplication.

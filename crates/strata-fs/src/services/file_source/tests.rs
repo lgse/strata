@@ -57,6 +57,16 @@ fn embedded_uri_credentials_are_rejected() {
         "smb://user%3Bpassword%3Dsecret@host/share",
         "smb://user;password=sec%72et@host/share",
         "smb://user;@host/share",
+        "smb://;alice@corp.local/share",
+        "smb://DOMAIN;alice:secret@corp.local/share",
+        "smb://DOMAIN;alice%3Asecret@corp.local/share",
+        "smb://DOMAIN;alice:@corp.local/share",
+        "smb://DOMAIN;alice;foo=bar@corp.local/share",
+        "smb://DOMAIN;password=secret@corp.local/share",
+        "smb://DOMAIN:pw;alice@corp.local/share",
+        "sftp://alice;auth=secret@host/path",
+        "sftp://alice;bob@host/path",
+        "dav://user;token=xyz@host/path",
         "sftp://user:secret@host:2222/path",
         "ftp://user:secret@host/public",
     ] {
@@ -96,10 +106,127 @@ fn embedded_uri_credentials_are_separated_from_the_sanitized_uri() {
                 sanitized.to_owned(),
                 Some(UriCredentials {
                     username: "user".to_owned(),
+                    domain: None,
                     password: "secret".to_owned(),
                 }),
             )),
             "did not separate {uri:?}"
+        );
+    }
+}
+
+#[test]
+fn smb_domain_users_stay_distinct_and_strip_only_embedded_secrets() {
+    let alice = "smb://DOMAIN;alice@corp.local/share";
+    let bob = "smb://DOMAIN;bob@corp.local/share";
+    assert_eq!(
+        sanitize_uri_credentials(alice),
+        Ok((alice.to_owned(), None))
+    );
+    assert_eq!(sanitize_uri_credentials(bob), Ok((bob.to_owned(), None)));
+    assert_eq!(validate_uri_credentials(alice), Ok(alice.to_owned()));
+    assert_eq!(validate_uri_credentials(bob), Ok(bob.to_owned()));
+    assert_ne!(
+        validate_uri_credentials(alice).expect("alice"),
+        validate_uri_credentials(bob).expect("bob")
+    );
+    assert_eq!(
+        sanitize_uri_credentials("smb://DOMAIN;alice@büro.local/my share"),
+        Ok(("smb://DOMAIN;alice@büro.local/my%20share".to_owned(), None))
+    );
+
+    for (uri, expected_sanitized, expected_password) in [
+        (
+            "smb://DOMAIN;alice:secret@corp.local/share",
+            "smb://DOMAIN;alice@corp.local/share",
+            "secret",
+        ),
+        (
+            "smb://DOMAIN;alice%3Asecret@corp.local/share",
+            "smb://DOMAIN;alice@corp.local/share",
+            "secret",
+        ),
+        (
+            "smb://DOMAIN;alice:pa:ss@corp.local/share",
+            "smb://DOMAIN;alice@corp.local/share",
+            "pa:ss",
+        ),
+        (
+            "smb://DOMAIN;alice:@corp.local/share",
+            "smb://DOMAIN;alice@corp.local/share",
+            "",
+        ),
+        (
+            "smb://DOMAIN;alice:secret@büro.local/share",
+            "smb://DOMAIN;alice@büro.local/share",
+            "secret",
+        ),
+    ] {
+        assert_eq!(
+            sanitize_uri_credentials(uri),
+            Ok((
+                expected_sanitized.to_owned(),
+                Some(UriCredentials {
+                    username: "alice".to_owned(),
+                    domain: Some("DOMAIN".to_owned()),
+                    password: expected_password.to_owned(),
+                }),
+            )),
+            "did not sanitize SMB domain credentials in {uri:?}"
+        );
+    }
+
+    for (uri, expected_sanitized, expected_user, expected_password) in [
+        (
+            "smb://DOMAIN;password=secret@corp.local/share",
+            "smb://DOMAIN@corp.local/share",
+            "DOMAIN",
+            "secret",
+        ),
+        (
+            "smb://DOMAIN;alice;foo=bar@corp.local/share",
+            "smb://DOMAIN@corp.local/share",
+            "DOMAIN",
+            "",
+        ),
+        (
+            "smb://DOMAIN:pw;alice@corp.local/share",
+            "smb://DOMAIN@corp.local/share",
+            "DOMAIN",
+            "pw",
+        ),
+        (
+            "smb://;alice@corp.local/share",
+            "smb://corp.local/share",
+            "",
+            "",
+        ),
+        (
+            "sftp://alice;auth=secret@host/path",
+            "sftp://alice@host/path",
+            "alice",
+            "",
+        ),
+        (
+            "dav://user;token=xyz@host/path",
+            "dav://user@host/path",
+            "user",
+            "",
+        ),
+    ] {
+        let (sanitized, credentials) =
+            sanitize_uri_credentials(uri).unwrap_or_else(|err| panic!("{uri:?}: {err}"));
+        assert_eq!(sanitized, expected_sanitized, "{uri:?}");
+        assert!(!sanitized.contains("secret"), "{uri:?} leaked secret");
+        assert!(!sanitized.contains("token"), "{uri:?} leaked token");
+        assert_eq!(
+            credentials,
+            Some(UriCredentials {
+                username: expected_user.to_owned(),
+                domain: None,
+                password: expected_password.to_owned(),
+            }),
+            "{uri:?}"
         );
     }
 }
@@ -160,6 +287,7 @@ fn non_ascii_hosts_are_preserved_verbatim() {
             "sftp://xn--bro-hoa.local@büro.local:2222/path".to_owned(),
             Some(UriCredentials {
                 username: "xn--bro-hoa.local".to_owned(),
+                domain: None,
                 password: "secret".to_owned(),
             }),
         )),
@@ -275,6 +403,7 @@ fn invalid_or_credentialed_bracketed_uris_are_rejected_and_ipv6_credentials_scru
             "sftp://user@[::1]:2222/path".to_owned(),
             Some(UriCredentials {
                 username: "user".to_owned(),
+                domain: None,
                 password: "secret".to_owned(),
             }),
         ))

@@ -197,13 +197,27 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
     }
 }
 
+pub(super) fn deduplicate_mount_roots<T>(
+    mounts: impl IntoIterator<Item = (gio::File, T)>,
+    local_only: bool,
+) -> Vec<(Location, T)> {
+    let mut seen = HashSet::new();
+    mounts
+        .into_iter()
+        .filter_map(|(root, mount)| {
+            let location = location_for_file(&root)?;
+            let shown = !local_only || location.native_path().is_some();
+            (shown && seen.insert(location.clone())).then_some((location, mount))
+        })
+        .collect()
+}
+
 fn mounts_without_volumes(
     monitor: &gio::VolumeMonitor,
     volumes: &[gio::Volume],
     local_only: bool,
 ) -> Vec<(Location, gio::Mount)> {
-    let mut seen = HashSet::new();
-    monitor
+    let candidates = monitor
         .mounts()
         .into_iter()
         .filter(|mount| {
@@ -212,12 +226,8 @@ fn mounts_without_volumes(
                     .volume()
                     .is_some_and(|volume| volumes.contains(&volume))
         })
-        .filter_map(|mount| {
-            let location = location_for_file(&mount.root())?;
-            let shown = !local_only || location.native_path().is_some();
-            (shown && seen.insert(location.clone())).then_some((location, mount))
-        })
-        .collect()
+        .map(|mount| (mount.root(), mount));
+    deduplicate_mount_roots(candidates, local_only)
 }
 
 fn hides_volume(volume: &gio::Volume, local_only: bool) -> bool {

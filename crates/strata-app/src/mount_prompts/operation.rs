@@ -105,7 +105,7 @@ impl MountCredentials {
         Self {
             anonymous: false,
             username: credentials.username,
-            domain: String::new(),
+            domain: credentials.domain.unwrap_or_default(),
             password: credentials.password,
             save: gio::PasswordSave::Never,
         }
