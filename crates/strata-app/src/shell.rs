@@ -329,10 +329,11 @@ impl App {
         (browser, title): (Rc<Browser>, String),
     ) -> Self {
         let events = Inbox::new();
-        if !browser.is_chooser_mode() {
+        let is_chooser = browser.is_chooser_mode();
+        if !is_chooser {
             crate::settings_dialog::register_updates_window(events.later());
         }
-        let services = WindowServices::load(&mut settings, &events.later());
+        let services = WindowServices::load(&mut settings, &events.later(), is_chooser);
         let saved = settings.preferences();
         strata_core::util::set_date_format(strata_core::util::DateFormat::parse(
             &saved.date_format,

@@ -146,7 +146,7 @@ pub(crate) struct LookContext<'a> {
 }
 
 impl ThemeEngine {
-    pub(crate) fn load(settings: &mut Saved, later: Later<App>) -> Self {
+    pub(crate) fn load(settings: &mut Saved, later: Later<App>, async_only: bool) -> Self {
         let directory = themes_directory();
         let snapshot = watch::read_custom_themes_in(&directory);
         watch::emit_warnings(&snapshot.warnings);
@@ -167,7 +167,7 @@ impl ThemeEngine {
             settings_file_exists: settings_path().exists(),
         };
         settings.normalize_themes(|id| library.get(id).is_some(), available);
-        let (system, system_guard) = settings.system_appearance(later.downgrade());
+        let (system, system_guard) = settings.system_appearance(later.downgrade(), async_only);
         let custom_watch = CustomThemeWatcher::new(directory, later.downgrade());
         let omarchy_watch = OmarchyWatcher::new(
             omarchy_dir,

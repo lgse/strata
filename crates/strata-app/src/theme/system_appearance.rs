@@ -51,8 +51,8 @@ pub(crate) enum StartupMode {
 }
 
 impl StartupMode {
-    pub(crate) fn from_saved_mode(mode: &str) -> Self {
-        if mode == "system" {
+    pub(crate) fn from_saved_mode(mode: &str, async_only: bool) -> Self {
+        if !async_only && mode == "system" {
             Self::WaitForInitial
         } else {
             Self::AsyncOnly

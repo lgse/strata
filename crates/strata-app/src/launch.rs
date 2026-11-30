@@ -198,6 +198,13 @@ fn spawn_stale_portal_refresh_with(
     }
 }
 
+pub(crate) fn configure_open_settings(settings: Saved, service: bool) -> Saved {
+    if service {
+        settings.set_async_system_appearance();
+    }
+    settings
+}
+
 fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     gvfs::restart_with_local_vfs_if_unresponsive();
     let launch = Launch {
@@ -210,7 +217,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
         Claim::Primary(primary) => (primary, None),
         Claim::Standalone(primary, why) => (primary, Some(why)),
     };
-    let settings = startup::initialize_process();
+    let settings = configure_open_settings(startup::initialize_process(), service);
     if let Some(why) = unclaimed {
         tracing::debug!(?why, "running alone, not as the session's one instance");
     }

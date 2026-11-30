@@ -84,6 +84,8 @@ struct Store {
     windows: Vec<(u64, WeakLater<App>)>,
     /// The id the next window's [`Saved`] takes.
     next: u64,
+    /// Forces non-blocking async system appearance startup for this process (e.g. D-Bus service).
+    async_system_appearance: bool,
 }
 
 impl Store {
@@ -158,6 +160,7 @@ impl Saved {
             version: 0,
             windows: Vec::new(),
             next: 1,
+            async_system_appearance: false,
         };
         Self {
             store: Rc::new(RefCell::new(store)),
@@ -195,16 +198,25 @@ impl Saved {
         self.later = Some(later);
     }
 
+    /// Marks this process's shared settings so system appearance discovery stays non-blocking.
+    pub(crate) fn set_async_system_appearance(&self) {
+        self.store.borrow_mut().async_system_appearance = true;
+    }
+
     /// Returns the process-shared system appearance monitor and a guard keeping `later` registered.
     pub(crate) fn system_appearance(
         &self,
         later: WeakLater<App>,
+        async_only: bool,
     ) -> (
         crate::theme::SystemAppearance,
         crate::theme::SystemAppearanceGuard,
     ) {
-        let startup =
-            crate::theme::SystemAppearanceStartup::from_saved_mode(&self.preferences.mode);
+        let async_only = async_only || self.store.borrow().async_system_appearance;
+        let startup = crate::theme::SystemAppearanceStartup::from_saved_mode(
+            &self.preferences.mode,
+            async_only,
+        );
         let appearance = crate::theme::SystemAppearance::load(startup);
         let guard = appearance.listen(later);
         (appearance, guard)

@@ -20,6 +20,7 @@ use crate::{
     App,
     chooser::source::ChooserFileSource,
     host::offscreen::Offscreen,
+    launch,
     portal::{ChooserKind, ChooserRequest},
     shell,
     startup::{self, UiThread},
@@ -664,6 +665,126 @@ fn non_system_startup_uses_async_only_and_shares_monitor_across_independent_stor
             drop(first);
             drop(second);
             assert!(SystemAppearance::current().is_none());
+        },
+    );
+}
+
+#[test]
+fn chooser_under_system_mode_uses_async_only_and_follows_async_updates() {
+    with_empty_gnome_schemas(
+        "chooser_under_system_mode_uses_async_only_and_follows_async_updates",
+        "mode = \"system\"\ntheme = \"onedark-dark\"\n",
+        || {
+            assert!(SystemAppearance::current().is_none());
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = chooser_host(ui, startup::load_settings());
+            let appearance = shell::themes(first.app()).system_appearance().clone();
+            assert_eq!(
+                appearance.startup_mode(),
+                StartupMode::AsyncOnly,
+                "choosers must never block startup waiting synchronously on the portal"
+            );
+
+            let dark_bg = look_bg_of(&first, "onedark-dark");
+            let light_bg = look_bg_of(&first, "one-light");
+            assert_eq!(resolved_id(&first), "onedark-dark");
+            assert_eq!(first.app().look.kit.c.bg_base, dark_bg);
+
+            // Async initial probe resolves after the chooser opened: updates look live.
+            appearance.apply_probe_result(Some(ColorScheme::PreferLight));
+            assert!(first.run_until(PATIENCE, |h| {
+                resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
+            }));
+
+            // A sibling chooser with an independent Saved store (like `--portal`) reuses the
+            // live AsyncOnly monitor and follows subsequent SettingChanged updates.
+            let mut second = chooser_host(ui, startup::load_settings());
+            let second_appearance = shell::themes(second.app()).system_appearance().clone();
+            assert!(appearance.same_instance(&second_appearance));
+            assert_eq!(second_appearance.startup_mode(), StartupMode::AsyncOnly);
+            assert_eq!(resolved_id(&second), "one-light");
+            assert_eq!(second.app().look.kit.c.bg_base, light_bg);
+
+            appearance.set_portal_scheme(ColorScheme::PreferDark);
+            assert!(first.run_until(PATIENCE, |h| {
+                resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
+            }));
+            assert!(second.run_until(PATIENCE, |h| {
+                resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
+            }));
+        },
+    );
+}
+
+#[test]
+fn service_launch_under_system_mode_uses_async_only_while_interactive_waits() {
+    with_empty_gnome_schemas(
+        "service_launch_under_system_mode_uses_async_only_while_interactive_waits",
+        "mode = \"system\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+
+            // Interactive browser launch (`service = false`) waits for the initial portal value.
+            let interactive_settings =
+                launch::configure_open_settings(startup::load_settings(), false);
+            let interactive = Offscreen::new(ui, interactive_settings);
+            assert_eq!(
+                shell::themes(interactive.app())
+                    .system_appearance()
+                    .startup_mode(),
+                StartupMode::WaitForInitial
+            );
+            drop(interactive);
+            assert!(SystemAppearance::current().is_none());
+
+            // `--gapplication-service` launch (`service = true`) uses AsyncOnly for its first
+            // window and every subsequent window opened from its shared Saved store.
+            let service_settings = launch::configure_open_settings(startup::load_settings(), true);
+            let mut first = Offscreen::new(ui, service_settings);
+            let first_appearance = shell::themes(first.app()).system_appearance().clone();
+            assert_eq!(first_appearance.startup_mode(), StartupMode::AsyncOnly);
+
+            let dark_bg = look_bg_of(&first, "onedark-dark");
+            let light_bg = look_bg_of(&first, "one-light");
+
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let second_appearance = shell::themes(second.app()).system_appearance().clone();
+            assert!(first_appearance.same_instance(&second_appearance));
+            assert_eq!(second_appearance.startup_mode(), StartupMode::AsyncOnly);
+
+            // Async initial probe and subsequent live SettingChanged reach both service windows.
+            first_appearance.apply_probe_result(Some(ColorScheme::PreferLight));
+            assert!(first.run_until(PATIENCE, |h| {
+                resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
+            }));
+            assert!(second.run_until(PATIENCE, |h| {
+                resolved_id(h) == "one-light" && h.app().look.kit.c.bg_base == light_bg
+            }));
+
+            first_appearance.set_portal_scheme(ColorScheme::PreferDark);
+            assert!(first.run_until(PATIENCE, |h| {
+                resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
+            }));
+            assert!(second.run_until(PATIENCE, |h| {
+                resolved_id(h) == "onedark-dark" && h.app().look.kit.c.bg_base == dark_bg
+            }));
+
+            // Even if all earlier windows close before another opens on the shared store,
+            // the service process's Saved store keeps AsyncOnly startup.
+            let shared_after_close = shell::share_settings(first.app());
+            drop(first_appearance);
+            drop(second_appearance);
+            drop(first);
+            drop(second);
+            assert!(SystemAppearance::current().is_none());
+
+            let reopened = Offscreen::new(ui, shared_after_close);
+            assert_eq!(
+                shell::themes(reopened.app())
+                    .system_appearance()
+                    .startup_mode(),
+                StartupMode::AsyncOnly
+            );
         },
     );
 }
