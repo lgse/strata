@@ -4,8 +4,9 @@ use std::path::Path;
 
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use strata_core::model::{FileEntry, Location};
+use strata_desktop::settings::CornerRoundness;
 
-use super::{Kind, LIST_MAX_HEIGHT, list_min_height};
+use super::{Kind, LIST_MAX_HEIGHT, entry_art, list_min_height};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -20,6 +21,7 @@ const PLURAL_WARNING: &str =
 const SINGULAR_WARNING: &str =
     "This item will be permanently deleted. This action cannot be undone.";
 const NO_TRASH_WARNING: &str = "This location doesn't support Trash.";
+const TRASH_PLURAL_WARNING: &str = "These items can be restored from Trash.";
 
 fn seed_many_items(root: &Path) {
     std::fs::create_dir_all(root.join("sub_folder")).expect("sub_folder");
@@ -51,6 +53,10 @@ fn key(host: &mut Offscreen, key: Key, mods: Mods) {
 }
 
 fn open_permanent_delete_all(host: &mut Offscreen) {
+    open_permanent_delete_all_generation(host, 1);
+}
+
+fn open_permanent_delete_all_generation(host: &mut Offscreen, generation: u64) {
     let ctrl = Mods {
         ctrl: true,
         ..Mods::default()
@@ -61,7 +67,7 @@ fn open_permanent_delete_all(host: &mut Offscreen) {
     };
     key(host, Key::Text("a".into()), ctrl);
     key(host, Key::Delete, shift);
-    wait_for_confirm_dialog(host, "delete-confirm-1-dialog");
+    wait_for_confirm_dialog(host, &format!("delete-confirm-{generation}-dialog"));
 }
 
 fn set_viewport(host: &mut Offscreen, size: (f32, f32)) {
@@ -477,6 +483,264 @@ fn large_text_sizes_keep_item_list_visible_and_clip_body_above_buttons() {
                 folder.path().join(LONG_FILENAME).exists(),
                 "Cancel at text_size=24 leaves files untouched"
             );
+        },
+    );
+}
+
+fn apply_corner_roundness(host: &mut Offscreen, percent: u32) {
+    let roundness = CornerRoundness::new(percent);
+    host.runtime().update(move |app: &mut App, tx| {
+        crate::shell::saved(app).change(|settings| settings.corner_roundness = roundness);
+        crate::shell::follow_look_tx(app, tx);
+    });
+    while host.turn() {}
+    for _ in 0..4 {
+        let _ = host.step_virtual(1.0 / 60.0);
+    }
+}
+
+fn tree_contains_key(node: &serde_json::Value, key: &str) -> bool {
+    if node["key"].as_str() == Some(key) {
+        return true;
+    }
+    node["children"]
+        .as_array()
+        .is_some_and(|children| children.iter().any(|child| tree_contains_key(child, key)))
+}
+
+fn find_row_by_name(elements: &[ElementInfo], display_name: &str) -> String {
+    let name = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el.key.as_deref() == Some("name")
+                && el.text.as_deref() == Some(display_name)
+        })
+        .unwrap_or_else(|| panic!("expected row named {display_name:?}"));
+    name.path
+        .strip_suffix("/name")
+        .expect("row path prefix")
+        .to_owned()
+}
+
+fn assert_row_icon_and_metadata(
+    elements: &[ElementInfo],
+    display_name: &str,
+    expected_size_label: Option<&str>,
+) {
+    let prefix = find_row_by_name(elements, display_name);
+    let icon = find_row_child(elements, &prefix, "icon");
+    let size = find_row_child(elements, &prefix, "size");
+
+    assert_eq!(icon.role, "icon", "{display_name}: leading element is icon");
+    assert!(
+        icon.rect[2] > 0.0 && icon.rect[3] > 0.0,
+        "{display_name}: leading icon must have non-empty bounds, got {:?}",
+        icon.rect
+    );
+    let meta = size.text.as_deref().unwrap_or_default();
+    if let Some(expected) = expected_size_label {
+        assert_eq!(meta, expected, "{display_name}: metadata label");
+    } else {
+        assert!(!meta.is_empty(), "{display_name}: non-empty size metadata");
+    }
+}
+
+fn assert_tinted_list_box(host: &mut Offscreen, items_key: &str, expected_radius: f32) {
+    let highlight = host.app().look.fill.highlight;
+    let elements = host.runtime().elements();
+    let items = find_el(&elements, items_key);
+
+    assert!(
+        items.clips && items.scroll_axes == [false, true],
+        "{items_key}: list box must clip and scroll vertically"
+    );
+    assert!(
+        items.fill.a > 0.0 && items.fill.a < highlight.a,
+        "{items_key}: expected subtle translucent tint below highlight alpha {:.3}, got {:?}",
+        highlight.a,
+        items.fill
+    );
+    assert!(
+        (items.fill.r - highlight.r).abs() < 0.01
+            && (items.fill.g - highlight.g).abs() < 0.01
+            && (items.fill.b - highlight.b).abs() < 0.01,
+        "{items_key}: list tint RGB {:?} must match semantic highlight {:?}",
+        items.fill,
+        highlight
+    );
+    assert!(
+        (items.radius - expected_radius).abs() < 0.05,
+        "{items_key}: expected radius {expected_radius:.2}, got {:.2}",
+        items.radius
+    );
+}
+
+fn select_only(host: &mut Offscreen, location: Location) {
+    host.runtime().update(move |app: &mut App, tx| {
+        let id = crate::shell::id_of(app, &location);
+        let view = crate::shell::shown_view(app).expect("view");
+        (view.rows.select_only)(app, (0, id), tx);
+    });
+    while host.turn() {}
+}
+
+fn assert_distinct_folder_and_file_icons(host: &Offscreen) {
+    let entries = host
+        .app()
+        .browser()
+        .with_column_entries(0, <[FileEntry]>::to_vec)
+        .unwrap_or_default();
+    let dir_entry = entries
+        .iter()
+        .find(|entry| entry.display_name == "sub_folder")
+        .expect("sub_folder entry");
+    let file_entry = entries
+        .iter()
+        .find(|entry| entry.display_name == "item_01.txt")
+        .expect("item_01.txt entry");
+    let dir_art = entry_art(&host.app().look, dir_entry);
+    let file_art = entry_art(&host.app().look, file_entry);
+    assert_eq!(dir_art.name, crate::entry_icon::FOLDER);
+    assert_ne!(
+        dir_art.name, file_art.name,
+        "folder and file entries must resolve distinct catalog icons"
+    );
+}
+
+#[test]
+fn confirmation_rows_render_a11y_hidden_file_and_folder_icons_for_single_and_multi_item() {
+    hosted(
+        MODULE,
+        "confirmation_rows_render_a11y_hidden_file_and_folder_icons_for_single_and_multi_item",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            seed_many_items(folder.path());
+            open_folder(&mut host, folder.path(), 27);
+            assert_distinct_folder_and_file_icons(&host);
+
+            select_only(&mut host, Location::local(folder.path().join("sub_folder")));
+            key(
+                &mut host,
+                Key::Delete,
+                Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
+            wait_for_confirm_dialog(&mut host, "delete-confirm-1-dialog");
+            set_viewport(&mut host, (1200.0, 760.0));
+
+            let elements = host.runtime().elements();
+            assert_row_icon_and_metadata(&elements, "sub_folder", Some("Folder"));
+            assert!(
+                !tree_contains_key(&host.tree(), "icon"),
+                "single-item decorative row icon must be hidden from accessibility tree"
+            );
+
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_dialog_closed(&mut host, "delete-confirm-1-dialog");
+
+            open_permanent_delete_all_generation(&mut host, 2);
+            set_viewport(&mut host, (1200.0, 760.0));
+            let elements = host.runtime().elements();
+            assert_row_icon_and_metadata(&elements, "sub_folder", Some("Folder"));
+            assert_row_icon_and_metadata(&elements, "item_01.txt", None);
+            assert_row_icon_and_metadata(&elements, LONG_FILENAME, None);
+            assert!(
+                !tree_contains_key(&host.tree(), "icon"),
+                "multi-item decorative row icons must be hidden from accessibility tree"
+            );
+        },
+    );
+}
+
+fn enable_tenxer(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, _| {
+        crate::shell::saved(app).change(|settings| {
+            settings.tenxer_mode = true;
+            settings.single_click_previews = false;
+        });
+        crate::shell::live_keys(app).follow(crate::shell::preferences(app));
+    });
+    while host.turn() {}
+}
+
+fn assert_tenxer_trash_list(host: &mut Offscreen, root: &Path) {
+    apply_corner_roundness(host, 60);
+    enable_tenxer(host);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    key(host, Key::Text("a".into()), ctrl);
+    key(host, Key::Text("d".into()), Mods::default());
+    wait_for_confirm_dialog(host, "delete-confirm-2-dialog");
+    set_viewport(host, (440.0, 420.0));
+
+    assert_tinted_list_box(host, "delete-confirm-2-items", 1.8);
+    let elements = host.runtime().elements();
+    let dialog = find_el(&elements, "delete-confirm-2-dialog");
+    assert_eq!(
+        dialog.label.as_deref(),
+        Some("Move 27 items to Trash?"),
+        "10xer d must open the Trash confirmation dialog"
+    );
+    let items = find_el(&elements, "delete-confirm-2-items");
+    assert!(
+        items.rect[3] > 0.0 && items.rect[3] <= LIST_MAX_HEIGHT + 1.0,
+        "10xer Trash list stays bounded at 440x420, got {:.1}",
+        items.rect[3]
+    );
+    assert_row_icon_and_metadata(&elements, "sub_folder", Some("Folder"));
+    assert_row_icon_and_metadata(&elements, LONG_FILENAME, None);
+    assert!(
+        !tree_contains_key(&host.tree(), "icon"),
+        "10xer Trash row icons must be hidden from accessibility tree"
+    );
+    let long_name = find_row_child(
+        &elements,
+        &find_row_by_name(&elements, LONG_FILENAME),
+        "name",
+    );
+    assert!(
+        long_name.truncate && long_name.text_cut,
+        "10xer Trash long filename must middle-truncate"
+    );
+    assert_fully_visible_inside(
+        &find_labeled(&elements, TRASH_PLURAL_WARNING),
+        dialog.rect,
+        "10xer Trash warning at 440x420",
+    );
+
+    key(host, Key::Escape, Mods::default());
+    wait_for_dialog_closed(host, "delete-confirm-2-dialog");
+    assert!(
+        root.join(LONG_FILENAME).exists() && root.join("sub_folder").exists(),
+        "Escape from 10xer Trash confirmation leaves files untouched"
+    );
+}
+
+#[test]
+fn confirmation_list_container_scales_corner_roundness_and_applies_to_tenxer_trash() {
+    hosted(
+        MODULE,
+        "confirmation_list_container_scales_corner_roundness_and_applies_to_tenxer_trash",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            seed_many_items(folder.path());
+            open_folder(&mut host, folder.path(), 27);
+            open_permanent_delete_all(&mut host);
+            set_viewport(&mut host, (1200.0, 760.0));
+
+            for (roundness_pct, expected_radius) in [(0u32, 0.0f32), (60, 1.8), (200, 6.0)] {
+                apply_corner_roundness(&mut host, roundness_pct);
+                assert_tinted_list_box(&mut host, "delete-confirm-1-items", expected_radius);
+            }
+
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_dialog_closed(&mut host, "delete-confirm-1-dialog");
+            assert_tenxer_trash_list(&mut host, folder.path());
         },
     );
 }
