@@ -9,18 +9,18 @@ use strata_desktop::keys::{
         CHOOSE_FOLDER, CLOSE_WINDOW, COPY, COPY_PATH, COPY_TO, CUSTOM_ACTION_1, CUSTOM_ACTION_2,
         CUSTOM_ACTION_3, CUSTOM_ACTION_4, CUSTOM_ACTION_5, CUSTOM_ACTION_6, CUSTOM_ACTION_7,
         CUSTOM_ACTION_8, CUSTOM_ACTION_9, CUSTOM_ACTION_10, CUT, DUPLICATE, ENTER, ESCAPE,
-        ESCAPE_ANY_SHIFT, INVERT_SELECTION, JUMP_TO_FOLDER, MAKE_FIRST_COLUMN, MOVE_TO,
-        NEW_FOLDER_WITH_SELECTION, OPEN_IN_NEW_TAB, OPEN_WITH, PASTE, PASTE_KEEP_BOTH,
-        PASTE_REPLACE, PIN, PREVIEW, REDO, RENAME, RESTORE, SELECT_ALL, SETTINGS, SPACE, TAB_CLOSE,
-        TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREVIOUS, TAB_REOPEN, TERMINAL, UNDO,
-        UNYANK, VISUAL_SELECT, VISUAL_UNSET, YANK, YANK_CUT,
+        ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, INVERT_SELECTION, JUMP_TO_FOLDER,
+        MAKE_FIRST_COLUMN, MOVE_TO, NEW_FOLDER_WITH_SELECTION, OPEN_IN_NEW_TAB, OPEN_WITH, PASTE,
+        PASTE_KEEP_BOTH, PASTE_REPLACE, PIN, PREVIEW, REDO, RENAME, RESTORE, SELECT_ALL, SETTINGS,
+        SPACE, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREVIOUS,
+        TAB_REOPEN, TERMINAL, UNDO, UNYANK, VISUAL_SELECT, VISUAL_UNSET, YANK, YANK_CUT,
     },
 };
 
-use super::{NAME_KEY, accept};
+use super::{NAME_KEY, accept, view};
 use crate::{
     App,
-    commands::{Action, Call, Keys, Outcome, Situation, Stage},
+    commands::{Action, Call, Holds, Keys, Outcome, Situation, Stage},
     portal::ChooserKind,
     shell,
 };
@@ -150,14 +150,152 @@ fn save_enter(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-fn edit_name(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+fn focus_name(app: &mut App, tx: &mut Tx) -> bool {
     let Some(active) = app.chooser.active.as_mut().filter(|a| a.has_name) else {
-        return Outcome::Declined;
+        return false;
     };
     active.name.focused = true;
     active.select_name_stem();
     tx.focus(NAME_KEY, true);
+    true
+}
+
+fn edit_name(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if focus_name(app, tx) {
+        Outcome::Ran
+    } else {
+        Outcome::Declined
+    }
+}
+
+/// Handles 10xer `Tab` and `Shift+Tab` while `Name` holds keyboard focus, before Rune's
+/// default DOM traversal can land on Cancel or Accept.
+pub(super) fn name_tab(app: &mut App, press: &KeyPress, at: &Situation, tx: &mut Tx) -> bool {
+    if !shell::preferences(app).tenxer_mode
+        || at.holds() != Some(Holds::Field)
+        || !app.chooser.name_focused()
+    {
+        return false;
+    }
+    let forward = if press.is(FOCUS_NEXT) {
+        true
+    } else if press.is(FOCUS_PREVIOUS) {
+        false
+    } else {
+        return false;
+    };
+    step_from_name(app, forward, tx);
+    true
+}
+
+fn tenxer_tab_next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    tenxer_tab_step(app, true, tx);
     Outcome::Ran
+}
+
+fn tenxer_tab_previous(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    tenxer_tab_step(app, false, tx);
+    Outcome::Ran
+}
+
+fn tenxer_tab_step(app: &mut App, forward: bool, tx: &mut Tx) {
+    let at = Situation::of(app, tx);
+    if app.chooser.name_focused() || at.focused() == Some(NAME_KEY) {
+        step_from_name(app, forward, tx);
+        return;
+    }
+    if at.in_top_bar() {
+        step_from_header(app, forward, tx);
+        return;
+    }
+    if let Some(options) = option_keys(app)
+        && let Some(idx) = at
+            .focused()
+            .and_then(|key| options.iter().position(|k| k == key))
+    {
+        step_from_option(app, &options, idx, forward, tx);
+        return;
+    }
+    if at.in_view() {
+        if forward {
+            tx.focus(header_first(app), true);
+        }
+        return;
+    }
+    focus_files(app, &at, tx);
+}
+
+fn step_from_name(app: &mut App, forward: bool, tx: &mut Tx) {
+    let first_option = forward
+        .then(|| option_keys(app))
+        .flatten()
+        .and_then(|opts| opts.into_iter().next());
+    if let Some(active) = app.chooser.active.as_mut() {
+        active.name.focused = false;
+    }
+    if let Some(option) = first_option {
+        tx.focus(option, true);
+    } else if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn step_from_header(app: &mut App, forward: bool, tx: &mut Tx) {
+    if !forward {
+        if let Some(view) = shell::view_focus(app) {
+            tx.focus(view, true);
+        }
+        return;
+    }
+    if focus_name(app, tx) {
+        return;
+    }
+    if let Some(first_option) = option_keys(app).and_then(|opts| opts.into_iter().next()) {
+        tx.focus(first_option, true);
+    } else if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn step_from_option(app: &mut App, options: &[String], idx: usize, forward: bool, tx: &mut Tx) {
+    if forward {
+        if let Some(next) = options.get(idx + 1) {
+            tx.focus(next.clone(), true);
+        } else if let Some(view) = shell::view_focus(app) {
+            tx.focus(view, true);
+        }
+        return;
+    }
+    if let Some(prev) = idx.checked_sub(1).and_then(|i| options.get(i)) {
+        tx.focus(prev.clone(), true);
+    } else if !focus_name(app, tx)
+        && let Some(view) = shell::view_focus(app)
+    {
+        tx.focus(view, true);
+    }
+}
+
+fn focus_files(app: &mut App, at: &Situation, tx: &mut Tx) {
+    if at.within("preview") {
+        crate::preview::return_to_files_now(app, tx);
+        return;
+    }
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn option_keys(app: &App) -> Option<Vec<String>> {
+    app.chooser.active.as_ref().map(view::option_focus_keys)
+}
+
+fn header_first(app: &App) -> &'static str {
+    if !app.chooser.is_confined() {
+        return "header-sidebar-toggle";
+    }
+    app.location
+        .first_focus_key()
+        .unwrap_or("header-appearance")
 }
 
 fn refusal_reason(press: &KeyPress, multiple: bool, in_view: bool) -> Option<&'static str> {
@@ -281,6 +419,10 @@ fn is_tenxer_save_file_view(app: &App, at: &Situation) -> bool {
         })
 }
 
+fn is_tenxer_chooser_tab(app: &App, at: &Situation) -> bool {
+    app.chooser.is_active() && shell::preferences(app).tenxer_mode && at.holds().is_none()
+}
+
 pub(crate) const COMMANDS: &[Action<App>] = &[
     Action::new("chooser-escape-name", escape_in_name)
         .command(ESCAPE)
@@ -305,4 +447,18 @@ pub(crate) const COMMANDS: &[Action<App>] = &[
         .command(RENAME)
         .keys(&[Keys::at(Stage::TenxerKeys, &[RENAME.in_map(Map::Tenxer)])
             .when(is_tenxer_save_file_view)]),
+    Action::new("chooser-tenxer-tab-next", tenxer_tab_next)
+        .command(FOCUS_NEXT)
+        .keys(&[Keys::at(
+            Stage::FocusNavigation,
+            &[FOCUS_NEXT.ignoring(Modifiers::empty())],
+        )
+        .when(is_tenxer_chooser_tab)]),
+    Action::new("chooser-tenxer-tab-previous", tenxer_tab_previous)
+        .command(FOCUS_PREVIOUS)
+        .keys(&[Keys::at(
+            Stage::FocusNavigation,
+            &[FOCUS_PREVIOUS.ignoring(Modifiers::empty())],
+        )
+        .when(is_tenxer_chooser_tab)]),
 ];

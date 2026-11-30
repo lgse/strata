@@ -32,6 +32,32 @@ use crate::{
 const ACCEPT_KEY: &str = "chooser-accept";
 const CANCEL_KEY: &str = "chooser-cancel";
 const DOWNLOAD_CANCEL_KEY: &str = "chooser-download-cancel";
+const FILTER_KEY: &str = "chooser-filter";
+const READ_ONLY_KEY: &str = "chooser-read-only";
+
+fn choice_key(idx: usize, id: &str) -> String {
+    format!("chooser-choice-{idx}-{id}")
+}
+
+/// The request's visible option controls in layout order, matching their rendered focus keys.
+pub(super) fn option_focus_keys(active: &ActiveChooser) -> Vec<String> {
+    let mut keys = Vec::new();
+    if !active.filters.is_empty() {
+        keys.push(format!("{FILTER_KEY}-trigger"));
+    }
+    for (idx, choice) in active.choices.iter().enumerate() {
+        match choice {
+            ChoiceControl::Boolean { id, .. } => keys.push(choice_key(idx, id)),
+            ChoiceControl::Select { id, .. } => {
+                keys.push(format!("{}-trigger", choice_key(idx, id)));
+            }
+        }
+    }
+    if active.read_only.is_some() {
+        keys.push(READ_ONLY_KEY.to_owned());
+    }
+    keys
+}
 
 pub(crate) fn build_footer(app: &App, frame: &mut crate::slots::Frame<'_, App>) -> Option<El> {
     let active = app.chooser.active.as_ref()?;
@@ -158,6 +184,9 @@ fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let at = Situation::of(app, tx);
     let press = commands::read(app, ev, &at, tx).untyped();
+    if super::keys::name_tab(app, &press, &at, tx) {
+        return true;
+    }
     let action: fn(&mut App, &mut Tx) = if press.is(ENTER) {
         accept::accept
     } else if press.is(ESCAPE_ANY_SHIFT) {
@@ -198,7 +227,7 @@ fn build_options(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Ve
                 }
             })
             .build(&look.kit)
-            .key("chooser-read-only");
+            .key(READ_ONLY_KEY);
         items.push(check);
     }
     items
@@ -216,7 +245,7 @@ fn build_filter_select(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>)
     let filter_title = tr("chooser.filter");
     let select = build_indexed_select(
         IndexedSelect {
-            key: "chooser-filter".to_owned(),
+            key: FILTER_KEY.to_owned(),
             label: filter_title.clone(),
             width: 200.0,
             options: &labels,
@@ -264,7 +293,7 @@ fn build_choice_control(
             let labels: Vec<String> = options.iter().map(|(_, text)| text.clone()).collect();
             let select = build_indexed_select(
                 IndexedSelect {
-                    key: format!("chooser-choice-{idx}-{id}"),
+                    key: choice_key(idx, id),
                     label: label.clone(),
                     width: 180.0,
                     options: &labels,
@@ -309,7 +338,7 @@ fn build_choice_check(idx: usize, (id, label, checked): (&str, &str, bool), look
             }
         })
         .build(&look.kit)
-        .key(format!("chooser-choice-{idx}-{id}"))
+        .key(choice_key(idx, id))
 }
 
 fn labeled_row(look: &Look, title: &str, control: El) -> El {
