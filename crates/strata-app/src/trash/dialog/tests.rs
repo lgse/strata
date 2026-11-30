@@ -744,3 +744,73 @@ fn confirmation_list_container_scales_corner_roundness_and_applies_to_tenxer_tra
         },
     );
 }
+
+#[test]
+fn repeated_backdrop_clicks_during_delete_dialog_close_animation_do_not_navigate_sidebar() {
+    hosted(
+        MODULE,
+        "repeated_backdrop_clicks_during_delete_dialog_close_animation_do_not_navigate_sidebar",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join("todo.txt"), "todo\n").expect("todo.txt");
+            let fixture = Location::local(folder.path());
+            open_folder(&mut host, folder.path(), 1);
+            set_viewport(&mut host, (1200.0, 760.0));
+            assert!(
+                host.app().look.animations,
+                "test requires interface animations enabled"
+            );
+
+            let home_row = find_el(&host.runtime_ref().elements(), "sidebar-place-home");
+            let hx = home_row.rect[0] + home_row.rect[2] * 0.5;
+            let hy = home_row.rect[1] + home_row.rect[3] * 0.5;
+
+            open_permanent_delete_all(&mut host);
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+
+            let click = |host: &mut Offscreen, x: f32, y: f32| {
+                host.runtime().pointer_move(x, y);
+                host.runtime().pointer_down(x, y);
+                host.runtime().pointer_up(x, y);
+                let _ = host.step_virtual(1.0 / 60.0);
+            };
+
+            // First click over Sidebar Home dismisses the dialog and starts the exit fade.
+            click(&mut host, hx, hy);
+            assert!(
+                !host.app().trash.open,
+                "first backdrop click dismisses dialog"
+            );
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&fixture),
+                "dismissing backdrop click must not navigate away"
+            );
+
+            // Second click 20 ms later during the exit animation must be swallowed by the shield.
+            let _ = host.step_virtual(0.02);
+            click(&mut host, hx, hy);
+            while host.turn() {}
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&fixture),
+                "backdrop click during close animation must not leak to Sidebar Home"
+            );
+
+            // Once the exit animation finishes with no further input, clicking Home navigates.
+            for _ in 0..30 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            click(&mut host, hx, hy);
+            let left_fixture = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() != Some(&fixture)
+            });
+            assert!(
+                left_fixture,
+                "Sidebar Home must respond once the dialog close animation finishes"
+            );
+        },
+    );
+}

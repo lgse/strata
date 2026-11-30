@@ -51,6 +51,7 @@ pub const RESERVED: &[&str] = &[
     "secondary",
     "loading",
     "close",
+    "closing-shield",
 ];
 
 const BODY_BAR_EDGE_INSET: f32 = 2.0;
@@ -591,6 +592,7 @@ impl<S: 'static> StrataDialog<S> {
         if !self.shell.is_open() {
             release_body_bar(&self.key);
             release_footer_width(&self.key);
+            self.shell.build(look, layer);
             return;
         }
         if !self.primary_enabled

@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-05
 title: "Repeated backdrop clicks during dialog close animation leak through and activate underlying controls"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass2
@@ -66,3 +66,10 @@ When animations are enabled (`animations: true, reduced_motion: false`), clickin
 
 - While a dialog's exit animation is in progress (or using a timed/transition-tracked closing shield on `DialogShell`), keep a full-window pointer-swallowing scrim mounted (without firing `on_dismiss` again) until the close animation finishes so rapid clicks on the fading backdrop cannot hit underlying controls.
 - Add a regression test in `crates/strata-components/src/dialog/` with `animations = true` clicking the backdrop twice `20 ms` apart over an underlying button and asserting the underlying button receives zero presses.
+
+## Resolution
+
+- Added a full-window non-modal closing shield to `DialogShell` (plus a view-pass host scope `with_closing_shield` wired around `Slot::Dialogs` in `crates/strata-app/src/shell/chrome.rs` so early-return dialog callers are covered automatically).
+- While an animated dialog (`Scale` or `FadeOnly`) is open, the shield sits inert behind it (`opacity = 1.0`). On close, the modal unmounts immediately (restoring focus without delay) while the shield fades `1.0 -> 0.0` on the same `Spring::new(MOTION_SECONDS, 0.0)` curve as the backdrop, swallowing primary, secondary, middle, extra-button, and wheel input with `keeps_text_selection()` and `tx.live_only()` until its opacity drops below Rune's hit-test threshold (`0.001`) and settles cleanly.
+- Instant dialogs (`DialogShell::instant()`), disabled animations (`look.animations == false`), and reduced-motion dialogs omit the closing shield so clicks reach underlying controls immediately; opening an instant dialog or disabling animations mid-close unmounts any in-flight shield immediately.
+- Added behavioral regression tests in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-app/src/trash/dialog/tests.rs`.

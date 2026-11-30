@@ -2,13 +2,59 @@
 
 //! The modal shell: backdrop, motion, dismissal, sizing and key routing around any panel.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Color, El, Key, KeyEvent, Mods, Spring, SpringPair, Transition, Tx, col, el};
+use rune::{
+    Anim, Color, Cursor, El, Key, KeyEvent, Mods, Spring, SpringPair, Transition, Tx, col, el,
+};
 use strata_kit::look::Look;
 
 use super::keys::{self, Route};
-use super::{BACKDROP_BLUR, BACKDROP_KEY, ENTRANCE_SCALE, MOTION_SECONDS, PANEL_RADIUS, WIDTH};
+use super::{
+    BACKDROP_BLUR, BACKDROP_KEY, CLOSING_SHIELD_KEY, ENTRANCE_SCALE, MOTION_SECONDS, PANEL_RADIUS,
+    WIDTH,
+};
+
+#[derive(Clone, Copy, Default)]
+struct ShieldPass {
+    animated_open: bool,
+    instant_open: bool,
+}
+
+thread_local! {
+    static SHIELD_PASS: Cell<Option<ShieldPass>> = const { Cell::new(None) };
+}
+
+struct RestoreShieldPass(Option<ShieldPass>);
+
+impl Drop for RestoreShieldPass {
+    fn drop(&mut self) {
+        SHIELD_PASS.set(self.0);
+    }
+}
+
+/// Runs `build` while tracking open dialogs built inside it, returning `build`'s output together
+/// with an optional full-window closing shield to place in the overlay layer before the dialogs.
+///
+/// While any animated dialog is open the shield sits inert behind it (`opacity = 1.0`). When the
+/// last animated dialog closes, the shield fades out on the same exit spring as the backdrop
+/// (`MOTION_SECONDS`), swallowing pointer and wheel input over the window until the exit
+/// transition finishes without blocking focus restoration or keyboard input. Returning `None`
+/// while an instant dialog is open or animations are disabled immediately unmounts any in-flight
+/// closing shield.
+pub fn with_closing_shield<S: 'static, R>(
+    look: &Look,
+    build: impl FnOnce() -> R,
+) -> (R, Option<El>) {
+    let previous = SHIELD_PASS.replace(Some(ShieldPass::default()));
+    let _guard = RestoreShieldPass(previous);
+    let value = build();
+    let pass = SHIELD_PASS.get().unwrap_or_default();
+    drop(_guard);
+    let shield = shield_for_pass::<S>(CLOSING_SHIELD_KEY.to_owned(), pass, look.animations);
+    (value, shield)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ShellMotion {
@@ -73,7 +119,8 @@ impl<S: 'static> DialogShell<S> {
         self
     }
 
-    /// Shown while true. Closing plays the exit motion; the dialog is inert as it leaves.
+    /// Shown while true. Closing plays the exit motion while a closing shield swallows pointer
+    /// input until the exit transition settles; the dialog's own controls are inert as it leaves.
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -162,11 +209,31 @@ impl<S: 'static> DialogShell<S> {
     }
 
     pub fn build(self, look: &Look, layer: &mut Vec<El>) {
+        let animate = look.animations && !self.reduced_motion;
+        let animated_shell = animate && self.motion != ShellMotion::Instant;
+        if let Some(mut pass) = SHIELD_PASS.get() {
+            if self.open {
+                if animated_shell {
+                    pass.animated_open = true;
+                } else {
+                    pass.instant_open = true;
+                }
+                SHIELD_PASS.set(Some(pass));
+            }
+        } else {
+            let shield_key = format!("{}-closing-shield", self.key);
+            let pass = ShieldPass {
+                animated_open: self.open && animated_shell,
+                instant_open: self.open && !animated_shell,
+            };
+            if let Some(shield) = shield_for_pass::<S>(shield_key, pass, animated_shell) {
+                layer.push(shield);
+            }
+        }
         if !self.open {
             return;
         }
         let kit = &look.kit;
-        let animate = look.animations && !self.reduced_motion;
         let (panel_motion, backdrop_motion) = motion(animate, self.motion);
         if !self.stacked {
             layer.push(backdrop(kit, backdrop_motion));
@@ -252,6 +319,42 @@ fn backdrop(kit: &rune_kit::Kit, motion: Transition) -> El {
         .backdrop_blur(BACKDROP_BLUR)
         .transition(motion)
         .a11y_hidden()
+}
+
+fn shield_for_pass<S: 'static>(key: String, pass: ShieldPass, animate: bool) -> Option<El> {
+    let (opacity, opacity_motion) = if pass.animated_open {
+        (1.0, Anim::INSTANT)
+    } else if pass.instant_open || !animate {
+        return None;
+    } else {
+        (0.0, Spring::new(MOTION_SECONDS, 0.0).into())
+    };
+    Some(closing_shield::<S>(key, opacity, opacity_motion))
+}
+
+fn closing_shield<S: 'static>(key: String, opacity: f32, opacity_motion: Anim) -> El {
+    el().key(key)
+        .role("none")
+        .a11y_hidden()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .opacity(opacity)
+        .opacity_motion(opacity_motion)
+        .transition(Transition::none())
+        .cursor(Cursor::Default)
+        .keeps_text_selection()
+        .on_background_press_tx(|_: &mut S, tx: &mut Tx| tx.live_only())
+        .on_secondary_press(|_: &mut S, _, tx: &mut Tx| tx.live_only())
+        .on_middle_press(|_: &mut S, tx: &mut Tx| tx.live_only())
+        .on_button(|_: &mut S, _, tx: &mut Tx| {
+            tx.live_only();
+            true
+        })
+        .on_wheel_any(|_, tx: &mut Tx| {
+            tx.live_only();
+            true
+        })
 }
 
 fn apply_elevation(look: &Look, panel: El) -> El {

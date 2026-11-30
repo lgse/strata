@@ -1711,3 +1711,376 @@ fn instant_dialog_shell_opens_and_closes_without_transition_while_animations_are
         "fade_only shell plays an animated transition while look.animations is true (opacity={fade_opacity}, exiting={fade_exiting})"
     );
 }
+
+#[derive(Clone, Copy, Debug)]
+enum ShieldMotion {
+    Scale,
+    FadeOnly,
+    Instant,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ShieldHost {
+    Standalone,
+    HostScope,
+}
+
+struct ShieldState {
+    open: bool,
+    second_instant_open: bool,
+    animations: bool,
+    reduced_motion: bool,
+    motion: ShieldMotion,
+    host: ShieldHost,
+    dismissed: u32,
+    primary_presses: u32,
+    second_primary_presses: u32,
+    underlying_presses: u32,
+    underlying_secondary: u32,
+    underlying_middle: u32,
+    root_buttons: u32,
+    underlying_wheels: u32,
+}
+
+impl ShieldState {
+    fn new(animations: bool, reduced_motion: bool, motion: ShieldMotion, host: ShieldHost) -> Self {
+        Self {
+            open: false,
+            second_instant_open: false,
+            animations,
+            reduced_motion,
+            motion,
+            host,
+            dismissed: 0,
+            primary_presses: 0,
+            second_primary_presses: 0,
+            underlying_presses: 0,
+            underlying_secondary: 0,
+            underlying_middle: 0,
+            root_buttons: 0,
+            underlying_wheels: 0,
+        }
+    }
+}
+
+fn shield_view(s: &ShieldState, _cx: &mut Cx<ShieldState>) -> El {
+    let mut look = Look::fallback(false);
+    look.animations = s.animations;
+    let kit = &look.kit;
+
+    let underlying = Button::new("Home")
+        .on_press(|s: &mut ShieldState| s.underlying_presses += 1)
+        .build(kit)
+        .key("under-home")
+        .size(120.0, 40.0)
+        .on_secondary_press(|s: &mut ShieldState, _, _| s.underlying_secondary += 1)
+        .on_middle_press(|s: &mut ShieldState, _| s.underlying_middle += 1);
+    let opener = Button::new("Opener")
+        .build(kit)
+        .key("opener")
+        .size(120.0, 40.0);
+    let base = col()
+        .w_full()
+        .h_full()
+        .gap(8.0)
+        .padding(16.0)
+        .on_wheel(|s: &mut ShieldState, _, _| {
+            s.underlying_wheels += 1;
+            true
+        })
+        .child(underlying)
+        .child(opener);
+
+    let build_primary_dialog = |layer: &mut Vec<El>, open: bool| {
+        let mut shell = super::DialogShell::new("d", "Delete?", |s: &mut ShieldState| {
+            s.dismissed += 1;
+            s.open = false;
+        })
+        .open(open)
+        .reduced_motion(s.reduced_motion)
+        .return_focus("opener")
+        .width(260.0)
+        .child(
+            Button::new("Confirm")
+                .on_press(|s: &mut ShieldState| s.primary_presses += 1)
+                .build(kit)
+                .key("d-confirm"),
+        );
+        shell = match s.motion {
+            ShieldMotion::Scale => shell,
+            ShieldMotion::FadeOnly => shell.fade_only(),
+            ShieldMotion::Instant => shell.instant(),
+        };
+        shell.build(&look, layer);
+    };
+
+    let mut layer = Vec::new();
+    match s.host {
+        ShieldHost::Standalone => {
+            build_primary_dialog(&mut layer, s.open);
+        }
+        ShieldHost::HostScope => {
+            let ((), shield) = super::with_closing_shield::<ShieldState, _>(&look, || {
+                // Early-return caller pattern: closed dialogs do not build a shell at all.
+                if s.open {
+                    build_primary_dialog(&mut layer, true);
+                }
+                if s.second_instant_open {
+                    super::DialogShell::new("s", "Settings", |s: &mut ShieldState| {
+                        s.second_instant_open = false;
+                    })
+                    .open(true)
+                    .instant()
+                    .width(260.0)
+                    .child(
+                        Button::new("Apply")
+                            .on_press(|s: &mut ShieldState| s.second_primary_presses += 1)
+                            .build(kit)
+                            .key("s-apply"),
+                    )
+                    .build(&look, &mut layer);
+                }
+            });
+            if let Some(shield) = shield {
+                layer.insert(0, shield);
+            }
+        }
+    }
+
+    rune_kit::root(base, layer).on_button(|s: &mut ShieldState, _, _| {
+        s.root_buttons += 1;
+        true
+    })
+}
+
+fn shield_center(rt: &Runtime<ShieldState>, key_name: &str) -> (f32, f32) {
+    let info = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key_name))
+        .unwrap_or_else(|| panic!("expected element {key_name}"));
+    (
+        info.rect[0] + info.rect[2] * 0.5,
+        info.rect[1] + info.rect[3] * 0.5,
+    )
+}
+
+fn shield_focused(rt: &Runtime<ShieldState>, key_name: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .any(|e| !e.exiting && e.key.as_deref() == Some(key_name) && e.focused)
+}
+
+fn click_point(rt: &mut Runtime<ShieldState>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn animated_dialog_closing_shield_swallows_pointer_and_wheel_until_exit_finishes() {
+    for motion in [ShieldMotion::Scale, ShieldMotion::FadeOnly] {
+        for host in [ShieldHost::Standalone, ShieldHost::HostScope] {
+            let mut rt = Runtime::new(
+                ShieldState::new(true, false, motion, host),
+                shield_view,
+                (800.0, 600.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(0.0);
+            rt.update(|_, tx| tx.focus("opener", true));
+            rt.frame(1.0 / 60.0);
+            assert!(shield_focused(&rt, "opener"));
+
+            let (hx, hy) = shield_center(&rt, "under-home");
+            rt.update(|s, _| s.open = true);
+            for _ in 0..20 {
+                rt.frame(1.0 / 60.0);
+            }
+
+            // First backdrop click over the underlying button dismisses the dialog and starts exit.
+            click_point(&mut rt, hx, hy);
+            assert_eq!(rt.state.dismissed, 1, "{motion:?}/{host:?}");
+            assert!(!rt.state.open, "{motion:?}/{host:?}");
+            assert_eq!(rt.state.underlying_presses, 0, "{motion:?}/{host:?}");
+            assert!(
+                shield_focused(&rt, "opener"),
+                "{motion:?}/{host:?}: closing shield must not block focus restoration"
+            );
+
+            // 20 ms into the exit transition: primary, secondary, middle, extra button, and wheel
+            // events over the underlying controls must all be swallowed without blurring focus.
+            rt.frame(0.02);
+            click_point(&mut rt, hx, hy);
+            assert_eq!(
+                rt.state.dismissed, 1,
+                "{motion:?}/{host:?}: second backdrop click must not re-fire on_dismiss"
+            );
+            assert_eq!(
+                rt.state.underlying_presses, 0,
+                "{motion:?}/{host:?}: second backdrop click must not leak to underlying button"
+            );
+            assert!(
+                shield_focused(&rt, "opener"),
+                "{motion:?}/{host:?}: clicking the closing shield must preserve restored focus"
+            );
+
+            rt.secondary_down(hx, hy);
+            rt.secondary_up(hx, hy);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.state.underlying_secondary, 0,
+                "{motion:?}/{host:?}: secondary click during close must not leak"
+            );
+
+            rt.button_down(hx, hy, rune::PointerButton::Middle);
+            rt.button_up(hx, hy, rune::PointerButton::Middle);
+            rt.button_down(hx, hy, rune::PointerButton::Back);
+            rt.button_up(hx, hy, rune::PointerButton::Back);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.state.underlying_middle, 0,
+                "{motion:?}/{host:?}: middle click during close must not leak"
+            );
+            assert_eq!(
+                rt.state.root_buttons, 0,
+                "{motion:?}/{host:?}: extra mouse buttons during close must not bubble to root"
+            );
+
+            rt.wheel_event(rune::WheelEvent::new(0.0, -40.0).at(hx, hy));
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.state.underlying_wheels, 0,
+                "{motion:?}/{host:?}: wheel during close must not leak to underlying view"
+            );
+
+            // Advance past the exit transition with zero extra user input: the shield settles
+            // automatically and clicks reach the underlying button again.
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(
+                !rt.animating,
+                "{motion:?}/{host:?}: close transition and shield must finish animating"
+            );
+            click_point(&mut rt, hx, hy);
+            assert_eq!(
+                rt.state.underlying_presses, 1,
+                "{motion:?}/{host:?}: underlying button must respond once close animation finishes"
+            );
+        }
+    }
+}
+
+#[test]
+fn instant_and_disabled_animation_dialogs_mount_no_closing_shield() {
+    for (animations, reduced_motion, motion) in [
+        (false, false, ShieldMotion::Scale),
+        (true, true, ShieldMotion::Scale),
+        (true, false, ShieldMotion::Instant),
+    ] {
+        for host in [ShieldHost::Standalone, ShieldHost::HostScope] {
+            let mut rt = Runtime::new(
+                ShieldState::new(animations, reduced_motion, motion, host),
+                shield_view,
+                (800.0, 600.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(0.0);
+            let (hx, hy) = shield_center(&rt, "under-home");
+            rt.update(|s, _| s.open = true);
+            rt.frame(1.0 / 60.0);
+
+            click_point(&mut rt, hx, hy);
+            assert_eq!(
+                rt.state.dismissed, 1,
+                "anim={animations} reduced={reduced_motion} {motion:?}/{host:?}"
+            );
+            assert_eq!(rt.state.underlying_presses, 0);
+
+            rt.frame(0.02);
+            click_point(&mut rt, hx, hy);
+            assert_eq!(
+                rt.state.underlying_presses, 1,
+                "anim={animations} reduced={reduced_motion} {motion:?}/{host:?}: second click must reach underlying button immediately when no exit animation runs"
+            );
+        }
+    }
+}
+
+#[test]
+fn reopening_or_replacing_dialog_mid_close_supersedes_closing_shield_cleanly() {
+    // Re-opening the same animated dialog mid-close keeps the dialog interactive immediately
+    // and shields again on the subsequent close.
+    for host in [ShieldHost::Standalone, ShieldHost::HostScope] {
+        let mut rt = Runtime::new(
+            ShieldState::new(true, false, ShieldMotion::Scale, host),
+            shield_view,
+            (800.0, 600.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let (hx, hy) = shield_center(&rt, "under-home");
+        rt.update(|s, _| s.open = true);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        click_point(&mut rt, hx, hy);
+        assert!(!rt.state.open);
+        rt.frame(0.02);
+
+        rt.update(|s, _| s.open = true);
+        rt.frame(1.0 / 60.0);
+        let (cx, cy) = shield_center(&rt, "d-confirm");
+        click_point(&mut rt, cx, cy);
+        assert_eq!(
+            rt.state.primary_presses, 1,
+            "{host:?}: reopened dialog controls must work immediately mid-close"
+        );
+
+        // Dismiss again and confirm the closing shield still blocks leaks during the new exit.
+        click_point(&mut rt, hx, hy);
+        rt.frame(0.02);
+        click_point(&mut rt, hx, hy);
+        assert_eq!(
+            rt.state.underlying_presses, 0,
+            "{host:?}: re-closing must shield underlying clicks again"
+        );
+    }
+
+    // Opening an instant dialog mid-close of an animated dialog cancels the old shield so
+    // closing the instant dialog immediately exposes underlying controls.
+    let mut rt = Runtime::new(
+        ShieldState::new(true, false, ShieldMotion::Scale, ShieldHost::HostScope),
+        shield_view,
+        (800.0, 600.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (hx, hy) = shield_center(&rt, "under-home");
+    rt.update(|s, _| s.open = true);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    click_point(&mut rt, hx, hy);
+    rt.frame(0.02);
+    rt.update(|s, _| s.second_instant_open = true);
+    rt.frame(1.0 / 60.0);
+
+    let (ax, ay) = shield_center(&rt, "s-apply");
+    click_point(&mut rt, ax, ay);
+    assert_eq!(rt.state.second_primary_presses, 1);
+
+    // Dismiss the instant dialog and click 20 ms later: no stale shield from the earlier dialog.
+    click_point(&mut rt, hx, hy);
+    assert!(!rt.state.second_instant_open);
+    rt.frame(0.02);
+    click_point(&mut rt, hx, hy);
+    assert_eq!(
+        rt.state.underlying_presses, 1,
+        "closing an instant dialog opened mid-close must not inherit the earlier animated dialog's shield"
+    );
+}
