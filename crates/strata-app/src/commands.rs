@@ -316,6 +316,7 @@ fn wake_glib() {
 }
 
 pub(crate) fn run(app: &mut App, id: &str, on: On, tx: &mut Tx) -> Outcome {
+    shell::live_keys(app);
     let Some(action) = find(app, id) else {
         tracing::debug!(id, "a command no part of this interface has");
         return Outcome::Declined;

@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use rune::{El, Tx};
 use strata_components::footer::reference::{ReferenceState, ShortcutData, ShortcutReference};
-use strata_desktop::keys::{Keymap, Modifiers, active_keymap, bindings::REFERENCE};
+use strata_desktop::keys::{Active, Keymap, Modifiers, bindings::REFERENCE};
 
 use crate::{
     App,
@@ -177,7 +177,7 @@ fn focus_view(app: &App, ring: bool, tx: &mut Tx) -> bool {
 /// Builds the rows again when what they depend on changed. True when they were.
 fn refresh(app: &mut App) -> bool {
     let now = Built {
-        keymap: active_keymap(),
+        keymap: shell::live_keys(app).keymap(),
         mode: mode(app),
         chooser: chooser_scope(app),
         typing: shell::preferences(app).type_to_search,
@@ -244,6 +244,17 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .reduced_motion(frame.cx.is_reduced_motion())
     .build(app, &app.look, frame.layer);
     None
+}
+
+#[cfg(test)]
+pub(crate) fn row_keys(app: &App, action: &str) -> Option<String> {
+    app.shortcuts
+        .data
+        .sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .find(|row| row.action == action)
+        .map(strata_components::footer::reference::Shortcut::key_text)
 }
 
 #[cfg(test)]

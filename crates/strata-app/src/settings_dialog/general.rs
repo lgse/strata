@@ -462,11 +462,14 @@ fn search_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
         "Also match items inside nested folders."
     };
     let mut rows = vec![
-        pref_switch(
+        switch_row(
             ctx,
             RowSpec::new("type-search", "Type to search", type_desc),
             prefs.type_to_search,
-            |s, v| s.type_to_search = v,
+            |app, on, _| {
+                shell::saved(app).change(|s| s.type_to_search = on);
+                shell::live_keys(app);
+            },
         ),
         pref_switch(
             ctx,

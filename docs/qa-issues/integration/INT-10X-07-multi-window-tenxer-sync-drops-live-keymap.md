@@ -1,7 +1,7 @@
 ---
 id: INT-10X-07
 title: "Multi-window 10xer mode sync fails to update sibling windows' Live keymap"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -51,3 +51,8 @@ Each `strata-next` window owns its own `Live` keymap state (`app.window.live_key
 
 - Call `super::live_keys(app).follow(preferences(app));` inside `crates/strata-app/src/shell/preferences.rs::follow_another_window` (right after `app.window.settings.follow()` succeeds, alongside `sync_live_preferences`).
 - Add a two-window unit test toggling `tenxer_mode` and `type_to_search` in Window A and asserting that after `follow_another_window` runs on Window B, `live_keys(window_b).tenxer_mode()` and `live_keys(window_b).type_to_search_active()` match Window A immediately.
+
+## Resolution
+
+- Synced and activated each window's `Live` keymap in `shell::preferences::follow_another_window`, `shell::chrome::on_window_focus`, `commands::run`, `tenxer::Tenxer::poll` (on `tenxer_mode` transitions), `shortcuts::refresh`, and the Settings General (`type_to_search`) and Keyboard (`keymap` / turn-off type-to-search) handlers.
+- Added multi-window browser + chooser behavioral tests in `shell::tests` and `tenxer::keys::tests` verifying immediate `Live` synchronization (before redraw), live Shortcuts Reference updates, and 10xer/type-to-search key dispatch across sibling windows.

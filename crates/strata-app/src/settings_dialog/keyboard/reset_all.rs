@@ -31,6 +31,7 @@ pub(in crate::settings_dialog) fn dismiss(app: &mut App, tx: &mut Tx) {
 fn confirm(app: &mut App, tx: &mut Tx) {
     if let Some(map) = app.settings_dialog.keyboard.confirm {
         shell::saved(app).change(|s| s.keymap.reset_map(map));
+        shell::live_keys(app);
     }
     dismiss(app, tx);
 }

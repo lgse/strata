@@ -174,6 +174,7 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
         window = app.window.id,
         "followed another window's change of the settings"
     );
+    super::live_keys(app);
     follow_look_tx(app, tx);
     sync_live_preferences(app, tx);
     let saved = preferences(app).clone();
