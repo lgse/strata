@@ -19,6 +19,7 @@ use super::shown::{Insert, Shown, math_inserts};
 use super::table::{self, TableFonts, TableState};
 use crate::preview_drawer::{DocumentView, FindStatus, HostedPreview};
 use crate::scroll::Bar;
+use crate::scroll::position::{Position, PositionSync};
 
 /// The double-click time until the host sets the desktop's: Rune's fixed 0.5 s on Linux.
 pub const DOUBLE_CLICK: f64 = 0.5;
@@ -148,7 +149,8 @@ pub struct DocumentState {
     pub(crate) visible: Range<usize>,
     /// The code block (or diagram, equation) whose Copy button was pressed, and when.
     pub(crate) copied: Option<(usize, f64)>,
-    pub(crate) bar: Bar,
+    pub(crate) position: Position,
+    pub(crate) position_sync: PositionSync,
     colourable: Vec<bool>,
     /// The host's clock at its last poll ([`DocumentState::tick`]).
     now: f64,
@@ -181,7 +183,8 @@ impl DocumentState {
             pending: Vec::new(),
             visible: 0..0,
             copied: None,
-            bar: Bar::new(),
+            position: Position::default(),
+            position_sync: PositionSync::default(),
             colourable: Vec::new(),
             now: 0.0,
             last_link: None,
@@ -235,6 +238,8 @@ impl DocumentState {
         self.matches = self.run_find();
         self.current = None;
         self.pending.retain(|r| *r == Request::Clear);
+        self.position.reset();
+        self.position_sync.reset_content();
     }
 
     pub fn document(&self) -> &Arc<Document> {
@@ -295,6 +300,7 @@ impl DocumentState {
     }
 
     pub(crate) fn set_visible(&mut self, rows: Range<usize>) -> bool {
+        self.position.set_visible(rows.clone());
         let old = std::mem::replace(&mut self.visible, rows.clone());
         let reach = |r: &Range<usize>| (r.len() * 2).max(8);
         let from = old
@@ -358,7 +364,7 @@ impl DocumentState {
     }
 
     pub fn flush(&mut self, tx: &mut Tx) -> bool {
-        let any = !self.pending.is_empty();
+        let mut changed = !self.pending.is_empty();
         for r in self.pending.drain(..) {
             match r {
                 Request::Select(key, range) => tx.select_text(key, range),
@@ -366,7 +372,8 @@ impl DocumentState {
                 Request::Reveal(key) => tx.scroll_into_view(key),
             }
         }
-        any
+        changed |= self.position_sync.poll(&self.position, changed, false, tx);
+        changed
     }
 
     #[cfg(test)]
@@ -384,12 +391,12 @@ impl DocumentState {
 
     /// The viewport's latest [`rune::ScrollPos`].
     pub fn scroll_pos(&self) -> rune::ScrollPos {
-        self.bar.pos()
+        self.position.scroll_pos()
     }
 
     /// The viewport's vertical scroll offset, as Rune last reported it.
     pub fn scroll_offset(&self) -> f32 {
-        self.bar.pos().offset[1]
+        self.position.offset()
     }
 
     /// Whether the document has any selectable text (prose or tables).
@@ -424,11 +431,8 @@ impl DocumentState {
 
     /// Scrolls the document viewport to the top (`end == false`) or bottom (`end == true`).
     pub fn scroll_to_edge(&self, end: bool, tx: &mut Tx) {
-        if end {
-            tx.scroll_to_bottom_instant(self.scroll_key());
-        } else {
-            tx.scroll_to_y(self.scroll_key(), 0.0);
-        }
+        self.position
+            .go_step(if end { f64::INFINITY } else { 0.0 }, tx);
     }
 
     pub fn scroll_key(&self) -> String {

@@ -1,7 +1,7 @@
 ---
 id: PRV-03
 title: "Rendered DocumentView does not use the focusable, accessible document-position scrollbar"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -55,3 +55,7 @@ Rendered documents (`Markdown`, `DOCX`, `ODT`, `RTF`, `HTML`) in `DocumentView` 
 2. Switch `.role("slider")` to `.role("scrollbar")` (with `.orientation(Orientation::Vertical)` and `.controls(&scroll_key)`) now that Rune `81d3d067` ships `#2860`.
 3. Mount the shared position scrollbar beside `DocumentView`'s scroll viewport in `crates/strata-components/src/document_view/mod.rs:127-144`, tracking virtualized document units and reporting unit/percentage accessible values.
 4. Add component and `--qa` tests verifying both `CodeView` and `DocumentView` expose `Role::ScrollBar`, accept keyboard focus (`Home`/`End`/`Up`/`Down`/`PageUp`/`PageDown`), and drag smoothly across unmounted virtual rows.
+
+## Resolution
+
+Extracted the document-position scrollbar state, settling sync, and view builder into `crates/strata-components/src/scroll/position/`, switched the role from `"slider"` to `"scrollbar"` with `Orientation::Vertical` and `controls(&scroll_key)` (mapping `"scroll-bar"` to `"scroll bar"` in `strata-app`'s QA role table), and mounted the shared non-overlaying, focusable position scrollbar beside `DocumentView`'s viewport with localized `"Document position"` labels and percentage accessible values. Added offscreen behavioral tests covering `CodeView`, `DocumentView`, and `strata-app`'s preview drawer.

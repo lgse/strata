@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 /// Rune's name for a role, as `Runtime::accessibility_json` spells it, and the AT-SPI name.
-pub(super) const ROLES: [(&str, &str); 52] = [
+pub(super) const ROLES: [(&str, &str); 53] = [
     ("alert", "alert"),
     ("alert-dialog", "alert"),
     ("button", "button"),
@@ -36,6 +36,7 @@ pub(super) const ROLES: [(&str, &str); 52] = [
     ("region", GROUP),
     ("row", "table row"),
     ("row-header", "row header"),
+    ("scroll-bar", "scroll bar"),
     ("scroll-view", "scroll pane"),
     ("search-input", "text"),
     ("slider", "slider"),

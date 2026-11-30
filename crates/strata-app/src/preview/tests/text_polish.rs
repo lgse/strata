@@ -979,3 +979,95 @@ fn suspended_or_cancelled_preview_load_clears_armed_focus_handoff() {
         },
     );
 }
+
+#[test]
+fn code_and_document_previews_expose_accessible_position_scrollbars() {
+    use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+
+    hosted(
+        MODULE,
+        "text_polish::code_and_document_previews_expose_accessible_position_scrollbars",
+        |mut host| {
+            let long_code: String = (0..250).map(|i| format!("let line_{i} = {i};\n")).collect();
+            let long_md: String = (0..100)
+                .map(|i| format!("## Section {i}\n\nParagraph {i} with scrollable body text.\n\n"))
+                .collect();
+            let short_md = "# Short\n\nFits inside the drawer.\n";
+            let folder = open_folder_with_files(
+                &mut host,
+                &[
+                    ("long.rs", &long_code),
+                    ("long.md", &long_md),
+                    ("short.md", short_md),
+                ],
+            );
+
+            let assert_scrollbar = |host: &mut Offscreen, key: &str, expected_initial: &str| {
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        h.runtime_ref()
+                            .accessibility_tree()
+                            .nodes
+                            .iter()
+                            .any(|(_, n)| {
+                                n.role() == AkRole::ScrollBar
+                                    && n.label() == Some("Document position")
+                            })
+                    }),
+                    "{key} must expose Role::ScrollBar named 'Document position'"
+                );
+                let tree = host.runtime().accessibility_tree();
+                let (_, bar) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| {
+                        n.role() == AkRole::ScrollBar && n.label() == Some("Document position")
+                    })
+                    .expect("position scrollbar in tree");
+                assert_eq!(bar.orientation(), Some(AkOrientation::Vertical));
+                assert!(!bar.controls().is_empty(), "{key} must declare controls");
+                assert!(bar.supports_action(AkAction::Focus));
+                assert_eq!(bar.value(), Some(expected_initial));
+
+                host.runtime().update(|_, tx| tx.focus(key, true));
+                assert!(
+                    host.run_until(PATIENCE, |h| super::super::owns_focus(h.app())),
+                    "focusing {key} must mark the preview drawer as owning focus"
+                );
+                assert_eq!(focused_key(host).as_deref(), Some(key));
+
+                press(host, Key::End, Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| viewer_scroll_offset(h) > 0.0),
+                    "End on focused {key} must scroll to end"
+                );
+                press(host, Key::Home, Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| viewer_scroll_offset(h) == 0.0),
+                    "Home on focused {key} must scroll back to top"
+                );
+            };
+
+            select(&mut host, &Location::local(folder.path().join("long.rs")));
+            wait_for_code_preview(&mut host);
+            assert_scrollbar(&mut host, "preview-code-position", "Line 1 of 250");
+
+            select(&mut host, &Location::local(folder.path().join("long.md")));
+            wait_for_rendered_document(&mut host);
+            assert_scrollbar(&mut host, "preview-document-position", "0%");
+
+            select(&mut host, &Location::local(folder.path().join("short.md")));
+            wait_for_rendered_document(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    !h.runtime_ref()
+                        .accessibility_tree()
+                        .nodes
+                        .iter()
+                        .any(|(_, n)| n.role() == AkRole::ScrollBar)
+                }),
+                "short rendered document must omit position scrollbar"
+            );
+        },
+    );
+}

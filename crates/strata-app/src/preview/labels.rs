@@ -75,6 +75,7 @@ pub(super) fn code() -> CodeLabels {
 pub(super) fn document() -> DocumentLabels {
     let mut labels = DocumentLabels::default();
     labels.document = tr("Document");
+    labels.position = tr("Document position");
     labels.copy_code = tr("Copy code");
     labels.code_copied = tr("Code copied");
     labels.copy_diagram = tr("Copy diagram source");

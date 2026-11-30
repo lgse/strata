@@ -345,6 +345,21 @@ impl Viewer {
         true
     }
 
+    /// Scrolls the active rendered `DocumentView` to its exact start or end via its position controller.
+    pub(super) fn scroll_document_edge(&self, end: bool, tx: &mut Tx) -> bool {
+        let Self::Document(doc) = self else {
+            return false;
+        };
+        if doc.active != DocumentView::Rendered {
+            return false;
+        }
+        let Some(RenderedBody::Document(rendered)) = doc.rendered.as_ref() else {
+            return false;
+        };
+        rendered.state.scroll_to_edge(end, tx);
+        true
+    }
+
     pub(super) fn reset_viewport(&mut self, tx: &mut Tx) {
         if let Self::Image(img) = self {
             img.reset();

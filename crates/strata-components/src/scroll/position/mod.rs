@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+pub(crate) mod view;
+
+#[cfg(test)]
+mod tests;
+
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -11,9 +16,14 @@ use rune::{Color, Live, ScrollPos, Tx};
 use crate::scroll::BarLook;
 use crate::scroll::bar::thumb;
 
+pub(crate) use view::{PositionBarSpec, PositionConfig, configure_position_bar, position_bar};
+
+/// Quiet interval after the last scroll step before rebuilding to update `a11y_value`.
+const SAID_SETTLE_SECS: f64 = 0.15;
+
 /// The geometry the view lays out with, set on every build.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Keys {
+pub(crate) struct PositionKeys {
     pub scroll: String,
     pub list: String,
     pub row_prefix: String,
@@ -22,7 +32,7 @@ pub(crate) struct Keys {
 }
 
 struct Inner {
-    keys: RefCell<Keys>,
+    keys: RefCell<PositionKeys>,
     rows: Cell<usize>,
     visible: Cell<(usize, usize)>,
     /// Where mounted rows are drawn, in window points: `(top, height)`.
@@ -75,7 +85,7 @@ impl Default for Inner {
     }
 }
 
-/// The bar's state. The host keeps it in [`CodeState`](super::CodeState); clones share it.
+/// Shared document-unit scrollbar state; clones share the same inner cell state.
 #[derive(Clone, Default)]
 pub(crate) struct Position(Rc<Inner>);
 
@@ -89,7 +99,7 @@ impl std::fmt::Debug for Position {
 }
 
 impl Position {
-    /// A new text: forget what the old one measured, and any drag.
+    /// New content: forget what the old one measured, and any drag.
     pub fn reset(&self) {
         let i = &self.0;
         i.rects.borrow_mut().clear();
@@ -100,7 +110,7 @@ impl Position {
     }
 
     /// Takes the view's keys, row count and look on each build.
-    pub fn configure(&self, keys: Keys, rows: usize, look: BarLook) {
+    pub fn configure(&self, keys: PositionKeys, rows: usize, look: BarLook) {
         let i = &self.0;
         if *i.keys.borrow() != keys {
             *i.keys.borrow_mut() = keys;
@@ -123,6 +133,7 @@ impl Position {
         let n = rows.len().max(1);
         let keep = rows.start.saturating_sub(3 * n)..rows.end + 3 * n;
         self.0.rects.borrow_mut().retain(|r, _| keep.contains(r));
+        self.publish(Ordering::Equal);
     }
 
     pub fn follow(&self, p: ScrollPos) {
@@ -150,12 +161,14 @@ impl Position {
             self.0.pending.set(None);
             self.place(at, tx);
         }
-        self.publish(Ordering::Equal);
+        if self.publish(Ordering::Equal) && self.0.stepped.get() {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
     }
 
-    pub fn moved_by_step(&self) -> bool {
+    pub fn take_stepped(&self, progress_changed: bool) -> bool {
         let i = &self.0;
-        if i.stepped.get() && self.start().round() != i.said.get() {
+        if i.stepped.get() && (progress_changed || self.start().round() != i.said.get()) {
             i.stepped.set(false);
             return true;
         }
@@ -269,7 +282,7 @@ impl Position {
         self.0.pos.get().offset[1]
     }
 
-    /// Whether the text overflows, so the bar shows.
+    /// Whether the content overflows, so the bar shows.
     pub fn overflows(&self) -> bool {
         self.0.pos.get().max[1] > 0.5
     }
@@ -322,13 +335,14 @@ impl Position {
     }
 
     /// Works out the position from the drawn rows and lays the thumb out.
-    fn publish(&self, dir: Ordering) {
+    /// Returns whether the published `(start, progress)` changed.
+    fn publish(&self, dir: Ordering) -> bool {
         let i = &self.0;
         let n = i.rows.get() as f64;
         let p = i.pos.get();
         let (top, height) = i.viewport.get();
         if n == 0.0 || height <= 0.0 {
-            return;
+            return false;
         }
         let at_top = p.offset[1] <= 0.5;
         let at_end = p.offset[1] >= p.max[1] - 0.5;
@@ -339,7 +353,7 @@ impl Position {
             self.at(top + height - 0.01)
         };
         let (Some(start), Some(end)) = (start, end) else {
-            return;
+            return false;
         };
         let start = start.clamp(0.0, n);
         let end = end.clamp(start, n);
@@ -361,9 +375,11 @@ impl Position {
                 Ordering::Equal => prev,
             };
         }
-        i.published.set(Some((start, progress.clamp(0.0, 1.0))));
+        let next = Some((start, progress.clamp(0.0, 1.0)));
+        let changed = i.published.replace(next) != next;
         i.span.set(visible);
         self.layout();
+        changed
     }
 
     /// The thumb's start and length on the track.
@@ -493,22 +509,112 @@ impl Position {
 
     pub fn step_said(&self, delta: f64, tx: &mut Tx) {
         self.0.stepped.set(true);
+        tx.wake_after(std::time::Duration::ZERO);
         let range = (self.0.rows.get() as f64 - self.span()).max(0.0);
         let at = self.0.said.get() + delta;
-        let end = at >= range || at >= self.0.said_max.get() - 0.5;
+        let end = at >= range || (at >= self.0.said_max.get() - 0.5 && self.0.said_max.get() > 0.0);
         self.go(if end { f64::INFINITY } else { at.max(0.0) }, tx);
     }
 
     pub fn go_step(&self, at: f64, tx: &mut Tx) {
         self.0.stepped.set(true);
+        tx.wake_after(std::time::Duration::ZERO);
         self.go(at, tx);
     }
 
     /// A step from the keyboard: `delta` rows, clamped.
     pub fn step(&self, delta: f64, tx: &mut Tx) {
         self.0.stepped.set(true);
+        tx.wake_after(std::time::Duration::ZERO);
         let range = (self.0.rows.get() as f64 - self.span()).max(0.0);
-        let at = (self.start().round() + delta).clamp(0.0, range);
+        let base = if delta.abs() < 1.0 {
+            self.start()
+        } else {
+            self.start().round()
+        };
+        let at = (base + delta).clamp(0.0, range);
         self.go(at, tx);
+    }
+}
+
+/// Tracks overflow visibility and deferred accessibility-value commits for a [`Position`] bar.
+#[derive(Debug)]
+pub(crate) struct PositionSync {
+    overflow: bool,
+    /// The position the bar's accessible value last said, in steps of a two-hundredth.
+    said: u32,
+    last_scroll_offset: f32,
+    /// Clock deadline after scrolling pauses when `said` should commit its updated value.
+    scroll_settled_at: Option<f64>,
+}
+
+impl Default for PositionSync {
+    fn default() -> Self {
+        Self {
+            overflow: false,
+            said: u32::MAX,
+            last_scroll_offset: 0.0,
+            scroll_settled_at: None,
+        }
+    }
+}
+
+impl PositionSync {
+    pub fn overflow(&self) -> bool {
+        self.overflow
+    }
+
+    pub fn reset_content(&mut self) {
+        self.said = u32::MAX;
+        self.last_scroll_offset = 0.0;
+        self.scroll_settled_at = None;
+    }
+
+    pub fn poll(
+        &mut self,
+        position: &Position,
+        already_changed: bool,
+        active_interaction: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let mut changed = false;
+        let overflow = position.overflows();
+        if overflow != self.overflow {
+            self.overflow = overflow;
+            changed = true;
+        }
+        let said = (position.progress() * 200.0).round() as u32;
+        let offset = position.offset();
+        let moved = (offset - self.last_scroll_offset).abs() > 0.5;
+        self.last_scroll_offset = offset;
+
+        if self.said == u32::MAX || already_changed || changed {
+            self.said = said;
+            self.scroll_settled_at = None;
+            return changed;
+        }
+        if position.take_stepped(said != self.said) {
+            self.said = said;
+            self.scroll_settled_at = None;
+            return true;
+        }
+        if said == self.said {
+            self.scroll_settled_at = None;
+            return false;
+        }
+        let now = tx.clock();
+        let active = moved || position.dragging() || active_interaction;
+        if !active && self.scroll_settled_at.is_some_and(|d| now >= d - 1e-3) {
+            self.said = said;
+            self.scroll_settled_at = None;
+            return true;
+        }
+        let due = self
+            .scroll_settled_at
+            .filter(|_| !active)
+            .unwrap_or(now + SAID_SETTLE_SECS);
+        self.scroll_settled_at = Some(due);
+        tx.wake_at(due);
+        false
     }
 }

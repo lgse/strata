@@ -11,12 +11,12 @@ use rune::{TextSelection, Tx};
 use super::copy;
 use super::find::Found;
 use super::gutter::{self, GutterDrag, RowHighlights};
-use super::position::Position;
 use super::rows::Rows;
 use crate::code_view::highlight::{CodeDoc, Highlighter, Source};
 use crate::document_view::Folded;
 use crate::preview_drawer::{DocumentView, FindStatus, HostedPreview};
 use crate::scroll::Bar;
+use crate::scroll::position::{Position, PositionSync};
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
@@ -111,14 +111,8 @@ pub struct CodeState {
     /// Live-only row fills for whole-line gutter selections.
     pub(crate) highlights: RowHighlights,
     pub(crate) position: Position,
+    pub(crate) position_sync: PositionSync,
     pub(crate) sideways: Bar,
-    /// Whether the text overflows the viewport, as the view last drew the position bar.
-    pub(crate) overflow: bool,
-    /// The position the bar's accessible value last said, in steps of a two-hundredth.
-    pub(crate) said: u32,
-    last_scroll_offset: f32,
-    /// Clock deadline after scrolling pauses when `said` should commit its updated value.
-    scroll_settled_at: Option<f64>,
     reveal_again: Option<String>,
 }
 
@@ -162,11 +156,8 @@ impl CodeState {
             gutter_drag: Cell::new(None),
             highlights: RowHighlights::default(),
             position: Position::default(),
+            position_sync: PositionSync::default(),
             sideways: Bar::new(),
-            overflow: false,
-            said: u32::MAX,
-            last_scroll_offset: 0.0,
-            scroll_settled_at: None,
             reveal_again: None,
         }
     }
@@ -226,9 +217,7 @@ impl CodeState {
         self.current = None;
         self.pending.retain(|r| *r == Request::Clear);
         self.position.reset();
-        self.said = u32::MAX;
-        self.last_scroll_offset = 0.0;
-        self.scroll_settled_at = None;
+        self.position_sync.reset_content();
         self.reveal_again = None;
         self.open_doc();
     }
@@ -427,52 +416,10 @@ impl CodeState {
                 }
             }
         }
-        let overflow = self.position.overflows();
-        if overflow != self.overflow {
-            self.overflow = overflow;
-            changed = true;
-        }
-        changed |= self.poll_said(changed, tx);
+        changed |=
+            self.position_sync
+                .poll(&self.position, changed, self.gutter_auto_scrolling(), tx);
         changed
-    }
-
-    fn poll_said(&mut self, already_changed: bool, tx: &mut Tx) -> bool {
-        /// Quiet interval after the last scroll step before rebuilding to update `a11y_value`.
-        const SAID_SETTLE_SECS: f64 = 0.15;
-
-        let said = (self.position.progress() * 200.0).round() as u32;
-        let offset = self.position.offset();
-        let moved = (offset - self.last_scroll_offset).abs() > 0.5;
-        self.last_scroll_offset = offset;
-
-        if self.said == u32::MAX || already_changed {
-            self.said = said;
-            self.scroll_settled_at = None;
-            return false;
-        }
-        if self.position.moved_by_step() {
-            self.said = said;
-            self.scroll_settled_at = None;
-            return true;
-        }
-        if said == self.said {
-            self.scroll_settled_at = None;
-            return false;
-        }
-        let now = tx.clock();
-        let active = moved || self.position.dragging() || self.gutter_auto_scrolling();
-        if !active && self.scroll_settled_at.is_some_and(|d| now >= d - 1e-3) {
-            self.said = said;
-            self.scroll_settled_at = None;
-            return true;
-        }
-        let due = self
-            .scroll_settled_at
-            .filter(|_| !active)
-            .unwrap_or(now + SAID_SETTLE_SECS);
-        self.scroll_settled_at = Some(due);
-        tx.wake_at(due);
-        false
     }
 
     pub fn settle(&mut self, lines: Range<usize>, timeout: std::time::Duration) -> bool {
