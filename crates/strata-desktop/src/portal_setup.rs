@@ -39,12 +39,32 @@ const FILE_MANAGER_STATE_FILE: &str = "state.toml";
 const INODE_DIRECTORY: &str = "inode/directory";
 
 pub const PACKAGE_PROVIDED: &str = "The package that installed this build provides its desktop integrations. Configure them in your system configuration instead.";
-const PORTAL_RESTART_WARNING: &str = "Could not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing.";
+pub const PORTAL_RESTART_WARNING: &str = "Could not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PortalInstallOutcome {
     pub config: PathBuf,
     pub restart_needed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PortalUninstallOutcome {
+    pub preserved_edits: bool,
+    pub restart_needed: bool,
+}
+
+impl PortalUninstallOutcome {
+    fn cli_report(self) -> String {
+        let mut report = String::from("Removed the per-user Strata file chooser integration.");
+        if self.preserved_edits {
+            report.push_str("\nKept the remaining portal configuration and removed only Strata.");
+        }
+        if self.restart_needed {
+            report.push('\n');
+            report.push_str(PORTAL_RESTART_WARNING);
+        }
+        report
+    }
 }
 
 impl PortalInstallOutcome {
@@ -105,20 +125,20 @@ pub fn install() -> Result<String, String> {
     install_outcome().map(|outcome| outcome.cli_report())
 }
 
-pub fn uninstall() -> Result<String, String> {
+pub fn uninstall_outcome() -> Result<PortalUninstallOutcome, String> {
     require_runtime_integrations()?;
     let context = SetupContext::from_environment()?;
     let preserved_edits = uninstall_at(&context)?;
     dismiss_prompt_at(&context)?;
-    let restart_warning = refresh_portals();
-    let edit_note = if preserved_edits {
-        "\nKept the remaining portal configuration and removed only Strata."
-    } else {
-        ""
-    };
-    Ok(format!(
-        "Removed the per-user Strata file chooser integration.{edit_note}{restart_warning}"
-    ))
+    let restart_needed = !refresh_portals().is_empty();
+    Ok(PortalUninstallOutcome {
+        preserved_edits,
+        restart_needed,
+    })
+}
+
+pub fn uninstall() -> Result<String, String> {
+    uninstall_outcome().map(PortalUninstallOutcome::cli_report)
 }
 
 pub fn install_file_manager() -> Result<String, String> {

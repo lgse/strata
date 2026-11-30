@@ -12,13 +12,13 @@ use std::{
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::portal_setup::{
-    FileManagerStatus, PortalStatus,
+    FileManagerStatus, PORTAL_RESTART_WARNING, PortalStatus,
     udiskie::{UdiskieChange, UdiskieStatus},
 };
 
 use super::{
-    MessageKind, PORTAL_PACKAGE_NOTE, PortalCheckResult, TestBackend, UDISKIE_PACKAGE_NOTE,
-    view::indicator_description,
+    InlineMessage, IntegrationRow, MessageKind, PORTAL_PACKAGE_NOTE, PortalCheckResult, PortalPair,
+    TestBackend, UDISKIE_PACKAGE_NOTE, view::indicator_description,
 };
 use crate::{
     host::offscreen::Offscreen,
@@ -77,7 +77,7 @@ fn unavailable_udiskie() -> Result<UdiskieStatus, String> {
 
 struct MockControl {
     portal_status: Arc<Mutex<PortalCheckResult>>,
-    portal_apply: Arc<Mutex<Result<(), String>>>,
+    portal_apply: Arc<Mutex<Result<bool, String>>>,
     portal_calls: Arc<Mutex<Vec<bool>>>,
     udiskie_status: Arc<Mutex<Result<UdiskieStatus, String>>>,
     udiskie_calls: Arc<Mutex<Vec<bool>>>,
@@ -87,7 +87,7 @@ struct MockControl {
 fn install_mock_backend(host: &mut Offscreen, udiskie_restart_needed: bool) -> MockControl {
     let control = MockControl {
         portal_status: Arc::new(Mutex::new(unconfigured_portal())),
-        portal_apply: Arc::new(Mutex::new(Ok(()))),
+        portal_apply: Arc::new(Mutex::new(Ok(false))),
         portal_calls: Arc::new(Mutex::new(Vec::new())),
         udiskie_status: Arc::new(Mutex::new(unavailable_udiskie())),
         udiskie_calls: Arc::new(Mutex::new(Vec::new())),
@@ -364,7 +364,7 @@ fn shared_setup_lock_disables_controls_and_survives_window_drop() {
                 portal_apply: Arc::new(move |_| {
                     let _ = entered_tx.send(());
                     let _ = release_rx.lock().expect("rx").recv();
-                    Ok(())
+                    Ok(false)
                 }),
                 udiskie_status: Arc::new(|| {
                     Ok(UdiskieStatus {
@@ -521,6 +521,132 @@ fn opening_settings_in_isolated_xdg_dir_reads_status_without_writing_config() {
             assert!(!config_home.join("udiskie/config.yml").exists());
             assert!(!data_home.join("strata/portal-install/state.toml").exists());
             assert!(!data_home.join("strata/udiskie-install/state.toml").exists());
+        },
+    );
+}
+
+#[test]
+fn portal_apply_notice_maps_reload_warning_clean_apply_and_error() {
+    assert_eq!(
+        PortalPair::apply_notice(Ok(true)),
+        Some(InlineMessage::new(
+            tr(PORTAL_RESTART_WARNING),
+            MessageKind::RestartNotice,
+        ))
+    );
+    assert_eq!(PortalPair::apply_notice(Ok(false)), None);
+    assert_eq!(
+        PortalPair::apply_notice(Err("permission denied".to_owned())),
+        Some(InlineMessage::new(
+            "permission denied".to_owned(),
+            MessageKind::ApplyError,
+        ))
+    );
+}
+
+impl MockControl {
+    fn queue_portal(&self, status: PortalCheckResult, restart_needed: bool) {
+        *self.portal_apply.lock().expect("apply") = Ok(restart_needed);
+        *self.portal_status.lock().expect("status") = status;
+    }
+}
+
+fn click_and_wait_portal(host: &mut Offscreen, button: &str, configured: bool) {
+    click(host, button);
+    assert!(host.run_until(PATIENCE, |h| {
+        let p = &h.app().settings_dialog.desktop_integration.portal;
+        !p.busy()
+            && p.status
+                .is_some_and(|(chooser, _)| chooser.configured == configured)
+    }));
+}
+
+#[test]
+fn portal_restart_notice_shown_on_reload_warning_and_cleared_on_clean_apply() {
+    hosted(
+        MODULE,
+        "portal_restart_notice_shown_on_reload_warning_and_cleared_on_clean_apply",
+        |mut host| {
+            let mock = install_mock_backend(&mut host, false);
+            open_settings_ready(&mut host);
+            let configured = Ok((
+                portal_status(true, true),
+                file_manager_status(true, true, true, Some(true)),
+            ));
+            let expected_warning = tr(PORTAL_RESTART_WARNING);
+
+            // Complete setup with a portal reload warning surfaces RestartNotice and persists across polls.
+            mock.queue_portal(configured.clone(), true);
+            click_and_wait_portal(&mut host, "settings-desktop-complete", true);
+            let portal = &host.app().settings_dialog.desktop_integration.portal;
+            assert_eq!(
+                portal.message,
+                Some(InlineMessage::new(
+                    expected_warning.clone(),
+                    MessageKind::RestartNotice,
+                ))
+            );
+            assert!(!portal.has_error());
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), "settings-desktop-message").expect("restart notice"),
+                    "name"
+                ),
+                expected_warning
+            );
+
+            host.runtime().frame(2.1);
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().settings_dialog.desktop_integration.portal.busy()
+            }));
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), "settings-desktop-message")
+                        .expect("persisted restart notice"),
+                    "name"
+                ),
+                expected_warning
+            );
+
+            // Clean restore clears the notice; clean Complete setup leaves no message.
+            mock.queue_portal(unconfigured_portal(), false);
+            click_and_wait_portal(&mut host, "settings-desktop-restore", false);
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .desktop_integration
+                    .portal
+                    .message
+                    .is_none()
+            );
+            assert!(find_by_key(&host.tree(), "settings-desktop-message").is_none());
+
+            mock.queue_portal(configured, false);
+            click_and_wait_portal(&mut host, "settings-desktop-complete", true);
+            assert!(find_by_key(&host.tree(), "settings-desktop-message").is_none());
+
+            // Restore with a portal reload warning also surfaces RestartNotice.
+            mock.queue_portal(unconfigured_portal(), true);
+            click_and_wait_portal(&mut host, "settings-desktop-restore", false);
+            assert_eq!(
+                host.app()
+                    .settings_dialog
+                    .desktop_integration
+                    .portal
+                    .message,
+                Some(InlineMessage::new(
+                    expected_warning.clone(),
+                    MessageKind::RestartNotice,
+                ))
+            );
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), "settings-desktop-message")
+                        .expect("restore restart notice"),
+                    "name"
+                ),
+                expected_warning
+            );
         },
     );
 }

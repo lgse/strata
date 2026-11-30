@@ -747,3 +747,24 @@ fn portal_install_outcome_preserves_cli_report_format() {
         "Installed Strata as the per-user file chooser.\nConfiguration: /tmp/portals.conf\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."
     );
 }
+
+#[test]
+fn portal_uninstall_outcome_preserves_cli_report_format() {
+    let clean = super::PortalUninstallOutcome {
+        preserved_edits: false,
+        restart_needed: false,
+    };
+    assert_eq!(
+        clean.cli_report(),
+        "Removed the per-user Strata file chooser integration."
+    );
+
+    let preserved_and_warned = super::PortalUninstallOutcome {
+        preserved_edits: true,
+        restart_needed: true,
+    };
+    assert_eq!(
+        preserved_and_warned.cli_report(),
+        "Removed the per-user Strata file chooser integration.\nKept the remaining portal configuration and removed only Strata.\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."
+    );
+}

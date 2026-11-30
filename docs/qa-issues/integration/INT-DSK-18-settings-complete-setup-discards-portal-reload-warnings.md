@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-18
 title: "Settings `Complete setup` silently discards portal/D-Bus reload warnings (`lgse/strata#1876`)"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -68,3 +68,9 @@ When clicking **Complete setup** in Settings → General → **System file manag
 - In `PortalPair::apply_work`, call `let outcome = portal_setup::install_outcome()?;` when `enable` is true (and capture reload failure on `uninstall` if applicable), returning `Ok(outcome.restart_needed)`.
 - In `PortalPair::apply_notice`, emit `Some(InlineMessage::new(tr(PORTAL_RESTART_WARNING), MessageKind::RestartNotice))` when `Ok(true)` (mirroring `UdiskieStatus::apply_notice` at lines `297-304`).
 - Add a unit test in `crates/strata-app/src/settings_dialog/desktop_integration/tests.rs` simulating `restart_needed == true` and asserting the inline `RestartNotice` message is rendered.
+
+## Resolution
+
+- Exposed `portal_setup::PORTAL_RESTART_WARNING` and `portal_setup::uninstall_outcome()` (`PortalUninstallOutcome`) alongside `portal_setup::install_outcome()` in `crates/strata-desktop/src/portal_setup.rs`.
+- Changed `PortalPair::ApplyOutput` in `crates/strata-app/src/settings_dialog/desktop_integration/mod.rs` from `()` to `bool` (`restart_needed`), calling `install_outcome()` / `uninstall_outcome()` in `PortalPair::apply_work` and emitting `InlineMessage::new(tr(portal_setup::PORTAL_RESTART_WARNING), MessageKind::RestartNotice)` in `PortalPair::apply_notice` when `Ok(true)`.
+- Added unit and hosted Settings tests in `crates/strata-app/src/settings_dialog/desktop_integration/tests.rs` and `crates/strata-desktop/src/portal_setup/tests.rs`.
