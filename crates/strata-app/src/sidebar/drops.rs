@@ -7,18 +7,11 @@ use strata_components::{
     contract::dnd::{DropAction, DropOffer, Dropped},
     sidebar::{Gap, ItemId, Landing, PinVerdict},
 };
-use strata_core::{i18n::tr, model::Location};
-use strata_fs::{
-    adapters::{bookmarks, directory_validation::folder_names},
-    services::io_error_message,
-};
+use strata_core::model::Location;
+use strata_fs::adapters::{bookmarks, directory_validation::folder_names};
 
 use super::{KEY, places::Environment, reorder};
-use crate::{
-    App, dnd,
-    error_dialog::{self, Error},
-    shell,
-};
+use crate::{App, dnd, shell};
 
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -184,7 +177,6 @@ fn save_pinned_folders(
     folders: Vec<(Location, String)>,
     (after, before): (Option<Location>, Option<Location>),
 ) {
-    let later = app.sidebar.later.clone();
     let edit = move |contents: &[u8]| {
         let env = Environment::directories();
         let mut places = bookmarks::parse_pinned_places(contents);
@@ -192,18 +184,7 @@ fn save_pinned_folders(
         pin_locations_at(&mut places, &folders, at, &env)
             .then(|| bookmarks::serialize_pinned_places(&places).into_bytes())
     };
-    glib::MainContext::default().spawn_local(async move {
-        if let Err(error) = bookmarks::update(edit).await {
-            let message = io_error_message(&error);
-            later.then(move |app, _| {
-                error_dialog::show(
-                    app,
-                    Error::new(tr("Unable to update pinned folders"), message),
-                );
-                true
-            });
-        }
-    });
+    super::update_bookmarks_or_report(app.sidebar.later.clone(), edit);
 }
 
 pub(super) fn row_drag_start(app: &mut App, item: &ItemId) {

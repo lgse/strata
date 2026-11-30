@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-15
 title: "Bookmarks save failures are silently swallowed on sidebar Unpin, pin drag-reorder, and Connect-to-server Pin"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -54,3 +54,7 @@ When `$XDG_CONFIG_HOME/gtk-3.0/bookmarks` cannot be read or saved (for example, 
 1. Extract a shared helper (e.g., `bookmarks_update_or_report(later, edit)`) that calls `bookmarks::update(edit).await` and, on `Err(error)`, dispatches `Error::new(tr("Unable to update pinned folders"), io_error_message(&error))` via `later`.
 2. Use that helper across `sidebar/menu.rs:331-343`, `sidebar/reorder.rs:138-160`, `connect_server.rs:560-579`, and the new `"pin"` action (`BRW-NAV-05`).
 3. Add unit/offscreen tests with a read-only or dangling-symlink `gtk-3.0/bookmarks` verifying that Unpin and pin reorder open the `"Unable to update pinned folders"` error dialog.
+
+## Resolution
+
+Extracted `sidebar::update_bookmarks_or_report` in `crates/strata-app/src/sidebar.rs` to run `bookmarks::update(edit).await` and, on failure, dispatch `Error::new(tr("Unable to update pinned folders"), io_error_message(&error))` through `later` + `wake_pending()` to `error_dialog::show` while leaving displayed pins unchanged. Routed `sidebar/menu.rs` (`unpin_location`), `sidebar/reorder.rs` (`move_pin`), `connect_server.rs` (`pin_location`), `sidebar/drops.rs` (`save_pinned_folders`), `sidebar/pin.rs` (`save_pin`), and `properties/actions.rs` (`update_bookmarks`) through the shared helper, and added offscreen regression tests for Unpin, pin drag-reorder, and Connect-to-server Pin save failures.

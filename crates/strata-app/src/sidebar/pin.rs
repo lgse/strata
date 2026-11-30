@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 use rune::Tx;
-use strata_core::{
-    i18n::tr,
-    model::{FileEntry, Location},
-};
+use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::{Map, Modifiers, bindings::PIN};
-use strata_fs::{adapters::bookmarks, services::io_error_message};
+use strata_fs::adapters::bookmarks;
 
 use super::{PinState, places::Environment};
 use crate::{
     App, clipboard,
     commands::{Action, Call, Keys, On, Outcome, Stage},
-    error_dialog::{self, Error},
     filter, menus, shell,
     slots::Later,
 };
@@ -69,18 +65,7 @@ fn save_pin(later: Later<App>, location: Location, name: String) {
         places.push((location.clone(), name.clone()));
         Some(bookmarks::serialize_pinned_places(&places).into_bytes())
     };
-    glib::MainContext::default().spawn_local(async move {
-        if let Err(error) = bookmarks::update(edit).await {
-            let detail = io_error_message(&error);
-            later.then(move |app, _| {
-                error_dialog::show(
-                    app,
-                    Error::new(tr("Unable to update pinned folders"), detail),
-                );
-                true
-            });
-        }
-    });
+    super::update_bookmarks_or_report(later, edit);
 }
 
 fn run(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {

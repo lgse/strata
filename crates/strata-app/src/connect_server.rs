@@ -18,8 +18,8 @@ use crate::{
     App,
     commands::{Action, Call, Holds, Outcome},
     mount_prompts::operation::credentials_from_location_input,
-    open_failed, shell,
-    slots::{Frame, Listener, Part, Place, Setup},
+    open_failed, shell, sidebar,
+    slots::{Frame, Later, Listener, Part, Place, Setup},
 };
 
 /// Minimum duration an asynchronous failure stays in **Connecting…** (`network_location.rs`).
@@ -400,7 +400,7 @@ fn settle_reveal(app: &mut App, column: &Location, revealed: &Location, tx: &mut
 
 fn complete_open(app: &mut App, location: Location, pin: bool, tx: &mut Tx) {
     if pin {
-        pin_location(location);
+        pin_location(shell::window_later(app), location);
     }
     let view = shell::view_focus(app).map(str::to_owned);
     app.connect_server.open = false;
@@ -565,7 +565,7 @@ fn is_standard_place(location: &Location) -> bool {
     .any(|standard| standard == path)
 }
 
-fn pin_location(location: Location) {
+fn pin_location(later: Later<App>, location: Location) {
     let location = normalized_location(location);
     if is_standard_place(&location) {
         return;
@@ -579,11 +579,7 @@ fn pin_location(location: Location) {
         places.push((location.clone(), label.clone()));
         Some(bookmarks::serialize_pinned_places(&places).into_bytes())
     };
-    glib::MainContext::default().spawn_local(async move {
-        if let Err(error) = bookmarks::update(edit).await {
-            tracing::warn!(%error, "the pinned folders could not be saved");
-        }
-    });
+    sidebar::update_bookmarks_or_report(later, edit);
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {

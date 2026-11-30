@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 use rune::{Key, Mods};
 use serde_json::Value;
@@ -314,6 +317,108 @@ fn chooser_sidebar_menus_omit_open_in_new_tab_without_stray_separators_or_empty_
             assert!(
                 menu_names(&host).is_empty(),
                 "no menu items rendered when menu is suppressed"
+            );
+        },
+    );
+}
+
+struct RestorePermissions(PathBuf);
+
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+fn click_key(host: &mut Offscreen, key: &str) {
+    wait_for_key(host, key);
+    let elements = host.runtime().elements();
+    let row = elements
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .expect("mounted element");
+    let [x, y, w, h] = row.visible;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(x, y);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_up(x, y);
+    idle(host);
+}
+
+#[test]
+fn unpin_shows_error_dialog_and_preserves_pins_when_bookmarks_cannot_be_saved() {
+    hosted_after(
+        MODULE,
+        "unpin_shows_error_dialog_and_preserves_pins_when_bookmarks_cannot_be_saved",
+        || {
+            let work = home().join("work");
+            let notes = home().join("notes");
+            std::fs::create_dir_all(&work).expect("work folder");
+            std::fs::create_dir_all(&notes).expect("notes folder");
+            let file = bookmarks::pinned_places_path();
+            std::fs::create_dir_all(file.parent().expect("gtk-3.0")).expect("bookmarks dir");
+            let contents = format!(
+                "file://{} Work\nfile://{} Notes\n",
+                work.display(),
+                notes.display()
+            );
+            std::fs::write(file, contents).expect("bookmarks file");
+        },
+        |mut host| {
+            wait_for_key(&mut host, "sidebar-pin-0");
+            wait_for_key(&mut host, "sidebar-pin-1");
+
+            let file = bookmarks::pinned_places_path();
+            let original = std::fs::read_to_string(&file).expect("seeded bookmarks");
+            let dir = file.parent().expect("gtk-3.0").to_path_buf();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+                .expect("read-only gtk-3.0");
+            let _restore = RestorePermissions(dir);
+
+            right_click(&mut host, "sidebar-pin-0");
+            assert_menu(
+                &mut host,
+                &["Open in New Tab", "Unpin", "Customize…", "Properties"],
+                2,
+                "browser pin menu",
+            );
+            let unpin_key = all(&host.tree(), &|node| {
+                text(node, "role").starts_with("menu-item") && text(node, "name") == "Unpin"
+            })
+            .into_iter()
+            .next()
+            .map(|node| text(node, "key"))
+            .expect("Unpin menu item");
+            click_key(&mut host, &unpin_key);
+
+            let dialog_shown = host.run_until(PATIENCE, |host| {
+                let tree = host.tree();
+                !all(&tree, &|node| {
+                    text(node, "role") == "dialog"
+                        && text(node, "name") == "Unable to update pinned folders"
+                })
+                .is_empty()
+            });
+            assert!(
+                dialog_shown,
+                "Unpin must show Unable to update pinned folders error dialog on save failure"
+            );
+            let shown_pins: Vec<&str> = host
+                .app()
+                .sidebar
+                .pins
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect();
+            assert_eq!(
+                shown_pins,
+                ["Work", "Notes"],
+                "displayed pins must stay unchanged when Unpin fails to save"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&file).expect("bookmarks still readable"),
+                original
             );
         },
     );

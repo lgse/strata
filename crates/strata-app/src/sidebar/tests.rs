@@ -1401,3 +1401,75 @@ fn hiding_sidebar_from_sibling_window_closes_open_sidebar_menu() {
         },
     );
 }
+
+#[test]
+fn reordering_pins_shows_error_dialog_and_preserves_order_when_bookmarks_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions(PathBuf);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    hosted_after(
+        MODULE,
+        "reordering_pins_shows_error_dialog_and_preserves_order_when_bookmarks_cannot_be_saved",
+        || {
+            std::fs::create_dir_all(home().join("work")).expect("work folder");
+            std::fs::create_dir_all(home().join("notes")).expect("notes folder");
+            seed_pins(&format!(
+                "{}{}",
+                pin(&home().join("work"), "Work"),
+                pin(&home().join("notes"), "Notes")
+            ));
+        },
+        |mut host| {
+            let [x, y, w, h] = bounds(&mut host, "sidebar-pin-0");
+            let [_, notes_y, _, notes_h] = bounds(&mut host, "sidebar-pin-1");
+
+            let file = bookmarks_file();
+            let original = std::fs::read_to_string(&file).expect("seeded bookmarks");
+            let dir = file.parent().expect("gtk-3.0").to_path_buf();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+                .expect("read-only gtk-3.0");
+            let _restore = RestorePermissions(dir);
+
+            drag(
+                &mut host,
+                (x + w / 2.0, y + h / 2.0),
+                (x + w / 2.0, notes_y + notes_h + 1.0),
+            );
+
+            let dialog_shown = host.run_until(PATIENCE, |host| {
+                let tree = host.tree();
+                !all(&tree, &|node| {
+                    text(node, "role") == "dialog"
+                        && text(node, "name") == "Unable to update pinned folders"
+                })
+                .is_empty()
+            });
+            assert!(
+                dialog_shown,
+                "pin drag-reorder must show Unable to update pinned folders error dialog on save failure"
+            );
+            let shown_pins: Vec<&str> = host
+                .app()
+                .sidebar
+                .pins
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect();
+            assert_eq!(
+                shown_pins,
+                ["Work", "Notes"],
+                "displayed pin order must stay unchanged when reorder fails to save"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&file).expect("bookmarks still readable"),
+                original
+            );
+        },
+    );
+}

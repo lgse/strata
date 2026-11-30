@@ -23,6 +23,7 @@ use crate::{
     App,
     commands::{self, On},
     shell,
+    slots::Later,
 };
 
 #[cfg(test)]
@@ -381,7 +382,7 @@ fn unpin(app: &mut App, item: &ItemId, location: &Location, tx: &mut Tx) {
                 tx.focus(&key, tx.by_keys());
             }
         }
-        ItemId::Pin(_) => unpin_location(location.clone()),
+        ItemId::Pin(_) => unpin_location(app.sidebar.later.clone(), location.clone()),
         ItemId::Device(_) => {}
     }
 }
@@ -404,16 +405,12 @@ fn hide_place(settings: &mut Preferences, id: &str) {
     *shown = false;
 }
 
-fn unpin_location(location: Location) {
+fn unpin_location(later: Later<App>, location: Location) {
     let edit = move |contents: &[u8]| {
         let mut places = bookmarks::parse_pinned_places(contents);
         let before = places.len();
         places.retain(|(pinned, _)| *pinned != location);
         (places.len() != before).then(|| bookmarks::serialize_pinned_places(&places).into_bytes())
     };
-    glib::MainContext::default().spawn_local(async move {
-        if let Err(error) = bookmarks::update(edit).await {
-            tracing::warn!(%error, "the pinned folders could not be saved");
-        }
-    });
+    super::update_bookmarks_or_report(later, edit);
 }
