@@ -115,11 +115,21 @@ pub fn merged_settings(
     snapshot: &toml::Table,
     changed: &BTreeSet<SettingKey>,
 ) -> io::Result<(Vec<u8>, Option<fs::File>)> {
+    merged_settings_observing(path, snapshot, changed, |_| {})
+}
+
+pub(super) fn merged_settings_observing(
+    path: &Path,
+    snapshot: &toml::Table,
+    changed: &BTreeSet<SettingKey>,
+    observe_locked: impl FnOnce(bool),
+) -> io::Result<(Vec<u8>, Option<fs::File>)> {
     let lock = lock_saves(path, SETTINGS_LOCK_WAIT)
         .inspect_err(|error| {
             tracing::debug!(%error, path = %path.display(), "saving settings unlocked");
         })
         .ok();
+    observe_locked(lock.is_some());
     // Anything but a file is left for the write to report.
     let on_disk = if path.is_file() {
         read_state_file(path)?

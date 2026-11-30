@@ -32,7 +32,7 @@ use crate::{
     },
     settings::Saved,
     shell,
-    startup::{self, UiThread},
+    startup::UiThread,
 };
 
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
@@ -68,15 +68,17 @@ fn hooks<T>(read: impl FnOnce(&Hooks) -> T) -> Option<T> {
 
 struct Daemon {
     ui: UiThread,
+    settings: Saved,
     inbox: PortalInbox,
     service: PortalService,
     system_appearance: Option<crate::theme::SystemAppearance>,
 }
 
 impl Daemon {
-    fn new(ui: UiThread, inbox: PortalInbox, service: PortalService) -> Self {
+    fn new(ui: UiThread, settings: Saved, inbox: PortalInbox, service: PortalService) -> Self {
         Self {
             ui,
+            settings,
             inbox,
             service,
             system_appearance: None,
@@ -113,7 +115,7 @@ fn drain(daemon: &mut Daemon, tx: &mut Tx) {
                 cancelled,
                 completion,
             } => {
-                open_chooser_window(daemon.ui, *request, cancelled, completion);
+                open_chooser_window(daemon, *request, cancelled, completion);
                 if daemon.system_appearance.is_none() {
                     daemon.system_appearance = crate::theme::SystemAppearance::current();
                 }
@@ -157,6 +159,11 @@ fn chooser_poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     polled
 }
 
+fn configure_daemon_settings(settings: Saved) -> Saved {
+    settings.set_async_system_appearance();
+    settings
+}
+
 pub(crate) fn run(ui: UiThread, initial_settings: Saved) -> Result<(), String> {
     run_with(ui, initial_settings, Hooks::default())
 }
@@ -164,9 +171,10 @@ pub(crate) fn run(ui: UiThread, initial_settings: Saved) -> Result<(), String> {
 /// [`run`], with what `hooks` add.
 pub(crate) fn run_with(
     ui: UiThread,
-    _initial_settings: Saved,
+    initial_settings: Saved,
     mut hooks: Hooks,
 ) -> Result<(), String> {
+    let initial_settings = configure_daemon_settings(initial_settings);
     std::thread::spawn(strata_fs::services::prune_stale_downloads);
     rune::set_app_id(CHOOSER_APPLICATION_ID);
 
@@ -230,7 +238,7 @@ pub(crate) fn run_with(
 
     rune::fast_exit(strata_core::storage::writer::flush_at_exit);
     let ran = daemon_app
-        .init(move || Daemon::new(ui, inbox, service))
+        .init(move || Daemon::new(ui, initial_settings, inbox, service))
         .try_run();
     let _ = foreign_parent::shutdown();
     strata_core::storage::writer::flush_at_exit();
@@ -298,8 +306,22 @@ fn chooser_app(request: &ChooserRequest, state_size: (f32, f32), dnd: Dnd<App>) 
     })
 }
 
+fn build_chooser_state(
+    ui: &UiThread,
+    settings: &mut Saved,
+    request: ChooserRequest,
+    completion: Completion,
+) -> App {
+    settings.refresh_from_disk();
+    App::new_chooser(
+        ui,
+        settings.share(),
+        (request, ChooserFileSource::new(None), None, completion),
+    )
+}
+
 fn open_chooser_window(
-    ui: UiThread,
+    daemon: &mut Daemon,
     request: ChooserRequest,
     cancelled: Arc<AtomicBool>,
     completion: Completion,
@@ -327,11 +349,7 @@ fn open_chooser_window(
             None => app,
         },
     );
-    let mut state = App::new_chooser(
-        &ui,
-        startup::load_settings(),
-        (request, ChooserFileSource::new(None), None, completion),
-    );
+    let mut state = build_chooser_state(&daemon.ui, &mut daemon.settings, request, completion);
     crate::dnd::bind(&mut state, dnd);
     state.open(initial);
     let handle = app.handle();
