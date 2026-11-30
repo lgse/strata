@@ -4584,6 +4584,7 @@ dependencies = [
  "gio-unix",
  "glib",
  "image",
+ "libc",
  "rune",
  "rune-fx",
  "rune-kit",

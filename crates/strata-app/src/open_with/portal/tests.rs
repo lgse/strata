@@ -3,9 +3,10 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
+    ffi::CString,
     io::{BufRead, BufReader},
-    os::unix::io::AsRawFd,
-    path::PathBuf,
+    os::unix::{ffi::OsStrExt, io::AsRawFd},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
     time::{Duration, Instant},
@@ -157,21 +158,22 @@ impl MockReply {
     }
 }
 
+struct IncomingCall<'a> {
+    connection: gio::DBusConnection,
+    sender: &'a str,
+    method: &'a str,
+    params: &'a glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+}
+
 struct MockState {
     calls: Rc<RefCell<Vec<PortalCall>>>,
     replies: Rc<RefCell<VecDeque<MockReply>>>,
 }
 
 impl MockState {
-    fn handle(
-        &self,
-        connection: gio::DBusConnection,
-        sender: &str,
-        method: &str,
-        params: &glib::Variant,
-        invocation: gio::DBusMethodInvocation,
-    ) {
-        let recorded = decode_call(method, params, &invocation);
+    fn handle(&self, call: IncomingCall<'_>) {
+        let recorded = decode_call(call.method, call.params, &call.invocation);
         let token = recorded
             .handle_token
             .clone()
@@ -183,33 +185,36 @@ impl MockState {
             .borrow_mut()
             .pop_front()
             .unwrap_or_else(MockReply::ok);
-        let sender_segment = sender.trim_start_matches(':').replace('.', "_");
+        let sender_segment = call.sender.trim_start_matches(':').replace('.', "_");
         let predicted = format!("{REQUEST_PREFIX}/{sender_segment}/{token}");
 
         match reply {
             MockReply::DbusError(name, message) => {
-                invocation.return_dbus_error(name, message);
+                call.invocation.return_dbus_error(name, message);
             }
             MockReply::Hang => {
-                let handle = ObjectPath::try_from(predicted.as_str()).expect("valid request path");
-                invocation.return_value(Some(&(handle,).to_variant()));
+                return_handle(call.invocation, &predicted);
             }
             MockReply::EmitBeforeReturn { code } => {
-                emit_response(&connection, sender, &predicted, code);
-                let handle = ObjectPath::try_from(predicted.as_str()).expect("valid request path");
-                invocation.return_value(Some(&(handle,).to_variant()));
+                emit_response(&call.connection, call.sender, &predicted, code);
+                return_handle(call.invocation, &predicted);
             }
             MockReply::EmitAfterReturn { code, custom_path } => {
                 let path = custom_path.unwrap_or(predicted);
-                let handle = ObjectPath::try_from(path.as_str()).expect("valid request path");
-                invocation.return_value(Some(&(handle,).to_variant()));
-                let sender = sender.to_owned();
+                return_handle(call.invocation, &path);
+                let sender = call.sender.to_owned();
+                let connection = call.connection;
                 glib::MainContext::ref_thread_default().invoke_local(move || {
                     emit_response(&connection, &sender, &path, code);
                 });
             }
         }
     }
+}
+
+fn return_handle(invocation: gio::DBusMethodInvocation, path: &str) {
+    let handle = ObjectPath::try_from(path).expect("valid request path");
+    invocation.return_value(Some(&(handle,).to_variant()));
 }
 
 pub(in crate::open_with) struct MockPortal {
@@ -237,15 +242,17 @@ impl MockPortal {
 
         let registration = connection
             .register_object(PORTAL_PATH, &iface)
-            .method_call(move |conn, sender, _, _, method, params, invocation| {
-                handler_state.handle(
-                    conn,
-                    sender.expect("message bus sender"),
-                    method,
-                    &params,
-                    invocation,
-                );
-            })
+            .method_call(
+                move |connection, sender, _, _, method, params, invocation| {
+                    handler_state.handle(IncomingCall {
+                        connection,
+                        sender: sender.expect("message bus sender"),
+                        method,
+                        params: &params,
+                        invocation,
+                    });
+                },
+            )
             .build()
             .expect("register mock OpenURI portal");
 
@@ -372,81 +379,121 @@ fn emit_response(connection: &gio::DBusConnection, destination: &str, path: &str
         .expect("emit portal Request::Response");
 }
 
+#[expect(
+    unsafe_code,
+    reason = "create a FIFO fixture to test O_NONBLOCK portal opening"
+)]
+fn create_fifo(path: &Path) {
+    let c_path = CString::new(path.as_os_str().as_bytes()).expect("valid FIFO path");
+    // SAFETY: `c_path` is a valid NUL-terminated path created by `CString`.
+    let status = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(status, 0, "mkfifo failed for {}", path.display());
+}
+
+fn assert_open_file(call: &PortalCall, expected_ask: bool, expected_path: &Path) {
+    assert_eq!(call.method, "OpenFile");
+    assert_eq!(call.parent_window, "");
+    assert_eq!(call.ask, Some(expected_ask));
+    assert!(call.handle_token.is_some());
+    assert_eq!(call.fd_path.as_deref(), Some(expected_path));
+}
+
+fn assert_open_uri(call: &PortalCall, expected_ask: bool, expected_uri: &str) {
+    assert_eq!(call.method, "OpenURI");
+    assert_eq!(call.parent_window, "");
+    assert_eq!(call.ask, Some(expected_ask));
+    assert!(call.handle_token.is_some());
+    assert_eq!(call.uri.as_deref(), Some(expected_uri));
+}
+
+async fn abort_hanging_call(portal: &MockPortal, client: &gio::DBusConnection, file: &gio::File) {
+    let before = portal.calls().len();
+    portal.queue_reply(MockReply::Hang);
+    let client_for_cancel = client.clone();
+    let file_for_cancel = file.clone();
+    let handle = glib::MainContext::ref_thread_default().spawn_local(async move {
+        open_on_connection(&client_for_cancel, &file_for_cancel, true).await
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while portal.calls().len() <= before && Instant::now() < deadline {
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+    assert_eq!(portal.calls().len(), before + 1);
+    handle.abort();
+    drop(handle);
+    glib::timeout_future(Duration::from_millis(20)).await;
+}
+
 #[test]
 fn open_file_and_open_uri_send_expected_methods_fds_and_ask_flag() {
     let ctx = PrivateContext::new();
     let bus = PrivateBus::start();
     let dir = tempfile::tempdir().expect("local fixture dir");
     let local_file = dir.path().join("notes.txt");
-    std::fs::write(&local_file, "hello").expect("write notes.txt");
     let local_subdir = dir.path().join("folder");
+    std::fs::write(&local_file, "hello").expect("write notes.txt");
     std::fs::create_dir(&local_subdir).expect("create folder");
-
     let canonical_file = std::fs::canonicalize(&local_file).expect("canonical file");
     let canonical_dir = std::fs::canonicalize(&local_subdir).expect("canonical dir");
 
     ctx.block_on(async {
         let portal = MockPortal::start_on(bus.address());
         let client = connect_bus(bus.address());
-
         let file = gio::File::for_path(&local_file);
-        assert_eq!(
-            open_on_connection(&client, &file, true).await,
-            PortalOutcome::Opened
-        );
-        assert_eq!(
-            open_on_connection(&client, &file, false).await,
-            PortalOutcome::Opened
-        );
-
         let subdir = gio::File::for_path(&local_subdir);
-        assert_eq!(
-            open_on_connection(&client, &subdir, true).await,
-            PortalOutcome::Opened
-        );
-
         let https = gio::File::for_uri("https://example.com/report.pdf");
-        assert_eq!(
-            open_on_connection(&client, &https, true).await,
-            PortalOutcome::Opened
-        );
-
         let sftp = gio::File::for_uri("sftp://files.example/doc.txt");
-        assert_eq!(
-            open_on_connection(&client, &sftp, false).await,
-            PortalOutcome::Opened
-        );
+
+        for (target, ask) in [
+            (&file, true),
+            (&file, false),
+            (&subdir, true),
+            (&https, true),
+            (&sftp, false),
+        ] {
+            assert_eq!(
+                open_on_connection(&client, target, ask).await,
+                PortalOutcome::Opened
+            );
+        }
 
         let calls = portal.calls();
         assert_eq!(calls.len(), 5);
+        assert_open_file(&calls[0], true, &canonical_file);
+        assert_open_file(&calls[1], false, &canonical_file);
+        assert_open_file(&calls[2], true, &canonical_dir);
+        assert_open_uri(&calls[3], true, "https://example.com/report.pdf");
+        assert_open_uri(&calls[4], false, "sftp://files.example/doc.txt");
 
-        assert_eq!(calls[0].method, "OpenFile");
-        assert_eq!(calls[0].parent_window, "");
-        assert_eq!(calls[0].ask, Some(true));
-        assert!(calls[0].handle_token.is_some());
-        assert_eq!(calls[0].fd_path.as_deref(), Some(canonical_file.as_path()));
+        let _ = client.close_future().await;
+    });
+}
 
-        assert_eq!(calls[1].method, "OpenFile");
-        assert_eq!(calls[1].ask, Some(false));
-        assert_eq!(calls[1].fd_path.as_deref(), Some(canonical_file.as_path()));
+#[test]
+fn open_file_on_fifo_uses_nonblocking_open_without_hanging() {
+    let ctx = PrivateContext::new();
+    let bus = PrivateBus::start();
+    let dir = tempfile::tempdir().expect("fifo fixture dir");
+    let fifo = dir.path().join("named.pipe");
+    create_fifo(&fifo);
+    let canonical_fifo = std::fs::canonicalize(&fifo).expect("canonical fifo");
 
-        assert_eq!(calls[2].method, "OpenFile");
-        assert_eq!(calls[2].ask, Some(true));
-        assert_eq!(calls[2].fd_path.as_deref(), Some(canonical_dir.as_path()));
+    ctx.block_on(async {
+        let portal = MockPortal::start_on(bus.address());
+        let client = connect_bus(bus.address());
+        let target = gio::File::for_path(&fifo);
 
-        assert_eq!(calls[3].method, "OpenURI");
-        assert_eq!(calls[3].ask, Some(true));
-        assert_eq!(
-            calls[3].uri.as_deref(),
-            Some("https://example.com/report.pdf")
-        );
+        let outcome = glib::future_with_timeout(
+            Duration::from_secs(2),
+            open_on_connection(&client, &target, true),
+        )
+        .await
+        .expect("FIFO open must not block waiting for a writer");
+        assert_eq!(outcome, PortalOutcome::Opened);
 
-        assert_eq!(calls[4].method, "OpenURI");
-        assert_eq!(calls[4].ask, Some(false));
-        assert_eq!(
-            calls[4].uri.as_deref(),
-            Some("sftp://files.example/doc.txt")
-        );
+        let calls = portal.calls();
+        assert_eq!(calls.len(), 1);
+        assert_open_file(&calls[0], true, &canonical_fifo);
 
         let _ = client.close_future().await;
     });
@@ -527,34 +574,12 @@ fn portal_errors_and_subscription_cleanup_release_connection_without_leaks() {
             open_on_connection(&client, &missing, true).await,
             PortalOutcome::Failed(_)
         ));
-        assert_eq!(
-            portal.calls().len(),
-            calls_before_missing,
-            "unreadable local file must fail before invoking D-Bus"
-        );
+        assert_eq!(portal.calls().len(), calls_before_missing);
 
-        // Dropping an in-flight portal future while awaiting Response must unsubscribe cleanly.
-        portal.queue_reply(MockReply::Hang);
-        let client_for_cancel = client.clone();
-        let file_for_cancel = file.clone();
-        let handle = glib::MainContext::ref_thread_default().spawn_local(async move {
-            open_on_connection(&client_for_cancel, &file_for_cancel, true).await
-        });
-        let expected_calls = calls_before_missing + 1;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while portal.calls().len() < expected_calls && Instant::now() < deadline {
-            glib::timeout_future(Duration::from_millis(5)).await;
-        }
-        assert_eq!(portal.calls().len(), expected_calls);
-        handle.abort();
-        drop(handle);
-        // Let the aborted task drop its SignalSubscription on the main context.
-        glib::timeout_future(Duration::from_millis(20)).await;
-
+        abort_hanging_call(&portal, &client, &file).await;
         let _ = client.close_future().await;
         drop(client);
 
-        // Wait briefly for GDBus worker cleanup; any leaked SignalSubscription keeps a strong ref.
         let deadline = Instant::now() + Duration::from_secs(2);
         while weak.upgrade().is_some() && Instant::now() < deadline {
             glib::timeout_future(Duration::from_millis(5)).await;

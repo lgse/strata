@@ -62,6 +62,7 @@ gio.workspace = true
 gio-unix.workspace = true
 glib.workspace = true
 image.workspace = true
+libc.workspace = true
 rust-i18n.workspace = true
 rustix = { workspace = true, optional = true }
 serde_json.workspace = true

@@ -5,8 +5,9 @@ pub(super) mod tests;
 
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{File, OpenOptions},
     future::Future,
+    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     pin::Pin,
     sync::{
@@ -146,7 +147,15 @@ async fn prepare_target(file: &gio::File) -> Result<PortalTarget, PortalOutcome>
 }
 
 async fn open_local_file(path: PathBuf) -> Result<File, PortalOutcome> {
-    match gio::spawn_blocking(move || File::open(&path)).await {
+    // `O_NONBLOCK` prevents `open(2)` on a writerless FIFO from blocking a GLib worker thread forever.
+    match gio::spawn_blocking(move || {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+    })
+    .await
+    {
         Ok(Ok(file)) => Ok(file),
         Ok(Err(error)) => Err(PortalOutcome::Failed(io_error_message(&error))),
         Err(_) => Err(PortalOutcome::Failed(tr(UNEXPECTED_SYSTEM_ERROR))),

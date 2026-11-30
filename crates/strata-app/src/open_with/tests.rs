@@ -615,6 +615,69 @@ fn wait_for_portal_calls(
     while host.turn() {}
 }
 
+fn open_entry_menu_and_run(
+    host: &mut Offscreen,
+    entry_id: strata_components::contract::EntryId,
+    action: &'static str,
+) {
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        menus::open(
+            app,
+            menus::Request {
+                depth: 0,
+                entry: Some(entry_id),
+                anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
+            },
+            tx,
+        );
+    });
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().open_with.menu_selection.is_some()),
+        "entry menu lookup settled"
+    );
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        app.menu.state.close();
+        assert_eq!(
+            commands::run(app, action, On::Row((0, entry_id)), tx),
+            Outcome::Ran
+        );
+    });
+}
+
+fn open_folder_menu_and_run(host: &mut Offscreen, action: &'static str) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        menus::open(
+            app,
+            menus::Request {
+                depth: 0,
+                entry: None,
+                anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
+            },
+            tx,
+        );
+    });
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().open_with.folder_selection.is_some()),
+        "folder menu lookup settled"
+    );
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        app.menu.state.close();
+        assert_eq!(commands::run(app, action, On::Column(0), tx), Outcome::Ran);
+    });
+}
+
+fn assert_single_open_file(
+    portal: &super::portal::tests::MockPortal,
+    expected_ask: bool,
+    expected_path: &Path,
+) {
+    let calls = portal.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, "OpenFile");
+    assert_eq!(calls[0].ask, Some(expected_ask));
+    assert_eq!(calls[0].fd_path.as_deref(), Some(expected_path));
+}
+
 #[test]
 fn flatpak_open_with_sets_ask_true_while_open_and_activation_set_ask_false() {
     hosted_in_flatpak_portal(
@@ -630,82 +693,34 @@ fn flatpak_open_with_sets_ask_true_while_open_and_activation_set_ask_false() {
             let todo_loc = Location::local(folder.path().join("todo.txt"));
             let todo_id = shell::id_of(host.app(), &todo_loc);
 
-            // 1. Context menu Open With… on todo.txt sends OpenFile with ask = true.
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                menus::open(
-                    app,
-                    menus::Request {
-                        depth: 0,
-                        entry: Some(todo_id),
-                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
-                    },
-                    tx,
-                );
-            });
-            assert!(
-                host.run_until(PATIENCE, |h| h.app().open_with.menu_selection.is_some()),
-                "entry menu lookup settled"
-            );
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                app.menu.state.close();
-                assert_eq!(
-                    commands::run(app, "open-with", On::Row((0, todo_id)), tx),
-                    Outcome::Ran
-                );
-            });
+            // Context menu Open With… on todo.txt delegates to portal with ask = true.
+            open_entry_menu_and_run(&mut host, todo_id, "open-with");
             wait_for_portal_calls(&mut host, &portal, 1);
-            assert!(
-                !host.app().open_with.open,
-                "Flatpak Open With delegates to portal instead of in-app chooser"
-            );
-            let calls = portal.calls();
-            assert_eq!(calls[0].method, "OpenFile");
-            assert_eq!(calls[0].ask, Some(true));
-            assert_eq!(calls[0].fd_path.as_deref(), Some(todo_path.as_path()));
+            assert!(!host.app().open_with.open);
+            assert_single_open_file(&portal, true, &todo_path);
 
-            // 2. Single-file activation (default Open) sends OpenFile with ask = false.
+            // Single-file activation (default Open) delegates to portal with ask = false.
             portal.clear_calls();
             host.runtime().update(move |app: &mut App, _: &mut Tx| {
                 super::open_location_at(app, &todo_loc, None);
             });
             wait_for_portal_calls(&mut host, &portal, 1);
-            let calls = portal.calls();
-            assert_eq!(calls[0].method, "OpenFile");
-            assert_eq!(calls[0].ask, Some(false));
-            assert_eq!(calls[0].fd_path.as_deref(), Some(todo_path.as_path()));
+            assert_single_open_file(&portal, false, &todo_path);
 
-            // 3. Multi-selection Open sends sequential OpenFile calls with ask = false.
+            // Multi-selection Open sends sequential OpenFile calls with ask = false.
             portal.clear_calls();
             let names = ["readme.md".to_owned(), "todo.txt".to_owned()];
             assert!(host.app().browser().select_entries_by_name_at(0, &names));
             while host.turn() {}
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                menus::open(
-                    app,
-                    menus::Request {
-                        depth: 0,
-                        entry: Some(todo_id),
-                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
-                    },
-                    tx,
-                );
-            });
-            assert!(
-                host.run_until(PATIENCE, |h| h.app().open_with.menu_selection.is_some()),
-                "multi-selection lookup settled"
-            );
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                app.menu.state.close();
-                assert_eq!(
-                    commands::run(app, "open", On::Row((0, todo_id)), tx),
-                    Outcome::Ran
-                );
-            });
+            open_entry_menu_and_run(&mut host, todo_id, "open");
             wait_for_portal_calls(&mut host, &portal, 2);
             let calls = portal.calls();
             assert_eq!(calls.len(), 2);
-            assert!(calls.iter().all(|call| call.method == "OpenFile"));
-            assert!(calls.iter().all(|call| call.ask == Some(false)));
+            assert!(
+                calls
+                    .iter()
+                    .all(|call| call.method == "OpenFile" && call.ask == Some(false))
+            );
             let opened: Vec<&Path> = calls
                 .iter()
                 .filter_map(|call| call.fd_path.as_deref())
@@ -713,35 +728,11 @@ fn flatpak_open_with_sets_ask_true_while_open_and_activation_set_ask_false() {
             assert!(opened.contains(&readme_path.as_path()));
             assert!(opened.contains(&todo_path.as_path()));
 
-            // 4. Folder background Open With… sends OpenFile for the directory with ask = true.
+            // Folder background Open With… sends OpenFile for the directory with ask = true.
             portal.clear_calls();
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                menus::open(
-                    app,
-                    menus::Request {
-                        depth: 0,
-                        entry: None,
-                        anchor: Rect::new(12.0, 12.0, 0.0, 0.0),
-                    },
-                    tx,
-                );
-            });
-            assert!(
-                host.run_until(PATIENCE, |h| h.app().open_with.folder_selection.is_some()),
-                "folder menu lookup settled"
-            );
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                app.menu.state.close();
-                assert_eq!(
-                    commands::run(app, "open-with", On::Column(0), tx),
-                    Outcome::Ran
-                );
-            });
+            open_folder_menu_and_run(&mut host, "open-with");
             wait_for_portal_calls(&mut host, &portal, 1);
-            let calls = portal.calls();
-            assert_eq!(calls[0].method, "OpenFile");
-            assert_eq!(calls[0].ask, Some(true));
-            assert_eq!(calls[0].fd_path.as_deref(), Some(folder_path.as_path()));
+            assert_single_open_file(&portal, true, &folder_path);
         },
     );
 }
