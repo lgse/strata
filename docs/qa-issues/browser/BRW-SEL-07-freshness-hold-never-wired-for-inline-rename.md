@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-07
 title: "Browser::set_freshness_hold is never wired in strata-app, allowing network re-lists during inline rename"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -47,3 +47,9 @@ consolidated_ids: []
 
 1. Maintain a shared `Rc<Cell<bool>>` hold flag per window (or per tab) synced whenever `app.rename.state.is_open()` or a pending inline rename commit changes, and register `browser.set_freshness_hold(move || hold.get())` whenever a tab's `Browser` is constructed (initial tab and new tabs in `shell/tabs.rs`).
 2. Add a hosted test in `crates/strata-app` confirming a freshness re-list defers while inline rename is open and runs once the rename closes.
+
+## Resolution
+
+- Added a per-tab `Rc<Cell<bool>>` `freshness_hold` flag on `shell::tabs::Here`, wired to `Browser::set_freshness_hold` inside `shell::attach` so every initial, new, restored, and chooser tab registers it.
+- Added `shell::sync_freshness_hold` syncing the active tab's hold from `app.rename.holds_freshness() || app.new_item.is_pending()` (inline rename editor open, active editing session, pending rename commit in flight, or pending new-item creation), invoked across rename/new-item state transitions, tab switches, presence updates, and shell poll/settle.
+- Added hosted regression tests in `crates/strata-app/src/rename/tests/freshness.rs` covering initial and newly created tabs, cancel and pending-commit completion paths, pending new-item creation, and per-tab hold isolation.

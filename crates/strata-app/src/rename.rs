@@ -114,6 +114,11 @@ impl Rename {
     fn pending(&self) -> bool {
         self.asked.is_some()
     }
+
+    /// Whether an inline rename is open or a rename commit waits for the browser's answer.
+    pub(crate) fn holds_freshness(&self) -> bool {
+        self.state.is_open() || self.editing.is_some() || self.pending()
+    }
 }
 
 /// The editor's message, over the rows.
@@ -243,6 +248,7 @@ fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut 
         naming,
     });
     hold(app, view, true);
+    shell::sync_freshness_hold(app);
     true
 }
 
@@ -303,6 +309,7 @@ pub(crate) fn cancel(app: &mut App, tx: &mut Tx) {
     for intent in polled.intents {
         heard(app, intent, tx);
     }
+    shell::sync_freshness_hold(app);
 }
 
 fn wanted(editing: &Editing, typed: &str) -> Option<Wanted> {
@@ -335,6 +342,7 @@ fn ask(app: &mut App, editing: Editing, typed: String) {
     let Some(wanted) = wanted(&editing, &typed) else {
         // A folder made for a selection keeps the name it was made with.
         app.browser.clear_group_folder();
+        shell::sync_freshness_hold(app);
         return;
     };
     let parent = editing.entry.location.parent();
@@ -376,6 +384,7 @@ fn ask(app: &mut App, editing: Editing, typed: String) {
         renamed,
         advanced: false,
     });
+    shell::sync_freshness_hold(app);
 }
 
 pub(crate) fn start_typed_rename(app: &mut App, depth: usize, entry: FileEntry, typed: String) {
@@ -426,6 +435,7 @@ pub(crate) fn heard(app: &mut App, intent: RenameIntent, tx: &mut Tx) {
     }
     let step = intent.by().and_then(By::step);
     let Some(editing) = app.rename.editing.take() else {
+        shell::sync_freshness_hold(app);
         return;
     };
     if let Some(view) = host(app) {
@@ -441,11 +451,13 @@ pub(crate) fn heard(app: &mut App, intent: RenameIntent, tx: &mut Tx) {
     if let Some(step) = step {
         advance(app, from, step, tx);
     }
+    shell::sync_freshness_hold(app);
     shell::settle(app, tx);
 }
 
 fn tick(app: &mut App, tx: &mut Tx) -> bool {
     let Some(view) = host(app) else {
+        shell::sync_freshness_hold(app);
         return false;
     };
     app.rename
@@ -455,7 +467,9 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     for intent in polled.intents {
         heard(app, intent, tx);
     }
-    polled.changed | shown::tick(app, tx) | optimistic::tick(app, tx)
+    let changed = polled.changed | shown::tick(app, tx) | optimistic::tick(app, tx);
+    shell::sync_freshness_hold(app);
+    changed
 }
 
 pub(crate) fn commit(app: &mut App, tx: &mut Tx) {
@@ -463,6 +477,7 @@ pub(crate) fn commit(app: &mut App, tx: &mut Tx) {
     for intent in polled.intents {
         heard(app, intent, tx);
     }
+    shell::sync_freshness_hold(app);
 }
 
 /// The rename the browser answers, when it is the one it was last asked for.
@@ -534,6 +549,7 @@ fn answered(app: &mut App, answer: Answer, tx: &mut Tx) {
             None => rename_failed::show(app, message),
         },
     }
+    shell::sync_freshness_hold(app);
 }
 
 mod optimistic;

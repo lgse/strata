@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::VecDeque, path::Path, rc::Rc};
+use std::{cell::Cell, collections::VecDeque, path::Path, rc::Rc};
 
 use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
@@ -33,6 +33,8 @@ pub(crate) struct Here {
     awaited: Option<Location>,
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
+    /// Shared with this tab's [`Browser::set_freshness_hold`] callback.
+    pub(super) freshness_hold: Rc<Cell<bool>>,
 }
 
 impl Here {
@@ -46,6 +48,7 @@ impl Here {
             focus: None,
             awaited: None,
             observed: None,
+            freshness_hold: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -462,6 +465,7 @@ fn create_parked(app: &mut App, at: usize) -> TabKey {
         super::TabAttach {
             events: &window.events,
             folder_views: &window.folder_views,
+            freshness_hold: &here.freshness_hold,
             power_saver: window.power_saver,
             presence: Presence::Hidden,
         },
@@ -543,6 +547,7 @@ fn leave(app: &mut App, tx: &mut Tx) {
         (part.tab_hidden)(app, tx);
     }
     publish(app);
+    super::sync_freshness_hold(app);
 }
 
 /// Applies what the tab shown now was held, and what changed while it was hidden.

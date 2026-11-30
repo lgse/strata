@@ -47,6 +47,13 @@ pub(crate) struct NewItem {
     pending: Option<Pending>,
 }
 
+impl NewItem {
+    /// Whether a newly created item is still waiting to open the inline rename editor.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
 /// What the browser's events mean for a naming that waits.
 enum Heard {
     Created(Location),
@@ -165,6 +172,7 @@ pub(crate) fn cancel(app: &mut App) -> bool {
     if let Some((created, _)) = &pending.created {
         app.browser.clear_group_folder_for(created);
     }
+    shell::sync_freshness_hold(app);
     true
 }
 
@@ -275,6 +283,7 @@ fn start_pending(app: &mut App, depth: usize, entry: NewEntry, tx: &mut Tx) {
         created: None,
         selected: false,
     });
+    shell::sync_freshness_hold(app);
     if directory {
         app.browser.create_new_folder(parent);
     } else {
@@ -297,6 +306,7 @@ pub(crate) fn expect_recovered(app: &mut App, depth: usize, parent: Location, tx
         created: None,
         selected: false,
     });
+    shell::sync_freshness_hold(app);
 }
 
 /// Signals that the expected recovered leftover finished renaming to `location`.
@@ -347,6 +357,7 @@ fn select(app: &mut App, depth: usize, position: usize, tx: &mut Tx) {
     app.browser.reveal_created_entry(depth, position);
     shell::settle(app, tx);
     app.new_item.pending = pending;
+    shell::sync_freshness_hold(app);
 }
 
 /// `move_selection_into_created`: moves grouped entries into the newly listed folder.
@@ -431,6 +442,7 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     };
     if rename::begin_new_item(app, depth, entry, naming, tx) {
         app.new_item.pending = None;
+        shell::sync_freshness_hold(app);
     }
     true
 }
