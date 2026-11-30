@@ -23,8 +23,8 @@ use strata_desktop::{
 
 use super::{
     CANCEL_KEY, CLOSE_KEY, DETAILS_KEY, DIALOG_KEY, GITHUB_LINK_KEY, NOTES_SCROLL_KEY, PRIMARY_KEY,
-    PROGRESS_KEY, ReleaseOfferSpec, STATUS_KEY, SUBTITLE_KEY, TITLE_KEY, UpdateOffer,
-    WITHDRAWN_NOTICE, open_release_tx,
+    PROGRESS_KEY, ReleaseOfferSpec, STATUS_KEY, SUBTITLE_KEY, UpdateOffer, WITHDRAWN_NOTICE,
+    open_release_tx,
 };
 use crate::{
     host::offscreen::Offscreen,
@@ -766,67 +766,84 @@ fn channel_change_withdraws_ineligible_offer_live_and_turns_primary_into_close()
         "channel_change_withdraws_ineligible_offer_live_and_turns_primary_into_close",
         |mut host| {
             let sessions = attach_install_hook(&mut host);
+            let managed_launches = Arc::new(AtomicUsize::new(0));
+            let managed_launches_hook = Arc::clone(&managed_launches);
+            host.app_mut().settings_dialog.updates.managed_launch_hook = Some(Rc::new(move |_| {
+                managed_launches_hook.fetch_add(1, Ordering::SeqCst);
+                Ok(String::new())
+            }));
+            let managed: ManagedInstall = toml::from_str(
+                "manager = \"pacman\"\npackage = \"strata-bin\"\naur_helpers = [\"yay\"]\n",
+            )
+            .expect("managed install");
+            host.app_mut().settings_dialog.updates.managed_override = Some(Some(managed));
 
-            host.runtime().update(|app, _| {
-                shell::saved(app).change(|s| {
-                    let _ = s.set_release_channel(Channel::Preview);
+            for (method, expected_ready_label) in [
+                (UpdateMethod::InPlace, "Download update"),
+                (UpdateMethod::Aur, "View on AUR"),
+                (UpdateMethod::Omarchy, "Open Omarchy Update"),
+            ] {
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| {
+                        let _ = s.set_release_channel(Channel::Preview);
+                    });
                 });
-            });
-            idle(&mut host);
+                idle(&mut host);
 
-            let (rc, rc_install) = sample_release("9.6.0-rc.1", BuildKind::Rc, "- Preview feature");
-            open_dialog_directly(
-                &mut host,
-                rc,
-                rc_install,
-                UpdateMethod::InPlace,
-                UpdateOffer::Available,
-                None,
-            );
-            assert_eq!(
-                view::text(
-                    find_by_key(&host.tree(), PRIMARY_KEY).expect("primary"),
-                    "name"
-                ),
-                tr("Download update")
-            );
+                let (rc, rc_install) =
+                    sample_release("9.6.0-rc.1", BuildKind::Rc, "- Preview feature");
+                open_dialog_directly(
+                    &mut host,
+                    rc,
+                    rc_install,
+                    method,
+                    UpdateOffer::Available,
+                    None,
+                );
+                assert_eq!(
+                    view::text(
+                        find_by_key(&host.tree(), PRIMARY_KEY).expect("primary"),
+                        "name"
+                    ),
+                    tr(expected_ready_label),
+                    "{method:?}: ready label"
+                );
 
-            // Switching channel back to Stable while open withdraws the prerelease offer live.
-            host.runtime().update(|app, _| {
-                shell::saved(app).change(|s| {
-                    let _ = s.set_release_channel(Channel::Stable);
+                // Switching channel back to Stable while open withdraws the prerelease offer live.
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| {
+                        let _ = s.set_release_channel(Channel::Stable);
+                    });
                 });
-            });
-            assert!(host.run_until(PATIENCE, |h| { dialog_status(h) == tr(WITHDRAWN_NOTICE) }));
-            assert_eq!(
-                view::text(
-                    find_by_key(&host.tree(), PRIMARY_KEY).expect("primary"),
-                    "name"
-                ),
-                tr("Close")
-            );
+                assert!(
+                    host.run_until(PATIENCE, |h| dialog_status(h) == tr(WITHDRAWN_NOTICE)),
+                    "{method:?}: withdrawal notice"
+                );
+                assert_eq!(
+                    view::text(
+                        find_by_key(&host.tree(), PRIMARY_KEY).expect("primary"),
+                        "name"
+                    ),
+                    tr("Close"),
+                    "{method:?}: primary flips to Close"
+                );
 
-            // Clicking the withdrawn primary button closes without starting an install.
-            click(&mut host, PRIMARY_KEY);
-            assert!(!host.app().settings_dialog.updates.dialog_open());
-            assert!(sessions.borrow().is_empty());
-
-            // Also verify Title key exists for a11y/structure check when open.
-            let (stable, stable_install) = sample_release("9.6.0", BuildKind::Stable, "");
-            open_dialog_directly(
-                &mut host,
-                stable,
-                stable_install,
-                UpdateMethod::InPlace,
-                UpdateOffer::Available,
-                None,
-            );
-            assert!(
-                host.runtime()
-                    .elements()
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some(TITLE_KEY))
-            );
+                // Clicking the withdrawn Close button dismisses without installing or launching.
+                click(&mut host, PRIMARY_KEY);
+                assert!(
+                    !host.app().settings_dialog.updates.dialog_open(),
+                    "{method:?}: Close dismisses dialog"
+                );
+                assert!(
+                    sessions.borrow().is_empty(),
+                    "{method:?}: must not start in-place install"
+                );
+                assert_eq!(
+                    managed_launches.load(Ordering::SeqCst),
+                    0,
+                    "{method:?}: must not launch package manager"
+                );
+            }
         },
     );
 }

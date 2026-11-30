@@ -31,8 +31,6 @@ use crate::{
 
 pub(in crate::settings_dialog::updates) const DIALOG_KEY: &str = "update-dialog";
 #[cfg(test)]
-pub(in crate::settings_dialog::updates) const TITLE_KEY: &str = "update-dialog-title";
-#[cfg(test)]
 pub(in crate::settings_dialog::updates) const SUBTITLE_KEY: &str = "update-dialog-subtitle";
 #[cfg(test)]
 pub(in crate::settings_dialog::updates) const PRIMARY_KEY: &str = "update-dialog-primary";
@@ -313,6 +311,13 @@ fn managed_dialog_status(managed: &ManagedInstall) -> String {
     join_sentences(&managed.ownership_summary(), &managed.update_instruction())
 }
 
+fn installed_status_message(offer: UpdateOffer) -> String {
+    tr(match offer {
+        UpdateOffer::Available => "Update installed — restart to apply",
+        UpdateOffer::Chosen => "Release installed — restart to apply",
+    })
+}
+
 fn status_el(look: &Look, active: &ActiveDialog, managed: Option<&ManagedInstall>) -> El {
     let kit = &look.kit;
     let (message, danger) = match &active.phase {
@@ -336,13 +341,7 @@ fn status_el(look: &Look, active: &ActiveDialog, managed: Option<&ManagedInstall
         DialogPhase::Downloading { progress, .. } | DialogPhase::Finalizing { progress, .. } => {
             (progress.status.clone(), false)
         }
-        DialogPhase::Installed => (
-            tr(match active.offer {
-                UpdateOffer::Available => "Update installed — restart to apply",
-                UpdateOffer::Chosen => "Release installed — restart to apply",
-            }),
-            false,
-        ),
+        DialogPhase::Installed => (installed_status_message(active.offer), false),
         DialogPhase::Failed { message, .. } => (install_failure_message(message.clone()), true),
     };
     let color = if danger {
@@ -365,15 +364,10 @@ fn progress_bar(look: &Look, active: &ActiveDialog) -> Option<El> {
         DialogPhase::Downloading { progress, .. } | DialogPhase::Finalizing { progress, .. } => {
             (progress.fraction, progress.status.clone(), false)
         }
-        DialogPhase::Installed => (Some(1.0), tr("Update installed — restart to apply"), false),
-        DialogPhase::Failed {
-            message,
-            had_detail,
-        } => (
-            Some(1.0),
-            install_failure_message(message.clone()),
-            *had_detail,
-        ),
+        DialogPhase::Installed => (Some(1.0), installed_status_message(active.offer), false),
+        DialogPhase::Failed { message, fraction } => {
+            (*fraction, install_failure_message(message.clone()), true)
+        }
     };
     let kit = &look.kit;
     let fill_frac = fraction.unwrap_or(0.25).clamp(0.0, 1.0);

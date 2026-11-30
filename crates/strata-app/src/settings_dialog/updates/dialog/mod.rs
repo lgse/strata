@@ -30,7 +30,7 @@ pub(in crate::settings_dialog) use view::build;
 #[cfg(test)]
 pub(super) use view::{
     CANCEL_KEY, CLOSE_KEY, DETAILS_KEY, DIALOG_KEY, GITHUB_LINK_KEY, NOTES_SCROLL_KEY, PRIMARY_KEY,
-    PROGRESS_KEY, STATUS_KEY, SUBTITLE_KEY, TITLE_KEY,
+    PROGRESS_KEY, STATUS_KEY, SUBTITLE_KEY,
 };
 
 pub(super) const WITHDRAWN_NOTICE: &str =
@@ -111,7 +111,7 @@ pub(super) enum DialogPhase {
     Installed,
     Failed {
         message: Option<String>,
-        had_detail: bool,
+        fraction: Option<f32>,
     },
 }
 
@@ -294,17 +294,33 @@ pub(super) fn dismiss_tx(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn on_primary_press(app: &mut App, tx: &mut Tx) {
-    let Some((method, generation)) = app
+    let Some((method, generation, withdrawn)) = app
         .settings_dialog
         .updates
         .dialog
         .active
         .as_ref()
-        .map(|active| (active.method, active.generation))
+        .map(|active| {
+            (
+                active.method,
+                active.generation,
+                matches!(
+                    active.phase,
+                    DialogPhase::Ready {
+                        withdrawn: true,
+                        ..
+                    }
+                ),
+            )
+        })
     else {
         return;
     };
 
+    if withdrawn {
+        dismiss_tx(app, tx);
+        return;
+    }
     if method == UpdateMethod::Pacman {
         dismiss_tx(app, tx);
         return;
@@ -477,14 +493,24 @@ fn poll_active(state: &mut UpdateDialogState) -> bool {
             Err(TryRecvError::Empty) => return changed,
             Err(TryRecvError::Disconnected) => {
                 if let Some(active) = state.active.as_mut() {
+                    let fraction = current_fraction(&active.phase);
                     active.phase = DialogPhase::Failed {
                         message: None,
-                        had_detail: false,
+                        fraction,
                     };
                 }
                 return true;
             }
         }
+    }
+}
+
+fn current_fraction(phase: &DialogPhase) -> Option<f32> {
+    match phase {
+        DialogPhase::Downloading { progress, .. } | DialogPhase::Finalizing { progress, .. } => {
+            progress.fraction
+        }
+        _ => None,
     }
 }
 
@@ -526,9 +552,10 @@ fn apply_event(state: &mut UpdateDialogState, event: UpdateInstall) -> bool {
             true
         }
         UpdateInstall::Failed(message) => {
+            let fraction = current_fraction(&active.phase);
             active.phase = DialogPhase::Failed {
                 message: Some(message),
-                had_detail: true,
+                fraction,
             };
             true
         }
