@@ -1509,5 +1509,9 @@
   "Destination unavailable": "Nem érhető el a cél",
   "The removable device is no longer available.": "A cserélhető eszköz már nem érhető el.",
   "The removable device or folder is no longer available.": "A cserélhető eszköz vagy mappa már nem érhető el.",
-  "Drive root": "Meghajtó gyökere"
+  "Drive root": "Meghajtó gyökere",
+  "Install a specific release": "Adott kiadás telepítése",
+  "Release notes": "Kiadási megjegyzések",
+  "settings_keywords.notes": "mi újság változások változásnapló",
+  "settings_keywords.release": "visszaállítás visszalépés visszafejlesztés régebbi előző verzió kiválasztás"
 }

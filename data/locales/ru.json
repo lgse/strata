@@ -1509,5 +1509,9 @@
   "Destination unavailable": "Место назначения недоступно",
   "The removable device is no longer available.": "Съёмное устройство больше недоступно.",
   "The removable device or folder is no longer available.": "Съёмное устройство или папка больше недоступны.",
-  "Drive root": "Корень диска"
+  "Drive root": "Корень диска",
+  "Install a specific release": "Установить определённый выпуск",
+  "Release notes": "Примечания к выпуску",
+  "settings_keywords.notes": "новое изменения список изменений",
+  "settings_keywords.release": "откат понизить старая предыдущая версия выбрать"
 }

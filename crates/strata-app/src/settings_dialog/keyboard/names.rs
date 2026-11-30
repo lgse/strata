@@ -1,10 +1,51 @@
 // SPDX-License-Identifier: MIT
 
 use strata_core::i18n::tr;
-use strata_desktop::keys::{self, Command, bindings::*};
+use strata_desktop::keys::{self, Command, Keymap, Keys, Map, bindings::*};
 use strata_fs::services::ActionCatalog;
 
 use crate::shortcuts::CUSTOM_ACTION;
+
+const TARGET_PREFIX: &str = "keymap.";
+
+/// A searchable keyboard row: its action name and the keys both maps give it.
+pub(in crate::settings_dialog) struct SearchTarget {
+    pub(in crate::settings_dialog) id: String,
+    /// The name in English and the interface language, and a slot's action.
+    pub(in crate::settings_dialog) names: String,
+    pub(in crate::settings_dialog) aliases: String,
+}
+
+pub(in crate::settings_dialog) fn target_id(command: Command) -> String {
+    format!("{TARGET_PREFIX}{}", command.id())
+}
+
+pub(in crate::settings_dialog) fn search_targets(
+    keymap: &Keymap,
+    catalog: Option<&ActionCatalog>,
+) -> Vec<SearchTarget> {
+    let locale = rust_i18n::locale();
+    keys::registry()
+        .map(|command| {
+            let mut aliases = Vec::new();
+            for map in [Map::Default, Map::Tenxer] {
+                for binding in keymap.bindings(map, command) {
+                    let local = keys::label_in(&locale, &Keys::One(binding.shown()));
+                    let english = keys::label_in("en", &Keys::One(binding.shown()));
+                    if english != local {
+                        aliases.push(english);
+                    }
+                    aliases.push(local);
+                }
+            }
+            SearchTarget {
+                id: target_id(command),
+                names: search_names(command, catalog),
+                aliases: aliases.join(" "),
+            }
+        })
+        .collect()
+}
 
 pub(super) fn title(command: Command) -> String {
     title_in(command, &rust_i18n::locale())

@@ -1509,5 +1509,9 @@
   "Destination unavailable": "保存先を利用できません",
   "The removable device is no longer available.": "リムーバブルデバイスは利用できなくなりました。",
   "The removable device or folder is no longer available.": "リムーバブルデバイスまたはフォルダーは利用できなくなりました。",
-  "Drive root": "ドライブのルート"
+  "Drive root": "ドライブのルート",
+  "Install a specific release": "特定のリリースをインストール",
+  "Release notes": "リリースノート",
+  "settings_keywords.notes": "新機能 変更点 変更履歴",
+  "settings_keywords.release": "ロールバック ダウングレード 以前 古い バージョン 選択"
 }

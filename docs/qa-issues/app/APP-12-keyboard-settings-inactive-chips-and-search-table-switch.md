@@ -1,7 +1,7 @@
 ---
 id: APP-12
 title: "Settings → Keyboard: inactive chips lack strikethrough and Settings-wide search does not switch keymap tables"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -54,3 +54,9 @@ Settings → Keyboard has two parity gaps compared to `main`: inactive keybind c
 - Apply strikethrough styling (or draw a centered 1 px strike line over the chip text) when `chip.inactive` is true in `crates/strata-app/src/settings_dialog/keyboard/rows.rs:297-310`.
 - Coordinate with `SET-10` to index per-shortcut action names and localized key labels in Settings-wide search, and update `settings_dialog/keyboard.rs` so Settings-wide queries filter rows and switch `keyboard.shown` when matches exist only in the other keymap table.
 - Add unit tests covering inactive-chip strikethrough rendering and cross-table Settings-wide search switching.
+
+## Resolution
+
+- Updated `crates/strata-app/src/settings_dialog/keyboard/rows.rs` so inactive keybind chips render with strikethrough (`El::strike`), muted ink (`kit.c.text_muted`), transparent background, and a dashed border (`El::border_dash`).
+- Resolved together with `SET-10` by indexing per-command shortcuts in Settings-wide search and adding `keyboard::follow_search` to switch `keyboard.shown` between Default and 10xer tables when Settings-wide search matches only the hidden table.
+- Added offscreen tests in `crates/strata-app/src/settings_dialog/keyboard/tests.rs` verifying inactive-chip strikethrough rendering (type-to-search shadowed keys and unreachable 10xer chord steps) and cross-table Settings-wide search switching.

@@ -97,6 +97,10 @@ impl ActionsState {
             .unwrap_or_default()
     }
 
+    pub(super) fn loaded_catalog(&self) -> Option<Rc<ActionCatalog>> {
+        self.catalog.clone()
+    }
+
     /// Releases the `ActionRegistry` observer and closes any action modal when Settings closes.
     pub(super) fn closed(&mut self) {
         self.observer = None;

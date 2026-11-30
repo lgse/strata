@@ -1,7 +1,7 @@
 ---
 id: SET-10
 title: "Settings-wide search does not search Keyboard shortcuts/actions and omits Updates rollback & release-notes targets"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -82,3 +82,10 @@ Settings-wide search in `strata-next` registers only a single static row for the
 2. Update `keyboard::build()` (`crates/strata-app/src/settings_dialog/keyboard.rs`) to filter rows by `ctx.search.shows_row` when Settings search is active, keeping the Default/10xer switcher visible when only the hidden map matches.
 3. Add Updates `"release"` and `"notes"` search targets (gated on availability), add `"desktop integration"` to `"desktop"`, and add `"正體中文"` to `"language"`.
 4. Add unit/offscreen tests in `settings_dialog` verifying Settings-wide search for `"Rename"`, `"F2"`, `"Ctrl+R"`, `"Sort chord"`, `"rollback"`, `"release notes"`, and `"desktop integration"`.
+
+## Resolution
+
+- Indexed per-command Keyboard member rows via `IndexRow::member(..., KEYBOARD_SHORTCUTS, ...)` in `crates/strata-app/src/settings_dialog/search_index.rs` and `keyboard/names.rs` with localized/English command titles, live Default and 10xer key labels, and installed custom-action slot names, backed by `IndexStamp` live refresh when keybindings, custom actions, locale, or target availability change.
+- Updated `crates/strata-app/src/settings_dialog/keyboard.rs` and `keyboard/rows.rs` to filter rows via `ctx.search.shows_row`, wrap rows with `ctx.search.row`, highlight matching titles, keep the Default/10xer switcher visible, and automatically switch `keyboard.shown` when Settings-wide search matches only the hidden table (while respecting manual table switches and leaving page-local keybind filtering scoped to the shown table).
+- Added Updates `"release"` (`rollback`/`downgrade`) and `"notes"` (`release notes`) targets gated on `UpdatesState::has_release_picker()` and `UpdatesState::has_release_notes()`, extracted `release_notes_row` in `updates/view.rs` keyed with `ctx.search.row(..., "notes", ...)`, added `"desktop integration"` to `"desktop"` and `"正體中文"` to `"language"`, and localized the Updates target strings/keywords across all 13 `data/locales/` catalogs.
+- Also resolved consolidated `APP-12` inactive keybind chip strikethrough/dashed styling and added unit and offscreen coverage in `search_index/tests.rs`, `keyboard/tests.rs`, and `updates/tests.rs`.

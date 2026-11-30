@@ -1509,5 +1509,9 @@
   "Destination unavailable": "目标位置不可用",
   "The removable device is no longer available.": "可移动设备已不可用。",
   "The removable device or folder is no longer available.": "可移动设备或文件夹已不可用。",
-  "Drive root": "驱动器根目录"
+  "Drive root": "驱动器根目录",
+  "Install a specific release": "安装指定版本",
+  "Release notes": "发行说明",
+  "settings_keywords.notes": "新功能 更改 更新内容 更新日志 发行说明",
+  "settings_keywords.release": "回退 降级 旧版本 以前版本 选择"
 }
