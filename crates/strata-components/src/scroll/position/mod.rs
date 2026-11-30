@@ -107,6 +107,7 @@ impl Position {
         i.pending.set(None);
         i.dragging.set(false);
         i.over.set(false);
+        i.stepped.set(false);
     }
 
     /// Takes the view's keys, row count and look on each build.
@@ -127,6 +128,7 @@ impl Position {
         self.layout();
     }
 
+    /// Updates the visible row range and re-publishes thumb/progress state.
     pub fn set_visible(&self, rows: Range<usize>) {
         self.0.visible.set((rows.start, rows.end));
         // Rows far outside the window aren't mounted: their rects are stale.
@@ -164,6 +166,14 @@ impl Position {
         if self.publish(Ordering::Equal) && self.0.stepped.get() {
             tx.wake_after(std::time::Duration::ZERO);
         }
+    }
+
+    pub fn is_stepped(&self) -> bool {
+        self.0.stepped.get()
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.0.pending.get().is_some()
     }
 
     pub fn take_stepped(&self, progress_changed: bool) -> bool {
@@ -469,7 +479,7 @@ impl Position {
         if at <= 0.0 {
             i.pending.set(None);
             tx.scroll_to_y(keys.scroll, 0.0);
-        } else if at >= range - 1e-6 || at >= i.said_max.get() - 0.5 && i.said_max.get() > 0.0 {
+        } else if at >= range - 1e-6 {
             i.pending.set(None);
             tx.scroll_to_bottom_instant(keys.scroll);
         } else if let Some(h) = keys.fixed {
@@ -514,6 +524,17 @@ impl Position {
         let at = self.0.said.get() + delta;
         let end = at >= range || (at >= self.0.said_max.get() - 0.5 && self.0.said_max.get() > 0.0);
         self.go(if end { f64::INFINITY } else { at.max(0.0) }, tx);
+    }
+
+    pub fn set_said_value(&self, value: f64, tx: &mut Tx) {
+        let range = (self.0.rows.get() as f64 - self.span()).max(0.0);
+        let said_max = self.0.said_max.get();
+        let at = if said_max > 0.0 && value >= said_max - 1e-6 {
+            f64::INFINITY
+        } else {
+            value.clamp(0.0, range)
+        };
+        self.go_step(at, tx);
     }
 
     pub fn go_step(&self, at: f64, tx: &mut Tx) {
@@ -593,10 +614,16 @@ impl PositionSync {
             self.scroll_settled_at = None;
             return changed;
         }
-        if position.take_stepped(said != self.said) {
-            self.said = said;
-            self.scroll_settled_at = None;
-            return true;
+        if position.is_stepped() {
+            if moved || position.has_pending() {
+                tx.wake_after(std::time::Duration::ZERO);
+                return false;
+            }
+            if position.take_stepped(said != self.said) {
+                self.said = said;
+                self.scroll_settled_at = None;
+                return true;
+            }
         }
         if said == self.said {
             self.scroll_settled_at = None;

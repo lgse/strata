@@ -102,3 +102,18 @@ fn a_row_measured_below_never_moves_the_thumb_back() {
     scroll(&p, 460.0, &heights);
     assert!(p.progress() >= before);
 }
+
+#[test]
+fn reset_clears_armed_step_state() {
+    let p = bar(100);
+    let heights = vec![10.0; 100];
+    scroll(&p, 0.0, &heights);
+    let mut tx = Tx::default();
+    p.step(1.0, &mut tx);
+    p.reset();
+    scroll(&p, 100.0, &heights);
+    assert!(
+        !p.take_stepped(true),
+        "reset must clear any pending keyboard-step flag"
+    );
+}

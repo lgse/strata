@@ -89,7 +89,7 @@ pub(crate) fn position_bar<S: 'static>(
             limit_pos(s).go_step(if end { f64::INFINITY } else { 0.0 }, tx);
         })
         .on_set_value(move |s: &mut S, value, tx| {
-            set_pos(s).go_step(value, tx);
+            set_pos(s).set_said_value(value, tx);
         })
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             key_on_position_bar(&get_pos(s), ev, tx)
