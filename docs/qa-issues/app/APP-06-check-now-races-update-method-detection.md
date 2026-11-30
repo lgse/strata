@@ -1,7 +1,7 @@
 ---
 id: APP-06
 title: 'Clicking "Check now" before async UpdateMethod detection finishes runs an InPlace check'
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -48,3 +48,9 @@ Opening Settings → Updates starts async `UpdateMethod` detection (`detect_upda
 
 - Disable the **Check now** button in `crates/strata-app/src/settings_dialog/updates/view.rs` while `updates.method.is_none()`, and/or queue `start_check` behind `coordinator::resolve_update_method_async` in `updates/mod.rs:450-467` so no check can ever execute before the real `UpdateMethod` is known.
 - Add a unit test in `crates/strata-app/src/settings_dialog/updates/tests.rs` clicking **Check now** while `method` is `None` and asserting that the resolved package-managed method is used.
+
+## Resolution
+
+- Deferred `start_check` behind `ensure_method_detected` / `coordinator::resolve_update_method_async` via `UpdatePhase::ResolvingMethod` whenever `UpdatesState::method` and `coordinator::cached_method()` are both `None`, eliminating the fallback to `UpdateMethod::InPlace` for **Check now**, automatic-update toggles, and channel changes.
+- Rendered `UpdatePhase::ResolvingMethod` as checking with **Check now** disabled, ignored duplicate presses while waiting, and handled cancellation/superseding cleanly on Settings close, channel change, and coordinator updates.
+- Added regression tests in `crates/strata-app/src/settings_dialog/updates/tests.rs` covering clicking **Check now** and toggling automatic updates before detection resolves (for `Omarchy` and `Pacman`), closing Settings mid-detection, and immediate checks once `method` is resolved.

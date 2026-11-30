@@ -323,7 +323,7 @@ fn status_presentation(
         UpdatePhase::Idle => {
             StatusPresentation::new(IconName::Info, "Check for updates", "Check now")
         }
-        UpdatePhase::Checking { .. } => {
+        UpdatePhase::ResolvingMethod { .. } | UpdatePhase::Checking { .. } => {
             StatusPresentation::new(IconName::Info, "Checking for updates…", "Check now")
                 .disabled(true)
         }
@@ -392,7 +392,9 @@ fn status_detail(
             look,
             installed_version_status(&installed_version(), build_kind(), method, managed),
         ),
-        UpdatePhase::Checking { .. } => plain_status(look, tr("Checking for updates…")),
+        UpdatePhase::ResolvingMethod { .. } | UpdatePhase::Checking { .. } => {
+            plain_status(look, tr("Checking for updates…"))
+        }
         UpdatePhase::UpToDate => plain_status(
             look,
             rust_i18n::t!(

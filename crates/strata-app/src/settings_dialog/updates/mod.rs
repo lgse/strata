@@ -84,6 +84,10 @@ pub(super) enum CurrentNotesState {
 
 enum UpdatePhase {
     Idle,
+    ResolvingMethod {
+        generation: u64,
+        force: bool,
+    },
     Checking {
         receiver: Receiver<UpdateCheck>,
         channel: Channel,
@@ -251,7 +255,9 @@ impl UpdatesState {
     }
 
     pub(super) fn closed(&mut self) {
-        if let UpdatePhase::Checking { generation, .. } = self.phase {
+        if let UpdatePhase::ResolvingMethod { generation, .. }
+        | UpdatePhase::Checking { generation, .. } = self.phase
+        {
             coordinator::cancel_row_check(generation);
             self.generation = self.generation.saturating_add(1);
             self.phase = UpdatePhase::Idle;
@@ -283,6 +289,11 @@ pub(super) fn ensure_method_detected(app: &mut App) {
     }
     if let Some(cached) = coordinator::cached_method() {
         state.method = Some(cached);
+        if matches!(state.phase, UpdatePhase::ResolvingMethod { .. }) {
+            let later = app.settings_dialog.later.clone();
+            later.then(move |app, tx| on_method_detected(app, cached, tx));
+            crate::host::queues::wake_pending();
+        }
         return;
     }
     state.detecting_method = true;
@@ -291,16 +302,35 @@ pub(super) fn ensure_method_detected(app: &mut App) {
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, _| {
-            let state = &mut app.settings_dialog.updates;
-            state.detecting_method = false;
-            if state.method.is_none() {
-                state.method = Some(method);
-            }
-            true
-        });
+        later.then(move |app, tx| on_method_detected(app, method, tx));
         crate::host::queues::wake_pending();
     });
+}
+
+fn on_method_detected(app: &mut App, method: UpdateMethod, tx: &mut Tx) -> bool {
+    let state = &mut app.settings_dialog.updates;
+    state.detecting_method = false;
+    let resolved = *state.method.get_or_insert(method);
+    let UpdatePhase::ResolvingMethod { generation, force } = state.phase else {
+        return true;
+    };
+    if coordinator::is_superseded(generation) {
+        state.phase = UpdatePhase::Idle;
+        return true;
+    }
+    let (check_for_updates_on, selected) = shell::live_update_preferences(app);
+    app.settings_dialog.updates.observed_prefs = (check_for_updates_on, selected);
+    spawn_row_check(
+        app,
+        RowCheckSpec {
+            selected,
+            method: resolved,
+            force,
+            generation,
+        },
+        tx,
+    );
+    true
 }
 
 pub(super) fn on_updates_page_shown(app: &mut App) {
@@ -343,12 +373,14 @@ fn reset_if_channel_mismatched(state: &mut UpdatesState, channel: Channel) {
     if state.is_install_underway() {
         return;
     }
-    let effective = effective_update_channel(channel, state.effective_method());
     let keep = match &state.phase {
         UpdatePhase::Idle => true,
+        UpdatePhase::ResolvingMethod { generation, .. } => !coordinator::is_superseded(*generation),
         UpdatePhase::Checking {
-            channel: active, ..
-        } => *active == effective,
+            channel: active,
+            method,
+            ..
+        } => *active == effective_update_channel(channel, *method),
         _ => false,
     };
     if !keep {
@@ -365,7 +397,12 @@ pub(super) fn sync_from_coordinator(app: &mut App) -> bool {
     if state.synced_revision == rev {
         return withdrawn;
     }
-    if state.is_install_underway() || matches!(state.phase, UpdatePhase::Checking { .. }) {
+    let checking_active = match &state.phase {
+        UpdatePhase::Checking { .. } => true,
+        UpdatePhase::ResolvingMethod { generation, .. } => !coordinator::is_superseded(*generation),
+        _ => false,
+    };
+    if state.is_install_underway() || checking_active {
         return withdrawn;
     }
     state.synced_revision = rev;
@@ -382,11 +419,9 @@ fn apply_coordinator_snapshot(
         state.phase = UpdatePhase::Idle;
         return had_phase;
     };
-    if state.method.is_none() {
-        state.method = Some(check.method);
-    }
-    let matches_view = check.method == state.effective_method()
-        && check.channel == effective_update_channel(selected, check.method);
+    let method = *state.method.get_or_insert(check.method);
+    let matches_view =
+        check.method == method && check.channel == effective_update_channel(selected, check.method);
     if !matches_view {
         return false;
     }
@@ -408,6 +443,14 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = sync_observed_preferences(app);
     changed |= sync_from_coordinator(app);
     changed |= match &app.settings_dialog.updates.phase {
+        UpdatePhase::ResolvingMethod { generation, .. } => {
+            if coordinator::is_superseded(*generation) {
+                app.settings_dialog.updates.phase = UpdatePhase::Idle;
+                true
+            } else {
+                false
+            }
+        }
         UpdatePhase::Checking { .. } => poll_check(&mut app.settings_dialog.updates),
         UpdatePhase::Installing { .. } => poll_install(app, tx),
         _ => false,
@@ -648,21 +691,58 @@ fn apply_install_event(state: &mut UpdatesState, event: UpdateInstall) -> bool {
     }
 }
 
+struct RowCheckSpec {
+    selected: Channel,
+    method: UpdateMethod,
+    force: bool,
+    generation: u64,
+}
+
 pub(super) fn start_check(app: &mut App, force: bool, tx: &mut Tx) {
     let (check_for_updates_on, selected) = shell::live_update_preferences(app);
-    let method = app.settings_dialog.updates.effective_method();
-    let channel = effective_update_channel(selected, method);
     coordinator::record_observed_preferences((check_for_updates_on, selected));
     let generation = coordinator::begin_row_check(selected);
-    let receiver = spawn_check(&app.settings_dialog.updates, channel, method, force);
+    let method = app
+        .settings_dialog
+        .updates
+        .method
+        .or_else(coordinator::cached_method);
     let state = &mut app.settings_dialog.updates;
     state.observed_prefs = (check_for_updates_on, selected);
     state.generation = generation;
+    if let Some(method) = method {
+        state.method = Some(method);
+        state.detecting_method = false;
+        spawn_row_check(
+            app,
+            RowCheckSpec {
+                selected,
+                method,
+                force,
+                generation,
+            },
+            tx,
+        );
+        return;
+    }
+    state.phase = UpdatePhase::ResolvingMethod { generation, force };
+    ensure_method_detected(app);
+}
+
+fn spawn_row_check(app: &mut App, spec: RowCheckSpec, tx: &mut Tx) {
+    let channel = effective_update_channel(spec.selected, spec.method);
+    let receiver = spawn_check(
+        &app.settings_dialog.updates,
+        channel,
+        spec.method,
+        spec.force,
+    );
+    let state = &mut app.settings_dialog.updates;
     state.phase = UpdatePhase::Checking {
         receiver,
         channel,
-        method,
-        generation,
+        method: spec.method,
+        generation: spec.generation,
     };
     tx.wake_after(POLL_INTERVAL);
 }
@@ -688,7 +768,7 @@ fn spawn_check(
 
 pub(super) fn on_action_press(app: &mut App, tx: &mut Tx) {
     match &mut app.settings_dialog.updates.phase {
-        UpdatePhase::Checking { .. } => {}
+        UpdatePhase::ResolvingMethod { .. } | UpdatePhase::Checking { .. } => {}
         UpdatePhase::Installed { .. } => restart_after_install(app, tx),
         UpdatePhase::Installing {
             cancel,
