@@ -344,10 +344,10 @@ fn columns_autofit_with_reserved_preview_slot_stays_within_strip_and_keeps_previ
 
             // Click `tall` so the child column opens beside the reserved preview slot.
             let tall = Location::local(folder.path().join("tall"));
-            host.runtime().update(move |app: &mut App, _: &mut Tx| {
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
                 let id = shell::id_of(app, &tall);
                 let view = shell::shown_view(app).expect("columns view");
-                (view.rows.activate)(app, (0, id));
+                (view.rows.activate)(app, (0, id), tx);
             });
             let opened_child = host.run_until(PATIENCE, |h| {
                 h.app().browser().column_entry_counts(1).is_some()

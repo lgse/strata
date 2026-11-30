@@ -141,7 +141,7 @@ pub(crate) fn idle_view<S>(
         rows: Rows {
             position: |_, _| None,
             neighbour: |_, _, _| None,
-            activate: |_, _| {},
+            activate: |_, _, _| {},
             select_only: |_, _, _| {},
             select_all: |_, _| {},
             reveal: |_, _, _| {},
