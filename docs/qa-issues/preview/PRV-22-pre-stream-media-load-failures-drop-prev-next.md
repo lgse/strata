@@ -1,7 +1,7 @@
 ---
 id: PRV-22
 title: "Pre-stream audio/video load failures drop Previous/Next navigation controls"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -47,3 +47,11 @@ When an audio or video file fails *after* `SandboxedMedia` staging succeeds (dur
 1. Add a helper `media::failed(app, entry, family, message)` in `crates/strata-app/src/preview/media/mod.rs` that constructs a `MediaViewer` (or lightweight failed `MediaState`) already in its error state (`state.set_error(...)`) with `state.set_listing(position, previous, next)` populated from `place(app, Some(family), &entry.location)`.
 2. In `crates/strata-app/src/preview/load.rs:446-452`, when `sequence::entry_family(entry)` (or MIME family) is `Some(Family::Audio | Family::Video)`, mount that failed `MediaViewer` instead of `Viewer::Message`.
 3. Add a unit/offscreen test triggering a pre-stream load failure on an audio/video file inside a 3-file folder and asserting `preview-media-previous` and `preview-media-next` remain rendered and clickable.
+
+## Resolution
+
+- Added `media::failed(app, entry, family, message, tx)` in `crates/strata-app/src/preview/media/mod.rs` to mount a `MediaViewer` with `stream: None` (no decoder spawned), `Details::Failed`, `MediaError` populated with `"Preview unavailable"` and `tr(message)`, live `MediaKeys`, and listing position/Previous/Next state from `place(app, Some(family), &entry.location)`.
+- Updated `MediaViewer` and `media::poll` to handle `stream: Option<Stream>` via a static `FailedClock` so `refresh_listing`, live keymap sync, volume changes, and Previous/Next stepping (both buttons and keyboard shortcuts) keep working on failed audio/video items.
+- Exposed `sequence::named_family` and kept the current audio/video anchor in `sequence::listing` even when metadata probing marked its duration unavailable (such as unreadable `chmod 000` files).
+- Routed pre-stream audio/video failures in `crates/strata-app/src/preview/load.rs` (`render_failed`) and `PreviewContent::Media` fallbacks in `crates/strata-app/src/preview/pictures.rs` to `media::failed`, while keeping animated images and non-media failures on `Viewer::Message`.
+- Added behavioral regression tests in `crates/strata-app/src/preview/tests/media_failure.rs` and unit coverage in `crates/strata-app/src/preview/media/sequence/tests.rs`.

@@ -623,6 +623,11 @@ fn render_failed(
     app.preview.viewer.stop();
     let offers_open = !app.browser.is_chooser_mode()
         && message == strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
+    if !offers_open && let Some(family) = super::media::sequence::named_family(entry) {
+        app.preview.viewer = super::media::failed(app, entry.clone(), family, message, tx);
+        return;
+    }
+    app.preview.media_checks.stop();
     app.preview.viewer = Viewer::Message {
         title: tr("Preview unavailable"),
         detail: Some(tr(message)),

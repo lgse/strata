@@ -21,13 +21,13 @@ use strata_preview::{
 
 use super::{
     AUDIO_HEARD_US, AUDIO_STUCK_TIMEOUT, MAX_STALL_RECOVERIES, PAUSED_IDLE, PROGRESS_TIMEOUT,
-    START, Start, ease_in,
+    START, Start, Stream, ease_in,
 };
 use crate::{
     App,
     host::offscreen::Offscreen,
     preview::{
-        media::{Arrived, MediaViewer, command, ready},
+        media::{Arrived, command, ready},
         viewer::Viewer,
     },
     test_support::{PATIENCE, hosted},
@@ -212,15 +212,31 @@ fn open_media(
     dir
 }
 
-fn viewer(host: &Offscreen) -> Option<&MediaViewer> {
+struct LiveViewer<'a> {
+    state: &'a strata_components::media_player::MediaState,
+    stream: &'a Stream,
+}
+
+impl LiveViewer<'_> {
+    fn audio_levels(&self) -> Option<(f32, bool)> {
+        self.stream.audio_levels()
+    }
+}
+
+fn viewer(host: &Offscreen) -> Option<LiveViewer<'_>> {
     match &host.app().preview.viewer {
-        Viewer::Media(media) => Some(media),
+        Viewer::Media(media) => Some(LiveViewer {
+            state: &media.state,
+            stream: media.stream.as_ref()?,
+        }),
         _ => None,
     }
 }
 
-fn wait_until(host: &mut Offscreen, pred: impl Fn(&MediaViewer) -> bool, what: &str) {
-    let ok = host.run_until(PATIENCE, |host| viewer(host).is_some_and(&pred));
+fn wait_until(host: &mut Offscreen, pred: impl Fn(&LiveViewer<'_>) -> bool, what: &str) {
+    let ok = host.run_until(PATIENCE, |host| {
+        viewer(host).is_some_and(|media| pred(&media))
+    });
     assert!(ok, "timed out waiting for: {what}");
 }
 
@@ -452,12 +468,12 @@ fn ended_video_does_not_arm_idle_wake_or_become_dormant() {
 fn inject_failed_event(host: &mut Offscreen, message: &str) {
     let message = message.to_owned();
     host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-        if let Viewer::Media(media) = &mut app.preview.viewer {
-            let session = media.stream.session;
+        if let Viewer::Media(media) = &mut app.preview.viewer
+            && let Some(stream) = &mut media.stream
+        {
+            let session = stream.session;
             let now = tx.clock();
-            let _ = media
-                .stream
-                .receive(session, vec![Event::Failed(message)], now);
+            let _ = stream.receive(session, vec![Event::Failed(message)], now);
             tx.wake_after(Duration::ZERO);
         }
     });
