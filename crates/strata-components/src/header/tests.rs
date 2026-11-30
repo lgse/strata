@@ -187,13 +187,14 @@ fn resize_bands_follow_wm_state_and_omit_tiled_edges() {
 }
 
 mod bar {
-    use rune::{Cx, El, Env, Runtime, Tx};
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx};
     use strata_kit::look::Look;
 
     use crate::header::{Header, HeaderLabels, WindowAction, WindowButtons, WindowChrome};
 
     struct Host {
         look: Look,
+        actions: Vec<WindowAction>,
     }
 
     fn view(h: &Host, _: &mut Cx<Host>) -> El {
@@ -210,10 +211,23 @@ mod bar {
             .build()
     }
 
+    fn all_buttons_view(h: &Host, _: &mut Cx<Host>) -> El {
+        let labels = HeaderLabels::default();
+        Header::new("h", &h.look)
+            .window_buttons(
+                WindowButtons::ALL,
+                &WindowChrome::default(),
+                &labels,
+                |host: &mut Host, action, _| host.actions.push(action),
+            )
+            .build()
+    }
+
     #[test]
     fn calling_window_buttons_again_replaces_the_buttons() {
         let host = Host {
             look: Look::fallback(false),
+            actions: Vec::new(),
         };
         let mut rt = Runtime::new(host, view, (800.0, 100.0), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -227,5 +241,35 @@ mod bar {
             (count("h-minimize"), count("h-maximize"), count("h-close")),
             (0, 0, 1)
         );
+    }
+
+    #[test]
+    fn return_activates_focused_window_buttons() {
+        let host = Host {
+            look: Look::fallback(false),
+            actions: Vec::new(),
+        };
+        let mut rt = Runtime::new(host, all_buttons_view, (800.0, 100.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        for (key, expected) in [
+            ("h-minimize", WindowAction::Minimize),
+            ("h-maximize", WindowAction::ToggleMaximize),
+            ("h-close", WindowAction::Close),
+        ] {
+            rt.state.actions.clear();
+            rt.update(move |_, tx| tx.focus(key, true));
+            rt.frame(0.0);
+            rt.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.state.actions,
+                vec![expected],
+                "Return on {key} should trigger {expected:?}"
+            );
+        }
     }
 }

@@ -69,7 +69,8 @@ impl<'a> Header<'a> {
                 action(look, icon, label)
                     .on_press_tx(move |s: &mut S, tx: &mut Tx| on_action(s, act, tx))
                     .build(&accent_kit)
-                    .key(format!("{}-{suffix}", self.key)),
+                    .key(format!("{}-{suffix}", self.key))
+                    .press_on_return(),
             );
         };
         let (max_icon, max_label) = labels.maximize_face(chrome.maximized);

@@ -1,7 +1,7 @@
 ---
 id: APP-13
 title: "Header Minimize, Maximize, and Close buttons ignore Return/Enter when keyboard-focused"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -59,3 +59,10 @@ Keyboard users who Tab-focus the header **Minimize**, **Maximize**, or **Close**
 - Chain `.press_on_return()` on the button built in `crates/strata-components/src/header/bar.rs:68-73`.
 - Remove `"header-minimize"`, `"header-maximize"`, and `"header-close"` from `EXCEPTIONS` in `crates/strata-app/src/buttons/tests/guard.rs:22`.
 - Add a unit test verifying `Return` invokes `Minimize`, `Maximize`, and `Close` callbacks when each header window button is focused.
+
+## Resolution
+
+- Chained `.press_on_return()` on the window buttons built in `Header::window_buttons` (`crates/strata-components/src/header/bar.rs`) so keyboard-focused Minimize, Maximize, and Close buttons activate on `Return`/`Enter`.
+- Removed the now-empty `EXCEPTIONS` list in `crates/strata-app/src/buttons/tests/guard.rs` and moved `"header-close"`, `"header-maximize"`, and `"header-minimize"` into `IN_THEIR_COMPONENT` alongside the other component-owned buttons that handle `Return` directly.
+- Added `header::tests::bar::return_activates_focused_window_buttons` in `crates/strata-components/src/header/tests.rs` verifying `Return` invokes `WindowAction::Minimize`, `WindowAction::ToggleMaximize`, and `WindowAction::Close` when each button is focused.
+- Note: `anomalyco/rune#2850` remains an upstream ergonomics enhancement for internal `rune-kit` buttons.
