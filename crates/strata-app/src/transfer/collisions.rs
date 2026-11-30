@@ -49,6 +49,7 @@ pub(super) struct TransferPlan {
     pub(super) destination: Location,
     pub(super) move_sources: bool,
     pub(super) reveal: bool,
+    pub(super) replace_cursor: bool,
     pub(super) focus: ConflictFocus,
     pub(super) navigate_if_unrevealed: bool,
     pub(super) send_to: Option<SendToTransferContext>,
@@ -219,7 +220,16 @@ pub(super) fn start_resolved_transfer(
     });
     let started = shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
         let before = browser.last_started_operation();
-        browser.transfer(destination, accepted, plan.move_sources, plan.reveal);
+        if plan.replace_cursor {
+            browser.transfer_replacing_cursor(
+                destination,
+                accepted,
+                plan.move_sources,
+                plan.reveal,
+            );
+        } else {
+            browser.transfer(destination, accepted, plan.move_sources, plan.reveal);
+        }
         let started = browser.last_started_operation();
         if started != before {
             transfer.pending_navigate = pending_navigate;

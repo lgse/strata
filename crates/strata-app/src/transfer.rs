@@ -58,6 +58,7 @@ struct PreparingKey {
     sources: Vec<Location>,
     move_sources: bool,
     reveal: bool,
+    replace_cursor: bool,
     focus: ConflictFocus,
     navigate_if_unrevealed: bool,
     send_to: Option<SendToTransferContext>,
@@ -764,6 +765,7 @@ struct TransferRequest {
     sources: Vec<Location>,
     move_sources: bool,
     reveal: bool,
+    replace_cursor: bool,
     focus: ConflictFocus,
     navigate_if_unrevealed: bool,
     send_to: Option<SendToTransferContext>,
@@ -778,6 +780,7 @@ impl TransferRequest {
             sources,
             move_sources,
             reveal: true,
+            replace_cursor: false,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
             send_to: None,
@@ -787,6 +790,11 @@ impl TransferRequest {
 
     fn revealing(mut self, reveal: bool) -> Self {
         self.reveal = reveal;
+        self
+    }
+
+    fn replacing_cursor(mut self, replace: bool) -> Self {
+        self.replace_cursor = replace;
         self
     }
 
@@ -869,6 +877,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         sources,
         move_sources,
         reveal,
+        replace_cursor,
         focus,
         navigate_if_unrevealed,
         send_to,
@@ -894,6 +903,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         sources: sources.clone(),
         move_sources,
         reveal,
+        replace_cursor,
         focus,
         navigate_if_unrevealed,
         send_to,
@@ -1080,6 +1090,7 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         destination,
         move_sources: key.move_sources,
         reveal: key.reveal,
+        replace_cursor: key.replace_cursor,
         focus: key.focus,
         navigate_if_unrevealed: key.navigate_if_unrevealed,
         send_to: key.send_to.clone(),
