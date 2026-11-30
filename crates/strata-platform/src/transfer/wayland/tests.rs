@@ -34,6 +34,8 @@ fn a_dead_connection_forgets_drags_and_dropped_offers() {
             offer: WlSelection::new(None, mimes, home),
         },
     );
+    st.on_modifiers(mods_from_xkb(1 << 2));
+    assert!(st.mods.is_some());
     st.forget_all();
     assert!(st.drag.is_none(), "the drag over the window is forgotten");
     assert!(st.dropped.is_empty(), "dropped offers are forgotten");
@@ -46,18 +48,37 @@ fn a_dead_connection_forgets_drags_and_dropped_offers() {
 
 #[test]
 fn mods_from_xkb_maps_real_modifier_bits_and_ignores_locks() {
-    let ctrl = mods_from_xkb(XKB_MOD_CTRL);
     assert_eq!(
-        ctrl,
+        mods_from_xkb(1 << 0),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        }
+    );
+    assert_eq!(
+        mods_from_xkb(1 << 2),
         Mods {
             ctrl: true,
             cmd: true,
             ..Mods::default()
         }
     );
-    let combo = mods_from_xkb(XKB_MOD_SHIFT | XKB_MOD_CTRL | XKB_MOD_ALT | XKB_MOD_LOGO);
     assert_eq!(
-        combo,
+        mods_from_xkb(1 << 3),
+        Mods {
+            alt: true,
+            ..Mods::default()
+        }
+    );
+    assert_eq!(
+        mods_from_xkb(1 << 6),
+        Mods {
+            logo: true,
+            ..Mods::default()
+        }
+    );
+    assert_eq!(
+        mods_from_xkb((1 << 0) | (1 << 2) | (1 << 3) | (1 << 6)),
         Mods {
             shift: true,
             ctrl: true,
@@ -66,16 +87,19 @@ fn mods_from_xkb_maps_real_modifier_bits_and_ignores_locks() {
             logo: true,
         }
     );
-    // CapsLock (bit 1) and NumLock (bit 4) must not set Ctrl/Shift/Alt/Logo.
-    assert_eq!(mods_from_xkb((1 << 1) | (1 << 4)), Mods::default());
+    // Lock (bit 1), Mod2 (bit 4), Mod3 (bit 5), and Mod5 (bit 7) must not set Ctrl/Shift/Alt/Logo.
+    assert_eq!(
+        mods_from_xkb((1 << 1) | (1 << 4) | (1 << 5) | (1 << 7)),
+        Mods::default()
+    );
 }
 
 #[test]
 fn on_modifiers_tracks_live_mods_and_emits_drag_modifiers_only_while_hovering() {
     let (_backend, home) = nowhere();
     let mut st = State::new(Kind::Shared, home.clone(), Arc::default());
-    let ctrl = mods_from_xkb(XKB_MOD_CTRL);
-    let shift = mods_from_xkb(XKB_MOD_SHIFT);
+    let ctrl = mods_from_xkb(1 << 2);
+    let shift = mods_from_xkb(1 << 0);
 
     // Outside an active drag, modifiers are tracked without emitting DragModifiers.
     st.on_modifiers(ctrl);
