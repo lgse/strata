@@ -173,8 +173,8 @@ impl App {
             Intent::Other(other) if other.downcast_ref::<NothingToSelect>().is_some() => {
                 crate::tenxer::flash_nothing_to_select(self, tx);
             }
-            Intent::Edge(Direction::Up) => {
-                let _ = filter::edge_up(self, depth, tx);
+            Intent::Edge(Direction::Up) if !filter::edge_up(self, depth, tx) => {
+                crate::pane_header::focus_column_from_listing(self, depth, tx);
             }
             _ => {}
         }

@@ -906,6 +906,11 @@ pub(super) fn strip_key<S: 'static>(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
+    // Only keys targeting the strip itself drive the active column; keys bubbling up from a
+    // focused descendant (header action button, column filter field, inline rename) pass on.
+    if tx.focused() != Some((sh.parts)(s).state.key.as_str()) {
+        return false;
+    }
     let (serial, len) = {
         let p = (sh.parts_mut)(s);
         let n = p.state.columns.len().min(p.sources.len());

@@ -620,6 +620,14 @@ impl ColumnsState {
         }
     }
 
+    /// Targets column `depth`'s header and reveals it without changing the active column.
+    pub fn target_column(&mut self, depth: usize, look: &Look, tx: &mut Tx) {
+        if depth < self.columns.len() {
+            self.targeted = Some(depth);
+            self.reveal_depth(depth, look, tx);
+        }
+    }
+
     /// Holds column `depth`'s header actions while a menu opened from it is open.
     pub fn hold_target(&mut self, depth: Option<usize>) {
         self.held = depth.filter(|d| *d < self.columns.len());
@@ -836,13 +844,17 @@ impl ColumnsState {
     }
 
     pub(super) fn reveal(&mut self, look: &Look, tx: &mut Tx) {
+        self.reveal_depth(self.active, look, tx);
+    }
+
+    fn reveal_depth(&mut self, depth: usize, look: &Look, tx: &mut Tx) {
         if self.strip.w <= 0.0 || self.columns.is_empty() {
             self.reveal_after_layout = true;
             return;
         }
         self.reveal_after_layout = false;
         let pos = self.strip_feed.get();
-        let (target, asked) = self.glide_to_active(look, tx);
+        let (target, asked) = self.glide_to(depth, look, tx);
         self.recheck = Some(Recheck {
             since: self.now,
             page: pos.drawn[0],
@@ -854,10 +866,14 @@ impl ColumnsState {
     }
 
     fn glide_to_active(&mut self, look: &Look, tx: &mut Tx) -> (f32, bool) {
+        self.glide_to(self.active, look, tx)
+    }
+
+    fn glide_to(&mut self, depth: usize, look: &Look, tx: &mut Tx) -> (f32, bool) {
         let page = self.strip.w;
         let spans = self.spans(look);
-        let active = self.active.min(spans.len() - 1);
-        let (left, right) = spans[active];
+        let target_depth = depth.min(spans.len() - 1);
+        let (left, right) = spans[target_depth];
         let total = spans.last().map_or(0.0, |s| s.1);
         let span = ColumnSpan {
             left,

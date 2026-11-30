@@ -8,11 +8,12 @@ use crate::{
     commands::{Holds, Situation},
 };
 
-/// Whether focus is currently inside the filtered column (its field or its rows).
+/// Whether focus is currently inside the filtered column (its field, header buttons, or rows).
 fn in_filtered_column(app: &App, depth: usize, focused: Option<&str>) -> bool {
     let field = bar(app).field_key();
     focused == Some(field.as_str())
         || (focused == Some(crate::columns::VIEW) && app.columns.active() == depth)
+        || focused.is_some_and(|key| crate::pane_header::is_column_control(app, depth, key))
 }
 
 fn filter_holds_itself_open(app: &App) -> bool {

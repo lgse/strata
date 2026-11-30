@@ -282,6 +282,29 @@ impl Columns {
         self.state.len().min(self.listings.columns.len())
     }
 
+    pub(crate) fn open_count(&self) -> usize {
+        self.open()
+    }
+
+    pub(crate) fn column_key(&self, depth: usize) -> Option<String> {
+        self.state.column_key(depth)
+    }
+
+    pub(crate) fn targeted_depth(&self) -> usize {
+        self.state.targeted()
+    }
+
+    pub(crate) fn target_header(&mut self, depth: usize, look: &Look, tx: &mut Tx) {
+        self.state.target_column(depth, look, tx);
+    }
+
+    /// Makes column `depth` the active column without altering selection, for keyboard return from its header.
+    pub(crate) fn focus_column(&mut self, depth: usize, look: &Look, tx: &mut Tx) {
+        if depth < self.open() {
+            self.state.set_active(depth, look, tx);
+        }
+    }
+
     /// Visible `(depth, EntryId)` pairs across open columns, for external file provider queries.
     pub(crate) fn visible_rows(&self) -> Vec<(usize, EntryId)> {
         let cap = strata_fs::services::file_providers::PATH_LIMIT;

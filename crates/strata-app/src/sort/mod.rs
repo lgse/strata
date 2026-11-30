@@ -17,12 +17,14 @@ use crate::{
     slots::{Frame, Part, Place, Setup},
 };
 
-pub(crate) use controls::{column, direction_and_menu, list_menu, recent_direction};
+pub(crate) use controls::{
+    column, direction_and_menu, direction_enabled, list_menu, recent_direction,
+    recent_direction_enabled,
+};
 
 /// The sort controls' state: the open menu, if any, and the words.
 pub(crate) struct Sort {
     open: Option<Open>,
-    refocus: Option<&'static str>,
     labels: Labels,
 }
 
@@ -35,8 +37,6 @@ struct Open {
     over: Option<Location>,
     /// The shown view's listing as it opened.
     view: Option<&'static str>,
-    /// In Columns, where the keyboard goes when it closes.
-    returns: Option<&'static str>,
     /// Frame clock when a disappearing row queued `tx.focus(SURFACE, false)`, so a same-frame
     /// follow-up poll does not misread the still-focused disappearing row as focus leaving.
     focusing_surface_at: Option<f64>,
@@ -94,8 +94,6 @@ pub(crate) struct Opener {
     pub(crate) depth: usize,
     pub(crate) anchor: String,
     pub(crate) list: bool,
-    /// A Columns column's button, which takes no focus.
-    pub(crate) in_columns: bool,
 }
 
 pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
@@ -116,7 +114,6 @@ pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
         list: opener.list,
         over,
         view,
-        returns: opener.in_columns.then_some(view).flatten(),
         focusing_surface_at: None,
     });
     if let Some(first) = menu::stops(app).first() {
@@ -125,9 +122,7 @@ pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
 }
 
 fn close(app: &mut App) {
-    if let Some(open) = app.sort.open.take() {
-        app.sort.refocus = open.returns;
-    }
+    app.sort.open = None;
 }
 
 /// Whether the menu is open over the column at `depth`, for its button's pressed state.
@@ -139,9 +134,9 @@ fn open_at(app: &App, anchor: &str) -> bool {
 }
 
 impl Sort {
-    /// Whether the sort menu currently holds focus or is handing it back to the view.
+    /// Whether the sort menu currently holds focus.
     pub(crate) fn holds_focus(&self) -> bool {
-        self.open.is_some() || self.refocus.is_some()
+        self.open.is_some()
     }
 }
 
@@ -153,18 +148,12 @@ pub(super) fn focus_surface(app: &mut App, tx: &mut Tx) {
 }
 
 fn follow(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    if let Some(key) = app.sort.refocus.take() {
-        tx.focus_when_shown(key, true);
-        return true;
-    }
     let Some(open) = app.sort.open.as_ref() else {
         return false;
     };
-    // A Columns column's button takes no focus: the view keeps it while the menu opens.
-    let anchor = open.returns.unwrap_or(&open.anchor);
     let focusing_surface = open.focusing_surface_at == Some(clock);
-    let left =
-        !focusing_surface && popover::focus_left(tx, anchor, &menu::stops(app), &[menu::SURFACE]);
+    let left = !focusing_surface
+        && popover::focus_left(tx, &open.anchor, &menu::stops(app), &[menu::SURFACE]);
     let moved =
         shell::view_focus(app) != open.view || app.browser.location_at(open.depth) != open.over;
     if left || moved {
@@ -186,7 +175,6 @@ impl Part for Sort {
     fn new(_: &Setup<'_>) -> Self {
         Self {
             open: None,
-            refocus: None,
             labels: Labels::translated(),
         }
     }

@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-18
 title: "Arrow navigation from file lists to pane/column headers and header keyboard focus (Up, Left/Right, Down, Shift+Tab) are missing"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -68,3 +68,10 @@ Keyboard navigation between file listings and their pane/column headers is missi
 2. Remove `.focusable(false)` from Columns header action buttons (`pane_header/actions.rs`, `filter/mod.rs`, `sort/mod.rs`) so they participate in `Shift+Tab` and keyboard arrow navigation with keyboard-only focus rings.
 3. Implement `Left`/`Right`/`Down` arrow routing across Icons/List pane header controls and Columns column headers (mirroring `sidebar/header.rs`), including `Left` from the leftmost header control into the sidebar and `Down` back to the listing without changing selection.
 4. Add hosted keyboard tests mirroring `arrow-keys-move-focus.jsonl` and `arrow-keys-move-focus-remaining.jsonl`.
+
+## Resolution
+
+- Handled `Intent::Edge(Direction::Up)` in `crates/strata-app/src/single/mod.rs` and `crates/strata-app/src/columns/intents.rs` so `Up` (and `k` when type-to-search is disabled) from row 0 or an empty folder enters the first enabled pane/column header control when no filter is open and `arrow_navigation_scoped` / 10xer mode are off.
+- Removed `.focusable(false).no_focus_ring()` from Columns header action buttons (`pane_header/actions.rs`, `sort/controls.rs`, `filter/mod.rs`, and `strata-components/src/columns/column.rs`), wired `buttons::on_return` / `.press_on_return()` with `.tab_index(-1)` so Columns remains one Tab stop while header buttons participate in keyboard navigation and `Shift+Tab`, kept filtered-column blur logic aware of column header buttons (`filter/blur.rs`), and removed the obsolete non-focusable `in_columns` sort-menu focus workaround (`sort/mod.rs`).
+- Added `crates/strata-app/src/pane_header/nav.rs` for `Left`/`Right`/`Down` arrow routing across enabled pane/column header controls (including stepping across neighboring column headers, entering the sidebar from the leftmost control, and returning via `Down` to the open filter field or listing without altering selection) and `Tab`/`Shift+Tab` routing through Columns listings, open column filter fields, and column header controls, while preserving 10xer mode's `tenxer_header` handling.
+- Added 16 behavioral offscreen tests in `crates/strata-app/src/pane_header/nav/tests.rs`.
