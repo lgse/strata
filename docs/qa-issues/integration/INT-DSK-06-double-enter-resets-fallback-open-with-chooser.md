@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-06
 title: "Double-Enter on a file with no default handler resets/reopens the fallback Open With chooser"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -55,3 +55,8 @@ Pressing `Enter` twice quickly on a file that has no default application handler
 
 - Change the guard in `crates/strata-app/src/open_with/launch.rs:139` to `if app.open_with.open || super::foreign_modal_open(app)` (or `if shell::modal_open(app)`), matching `main`'s `!foreign_modal_visible(&window, None)` check (and also verify the window is still active/visible if needed).
 - Add a unit test in `crates/strata-app/src/open_with/tests.rs` calling `open_location_at` twice on an unassociated file and asserting `app.open_with.opened == 1` and existing search text is preserved.
+
+## Resolution
+
+- Guarded `open_with::launch::show_fallback` and `open_with::menu::target_guard_holds` with `shell::window_on_screen(app)` and `shell::modal_open(app)` (removing `open_with::foreign_modal_open`, which skipped `"open_with"`), matching `main`'s `window.is_visible()` and no-modal-layer checks.
+- Added behavioral regression coverage in `crates/strata-app/src/open_with/tests.rs` (`fallback_chooser_opens_once_on_double_activation_and_preserves_search_input`) verifying single-open on rapid double activation, search query preservation on late fallback completion, blocking while hidden or behind another modal, and normal reopen and explicit Open With behavior.

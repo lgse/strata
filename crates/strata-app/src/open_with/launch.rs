@@ -136,7 +136,7 @@ async fn show_fallback(file: gio::File, content_type: String, later: Later<App>)
     let requires_uris = requires_uri_handlers(std::slice::from_ref(&file));
     let choices = choices_for_type(&history, &content_type, requires_uris);
     later.then(move |app, tx| {
-        if super::foreign_modal_open(app) {
+        if !shell::window_on_screen(app) || shell::modal_open(app) {
             return false;
         }
         super::show_chooser(

@@ -456,7 +456,8 @@ struct TargetGuard {
 fn target_guard_holds(app: &mut App, tx: &Tx, guard: &TargetGuard) -> bool {
     let intact = [
         app.open_with.target_generation.get() == guard.expected,
-        !super::foreign_modal_open(app),
+        shell::window_on_screen(app),
+        !shell::modal_open(app),
         tx.focused() == guard.focus.as_deref(),
         app.browser.active_location() == guard.folder,
     ]

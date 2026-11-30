@@ -151,12 +151,6 @@ impl Part for OpenWith {
         ])];
 }
 
-pub(super) fn foreign_modal_open(app: &App) -> bool {
-    shell::parts(app).active().any(|part| {
-        part.name != "open_with" && matches!((part.keyboard)(app), Some(Holds::Modal { .. }))
-    })
-}
-
 pub(super) fn show_chooser(app: &mut App, spec: ChooserSpec) {
     if apps::uses_portal() {
         let always_ask = matches!(spec.context, OpenWithContext::Explicit);
