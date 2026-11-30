@@ -69,6 +69,20 @@ struct SplashLifecycle {
     card: CardRect,
 }
 
+fn resting_card_rect(frame: &FxFrame<'_>) -> CardRect {
+    let max_fit = frame.height.min(frame.width).max(1.0);
+    let side = (frame.height * 0.64)
+        .min(frame.width * 0.80)
+        .clamp(160.0_f32.min(max_fit), 560.0)
+        .max(1.0);
+    CardRect {
+        x: (frame.width - side) * 0.5,
+        y: (frame.height - side) * 0.5,
+        side,
+        radius: frame.look.round(14.0),
+    }
+}
+
 impl SplashLifecycle {
     fn at(frame: &FxFrame<'_>) -> Self {
         let t = frame.t;
@@ -81,18 +95,15 @@ impl SplashLifecycle {
         let opacity_in = ease_out_cubic(segment(t, 0.0, 0.16));
         let card_opacity = clamp01(opacity_in * (1.0 - exit_e));
 
-        let max_fit = frame.height.min(frame.width).max(1.0);
-        let base = (frame.height * 0.64)
-            .min(frame.width * 0.80)
-            .clamp(160.0_f32.min(max_fit), 560.0);
+        let resting = resting_card_rect(frame);
         let scale = 0.86 + 0.14 * pop;
-        let side = (base * scale).max(1.0);
+        let side = (resting.side * scale).max(1.0);
         let translate_y = 20.0 * (1.0 - rise) - 10.0 * exit_e;
         let card = CardRect {
             x: (frame.width - side) * 0.5,
             y: (frame.height - side) * 0.5 + translate_y,
             side,
-            radius: frame.look.round(14.0),
+            radius: resting.radius,
         };
 
         let plasma_in = ease_out_cubic(segment(t, 0.02, 0.18));
@@ -144,6 +155,12 @@ pub(super) fn build(frame: &FxFrame<'_>, pixels: Option<&Pixels>) -> El {
         root = root.child(electric);
     }
     root
+}
+
+/// Builds the static reduced-motion splash card with no plasma/electric shader layers or motion.
+pub(super) fn build_static(frame: &FxFrame<'_>, pixels: Option<&Pixels>) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .child(splash_card_el(frame, resting_card_rect(frame), 1.0, pixels))
 }
 
 fn ambient_glow(frame: &FxFrame<'_>, life: SplashLifecycle) -> Option<El> {
@@ -210,7 +227,10 @@ fn splash_card(frame: &FxFrame<'_>, life: SplashLifecycle, pixels: Option<&Pixel
     if life.card_opacity <= 0.005 {
         return None;
     }
-    let c = life.card;
+    Some(splash_card_el(frame, life.card, life.card_opacity, pixels))
+}
+
+fn splash_card_el(frame: &FxFrame<'_>, c: CardRect, opacity: f32, pixels: Option<&Pixels>) -> El {
     let mut card = el()
         .key(SPLASH_CARD_KEY)
         .absolute(c.x, c.y)
@@ -223,7 +243,7 @@ fn splash_card(frame: &FxFrame<'_>, life: SplashLifecycle, pixels: Option<&Pixel
             y: 0.0,
             blur: 36.0,
             spread: 2.0,
-            color: frame.accent(0.45 * life.card_opacity),
+            color: frame.accent(0.45 * opacity),
             inset: false,
         })
         .box_shadow(Shadow {
@@ -231,7 +251,7 @@ fn splash_card(frame: &FxFrame<'_>, life: SplashLifecycle, pixels: Option<&Pixel
             y: 0.0,
             blur: 14.0,
             spread: 0.0,
-            color: frame.bright(0.32 * life.card_opacity),
+            color: frame.bright(0.32 * opacity),
             inset: true,
         })
         .a11y_hidden();
@@ -239,7 +259,7 @@ fn splash_card(frame: &FxFrame<'_>, life: SplashLifecycle, pixels: Option<&Pixel
     if let Some(px) = pixels {
         card = card.pixels_fit(px, SurfaceFit::Fit);
     }
-    Some(card.layer_opacity(life.card_opacity))
+    card.layer_opacity(opacity)
 }
 
 struct ArcSpec {

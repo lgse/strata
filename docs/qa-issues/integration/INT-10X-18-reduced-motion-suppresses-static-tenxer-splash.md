@@ -1,7 +1,7 @@
 ---
 id: INT-10X-18
 title: "Reduced-motion / animations-off 10xer splash is completely suppressed instead of appearing statically"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -53,3 +53,7 @@ In `main`, when animations are disabled or system reduced motion is enabled, tog
   - Allow `trigger` and `tick` to run a 1.5 s timer even when `!app.look.animations` (scheduling a single `tx.wake_after(Duration::from_secs_f64(DURATION_SECS - elapsed))` when static instead of 60 fps redraw steps).
   - In `build`, when `!app.look.animations || frame.cx.is_reduced_motion()`, render only the centered static splash artwork card at full opacity (using `plasma_splash::SPLASH_CARD_KEY`, no plasma/electric shader arcs, no scale/translate/fade interpolation) until `elapsed >= DURATION_SECS`.
 - Add an offscreen test in `crates/strata-app/src/tenxer_fx/tests.rs` with animations disabled / reduced motion enabled asserting that `tenxer-plasma-splash-card` mounts on enable and unmounts after 1.5 s.
+
+## Resolution
+
+Updated `crates/strata-app/src/tenxer_fx/mod.rs` and `crates/strata-app/src/tenxer_fx/plasma_splash.rs` so enabling 10xer mode while animations are disabled or reduced motion is active runs a 1.5 s static splash timer (scheduling a single `tx.wake_after` for the remaining duration instead of spinning 60 fps ticks) and mounts only the centered static `tenxer-plasma-splash-card` at full opacity (`1.0`) with zero plasma/electric shader layers and `Transition::none()`. Toggling 10xer mode off mid-display cancels and unmounts it immediately, and normal animated plasma splash behavior remains unchanged. Added offscreen regression coverage in `crates/strata-app/src/tenxer_fx/tests.rs`.
