@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-01
 title: "Enter on an archive in Columns file chooser opens preview instead of selecting the file"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -48,3 +48,7 @@ Pressing `Enter` on a previewable archive (`.zip`, `.skill`, `.7z`, `.tar`, `.ta
 
 - In `crates/strata-app/src/preview/keys.rs:83-87, 117-130`, exclude `ENTER` when `app.chooser.is_active()` (e.g., split `ENTER` from `RIGHT`/`SPACE` or guard `ENTER` on `!app.chooser.is_active()` so `Space`/`Right` can still preview if desired while `Enter` falls through to `Stage::ItemNavigation` → `chooser::confirms_focused`).
 - Add an offscreen chooser regression test in `crates/strata-app/src/chooser/tests.rs` (or `preview/tests.rs`) in Columns mode pressing `Enter` on `archive.zip` and `helper.skill` and asserting the chooser confirms the file path rather than opening archive preview.
+
+## Resolution
+
+Split `ENTER` from `RIGHT`/`SPACE` in `preview-open-archive` (`crates/strata-app/src/preview/keys.rs`) and guarded the `ENTER` trigger on `!app.browser.is_chooser_mode()`. Pressing `Enter` on a previewable archive in Columns file chooser now falls through to `Stage::ItemNavigation` (`chooser::confirms_focused`) to accept the archive file, while `Space`/`Right` still open archive preview in chooser mode and `Enter` still opens archive preview in normal Columns browsing. Added offscreen regression tests in `crates/strata-app/src/chooser/tests.rs`.

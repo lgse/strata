@@ -153,18 +153,43 @@ fn ctrl() -> Mods {
 
 type Chosen = Rc<RefCell<Option<Result<SelectedResult, PortalError>>>>;
 
+struct ChooserRun<'a> {
+    name: &'a str,
+    browser_mode: &'a str,
+    settings_extra: &'a str,
+}
+
 fn run_chooser(
     name: &str,
     settings_extra: &str,
     build_request: impl FnOnce(&std::path::Path) -> (ChooserRequest, Option<PathBuf>),
     body: impl FnOnce(Offscreen, Chosen, tempfile::TempDir),
 ) {
-    in_own_process(&format!("{MODULE}::{name}"), &[], || {
+    run_chooser_with(
+        ChooserRun {
+            name,
+            browser_mode: "list",
+            settings_extra,
+        },
+        build_request,
+        body,
+    );
+}
+
+fn run_chooser_with(
+    run: ChooserRun<'_>,
+    build_request: impl FnOnce(&std::path::Path) -> (ChooserRequest, Option<PathBuf>),
+    body: impl FnOnce(Offscreen, Chosen, tempfile::TempDir),
+) {
+    in_own_process(&format!("{MODULE}::{}", run.name), &[], || {
         let config_file = strata_core::storage::config_directory().join("settings.toml");
         std::fs::create_dir_all(config_file.parent().expect("config dir")).expect("dir");
         std::fs::write(
             config_file,
-            format!("mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\n{settings_extra}"),
+            format!(
+                "mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"{}\"\n{}",
+                run.browser_mode, run.settings_extra
+            ),
         )
         .expect("settings");
         let settings = startup::load_settings();
@@ -686,6 +711,130 @@ fn arrow_scope_shortcut_is_ignored_in_file_chooser() {
             assert!(
                 !contents.contains("arrow_navigation_scoped = true"),
                 "Ctrl+\\ in file chooser must not persist arrow_navigation_scoped to settings.toml"
+            );
+        },
+    );
+}
+
+fn focus_entry_in_view(host: &mut Offscreen, path: &std::path::Path) {
+    let location = Location::local(path);
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        let id = crate::shell::id_of(app, &location);
+        let view = crate::shell::shown_view(app).expect("shown view");
+        (view.rows.select_only)(app, (0, id), tx);
+        crate::shell::publish(app);
+        let key = crate::shell::view_focus(app)
+            .expect("view focus")
+            .to_owned();
+        tx.focus(key, true);
+    });
+    idle(host);
+}
+
+fn finish_uris(host: &mut Offscreen, chosen: &Chosen) -> Vec<String> {
+    assert!(
+        host.run_until(PATIENCE, |_| chosen.borrow().is_some()),
+        "chooser request finishes"
+    );
+    chosen
+        .borrow()
+        .as_ref()
+        .expect("result")
+        .as_ref()
+        .expect("ok")
+        .uris
+        .clone()
+}
+
+/// Minimal empty ZIP archive (22-byte End of Central Directory record).
+const EMPTY_ZIP: &[u8] = b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+
+#[test]
+fn columns_chooser_enter_accepts_archive_while_space_still_previews() {
+    run_chooser_with(
+        ChooserRun {
+            name: "columns_chooser_enter_accepts_archive_while_space_still_previews",
+            browser_mode: "columns",
+            settings_extra: "single_click_previews = false\n",
+        },
+        |dir| {
+            std::fs::write(dir.join("bundle.zip"), EMPTY_ZIP).expect("zip fixture");
+            let kind = ChooserKind::Open {
+                directory: false,
+                multiple: false,
+            };
+            (chooser_request(dir.to_path_buf(), kind, Vec::new()), None)
+        },
+        |mut host, chosen, folder| {
+            let archive = folder.path().join("bundle.zip");
+            focus_entry_in_view(&mut host, &archive);
+
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert_eq!(
+                crate::preview::current_entry(host.app()).map(|e| e.display_name.as_str()),
+                Some("bundle.zip"),
+                "Space still opens archive quick preview in Columns file chooser"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "Space quick preview must not submit the file chooser"
+            );
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                crate::preview::current_entry(host.app()).is_none(),
+                "Escape closes the archive preview"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "Escape closing preview must keep the file chooser open"
+            );
+
+            press(&mut host, Key::Enter, Mods::default());
+            let expected = local_uri(&archive).expect("uri");
+            assert_eq!(
+                finish_uris(&mut host, &chosen),
+                vec![expected],
+                "Enter on a .zip in Columns file chooser accepts the archive file"
+            );
+            assert!(
+                crate::preview::current_entry(host.app()).is_none(),
+                "Enter must not open archive preview in Columns file chooser"
+            );
+        },
+    );
+}
+
+#[test]
+fn columns_chooser_enter_accepts_skill_archive_with_auto_preview_enabled() {
+    run_chooser_with(
+        ChooserRun {
+            name: "columns_chooser_enter_accepts_skill_archive_with_auto_preview_enabled",
+            browser_mode: "columns",
+            settings_extra: "single_click_previews = true\n",
+        },
+        |dir| {
+            std::fs::write(dir.join("helper.skill"), EMPTY_ZIP).expect("skill fixture");
+            let kind = ChooserKind::Open {
+                directory: false,
+                multiple: false,
+            };
+            (chooser_request(dir.to_path_buf(), kind, Vec::new()), None)
+        },
+        |mut host, chosen, folder| {
+            let archive = folder.path().join("helper.skill");
+            focus_entry_in_view(&mut host, &archive);
+
+            press(&mut host, Key::Enter, Mods::default());
+            let expected = local_uri(&archive).expect("uri");
+            assert_eq!(
+                finish_uris(&mut host, &chosen),
+                vec![expected],
+                "Enter on a .skill archive in Columns file chooser accepts the file"
+            );
+            assert!(
+                !crate::preview::owns_focus(host.app()),
+                "Enter must not move focus into the archive preview"
             );
         },
     );
