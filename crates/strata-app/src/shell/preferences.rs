@@ -85,8 +85,20 @@ fn look_context<'a>(
         transparency: window.settings.transparency(),
         animations_allowed: window.animations_allowed,
         window_active: window.active,
+        text_scale: window.text_scale,
         preview,
     }
+}
+
+pub(super) fn set_text_scale_tx(app: &mut App, scale: f32, tx: &mut Tx) -> bool {
+    let scale = crate::theme::sanitize_text_scale(scale);
+    app.window.seen_text_scale.set(scale);
+    if app.window.text_scale.to_bits() == scale.to_bits() {
+        return false;
+    }
+    app.window.text_scale = scale;
+    follow_look_tx(app, tx);
+    true
 }
 
 pub(super) fn desired_window_backdrop(

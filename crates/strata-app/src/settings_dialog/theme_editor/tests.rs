@@ -790,6 +790,7 @@ fn preview_accent_for(host: &Offscreen, preview: &strata_kit::theme::Theme) -> r
                 transparency: shell::transparency(host.app()),
                 animations_allowed: false,
                 window_active: true,
+                text_scale: shell::text_scale(host.app()),
                 preview: Some(preview),
             },
         )

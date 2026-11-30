@@ -4,11 +4,12 @@ use std::{collections::HashSet, ffi::OsStr, fs};
 
 use gio::prelude::*;
 use glib::variant::ToVariant;
-use strata_desktop::settings::{Preferences, settings_path};
+use strata_desktop::settings::{Preferences, TextSize, settings_path};
 use strata_kit::theme::Library;
 
 use super::{
-    SYSTEM_THEME_PAIRS, SystemAppearance, paired_theme_id,
+    DEFAULT_TEXT_SCALE, LookContext, SYSTEM_THEME_PAIRS, SystemAppearance, paired_theme_id,
+    parse_text_scale_preset, sanitize_text_scale,
     system_appearance::{
         ColorScheme, PortalAvailability, PortalReadError, ReadStep, StartupMode,
         classify_legacy_read, classify_read_one, decode_reply_message, parse_read_reply,
@@ -16,7 +17,10 @@ use super::{
     },
 };
 use crate::{
+    App,
+    chooser::source::ChooserFileSource,
     host::offscreen::Offscreen,
+    portal::{ChooserKind, ChooserRequest},
     shell,
     startup::{self, UiThread},
     test_support::{PATIENCE, in_own_process},
@@ -704,6 +708,239 @@ fn override_system_dark_switches_paired_and_unpaired_themes_live() {
             );
             shell::set_system_dark(host.app_mut(), None);
             assert_eq!(resolved_id(&host), "catppuccin-mocha");
+        },
+    );
+}
+
+#[test]
+fn text_scale_sanitization_and_preset_parsing_reject_invalid_values() {
+    for invalid in [
+        0.0_f32,
+        -0.0,
+        -1.0,
+        -0.25,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ] {
+        assert_eq!(
+            sanitize_text_scale(invalid),
+            DEFAULT_TEXT_SCALE,
+            "invalid scale {invalid:?} must fall back to 1.0"
+        );
+    }
+
+    for valid in [0.5_f32, 0.75, 1.0, 1.25, 1.5, 2.0] {
+        assert_eq!(sanitize_text_scale(valid), valid);
+    }
+
+    for (raw, expected) in [
+        ("1.0", Some(1.0)),
+        ("1.25", Some(1.25)),
+        (" 1.5 ", Some(1.5)),
+        ("0.1", Some(0.25)),
+        ("8.0", Some(5.0)),
+        ("", None),
+        ("0", None),
+        ("-1.25", None),
+        ("NaN", None),
+        ("inf", None),
+        ("invalid", None),
+    ] {
+        assert_eq!(
+            parse_text_scale_preset(raw),
+            expected,
+            "preset parse for {raw:?}"
+        );
+    }
+}
+
+#[test]
+fn build_look_applies_text_scale_and_sanitizes_invalid_factors() {
+    with_empty_gnome_schemas(
+        "build_look_applies_text_scale_and_sanitizes_invalid_factors",
+        "mode = \"theme\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let host = Offscreen::new(ui, startup::load_settings());
+            let themes = shell::themes(host.app());
+            let prefs = Preferences::default();
+            let ctx = |text_scale| LookContext {
+                transparency: shell::transparency(host.app()),
+                animations_allowed: true,
+                window_active: true,
+                text_scale,
+                preview: None,
+            };
+
+            let base = themes.build_look(&prefs, ctx(1.0));
+            let scaled_125 = themes.build_look(&prefs, ctx(1.25));
+            let scaled_150 = themes.build_look(&prefs, ctx(1.5));
+
+            assert!(scaled_125.kit.ty.ui.size > base.kit.ty.ui.size);
+            assert!(scaled_150.kit.ty.ui.size > scaled_125.kit.ty.ui.size);
+            assert!(scaled_125.ty.title.size > base.ty.title.size);
+            assert!(scaled_125.icon_size.md > base.icon_size.md);
+            assert!(scaled_150.row.list > base.row.list);
+            assert!(base.kit.metrics.button.is_none());
+            let btn_125 = scaled_125
+                .kit
+                .metrics
+                .button
+                .expect("1.25x text scale scales button metrics");
+            let btn_150 = scaled_150
+                .kit
+                .metrics
+                .button
+                .expect("1.5x text scale scales button metrics");
+            assert!(btn_150.regular.height > btn_125.regular.height);
+
+            // Invalid factors fall back cleanly to 1.0 instead of zeroing or corrupting Look.
+            for invalid in [0.0_f32, -1.0, f32::NAN, f32::INFINITY] {
+                let fallback = themes.build_look(&prefs, ctx(invalid));
+                assert_eq!(fallback.kit.ty.ui.size, base.kit.ty.ui.size);
+                assert_eq!(fallback.icon_size, base.icon_size);
+                assert_eq!(fallback.row, base.row);
+                assert_eq!(fallback.kit.metrics.button, base.kit.metrics.button);
+            }
+
+            // Desktop text scaling composes with Strata's own text_size preference.
+            let larger_prefs = Preferences {
+                text_size: TextSize::new(16),
+                ..prefs
+            };
+            let larger_base = themes.build_look(&larger_prefs, ctx(1.0));
+            let larger_scaled = themes.build_look(&larger_prefs, ctx(1.25));
+            assert!(larger_scaled.kit.ty.ui.size > larger_base.kit.ty.ui.size);
+        },
+    );
+}
+
+fn chooser_host(ui: UiThread, settings: crate::settings::Saved) -> Offscreen {
+    let request = ChooserRequest {
+        token: "text-scale-test".into(),
+        title: "Choose".into(),
+        accept_label: "Open".into(),
+        modal: true,
+        parent: None,
+        parent_size_hint: None,
+        initial_directory: std::env::temp_dir(),
+        kind: ChooserKind::Open {
+            multiple: false,
+            directory: false,
+        },
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+    };
+    let app = App::new_chooser(
+        &ui,
+        settings,
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(|_| {}),
+        ),
+    );
+    Offscreen::from_app(ui, app, (1200.0, 800.0))
+}
+
+#[test]
+fn system_text_scale_updates_look_live_across_browser_and_chooser_windows() {
+    with_empty_gnome_schemas(
+        "system_text_scale_updates_look_live_across_browser_and_chooser_windows",
+        "mode = \"theme\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut browser = Offscreen::new(ui, startup::load_settings());
+            let mut chooser = chooser_host(ui, shell::share_settings(browser.app()));
+            let base_ui = browser.app().look.kit.ty.ui.size;
+            let base_icon = browser.app().look.icon_size.md;
+
+            for host in [&mut browser, &mut chooser] {
+                host.turn();
+                assert_eq!(shell::text_scale(host.app()), 1.0);
+
+                host.runtime().set_system_text_scale(1.25);
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        shell::text_scale(h.app()) == 1.25
+                            && h.app().look.kit.ty.ui.size > base_ui
+                            && h.app().look.icon_size.md > base_icon
+                            && h.app().look.kit.metrics.button.is_some()
+                    }),
+                    "1.25x system text scale propagates into Look live"
+                );
+            }
+
+            let ui_at_125 = browser.app().look.kit.ty.ui.size;
+
+            // Preference rebuilds preserve the active desktop text_scale and compose with text_size.
+            browser.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| s.text_size = TextSize::new(16));
+                shell::follow_look_tx(app, tx);
+            });
+            assert_eq!(shell::text_scale(browser.app()), 1.25);
+            assert!(browser.app().look.kit.ty.ui.size > ui_at_125);
+
+            // Reset text_size and scale back down to 1.0 live.
+            browser.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| s.text_size = TextSize::default());
+                shell::follow_look_tx(app, tx);
+            });
+            browser.runtime().set_system_text_scale(1.0);
+            assert!(browser.run_until(PATIENCE, |h| {
+                shell::text_scale(h.app()) == 1.0
+                    && h.app().look.kit.ty.ui.size == base_ui
+                    && h.app().look.icon_size.md == base_icon
+                    && h.app().look.kit.metrics.button.is_none()
+            }));
+        },
+    );
+}
+
+#[test]
+fn rune_text_scale_env_preset_applies_on_first_frame() {
+    let empty_schemas = tempfile::tempdir().expect("empty schema dir");
+    let empty = empty_schemas.path().as_os_str();
+    in_own_process(
+        &format!("{MODULE}::rune_text_scale_env_preset_applies_on_first_frame"),
+        &[
+            ("GSETTINGS_SCHEMA_DIR", empty),
+            ("XDG_DATA_DIRS", empty),
+            ("GSETTINGS_BACKEND", OsStr::new("memory")),
+            ("RUNE_TEXT_SCALE", OsStr::new("1.25")),
+        ],
+        || {
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            fs::write(&path, "mode = \"theme\"\ntheme = \"onedark-dark\"\n")
+                .expect("write settings");
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let expected = shell::themes(host.app()).build_look(
+                shell::preferences(host.app()),
+                LookContext {
+                    transparency: shell::transparency(host.app()),
+                    animations_allowed: true,
+                    window_active: true,
+                    text_scale: 1.25,
+                    preview: None,
+                },
+            );
+
+            assert_eq!(shell::text_scale(host.app()), 1.25);
+            assert_eq!(host.runtime().system_text_scale(), 1.25);
+            assert_eq!(host.app().look.kit.ty.ui.size, expected.kit.ty.ui.size);
+            assert_eq!(host.app().look.icon_size, expected.icon_size);
+            assert!(host.app().look.kit.metrics.button.is_some());
+
+            // Frame 0 stays at 1.25 with no redundant text-scale update queued.
+            host.turn();
+            assert_eq!(shell::text_scale(host.app()), 1.25);
+            assert_eq!(host.app().look.kit.ty.ui.size, expected.kit.ty.ui.size);
         },
     );
 }

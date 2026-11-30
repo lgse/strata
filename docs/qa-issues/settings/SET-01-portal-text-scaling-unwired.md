@@ -1,7 +1,7 @@
 ---
 id: SET-01
 title: "Desktop text scaling (`text-scaling-factor`) is unwired in `strata-app`"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -56,3 +56,12 @@ consolidated_ids: [BRW-VIEW-23]
 2. Add `text_scale: f32` to `LookContext` (`crates/strata-app/src/theme.rs:105-110`) and store the active factor on `App` / `WindowState`, passing it into `LookParams.text_scale` in `ThemeEngine::build_look()`.
 3. Multiply `ResponsiveLayout`'s scale factor (`crates/strata-app/src/settings_dialog/responsive.rs:52-54`) by `text_scale` so Settings compact breakpoints respond accurately when desktop scaling is increased.
 4. Add unit tests for valid/invalid factors (`0.0`, `-1.0`, `NaN`, `1.25`, `1.5`), live updates across normal/D-Bus/`--portal` windows, and a headless `--rune` verification using `RUNE_TEXT_SCALE=1.25`.
+
+## Resolution
+
+Wired Rune `81d3d067`'s `Cx::system_text_scale()` into `strata-app`:
+
+- Added `sanitize_text_scale` (`scale.is_finite() && scale > 0.0`, fallback `1.0`), `parse_text_scale_preset` / `initial_text_scale` (honoring `RUNE_TEXT_SCALE` from frame 0), and `LookContext::text_scale` in `crates/strata-app/src/theme.rs`, passing the sanitized factor into `LookParams::text_scale` in `ThemeEngine::build_look()`.
+- Stored the active `text_scale` on `shell::Window`, synced live changes from `Cx::system_text_scale()` inside `shell::view` via `sync_text_scale_from_cx` (waking every registered browser, D-Bus, floating chooser, and `--portal` chooser window to rebuild `Look` via `follow_look_tx`), and exposed `shell::text_scale(app)`.
+- Updated `ResponsiveLayout::for_app` and `ResponsiveLayout::from_dimensions` (`crates/strata-app/src/settings_dialog/responsive.rs`) to scale Settings dialog breakpoints using `strata_kit::typography::root_px` / `factor` with `text_scale`.
+- Added behavioral and offscreen hosted tests in `crates/strata-app/src/theme/tests.rs` and `crates/strata-app/src/settings_dialog/responsive/tests.rs`.

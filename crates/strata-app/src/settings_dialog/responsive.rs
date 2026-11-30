@@ -36,21 +36,27 @@ impl ResponsiveLayout {
     pub(super) fn for_app(app: &App) -> Self {
         let margin = app.look.space.xxl;
         let text_size = shell::preferences(app).text_size;
+        let text_scale = shell::text_scale(app);
         let window_width = app.window_size().map(|(w, _)| w);
-        Self::from_dimensions(window_width, margin, text_size)
+        Self::from_dimensions(window_width, margin, text_size, text_scale)
     }
 
     pub(super) fn from_dimensions(
         window_width: Option<i32>,
         margin: f32,
         text_size: TextSize,
+        text_scale: f32,
     ) -> Self {
         let dialog_width = match window_width {
             Some(width) => ((width as f32) - margin * 2.0).clamp(1.0, DIALOG_WIDTH),
             None => DIALOG_WIDTH,
         };
-        let scale =
-            (text_size.root_font_px() as f32 / TextSize::DEFAULT.root_font_px() as f32).max(0.1);
+        let text_size_px = u16::try_from(text_size.root_font_px()).unwrap_or(u16::MAX);
+        let root_px = strata_kit::typography::root_px(
+            text_size_px,
+            crate::theme::sanitize_text_scale(text_scale),
+        );
+        let scale = strata_kit::typography::factor(root_px).max(0.1);
         let logical_width = dialog_width / scale;
         Self {
             dialog_width,
@@ -86,3 +92,6 @@ impl ResponsiveLayout {
         (self.dialog_width - self.rail_width() - pad_x * 2.0).max(240.0)
     }
 }
+
+#[cfg(test)]
+mod tests;
