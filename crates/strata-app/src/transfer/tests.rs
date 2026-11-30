@@ -29,6 +29,8 @@ use crate::{
 
 const MODULE: &str = "transfer::tests";
 
+mod deletion_dock;
+
 fn ctrl() -> Mods {
     Mods {
         ctrl: true,

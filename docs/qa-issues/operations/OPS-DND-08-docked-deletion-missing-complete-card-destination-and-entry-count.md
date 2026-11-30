@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-08
 title: "Docked deletion cards omit Deletion complete card, destination labels, and N items deleted progress"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -62,3 +62,13 @@ Four deletion-progress behaviors from `main` are missing or broken on `strata-ne
 3. Update `removal_sample` to leave footer left status empty for normal item-count deletions while keeping the bar's accessible description accurate.
 4. In `on_removal_finished`, call `dock.complete(tracked.op_id, tr("Deletion complete"), tx)` for docked deletions (retaining `dock.remove` for dialog/restoration finishes).
 5. Add unit/offscreen tests in `crates/strata-app/src/transfer/tests.rs` covering all four behaviors.
+
+## Resolution
+
+Restored full deletion-progress dock parity with `main`:
+
+- Handled `BrowserEvent::DeletionEntriesRemoved { removed }` in both `transfer.rs::queue_removal_event` and `transfer/dock.rs::on_background_event`, pulsing with `Progress::Count(removed)` and localized `"%{items} deleted"` status for single-item deletions while ignoring updates when `total_items > 1`, restoring, or cancelling.
+- Captured `destination` and `destination_description` in `StartedRemoval::capture` and populated `OpSpec.destination` / `OpSpec.destination_description` in `on_removal_started` (`"→ Trash"`, `"Permanent deletion"`, `"Deletion without Trash"`).
+- Updated `removal_sample` to omit the redundant `"N / M items"` footer status on normal item-count deletions while keeping the progress bar's value and percentage intact.
+- Updated `on_removal_finished` to call `dock.complete(tracked.op_id, tr("Deletion complete"), tx)` for successful docked deletions (retaining `dock.remove` for fast unrevealed, unsuccessful, failed, cancelled, dialog, and restoration finishes), and restored `"Deletion complete"` in all 13 locale catalogs.
+- Added offscreen behavioral tests in `crates/strata-app/src/transfer/tests/deletion_dock.rs`.
