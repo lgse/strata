@@ -151,6 +151,7 @@ pub(super) enum Finding {
     AudioOutput {
         sink: String,
     },
+    NoAudioOutput,
     NoRawConverter,
     LanguagesInstalled,
     LanguagesMissing,
@@ -442,21 +443,29 @@ pub(super) fn media_previews(
     sample_check(id, read)
 }
 
-pub(super) fn audio_playback(backend: AudioBackend) -> Check {
-    match backend {
-        AudioBackend::PulseAudio => Check::passed(
-            CheckId::AudioPlayback,
+pub(super) fn audio_playback(result: Result<AudioBackend, String>) -> Check {
+    let id = CheckId::AudioPlayback;
+    match result {
+        Ok(AudioBackend::PulseAudio) => Check::passed(
+            id,
             Finding::AudioOutput {
                 sink: "PulseAudio".to_owned(),
             },
         ),
-        AudioBackend::Alsa => Check::passed(
-            CheckId::AudioPlayback,
+        Ok(AudioBackend::Alsa) => Check::passed(
+            id,
             Finding::AudioOutput {
                 sink: "ALSA".to_owned(),
             },
         ),
-        _ => Check::not_run(CheckId::AudioPlayback),
+        Ok(AudioBackend::Silent) => Check::problem(id, Finding::NoAudioOutput),
+        Ok(other) => Check::passed(
+            id,
+            Finding::AudioOutput {
+                sink: format!("{other:?}"),
+            },
+        ),
+        Err(detail) => Check::problem(id, Finding::NoAudioOutput).with_detail(detail),
     }
 }
 

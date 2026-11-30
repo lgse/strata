@@ -1,7 +1,7 @@
 ---
 id: SET-20
 title: "Diagnostics Audio playback check reports Warning (\"This check couldn't run.\") instead of Problem when no audio sink is available"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -70,3 +70,7 @@ When PulseAudio, PipeWire, and ALSA are unavailable so audio playback genuinely 
 1. Change `probe_audio_backend()` in `crates/strata-app/src/settings_dialog/diagnostics/runner.rs:215-223` to return `Result<rune::AudioBackend, String>` preserving `error.to_string()`.
 2. Update `audio_playback()` in `crates/strata-app/src/settings_dialog/diagnostics/checks.rs:445-461` (and `Finding` in `format.rs`) to emit `Check::problem(CheckId::AudioPlayback, ...)` with a localized finding message and the error detail on `Err(detail)` or `Ok(AudioBackend::Silent)`.
 3. Add unit tests in `settings_dialog::diagnostics` covering `Ok(PulseAudio)`, `Ok(Alsa)`, `Ok(Silent)`, and `Err(detail)` outcomes.
+
+## Resolution
+
+Updated `probe_audio_backend()` in `crates/strata-app/src/settings_dialog/diagnostics/runner.rs` to return `Result<rune::AudioBackend, String>` preserving the `AudioOutput::open()` error text, and updated `audio_playback()` in `checks.rs` plus `Finding::NoAudioOutput` in `format.rs` (localized across all 13 catalogs in `data/locales/`) to report `Status::Problem` ("No audio output is available.") with the error detail attached when audio output cannot be opened or resolves to `AudioBackend::Silent`. Added unit test coverage for `PulseAudio`, `Alsa`, `Silent`, and error detail formatting in `crates/strata-app/src/settings_dialog/diagnostics/tests.rs`.

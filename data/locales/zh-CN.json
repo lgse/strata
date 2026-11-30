@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "已成功处理示例文件。",
   "A sample file couldn't be processed.": "无法处理示例文件。",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "未安装 ffmpegthumbnailer，视频缩略图将使用 FFmpeg 生成，加载速度较慢。",
+  "No audio output is available.": "没有可用的音频输出。",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "找不到 RAW 转换工具，RAW 照片只能显示内嵌预览。",
   "Language definitions are installed.": "已安装语言定义。",
   "No language definitions were found, so code previews show plain text.": "找不到语言定义，代码预览将显示为纯文本。",

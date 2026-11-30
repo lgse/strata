@@ -212,14 +212,13 @@ fn system_checks(sender: &Sender<Check>) {
     send(session_service(CheckId::SecretService, session.as_ref()));
 }
 
-fn probe_audio_backend() -> rune::AudioBackend {
+fn probe_audio_backend() -> Result<rune::AudioBackend, String> {
     let spec = rune::AudioOutputSpec::new(rune::SampleFormat::I16, 48_000, 2)
         .app_name("Strata")
         .stream_name("Diagnostics");
-    match rune::AudioOutput::open(spec) {
-        Ok(output) => output.backend(),
-        Err(_) => rune::AudioBackend::Silent,
-    }
+    rune::AudioOutput::open(spec)
+        .map(|output| output.backend())
+        .map_err(|error| error.to_string())
 }
 
 fn network_checks(sender: &Sender<Check>) {

@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "Образец файла успешно обработан.",
   "A sample file couldn't be processed.": "Не удалось обработать образец файла.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer не установлен, поэтому миниатюры видео создаются с помощью FFmpeg и загружаются медленнее.",
+  "No audio output is available.": "Вывод звука недоступен.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "Конвертер RAW не найден, поэтому для фотографий RAW показывается только встроенное превью.",
   "Language definitions are installed.": "Определения языков установлены.",
   "No language definitions were found, so code previews show plain text.": "Определения языков не найдены, поэтому код в предпросмотре отображается как обычный текст.",

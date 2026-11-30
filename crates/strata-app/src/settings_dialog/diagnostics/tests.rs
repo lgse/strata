@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::Path,
     rc::Rc,
     sync::{Arc, Mutex, mpsc::Sender},
@@ -361,23 +361,93 @@ fn install_hints_and_check_evaluators_match_expected_outcomes() {
         Status::Warning
     );
     assert_eq!(
-        checks::audio_playback(rune::AudioBackend::PulseAudio).finding,
+        checks::audio_playback(Ok(rune::AudioBackend::PulseAudio)).finding,
         Finding::AudioOutput {
             sink: "PulseAudio".into(),
         }
     );
     assert_eq!(
-        checks::audio_playback(rune::AudioBackend::Alsa).finding,
+        checks::audio_playback(Ok(rune::AudioBackend::Alsa)).finding,
         Finding::AudioOutput {
             sink: "ALSA".into(),
         }
     );
     assert_eq!(
-        checks::audio_playback(rune::AudioBackend::Silent).status,
-        Status::Warning
+        checks::audio_playback(Ok(rune::AudioBackend::Silent)).status,
+        Status::Problem
     );
     assert_eq!(
         checks::custom_actions(0, Vec::new(), Vec::new()).finding,
         Finding::NoActions
+    );
+}
+
+#[test]
+fn audio_playback_reports_problem_and_preserves_error_detail() {
+    let pulse = checks::audio_playback(Ok(rune::AudioBackend::PulseAudio));
+    assert_eq!(pulse.status, Status::Passed);
+    assert_eq!(
+        pulse.finding,
+        Finding::AudioOutput {
+            sink: "PulseAudio".into(),
+        }
+    );
+    assert_eq!(pulse.detail, None);
+    assert_eq!(format::message(&pulse), "Audio plays through PulseAudio.");
+
+    let alsa = checks::audio_playback(Ok(rune::AudioBackend::Alsa));
+    assert_eq!(alsa.status, Status::Passed);
+    assert_eq!(
+        alsa.finding,
+        Finding::AudioOutput {
+            sink: "ALSA".into(),
+        }
+    );
+    assert_eq!(alsa.detail, None);
+    assert_eq!(format::message(&alsa), "Audio plays through ALSA.");
+
+    let silent = checks::audio_playback(Ok(rune::AudioBackend::Silent));
+    assert_eq!(silent.status, Status::Problem);
+    assert_eq!(silent.finding, Finding::NoAudioOutput);
+    assert_eq!(silent.detail, None);
+    assert_eq!(
+        format::message(&silent),
+        tr("No audio output is available.")
+    );
+    let silent_report = format::report(
+        &[],
+        &HashMap::from([(CheckId::AudioPlayback, silent)]),
+        None,
+    );
+    assert!(
+        silent_report.contains("[Problem] Audio playback: No audio output is available."),
+        "{silent_report}"
+    );
+    assert!(
+        !silent_report.contains("\n    "),
+        "Silent backend adds no spurious detail line:\n{silent_report}"
+    );
+
+    let error_detail =
+        "couldn't open audio output: PulseAudio: connection refused; ALSA: no device";
+    let failed = checks::audio_playback(Err(error_detail.to_owned()));
+    assert_eq!(failed.status, Status::Problem);
+    assert_eq!(failed.finding, Finding::NoAudioOutput);
+    assert_eq!(failed.detail.as_deref(), Some(error_detail));
+    assert_eq!(
+        format::message(&failed),
+        tr("No audio output is available.")
+    );
+    assert_eq!(format::detail(&failed).as_deref(), Some(error_detail));
+    let failed_report = format::report(
+        &[],
+        &HashMap::from([(CheckId::AudioPlayback, failed)]),
+        None,
+    );
+    assert!(
+        failed_report.contains(&format!(
+            "[Problem] Audio playback: No audio output is available.\n    {error_detail}"
+        )),
+        "{failed_report}"
     );
 }

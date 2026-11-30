@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "サンプルファイルを正しく処理できました。",
   "A sample file couldn't be processed.": "サンプルファイルを処理できませんでした。",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer がインストールされていないため、動画のサムネイルは FFmpeg で作成され、読み込みが遅くなります。",
+  "No audio output is available.": "音声出力が利用できません。",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "RAW 変換ツールが見つからないため、RAW 写真は埋め込みプレビューのみ表示されます。",
   "Language definitions are installed.": "言語定義がインストールされています。",
   "No language definitions were found, so code previews show plain text.": "言語定義が見つからないため、コードのプレビューはプレーンテキストで表示されます。",

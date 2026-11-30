@@ -1308,6 +1308,7 @@
   "A sample file was processed correctly.": "範例檔案已正確處理。",
   "A sample file couldn't be processed.": "無法處理範例檔案。",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "尚未安裝 ffmpegthumbnailer，因此影片縮圖使用 FFmpeg，載入速度較慢。",
+  "No audio output is available.": "沒有可用的音訊輸出。",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "找不到 RAW 轉換器，因此 RAW 照片僅顯示嵌入的預覽。",
   "Language definitions are installed.": "語言定義已安裝。",
   "No language definitions were found, so code previews show plain text.": "找不到語言定義，因此程式碼預覽顯示純文字。",

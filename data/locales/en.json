@@ -1333,6 +1333,7 @@
   "A sample file was processed correctly.": "A sample file was processed correctly.",
   "A sample file couldn't be processed.": "A sample file couldn't be processed.",
   "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.": "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly.",
+  "No audio output is available.": "No audio output is available.",
   "No RAW converter was found, so RAW photos show only their embedded preview.": "No RAW converter was found, so RAW photos show only their embedded preview.",
   "Language definitions are installed.": "Language definitions are installed.",
   "No language definitions were found, so code previews show plain text.": "No language definitions were found, so code previews show plain text.",
