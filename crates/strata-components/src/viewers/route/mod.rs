@@ -18,8 +18,8 @@ use crate::viewers::viewport::{Interaction, Viewport, ViewportState};
 
 pub use plot::PROFILE_HEIGHT;
 pub use state::{
-    PLAYBACK_SECONDS, Plot, RouteCommand, RouteData, RouteLabels, RouteState, Seek, TEXT_INTERVAL,
-    Units,
+    MAX_TICK_DT, PLAYBACK_SECONDS, Plot, RouteCommand, RouteData, RouteLabels, RouteState, Seek,
+    TEXT_INTERVAL, Units,
 };
 pub use trace::RouteSample;
 

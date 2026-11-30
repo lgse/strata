@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 
+use rune::Tx;
+
 use super::trace::{at_distance, nearest, profile_distance, profile_x};
-use super::{RouteCommand, RouteData, RouteLabels, RouteSample, RouteState, Seek, Units};
+use super::{
+    MAX_TICK_DT, PLAYBACK_SECONDS, RouteCommand, RouteData, RouteLabels, RouteSample, RouteState,
+    Seek, Units,
+};
 
 fn sample(
     x: f32,
@@ -192,6 +197,81 @@ fn a_route_of_zero_length_takes_no_play() {
     assert!(!st.command(RouteCommand::PlayPause));
     st.toggle();
     assert!(!st.playing());
+}
+
+#[test]
+fn frame_stall_clamps_playback_step_and_resumes_to_end() {
+    let mut st = straight();
+    let total = st.data().distance_m;
+    let mut tx = Tx::default();
+
+    st.toggle();
+    assert!(st.playing());
+    st.tick(1.0, &mut tx);
+    assert_eq!(st.distance(), 0.0);
+
+    // A 60 s frame stall must clamp to a single MAX_TICK_DT step and keep playing.
+    st.tick(61.0, &mut tx);
+    let max_step = MAX_TICK_DT / PLAYBACK_SECONDS * total;
+    assert!(st.playing(), "long stall must not jump to end and pause");
+    assert!(
+        (st.distance() - max_step).abs() < 1e-6,
+        "expected clamped step {max_step}, got {}",
+        st.distance()
+    );
+
+    // Subsequent normal 60 Hz ticks continue smoothly and pause cleanly at the end.
+    let mut now = 61.0;
+    let frame_dt = 1.0 / 60.0;
+    let after_stall = st.distance();
+    now += frame_dt;
+    st.tick(now, &mut tx);
+    assert!(st.playing());
+    assert!(
+        st.distance() > after_stall,
+        "normal tick after stall must continue advancing"
+    );
+
+    for _ in 0..1_000 {
+        if !st.playing() {
+            break;
+        }
+        now += frame_dt;
+        st.tick(now, &mut tx);
+    }
+    assert!(!st.playing(), "playback must pause once it reaches the end");
+    assert_eq!(st.distance(), total);
+}
+
+#[test]
+fn backward_and_non_finite_ticks_do_not_corrupt_playback() {
+    let mut st = straight();
+    let total = st.data().distance_m;
+    let mut tx = Tx::default();
+
+    st.toggle();
+    st.tick(10.0, &mut tx);
+    st.tick(10.1, &mut tx);
+    let expected = 0.1 / PLAYBACK_SECONDS * total;
+    assert!((st.distance() - expected).abs() < 1e-6);
+
+    // Backward clock jump must neither rewind distance nor stop playback.
+    st.tick(5.0, &mut tx);
+    assert!(st.playing());
+    assert!((st.distance() - expected).abs() < 1e-6);
+
+    // Non-finite timestamps must be ignored without poisoning last_tick or distance.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        st.tick(bad, &mut tx);
+        assert!(st.playing());
+        assert!(st.distance().is_finite());
+        assert!((st.distance() - expected).abs() < 1e-6);
+    }
+
+    // Normal forward progress resumes from the last valid timestamp (5.0).
+    st.tick(5.1, &mut tx);
+    assert!(st.playing());
+    assert!((st.distance() - expected * 2.0).abs() < 1e-6);
 }
 
 // The element, in a runtime.
