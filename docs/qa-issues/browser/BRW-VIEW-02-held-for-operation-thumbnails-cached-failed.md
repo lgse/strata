@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-02
 title: "Thumbnails stopped by HELD_FOR_OPERATION are cached as failed for 30 s and never requeued"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -49,3 +49,10 @@ When a thumbnail render is rejected with `strata_core::file_activity::HELD_FOR_O
 - In `crates/strata-app/src/thumbnails/mod.rs:made()`, return `Outcome::Stopped.into()` when `error == strata_core::file_activity::HELD_FOR_OPERATION` (avoiding the 30 s failure cache in `ThumbnailStore`).
 - Subscribe to `strata_core::file_activity::observe` during window/shell initialization so that on `Notice::Lifted(_)` each affected window calls `window.thumbnails_mut().requeue_stopped()` and pumps visible thumbnail requests.
 - Port `main`'s `a_thumbnail_released_by_an_operation_is_not_remembered_as_failed` unit test (`src/ui/thumbnail/tests.rs:250-338`) into `crates/strata-app/src/thumbnails/tests.rs`.
+
+## Resolution
+
+- Mapped `strata_core::file_activity::HELD_FOR_OPERATION` errors in `crates/strata-app/src/thumbnails/mod.rs` (`made` and `render_camera`) to `Outcome::Stopped` instead of `Outcome::Failed`, avoiding the 30-second failure cache.
+- Added `thumbnails::watch_operations` in `crates/strata-app/src/thumbnails/viewer.rs`, attached per window in `crates/strata-app/src/shell.rs`, subscribing to `file_activity::Notice::Lifted(_)` to call `ThumbnailStore::requeue_stopped()`, schedule a zero-delay wake (`tx.wake_after(Duration::ZERO)`), and wake pending window queues.
+- Handled the race where an `Outcome::Stopped` result arrives after the operation fence has already lifted (`!file_activity::is_releasing()`) by immediately requeuing and scheduling a wake in `Viewer::complete`.
+- Added unit and hosted offscreen regression tests in `crates/strata-app/src/thumbnails/tests.rs`.

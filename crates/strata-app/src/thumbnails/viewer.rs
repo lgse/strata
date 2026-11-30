@@ -1,18 +1,44 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use rune::Tx;
 use strata_components::{
     contract::EntryId,
-    thumbnails::{Outcome, Request, ThumbnailStore, Ticket, ViewerId},
+    thumbnails::{Landed, Outcome, Request, ThumbnailStore, Ticket, ViewerId},
 };
-use strata_core::model::{Location, MetadataValue};
+use strata_core::{
+    file_activity,
+    model::{Location, MetadataValue},
+};
 use strata_fs::services::MetadataUpdate;
 use strata_preview::sandbox::{Cancellation, metadata::MediaMetadata};
 
 use super::{Job, Made, Target, room, submit, target};
 use crate::{App, slots::Later};
+
+/// Requeues thumbnails stopped by a file operation when its fence lifts.
+pub(crate) fn watch_operations(later: &Later<App>) -> file_activity::Subscription {
+    let weak = later.downgrade();
+    file_activity::observe(move |notice| {
+        if !matches!(notice, file_activity::Notice::Lifted(_)) {
+            return;
+        }
+        let Some(later) = weak.upgrade() else {
+            return;
+        };
+        later.then(|app: &mut App, tx: &mut Tx| {
+            let store = app.window.thumbnails_mut();
+            if store.stats().stopped == 0 {
+                return false;
+            }
+            store.requeue_stopped();
+            tx.wake_after(Duration::ZERO);
+            false
+        });
+        crate::host::queues::wake_pending();
+    })
+}
 
 /// What a view's own state and the window's store are, borrowed together.
 pub(crate) type Parts = fn(&mut App) -> (&mut Viewer, &mut ThumbnailStore);
@@ -114,9 +140,15 @@ impl Viewer {
                 later.then(move |app: &mut App, tx: &mut Tx| {
                     let (viewer, store) = parts(app);
                     let locate = viewer.locate;
-                    let landed = viewer.finish(store, (sent.ticket, made.outcome), tx.clock());
-                    if let (true, Some(metadata)) = (landed, made.metadata) {
-                        publish(app, locate, &sent, &metadata);
+                    if let Some(requeued) =
+                        viewer.complete(store, (sent.ticket, made.outcome), tx.clock())
+                    {
+                        if requeued {
+                            tx.wake_after(Duration::ZERO);
+                        }
+                        if let Some(metadata) = made.metadata {
+                            publish(app, locate, &sent, &metadata);
+                        }
                     }
                     false
                 });
@@ -124,17 +156,29 @@ impl Viewer {
         });
     }
 
-    pub(crate) fn finish(
+    fn complete(
         &mut self,
         store: &mut ThumbnailStore,
         (ticket, outcome): (Ticket, Outcome),
         now: f64,
-    ) -> bool {
-        if self.pending.remove(&ticket).is_none() {
-            return false;
+    ) -> Option<bool> {
+        self.pending.remove(&ticket)?;
+        let landed = store.complete(ticket, outcome, now);
+        let requeued = landed == Landed::Stopped && !file_activity::is_releasing();
+        if requeued {
+            store.requeue_stopped();
         }
-        let _ = store.complete(ticket, outcome, now);
-        true
+        Some(requeued)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish(
+        &mut self,
+        store: &mut ThumbnailStore,
+        result: (Ticket, Outcome),
+        now: f64,
+    ) -> bool {
+        self.complete(store, result, now).is_some()
     }
 }
 
