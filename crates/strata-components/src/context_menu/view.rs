@@ -4,12 +4,14 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Align, El, Key, KeyEvent, Mods, Side, TextStyle, Tx, col, el, icon, row, text};
+use rune::{
+    Align, El, Key, KeyEvent, Mods, Side, SurfaceFit, TextStyle, Tx, col, el, icon, row, text,
+};
 use rune_kit::{Palette, Placement, popover};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
-use super::model::{Item, Section};
+use super::model::{Item, MenuIcon, Section};
 use crate::contract::Point;
 use crate::location_bar::elide_middle;
 use crate::scroll::{Bar, BarLook, anchor};
@@ -33,6 +35,10 @@ const ROW_GAP: f32 = 8.0;
 /// List padding inside the menu frame, in points.
 const LIST_PAD: f32 = 2.0;
 const ICON_SIZE: f32 = 15.0;
+/// Section heading icon size, in points.
+const HEADING_ICON_SIZE: f32 = 14.0;
+/// Gap between a section heading's icon and label, in points.
+const HEADING_ICON_GAP: f32 = 6.0;
 /// Trailing submenu chevron size, in points.
 const CHEVRON_SIZE: f32 = 14.0;
 /// Trailing check indicator slot size, in points.
@@ -421,7 +427,12 @@ impl<S: 'static> Render<'_, S> {
             }
             if let Some(label) = &section.label {
                 let label_key = format!("{}-label-section-{sec_token}", spec.prefix);
-                list = list.child(label_row(self.look, label_key, label.clone()));
+                list = list.child(label_row(
+                    self.look,
+                    label_key,
+                    label.clone(),
+                    section.icon.as_ref(),
+                ));
             }
             for item in &section.items {
                 let item_key = item_row_key(spec.prefix, &mut item_tokens, item.action.as_ref());
@@ -563,6 +574,7 @@ fn header_entries(look: &Look, prefix: &str, header: &[String], has_body: bool) 
             look,
             format!("{prefix}-header-{index}"),
             shown(line).into_owned(),
+            None,
         ));
     }
     if !header.is_empty() && has_body {
@@ -666,11 +678,15 @@ fn item_content(look: &Look, item: &Item, danger: bool, has_icons: bool) -> El {
 
 fn leading_icon(look: &Look, item: &Item, danger: bool) -> El {
     let c = &look.kit.c;
-    match item.icon {
-        Some(name) => {
+    match &item.icon {
+        Some(MenuIcon::Named(name)) => {
             let color = if danger { c.danger.fg } else { c.icon_accent };
-            icon(look.icon(name), ICON_SIZE).key("icon").color(color)
+            icon(look.icon(*name), ICON_SIZE).key("icon").color(color)
         }
+        Some(MenuIcon::Pixels(pixels)) => el()
+            .key("icon")
+            .size(ICON_SIZE, ICON_SIZE)
+            .pixels_fit(pixels, SurfaceFit::Fit),
         None => el().key("icon-spacer").size(ICON_SIZE, ICON_SIZE),
     }
 }
@@ -716,19 +732,34 @@ fn append_trailing(mut e: El, look: &Look, item: &Item) -> El {
     e
 }
 
-fn label_row(look: &Look, key: String, label: String) -> El {
+fn section_heading_icon(look: &Look, heading_icon: &MenuIcon) -> El {
+    match heading_icon {
+        MenuIcon::Named(name) => icon(look.icon(*name), HEADING_ICON_SIZE)
+            .key("heading-icon")
+            .color(look.kit.c.icon_muted)
+            .a11y_hidden(),
+        MenuIcon::Pixels(pixels) => el()
+            .key("heading-icon")
+            .size(HEADING_ICON_SIZE, HEADING_ICON_SIZE)
+            .pixels_fit(pixels, SurfaceFit::Fit)
+            .a11y_hidden(),
+    }
+}
+
+fn label_row(look: &Look, key: String, label: String, heading_icon: Option<&MenuIcon>) -> El {
     let kit = &look.kit;
-    row()
-        .key(key)
-        .h(ROW)
-        .pl(ROW_PL)
-        .pr(ROW_PR)
-        .center_y()
-        .child(
-            text(label)
-                .font(kit.ty.small_medium)
-                .color(kit.c.text_faint),
-        )
+    let mut r = row().key(key).h(ROW).pl(ROW_PL).pr(ROW_PR).center_y();
+    if let Some(heading_icon) = heading_icon {
+        r = r
+            .gap(HEADING_ICON_GAP)
+            .child(section_heading_icon(look, heading_icon));
+    }
+    r.child(
+        text(label)
+            .font(kit.ty.small_medium)
+            .color(kit.c.text_faint)
+            .truncate(),
+    )
 }
 
 fn separator_row(look: &Look, key: String) -> El {
@@ -902,13 +933,19 @@ pub(super) fn width_with_min(
     };
     let row_pad = ROW_PL + ROW_PR;
     let has_icons = super::model::items(sections).any(|i| i.icon.is_some());
-    let labels = sections.iter().filter_map(|s| s.label.as_deref());
-    let mut w: f32 = header
+    let header_w = header
         .iter()
-        .map(|l| shown(l))
-        .chain(labels.map(Cow::from))
-        .map(|l| row_pad + measure(&l, k.ty.small_medium))
-        .fold(0.0, f32::max);
+        .map(|l| row_pad + measure(&shown(l), k.ty.small_medium));
+    let section_label_w = sections.iter().filter_map(|s| {
+        let label = s.label.as_deref()?;
+        let icon_extra = if s.icon.is_some() {
+            HEADING_ICON_SIZE + HEADING_ICON_GAP
+        } else {
+            0.0
+        };
+        Some(row_pad + icon_extra + measure(label, k.ty.small_medium))
+    });
+    let mut w: f32 = header_w.chain(section_label_w).fold(0.0, f32::max);
     for item in super::model::items(sections) {
         let mut text = measure(&item.label, k.ty.ui_compact);
         if let Some(d) = &item.description {

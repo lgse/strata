@@ -12,7 +12,9 @@ use std::{
 use rune::{Pixels, Tx};
 use strata_components::{context_menu::Section, contract::EntryId, progress_dock::Notice};
 use strata_core::i18n::tr;
+use strata_desktop::services::integration_catalog::Category;
 use strata_fs::services::file_providers as protocol;
+use strata_kit::icons::IconName;
 
 use crate::{
     App,
@@ -489,6 +491,16 @@ fn reset_window_for_reload(app: &mut App) -> bool {
         false
     };
     cleared_presentations || cleared_menu
+}
+
+/// The semantic icon standing for an integration without artwork of its own.
+pub(crate) fn category_icon(category: Option<Category>) -> IconName {
+    match category {
+        Some(Category::Cloud) => IconName::Cloud,
+        Some(Category::Devices) => IconName::Smartphone,
+        Some(Category::VersionControl) => IconName::GitBranch,
+        Some(Category::Other) | None => IconName::Blocks,
+    }
 }
 
 /// Stops running providers and rediscovers registrations under the providers config directory.

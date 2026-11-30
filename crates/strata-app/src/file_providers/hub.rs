@@ -8,6 +8,7 @@ use std::{
 
 use rune::Pixels;
 use strata_core::i18n::tr;
+use strata_desktop::services::integration_catalog::Category;
 use strata_fs::services::file_providers::{
     self as protocol, Client, Decoration, Feedback, MenuAction, OutcomeStatus, Registration,
     Request, Update,
@@ -34,6 +35,8 @@ pub(super) struct Provider {
     pub(super) icons: HashMap<String, Pixels>,
     pub(super) id: String,
     pub(super) name: String,
+    pub(super) heading_icon: Option<Pixels>,
+    pub(super) category: Option<Category>,
     pub(super) cache: HashMap<String, Answer<Decoration>>,
     menus: HashMap<MenuKey, Answer<Vec<MenuAction>>>,
     freshness: Freshness,
@@ -136,11 +139,24 @@ impl Provider {
             .name
             .clone()
             .unwrap_or_else(|| id.clone());
+        let heading_icon = registration
+            .manifest
+            .icon
+            .as_ref()
+            .and_then(|icon| icons.get(icon))
+            .cloned();
+        let category = registration
+            .manifest
+            .category
+            .as_deref()
+            .and_then(Category::from_id);
         Self {
             client: protocol::start(registration),
             icons,
             id,
             name,
+            heading_icon,
+            category,
             cache: HashMap::new(),
             menus: HashMap::new(),
             freshness: Freshness::default(),

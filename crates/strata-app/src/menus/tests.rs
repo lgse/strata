@@ -4,7 +4,7 @@ use std::{any::TypeId, path::Path};
 
 use rune::{Key, KeyEvent, Mods, Tx, el};
 use strata_components::{
-    context_menu::{Item, MenuModel},
+    context_menu::{Item, MenuIcon, MenuModel},
     contract::{EntryId, Rect},
 };
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
@@ -957,6 +957,7 @@ fn every_entry_and_folder_menu_row_carries_its_gtk_icon() {
             .find(|item| item.label == label)
             .unwrap_or_else(|| panic!("missing row {label}"))
             .icon
+            .as_ref()
     };
     for (label, expected) in [
         ("New Folder", IconName::FolderPlus),
@@ -981,7 +982,7 @@ fn every_entry_and_folder_menu_row_carries_its_gtk_icon() {
         ("Move to Trash", IconName::Trash),
         ("Permanently delete", IconName::CircleX),
     ] {
-        assert_eq!(icon_of(label), Some(expected), "{label}");
+        assert_eq!(icon_of(label), Some(&MenuIcon::Named(expected)), "{label}");
     }
     let delete = items(file_menu)
         .find(|item| item.label == "Permanently delete")
@@ -1303,7 +1304,7 @@ fn trash_restore_rows_gate_on_top_level_trash_items() {
         .find(|item| item.label == "Restore")
         .expect("single top-level Trash item offers Restore");
     assert_eq!(&*restore.action, "restore");
-    assert_eq!(restore.icon, Some(IconName::Undo));
+    assert_eq!(restore.icon, Some(MenuIcon::Named(IconName::Undo)));
     assert_eq!(restore.shortcut, None);
     assert!(!labels(&single).contains(&"Restore items"));
 
@@ -1313,7 +1314,7 @@ fn trash_restore_rows_gate_on_top_level_trash_items() {
         .find(|item| item.label == "Restore items")
         .expect("multiple top-level Trash items offer Restore items");
     assert_eq!(&*restore_items.action, "restore");
-    assert_eq!(restore_items.icon, Some(IconName::Undo));
+    assert_eq!(restore_items.icon, Some(MenuIcon::Named(IconName::Undo)));
     assert_eq!(restore_items.shortcut, None);
     assert!(!labels(&multi).contains(&"Restore"));
 

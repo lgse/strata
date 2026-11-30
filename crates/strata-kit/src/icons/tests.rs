@@ -241,3 +241,21 @@ fn about_page_icons_resolve_and_strata_logo_takes_theme_tint() {
         );
     }
 }
+
+#[test]
+fn integration_category_icons_resolve_and_take_theme_tint() {
+    let expected = [
+        (IconName::Cloud, "strata-cloud"),
+        (IconName::Smartphone, "strata-smartphone"),
+        (IconName::GitBranch, "strata-git-branch"),
+        (IconName::Blocks, "strata-blocks"),
+    ];
+    for (name, asset) in expected {
+        let icon = (lucide::SET.icon)(name);
+        assert_eq!(icon.name, asset);
+        assert!(
+            icon.body.contains("currentColor") && !names_its_colours(icon),
+            "{asset} must tint via currentColor"
+        );
+    }
+}

@@ -6,22 +6,26 @@ use std::{
 
 use rune::{Key, KeyEvent, Mods, Pixels, Tx};
 use strata_components::{
-    context_menu::{ContextMenuState, Item, MenuModel, MenuTarget, Section},
+    context_menu::{ContextMenuState, Item, MenuIcon, MenuModel, MenuTarget, Section},
     contract::{EntryId, EntrySource, Point, Rect},
 };
+use strata_desktop::services::integration_catalog::Category;
 use strata_fs::services::file_providers::{
-    self as protocol, Decoration, Feedback, Manifest, MenuAction, OutcomeStatus, Registration,
-    Reply,
+    self as protocol, Decoration, Feedback, Manifest, MenuAction, OutcomeStatus, Placement,
+    Registration, Reply,
 };
+use strata_kit::icons::IconName;
 
 use super::{
-    FileProviders, SHARED_HUB,
+    FileProviders, SHARED_HUB, category_icon,
     freshness::Freshness,
     hub::{
         Answer, Effect, Hub, Pending, Provider, TargetedEffect, activation_effect,
         activation_summary, disconnected_message,
     },
-    menus::{OpenMenu, build_sections_and_leaves, splice_provider_sections},
+    menus::{
+        OpenMenu, build_menu, build_sections_and_leaves, provider_icon, splice_provider_sections,
+    },
     next_slot_id, shared_hub,
 };
 
@@ -1088,6 +1092,416 @@ fn dismissing_open_menu_before_or_during_reload_clears_watcher_and_prevents_repo
             wait_for_providers(&mut host_b);
             assert!(!host_b.app().menu.state.is_open());
             assert!(host_b.app().file_providers.open_menu.key().is_none());
+        },
+    );
+}
+
+fn png_bytes(rgba: [u8; 4]) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba));
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .expect("encode png");
+    out.into_inner()
+}
+
+fn provider_with_manifest(
+    id: &str,
+    name: &str,
+    icon: Option<&str>,
+    category: Option<&str>,
+    icons: &[(&str, [u8; 4])],
+) -> Provider {
+    let manifest_icons = icons
+        .iter()
+        .map(|(k, _)| ((*k).to_owned(), format!("{k}.png")))
+        .collect();
+    let decoded = icons
+        .iter()
+        .map(|(k, rgba)| ((*k).to_owned(), png_bytes(*rgba)))
+        .collect();
+    Provider::start(Registration {
+        manifest: Manifest {
+            version: 1,
+            id: id.to_owned(),
+            name: Some(name.to_owned()),
+            icon: icon.map(str::to_owned),
+            command: vec!["/bin/true".to_owned()],
+            icons: manifest_icons,
+            category: category.map(str::to_owned),
+        },
+        icons: decoded,
+    })
+}
+
+fn action_with_icon(
+    id: &str,
+    label: &str,
+    icon: Option<&str>,
+    placement: Option<Placement>,
+    children: Option<Vec<MenuAction>>,
+) -> MenuAction {
+    MenuAction {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        icon: icon.map(str::to_owned),
+        context: None,
+        children,
+        placement,
+    }
+}
+
+fn has_live_menu_descendant(
+    host: &mut crate::host::offscreen::Offscreen,
+    ancestor_key: &str,
+    child_key: &str,
+) -> bool {
+    let segment = format!("/{ancestor_key}/");
+    host.runtime().elements().iter().any(|el| {
+        !el.exiting
+            && el.key.as_deref() == Some(child_key)
+            && (el.path.contains(&segment) || el.path.starts_with(&format!("{ancestor_key}/")))
+    })
+}
+
+fn open_background_menu(host: &mut crate::host::offscreen::Offscreen) {
+    let request = crate::menus::Request {
+        depth: 0,
+        entry: None,
+        anchor: Rect::new(10.0, 10.0, 0.0, 0.0),
+    };
+    host.runtime()
+        .update(move |app: &mut crate::App, tx: &mut Tx| crate::menus::open(app, request, tx));
+    while host.turn() {}
+}
+
+#[test]
+fn provider_menu_attaches_heading_action_and_submenu_png_icons_and_refreshes_on_change() {
+    let mut providers = vec![
+        provider_with_manifest(
+            "mockcloud",
+            "MockCloud Sync",
+            Some("logo"),
+            Some("cloud"),
+            &[
+                ("logo", [0x11, 0x55, 0xff, 0xff]),
+                ("ok", [0x22, 0xcc, 0x44, 0xff]),
+                ("sync", [0xee, 0x99, 0x11, 0xff]),
+                ("sub", [0xaa, 0x33, 0xcc, 0xff]),
+            ],
+        ),
+        provider_with_manifest("plain", "Plain Provider", None, Some("other"), &[]),
+    ];
+    assert_eq!(providers[0].category, Some(Category::Cloud));
+    let logo_px = providers[0]
+        .heading_icon
+        .clone()
+        .expect("manifest.icon decoded");
+    let ok_px = providers[0].icons["ok"].clone();
+    let sync_px = providers[0].icons["sync"].clone();
+    let sub_px = providers[0].icons["sub"].clone();
+
+    let result = vec![
+        (
+            0,
+            action_with_icon("sync", "Sync Now", Some("ok"), None, None),
+        ),
+        (
+            0,
+            action_with_icon(
+                "more",
+                "More",
+                Some("sub"),
+                None,
+                Some(vec![action_with_icon(
+                    "deep",
+                    "Deep Sync",
+                    Some("sync"),
+                    None,
+                    None,
+                )]),
+            ),
+        ),
+        (
+            0,
+            action_with_icon("missing", "Missing", Some("nope"), None, None),
+        ),
+        (1, action_with_icon("plain-act", "Plain", None, None, None)),
+    ];
+    let (sections, _) = build_sections_and_leaves(&providers, result.clone());
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[0].icon, Some(MenuIcon::Pixels(logo_px.clone())));
+    assert_eq!(sections[0].items[0].icon, Some(MenuIcon::Pixels(ok_px)));
+    assert_eq!(sections[0].items[1].icon, Some(MenuIcon::Pixels(sub_px)));
+    assert_eq!(
+        sections[0].items[1].submenu.as_ref().expect("submenu")[0].items[0].icon,
+        Some(MenuIcon::Pixels(sync_px.clone()))
+    );
+    assert_eq!(sections[0].items[2].icon, None);
+    assert_eq!(sections[1].icon, None);
+
+    // OpenMenu::refresh skips unchanged icons, but rebuilds on action or heading icon changes.
+    let key = (vec!["/work/todo.txt".to_owned()], false);
+    let mut open_menu = OpenMenu::default();
+    let initial = open_menu.begin(
+        Some(key),
+        build_sections_and_leaves(&providers, result.clone()),
+    );
+    let mut model = MenuModel::new().section(Section::new([Item::new("open", "Open")]));
+    splice_provider_sections(&mut model, 1, initial);
+    let mut menu_state = ContextMenuState::new();
+    menu_state.open(
+        MenuTarget::Entry(EntryId::new(1)),
+        Point::new(0.0, 0.0),
+        model,
+    );
+
+    assert!(
+        !open_menu.refresh(
+            &mut menu_state,
+            1,
+            build_sections_and_leaves(&providers, result.clone()),
+        ),
+        "identical icons must not rebuild the open menu"
+    );
+
+    let mut swapped_action = result.clone();
+    swapped_action[0].1.icon = Some("sync".to_owned());
+    assert!(
+        open_menu.refresh(
+            &mut menu_state,
+            1,
+            build_sections_and_leaves(&providers, swapped_action.clone()),
+        ),
+        "changing an action icon must refresh the open menu"
+    );
+    assert_eq!(
+        menu_state.model().expect("model").sections[1].items[0].icon,
+        Some(MenuIcon::Pixels(sync_px))
+    );
+
+    providers[0].heading_icon = None;
+    assert!(
+        open_menu.refresh(
+            &mut menu_state,
+            1,
+            build_sections_and_leaves(&providers, swapped_action),
+        ),
+        "changing a provider heading icon must refresh the open menu"
+    );
+    assert_eq!(menu_state.model().expect("model").sections[1].icon, None);
+}
+
+#[test]
+fn send_to_submenus_and_entries_use_manifest_icon_or_category_fallbacks() {
+    let cases = [
+        (Some("cloud"), Some(Category::Cloud), IconName::Cloud),
+        (
+            Some("devices"),
+            Some(Category::Devices),
+            IconName::Smartphone,
+        ),
+        (
+            Some("version-control"),
+            Some(Category::VersionControl),
+            IconName::GitBranch,
+        ),
+        (Some("other"), Some(Category::Other), IconName::Blocks),
+        (None, None, IconName::Blocks),
+        (Some("future-kind"), None, IconName::Blocks),
+    ];
+    for (raw, expected_cat, expected_icon) in cases {
+        let provider = provider_with_manifest("p", "Provider", None, raw, &[]);
+        assert_eq!(provider.category, expected_cat, "category {raw:?}");
+        assert_eq!(category_icon(provider.category), expected_icon);
+        assert_eq!(provider_icon(&provider), MenuIcon::Named(expected_icon));
+
+        let (sections, send_to, _) = build_menu(
+            std::slice::from_ref(&provider),
+            vec![(
+                0,
+                action_with_icon("phone", "Pixel", None, Some(Placement::SendTo), None),
+            )],
+            true,
+        );
+        assert!(sections.is_empty());
+        assert_eq!(send_to.len(), 1);
+        assert_eq!(
+            send_to[0].icon,
+            Some(MenuIcon::Named(expected_icon)),
+            "Send to submenu fallback for category {raw:?}"
+        );
+    }
+
+    // Manifest icon overrides category fallback on Send to… submenus and bare SendToEntry leaves,
+    // while an explicit action icon wins on SendToEntry leaves.
+    let branded = provider_with_manifest(
+        "branded",
+        "Branded Share",
+        Some("logo"),
+        Some("devices"),
+        &[
+            ("logo", [0x11, 0x22, 0x33, 0xff]),
+            ("entry", [0xaa, 0xbb, 0xcc, 0xff]),
+        ],
+    );
+    let logo_px = branded.heading_icon.clone().expect("logo");
+    let entry_px = branded.icons["entry"].clone();
+
+    let (_, send_to_sub, _) = build_menu(
+        std::slice::from_ref(&branded),
+        vec![(
+            0,
+            action_with_icon("dev", "Phone", None, Some(Placement::SendTo), None),
+        )],
+        true,
+    );
+    assert_eq!(send_to_sub[0].icon, Some(MenuIcon::Pixels(logo_px.clone())));
+
+    let (_, send_to_bare_entry, _) = build_menu(
+        std::slice::from_ref(&branded),
+        vec![(
+            0,
+            action_with_icon("open", "Branded", None, Some(Placement::SendToEntry), None),
+        )],
+        true,
+    );
+    assert!(send_to_bare_entry[0].submenu.is_none());
+    assert_eq!(send_to_bare_entry[0].icon, Some(MenuIcon::Pixels(logo_px)));
+
+    let (_, send_to_icon_entry, _) = build_menu(
+        std::slice::from_ref(&branded),
+        vec![(
+            0,
+            action_with_icon(
+                "open",
+                "Branded",
+                Some("entry"),
+                Some(Placement::SendToEntry),
+                None,
+            ),
+        )],
+        true,
+    );
+    assert_eq!(send_to_icon_entry[0].icon, Some(MenuIcon::Pixels(entry_px)));
+
+    // Without Send to…, SendTo actions degrade to inline sections with manifest heading icon only.
+    let unbranded_devices =
+        provider_with_manifest("kde", "KDE Connect", None, Some("devices"), &[]);
+    let (fallback_sections, fallback_send_to, _) = build_menu(
+        std::slice::from_ref(&unbranded_devices),
+        vec![(
+            0,
+            action_with_icon("phone", "Pixel", None, Some(Placement::SendTo), None),
+        )],
+        false,
+    );
+    assert!(fallback_send_to.is_empty());
+    assert_eq!(fallback_sections.len(), 1);
+    assert_eq!(fallback_sections[0].icon, None);
+    assert_eq!(fallback_sections[0].items[0].icon, None);
+}
+
+#[test]
+fn offscreen_context_menu_renders_provider_heading_and_action_png_icons() {
+    crate::test_support::in_own_process(
+        "file_providers::tests::offscreen_context_menu_renders_provider_heading_and_action_png_icons",
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let log_path = folder.path().join("activations.log");
+            let providers_root = protocol::config_root().expect("isolated providers root");
+            let dir = providers_root.join("mockcloud");
+            fs::create_dir_all(&dir).expect("provider dir");
+            for (file, rgba) in [
+                ("logo.png", [0x22, 0x88, 0xff, 0xff]),
+                ("ok.png", [0x22, 0xcc, 0x66, 0xff]),
+            ] {
+                let path = dir.join(file);
+                fs::write(&path, png_bytes(rgba)).expect("write png");
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod png");
+            }
+            let actions = serde_json::json!([
+                {"id": "sync", "label": "Sync Now", "icon": "ok"},
+                {"id": "plain", "label": "Plain Action"},
+            ]);
+            let manifest = serde_json::json!({
+                "version": 1,
+                "id": "mockcloud",
+                "name": "MockCloud Sync",
+                "icon": "logo",
+                "category": "cloud",
+                "command": [
+                    "/usr/bin/python3",
+                    "-u",
+                    "-c",
+                    PYTHON_PROVIDER_SCRIPT,
+                    "mockcloud",
+                    actions.to_string(),
+                    log_path.to_string_lossy(),
+                ],
+                "icons": {"logo": "logo.png", "ok": "ok.png"},
+            });
+            let manifest_path = dir.join("provider.json");
+            fs::write(&manifest_path, manifest.to_string()).expect("write manifest");
+            fs::set_permissions(&manifest_path, fs::Permissions::from_mode(0o600))
+                .expect("chmod manifest");
+
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let app = crate::App::new(&ui, crate::startup::load_settings());
+            let mut host = crate::host::offscreen::Offscreen::from_app(ui, app, (900.0, 650.0));
+            let todo_id = open_fixture_folder_and_todo_id(&mut host, folder.path());
+
+            // Item context menu renders manifest heading icon and per-action PNG icon.
+            open_entry_menu(&mut host, todo_id);
+            assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    .iter()
+                    .any(|(a, _)| a == "provider:0:sync")
+            }));
+            while host.turn() {}
+            assert!(
+                has_live_menu_descendant(
+                    &mut host,
+                    "menu-label-section-MockCloud Sync",
+                    "heading-icon"
+                ),
+                "item menu must render provider heading PNG icon"
+            );
+            assert!(
+                has_live_menu_descendant(&mut host, "menu-item-provider:0:sync", "icon")
+                    && !has_live_menu_descendant(
+                        &mut host,
+                        "menu-item-provider:0:sync",
+                        "icon-spacer"
+                    ),
+                "item menu must render per-action PNG icon"
+            );
+            assert!(
+                has_live_menu_descendant(&mut host, "menu-item-provider:0:plain", "icon-spacer"),
+                "action without icon keeps aligned spacer"
+            );
+
+            // Background context menu also renders manifest heading icon and per-action PNG icon.
+            press_escape(&mut host);
+            open_background_menu(&mut host);
+            assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+                provider_actions_in_menu(h.app())
+                    .iter()
+                    .any(|(a, _)| a == "provider:0:sync")
+            }));
+            while host.turn() {}
+            assert!(
+                has_live_menu_descendant(
+                    &mut host,
+                    "menu-label-section-MockCloud Sync",
+                    "heading-icon"
+                ),
+                "background menu must render provider heading PNG icon"
+            );
+            assert!(
+                has_live_menu_descendant(&mut host, "menu-item-provider:0:sync", "icon"),
+                "background menu must render per-action PNG icon"
+            );
         },
     );
 }

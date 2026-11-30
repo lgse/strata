@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, KeyEvent, Mods};
+use strata_components::context_menu::MenuIcon;
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_kit::icons::IconName;
 
@@ -71,7 +72,10 @@ fn trash_top_level_and_nested_item_menus_gate_actions_and_delete_rows() {
         .collect();
     assert_eq!(delete_rows.len(), 1, "single Permanently delete row");
     assert!(delete_rows[0].danger);
-    assert_eq!(delete_rows[0].icon, Some(IconName::CircleX));
+    assert_eq!(
+        delete_rows[0].icon,
+        Some(MenuIcon::Named(IconName::CircleX))
+    );
     assert_eq!(hint(&top_menu, "Permanently delete"), Some("Delete"));
 
     let top_dir_menu = entry(&EntryTarget {
@@ -193,7 +197,7 @@ fn remote_item_menus_hide_compress_and_customize_and_use_delete_without_trash() 
         .expect("Delete without Trash row");
     assert!(delete.danger);
     assert_eq!(&*delete.action, "delete");
-    assert_eq!(delete.icon, Some(IconName::CircleX));
+    assert_eq!(delete.icon, Some(MenuIcon::Named(IconName::CircleX)));
 
     let remote_pair = [remote_a.clone(), remote_b];
     let multi_menu = entry(&EntryTarget {
@@ -570,7 +574,7 @@ fn remove_from_recent_row_gates_on_recent_folder_and_recent_uri() {
         .find(|item| item.label == "Remove from Recent")
         .expect("single Recent item offers Remove from Recent");
     assert_eq!(&*remove.action, "remove-from-recent");
-    assert_eq!(remove.icon, Some(IconName::Recent));
+    assert_eq!(remove.icon, Some(MenuIcon::Named(IconName::Recent)));
     assert_eq!(remove.shortcut, None);
     let open_section = &sections(&single_menu)[0];
     let remove_pos = open_section
