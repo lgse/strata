@@ -2,15 +2,16 @@
 
 use std::fs;
 
-use rune::{Key, Mods};
+use rune::{ElementInfo, Icon, Key, Mods, text::Facing};
 use serde_json::Value;
 use strata_core::{i18n::tr, model::SortKey};
 use strata_desktop::{
     services::{ManagedInstall, UpdateMethod},
     settings::sort_preferences,
 };
+use strata_kit::icons::IconName;
 
-use super::DISABLED_OPACITY;
+use super::{DISABLED_OPACITY, PAGE_SCROLL};
 use crate::{
     App, folder_views,
     host::offscreen::Offscreen,
@@ -381,6 +382,183 @@ fn settings_dropdowns_expose_single_button_role_and_preserve_interaction() {
                 ResponsiveLayout::for_app(h.app()).compact_content
             }));
             assert_dropdowns(&host, &updates_dropdowns);
+        },
+    );
+}
+
+fn title_line_icons(host: &Offscreen, row_id: &str, title: &str) -> Vec<ElementInfo> {
+    let row_segment = format!("settings-search-row-{row_id}/");
+    let want = tr(title);
+    let elements = host.elements();
+    let title_el = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el.path.contains(&row_segment)
+                && el.text.as_deref() == Some(want.as_str())
+        })
+        .unwrap_or_else(|| panic!("missing row title {want:?} inside {row_segment:?}"));
+    let title_parent = title_el
+        .parent
+        .expect("row title sits inside title_line row");
+    elements
+        .into_iter()
+        .filter(|el| !el.exiting && el.role == "icon" && el.parent == Some(title_parent))
+        .collect()
+}
+
+fn icon_atlas_uv(host: &mut Offscreen, glyph: &'static Icon, size: f32) -> ([f32; 2], f32) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "icon sizes are small positive point values"
+    )]
+    let canvas = (size - 1.0 / 64.0).ceil().max(1.0) as u32;
+    let quad = host
+        .runtime()
+        .text
+        .icon_quad_sized(glyph, (canvas, size), [0.0, 0.0], Facing::Upright)
+        .expect("icon rasterizes into glyph atlas");
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "atlas UV y coordinate is non-negative"
+    )]
+    let page = (quad.uv[1] as u32) / rune::text::ATLAS_SIZE;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "atlas page offset fits exactly in f32"
+    )]
+    let uv = [
+        quad.uv[0],
+        quad.uv[1] - (page * rune::text::ATLAS_SIZE) as f32,
+    ];
+    #[expect(clippy::cast_precision_loss, reason = "atlas page index fits in f32")]
+    (uv, page as f32)
+}
+
+fn scroll_row_into_view(host: &mut Offscreen, row_id: &str) {
+    let key = format!("settings-search-row-{row_id}");
+    host.runtime()
+        .update(move |_, tx| tx.scroll_to_instant(PAGE_SCROLL, 0.0, 0.0));
+    idle(host);
+    let target_y = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key.as_str()))
+        .map(|el| (el.rect[1] - 200.0).max(0.0))
+        .unwrap_or(0.0);
+    if target_y > 0.0 {
+        host.runtime()
+            .update(move |_, tx| tx.scroll_to_instant(PAGE_SCROLL, 0.0, target_y));
+        idle(host);
+    }
+}
+
+fn assert_indented_row_uses_corner_down_right(
+    host: &mut Offscreen,
+    row_id: &str,
+    title: &str,
+    context: &str,
+) {
+    scroll_row_into_view(host, row_id);
+    let icons = title_line_icons(host, row_id, title);
+    assert_eq!(
+        icons.len(),
+        1,
+        "{context}: indented row {row_id:?} should render one leading icon"
+    );
+    let icon_rect = icons[0].rect;
+    let size = icon_rect[2].min(icon_rect[3]);
+    let right_icon = host.app().look.icon(IconName::CornerDownRight);
+    let enter_icon = host.app().look.icon(IconName::Enter);
+    let (right_uv, right_page) = icon_atlas_uv(host, right_icon, size);
+    let (enter_uv, enter_page) = icon_atlas_uv(host, enter_icon, size);
+    assert_ne!(
+        (right_uv, right_page),
+        (enter_uv, enter_page),
+        "CornerDownRight and Enter occupy distinct glyph atlas slots"
+    );
+
+    let matches_uv = |uv: [f32; 4], page: f32, want: ([f32; 2], f32)| -> bool {
+        (uv[0] - want.0[0]).abs() < 0.5
+            && (uv[1] - want.0[1]).abs() < 0.5
+            && (page - want.1).abs() < 0.5
+    };
+    let in_icon_box = |rect: [f32; 4]| -> bool {
+        (rect[0] - icon_rect[0]).abs() <= 1.5 && (rect[1] - icon_rect[1]).abs() <= 1.5
+    };
+
+    let instances = &host.runtime().instances;
+    let painted_right = instances.iter().any(|inst| {
+        in_icon_box(inst.rect) && matches_uv(inst.uv, inst.params[0], (right_uv, right_page))
+    });
+    let painted_enter = instances.iter().any(|inst| {
+        in_icon_box(inst.rect) && matches_uv(inst.uv, inst.params[0], (enter_uv, enter_page))
+    });
+    assert!(
+        painted_right && !painted_enter,
+        "{context}: indented row {row_id:?} must paint CornerDownRight, not Enter (right={painted_right}, enter={painted_enter})"
+    );
+}
+
+#[test]
+fn indented_dependent_rows_paint_corner_down_right_instead_of_enter() {
+    hosted_after(
+        MODULE,
+        "indented_dependent_rows_paint_corner_down_right_instead_of_enter",
+        seed_omarchy_theme,
+        |mut host| {
+            click(&mut host, "header-settings");
+
+            assert!(
+                title_line_icons(&host, "default-sort", "Default sort").is_empty(),
+                "non-indented rows must not draw a sub-row arrow"
+            );
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "subfolders",
+                "Include subfolders",
+                "General inline",
+            );
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "video-backend-row",
+                "Decoding backend",
+                "General inline",
+            );
+
+            click(&mut host, "settings-nav-theme");
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "omarchy-variant",
+                "Omarchy variant",
+                "Appearance inline",
+            );
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "scrollbar-hover-width",
+                "Expanded scrollbar width",
+                "Appearance inline",
+            );
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "background-transparency",
+                "Background transparency",
+                "Appearance inline",
+            );
+
+            // Compact/stacked layout shares build_row_copy and must also use CornerDownRight.
+            host.runtime().set_system_text_scale(1.5);
+            assert!(host.run_until(PATIENCE, |h| {
+                ResponsiveLayout::for_app(h.app()).compact_content
+            }));
+            assert_indented_row_uses_corner_down_right(
+                &mut host,
+                "omarchy-variant",
+                "Omarchy variant",
+                "Appearance compact",
+            );
         },
     );
 }

@@ -235,6 +235,8 @@ icon_names! {
     Success = "success" => line!(r#"<circle cx="8" cy="8" r="5.5"/><path d="M5.5 8.2l1.8 1.8 3.2-3.8"/>"#),
     ListChecks = "list_checks" => line!(r#"<path d="M8 4h5.5M8 8h5.5M8 12h5.5M2.5 4.5l1 1 2-2M2.5 12.5l1 1 2-2"/>"#),
     Enter = "enter" => line!(r#"<path d="M13 3v4.5a2 2 0 0 1-2 2H3"/><path d="M6 6.5l-3 3 3 3"/>"#),
+    /// A dependent sub-row arrow pointing down and right.
+    CornerDownRight = "corner_down_right" => line!(r#"<path d="M3 3v4.5a2 2 0 0 0 2 2h8"/><path d="M10 6.5l3 3-3 3"/>"#),
     Keyboard = "keyboard" => kit!(KEYBOARD),
     Help = "help" => line!(r#"<circle cx="8" cy="8" r="5.5"/><path d="M6.5 6.3a1.6 1.6 0 1 1 2.2 1.5c-0.5 0.2-0.7 0.6-0.7 1.1"/><circle cx="8" cy="11" r="0.7" fill="currentColor" stroke="none"/>"#),
     Clipboard = "clipboard" => line!(r#"<rect x="3.5" y="3" width="9" height="11" rx="1"/><path d="M6 3V2h4v1"/><path d="M6 7h4M6 9.5h4"/>"#),

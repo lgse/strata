@@ -259,3 +259,53 @@ fn integration_category_icons_resolve_and_take_theme_tint() {
         );
     }
 }
+
+fn lower_band_mass(icon: &Icon) -> (u32, u32) {
+    const PX: u32 = 24;
+    let size = PX as usize;
+    let half = size / 2;
+    let cov = rune::text::icon_coverage(icon, PX);
+    let mut left_mass = 0u32;
+    let mut right_mass = 0u32;
+    for y in (size * 3) / 4..size {
+        for x in 0..size {
+            let v = u32::from(cov[y * size + x]);
+            if x < half {
+                left_mass += v;
+            } else {
+                right_mass += v;
+            }
+        }
+    }
+    (left_mass, right_mass)
+}
+
+#[test]
+fn corner_down_right_resolves_and_points_opposite_enter() {
+    let right = (lucide::SET.icon)(IconName::CornerDownRight);
+    let left = (lucide::SET.icon)(IconName::Enter);
+    assert_eq!(right.name, "strata-corner-down-right");
+    assert_eq!(left.name, "strata-corner-down-left");
+    assert!(
+        right.body.contains("currentColor") && !names_its_colours(right),
+        "strata-corner-down-right must tint via currentColor"
+    );
+
+    // Below the horizontal stem, only the lower leg of the arrowhead paints:
+    // CornerDownRight sits in the right half, Enter in the left half.
+    for set in [lucide::SET, PLACEHOLDER] {
+        let (r_left, r_right) = lower_band_mass((set.icon)(IconName::CornerDownRight));
+        assert!(
+            r_right > 0 && r_left == 0,
+            "{}: CornerDownRight arrowhead should paint on the right (left={r_left}, right={r_right})",
+            set.name
+        );
+
+        let (l_left, l_right) = lower_band_mass((set.icon)(IconName::Enter));
+        assert!(
+            l_left > 0 && l_right == 0,
+            "{}: Enter arrowhead should paint on the left (left={l_left}, right={l_right})",
+            set.name
+        );
+    }
+}

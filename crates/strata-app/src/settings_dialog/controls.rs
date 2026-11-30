@@ -295,7 +295,7 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
     let mut title_line = row().gap(look.space.xs).items_center();
     if spec.indented {
         title_line = title_line.child(
-            icon(look.icon(IconName::Enter), look.icon_size.sm)
+            icon(look.icon(IconName::CornerDownRight), look.icon_size.sm)
                 .color(look.kit.alpha(c.icon_accent, 0.65))
                 .a11y_hidden(),
         );
