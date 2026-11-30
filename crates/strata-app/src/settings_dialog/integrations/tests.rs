@@ -1091,3 +1091,107 @@ fn mutation_completing_after_settings_close_redraws_open_context_menu() {
         },
     );
 }
+
+fn seed_stray_provider_entries(config: &std::path::Path, root: &std::path::Path) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fs::create_dir_all(root).expect("providers root");
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).expect("root perms");
+    let target_file = config.join("target-file");
+    let target_dir = config.join("target-dir");
+    fs::write(&target_file, b"stray target").expect("target file");
+    write_manual_provider(config, "target-dir", "Linked Dir");
+    fs::write(root.join("strayfile"), b"not a directory").expect("stray regular file");
+    symlink(&target_file, root.join("linkfile")).expect("symlink to file");
+    symlink(&target_dir, root.join("linkdir")).expect("symlink to dir");
+    fs::write(root.join("example"), b"catalog slug file").expect("colliding catalog file");
+    symlink(&target_dir, root.join("linked")).expect("colliding catalog symlink");
+    write_manual_provider(root, "handmade", "Handmade");
+}
+
+#[test]
+fn stray_files_and_symlinks_in_providers_are_ignored_in_installed_list() {
+    hosted(
+        MODULE,
+        "stray_files_and_symlinks_in_providers_are_ignored_in_installed_list",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            seed_stray_provider_entries(config.path(), &root);
+            let reloads = Rc::new(Cell::new(0usize));
+
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new(|| {
+                    vec![
+                        example(b"#!/bin/sh\ncat\n"),
+                        entry("linked", "Linked Sync", "devices", b"#!/bin/sh\ncat\n"),
+                    ]
+                }),
+                root: Some(root.clone()),
+                check: Arc::new(|_| Vec::new()),
+                detect_manager: Arc::new(|| None),
+                reload: Some(Rc::new({
+                    let reloads = Rc::clone(&reloads);
+                    move |_| reloads.set(reloads.get() + 1)
+                })),
+                open_folder: None,
+            };
+
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                let tree = h.tree();
+                find_by_key(&tree, "integration-handmade").is_some()
+                    && find_by_key(&tree, "integration-example-install").is_some()
+                    && find_by_key(&tree, "integration-linked-install").is_some()
+            }));
+            idle(&mut host);
+
+            let tree = host.tree();
+            for ignored in ["strayfile", "linkfile", "linkdir", "example", "linked"] {
+                assert!(
+                    find_by_key(&tree, &format!("integration-{ignored}")).is_none(),
+                    "{ignored} must not appear in INSTALLED"
+                );
+                assert!(
+                    find_by_key(&tree, &format!("integration-{ignored}-enabled")).is_none(),
+                    "{ignored} must not expose an Enabled switch"
+                );
+            }
+
+            // Installing onto a colliding regular file or symlink reports the path error on the
+            // catalog card without touching the symlink target.
+            click(&mut host, "integration-example-install");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-example-card-message")
+                    .is_some_and(|node| view::text(node, "name").contains("is not a folder"))
+            }));
+            click(&mut host, "integration-linked-install");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-linked-card-message")
+                    .is_some_and(|node| view::text(node, "name").contains("is a symbolic link"))
+            }));
+            assert!(config.path().join("target-dir/provider.json").exists());
+
+            // Real manual provider directories still appear in INSTALLED with a working toggle.
+            let tree = host.tree();
+            let switch = find_by_key(&tree, "integration-handmade-enabled").expect("manual switch");
+            assert!(has_state(switch, "checked"));
+            click(&mut host, "integration-handmade-enabled");
+            assert!(host.run_until(PATIENCE, |h| {
+                reloads.get() == 1
+                    && find_by_key(&h.tree(), "integration-handmade-enabled")
+                        .is_some_and(|node| !has_state(node, "checked"))
+            }));
+            assert!(root.join("handmade/disabled").exists());
+            assert!(find_by_key(&host.tree(), "integration-handmade-message").is_none());
+
+            click(&mut host, "integration-handmade-enabled");
+            assert!(host.run_until(PATIENCE, |h| {
+                reloads.get() == 2
+                    && find_by_key(&h.tree(), "integration-handmade-enabled")
+                        .is_some_and(|node| has_state(node, "checked"))
+            }));
+            assert!(!root.join("handmade/disabled").exists());
+        },
+    );
+}
