@@ -316,6 +316,14 @@ pub(crate) fn open_in_new_tab(app: &mut App, location: Location, tx: &mut Tx) {
     open_at(app, Some(location), tabs(app).len(), tx);
 }
 
+/// Opens `location` in a parked tab at `at` without switching away from the shown tab.
+pub(crate) fn open_in_background_tab(app: &mut App, location: Location, at: usize, tx: &mut Tx) {
+    if drops::blocked(app) {
+        return;
+    }
+    tabs_of::open_background(app, location, at, tx);
+}
+
 fn open_at(app: &mut App, location: Option<Location>, at: usize, tx: &mut Tx) -> TabKey {
     leaving(app, tx);
     tabs_of::open(app, location, at, tx)

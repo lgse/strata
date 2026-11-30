@@ -375,6 +375,21 @@ pub(crate) fn with_tab_archive<R>(
     Some(f(&parked.browser, archive))
 }
 
+/// Runs `f` on tab `key`'s `Browser` and `OpenArgument`, whether `key` is shown or parked.
+/// Returns `None` if `key` has been closed.
+pub(crate) fn with_tab_open_argument<R>(
+    app: &mut App,
+    key: TabKey,
+    f: impl FnOnce(&Rc<Browser>, &mut crate::application::OpenArgument) -> R,
+) -> Option<R> {
+    if key == app.window.here.key {
+        return Some(f(&app.browser, &mut app.open_argument));
+    }
+    let parked = app.window.tabs.parked_mut(key)?;
+    let open_argument = parked.parts.open_argument.as_mut()?;
+    Some(f(&parked.browser, open_argument))
+}
+
 /// The `Archive` part of tab `key`, shown or parked.
 pub(crate) fn tab_archive(app: &App, key: TabKey) -> Option<&crate::archive::Archive> {
     if key == app.window.here.key {
@@ -417,11 +432,14 @@ pub(crate) fn label(location: Option<&Location>) -> String {
         .map_or_else(|| "/".into(), |name| name.to_string_lossy().into_owned())
 }
 
-pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mut Tx) -> TabKey {
+fn create_parked(app: &mut App, at: usize) -> TabKey {
     let key = app.window.tabs.issue();
     let saved = preferences(app).clone();
     let parts = app.window.here.parts.fresh(&saved.browser_mode);
     let mut here = Here::new(key, parts);
+    #[cfg(test)]
+    let browser = super::browser_for_window(&app.window, &saved);
+    #[cfg(not(test))]
     let browser = super::browser_for(&saved);
     super::siblings::register_tab_browser(app.window.id, &browser);
     let later = app.window.events.later_for(Some(key));
@@ -456,17 +474,28 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
     let mut parked = Parked::new(browser, here, tab_parts);
     parked.held = Held::since(0);
     app.window.tabs.parked.push((key, parked));
+    key
+}
+
+pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mut Tx) -> TabKey {
+    let key = create_parked(app, at);
     show(app, key, tx);
     if let Some(location) = location {
-        publish(app);
-        app.browser.navigate(location.clone());
-        if app.browser.active_location().is_none() {
-            app.window.here.awaited = Some(location);
-            app.retitle(tx);
-        }
+        app.window.here.awaited = Some(location.clone());
+        app.retitle(tx);
+        crate::application::open_argument(app, location);
         settle(app, tx);
         session::persist_session(app);
     }
+    key
+}
+
+pub(crate) fn open_background(app: &mut App, location: Location, at: usize, tx: &mut Tx) -> TabKey {
+    let key = create_parked(app, at);
+    set_awaited(app, key, Some(location.clone()));
+    crate::application::open_argument_in_tab(app, key, location);
+    settle(app, tx);
+    session::persist_session(app);
     key
 }
 

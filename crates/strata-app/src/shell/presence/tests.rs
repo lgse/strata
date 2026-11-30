@@ -60,10 +60,12 @@ impl FileSource for NetworkStampSource {
     }
 
     fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        emit(DirectoryEvent::Stamp {
-            request_id: request.id,
-            stamp: Self::stamp(),
-        });
+        if request.location.native_path().is_none() {
+            emit(DirectoryEvent::Stamp {
+                request_id: request.id,
+                stamp: Self::stamp(),
+            });
+        }
         emit(DirectoryEvent::Finished {
             request_id: request.id,
             truncated: false,

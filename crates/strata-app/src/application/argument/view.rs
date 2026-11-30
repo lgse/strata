@@ -8,10 +8,10 @@ use strata_kit::look::Look;
 use crate::buttons;
 
 pub(super) const OVERLAY_KEY: &str = "open-argument-overlay";
-pub(super) const STATUS_KEY: &str = "open-argument-status";
+pub(crate) const STATUS_KEY: &str = "open-argument-status";
 pub(super) const MESSAGE_KEY: &str = "open-argument-message";
-pub(super) const CANCEL_KEY: &str = "open-argument-cancel";
-pub(super) const RETRY_KEY: &str = "open-argument-retry";
+pub(crate) const CANCEL_KEY: &str = "open-argument-cancel";
+pub(crate) const RETRY_KEY: &str = "open-argument-retry";
 
 const CARD_RADIUS: f32 = 8.0;
 const CONNECTING_MAX_WIDTH: f32 = 320.0;

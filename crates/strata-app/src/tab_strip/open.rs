@@ -4,11 +4,12 @@ use rune::Tx;
 use strata_core::model::FileEntry;
 use strata_desktop::keys::{Modifiers, bindings::OPEN_IN_NEW_TAB};
 
-use super::open_in_new_tab;
+use super::{open_in_background_tab, open_in_new_tab};
 use crate::{
     App,
     commands::{self, Action, Call, Keys, On, Outcome, Situation, Stage},
     menus,
+    shell::tabs::tabs,
 };
 
 /// `item_view_has_focus() && !text_has_focus()`.
@@ -56,9 +57,17 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             let Some((_, entries)) = menus::context_entries(app, *depth, *id) else {
                 return Outcome::Declined;
             };
-            let folders = entries.into_iter().filter(FileEntry::is_directory);
-            for folder in folders {
-                open_in_new_tab(app, folder.location, tx);
+            let folders: Vec<_> = entries
+                .into_iter()
+                .filter(FileEntry::is_directory)
+                .collect();
+            let last = folders.len().saturating_sub(1);
+            for (index, folder) in folders.into_iter().enumerate() {
+                if index == last {
+                    open_in_new_tab(app, folder.location, tx);
+                } else {
+                    open_in_background_tab(app, folder.location, tabs(app).len(), tx);
+                }
             }
         }
         On::Focus => return open_focused(app, tx),

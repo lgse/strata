@@ -90,6 +90,12 @@ pub(crate) struct Window {
     window_handle: Option<WindowHandle>,
     #[cfg(test)]
     close_requested: bool,
+    #[cfg(test)]
+    file_source: Option<Rc<dyn strata_fs::services::FileSource>>,
+    #[cfg(test)]
+    open_argument_probe: Option<Rc<dyn crate::application::argument::ProbeOps>>,
+    #[cfg(test)]
+    open_argument_connecting_delay: Option<std::time::Duration>,
     /// Whether the window has keyboard focus.
     active: bool,
     /// Whether the window is on screen ([`presence`]).
@@ -135,11 +141,29 @@ pub(crate) struct Window {
 /// immediately, and larger tails avoid repeated O(k) virtual-list key scans (Rune #203).
 const RUNE_TAIL_PUBLISH_CHUNK: usize = 131_072;
 
-fn browser_for(saved: &strata_desktop::settings::Preferences) -> Rc<Browser> {
-    let browser = Browser::with_preferences(Rc::new(LocalFileSource), sort_preferences(saved));
+fn browser_with_source(
+    source: Rc<dyn strata_fs::services::FileSource>,
+    saved: &strata_desktop::settings::Preferences,
+) -> Rc<Browser> {
+    let browser = Browser::with_preferences(source, sort_preferences(saved));
     browser.set_publication_chunks(RUNE_TAIL_PUBLISH_CHUNK, RUNE_TAIL_PUBLISH_CHUNK);
     browser.set_operation_provider(Rc::new(LocalOperationProvider));
     browser
+}
+
+fn browser_for(saved: &strata_desktop::settings::Preferences) -> Rc<Browser> {
+    browser_with_source(Rc::new(LocalFileSource), saved)
+}
+
+#[cfg(test)]
+fn browser_for_window(
+    window: &Window,
+    saved: &strata_desktop::settings::Preferences,
+) -> Rc<Browser> {
+    match &window.file_source {
+        Some(source) => browser_with_source(Rc::clone(source), saved),
+        None => browser_for(saved),
+    }
 }
 
 pub(super) struct TabAttach<'a> {
@@ -361,10 +385,10 @@ impl App {
         _ui: &UiThread,
         settings: Saved,
     ) -> Self {
-        let browser = Browser::with_preferences(source, sort_preferences(settings.preferences()));
-        browser.set_publication_chunks(RUNE_TAIL_PUBLISH_CHUNK, RUNE_TAIL_PUBLISH_CHUNK);
-        browser.set_operation_provider(Rc::new(LocalOperationProvider));
-        Self::over_browser(PARTS, settings, (browser, title_for(None)))
+        let browser = browser_with_source(Rc::clone(&source), settings.preferences());
+        let mut app = Self::over_browser(PARTS, settings, (browser, title_for(None)));
+        app.window.file_source = Some(source);
+        app
     }
 
     fn over_browser(
@@ -600,6 +624,34 @@ pub(crate) fn close_requested(app: &App) -> bool {
     app.window.close_requested
 }
 
+#[cfg(test)]
+pub(crate) fn open_argument_probe(
+    app: &App,
+) -> Option<Rc<dyn crate::application::argument::ProbeOps>> {
+    app.window.open_argument_probe.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn set_open_argument_probe(
+    app: &mut App,
+    probe: Option<Rc<dyn crate::application::argument::ProbeOps>>,
+) {
+    app.window.open_argument_probe = probe;
+}
+
+#[cfg(test)]
+pub(crate) fn open_argument_connecting_delay(app: &App) -> Option<std::time::Duration> {
+    app.window.open_argument_connecting_delay
+}
+
+#[cfg(test)]
+pub(crate) fn set_open_argument_connecting_delay(
+    app: &mut App,
+    delay: Option<std::time::Duration>,
+) {
+    app.window.open_argument_connecting_delay = delay;
+}
+
 fn sync_backdrop_from_cx(app: &App, cx: &Cx<App>) {
     let supported = cx.window_backdrop_supported(WindowBackdrop::Blur);
     app.window.backdrop_blur_supported.set(supported);
@@ -764,6 +816,12 @@ impl Window {
             window_handle: None,
             #[cfg(test)]
             close_requested: false,
+            #[cfg(test)]
+            file_source: None,
+            #[cfg(test)]
+            open_argument_probe: None,
+            #[cfg(test)]
+            open_argument_connecting_delay: None,
             active: true,
             on_screen: true,
             held: rune::Mods::default(),

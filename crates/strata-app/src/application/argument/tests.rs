@@ -563,7 +563,8 @@ fn navigating_away_cancels_in_flight_request_and_clears_overlay() {
             assert_eq!(*replies.borrow(), vec![gio::MountOperationResult::Aborted]);
             assert!(status_node(&host).is_none());
 
-            // 4. Tab switch cancels in-flight request and clears overlay cleanly.
+            // 4. Switching tabs isolates the connecting overlay to its own tab while keeping
+            //    the parked tab's request alive; returning to the tab restores its overlay.
             let (cancellable, replies) = start_slow(&mut host);
             let first_tab = shell::tabs::shown_tab(host.app());
             let target_c = loc_c.clone();
@@ -571,19 +572,27 @@ fn navigating_away_cancels_in_flight_request_and_clears_overlay() {
                 shell::tabs::open(app, Some(target_c), 1, tx);
             });
             assert!(host.run_until(PATIENCE, |h| h.app().location() == Some(&loc_c)));
-            assert!(cancellable.is_cancelled());
-            assert_eq!(*replies.borrow(), vec![gio::MountOperationResult::Aborted]);
-            assert!(status_node(&host).is_none());
+            assert!(
+                !cancellable.is_cancelled(),
+                "parking a tab keeps its in-flight request alive"
+            );
+            assert!(replies.borrow().is_empty());
+            assert!(
+                status_node(&host).is_none(),
+                "the newly shown tab does not show the parked tab's connecting overlay"
+            );
 
-            // Switching back to the original tab confirms its connecting overlay was cleared too.
+            // Switching back to the original tab shows its connecting overlay again.
             host.runtime().update(move |app, tx| {
                 shell::tabs::show(app, first_tab, tx);
             });
             host.step_virtual(0.0);
-            assert!(status_node(&host).is_none());
+            assert!(
+                status_node(&host).is_some(),
+                "returning to the original tab restores its connecting overlay"
+            );
 
             // 5. Closing a tab with an in-flight request aborts it cleanly.
-            let (cancellable, replies) = start_slow(&mut host);
             let closing_tab = shell::tabs::shown_tab(host.app());
             host.runtime().update(move |app, tx| {
                 shell::tabs::close(app, closing_tab, tx);
