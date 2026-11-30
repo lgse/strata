@@ -186,6 +186,7 @@ pub(crate) fn editor(app: &App) -> RenameEditor<App> {
     )
     .validate(|app: &App, _, name| app.rename.error(name))
     .label(|app: &App, _| app.rename.label.clone())
+    .message_boundary(shell::files_boundary(app))
     .field_menu(false)
     .on_intent(heard);
     // The keyboard goes back to the view: a column takes none of its own.

@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-XFR-04
 title: "Inline rename validation callout (status#rename-message) paints over the window footer when editing a row near the bottom of the pane"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -69,3 +69,9 @@ When inline-renaming a row near the bottom of a file pane and triggering a valid
 
 - Constrain or reserve bottom clearance for `status#rename-message` so it flips to `Side::Top` whenever placing it below `FIELD` would encroach on the footer (e.g., pass the pane/body viewport bottom or mount/fit within the body container above `group#footer`, or compute preferred `Side::Top` when `field_bottom + gap + message_height > body_bottom`), and add `.wrap()` / `max_w` clamping so long validation messages stay inside narrow windows/columns.
 - Add an offscreen regression test in `crates/strata-components/src/rename/tests.rs` (or `crates/strata-app/src/rename/tests.rs`) editing a bottom row in a `520×340` window and asserting `status#rename-message`'s bottom edge stays `<= group#footer`'s top edge.
+
+## Resolution
+
+- Added `RenameEditor::message_boundary` and updated `message_el` in `crates/strata-components/src/rename/editor.rs` to use `El::anchored_fit`, optional `El::anchored_in(boundary)`, `.min_w(0.0)`, and `.wrap_anywhere()` on `status#rename-message` so the callout flips above `text-input#rename-field` before encroaching on the boundary bottom and wraps cleanly inside narrow panes.
+- Bound `strata-app`'s rename editor to `shell::files_boundary(app)` (`preview-files` inside the preview split, or `body-files` when no drawer wraps the view), keeping `status#rename-message` above `group#footer` and inside the files pane across Columns, List, and Icons views (for both `F2` rename and inline new-item naming).
+- Added unit and offscreen regression tests in `crates/strata-components/src/rename/tests.rs` and `crates/strata-app/src/rename/tests.rs`.

@@ -29,6 +29,9 @@ pub const CONTENT_MAX_WIDTH: f32 = 1280.0;
 /// The split's key: its width is what the rules solve against.
 pub const SPLIT_KEY: &str = "preview-split";
 
+/// The files pane's key inside [`SPLIT_KEY`].
+pub const FILES_KEY: &str = "preview-files";
+
 /// What the drawer tells the host. The host applies Strata's policy to each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -406,7 +409,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             .h_full()
             .min_w(0.0)
             .child(
-                el().key("preview-files")
+                el().key(FILES_KEY)
                     .grow(1.0)
                     .min_w(0.0)
                     .h_full()

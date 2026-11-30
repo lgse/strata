@@ -1018,3 +1018,152 @@ fn field_menu_disabled_defers_secondary_press_to_runes_field_menu() {
         "secondary press reaches Rune's native field menu"
     );
 }
+
+struct BoundedApp {
+    listing: ListSource,
+    coll: CollectionState,
+    look: Look,
+    rename: RenameState,
+    pane_width: f32,
+}
+
+const BOUNDED_PANE: &str = "files-pane";
+const BOUNDED_FOOTER: &str = "footer";
+const BOUNDED_LONG_ERROR: &str = "An existing file can’t become a folder in a narrow files pane";
+
+fn bounded_editor() -> RenameEditor<BoundedApp> {
+    RenameEditor::new(
+        |s: &BoundedApp| &s.rename,
+        |s: &mut BoundedApp| &mut s.rename,
+    )
+    .validate(|_: &BoundedApp, _, name: &str| {
+        name.ends_with('/').then(|| BOUNDED_LONG_ERROR.to_owned())
+    })
+    .message_boundary(BOUNDED_PANE)
+}
+
+fn bounded_view(s: &BoundedApp, _: &mut Cx<BoundedApp>) -> El {
+    let list = Collection::new(
+        KEY,
+        |s: &BoundedApp| (&s.listing, &s.coll),
+        |s: &mut BoundedApp| (&s.listing, &mut s.coll),
+        |s: &BoundedApp| &s.look,
+        |_: &BoundedApp| 0,
+    )
+    .rename(
+        |s: &BoundedApp| s.rename.renaming_in(KEY),
+        bounded_editor().slot(),
+    )
+    .build(s);
+    let page = col()
+        .w_full()
+        .h_full()
+        .child(
+            col()
+                .key(BOUNDED_PANE)
+                .w(s.pane_width)
+                .grow(1.0)
+                .min_h(0.0)
+                .child(list),
+        )
+        .child(rune::el().key(BOUNDED_FOOTER).w_full().h(32.0));
+    let layer: Vec<El> = bounded_editor().message(s, &s.look).into_iter().collect();
+    rune_kit::root(page, layer)
+}
+
+fn bounded_rect(rt: &Runtime<BoundedApp>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no {key}"))
+        .rect
+}
+
+fn trigger_bounded_error(rt: &mut Runtime<BoundedApp>, id: u64) {
+    rt.update(|s, tx| {
+        let id = EntryId::new(id);
+        let index = s.listing.index_of(id).unwrap();
+        let name = s.listing.entry(index).name.to_owned();
+        let _ = s
+            .rename
+            .begin(KEY, id, &name, EntryKind::File, Initial::All);
+        s.coll.reveal(KEY, &s.listing, index, tx);
+    });
+    for _ in 0..6 {
+        rt.frame(FRAME);
+    }
+    for c in ["f", "o", "o", "/"] {
+        rt.key(KeyEvent {
+            key: Key::Text(c.into()),
+            mods: Mods::default(),
+        });
+        rt.frame(FRAME);
+    }
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.rename.error(), Some(BOUNDED_LONG_ERROR));
+}
+
+#[test]
+fn message_flips_above_footer_and_wraps_within_narrow_boundary() {
+    let mut rt = Runtime::new(
+        BoundedApp {
+            listing: listing(25),
+            coll: CollectionState::new(),
+            look: Look::fallback(false),
+            rename: RenameState::new(),
+            pane_width: 480.0,
+        },
+        bounded_view,
+        (520.0, 340.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..2 {
+        rt.frame(FRAME);
+    }
+
+    // Top row with ample space below: callout stays below the field and above the footer.
+    trigger_bounded_error(&mut rt, 1);
+    let field = bounded_rect(&rt, keys::FIELD);
+    let msg = bounded_rect(&rt, keys::MESSAGE);
+    let footer = bounded_rect(&rt, BOUNDED_FOOTER);
+    let single_line_h = msg[3];
+    assert!(
+        msg[1] >= field[1] + field[3],
+        "top-row message should anchor below field: field={field:?} msg={msg:?}"
+    );
+    assert!(
+        msg[1] + msg[3] <= footer[1],
+        "top-row message must not overlap footer: msg={msg:?} footer={footer:?}"
+    );
+
+    // Bottom row in a narrow pane: callout flips above the field, avoids the footer, and wraps.
+    rt.state.pane_width = 180.0;
+    rt.invalidate();
+    for _ in 0..2 {
+        rt.frame(FRAME);
+    }
+    trigger_bounded_error(&mut rt, 25);
+    let pane = bounded_rect(&rt, BOUNDED_PANE);
+    let field = bounded_rect(&rt, keys::FIELD);
+    let msg = bounded_rect(&rt, keys::MESSAGE);
+    let footer = bounded_rect(&rt, BOUNDED_FOOTER);
+    assert!(
+        msg[1] + msg[3] <= field[1],
+        "bottom-row message should flip above field: field={field:?} msg={msg:?} footer={footer:?}"
+    );
+    assert!(
+        msg[1] + msg[3] <= footer[1],
+        "bottom-row message must not overlap footer: msg={msg:?} footer={footer:?}"
+    );
+    assert!(
+        msg[0] >= pane[0] && msg[0] + msg[2] <= pane[0] + pane[2],
+        "message must stay horizontally within narrow boundary: pane={pane:?} msg={msg:?}"
+    );
+    assert!(
+        msg[3] > single_line_h,
+        "long message in narrow boundary should wrap onto multiple lines: single={single_line_h} wrapped={msg:?}"
+    );
+}
