@@ -2,22 +2,85 @@
 
 use std::time::Duration;
 
-use rune::Tx;
-use strata_desktop::keys::{
-    KeyPress, Match, Modifiers,
-    bindings::{
-        DOWN, END_KEY, FIRST_ITEM, FIRST_ITEM_UP, GO, GO_FIRST, HALF_PAGE_DOWN, HALF_PAGE_UP,
-        HOME_KEY, LAST_ITEM, LAST_ITEM_DOWN, LEFT, PAGE_DOWN, PAGE_DOWN_KEY, PAGE_UP, PAGE_UP_KEY,
-        SCROLL_PREVIEW_DOWN, SCROLL_PREVIEW_UP, UP,
-    },
-};
+use rune::{Key, KeyEvent, Tx};
+use strata_desktop::keys::{Command, KeyPress, Map, Match, Modifiers, bindings::*};
 
-use super::{ChordKind, arm_default_chord, go};
+use super::{ChordKind, arm_default_chord, go, keys};
 use crate::{
     App,
-    commands::{Outcome, Situation},
+    commands::{self, On, Outcome, Situation},
     preview::{self, DocumentScroll},
 };
+
+/// Window-level commands that stay in the preview without moving focus to the listing.
+const PASSES_THROUGH_PREVIEW: &[Command] = &[
+    REFERENCE,
+    REFRESH,
+    SEARCH,
+    JUMP_TO_FOLDER,
+    ARROW_SCOPE,
+    LOCATION,
+    SETTINGS,
+    SIDEBAR,
+    VIEW_COLUMNS,
+    VIEW_ICONS,
+    VIEW_LIST,
+    TEXT_LARGER,
+    TEXT_SMALLER,
+    TEXT_RESET,
+    SIDEBAR_FOCUS,
+    TENXER_MODE,
+    UNDO,
+    REDO,
+    MEDIA_PLAY_PAUSE,
+    MEDIA_SEEK_BACK,
+    MEDIA_SEEK_FORWARD,
+    MEDIA_VOLUME_UP,
+    MEDIA_VOLUME_DOWN,
+    MEDIA_MUTE,
+    MEDIA_PREVIOUS,
+    MEDIA_NEXT,
+];
+
+/// Listing commands handed back from a focused preview while keeping the drawer open.
+const REACHES_LISTING: &[Command] = &[
+    GO,
+    JUMP_VISITED,
+    FILTER,
+    SEARCH_SUBFOLDERS,
+    REPEAT_FIND,
+    FIND,
+    JUMP_RECENT,
+    REPEAT_FIND_REVERSED,
+    FIND_BACKWARD,
+    HISTORY_BACK,
+    HISTORY_FORWARD,
+    PARENT_FOLDER,
+    OPEN,
+    YANK,
+    YANK_CUT,
+    PASTE_KEEP_BOTH,
+    MOVE_TO_TRASH,
+    CREATE,
+    COPY_AS,
+    RENAME,
+    CONTEXT_MENU,
+    UNYANK,
+    PASTE_REPLACE,
+    DELETE_PERMANENTLY,
+    OPEN_WITH,
+    MOVE_TO,
+    COPY_TO,
+    RESTORE,
+    SORT_BY,
+    ACTIONS,
+    HIDDEN_FILES,
+    PROPERTIES,
+    COPY,
+    CUT,
+    PASTE,
+    NEW_FOLDER,
+];
 
 pub(super) fn scroll(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
     let lines = if press.is(SCROLL_PREVIEW_DOWN) {
@@ -43,10 +106,23 @@ pub(super) fn in_preview(
     if let Some(outcome) = scroll(app, press, tx) {
         return Some(outcome);
     }
-    if press.is(GO) && preview::has_top(app) {
+    if press.is(GO) && preview::has_top(app) && !preview::is_control_focus(at) {
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
+    if let Some(outcome) = document_key(app, press, at, tx) {
+        return Some(outcome);
+    }
+    if keeps_preview_key(app, press, at) {
+        return Some(Outcome::Declined);
+    }
+    if reaches_listing(app, press) {
+        return Some(handoff_to_listing(app, press, tx));
+    }
+    None
+}
+
+fn document_key(app: &mut App, press: &KeyPress, at: &Situation, tx: &mut Tx) -> Option<Outcome> {
     if !preview::in_document_body(app, at) {
         return None;
     }
@@ -58,6 +134,65 @@ pub(super) fn in_preview(
     let motion = document_motion(press)?;
     let _ = preview::scroll_document(app, motion, tx);
     Some(Outcome::Ran)
+}
+
+fn passes_through_preview(press: &KeyPress) -> bool {
+    press.is_any(PASSES_THROUGH_PREVIEW)
+        || (press.is(HIDDEN_FILES.in_map(Map::Default))
+            && press.binding().is_some_and(|binding| !binding.is_typed()))
+}
+
+fn keeps_preview_key(app: &App, press: &KeyPress, at: &Situation) -> bool {
+    if passes_through_preview(press) {
+        return true;
+    }
+    // Non-media previews keep Ctrl+C and Ctrl+A for their own viewer surface.
+    if press.is_any(&[COPY, SELECT_ALL]) && !preview::is_media_preview(app) {
+        return true;
+    }
+    // Focused preview buttons, links, and sliders keep Enter.
+    preview::is_control_focus(at) && press.is(ENTER_ANY)
+}
+
+fn reaches_listing(app: &App, press: &KeyPress) -> bool {
+    if preview::is_searchable(app) && press.is(FIND_IN_PREVIEW) {
+        return false;
+    }
+    press.is_any(REACHES_LISTING) || press.is(BACKSPACE) || press.is(ENTER)
+}
+
+fn handoff_to_listing(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Outcome {
+    preview::return_to_files_now(app, tx);
+    if let Some(outcome) = crate::chooser::handoff_in_view(app, press, tx) {
+        return outcome;
+    }
+    if let Some(outcome) = keys::listing_keys(app, press, tx) {
+        return outcome;
+    }
+    handed_off_command(app, press, tx)
+}
+
+fn handed_off_command(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Outcome {
+    if press.is(CONTEXT_MENU) {
+        tx.send_key(KeyEvent::from(Key::ContextMenu));
+        return Outcome::Ran;
+    }
+    let id = if press.is(ENTER) {
+        "activate"
+    } else if press.is(PROPERTIES) {
+        "properties"
+    } else if press.is(COPY) {
+        "copy"
+    } else if press.is(CUT) {
+        "cut"
+    } else if press.is(PASTE) {
+        "paste"
+    } else if press.is(NEW_FOLDER) {
+        "new-folder"
+    } else {
+        return Outcome::Declined;
+    };
+    commands::run(app, id, On::Focus, tx)
 }
 
 fn document_motion(press: &KeyPress) -> Option<DocumentScroll> {
@@ -95,6 +230,9 @@ pub(super) fn complete_top(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool
     if !go::is_target(app, press) {
         return false;
     }
-    preview::return_to_files(app);
+    preview::return_to_files_now(app, tx);
     go::complete(app, press, tx)
 }
+
+#[cfg(test)]
+mod tests;

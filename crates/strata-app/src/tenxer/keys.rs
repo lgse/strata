@@ -276,7 +276,7 @@ fn end_results_range(app: &App) -> bool {
     filter::results_shown(app) && end_active_range(app)
 }
 
-fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
     if press.is(PREVIEW) && crate::peek::toggle_at_cursor(app) {
         return Some(Outcome::Ran);
     }
