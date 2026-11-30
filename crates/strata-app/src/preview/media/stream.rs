@@ -1236,10 +1236,14 @@ impl Stream {
         self.audio = None;
         self.pending_audio.clear();
         self.clear_history();
+        // Leave any prior resume position untouched if the decoder never delivered a header.
+        let Some(header) = self.header else {
+            return;
+        };
         let path = self.source.path.clone();
-        let duration = self.end.or(self.header.map(|header| header.duration_us));
+        let duration = self.end.unwrap_or(header.duration_us);
         let partway = self.position_us > positions::RESTORE_MIN_US
-            && duration.is_none_or(|duration| duration == 0 || self.position_us < duration);
+            && (duration == 0 || self.position_us < duration);
         if self.has_video() && partway {
             positions::remember(path, self.position_us);
         } else if self.start_requested && self.has_video() {
