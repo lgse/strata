@@ -8,13 +8,13 @@ use strata_components::contract::EntryId;
 use strata_core::model::Location;
 
 use strata_platform::clipboard::{
-    Data, ReadError,
+    CopyState, Data, Offered, ReadError,
     files::{GNOME_COPIED_FILES, URI_LIST},
 };
 
 use super::{
     Change, CopyId, LocationSet, Lost, Selection, changed, complete_cut_transfer, fallback_text,
-    has_files, has_image, is_cut_match, marks, may_paste, offer_serial, paths,
+    has_files, has_image, is_cut_match, marks, may_paste, offer_serial, paths, peers,
     probe::{self, ProbeDecision},
     retain_untransferred, same_locations, settled_since, unyank,
 };
@@ -1053,6 +1053,153 @@ fn closing_last_window_resets_shared_marks_for_next_window() {
             assert!(!marks(next.app(), alpha_next).copied);
             assert!(!marks(next.app(), alpha_next).cut);
             assert!(!has_files(next.app()));
+        },
+    );
+}
+
+#[test]
+fn stale_offered_and_emptied_events_preserve_active_and_pending_shared_offers() {
+    hosted(
+        MODULE,
+        "stale_offered_and_emptied_events_preserve_active_and_pending_shared_offers",
+        |mut first| {
+            let (folder, alpha_loc, beta_loc) = open_two_files(&mut first);
+            let alpha_a = entry_id(first.app(), "alpha file.txt");
+            let beta_a = entry_id(first.app(), "beta.txt");
+
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            open_folder_with_count(&mut second, folder.path(), 2);
+            let alpha_b = entry_id(second.app(), "alpha file.txt");
+            let beta_b = entry_id(second.app(), "beta.txt");
+
+            // Case 1: Window A holds an active shared file copy; a stale Change::Offered must not
+            // clear owned/marks/has_files or start an external probe on either window.
+            let held_copy = CopyId::from_raw(20);
+            peers::set_mock_hub(
+                Some(Offered {
+                    mimes: vec![GNOME_COPIED_FILES.to_owned(), URI_LIST.to_owned()],
+                    ours: Some(held_copy),
+                }),
+                [(held_copy, CopyState::Holding)],
+            );
+            let alpha_copy = alpha_loc.clone();
+            first.runtime().update(move |app, _| {
+                app.clipboard.owned = Some(held_copy);
+                app.clipboard.has_files = true;
+                app.clipboard.set_marks(vec![alpha_copy], Vec::new());
+            });
+            while second.turn() {}
+            second.runtime().update(move |app, tx| {
+                changed(
+                    app,
+                    &Change::Holding {
+                        selection: Selection::Clipboard,
+                        copy: held_copy,
+                    },
+                    tx,
+                );
+            });
+            assert!(has_files(second.app()));
+            assert!(marks(second.app(), alpha_b).copied);
+
+            let stale_offered = Change::Offered {
+                selection: Selection::Clipboard,
+                mimes: vec![URI_LIST.to_owned(), "image/png".to_owned()],
+            };
+            let first_serial = offer_serial(first.app());
+            let second_serial = offer_serial(second.app());
+            first
+                .runtime()
+                .update(|app, tx| changed(app, &stale_offered, tx));
+            second
+                .runtime()
+                .update(|app, tx| changed(app, &stale_offered, tx));
+            while first.turn() {}
+            while second.turn() {}
+
+            assert_eq!(first.app().clipboard.owned, Some(held_copy));
+            assert!(has_files(first.app()));
+            assert!(!has_image(first.app()));
+            assert!(marks(first.app(), alpha_a).copied);
+            assert_eq!(offer_serial(first.app()), first_serial);
+            assert_eq!(first.app().clipboard.probe.pending_read, None);
+
+            assert!(has_files(second.app()));
+            assert!(!has_image(second.app()));
+            assert!(marks(second.app(), alpha_b).copied);
+            assert_eq!(offer_serial(second.app()), second_serial);
+            assert_eq!(second.app().clipboard.probe.pending_read, None);
+
+            // Once an external client actually owns the selection, Change::Offered clears marks.
+            peers::set_mock_hub(
+                Some(Offered {
+                    mimes: vec!["image/png".to_owned()],
+                    ours: None,
+                }),
+                [(held_copy, CopyState::Lost(Lost::Taken))],
+            );
+            first.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["image/png".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            while second.turn() {}
+            assert_eq!(first.app().clipboard.owned, None);
+            assert!(!has_files(first.app()));
+            assert!(has_image(first.app()));
+            assert!(!marks(first.app(), alpha_a).copied);
+            assert!(!marks(second.app(), alpha_b).copied);
+
+            // Case 2: Window B starts a new cut offer (Pending, offered == None) before Window A
+            // drains an earlier Change::Emptied; the stale Emptied must preserve the pending cut.
+            let pending_copy = CopyId::from_raw(21);
+            peers::set_mock_hub(None, [(pending_copy, CopyState::Pending)]);
+            let beta_cut = beta_loc.clone();
+            second.runtime().update(move |app, _| {
+                app.clipboard.owned = Some(pending_copy);
+                app.clipboard.has_files = true;
+                app.clipboard.has_image = false;
+                app.clipboard.set_marks(Vec::new(), vec![beta_cut]);
+            });
+            while first.turn() {}
+            assert!(marks(first.app(), beta_a).cut);
+            assert!(marks(second.app(), beta_b).cut);
+            assert!(is_cut_match(first.app(), std::slice::from_ref(&beta_loc)));
+
+            let stale_emptied = Change::Emptied {
+                selection: Selection::Clipboard,
+            };
+            let first_serial = offer_serial(first.app());
+            first
+                .runtime()
+                .update(|app, tx| changed(app, &stale_emptied, tx));
+            second
+                .runtime()
+                .update(|app, tx| changed(app, &stale_emptied, tx));
+            while first.turn() {}
+            while second.turn() {}
+
+            assert_eq!(second.app().clipboard.owned, Some(pending_copy));
+            assert!(has_files(second.app()));
+            assert!(marks(first.app(), beta_a).cut);
+            assert!(marks(second.app(), beta_b).cut);
+            assert!(is_cut_match(first.app(), std::slice::from_ref(&beta_loc)));
+            assert_eq!(offer_serial(first.app()), first_serial);
+
+            // Once the copy is actually lost, Change::Emptied clears shared marks everywhere.
+            peers::set_mock_hub(None, [(pending_copy, CopyState::Lost(Lost::Taken))]);
+            first
+                .runtime()
+                .update(|app, tx| changed(app, &stale_emptied, tx));
+            while second.turn() {}
+            assert!(!marks(first.app(), beta_a).cut);
+            assert!(!marks(second.app(), beta_b).cut);
+            assert!(!is_cut_match(first.app(), std::slice::from_ref(&beta_loc)));
         },
     );
 }

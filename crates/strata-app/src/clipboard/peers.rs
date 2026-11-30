@@ -5,6 +5,8 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use strata_components::contract::EntryId;
 use strata_core::model::Location;
 use strata_platform::clipboard::{CopyId, Files};
+#[cfg(test)]
+use strata_platform::clipboard::{CopyState, Offered};
 
 use super::matching::LocationSet;
 use crate::{
@@ -55,6 +57,14 @@ pub(super) struct CutReconcile {
     pub(super) remaining: Vec<Location>,
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug, Default)]
+struct MockHub {
+    active: bool,
+    offered: Option<Offered>,
+    states: std::collections::HashMap<CopyId, CopyState>,
+}
+
 thread_local! {
     /// Every live window's queue on the interface thread, for cross-window clipboard sync.
     static WINDOWS: RefCell<Vec<WeakLater<App>>> = const { RefCell::new(Vec::new()) };
@@ -65,6 +75,8 @@ thread_local! {
         cut: Vec::new(),
         fallback_files: None,
     }) };
+    #[cfg(test)]
+    static MOCK_HUB: RefCell<MockHub> = RefCell::new(MockHub::default());
 }
 
 /// Registers one window in the interface-thread peer list; unregisters on drop.
@@ -107,6 +119,44 @@ pub(super) fn clear_all() {
             shared.clear();
         }
     });
+    #[cfg(test)]
+    let _ = MOCK_HUB.try_with(|mock| {
+        if let Ok(mut mock) = mock.try_borrow_mut() {
+            *mock = MockHub::default();
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn set_mock_hub(
+    offered: Option<Offered>,
+    states: impl IntoIterator<Item = (CopyId, CopyState)>,
+) {
+    MOCK_HUB.with(|mock| {
+        *mock.borrow_mut() = MockHub {
+            active: true,
+            offered,
+            states: states.into_iter().collect(),
+        };
+    });
+}
+
+#[cfg(test)]
+pub(super) fn mock_offered() -> Option<Option<Offered>> {
+    MOCK_HUB.with(|mock| {
+        let mock = mock.borrow();
+        mock.active.then(|| mock.offered.clone())
+    })
+}
+
+#[cfg(test)]
+pub(super) fn mock_state(copy_id: CopyId) -> Option<CopyState> {
+    MOCK_HUB.with(|mock| {
+        let mock = mock.borrow();
+        mock.active
+            .then(|| mock.states.get(&copy_id).copied())
+            .flatten()
+    })
 }
 
 pub(super) fn active_copy() -> Option<CopyId> {

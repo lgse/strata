@@ -11,7 +11,7 @@ use strata_desktop::keys::{
 };
 use strata_platform::clipboard::{
     self as platform, Change, Clipboard as PlatformClipboard, Content, CopyId, CopyState, Error,
-    Files, Limits, Lost, Selection,
+    Files, Limits, Lost, Offered, Selection,
 };
 
 /// Supported raster image clipboard formats, PNG first to avoid re-encoding.
@@ -167,8 +167,7 @@ impl Clipboard {
             changed = true;
         }
         let external_now = self
-            .handle
-            .offered(Selection::Clipboard)
+            .offered_clipboard()
             .is_some_and(|offer| offer.ours.is_none());
         if cleared_platform && peers::active_copy().is_none() && !external_now {
             if self.has_files || self.has_image {
@@ -203,11 +202,27 @@ impl Clipboard {
         self.bump_revision()
     }
 
+    fn offered_clipboard(&self) -> Option<Offered> {
+        #[cfg(test)]
+        if let Some(mock) = peers::mock_offered() {
+            return mock;
+        }
+        self.handle.offered(Selection::Clipboard)
+    }
+
+    fn copy_state(&self, copy_id: CopyId) -> Option<CopyState> {
+        #[cfg(test)]
+        if let Some(state) = peers::mock_state(copy_id) {
+            return Some(state);
+        }
+        self.handle.state(copy_id)
+    }
+
     fn owns_active_offer(&self, copy_id: CopyId) -> bool {
-        match self.handle.offered(Selection::Clipboard) {
+        match self.offered_clipboard() {
             Some(offer) => offer.ours == Some(copy_id),
             None => matches!(
-                self.handle.state(copy_id),
+                self.copy_state(copy_id),
                 Some(CopyState::Pending | CopyState::Holding)
             ),
         }
@@ -215,7 +230,7 @@ impl Clipboard {
 
     /// Whether another window of this process holds files or an image on the clipboard.
     fn another_window_offer(&self) -> Option<(bool, bool)> {
-        let offer = self.handle.offered(Selection::Clipboard)?;
+        let offer = self.offered_clipboard()?;
         offer.ours.filter(|copy| Some(*copy) != self.owned)?;
         Some((Files::offered(&offer.mimes), offers_image(&offer.mimes)))
     }
@@ -361,14 +376,15 @@ fn offers_image(mimes: &[String]) -> bool {
 }
 
 fn owns_current_shared_offer(app: &App) -> bool {
-    let Some(copy_id) = peers::active_copy() else {
-        return false;
-    };
-    app.clipboard
-        .handle
-        .offered(Selection::Clipboard)
-        .and_then(|offer| offer.ours)
-        == Some(copy_id)
+    peers::active_copy().is_some_and(|copy_id| app.clipboard.owns_active_offer(copy_id))
+}
+
+fn resync_active_shared_offer(app: &mut App) {
+    app.clipboard.bump_revision();
+    if app.clipboard.owned != peers::active_copy() {
+        app.clipboard.sync_another_window_offer();
+    }
+    let _ = app.clipboard.sync_marks_from_shared();
 }
 
 /// Handles selection ownership and offer notifications from `strata_platform::clipboard`.
@@ -378,7 +394,11 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
             selection: Selection::Clipboard,
             mimes,
         } => {
-            if !owns_current_shared_offer(app) && peers::clear_shared_marks() {
+            if owns_current_shared_offer(app) {
+                resync_active_shared_offer(app);
+                return;
+            }
+            if peers::clear_shared_marks() {
                 peers::broadcast_marks(Some(&app.clipboard._peer));
             }
             let revision = app.clipboard.forget_owned_local();
@@ -390,6 +410,10 @@ pub(crate) fn changed(app: &mut App, change: &Change, _: &mut Tx) {
         Change::Emptied {
             selection: Selection::Clipboard,
         } => {
+            if owns_current_shared_offer(app) {
+                resync_active_shared_offer(app);
+                return;
+            }
             if peers::clear_shared_marks() {
                 peers::broadcast_marks(Some(&app.clipboard._peer));
             }
