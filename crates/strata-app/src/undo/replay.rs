@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use strata_core::model::Location;
+use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{TransferTargetCollision, probes::Presence},
     app::Browser,
@@ -148,8 +148,8 @@ impl PendingReplay {
                     self.collisions = rest;
                 }
             }
-            ConflictChoice::Merge | ConflictChoice::KeepBoth => {
-                unreachable!("merge and keep-both are not offered for replay conflicts")
+            ConflictChoice::Merge | ConflictChoice::KeepBoth | ConflictChoice::Discard => {
+                unreachable!("merge, keep-both, and discard are not applied to replay choices")
             }
             ConflictChoice::Skip => {
                 if apply_to_all {
@@ -172,13 +172,35 @@ pub(super) fn replay_destination(record: &MoveRecord, redo: bool) -> &Location {
     }
 }
 
-pub(super) fn replay_conflict_explanation(collision: &ReplayCollision, redo: bool) -> String {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ReplayPromptOptions {
+    pub(super) apply_to_all: bool,
+    pub(super) skip: bool,
+    pub(super) replace: bool,
+    pub(super) discard: bool,
+}
+
+pub(super) fn replay_conflict_explanation(
+    collision: &ReplayCollision,
+    redo: bool,
+    discardable: bool,
+) -> String {
     let destination = replay_destination(&collision.record, redo);
     let name = destination.display_name();
     let parent = destination.parent().unwrap_or_else(|| destination.clone());
     let folder = compact_display_path(&parent);
     if !collision.kinds.replaceable {
-        unreplaceable_explanation(&name, &folder)
+        let base = unreplaceable_explanation(&name, &folder);
+        if discardable {
+            let note = if redo {
+                tr("Discard removes this step from redo history without changing any files.")
+            } else {
+                tr("Discard removes this step from undo history without changing any files.")
+            };
+            format!("{base}\n\n{note}")
+        } else {
+            base
+        }
     } else if redo {
         rust_i18n::t!(
             "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.",
@@ -196,11 +218,18 @@ pub(super) fn replay_conflict_explanation(collision: &ReplayCollision, redo: boo
     }
 }
 
-pub(super) fn replay_prompt_visibility(
+pub(super) fn replay_prompt_options(
+    collision: &ReplayCollision,
     remaining: &[ReplayCollision],
     accepted: usize,
-) -> (bool, bool) {
+) -> ReplayPromptOptions {
     let applicable = accepted > 0 || remaining.iter().any(|later| later.kinds.replaceable);
     let (apply_to_all, skip) = ConflictPrompt::visibility(remaining.len(), accepted);
-    (apply_to_all && applicable, skip && applicable)
+    let replace = collision.kinds.replaceable;
+    ReplayPromptOptions {
+        apply_to_all: apply_to_all && applicable,
+        skip: skip && applicable,
+        replace,
+        discard: !applicable && !replace,
+    }
 }

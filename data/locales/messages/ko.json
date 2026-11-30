@@ -1155,5 +1155,7 @@
   "Delete %{name}": "%{name} 삭제",
   "Duplicate %{name}": "%{name} 복제",
   "Edit %{name}": "%{name} 편집",
-  "Export %{name}": "%{name} 내보내기"
+  "Export %{name}": "%{name} 내보내기",
+  "Discard removes this step from undo history without changing any files.": "버리기를 선택하면 파일을 변경하지 않고 이 단계를 실행 취소 기록에서 제거합니다.",
+  "Discard removes this step from redo history without changing any files.": "버리기를 선택하면 파일을 변경하지 않고 이 단계를 다시 실행 기록에서 제거합니다."
 }

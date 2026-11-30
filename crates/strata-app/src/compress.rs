@@ -419,6 +419,7 @@ fn ask_to_replace_archive(app: &mut App, pending: PendingCompression, final_name
             replace: true,
             keep_both: true,
             merge: false,
+            discard: false,
             focus: ConflictFocus::Replace,
         },
     };
@@ -426,7 +427,7 @@ fn ask_to_replace_archive(app: &mut App, pending: PendingCompression, final_name
         let conflict = match choice {
             ConflictChoice::Replace => TransferConflict::ReplaceExisting,
             ConflictChoice::KeepBoth => TransferConflict::KeepBoth,
-            ConflictChoice::Merge | ConflictChoice::Skip => return,
+            ConflictChoice::Merge | ConflictChoice::Skip | ConflictChoice::Discard => return,
         };
         run_compression(app, pending.clone(), conflict);
     });

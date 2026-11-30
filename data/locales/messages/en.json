@@ -1155,5 +1155,7 @@
   "Delete %{name}": "Delete %{name}",
   "Duplicate %{name}": "Duplicate %{name}",
   "Edit %{name}": "Edit %{name}",
-  "Export %{name}": "Export %{name}"
+  "Export %{name}": "Export %{name}",
+  "Discard removes this step from undo history without changing any files.": "Discard removes this step from undo history without changing any files.",
+  "Discard removes this step from redo history without changing any files.": "Discard removes this step from redo history without changing any files."
 }

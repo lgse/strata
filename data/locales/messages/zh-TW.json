@@ -1155,5 +1155,7 @@
   "Delete %{name}": "刪除 %{name}",
   "Duplicate %{name}": "建立 %{name} 的複本",
   "Edit %{name}": "編輯 %{name}",
-  "Export %{name}": "匯出 %{name}"
+  "Export %{name}": "匯出 %{name}",
+  "Discard removes this step from undo history without changing any files.": "選擇“捨棄”會從復原歷史中移除此步驟，不會變更任何檔案。",
+  "Discard removes this step from redo history without changing any files.": "選擇“捨棄”會從重做歷史中移除此步驟，不會變更任何檔案。"
 }

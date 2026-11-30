@@ -1598,5 +1598,6 @@
   "Volume label (optional)": "Etiqueta del volumen (opcional)",
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Espera a que termine el formateo antes de cerrar esta ventana. No desconectes la unidad.",
   "unknown device": "dispositivo desconocido",
-  "unknown size": "tamaño desconocido"
+  "unknown size": "tamaño desconocido",
+  "Discard": "Descartar"
 }

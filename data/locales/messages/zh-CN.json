@@ -1155,5 +1155,7 @@
   "Delete %{name}": "删除 %{name}",
   "Duplicate %{name}": "为 %{name} 创建副本",
   "Edit %{name}": "编辑 %{name}",
-  "Export %{name}": "导出 %{name}"
+  "Export %{name}": "导出 %{name}",
+  "Discard removes this step from undo history without changing any files.": "选择“丢弃”会从撤销历史记录中移除此步骤，不会更改任何文件。",
+  "Discard removes this step from redo history without changing any files.": "选择“丢弃”会从重做历史记录中移除此步骤，不会更改任何文件。"
 }

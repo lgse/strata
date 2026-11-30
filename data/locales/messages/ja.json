@@ -1155,5 +1155,7 @@
   "Delete %{name}": "%{name} を削除",
   "Duplicate %{name}": "%{name} を複製",
   "Edit %{name}": "%{name} を編集",
-  "Export %{name}": "%{name} をエクスポート"
+  "Export %{name}": "%{name} をエクスポート",
+  "Discard removes this step from undo history without changing any files.": "「破棄」を選ぶと、ファイルを変更せずにこの操作を元に戻す履歴から取り除きます。",
+  "Discard removes this step from redo history without changing any files.": "「破棄」を選ぶと、ファイルを変更せずにこの操作をやり直す履歴から取り除きます。"
 }

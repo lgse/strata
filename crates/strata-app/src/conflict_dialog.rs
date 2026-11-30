@@ -26,6 +26,7 @@ pub(crate) enum ConflictChoice {
     Merge,
     Skip,
     KeepBoth,
+    Discard,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -40,6 +41,7 @@ pub(crate) struct ConflictActions {
     pub(crate) replace: bool,
     pub(crate) keep_both: bool,
     pub(crate) merge: bool,
+    pub(crate) discard: bool,
     pub(crate) focus: ConflictFocus,
 }
 
@@ -320,6 +322,11 @@ fn add_actions(mut dialog: StrataDialog<App>, prompt: &ConflictPrompt) -> Strata
     dialog = dialog.action("cancel", tr("Cancel"), dismiss);
     if prompt.skip_visible {
         dialog = dialog.action("skip", tr("Skip"), |app| choose(app, ConflictChoice::Skip));
+    }
+    if prompt.actions.discard {
+        dialog = dialog.action("discard", tr("Discard"), |app| {
+            choose(app, ConflictChoice::Discard)
+        });
     }
     if prompt.actions.keep_both {
         dialog = dialog.action("keep-both", tr("Keep Both"), |app| {
