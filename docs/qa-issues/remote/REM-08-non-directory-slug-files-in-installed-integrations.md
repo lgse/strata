@@ -1,7 +1,7 @@
 ---
 id: REM-08
 title: "Non-directory slug files in providers directory appear in INSTALLED with Enabled switch that fails 'not installed'"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass1
@@ -62,3 +62,7 @@ Any regular file or symlink with a valid slug name under `$XDG_CONFIG_HOME/strat
    - **Option A (filter)**: Filter `manual_installations` with `is_directory(&path)` so only real provider directories appear as installed manual providers (and handle non-directory slug collisions cleanly in `status`/`install`).
    - **Option B (removable non-toggleable entry)**: Expose a boolean or kind on `Installation` / `Status` indicating whether the path is a valid provider directory, and omit/disable the `Enabled` switch in `crates/strata-app/src/settings_dialog/integrations/installed.rs` while keeping `Remove` (with confirmation) available so users can clean up stray entries.
 2. Add unit tests in `crates/strata-desktop/src/services/integration_catalog/tests.rs` and UI tests in `crates/strata-app/src/settings_dialog/integrations/tests.rs` covering a regular file and a symlink with slug names under `providers/`.
+
+## Resolution
+
+Filtered non-directory entries and symlinks via `is_directory(&path)` in `integration_catalog::manual_installations` and `integration_catalog::status` (matching `set_enabled` and `file_providers::load`). Stray regular files and symlinks in `providers/` are no longer listed under `INSTALLED` with a broken `Enabled` switch; colliding catalog slugs remain `Status::NotInstalled` and fail cleanly in `install` with `"is not a folder"` or `"is a symbolic link"` without modifying symlink targets. Added unit and Settings UI regression tests in `crates/strata-desktop/src/services/integration_catalog/tests.rs` and `crates/strata-app/src/settings_dialog/integrations/tests.rs`.

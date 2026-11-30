@@ -322,7 +322,7 @@ fn install_refuses_links_and_shared_directories() {
             .expect_err("linked directory")
             .contains("symbolic link")
     );
-    assert_eq!(status(&example(), &root), Status::Manual);
+    assert_eq!(status(&example(), &root), Status::NotInstalled);
     remove(&root, "example").expect("remove the link");
     assert!(
         elsewhere.exists(),
@@ -337,6 +337,98 @@ fn install_refuses_links_and_shared_directories() {
             .expect_err("missing runtime")
             .contains("not installed")
     );
+}
+
+#[test]
+fn non_directory_entries_and_symlinks_are_not_reported_as_installed() {
+    let config = tempfile::tempdir().expect("config");
+    let root = config.path().join("strata/providers");
+    fs::create_dir_all(&root).expect("root");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("perms");
+
+    let target_file = config.path().join("target-file");
+    fs::write(&target_file, b"not a provider").expect("target file");
+    let target_dir = config.path().join("target-dir");
+    fs::create_dir(&target_dir).expect("target dir");
+    fs::write(
+        target_dir.join(MANIFEST_FILE),
+        br#"{"version":1,"id":"linkdir","name":"Linked Dir","command":["/bin/sh"]}"#,
+    )
+    .expect("target manifest");
+
+    fs::write(root.join("strayfile"), b"not a directory").expect("stray file");
+    std::os::unix::fs::symlink(&target_file, root.join("linkfile")).expect("file symlink");
+    std::os::unix::fs::symlink(&target_dir, root.join("linkdir")).expect("dir symlink");
+    std::os::unix::fs::symlink(config.path().join("missing"), root.join("dangling"))
+        .expect("dangling symlink");
+
+    let manual_dir = root.join("handmade");
+    fs::create_dir(&manual_dir).expect("manual dir");
+    fs::write(
+        manual_dir.join(MANIFEST_FILE),
+        br#"{"version":1,"id":"handmade","name":"Handmade","command":["/bin/sh"]}"#,
+    )
+    .expect("manual manifest");
+
+    assert_eq!(
+        manual_installations(&root, &[]),
+        vec![Installation {
+            id: "handmade".into(),
+            name: "Handmade".into(),
+            icon: None,
+            enabled: true,
+        }],
+        "only real provider directories appear as manual installations"
+    );
+    for stray in ["strayfile", "linkfile", "linkdir", "dangling"] {
+        assert!(
+            set_enabled(&root, stray, false)
+                .expect_err(stray)
+                .contains("not installed")
+        );
+    }
+    set_enabled(&root, "handmade", false).expect("disable manual provider");
+    assert!(!manual_installations(&root, &[])[0].enabled);
+    set_enabled(&root, "handmade", true).expect("re-enable manual provider");
+    assert!(manual_installations(&root, &[])[0].enabled);
+
+    // Colliding regular files and symlinks for a catalog slug are not installed
+    // and install refuses to overwrite or follow them.
+    let entry = example();
+    let catalog = std::slice::from_ref(&entry);
+    fs::write(root.join("example"), b"stray regular file").expect("colliding file");
+    assert_eq!(status(&entry, &root), Status::NotInstalled);
+    assert!(
+        manual_installations(&root, catalog)
+            .iter()
+            .all(|item| item.id != "example")
+    );
+    assert!(
+        install(&entry, &root)
+            .expect_err("colliding regular file")
+            .contains("not a folder")
+    );
+    remove(&root, "example").expect("remove colliding file");
+
+    std::os::unix::fs::symlink(&target_file, root.join("example")).expect("colliding file link");
+    assert_eq!(status(&entry, &root), Status::NotInstalled);
+    assert!(
+        install(&entry, &root)
+            .expect_err("colliding file symlink")
+            .contains("symbolic link")
+    );
+    remove(&root, "example").expect("remove colliding file link");
+    assert!(target_file.exists());
+
+    std::os::unix::fs::symlink(&target_dir, root.join("example")).expect("colliding dir link");
+    assert_eq!(status(&entry, &root), Status::NotInstalled);
+    assert!(
+        install(&entry, &root)
+            .expect_err("colliding dir symlink")
+            .contains("symbolic link")
+    );
+    remove(&root, "example").expect("remove colliding dir link");
+    assert!(target_dir.exists());
 }
 
 #[test]

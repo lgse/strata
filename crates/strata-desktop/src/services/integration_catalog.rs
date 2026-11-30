@@ -440,11 +440,8 @@ fn is_directory(path: &Path) -> bool {
 
 pub fn status(entry: &Entry, root: &Path) -> Status {
     let directory = root.join(&entry.id);
-    if fs::symlink_metadata(&directory).is_err() {
-        return Status::NotInstalled;
-    }
     if !is_directory(&directory) {
-        return Status::Manual;
+        return Status::NotInstalled;
     }
     match read_record(&directory) {
         Some(record) if record.version == 1 => Status::Installed {
@@ -481,9 +478,7 @@ pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
         return Err(format!("{id}: not a provider id"));
     }
     let directory = root.join(id);
-    if fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
-        || !directory.is_dir()
-    {
+    if !is_directory(&directory) {
         return Err(format!("{id}: not installed"));
     }
     let marker = directory.join(file_providers::DISABLED_FILE);
@@ -512,7 +507,10 @@ pub fn manual_installations(root: &Path, catalog: &[Entry]) -> Vec<Installation>
         .map(|entry| entry.path())
         .filter_map(|path| {
             let id = path.file_name()?.to_str()?.to_owned();
-            if !file_providers::slug(&id) || catalog.iter().any(|entry| entry.id == id) {
+            if !is_directory(&path)
+                || !file_providers::slug(&id)
+                || catalog.iter().any(|entry| entry.id == id)
+            {
                 return None;
             }
             let name = fs::read(path.join(MANIFEST_FILE))
