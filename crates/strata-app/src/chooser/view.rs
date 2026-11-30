@@ -161,7 +161,7 @@ fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let action: fn(&mut App, &mut Tx) = if press.is(ENTER) {
         accept::accept
     } else if press.is(ESCAPE_ANY_SHIFT) {
-        escape_name
+        super::keys::escape_name
     } else {
         return false;
     };
@@ -176,19 +176,6 @@ fn is_composing_name(app: &App) -> bool {
         .active
         .as_ref()
         .is_some_and(|active| active.name.is_composing())
-}
-
-fn escape_name(app: &mut App, tx: &mut Tx) {
-    if !shell::preferences(app).tenxer_mode {
-        accept::cancel(app, tx);
-        return;
-    }
-    if let Some(active) = app.chooser.active.as_mut() {
-        active.name.focused = false;
-    }
-    if let Some(view) = shell::view_focus(app) {
-        tx.focus(view, true);
-    }
 }
 
 fn build_options(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Vec<El> {

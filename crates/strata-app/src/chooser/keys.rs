@@ -82,31 +82,17 @@ fn reached_from_chooser(stage: Stage, tenxer: bool) -> bool {
 }
 const SINGLE_ITEM: &str = "Only one item can be chosen";
 
-fn escape_outside_text(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
-    if app
-        .chooser
-        .active
-        .as_mut()
-        .is_some_and(super::state::ActiveChooser::dismiss_dropdown)
-    {
-        return Outcome::Ran;
+pub(super) fn dismiss_or_cancel(app: &mut App, tx: &mut Tx) {
+    if dismiss_dropdown(app) {
+        return;
     }
-    if crate::preview::dismiss_escape(app, tx) {
-        return Outcome::Ran;
-    }
-    if app
-        .chooser
-        .active
-        .as_mut()
-        .is_some_and(super::state::ActiveChooser::cancel_download)
-    {
-        return Outcome::Ran;
-    }
-    accept::cancel(app, tx);
-    Outcome::Ran
+    dismiss_surface_or_cancel(app, tx);
 }
 
-fn escape_in_name(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+pub(super) fn escape_name(app: &mut App, tx: &mut Tx) {
+    if dismiss_dropdown(app) {
+        return;
+    }
     if shell::preferences(app).tenxer_mode {
         if let Some(active) = app.chooser.active.as_mut() {
             active.name.focused = false;
@@ -114,9 +100,43 @@ fn escape_in_name(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         if let Some(view) = shell::view_focus(app) {
             tx.focus(view, true);
         }
-        return Outcome::Ran;
+        return;
+    }
+    dismiss_surface_or_cancel(app, tx);
+}
+
+fn dismiss_dropdown(app: &mut App) -> bool {
+    app.chooser
+        .active
+        .as_mut()
+        .is_some_and(super::state::ActiveChooser::dismiss_dropdown)
+}
+
+fn dismiss_surface_or_cancel(app: &mut App, tx: &mut Tx) {
+    if crate::preview::dismiss_escape(app, tx) {
+        if let Some(active) = app.chooser.active.as_mut() {
+            active.name.focused = false;
+        }
+        return;
+    }
+    if app
+        .chooser
+        .active
+        .as_mut()
+        .is_some_and(super::state::ActiveChooser::cancel_download)
+    {
+        return;
     }
     accept::cancel(app, tx);
+}
+
+fn escape_outside_text(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    dismiss_or_cancel(app, tx);
+    Outcome::Ran
+}
+
+fn escape_in_name(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    escape_name(app, tx);
     Outcome::Ran
 }
 

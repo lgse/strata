@@ -839,3 +839,230 @@ fn columns_chooser_enter_accepts_skill_archive_with_auto_preview_enabled() {
         },
     );
 }
+
+fn focus_name_field(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        if let Some(active) = app.chooser.active.as_mut() {
+            active.name.focused = true;
+        }
+        tx.focus(NAME_KEY, true);
+    });
+    idle(host);
+    assert_eq!(
+        host.runtime().presented_focus_key(),
+        Some(NAME_KEY),
+        "chooser Name field holds focus"
+    );
+}
+
+fn stall_http_server() -> (String, std::sync::mpsc::Sender<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = listener.local_addr().expect("local addr").port();
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok((_stream, _)) = listener.accept() {
+            let _ = stop_rx.recv();
+        }
+    });
+    (format!("http://127.0.0.1:{port}/slow.txt"), stop_tx)
+}
+
+fn start_url_download_from_name(
+    host: &mut Offscreen,
+    url: &str,
+) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    focus_name_field(host);
+    host.runtime().update(|app: &mut App, _: &mut Tx| {
+        let active = app.chooser.active.as_mut().expect("active chooser");
+        active.name.replace_text(url.to_owned());
+        active.filename_edited = true;
+    });
+    idle(host);
+    press(host, Key::Enter, Mods::default());
+    let cancel = {
+        let active = host.app().chooser.active.as_ref().expect("active chooser");
+        assert!(
+            active.download_in_progress(),
+            "Enter on http:// URL in Name starts a download"
+        );
+        assert!(active.download_progress.is_some());
+        assert!(!active.accept_sensitive);
+        active
+            .download_cancel
+            .clone()
+            .expect("download cancel flag")
+    };
+    assert_eq!(
+        host.runtime().presented_focus_key(),
+        Some(NAME_KEY),
+        "Name stays focused while download is in progress"
+    );
+    cancel
+}
+
+#[test]
+fn escape_in_name_dismisses_overlays_and_download_before_cancelling() {
+    run_chooser(
+        "escape_in_name_dismisses_overlays_and_download_before_cancelling",
+        "single_click_previews = false\n",
+        |dir| {
+            std::fs::write(dir.join("note.txt"), "hello").expect("note fixture");
+            let filter = PortalFileFilter {
+                label: "Text".into(),
+                rules: vec![FilterRule::Pattern("*.txt".into())],
+            };
+            let kind = ChooserKind::Open {
+                directory: false,
+                multiple: false,
+            };
+            (chooser_request(dir.to_path_buf(), kind, vec![filter]), None)
+        },
+        |mut host, chosen, folder| {
+            // 1. Open filter dropdown while Name has focus: Escape closes dropdown only.
+            focus_name_field(&mut host);
+            host.app_mut()
+                .chooser
+                .active
+                .as_mut()
+                .expect("active")
+                .filter_open = true;
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                !host
+                    .app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open,
+                "Escape in Name closes open filter dropdown"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "dismissing dropdown keeps chooser open"
+            );
+
+            // 2. Open quick preview while Name has focus: Escape closes preview only.
+            let note = folder.path().join("note.txt");
+            focus_entry_in_view(&mut host, &note);
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(
+                crate::preview::current_entry(host.app()).is_some(),
+                "Space opens quick preview"
+            );
+            focus_name_field(&mut host);
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                crate::preview::current_entry(host.app()).is_none(),
+                "Escape in Name closes quick preview"
+            );
+            assert!(
+                chosen.borrow().is_none(),
+                "closing preview keeps chooser open"
+            );
+
+            // 3. Active URL download while Name has focus: Escape stops download only.
+            let (url, stop_server) = stall_http_server();
+            let cancel_flag = start_url_download_from_name(&mut host, &url);
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+                "Escape in Name signals active download cancellation"
+            );
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(!active.download_in_progress());
+            assert!(active.download_progress.is_none());
+            assert!(active.accept_sensitive);
+            assert!(active.completion.is_some());
+            assert!(
+                chosen.borrow().is_none(),
+                "cancelling download keeps chooser open"
+            );
+            drop(stop_server);
+
+            // 4. With no overlay or download left, Escape in Name cancels the chooser.
+            focus_name_field(&mut host);
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                matches!(
+                    chosen.borrow().as_ref(),
+                    Some(Err(PortalError::Cancelled(_)))
+                ),
+                "Escape in Name cancels chooser once nothing remains to dismiss"
+            );
+        },
+    );
+}
+
+#[test]
+fn escape_in_tenxer_mode_leaves_name_and_cancels_download_before_closing() {
+    run_chooser(
+        "escape_in_tenxer_mode_leaves_name_and_cancels_download_before_closing",
+        "tenxer_mode = true\n",
+        |dir| {
+            let filter = PortalFileFilter {
+                label: "Text".into(),
+                rules: vec![FilterRule::Pattern("*.txt".into())],
+            };
+            let kind = ChooserKind::Open {
+                directory: false,
+                multiple: false,
+            };
+            (chooser_request(dir.to_path_buf(), kind, vec![filter]), None)
+        },
+        |mut host, chosen, _folder| {
+            let (url, stop_server) = stall_http_server();
+            let cancel_flag = start_url_download_from_name(&mut host, &url);
+
+            // 1. Open dropdown while Name has focus: Escape closes dropdown first.
+            host.app_mut()
+                .chooser
+                .active
+                .as_mut()
+                .expect("active")
+                .filter_open = true;
+            press(&mut host, Key::Escape, Mods::default());
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(!active.filter_open, "Escape closes dropdown first");
+            assert!(
+                active.name.focused,
+                "Name remains focused after dropdown dismiss"
+            );
+            assert!(active.download_in_progress());
+            assert!(chosen.borrow().is_none());
+
+            // 2. Escape in Name leaves Name for the listing without cancelling download or chooser.
+            press(&mut host, Key::Escape, Mods::default());
+            let view_key = crate::shell::view_focus(host.app());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                view_key,
+                "focus moves to the listing"
+            );
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(!active.name.focused, "Escape in 10xer mode leaves Name");
+            assert!(active.download_in_progress());
+            assert!(chosen.borrow().is_none());
+
+            // 3. Escape in listing cancels the active download and keeps chooser open.
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(cancel_flag.load(std::sync::atomic::Ordering::SeqCst));
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(!active.download_in_progress());
+            assert!(active.accept_sensitive);
+            assert!(active.completion.is_some());
+            assert!(chosen.borrow().is_none());
+            drop(stop_server);
+
+            // 4. Final Escape in listing cancels the chooser request.
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(
+                matches!(
+                    chosen.borrow().as_ref(),
+                    Some(Err(PortalError::Cancelled(_)))
+                ),
+                "final Escape in listing cancels chooser"
+            );
+        },
+    );
+}

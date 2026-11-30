@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-09
 title: "Pressing Escape in the chooser's `Name` field cancels the entire request instead of stopping a download or dismissing overlays"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -55,3 +55,7 @@ In non-10xer mode, pressing `Escape` while the file chooser's `Name` field has k
 
 - Extract a shared `dismiss_or_cancel(app: &mut App, tx: &mut Tx)` helper in `crates/strata-app/src/chooser/keys.rs` implementing the full dismissal order (`dismiss_dropdown` → `preview::dismiss_escape` → `cancel_download` → `accept::cancel`) and invoke it from `escape_outside_text`, `escape_in_name`, and `chooser/view.rs::escape_name` whenever `!shell::preferences(app).tenxer_mode`.
 - Add a unit test in `crates/strata-app/src/chooser/tests.rs`: focus `Name` with `tenxer_mode = false`, start a slow download, press `Escape`, and assert the download is cancelled while `app.chooser.active.as_ref().unwrap().completion.is_some()` (chooser stays open).
+
+## Resolution
+
+Extracted shared `dismiss_or_cancel` and `escape_name` helpers in `crates/strata-app/src/chooser/keys.rs` implementing the full dismissal order (open filter/choice dropdown, then quick preview, then active URL download, and finally chooser cancellation). Wired `chooser/view.rs::on_name_key`, `chooser/keys.rs::escape_in_name`, `chooser/keys.rs::escape_outside_text`, and `chooser/tenxer.rs::cancel_on_escape` through these helpers while preserving 10xer mode's Escape-from-Name focus transition. Added headless behavioral regression tests in `crates/strata-app/src/chooser/tests.rs` covering both default and 10xer modes.
