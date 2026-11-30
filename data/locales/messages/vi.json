@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: Nhà cung cấp không báo cáo kết quả.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Nhà cung cấp đã ngắt kết nối trước khi gửi hành động này.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Nhà cung cấp đã ngắt kết nối. Hành động có thể đã được chấp nhận; hãy kiểm tra trạng thái trước khi thử lại."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Nhà cung cấp đã ngắt kết nối. Hành động có thể đã được chấp nhận; hãy kiểm tra trạng thái trước khi thử lại.",
+  "%{items} could not be restored.": "Không thể khôi phục %{items}.",
+  "Restore %{value1}": "Khôi phục %{value1}",
+  "Restore %{value1}?": "Khôi phục %{value1}?",
+  "This item will be moved back to the original location shown above.": "Mục này sẽ được chuyển về vị trí ban đầu hiển thị ở trên.",
+  "These items will be moved back to the original locations shown above.": "Các mục này sẽ được chuyển về vị trí ban đầu hiển thị ở trên."
 }

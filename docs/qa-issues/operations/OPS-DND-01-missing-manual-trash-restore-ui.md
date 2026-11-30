@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-01
 title: "Manual Restore from Trash UI is completely missing and 10xer R is a silent no-op"
-status: open
+status: fixed
 severity: P0
 area: operations
 source_pass: pass1
@@ -57,3 +57,13 @@ The entire manual Restore from Trash user interface is missing on `strata-next`.
    - Confirmation handler dispatching `app.browser.restore(items)` (reusing the existing `RestorationStarted`/`RestorationProgress`/`RestorationFinished` handlers in `transfer/dock.rs`).
 2. Register a `"restore"` action in `trash.rs`, wire `"Restore"` / `"Restore items"` in `menus.rs` for top-level `trash:///` items, and invoke it from `tenxer/verbs.rs::restore_targets` (replacing `else { return; }`).
 3. Add offscreen unit/integration tests covering valid restore, skipped-destination items, all-skipped `"Unable to restore"`, cancel during lookup, and 10xer `R`.
+
+## Resolution
+
+Ported the manual Restore from Trash UI (`crates/strata-app/src/trash/restore.rs`) using `StrataDialog`:
+
+- Cancellable `"Finding restore destinations…"` loading modal resolving destinations off the UI thread via `strata_fs::adapters::trash_restore::restore_destinations_for_locations`.
+- `"Restore %{value1}?"` confirmation dialog listing each item's display name and validated destination path, plus any skipped-item reasons, or an `"Unable to restore"` error dialog when zero items can be restored.
+- Confirming dispatches `Browser::restore(items)` and integrates with the existing `RestorationStarted` / `RestorationProgress` / `RestorationFinished` progress dialog handling in `transfer/dock.rs`.
+- Registered the `"restore"` action in `trash.rs`, added `"Restore"` / `"Restore items"` to `menus.rs` for top-level `trash:///` items (hidden outside Trash, for nested Trash items, mixed selections, and chooser mode, with the `R` hint in 10xer mode), and wired `tenxer/verbs.rs::restore_targets` to launch the restore flow.
+- Restored the localized restore UI strings across all 13 catalogs under `data/locales/` and added offscreen behavioral tests in `trash::restore::tests`, `menus::tests`, and `tenxer::prompts::tests`.

@@ -343,3 +343,129 @@ fn escape_dismisses_the_find_highlight_before_the_selection() {
         },
     );
 }
+
+#[test]
+fn restore_verb_launches_restore_for_top_level_trash_and_refuses_nested_or_empty() {
+    use std::{fs, rc::Rc};
+
+    use strata_core::model::{EntryKind, FileEntry, MetadataValue};
+
+    use crate::test_support::{hosted_with_source, remote::RemoteFileSource};
+
+    let fixture = tempfile::tempdir().expect("fixture");
+    let trash = fixture
+        .path()
+        .join(format!(".Trash-{}", rustix::process::getuid().as_raw()));
+    fs::create_dir_all(trash.join("files")).expect("trash files");
+    fs::create_dir_all(trash.join("info")).expect("trash info");
+    let dest = fixture.path().join("restored-by-r.txt");
+    let physical = trash.join("files").join("restored-by-r.txt");
+    fs::write(&physical, b"tenxer").expect("payload");
+    fs::write(
+        trash.join("info").join("restored-by-r.txt.trashinfo"),
+        format!("[Trash Info]\nPath={}\n", dest.display()),
+    )
+    .expect("trashinfo");
+
+    let make_entry =
+        |uri: &str, name: &str, kind: EntryKind, thumb: Option<std::path::PathBuf>| FileEntry {
+            location: Location::uri(uri),
+            thumbnail_path: thumb,
+            native_name: name.into(),
+            display_name: name.to_owned(),
+            kind,
+            size: MetadataValue::Unknown,
+            modified_unix_seconds: MetadataValue::Unknown,
+            created_unix_seconds: MetadataValue::Unknown,
+            recent_unix_seconds: MetadataValue::Unknown,
+            recent_uri: None,
+            mode: MetadataValue::Unknown,
+            image_dimensions: MetadataValue::Unknown,
+            child_count: MetadataValue::Unknown,
+            duration_seconds: MetadataValue::Unknown,
+            listable: MetadataValue::Unknown,
+            is_hidden: false,
+        };
+
+    let top = make_entry(
+        "trash:///restored-by-r.txt",
+        "restored-by-r.txt",
+        EntryKind::File,
+        Some(physical.clone()),
+    );
+    let nested = make_entry(
+        "trash:///folder/child.txt",
+        "child.txt",
+        EntryKind::File,
+        None,
+    );
+
+    let source = RemoteFileSource::new();
+    source.mark_mounted("trash:///");
+    source.set_listing("trash:///", vec![top]);
+    source.mark_mounted("trash:///folder");
+    source.set_listing("trash:///folder", vec![nested]);
+    source.mark_mounted("trash:///empty");
+    source.set_listing("trash:///empty", Vec::new());
+    let file_source = source.clone();
+
+    hosted_with_source(
+        MODULE,
+        "restore_verb_launches_restore_for_top_level_trash_and_refuses_nested_or_empty",
+        move || Rc::new(file_source),
+        |mut host| {
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = true);
+            });
+            while host.turn() {}
+
+            let open_and_focus = |host: &mut Offscreen, uri: &str, expected_count: usize| {
+                host.app().open(Location::uri(uri));
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .column_entry_counts(0)
+                        .is_some_and(|c| c.total == expected_count)
+                }));
+                while host.turn() {}
+                host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                    let view = shell::view_focus(app).expect("a view").to_owned();
+                    tx.focus(view, true);
+                });
+                while host.turn() {}
+            };
+
+            // Empty listing refuses with "Nothing to restore".
+            open_and_focus(&mut host, "trash:///empty", 0);
+            shifted(&mut host, "R");
+            assert_eq!(flash(&host).as_deref(), Some("Nothing to restore"));
+            assert_eq!(dialog(&host), None);
+
+            // Nested Trash item refuses with "Only items in Trash can be restored".
+            open_and_focus(&mut host, "trash:///folder", 1);
+            host.app().browser().select(0, 0);
+            while host.turn() {}
+            shifted(&mut host, "R");
+            assert_eq!(
+                flash(&host).as_deref(),
+                Some("Only items in Trash can be restored")
+            );
+            assert_eq!(dialog(&host), None);
+
+            // Top-level Trash item opens restore confirmation and restores on Enter.
+            open_and_focus(&mut host, "trash:///", 1);
+            host.app().browser().select(0, 0);
+            while host.turn() {}
+            shifted(&mut host, "R");
+            assert!(
+                host.run_until(PATIENCE, |h| dialog(h).as_deref()
+                    == Some("Restore 1 item?")),
+                "10xer R must open restore confirmation, got {:?}",
+                dialog(&host)
+            );
+            press(&mut host, Key::Enter);
+            wait_on_disk(&mut host, &dest);
+            assert!(!physical.exists());
+        },
+    );
+}

@@ -1489,5 +1489,10 @@
   "Accepted": "已接受",
   "Rejected": "已拒绝",
   "Partially accepted": "部分接受",
-  "Outcome unknown": "结果未知"
+  "Outcome unknown": "结果未知",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "正在检查原位置，完成后再请你确认。可以取消此次检查。",
+  "Finding restore destinations…": "正在查找还原位置…",
+  "Restore": "还原",
+  "Restore items": "还原项目",
+  "Unable to restore": "无法还原"
 }

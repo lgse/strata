@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: 공급자가 결과를 보고하지 않았습니다.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: 이 동작을 전송하기 전에 공급자의 연결이 끊어졌습니다.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: 공급자의 연결이 끊어졌습니다. 동작이 이미 수락되었을 수 있으므로 다시 시도하기 전에 상태를 확인하세요."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: 공급자의 연결이 끊어졌습니다. 동작이 이미 수락되었을 수 있으므로 다시 시도하기 전에 상태를 확인하세요.",
+  "%{items} could not be restored.": "%{items}를 복원할 수 없습니다.",
+  "Restore %{value1}": "%{value1} 복원",
+  "Restore %{value1}?": "%{value1}를 복원할까요?",
+  "This item will be moved back to the original location shown above.": "이 항목은 위에 표시된 원래 위치로 돌아갑니다.",
+  "These items will be moved back to the original locations shown above.": "이 항목들은 위에 표시된 원래 위치로 돌아갑니다."
 }

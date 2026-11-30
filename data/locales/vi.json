@@ -1489,5 +1489,10 @@
   "Accepted": "Đã chấp nhận",
   "Rejected": "Đã từ chối",
   "Partially accepted": "Chấp nhận một phần",
-  "Outcome unknown": "Không rõ kết quả"
+  "Outcome unknown": "Không rõ kết quả",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "Đang kiểm tra vị trí gốc trước khi xác nhận. Bạn có thể hủy thao tác tra cứu này.",
+  "Finding restore destinations…": "Đang tìm vị trí khôi phục…",
+  "Restore": "Khôi phục",
+  "Restore items": "Khôi phục mục",
+  "Unable to restore": "Không thể khôi phục"
 }

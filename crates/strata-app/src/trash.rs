@@ -20,6 +20,7 @@ use crate::{
 pub(crate) mod delete_error;
 mod dialog;
 pub(crate) mod empty;
+pub(crate) mod restore;
 mod sizes;
 
 use dialog::{Confirm, Kind};
@@ -62,6 +63,8 @@ pub(crate) struct Trash {
     docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
     /// Empty Trash's dialog ([`empty`]).
     empty: empty::Empty,
+    /// Manual Restore from Trash's dialog ([`restore`]).
+    restore: restore::Restore,
 }
 
 impl Part for Trash {
@@ -79,6 +82,7 @@ impl Part for Trash {
             foreground_trashing: None,
             docked_trashing: HashMap::new(),
             empty: empty::Empty::default(),
+            restore: restore::Restore::default(),
         }
     }
 
@@ -129,10 +133,15 @@ impl Part for Trash {
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
         let emptying = empty::poll(app);
+        let restoring = restore::poll(app);
         let queued = std::mem::take(&mut app.trash.queued);
-        let mut waiting = app.trash.waiting.take_if(|_| !app.trash.open);
+        let modal_open = app.trash.open || app.trash.empty.open || app.trash.restore.open;
+        let mut waiting = app.trash.waiting.take_if(|_| !modal_open);
         if queued.is_empty() && waiting.is_none() {
-            return emptying;
+            if restoring {
+                shell::settle(app, tx);
+            }
+            return emptying || restoring;
         }
         for queued in queued {
             apply_queued(app, queued, &mut waiting);
@@ -145,7 +154,8 @@ impl Part for Trash {
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
-        (app.trash.open || empty::holds(app)).then_some(Holds::Modal { field: false })
+        (app.trash.open || empty::holds(app) || restore::holds(app))
+            .then_some(Holds::Modal { field: false })
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -169,6 +179,8 @@ impl Part for Trash {
             .when(|_, at| !at.text() && !at.within("preview"))]),
         // No key empties the Trash: the sidebar's Trash menu asks for it.
         Action::new("empty-trash", empty::run),
+        // No default key restores from Trash: Trash menus and 10xer's R verb ask for it.
+        Action::new("restore", restore::run),
         Action::new("trash-tenxer-confirm", tenxer_confirm)
             .command(TENXER_DELETE_CONFIRM)
             .keys(&[Keys::at(
@@ -184,7 +196,7 @@ impl Part for Trash {
             Stage::Entry,
             &[LEFT.ignoring(DIALOG_ARROW_MODIFIERS).alternates()],
         )
-        .when(|app, _| app.trash.open)]),
+        .when(|app, _| confirm_dialog_key(app).is_some())]),
         Action::new("trash-dialog-focus-confirm", |app, _, tx| {
             focus_button(app, "primary", tx)
         })
@@ -193,7 +205,7 @@ impl Part for Trash {
             Stage::Entry,
             &[RIGHT.ignoring(DIALOG_ARROW_MODIFIERS).alternates()],
         )
-        .when(|app, _| app.trash.open)]),
+        .when(|app, _| confirm_dialog_key(app).is_some())]),
     ];
 }
 
@@ -229,14 +241,20 @@ fn tenxer_confirm(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn confirm_dialog_key(app: &App) -> Option<String> {
+    if app.trash.open
+        && let Some(confirm) = app.trash.confirm.as_ref()
+    {
+        return Some(format!("delete-confirm-{}", confirm.generation));
+    }
+    restore::confirm_key(app)
+}
+
 fn focus_button(app: &mut App, suffix: &str, tx: &mut Tx) -> Outcome {
-    let Some(confirm) = app.trash.confirm.as_ref() else {
+    let Some(prefix) = confirm_dialog_key(app) else {
         return Outcome::Declined;
     };
-    tx.focus(
-        format!("delete-confirm-{}-{suffix}", confirm.generation),
-        true,
-    );
+    tx.focus(format!("{prefix}-{suffix}"), true);
     Outcome::Ran
 }
 
@@ -331,6 +349,10 @@ fn leave_folder_being_deleted(app: &App, entries: &[FileEntry]) {
 
 pub(crate) fn trash_dropped(app: &mut App, entries: Vec<FileEntry>) {
     let _ = request(app, entries, false);
+}
+
+pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
+    restore::request(app, entries);
 }
 
 /// `request_delete`.
@@ -459,7 +481,7 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
 }
 
 fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
-    if app.trash.open {
+    if app.trash.open || app.trash.empty.open || app.trash.restore.open {
         app.trash.waiting = Some((entries, kind));
         return;
     }

@@ -1489,5 +1489,10 @@
   "Accepted": "受理済み",
   "Rejected": "拒否済み",
   "Partially accepted": "一部受理",
-  "Outcome unknown": "結果不明"
+  "Outcome unknown": "結果不明",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "確認の前に元の場所を調べています。この検索はキャンセルできます。",
+  "Finding restore destinations…": "復元先を確認中…",
+  "Restore": "復元",
+  "Restore items": "項目を復元",
+  "Unable to restore": "復元できません"
 }

@@ -630,6 +630,10 @@ pub(crate) const NEW_TAB: Row =
     row("open-in-tab", "New Tab", IconName::Plus).hint(key::OPEN_IN_NEW_TAB.shown());
 pub(crate) const NEW_WINDOW: Row =
     row("open-in-window", "New Window", IconName::AppWindow).hint(key::OPEN_IN_NEW_WINDOW.shown());
+pub(crate) const RESTORE: Row =
+    row("restore", "Restore", IconName::Undo).tenxer_hint(key::RESTORE.shown());
+pub(crate) const RESTORE_ITEMS: Row =
+    row("restore", "Restore items", IconName::Undo).tenxer_hint(key::RESTORE.shown());
 pub(crate) const EXTRACT: Row = row("extract", "Extract here", IconName::Extract);
 pub(crate) const EXTRACT_TO: Row = row("extract-to", "Extract to…", IconName::FolderArchive);
 pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
@@ -693,6 +697,8 @@ const ROWS: &[Row] = &[
     OPEN_IN,
     NEW_TAB,
     NEW_WINDOW,
+    RESTORE,
+    RESTORE_ITEMS,
     EXTRACT,
     EXTRACT_TO,
     CUT,
@@ -771,6 +777,13 @@ fn is_file(entry: &FileEntry) -> bool {
     matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink)
 }
 
+fn can_restore(entries: &[FileEntry]) -> bool {
+    !entries.is_empty()
+        && entries
+            .iter()
+            .all(|entry| crate::clipboard::paths::is_trash_item(&entry.location))
+}
+
 fn section(rows: &[(Row, bool)], typing: Hints) -> Section {
     let shown = rows.iter().filter(|(_, shown)| *shown);
     Section::new(shown.map(|(row, _)| row.item(typing)))
@@ -844,6 +857,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     if folder {
         open.items.push(open_in(typing));
     }
+    if can_restore(target.entries) {
+        open.items.push(RESTORE.item(typing));
+    }
     open.items
         .extend(section(&[(EXTRACT, archive), (EXTRACT_TO, archive)], typing).items);
     MenuModel::new()
@@ -873,6 +889,9 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     let mut open = section(&[(OPEN_WITH, true)], typing);
     if target.entries.iter().any(FileEntry::is_directory) {
         open.items.push(open_in(typing));
+    }
+    if can_restore(target.entries) {
+        open.items.push(RESTORE_ITEMS.item(typing));
     }
     let archives = crate::archive::extractable(target.entries).is_ok();
     open.items

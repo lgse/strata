@@ -439,6 +439,7 @@ fn the_rows_with_a_command_act_and_the_rest_are_inert() {
                     "terminal",
                     "open-in-tab",
                     "open-in-window",
+                    "restore",
                     "extract",
                     "extract-to",
                     "cut",
@@ -868,6 +869,25 @@ fn tenxer_rows_hint_the_tenxer_verbs() {
             }
             assert_eq!(hint(&on_folder, "Pin to sidebar"), None);
             assert_eq!(hint(&on_folder, "Open in Terminal"), None);
+
+            let top_a = trash_entry("trash:///a.txt", "a.txt", EntryKind::File);
+            let top_b = trash_entry("trash:///b.txt", "b.txt", EntryKind::File);
+            let trash_pair = [top_a.clone(), top_b];
+            let on_trash_one = entry(&tenxer(&top_a));
+            let on_trash_many = entry(&EntryTarget {
+                typing: Hints::TENXER,
+                ..of(&trash_pair[0], &trash_pair, false)
+            });
+            let restore_hint = shows(key::RESTORE.shown());
+            assert!(restore_hint.as_ref().is_some_and(|shown| !shown.is_empty()));
+            assert_eq!(
+                hint(&on_trash_one, "Restore").map(str::to_owned),
+                restore_hint
+            );
+            assert_eq!(
+                hint(&on_trash_many, "Restore items").map(str::to_owned),
+                restore_hint
+            );
         },
     );
 }
@@ -1231,6 +1251,140 @@ fn right_clicking_settings_search_and_number_field_opens_field_menu_without_reve
             assert_eq!(
                 element_text(&mut host, "settings-thumbnail-workers-input"),
                 typed
+            );
+        },
+    );
+}
+
+fn trash_entry(uri: &str, name: &str, kind: EntryKind) -> FileEntry {
+    FileEntry {
+        location: Location::uri(uri),
+        kind,
+        ..file(name)
+    }
+}
+
+#[test]
+fn trash_restore_rows_gate_on_top_level_trash_items() {
+    use strata_kit::icons::IconName;
+
+    let top_file = trash_entry("trash:///note.txt", "note.txt", EntryKind::File);
+    let top_folder = trash_entry("trash:///folder", "folder", EntryKind::Directory);
+    let nested = trash_entry("trash:///folder/child.txt", "child.txt", EntryKind::File);
+    let local = file("todo.txt");
+
+    let single = entry(&one(&top_file, false));
+    let restore = items(&single)
+        .find(|item| item.label == "Restore")
+        .expect("single top-level Trash item offers Restore");
+    assert_eq!(&*restore.action, "restore");
+    assert_eq!(restore.icon, Some(IconName::Undo));
+    assert_eq!(restore.shortcut, None);
+    assert!(!labels(&single).contains(&"Restore items"));
+
+    let pair = [top_file.clone(), top_folder.clone()];
+    let multi = entry(&of(&pair[0], &pair, false));
+    let restore_items = items(&multi)
+        .find(|item| item.label == "Restore items")
+        .expect("multiple top-level Trash items offer Restore items");
+    assert_eq!(&*restore_items.action, "restore");
+    assert_eq!(restore_items.icon, Some(IconName::Undo));
+    assert_eq!(restore_items.shortcut, None);
+    assert!(!labels(&multi).contains(&"Restore"));
+
+    let mixed_nested = [top_file.clone(), nested.clone()];
+    let mixed_local = [top_file.clone(), local.clone()];
+    for (case, target) in [
+        ("outside Trash", one(&local, false)),
+        ("nested in Trash", one(&nested, false)),
+        (
+            "mixed top-level and nested Trash",
+            of(&mixed_nested[0], &mixed_nested, false),
+        ),
+        (
+            "mixed Trash and local",
+            of(&mixed_local[0], &mixed_local, false),
+        ),
+        ("empty selection", of(&top_file, &[], false)),
+    ] {
+        let menu = entry(&target);
+        assert!(
+            !labels(&menu).contains(&"Restore") && !labels(&menu).contains(&"Restore items"),
+            "{case} must not offer Restore: {:?}",
+            labels(&menu)
+        );
+    }
+}
+
+#[test]
+fn chooser_mode_hides_restore_on_trash_items() {
+    use crate::test_support::{hosted_with_source, remote::RemoteFileSource};
+
+    let source = RemoteFileSource::new();
+    let trashed = trash_entry("trash:///note.txt", "note.txt", EntryKind::File);
+    source.mark_mounted("trash:///");
+    source.set_listing("trash:///", vec![trashed.clone()]);
+    let file_source = source.clone();
+
+    hosted_with_source(
+        "menus::tests",
+        "chooser_mode_hides_restore_on_trash_items",
+        move || std::rc::Rc::new(file_source),
+        |mut host| {
+            host.app().open(Location::uri("trash:///"));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .column_entry_counts(0)
+                        .is_some_and(|c| c.total == 1)
+                }),
+                "trash listing loads"
+            );
+            while host.turn() {}
+
+            let open_row_menu = |host: &mut Offscreen, chooser: bool| {
+                host.app().browser().set_chooser_mode(chooser);
+                let loc = trashed.location.clone();
+                host.runtime().update(move |app: &mut App, tx| {
+                    let id = shell::id_of(app, &loc);
+                    super::open(
+                        app,
+                        Request {
+                            depth: 0,
+                            entry: Some(id),
+                            anchor: Rect::new(40.0, 40.0, 0.0, 0.0),
+                        },
+                        tx,
+                    );
+                });
+                while host.turn() {}
+                host.app()
+                    .menu
+                    .state
+                    .model()
+                    .map(|model| {
+                        items(model)
+                            .map(|item| item.label.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            };
+
+            let chooser_labels = open_row_menu(&mut host, true);
+            assert!(
+                !chooser_labels
+                    .iter()
+                    .any(|l| l == "Restore" || l == "Restore items"),
+                "chooser mode must hide Restore: {chooser_labels:?}"
+            );
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            while host.turn() {}
+
+            let normal_labels = open_row_menu(&mut host, false);
+            assert!(
+                normal_labels.iter().any(|l| l == "Restore"),
+                "normal mode offers Restore for top-level Trash item: {normal_labels:?}"
             );
         },
     );

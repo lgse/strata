@@ -103,6 +103,7 @@ fn restore_targets(app: &mut App, tx: &mut Tx) {
     {
         "Only items in Trash can be restored"
     } else {
+        trash::request_restore(app, entries);
         return;
     };
     app.tenxer.flash.show(tr(refusal), tx);
