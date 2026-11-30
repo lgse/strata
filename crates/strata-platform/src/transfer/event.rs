@@ -160,6 +160,10 @@ pub enum Event {
         source: Vec<Action>,
         chosen: Option<Action>,
     },
+    /// Seat keyboard modifiers changed while a Wayland drag is over one of the app's windows.
+    DragModifiers {
+        mods: rune::Mods,
+    },
     /// A connection failed; its routes are gone.
     Failed {
         message: String,

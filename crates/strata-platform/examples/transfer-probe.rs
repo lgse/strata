@@ -213,6 +213,10 @@ mod probe {
                     "drag-actions",
                     json!({ "source": format!("{source:?}"), "chosen": chosen.map(|a| format!("{a:?}")) }),
                 ),
+                Event::DragModifiers { mods } => log(
+                    "drag-modifiers",
+                    json!({ "ctrl": mods.ctrl, "shift": mods.shift, "alt": mods.alt, "logo": mods.logo }),
+                ),
                 Event::Drop => {
                     log("drop", json!({}));
                     if let Some(offer) = DRAG.lock().unwrap_or_else(|e| e.into_inner()).take() {

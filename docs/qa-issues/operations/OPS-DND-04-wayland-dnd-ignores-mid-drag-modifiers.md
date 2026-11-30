@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-04
 title: "Wayland drag-and-drop ignores mid-drag Ctrl/Shift modifier changes and external drag modifiers"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -52,3 +52,10 @@ On Wayland, outgoing drags snapshot keyboard modifiers once at drag start and ne
 1. Add a `Dnd::set_mods(&self, mods: Mods, tx: &mut Tx)` (or hub modifier sync) API on `strata_platform::dnd::Dnd` invoked from `crates/strata-app/src/dnd/mod.rs::modifiers_changed` (alongside `shell/held.rs` live modifier tracking) that updates both `hub.out.mods` and any active incoming Wayland `Core::drag.offer.mods`, then triggers `pick(tx)` (see `OPS-DND-11`).
 2. For Wayland incoming drags where `offer.mods` is `None` (external/cross-process), read live seat/window modifiers (from `wl_keyboard::modifiers` on the Wayland transfer connection or Rune's held modifier state) before falling back to `Mods::default()`.
 3. Add private Sway compositor tests (`mise run test-platform`) verifying mid-drag `Ctrl`/`Shift` press and release for both internal and cross-process Wayland drags.
+
+## Resolution
+
+- Tracked live seat keyboard modifiers from `wl_keyboard::Event::Modifiers` (`mods_depressed | mods_latched`) in `crates/strata-platform/src/transfer/wayland/mod.rs`, emitting `transfer::Event::DragModifiers` when modifiers change while a Wayland drag hovers over an app window and clearing cached modifiers on `wl_keyboard::Event::Leave` / connection failure.
+- Added `Dnd::set_mods(&self, mods: Mods, tx: &mut Tx)` and hub routing for `InEvent::Modifiers` in `crates/strata-platform/src/dnd/{hub.rs,window.rs}` so mid-drag modifier changes immediately update Wayland `hub.out.mods`, active Wayland incoming `offer.mods` (including cross-window same-process drags), and re-pick the target without waiting for pointer motion, while leaving X11's authoritative `query_pointer` modifiers untouched.
+- Wired `crates/strata-app/src/dnd/mod.rs::modifiers_changed` through `router::Wiring::modifiers_changed` to `Dnd::set_mods`, and updated `adapter::dropped_of_p1`, `adapter::target_of`, and `router::Wiring::drop_target_by_point` to fall back to `shell::held_modifiers(app)` when `offer.mods` is `None`.
+- Added unit and headless behavioral tests in `strata-platform` (`transfer::wayland::tests`, `dnd::hub::tests`, `dnd::window::tests`) and `strata-app` (`dnd::tests`).

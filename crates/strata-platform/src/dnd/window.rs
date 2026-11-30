@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rune::{AppHandle, Drag, DragOutcome, El, Pick, Picked, Tx, WindowHandle};
+use rune::{AppHandle, Drag, DragOutcome, El, Mods, Pick, Picked, Tx, WindowHandle};
 
 use super::api::{
     AskReply, DragAction, DragItem, DragSource, DropData, DropOffer, DropPoint, DropTarget, EndFn,
@@ -319,6 +319,12 @@ impl<S: 'static> Dnd<S> {
         hub::cancel_drag();
     }
 
+    /// Updates live keyboard modifiers for an active Wayland drag and re-evaluates its target.
+    pub fn set_mods(&self, mods: Mods, tx: &mut Tx) {
+        hub::set_mods(self.0.id, mods);
+        self.0.apply_mods(mods, tx);
+    }
+
     fn begin(&self, tx: &mut Tx, item: DragItem, end: Option<EndFn<S>>) -> Result<(), Error> {
         #[cfg(not(test))]
         if self.0.key.borrow().is_none() {
@@ -411,9 +417,29 @@ impl<S: 'static> Core<S> {
                 self.pick(tx);
                 false
             }
+            InEvent::Modifiers(mods) => {
+                self.apply_mods(mods, tx);
+                false
+            }
             // After a drop the drag is taken already: the leave that follows it is no news.
             InEvent::Leave | InEvent::Failed => self.end_hover(s, tx),
             InEvent::Drop => self.dropped(s, tx),
+        }
+    }
+
+    fn apply_mods(self: &Rc<Self>, mods: Mods, tx: &mut Tx) {
+        let changed = {
+            let mut drag = self.drag.borrow_mut();
+            match drag.as_mut() {
+                Some(d) if !d.port.tracks_mods() && d.offer.mods != Some(mods) => {
+                    d.offer.mods = Some(mods);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.pick(tx);
         }
     }
 
@@ -424,13 +450,13 @@ impl<S: 'static> Core<S> {
         };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        let id = self.id;
+        let core = Rc::downgrade(self);
         tx.element_at_with(
             x,
             y,
             Pick::new().transparent(true),
             move |s: &mut S, picked: Option<Picked>, tx: &mut Tx| {
-                if let Some(core) = hub::core::<Core<S>>(id) {
+                if let Some(core) = core.upgrade() {
                     core.landed(seq, picked.as_ref().map(Picked::path), s, tx);
                 }
             },

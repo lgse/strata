@@ -120,13 +120,8 @@ impl Wiring {
         if self.0.windowed.get() {
             let target = target_of(zone).action_at(
                 move |app: &App, offer: &P1Offer, mods: Option<rune::Mods>, point: DropPoint| {
-                    action(
-                        app,
-                        &offer_of_p1(offer),
-                        mods.unwrap_or_default(),
-                        point_of_p1(point),
-                    )
-                    .map(action_to_p1)
+                    let mods = mods.unwrap_or_else(|| shell::held_modifiers(app));
+                    action(app, &offer_of_p1(offer), mods, point_of_p1(point)).map(action_to_p1)
                 },
             );
             return self.0.p1.borrow().drop_target(el, key, target);
@@ -359,6 +354,13 @@ impl Wiring {
                 me.landed(app, Hit { serial: seq, path }, tx);
             },
         );
+    }
+
+    pub(crate) fn modifiers_changed(&self, mods: rune::Mods, tx: &mut Tx) {
+        if self.0.windowed.get() {
+            self.0.p1.borrow().set_mods(mods, tx);
+        }
+        self.repick(tx);
     }
 
     pub(crate) fn repick(&self, tx: &mut Tx) {

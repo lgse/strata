@@ -10,8 +10,9 @@ use crate::dnd::api::{Actions, DragItem, Error};
 use crate::transfer::{Status, Transfer, windows};
 
 use super::{
-    Attach, Hub, Job, Poster, Posters, Release, Routed, Sink, TestRoute, detach_window,
-    finish_or_rollback, register_window, start_drag,
+    Attach, Hub, InEvent, Job, Out, Poster, Posters, Recipient, Release, Routed, Sink, TestRoute,
+    detach_window, finish_or_rollback, local_mods, register_window, route_substrate, start_drag,
+    update_mods,
 };
 
 thread_local! {
@@ -291,4 +292,136 @@ fn start_drag_preserves_item_actions_regardless_of_start_modifiers() {
 
     FAKE_START.set(None);
     LAST_START_ACTIONS.set(None);
+}
+
+struct RecordingSink {
+    queued: std::cell::RefCell<Vec<Routed>>,
+    posts: std::cell::Cell<usize>,
+}
+
+impl RecordingSink {
+    fn new() -> Self {
+        Self {
+            queued: std::cell::RefCell::new(Vec::new()),
+            posts: std::cell::Cell::new(0),
+        }
+    }
+
+    fn take_mods(&self) -> Vec<rune::Mods> {
+        self.queued
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|r| match r {
+                Routed::In(InEvent::Modifiers(m)) => Some(m),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Sink for RecordingSink {
+    fn queue(&self, r: Routed) {
+        self.queued.borrow_mut().push(r);
+    }
+
+    fn post(&self, _: Job) {
+        self.posts.set(self.posts.get() + 1);
+    }
+}
+
+fn ctrl() -> rune::Mods {
+    rune::Mods {
+        ctrl: true,
+        cmd: true,
+        ..rune::Mods::default()
+    }
+}
+
+fn shift() -> rune::Mods {
+    rune::Mods {
+        shift: true,
+        ..rune::Mods::default()
+    }
+}
+
+#[test]
+fn update_mods_updates_wayland_out_and_notifies_other_hovered_window() {
+    let mut hub = stub_hub();
+    let win_a = test_window("win-a");
+    let win_b = test_window("win-b");
+    let sink_a = Rc::new(RecordingSink::new());
+    let sink_b = Rc::new(RecordingSink::new());
+    let sink_a_dyn: Rc<dyn Sink> = sink_a.clone();
+    let sink_b_dyn: Rc<dyn Sink> = sink_b.clone();
+
+    attach_stub(&mut hub, 1, &win_a, &sink_a_dyn);
+    attach_stub(&mut hub, 2, &win_b, &sink_b_dyn);
+
+    hub.out = Some(Out {
+        id: 10,
+        win_id: 1,
+        token: Some("tok".into()),
+        payload: None,
+        actions: Actions::COPY | Actions::MOVE,
+        mods: rune::Mods::default(),
+        x11: false,
+        wl: crate::dnd::wayland::OutState::default(),
+    });
+    hub.wl_in = Some(("win-b".to_owned(), true));
+
+    // Source window (id=1) hears Ctrl mid-drag while pointer hovers over win-b (id=2).
+    let woken = update_mods(&mut hub, 1, ctrl());
+    assert!(woken.is_some(), "other hovered window must be woken");
+    assert_eq!(
+        local_mods(&hub, true),
+        Some(ctrl()),
+        "Wayland outgoing drag mods must reflect live mid-drag Ctrl"
+    );
+    assert_eq!(sink_b.take_mods(), vec![ctrl()]);
+    assert!(sink_a.take_mods().is_empty());
+
+    // Calling from the hovered window itself (id=2) updates hub.out without double-queueing.
+    let woken_self = update_mods(&mut hub, 2, shift());
+    assert!(woken_self.is_none());
+    assert_eq!(local_mods(&hub, true), Some(shift()));
+    assert!(sink_b.take_mods().is_empty());
+
+    // X11 outgoing drag mods are owned by X11 query_pointer and must not be clobbered.
+    hub.out.as_mut().expect("out").x11 = true;
+    hub.out.as_mut().expect("out").mods = ctrl();
+    update_mods(&mut hub, 1, rune::Mods::default());
+    assert_eq!(hub.out.as_ref().expect("out").mods, ctrl());
+}
+
+#[test]
+fn route_substrate_drag_modifiers_updates_local_out_and_routes_to_hovered_window() {
+    let mut hub = stub_hub();
+    hub.out = Some(Out {
+        id: 11,
+        win_id: 1,
+        token: None,
+        payload: None,
+        actions: Actions::COPY | Actions::MOVE,
+        mods: rune::Mods::default(),
+        x11: false,
+        wl: crate::dnd::wayland::OutState::default(),
+    });
+    // External drag over "main" (local == false).
+    hub.wl_in = Some(("main".to_owned(), false));
+
+    hub.transfer
+        .emit_for_test(vec![crate::transfer::Event::DragModifiers { mods: ctrl() }]);
+    let mut routed = Vec::new();
+    route_substrate(&mut hub, &mut |_, recipient, ev| {
+        let key = match recipient {
+            Recipient::Key(k) => k.to_owned(),
+            Recipient::Id(id) => id.to_string(),
+        };
+        if let Routed::In(InEvent::Modifiers(m)) = ev {
+            routed.push((key, m));
+        }
+    });
+
+    assert_eq!(hub.out.as_ref().expect("out").mods, ctrl());
+    assert_eq!(routed, vec![("main".to_owned(), ctrl())]);
 }
