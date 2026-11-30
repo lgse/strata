@@ -29,7 +29,7 @@ use super::{
         DeviceIds, ReleaseKey, ReleaseKind, body_for_progress, clear_pending_for_test, decide_gio,
         device_matches, push_pending_for_test, release_error_is_quiet,
     },
-    release_action, seed_for_test,
+    release_action, seed_for_test, seed_for_test_tx,
     unlock::{
         DeviceKeys, ForeignVolumeWaitFollowUp, ForeignVolumeWaitOutcome, UnlockSlotGuard,
         UnlockViewFollowUp, VolumeSuccessorKind, device_volume_mount_is_ready,
@@ -1475,7 +1475,8 @@ fn duplicate_uuid_devices_route_clicks_eject_menus_and_pending_state_independent
                 },
                 ReleaseKind::Eject,
             );
-            host.runtime().update(|app, _| super::redress(app));
+            host.runtime()
+                .update(|app, tx| super::redress(app, Some(tx)));
             idle(&mut host);
             let shown = host.app().sidebar.devices.shown();
             assert!(
@@ -1673,5 +1674,354 @@ fn smb_domain_mounts_for_different_users_remain_distinct_device_rows() {
     assert_eq!(
         groups[0][1].description.trim_end_matches('/'),
         "smb://DOMAIN;bob@corp.local/share"
+    );
+}
+
+fn focus_state(host: &mut crate::host::offscreen::Offscreen) -> (Option<String>, bool) {
+    let mut focused = None;
+    let mut visible = false;
+    host.runtime().update(|_, tx| {
+        focused = tx.focused().map(str::to_owned);
+        visible = tx.focus_visible();
+    });
+    (focused, visible)
+}
+
+fn menu_item_names(host: &crate::host::offscreen::Offscreen) -> Vec<String> {
+    all(&host.tree(), &|node| {
+        text(node, "key").starts_with("sidebar-menu-item")
+    })
+    .into_iter()
+    .map(|node| text(node, "name"))
+    .collect()
+}
+
+fn open_device_menu_by_keys(host: &mut crate::host::offscreen::Offscreen, row_key: &str) {
+    host.runtime().update(|_, tx| tx.focus(row_key, true));
+    idle(host);
+    press(host, Key::ContextMenu, Mods::default());
+    idle(host);
+    assert!(
+        host.run_until(PATIENCE, |h| keyed(&h.tree(), "sidebar-menu-menu")
+            .is_some()),
+        "expected context menu to open for {row_key}"
+    );
+}
+
+fn hide_all_places(app: &mut App) {
+    shell::saved(app).change(|settings| {
+        settings.sidebar_show_home = false;
+        settings.sidebar_show_trash = false;
+        settings.sidebar_show_network = false;
+        settings.sidebar_show_recent = false;
+        settings.sidebar_show_desktop = false;
+        settings.sidebar_show_documents = false;
+        settings.sidebar_show_downloads = false;
+        settings.sidebar_show_music = false;
+        settings.sidebar_show_pictures = false;
+        settings.sidebar_show_videos = false;
+    });
+    crate::sidebar::relist_if_started(app);
+}
+
+#[test]
+fn unplugging_device_closes_open_context_menu_and_preserves_keyboard_focus() {
+    hosted(
+        MODULE,
+        "unplugging_device_closes_open_context_menu_and_preserves_keyboard_focus",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+            let ephemeral = || {
+                synthetic_device(
+                    "ephemeral",
+                    "Ephemeral Stick",
+                    Some(root.clone()),
+                    None,
+                    Some(MediaRelease::EjectVolume),
+                    false,
+                    false,
+                )
+            };
+            let backup = || {
+                synthetic_device(
+                    "backup",
+                    "Backup Drive",
+                    Some(root.clone()),
+                    None,
+                    Some(MediaRelease::EjectVolume),
+                    false,
+                    false,
+                )
+            };
+
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, vec![vec![ephemeral(), backup()]], tx));
+            idle(&mut host);
+
+            // Right-click ephemeral, then unplug it: menu closes on the same turn and focus moves to backup.
+            click_key(&mut host, "sidebar-device-ephemeral", true);
+            assert!(host.app().sidebar.menu.is_open());
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, vec![vec![backup()]], tx));
+            host.turn();
+            assert!(!host.app().sidebar.menu.is_open());
+            assert!(keyed(&host.tree(), "sidebar-menu-menu").is_none());
+            assert_eq!(
+                focus_state(&mut host),
+                (Some("sidebar-device-backup".into()), false)
+            );
+            press(&mut host, Key::Up, Mods::default());
+            idle(&mut host);
+            assert_eq!(focus_state(&mut host).0.as_deref(), Some(DEVICES_HEADING));
+
+            // Keyboard-open menu on the last device, then unplug it: focus lands on a live sidebar row with ring.
+            open_device_menu_by_keys(&mut host, "sidebar-device-backup");
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, Vec::new(), tx));
+            host.turn();
+            assert!(!host.app().sidebar.menu.is_open());
+            let (focused, visible) = focus_state(&mut host);
+            assert!(
+                focused.is_some(),
+                "unplugging last device must not drop focus"
+            );
+            assert!(visible, "keyboard-opened menu preserves focus visibility");
+            press(&mut host, Key::Down, Mods::default());
+            idle(&mut host);
+            assert_ne!(
+                focus_state(&mut host).0,
+                focused,
+                "keyboard navigation must stay responsive after stale menu closes"
+            );
+
+            // When all places are hidden too, unplugging the sole device falls back to the active view.
+            host.runtime().update(|app, tx| {
+                hide_all_places(app);
+                seed_for_test_tx(app, vec![vec![ephemeral()]], tx);
+            });
+            idle(&mut host);
+            open_device_menu_by_keys(&mut host, "sidebar-device-ephemeral");
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, Vec::new(), tx));
+            host.turn();
+            assert!(!host.app().sidebar.menu.is_open());
+            let expected_view = shell::view_focus(host.app()).map(str::to_owned);
+            assert_eq!(focus_state(&mut host).0, expected_view);
+        },
+    );
+}
+
+#[test]
+fn pending_release_closes_open_device_context_menu_and_preserves_focus() {
+    hosted(
+        MODULE,
+        "pending_release_closes_open_device_context_menu_and_preserves_focus",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+            host.runtime().update(|app, tx| {
+                seed_for_test_tx(
+                    app,
+                    vec![vec![synthetic_device(
+                        "stick",
+                        "USB Stick",
+                        Some(root.clone()),
+                        None,
+                        Some(MediaRelease::EjectVolume),
+                        false,
+                        false,
+                    )]],
+                    tx,
+                );
+            });
+            idle(&mut host);
+
+            // Transitioning the device to pending release closes its menu and moves focus off the disabled row.
+            open_device_menu_by_keys(&mut host, "sidebar-device-stick");
+            push_pending_for_test(
+                ReleaseKey {
+                    unix_device: Some("/dev/stick".into()),
+                    uuid: None,
+                    mount_root: root.native_path().map(ToOwned::to_owned),
+                    display_name: "USB Stick".into(),
+                },
+                ReleaseKind::Eject,
+            );
+            host.runtime()
+                .update(|app, tx| super::redress(app, Some(tx)));
+            host.turn();
+            assert!(!host.app().sidebar.menu.is_open());
+            assert!(keyed(&host.tree(), "sidebar-menu-menu").is_none());
+            assert_eq!(focus_state(&mut host), (Some(DEVICES_HEADING.into()), true));
+
+            // Even a redress without Tx (e.g. background settings refresh) never leaves focus at None.
+            clear_pending_for_test();
+            host.runtime()
+                .update(|app, tx| super::redress(app, Some(tx)));
+            idle(&mut host);
+            open_device_menu_by_keys(&mut host, "sidebar-device-stick");
+            push_pending_for_test(
+                ReleaseKey {
+                    unix_device: Some("/dev/stick".into()),
+                    uuid: None,
+                    mount_root: root.native_path().map(ToOwned::to_owned),
+                    display_name: "USB Stick".into(),
+                },
+                ReleaseKind::Eject,
+            );
+            host.runtime().update(|app, _| super::redress(app, None));
+            assert!(!host.app().sidebar.menu.is_open());
+            idle(&mut host);
+            assert!(
+                focus_state(&mut host).0.is_some(),
+                "Sidebar::poll must restore focus when a stale menu closes without Tx"
+            );
+            clear_pending_for_test();
+        },
+    );
+}
+
+#[test]
+fn device_state_change_updates_open_context_menu_in_place_without_losing_focus() {
+    hosted(
+        MODULE,
+        "device_state_change_updates_open_context_menu_in_place_without_losing_focus",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+            let mounted = || {
+                synthetic_device(
+                    "stick",
+                    "USB Stick",
+                    Some(root.clone()),
+                    None,
+                    Some(MediaRelease::EjectVolume),
+                    false,
+                    false,
+                )
+            };
+            let unmounted = || {
+                synthetic_device(
+                    "stick",
+                    "USB Stick",
+                    None,
+                    None,
+                    Some(MediaRelease::EjectVolume),
+                    true,
+                    false,
+                )
+            };
+
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, vec![vec![mounted()]], tx));
+            idle(&mut host);
+
+            open_device_menu_by_keys(&mut host, "sidebar-device-stick");
+            assert_eq!(
+                menu_item_names(&host),
+                ["Open in New Tab", "Eject", "Properties"]
+            );
+
+            // Mounted -> unmounted updates the open menu in place and keeps focus inside the menu.
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, vec![vec![unmounted()]], tx));
+            host.turn();
+            assert!(host.app().sidebar.menu.is_open());
+            assert_eq!(menu_item_names(&host), ["Eject", "Mount", "Properties"]);
+            assert!(
+                focus_state(&mut host)
+                    .0
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("sidebar-menu-item-")),
+                "focus must stay inside the updated open menu"
+            );
+
+            // Unmounted -> mounted restores Open in New Tab and activates against the fresh mount root.
+            host.runtime()
+                .update(|app, tx| seed_for_test_tx(app, vec![vec![mounted()]], tx));
+            host.turn();
+            assert!(host.app().sidebar.menu.is_open());
+            assert_eq!(
+                menu_item_names(&host),
+                ["Open in New Tab", "Eject", "Properties"]
+            );
+            let tabs_before = shell::tabs::tabs(host.app()).len();
+            click_key(&mut host, "sidebar-menu-item-open-in-tab", false);
+            assert_eq!(shell::tabs::tabs(host.app()).len(), tabs_before + 1);
+            assert_eq!(host.app().browser.active_location(), Some(root));
+        },
+    );
+}
+
+#[test]
+fn dismissing_sidebar_menu_after_anchor_unmounts_falls_back_to_live_focus() {
+    hosted(
+        MODULE,
+        "dismissing_sidebar_menu_after_anchor_unmounts_falls_back_to_live_focus",
+        |mut host| {
+            let folder = fixture();
+            let root = Location::local(folder.path());
+            host.app().open(root.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            clear_pending_for_test();
+            host.runtime().update(|app, tx| {
+                seed_for_test_tx(
+                    app,
+                    vec![vec![synthetic_device(
+                        "ephemeral",
+                        "Ephemeral Stick",
+                        Some(root.clone()),
+                        None,
+                        Some(MediaRelease::EjectVolume),
+                        false,
+                        false,
+                    )]],
+                    tx,
+                );
+            });
+            idle(&mut host);
+
+            click_key(&mut host, "sidebar-device-ephemeral", true);
+            assert!(host.app().sidebar.menu.is_open());
+
+            // Simulate the anchor row unmounting behind an open menu before Escape dismisses it.
+            host.runtime().update(|app, _| {
+                app.sidebar.devices.seen.clear();
+                let labels = shell::preferences(app).device_labels.clone();
+                app.sidebar.devices.dress(&labels);
+            });
+            idle(&mut host);
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            assert!(!host.app().sidebar.menu.is_open());
+            let (focused, visible) = focus_state(&mut host);
+            assert!(
+                focused.is_some(),
+                "dismissing a menu whose anchor unmounted must fall back to a live focus target"
+            );
+            assert!(visible, "Escape dismissal keeps focus visibility");
+            press(&mut host, Key::Down, Mods::default());
+            idle(&mut host);
+            assert_ne!(focus_state(&mut host).0, focused);
+        },
     );
 }

@@ -88,7 +88,7 @@ fn toggle_focus(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
     let started_now = !app.sidebar.started;
     if started_now {
-        super::start(app);
+        super::start(app, Some(tx));
     }
     let tenxer = shell::preferences(app).tenxer_mode;
     if tenxer && app.sidebar.state.width.shown() == Step::Hidden {

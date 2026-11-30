@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-04
 title: "Unplugging a device while its sidebar context menu is open leaves a stale menu open, and pressing `Escape` drops all keyboard focus"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass2
@@ -66,3 +66,11 @@ If a removable device is unplugged while its sidebar context menu is open, `devi
    - If the device is still present but its state changed (e.g., mounted/unmounted/locked), rebuild and call `app.sidebar.menu.update_model(...)` (matching `menu::contents_changed` for Trash at `sidebar/menu.rs:226-241`).
 2. Also guard `ContextMenu` dismissal in `sidebar/menu.rs` (or `Sidebar::poll`) so if a sidebar menu closes while focus is `None`, focus falls back to the active file listing (`shell::view_focus(app)`).
 3. Add a hosted test in `crates/strata-app/src/sidebar/devices/tests.rs` that opens a device's context menu, removes the device from `seen`, invokes `refresh`/`redress`, and asserts `app.sidebar.menu.is_open() == false` and `tx.focused().is_some()`.
+
+## Resolution
+
+- Added `menu::devices_changed` and `menu::places_changed` in `crates/strata-app/src/sidebar/menu.rs`, invoked from `devices::redress` (reached by `devices::refresh`, `Watch` callbacks, pending release transitions, unlock/disconnect settlements, and preference sync) and `sidebar::relist`.
+- When an open device context menu's device disappears, enters pending release, or loses all remaining actions (or a place/pin row vanishes), the menu closes immediately and keyboard focus moves to a live focusable target (a remaining live device row, the `DEVICES` heading, `Sidebar::first_key()`, or `shell::view_focus(app)`), preserving focus visibility (`tx.focus_visible() || tx.by_keys()`).
+- When a device stays present with changed state (e.g., mounted/unmounted), `menu::devices_changed` updates the open menu model in place via `update_model`, and `chosen_device` resolves live `menu_info` on activation.
+- Guarded sidebar menu dismissal via `ContextMenu::on_dismiss_tx`, post-action `return_focus`, and `Sidebar::poll` (`menu::sync_closed_focus`) so closing a sidebar menu over a vanished, pending, or renumbered anchor never drops keyboard focus to `None`.
+- Added hosted regression tests in `crates/strata-app/src/sidebar/devices/tests.rs` and `crates/strata-app/src/sidebar/menu/tests.rs`.

@@ -423,3 +423,64 @@ fn unpin_shows_error_dialog_and_preserves_pins_when_bookmarks_cannot_be_saved() 
         },
     );
 }
+
+#[test]
+fn removing_or_renumbering_pinned_row_with_open_menu_preserves_live_focus() {
+    hosted_after(
+        MODULE,
+        "removing_or_renumbering_pinned_row_with_open_menu_preserves_live_focus",
+        || {
+            let work = home().join("work");
+            let notes = home().join("notes");
+            std::fs::create_dir_all(&work).expect("work folder");
+            std::fs::create_dir_all(&notes).expect("notes folder");
+            let file = bookmarks::pinned_places_path();
+            std::fs::create_dir_all(file.parent().expect("gtk-3.0")).expect("bookmarks dir");
+            let contents = format!(
+                "file://{} Work\nfile://{} Notes\n",
+                work.display(),
+                notes.display()
+            );
+            std::fs::write(file, contents).expect("bookmarks file");
+        },
+        |mut host| {
+            wait_for_key(&mut host, "sidebar-pin-1");
+
+            // Open menu on Notes (pin-1), then externally remove Work so Notes renumbers to pin-0.
+            // The menu stays open, and pressing Escape returns focus to Notes's new key (sidebar-pin-0).
+            right_click(&mut host, "sidebar-pin-1");
+            assert!(host.app().sidebar.menu.is_open());
+            let notes_only = format!("file://{} Notes\n", home().join("notes").display());
+            glib::MainContext::default().spawn_local(async move {
+                bookmarks::update(move |_| Some(notes_only.clone().into_bytes()))
+                    .await
+                    .expect("bookmarks updated");
+            });
+            assert!(host.run_until(PATIENCE, |h| h.app().sidebar.pins.len() == 1));
+            assert!(host.app().sidebar.menu.is_open());
+            dismiss_menu(&mut host);
+            let mut focused = None;
+            host.runtime()
+                .update(|_, tx| focused = tx.focused().map(str::to_owned));
+            assert_eq!(focused.as_deref(), Some("sidebar-pin-0"));
+
+            // Open menu on Notes (pin-0), then externally remove Notes: stale menu closes with live focus.
+            right_click(&mut host, "sidebar-pin-0");
+            assert!(host.app().sidebar.menu.is_open());
+            glib::MainContext::default().spawn_local(async move {
+                bookmarks::update(|_| Some(Vec::new()))
+                    .await
+                    .expect("bookmarks cleared");
+            });
+            assert!(host.run_until(PATIENCE, |h| h.app().sidebar.pins.is_empty()));
+            assert!(!host.app().sidebar.menu.is_open());
+            let mut after_remove = None;
+            host.runtime()
+                .update(|_, tx| after_remove = tx.focused().map(str::to_owned));
+            assert!(
+                after_remove.is_some(),
+                "closing a stale pin menu must keep focus on a live element"
+            );
+        },
+    );
+}

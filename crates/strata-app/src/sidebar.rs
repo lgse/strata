@@ -110,6 +110,11 @@ pub(crate) struct Sidebar {
     awaiting_reveal_until: Option<f64>,
     /// A row's context menu ([`menu`]).
     menu: ContextMenuState,
+    /// Tracks whether the sidebar menu was open on the last poll so closing over a vanished anchor
+    /// never leaves focus at `None`.
+    menu_was_open: bool,
+    /// Deferred focus fallback when a stale sidebar menu closes outside a `Tx` (`prefer_device`).
+    menu_focus_fallback: Option<bool>,
     /// What the Trash holds, for its menu ([`trash`]).
     trash: trash::Probe,
     /// Validated folder names for the latest foreign drag over `PINNED` gaps.
@@ -166,6 +171,8 @@ impl Part for Sidebar {
             previous_focus: None,
             awaiting_reveal_until: None,
             menu: ContextMenuState::default(),
+            menu_was_open: false,
+            menu_focus_fallback: None,
             trash: trash::Probe::default(),
             foreign_pins: drops::ForeignPinCache::default(),
             devices: devices::Devices::default(),
@@ -200,20 +207,21 @@ impl Part for Sidebar {
 
     fn tab_shown(app: &mut App, tx: &mut Tx) {
         if !app.sidebar.started {
-            start(app);
+            start(app, Some(tx));
             return;
         }
         sync_preferences(app, tx);
-        relist(app);
+        relist(app, Some(tx));
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if !app.sidebar.started {
-            start(app);
+            start(app, Some(tx));
             return true;
         }
+        let focused = menu::sync_closed_focus(app, tx);
         sync_previous_focus(app, clock, tx);
-        false
+        focused
     }
 }
 
@@ -279,20 +287,21 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     if sync_width && step == Step::Hidden {
         leave_hidden_sidebar(app, tx);
     }
-    devices::redress(app);
+    menu::places_changed(app, Some(tx));
+    devices::redress(app, Some(tx));
 }
 
 /// Refreshes sidebar device display names (e.g. after updating Strata device labels).
 pub(crate) fn redress_devices(app: &mut App) {
     if app.sidebar.started {
-        devices::redress(app);
+        devices::redress(app, None);
     }
 }
 
 /// Rebuilds the active tab's sidebar rows when sidebar settings changed while it is shown.
 pub(crate) fn relist_if_started(app: &mut App) {
     if app.sidebar.started {
-        relist(app);
+        relist(app, None);
     }
 }
 
@@ -317,7 +326,7 @@ fn saved_step(expanded: bool, compact: bool) -> Step {
     }
 }
 
-fn start(app: &mut App) {
+fn start(app: &mut App, mut tx: Option<&mut Tx>) {
     let saved = shell::preferences(app);
     let mut state = SidebarState::new(&app.look);
     state
@@ -339,14 +348,16 @@ fn start(app: &mut App) {
         heard_recent_tracking(&later);
     });
     sidebar.pins = bookmarks::current();
-    relist(app);
-    devices::start(app);
+    relist(app, tx.as_deref_mut());
+    devices::start(app, tx);
     trash::start(app);
 }
 
 fn heard_recent_tracking(later: &Later<App>) {
-    later.then(|app: &mut App, _: &mut Tx| {
-        relist_if_started(app);
+    later.then(|app: &mut App, tx: &mut Tx| {
+        if app.sidebar.started {
+            relist(app, Some(tx));
+        }
         true
     });
     crate::host::queues::wake_pending();
@@ -357,12 +368,12 @@ fn heard_pins(later: &Later<App>, pins: Result<&Vec<(Location, String)>, &io::Er
     match pins {
         Ok(pins) => {
             let pins = pins.clone();
-            later.then(move |app: &mut App, _: &mut Tx| {
+            later.then(move |app: &mut App, tx: &mut Tx| {
                 if app.sidebar.pins == pins {
                     return false;
                 }
                 app.sidebar.pins = pins;
-                relist(app);
+                relist(app, Some(tx));
                 true
             });
         }
@@ -388,15 +399,16 @@ fn relist_environment(app: &App) -> Environment {
     env
 }
 
-fn relist(app: &mut App) {
+fn relist(app: &mut App, mut tx: Option<&mut Tx>) {
     let env = relist_environment(app);
     let listed = places::listed(shell::preferences(app), &app.sidebar.pins, &env);
     app.sidebar.listed = listed;
     // A drag held across the change would carry a row that may no longer be where it was.
     app.sidebar.state.places_reorder.cancel();
     app.sidebar.state.pins_reorder.cancel();
+    menu::places_changed(app, tx.as_deref_mut());
     // A device's label is a setting too.
-    devices::redress(app);
+    devices::redress(app, tx);
 }
 
 impl Sidebar {
@@ -699,7 +711,7 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
 
 pub(crate) fn show_keycaps(app: &mut App, shown: bool) {
     if shown && app.sidebar.started {
-        relist(app);
+        relist(app, None);
     }
     app.sidebar.state.keycaps = shown;
 }
@@ -711,7 +723,7 @@ pub(crate) fn sync_pins_from_store(app: &mut App) {
     let pins = bookmarks::current();
     if app.sidebar.pins != pins {
         app.sidebar.pins = pins;
-        relist(app);
+        relist(app, None);
     }
 }
 
