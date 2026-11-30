@@ -2,13 +2,22 @@
 
 use rune::{Key, KeyEvent, Mods, PointerButton};
 use serde_json::Value;
-use strata_components::scroll::autoscroll::SHIELD;
+use strata_components::scroll::{
+    Autoscroll,
+    autoscroll::{ANCHOR, SHIELD},
+};
 use strata_core::model::Location;
 
 use crate::{
     App,
+    events::{Change, Marks},
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, send_key, view::hosted_in},
+    listing::{Edit, Load},
+    single,
+    test_support::{
+        PATIENCE, send_key,
+        view::{field, hosted_in},
+    },
 };
 
 const MODULE: &str = "pointer::tests";
@@ -150,4 +159,438 @@ fn sidebar_blank_drag_bands_scrolled_list_without_resetting_scroll() {
             "selected only scrolled rows: {selected:?}"
         );
     });
+}
+
+#[derive(Clone, Copy)]
+enum SingleMode {
+    Icons,
+    List,
+}
+
+impl SingleMode {
+    fn mode(self) -> &'static str {
+        match self {
+            Self::Icons => "icons",
+            Self::List => "list",
+        }
+    }
+
+    fn autoscroll(self, app: &App) -> &Autoscroll {
+        match self {
+            Self::Icons => app.icons.autoscroll(),
+            Self::List => app.list.autoscroll(),
+        }
+    }
+
+    fn pane(self, app: &App) -> &crate::pane::Pane {
+        match self {
+            Self::Icons => &app.icons.single.pane,
+            Self::List => &app.list.single.pane,
+        }
+    }
+
+    fn apply(self, app: &mut App, change: Change, tx: &mut rune::Tx) -> bool {
+        match self {
+            Self::Icons => single::apply::<crate::icons::Icons>(app, change, tx),
+            Self::List => single::apply::<crate::list::List>(app, change, tx),
+        }
+    }
+}
+
+fn open_location_and_wait(
+    host: &mut Offscreen,
+    mode: SingleMode,
+    path: &std::path::Path,
+    count: usize,
+) {
+    let location = Location::local(path);
+    host.app().open(location.clone());
+    let listed = host.run_until(PATIENCE, |host| {
+        host.app().browser().active_location().as_ref() == Some(&location)
+            && mode.pane(host.app()).source().len() == count
+            && mode.pane(host.app()).load() == Some(&Load::Listed)
+    });
+    assert!(listed, "listed {count} entries at {}", path.display());
+    idle(host);
+}
+
+fn start_autoscroll(host: &mut Offscreen, mode: SingleMode) {
+    let vp = mode.pane(host.app()).collection().viewport();
+    let (ax, ay) = (vp.x + 2.0, vp.y + vp.h / 2.0);
+    host.runtime().pointer_move(ax, ay);
+    host.runtime().button_down(ax, ay, PointerButton::Middle);
+    host.turn();
+    host.runtime().button_up(ax, ay, PointerButton::Middle);
+    idle(host);
+    assert!(
+        mode.autoscroll(host.app()).active(),
+        "autoscroll started in {}",
+        mode.mode()
+    );
+    assert!(
+        node(&host.tree(), SHIELD).is_some(),
+        "autoscroll shield mounted in {}",
+        mode.mode()
+    );
+}
+
+fn assert_autoscroll_stopped(host: &Offscreen, mode: SingleMode, context: &str) {
+    assert!(
+        !mode.autoscroll(host.app()).active(),
+        "autoscroll stopped in {} after {context}",
+        mode.mode()
+    );
+    let tree = host.tree();
+    assert!(
+        node(&tree, SHIELD).is_none(),
+        "autoscroll shield removed in {} after {context}",
+        mode.mode()
+    );
+    assert!(
+        node(&tree, ANCHOR).is_none(),
+        "autoscroll anchor removed in {} after {context}",
+        mode.mode()
+    );
+}
+
+fn send_alt_nav(host: &mut Offscreen, key: Key, expected: &std::path::Path, label: &str) {
+    let target = Location::local(expected);
+    send_key(
+        host,
+        KeyEvent {
+            key,
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        },
+    );
+    let arrived = host.run_until(PATIENCE, |host| {
+        host.app().browser().active_location().as_ref() == Some(&target)
+    });
+    assert!(arrived, "{label} navigated to {}", expected.display());
+    idle(host);
+}
+
+fn navigation_stops_autoscroll_in(mode: SingleMode, name: &str) {
+    hosted_in(MODULE, mode.mode(), name, |mut host| {
+        let root = tempfile::tempdir().expect("tempdir");
+        let child = root.path().join("child");
+        let empty = root.path().join("empty");
+        std::fs::create_dir(&child).expect("child dir");
+        std::fs::create_dir(&empty).expect("empty dir");
+        for i in 0..80 {
+            std::fs::write(root.path().join(format!("{i:03}.txt")), b"root\n").expect("write");
+            std::fs::write(child.join(format!("{i:03}.txt")), b"child\n").expect("write");
+        }
+
+        // Visit root then child so history has root -> child.
+        open_location_and_wait(&mut host, mode, root.path(), 82);
+        open_location_and_wait(&mut host, mode, &child, 80);
+
+        // Alt+Left (history back), Alt+Right (history forward), Alt+Up (parent), and entering
+        // an empty folder all stop autoscroll and unmount the shield + anchor immediately.
+        start_autoscroll(&mut host, mode);
+        send_alt_nav(&mut host, Key::Left, root.path(), "Alt+Left");
+        assert_autoscroll_stopped(&host, mode, "Alt+Left");
+
+        start_autoscroll(&mut host, mode);
+        send_alt_nav(&mut host, Key::Right, &child, "Alt+Right");
+        assert_autoscroll_stopped(&host, mode, "Alt+Right");
+
+        start_autoscroll(&mut host, mode);
+        send_alt_nav(&mut host, Key::Up, root.path(), "Alt+Up");
+        assert_autoscroll_stopped(&host, mode, "Alt+Up");
+
+        // Harmless in-place busy updates on the same non-empty folder keep autoscroll alive.
+        start_autoscroll(&mut host, mode);
+        let depth = mode.pane(host.app()).depth().expect("active depth");
+        host.runtime().update(|app, tx| {
+            mode.apply(app, Change::Busy { depth, busy: true }, tx);
+            mode.apply(app, Change::Busy { depth, busy: false }, tx);
+        });
+        idle(&mut host);
+        assert!(
+            mode.autoscroll(host.app()).active(),
+            "in-place busy update kept autoscroll alive in {}",
+            mode.mode()
+        );
+        assert!(
+            node(&host.tree(), SHIELD).is_some(),
+            "autoscroll shield stayed mounted after in-place busy update in {}",
+            mode.mode()
+        );
+
+        open_location_and_wait(&mut host, mode, &empty, 0);
+        assert_autoscroll_stopped(&host, mode, "entering empty folder");
+
+        assert_listing_loss_stops_autoscroll(&mut host, mode, root.path(), &child);
+    });
+}
+
+fn assert_listing_loss_stops_autoscroll(
+    host: &mut Offscreen,
+    mode: SingleMode,
+    root: &std::path::Path,
+    child: &std::path::Path,
+) {
+    // Active glide halted immediately when the shown listing enters Load::Failed.
+    open_location_and_wait(host, mode, child, 80);
+    start_autoscroll(host, mode);
+    let vp = mode.pane(host.app()).collection().viewport();
+    host.runtime()
+        .pointer_move(vp.x + 2.0, vp.y + vp.h / 2.0 + 120.0);
+    for _ in 0..4 {
+        host.turn();
+        host.runtime().frame(1.0 / 60.0);
+    }
+    assert!(
+        mode.pane(host.app()).collection().scroll_offset() > 0.0,
+        "autoscroll moved the viewport before Load::Failed in {}",
+        mode.mode()
+    );
+    let depth = mode.pane(host.app()).depth().expect("active depth");
+    host.runtime().update(|app, tx| {
+        mode.apply(
+            app,
+            Change::Loaded {
+                depth,
+                load: Load::Failed("Permission denied".to_owned()),
+                truncated: false,
+                marks: Marks::default(),
+                grouping: None,
+            },
+            tx,
+        );
+    });
+    host.turn();
+    assert_autoscroll_stopped(host, mode, "Load::Failed (same turn)");
+
+    // Emptying the shown listing in place (e.g. full reload or all items removed) stops autoscroll.
+    open_location_and_wait(host, mode, root, 82);
+    start_autoscroll(host, mode);
+    let depth = mode.pane(host.app()).depth().expect("active depth");
+    host.runtime().update(|app, tx| {
+        mode.apply(
+            app,
+            Change::Rows {
+                depth,
+                edit: Edit::Replace(Vec::new()),
+                marks: Some(Marks::default()),
+                grouping: None,
+            },
+            tx,
+        );
+    });
+    host.turn();
+    assert_autoscroll_stopped(host, mode, "emptying listing (same turn)");
+}
+
+#[test]
+fn folder_navigation_and_listing_loss_stop_autoscroll_in_icons() {
+    navigation_stops_autoscroll_in(
+        SingleMode::Icons,
+        "folder_navigation_and_listing_loss_stop_autoscroll_in_icons",
+    );
+}
+
+#[test]
+fn folder_navigation_and_listing_loss_stop_autoscroll_in_list() {
+    navigation_stops_autoscroll_in(
+        SingleMode::List,
+        "folder_navigation_and_listing_loss_stop_autoscroll_in_list",
+    );
+}
+
+fn start_gliding(host: &mut Offscreen, mode: SingleMode) {
+    start_autoscroll(host, mode);
+    let vp = mode.pane(host.app()).collection().viewport();
+    host.runtime()
+        .pointer_move(vp.x + 2.0, vp.y + vp.h / 2.0 + 120.0);
+    for _ in 0..4 {
+        host.turn();
+        host.runtime().frame(1.0 / 60.0);
+    }
+    assert!(
+        mode.pane(host.app()).collection().scroll_offset() > 0.0,
+        "autoscroll moved the viewport before command in {}",
+        mode.mode()
+    );
+}
+
+fn assert_no_background_glide(host: &mut Offscreen, mode: SingleMode, context: &str) {
+    let before = mode.pane(host.app()).collection().scroll_offset();
+    for _ in 0..6 {
+        host.turn();
+        host.runtime().frame(1.0 / 60.0);
+    }
+    let after = mode.pane(host.app()).collection().scroll_offset();
+    assert!(
+        (after - before).abs() < 0.5,
+        "viewport kept gliding in {} after {context} ({before} -> {after})",
+        mode.mode()
+    );
+}
+
+fn has_key_prefix(tree: &Value, prefix: &str) -> bool {
+    if tree["key"].as_str().is_some_and(|k| k.starts_with(prefix)) {
+        return true;
+    }
+    let children = tree["children"].as_array().map_or(&[][..], Vec::as_slice);
+    children.iter().any(|child| has_key_prefix(child, prefix))
+}
+
+fn select_file(host: &mut Offscreen, path: &std::path::Path) {
+    let location = Location::local(path);
+    host.runtime().update(move |app: &mut App, tx| {
+        let id = crate::shell::id_of(app, &location);
+        let view = crate::shell::shown_view(app).expect("shown view");
+        (view.rows.select_only)(app, (0, id), tx);
+        crate::shell::publish(app);
+    });
+    idle(host);
+}
+
+fn commands_stop_autoscroll_cleanly_in(mode: SingleMode, name: &str) {
+    hosted_in(MODULE, mode.mode(), name, |mut host| {
+        let dir = make_many_files(80);
+        let first_file = dir.path().join("000.txt");
+        open_location_and_wait(&mut host, mode, dir.path(), 80);
+
+        // Ctrl+L stops gliding, unmounts autoscroll-shield, and focuses the location field.
+        start_gliding(&mut host, mode);
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Command('l'),
+                mods: Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            },
+        );
+        idle(&mut host);
+        assert_autoscroll_stopped(&host, mode, "Ctrl+L");
+        assert!(
+            field(&host).is_some_and(|(_, focused)| focused),
+            "location field took focus instead of trapping behind autoscroll-shield"
+        );
+        assert_no_background_glide(&mut host, mode, "Ctrl+L");
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert!(field(&host).is_none(), "Escape closed location field");
+
+        // F2 stops gliding, unmounts autoscroll-shield, and focuses the inline rename input.
+        select_file(&mut host, &first_file);
+        start_gliding(&mut host, mode);
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Function(2),
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert_autoscroll_stopped(&host, mode, "F2");
+        let renamed = host.run_until(PATIENCE, |host| {
+            field(host) == Some(("000.txt".to_owned(), true))
+        });
+        assert!(
+            renamed,
+            "rename editor took focus without trapping behind autoscroll-shield: {:?}",
+            field(&host)
+        );
+        idle(&mut host);
+        assert_no_background_glide(&mut host, mode, "F2");
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert!(field(&host).is_none(), "Escape cancelled rename editor");
+
+        assert_delete_shortcuts_stop_autoscroll(&mut host, mode, &first_file);
+    });
+}
+
+fn assert_delete_shortcuts_stop_autoscroll(
+    host: &mut Offscreen,
+    mode: SingleMode,
+    target: &std::path::Path,
+) {
+    // Shift+Delete opens the confirmation dialog (registered before Pointer) with shield gone.
+    select_file(host, target);
+    start_gliding(host, mode);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        },
+    );
+    idle(host);
+    assert_autoscroll_stopped(host, mode, "Shift+Delete");
+    assert!(
+        has_key_prefix(&host.tree(), "delete-confirm-"),
+        "delete confirmation modal opened cleanly without autoscroll-shield on top"
+    );
+    assert_no_background_glide(host, mode, "Shift+Delete");
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    assert!(
+        !has_key_prefix(&host.tree(), "delete-confirm-"),
+        "Escape dismissed delete confirmation dialog"
+    );
+    assert!(target.exists(), "cancelled Shift+Delete kept file intact");
+
+    // Plain Delete stops autoscroll immediately so nothing glides while trashing.
+    select_file(host, target);
+    start_gliding(host, mode);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    assert_autoscroll_stopped(host, mode, "Delete");
+    assert_no_background_glide(host, mode, "Delete");
+    let trashed = host.run_until(PATIENCE, |_| !target.exists());
+    assert!(trashed, "Delete moved selected file to Trash cleanly");
+}
+
+#[test]
+fn command_shortcuts_stop_autoscroll_without_focus_trap_in_icons() {
+    commands_stop_autoscroll_cleanly_in(
+        SingleMode::Icons,
+        "command_shortcuts_stop_autoscroll_without_focus_trap_in_icons",
+    );
+}
+
+#[test]
+fn command_shortcuts_stop_autoscroll_without_focus_trap_in_list() {
+    commands_stop_autoscroll_cleanly_in(
+        SingleMode::List,
+        "command_shortcuts_stop_autoscroll_without_focus_trap_in_list",
+    );
 }

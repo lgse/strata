@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-09
 title: "Navigating to another folder in Icons or List does not stop an active middle-click autoscroll"
-status: open
+status: blocked-upstream
 severity: P2
 area: browser
 source_pass: pass1
@@ -52,3 +52,13 @@ In `main`, navigating away from a directory while middle-click autoscroll is run
 - In `crates/strata-app/src/single/mod.rs:apply()`, stop the view's `Autoscroll` (`single.autoscroll.stop_gone(None)`) whenever `matches!(applied, Applied::Entered | Applied::Returned)` or when the shown listing enters `Load::Failed(_)` or an empty listing.
 - Add a regression test in `crates/strata-app/src/pointer/tests.rs` verifying that navigating via `Alt+Left`/`Alt+Up` in Icons and List stops autoscroll and removes `autoscroll-shield`.
 - Once `anomalyco/rune#2853` lands, switch the autoscroll shield cursor from `Cursor::Move` to `Cursor::AllScroll`.
+
+## Resolution
+
+The Strata-side navigation and listing-loss fix is implemented:
+
+- Added `SinglePane::autoscroll` (`crates/strata-app/src/single/mod.rs`, `icons/part.rs`, `list/part.rs`) and called `V::autoscroll(app).stop_now(tx)` on `BrowserEvent::NavigationStarting` and in `single::apply()` whenever the view transitions folders (`Applied::Entered | Applied::Returned`) or the shown listing enters `Load::Failed(_)` or becomes empty, while keeping autoscroll alive during harmless in-place updates on the same non-empty folder.
+- Updated `Situation::nowhere` (`crates/strata-app/src/commands/owners.rs`) to treat the unfocusable `autoscroll-shield` modal layer as having no focused element so window-level shortcuts (`Alt+Left`, `Alt+Right`, `Alt+Up`, etc.) reach the command dispatcher while autoscroll is active, and stopped any active autoscroll via `pointer::stop_autoscroll(app, tx)` whenever a dispatched command runs (`Outcome::Ran`) so opened editors/dialogs are never trapped behind `autoscroll-shield` or glided underneath.
+- Added behavioral regression tests in `crates/strata-app/src/pointer/tests.rs` covering Icons and List views across `Alt+Left`, `Alt+Right`, `Alt+Up`, empty folders, `Load::Failed`, in-place listing emptying, harmless in-place busy updates, and `Ctrl+L` / `F2` / `Shift+Delete` / `Delete` while actively gliding.
+
+Only the secondary `Cursor::AllScroll` icon remains blocked upstream on `anomalyco/rune#2853` (`crates/rune/src/input/cursor.rs` at `81d3d067` still has no `Cursor::AllScroll` variant).

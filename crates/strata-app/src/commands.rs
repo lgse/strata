@@ -420,6 +420,9 @@ fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
         span,
     };
     let outcome = walk(app, &offer, tx);
+    if outcome == Outcome::Ran && at.on_autoscroll_shield() {
+        crate::pointer::stop_autoscroll(app, tx);
+    }
     shell::live_keys(app).asked.note(stamp, span, outcome);
     outcome == Outcome::Ran
 }
