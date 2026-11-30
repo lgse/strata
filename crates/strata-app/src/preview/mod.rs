@@ -441,6 +441,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             .arrangement(layout::arrangement(app))
             .rules(DrawerRules::STRATA)
             .labels(labels::drawer())
+            .open_allowed(!app.browser.is_chooser_mode())
             .files_key(files_key)
             .focused(owns_focus(app))
             .find_keys(keys::find_keys_in(tenxer))
@@ -576,6 +577,9 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn open_current(app: &mut App) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
     if let Some(location) = app
         .preview
         .current

@@ -444,7 +444,8 @@ fn render_failed(
     }
     let _ = app.preview.loader.take_focus_archive(expected);
     app.preview.viewer.stop();
-    let offers_open = message == strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
+    let offers_open = !app.browser.is_chooser_mode()
+        && message == strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
     app.preview.viewer = Viewer::Message {
         title: tr("Preview unavailable"),
         detail: Some(tr(message)),

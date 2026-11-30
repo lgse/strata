@@ -1,7 +1,7 @@
 ---
 id: PRV-01
 title: "File chooser exposes external Open buttons in preview header and password-protected PDF card"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -53,3 +53,10 @@ In portal and floating file-chooser mode, the preview panel must never expose ac
 2. In `crates/strata-app/src/preview/load.rs` (`render_failed`), gate `offers_open` on `!app.browser.is_chooser_mode() && message == strata_preview::sandbox::PDF_PASSWORD_PROTECTED`.
 3. In `crates/strata-app/src/preview/mod.rs` (`open_current`), return early when `app.browser.is_chooser_mode()` is `true`.
 4. Add an offscreen `strata-app` test in chooser mode selecting both a normal file and a password-protected PDF, asserting `preview-open` and `preview-open-external` are absent and `DrawerIntent::Open` does not invoke `open_location`.
+
+## Resolution
+
+- Wired `.open_allowed(!app.browser.is_chooser_mode())` onto `PreviewDrawer` in `crates/strata-app/src/preview/mod.rs` (`wrap`) and `.open_button(!app.browser.is_chooser_mode())` onto `PdfView` in `crates/strata-app/src/preview/pdf.rs` (`build_view`).
+- Gated `offers_open` in `crates/strata-app/src/preview/load.rs` (`render_failed`) and `can_open` in `crates/strata-app/src/preview/viewer.rs` (`message_view`) on `!app.browser.is_chooser_mode()`.
+- Guarded `open_current` in `crates/strata-app/src/preview/mod.rs` and `MediaIntent::HandOff` in `crates/strata-app/src/preview/media/mod.rs` against `app.browser.is_chooser_mode()`.
+- Added offscreen regression tests in `crates/strata-app/src/preview/tests/chooser.rs` covering chooser mode (header Open, password-protected PDF card, locked `PdfView`, `DrawerIntent::Open`, `open_current`, and media `HandOff`) and normal browser mode.

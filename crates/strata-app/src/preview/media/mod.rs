@@ -586,7 +586,12 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
                 settings.preview_muted = muted;
             });
         }
-        MediaIntent::HandOff { .. } => super::open_current(app),
+        MediaIntent::HandOff { .. } => {
+            if app.browser.is_chooser_mode() {
+                return false;
+            }
+            super::open_current(app);
+        }
         _ => {}
     }
     let later = app.preview.loader.later.clone();

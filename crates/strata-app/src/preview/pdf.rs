@@ -194,6 +194,7 @@ pub(super) fn labels() -> PdfLabels {
 pub(super) fn build_view(app: &App, cx: &mut Cx<App>) -> El {
     PdfView::new(pdf_ref, pdf_mut)
         .labels(labels())
+        .open_button(!app.browser.is_chooser_mode())
         // The key map's reset is [`RESET`]'s, at the window's stage.
         .reset_key(|_| false)
         .on_intent(on_intent)
