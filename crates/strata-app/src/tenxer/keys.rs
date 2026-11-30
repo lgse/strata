@@ -19,10 +19,14 @@ use crate::{
     filter, preview, shell,
 };
 
+pub(super) fn reads_press(press: &KeyPress) -> bool {
+    !press.is_modifier() && !press.is_void()
+}
+
 pub(super) const COMMANDS: &[Action<App>] = &[
     Action::new("tenxer-entry", bookmarks::on_entry_key).keys(&[Keys {
         stage: Stage::Entry,
-        reads: Reads::Press(|press| !press.is_modifier()),
+        reads: Reads::Press(reads_press),
         when: |_, _| true,
     }]),
     Action::new("tenxer-mode", toggle_mode)
@@ -45,7 +49,7 @@ pub(super) const COMMANDS: &[Action<App>] = &[
         ]),
     Action::new("tenxer-keys", tenxer_stage).keys(&[Keys {
         stage: Stage::TenxerKeys,
-        reads: Reads::Press(|press| !press.is_modifier()),
+        reads: Reads::Press(reads_press),
         when: tenxer_active,
     }]),
     Action::new("tenxer-swallow-typing", swallow_unclaimed_typing).keys(&[Keys {

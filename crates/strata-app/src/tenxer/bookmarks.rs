@@ -29,7 +29,7 @@ pub(super) fn cancels_pending_bookmark(browser: &Browser, event: &BrowserEvent) 
 }
 
 pub(super) fn on_entry_key(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    if call.press.is_some_and(|press| !press.is_modifier()) {
+    if call.press.is_some_and(super::keys::reads_press) {
         crate::open_with::cancel_target_lookup(app);
         if app.tenxer.bookmark_pending {
             cancel_chord(app);
