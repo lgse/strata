@@ -870,3 +870,307 @@ fn worn_change_during_in_flight_query_does_not_stamp_stale_results_with_new_gene
         },
     );
 }
+
+fn open_search(host: &mut Offscreen) {
+    press(host, Key::Text("k".to_owned()), ctrl());
+    assert!(
+        host.app().palette.state.is_open(),
+        "Ctrl+K opened the search palette"
+    );
+}
+
+fn close_search(host: &mut Offscreen) {
+    press(host, Key::Escape, Mods::default());
+    let closed = host.run_until(PATIENCE, |host| !host.app().palette.state.is_open());
+    assert!(closed, "Escape closed the search palette");
+    idle(host);
+}
+
+fn type_query(host: &mut Offscreen, text: &str) {
+    for character in text.chars() {
+        press(host, Key::Text(character.to_string()), Mods::default());
+    }
+}
+
+fn wait_settled(host: &mut Offscreen, context: &str) {
+    let done = host.run_until(PATIENCE, |host| !host.app().palette.state.busy());
+    assert!(
+        done,
+        "search did not settle ({context}): {:?}",
+        host.app().palette.state.items()
+    );
+    idle(host);
+}
+
+fn result_labels(host: &Offscreen) -> Vec<String> {
+    host.app()
+        .palette
+        .state
+        .items()
+        .iter()
+        .map(|item| item.label.clone())
+        .collect()
+}
+
+#[test]
+fn opening_ctrl_k_with_thumbnails_disabled_omits_thumbnail_elements() {
+    use strata_components::thumbnails::State;
+
+    hosted_in(
+        MODULE,
+        "columns",
+        "opening_ctrl_k_with_thumbnails_disabled_omits_thumbnail_elements",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("disabled-thumb-probe");
+            std::fs::create_dir_all(&dir).expect("probe directory");
+            let png = encode_test_png();
+            let photo = dir.join("disabled-thumb-photo.png");
+            std::fs::write(&photo, &png).expect("write png");
+            seed_cached_thumbnail(&photo, &png);
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.show_thumbnails = false);
+                let _ = app.window.thumbnails_mut().set_enabled(false);
+            });
+            idle(&mut host);
+
+            open_search(&mut host);
+            type_query(&mut host, "disabled-thumb-photo");
+            wait_settled(&mut host, "disabled thumbnails search");
+
+            let (idx, key) = palette_item_index_and_thumb(&host, "disabled-thumb-photo.png");
+            let key = key.expect("image row retains ThumbKey for live re-enabling");
+            assert!(
+                !palette_row_has_thumb(&host, idx),
+                "opening Ctrl+K with show_thumbnails = false must not mount a thumbnail element"
+            );
+            assert_eq!(
+                crate::shell::thumbnails(host.app()).state(key),
+                State::Empty,
+                "opening Ctrl+K with show_thumbnails = false must not decode thumbnails"
+            );
+        },
+    );
+}
+
+#[test]
+fn ctrl_k_snapshots_search_exclusions_on_open() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_k_snapshots_search_exclusions_on_open",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let home = crate::launch::home_directory();
+            let excluded = home.join("snap-excl-dir");
+            std::fs::create_dir_all(&excluded).expect("excluded dir");
+            for path in [
+                excluded.join("snap-excl-alpha.txt"),
+                excluded.join("snap-excl-alphab.txt"),
+                home.join("snap-excl-alpha-keep.txt"),
+                home.join("snap-excl-alphab-keep.txt"),
+            ] {
+                std::fs::write(path, "x").expect("write search fixture");
+            }
+
+            // 1. Open with no exclusions; mutating exclusions mid-session keeps open snapshot.
+            open_search(&mut host);
+            type_query(&mut host, "snap-excl-alpha");
+            wait_settled(&mut host, "initial exclusion search");
+            let initial = result_labels(&host);
+            assert!(initial.iter().any(|l| l == "snap-excl-alpha.txt"));
+            assert!(initial.iter().any(|l| l == "snap-excl-alpha-keep.txt"));
+            let session_gen = host.app().palette.session.generation();
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app)
+                    .change(|saved| saved.search_exclusions.push("snap-excl-dir".to_owned()));
+            });
+            type_query(&mut host, "b");
+            wait_settled(&mut host, "typing after live exclusion add");
+            assert_eq!(
+                host.app().palette.session.generation(),
+                session_gen,
+                "mutating search_exclusions while open must not restart the search worker"
+            );
+            let mid = result_labels(&host);
+            assert!(
+                mid.iter().any(|l| l == "snap-excl-alphab.txt"),
+                "open session keeps pre-open exclusions while typing: {mid:?}"
+            );
+
+            // 2. Closing and reopening picks up the new exclusion; clearing it mid-session stays excluded.
+            close_search(&mut host);
+            open_search(&mut host);
+            type_query(&mut host, "snap-excl-alphab");
+            wait_settled(&mut host, "reopened with exclusion");
+            let reopened = result_labels(&host);
+            assert!(reopened.iter().any(|l| l == "snap-excl-alphab-keep.txt"));
+            assert!(
+                !reopened.iter().any(|l| l == "snap-excl-alphab.txt"),
+                "reopening Ctrl+K applies the added exclusion: {reopened:?}"
+            );
+
+            let reopened_gen = host.app().palette.session.generation();
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.search_exclusions.clear());
+            });
+            press(&mut host, Key::Backspace, Mods::default());
+            wait_settled(&mut host, "backspace after live exclusion clear");
+            assert_eq!(host.app().palette.session.generation(), reopened_gen);
+            assert!(
+                !result_labels(&host)
+                    .iter()
+                    .any(|l| l == "snap-excl-alpha.txt"),
+                "clearing exclusions mid-session must not take effect until Ctrl+K reopens"
+            );
+
+            // 3. Reopening again restores the previously excluded files.
+            close_search(&mut host);
+            open_search(&mut host);
+            type_query(&mut host, "snap-excl-alpha");
+            wait_settled(&mut host, "reopened after clearing exclusion");
+            assert!(
+                result_labels(&host)
+                    .iter()
+                    .any(|l| l == "snap-excl-alpha.txt"),
+                "reopening Ctrl+K after clearing exclusions finds files in that folder again"
+            );
+        },
+    );
+}
+
+#[test]
+fn ctrl_k_snapshots_search_limits_on_open() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_k_snapshots_search_limits_on_open",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("snap-limit-dir");
+            std::fs::create_dir_all(&dir).expect("limit dir");
+            for i in 0..12 {
+                std::fs::write(dir.join(format!("snap-limit-ab-{i:02}.txt")), "x")
+                    .expect("write limit fixture");
+            }
+
+            // 1. Open with default limits; lowering entry/time limits mid-session keeps open snapshot.
+            open_search(&mut host);
+            type_query(&mut host, "snap-limit-a");
+            wait_settled(&mut host, "initial unlimited search");
+            assert_eq!(host.app().palette.state.items().len(), 12);
+            assert!(host.app().palette.state.partial().is_none());
+            let session_gen = host.app().palette.session.generation();
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| {
+                    saved.search_entry_limit = 3;
+                    saved.search_time_limit = 5;
+                });
+            });
+            type_query(&mut host, "b");
+            wait_settled(&mut host, "typing after live limit change");
+            assert_eq!(
+                host.app().palette.session.generation(),
+                session_gen,
+                "mutating search limits while open must not restart the search worker"
+            );
+            assert_eq!(
+                host.app().palette.state.items().len(),
+                12,
+                "open session keeps all 12 matches from its open-time limit snapshot"
+            );
+            assert!(host.app().palette.state.partial().is_none());
+
+            // 2. Closing and reopening applies the lower entry limit; lifting it mid-session stays capped.
+            close_search(&mut host);
+            open_search(&mut host);
+            type_query(&mut host, "snap-limit-ab");
+            wait_settled(&mut host, "reopened with low entry limit");
+            assert!(
+                host.app().palette.state.items().len() <= 3,
+                "reopening Ctrl+K applies search_entry_limit = 3, got {}",
+                host.app().palette.state.items().len()
+            );
+            assert!(
+                host.app().palette.state.partial().is_some(),
+                "low entry limit marks reopened results as partial"
+            );
+
+            let capped_gen = host.app().palette.session.generation();
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.search_entry_limit = 0);
+            });
+            press(&mut host, Key::Backspace, Mods::default());
+            wait_settled(&mut host, "backspace after lifting limit mid-session");
+            assert_eq!(host.app().palette.session.generation(), capped_gen);
+            assert!(host.app().palette.state.items().len() <= 3);
+            assert!(host.app().palette.state.partial().is_some());
+
+            // 3. Reopening again lifts the cap.
+            close_search(&mut host);
+            open_search(&mut host);
+            type_query(&mut host, "snap-limit-a");
+            wait_settled(&mut host, "reopened with no entry limit");
+            assert_eq!(host.app().palette.state.items().len(), 12);
+            assert!(host.app().palette.state.partial().is_none());
+        },
+    );
+}
+
+#[test]
+fn ctrl_k_snapshots_show_hidden_on_open() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_k_snapshots_show_hidden_on_open",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let home = crate::launch::home_directory();
+            for name in [
+                ".snap-hidden-alpha.txt",
+                ".snap-hidden-alphab.txt",
+                "snap-hidden-alpha-visible.txt",
+                "snap-hidden-alphab-visible.txt",
+            ] {
+                std::fs::write(home.join(name), "x").expect("write hidden fixture");
+            }
+
+            open_search(&mut host);
+            type_query(&mut host, "snap-hidden-alpha");
+            wait_settled(&mut host, "initial hidden-off search");
+            assert!(
+                !result_labels(&host)
+                    .iter()
+                    .any(|l| l == ".snap-hidden-alpha.txt")
+            );
+            let session_gen = host.app().palette.session.generation();
+
+            host.runtime().update(|app: &mut App, _| {
+                app.browser.toggle_hidden();
+            });
+            type_query(&mut host, "b");
+            wait_settled(&mut host, "typing after live show_hidden toggle");
+            assert_eq!(host.app().palette.session.generation(), session_gen);
+            assert!(
+                !result_labels(&host)
+                    .iter()
+                    .any(|l| l == ".snap-hidden-alphab.txt"),
+                "open session keeps show_hidden = false snapshot until reopened"
+            );
+
+            close_search(&mut host);
+            open_search(&mut host);
+            type_query(&mut host, "snap-hidden-alphab");
+            wait_settled(&mut host, "reopened with show_hidden = true");
+            assert!(
+                result_labels(&host)
+                    .iter()
+                    .any(|l| l == ".snap-hidden-alphab.txt"),
+                "reopening Ctrl+K picks up show_hidden = true"
+            );
+        },
+    );
+}

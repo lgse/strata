@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-16
 title: "Ctrl+K global search results never show image thumbnails, and exclusions/limits are re-read per keystroke instead of snapshotted on open"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -59,3 +59,9 @@ consolidated_ids: []
 1. Wire `thumbnails::Viewer` / `ThumbnailStore` into `palette/mod.rs` via `SearchPalette::thumbnails(...)` and `.on_visible(...)`, and populate `PaletteItem::thumb(...)` for eligible image entries in `palette/search.rs::item` when `show_thumbnails` is enabled (coordinating with `BRW-VIEW-03`).
 2. Snapshot `search_exclusions` and `SearchLimits` onto `Palette` when `toggle()` transitions from closed to open (`palette/mod.rs:164-169`), and read from that snapshot inside `search::input()` and `search::asked()`.
 3. Add unit/hosted tests in `crates/strata-app/src/palette/tests.rs` verifying thumbnail attachment on image matches and verifying that mutating `search_exclusions` / limits while `Ctrl+K` is open does not alter results until reopened.
+
+## Resolution
+
+- **Thumbnails in `Ctrl+K`**: Already wired as part of `BRW-VIEW-03` (`crates/strata-app/src/palette/thumbs.rs`, `palette/mod.rs`, `palette/search.rs`), attaching `SearchPalette::thumbnails` and `.on_visible(...)`, populating `PaletteItem::thumb(...)`, honoring `show_thumbnails` / `stl_thumbnails`, and dropping the thumbnail viewer on close/clear/tab-hide. Added cold-open `show_thumbnails = false` regression coverage in `crates/strata-app/src/palette/tests.rs`.
+- **Snapshot exclusions, limits, and hidden-file visibility on open**: Replaced `Palette.roots` with `search::Snapshot` (`crates/strata-app/src/palette/search.rs`) captured once when `Ctrl+K` opens in `palette/mod.rs::toggle`, snapshotting search roots, `search_exclusions`, `show_hidden`, and `SearchLimits` (`search_time_limit`, `search_entry_limit`). `search::asked` reads only from that snapshot so live preference edits do not restart or alter an open search session and take effect on the next open.
+- **Tests**: Added offscreen behavioral tests in `crates/strata-app/src/palette/tests.rs` covering `search_exclusions`, `search_entry_limit`/`search_time_limit`, `show_hidden` snapshotting across open/reopen, and opening `Ctrl+K` with `show_thumbnails = false`.
