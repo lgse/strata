@@ -1,7 +1,7 @@
 ---
 id: DEV-03
 title: "Drive group dividers in Sidebar Devices are missing"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -54,3 +54,10 @@ Although `sidebar/devices/listing.rs` properly groups volumes by physical drive 
 2. In `Devices::dress()` (`crates/strata-app/src/sidebar/devices.rs:117-145`), iterate over `self.seen` with group index and set `.divider_before(true)` on the first row of every non-empty group after the first (leaving unmatched `releasing-{index}` ghost rows without a leading divider unless preceded by a live group per spec).
 3. In `crates/strata-components/src/sidebar/build.rs:496-499`, when `d.divider_before` is true, emit an inset 1 px divider (`slot::divider_color(look)`, `.a11y_hidden()`) in both Full and Rail modes.
 4. Add component layout tests in `crates/strata-components/src/sidebar/` verifying divider placement (none before first, one between distinct groups, none after last, present in both Full and Rail modes).
+
+## Resolution
+
+- Added `pub divider_before: bool` (with `.divider_before(bool)` builder, defaulting to `false`) to `strata_components::sidebar::Device` in `crates/strata-components/src/sidebar/data.rs`.
+- Updated `Devices::dress()` in `crates/strata-app/src/sidebar/devices.rs` to preserve non-empty drive group boundaries from `self.seen` by marking the first row of every subsequent group `.divider_before(true)` while leaving unmatched pending-release stand-in rows (`releasing-*`) without a leading divider (matching `main`).
+- Updated `devices()` in `crates/strata-components/src/sidebar/build.rs` to render an `.a11y_hidden()` 1 px inset divider (`slot::divider_color(look)`) before subsequent rows marked `divider_before` in both Full and Rail modes without altering section item counts or keyboard navigation.
+- Added behavioral tests in `crates/strata-components/src/sidebar/tests.rs` and `crates/strata-app/src/sidebar/devices/tests.rs`.

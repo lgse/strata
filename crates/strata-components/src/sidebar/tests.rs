@@ -1125,3 +1125,191 @@ fn rail_mode_scales_width_and_encloses_icons_across_text_sizes() {
         );
     }
 }
+
+#[test]
+fn device_group_dividers_render_between_groups_in_full_and_rail_modes_without_affecting_a11y_or_keyboard_nav()
+ {
+    use rune::{Key, KeyEvent, Mods};
+
+    let make_devices = |first_flagged: bool| {
+        vec![
+            dev("d1a").divider_before(first_flagged),
+            dev("d1b"),
+            dev("d2").divider_before(true),
+            dev("d3a").divider_before(true),
+            dev("d3b"),
+        ]
+    };
+
+    for step in [Step::Full, Step::Rail] {
+        let look = strata_kit::look::Look::default();
+        let mut sidebar = SidebarState::new(&look);
+        sidebar.width.choose(step);
+        let host = MountedHost {
+            sidebar,
+            look,
+            places: vec![Place::folder("home", "Home", IconName::Home)],
+            pins: Vec::new(),
+            devices: make_devices(false),
+            intents: Vec::new(),
+        };
+        let mut rt = rune::Runtime::new(host, mounted_view, (260.0, 600.0), rune::Env::default());
+        settle_frames(&mut rt, 6);
+
+        // Dividers appear only before subsequent group heads (d2, d3a).
+        let divider_keys: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("places-device-divider-"))
+            .collect();
+        assert_eq!(
+            divider_keys,
+            ["places-device-divider-d2", "places-device-divider-d3a"],
+            "step={step:?}"
+        );
+
+        // Each divider is a 1 px hairline horizontally inset inside the rows and vertically
+        // positioned between the neighboring groups, producing a wider gap than within a group.
+        let r_d1a = element_rect(&rt, "places-device-d1a");
+        let r_d1b = element_rect(&rt, "places-device-d1b");
+        let r_d2 = element_rect(&rt, "places-device-d2");
+        let r_d3a = element_rect(&rt, "places-device-d3a");
+        let r_d3b = element_rect(&rt, "places-device-d3b");
+        let div_d2 = element_rect(&rt, "places-device-divider-d2");
+        let div_d3a = element_rect(&rt, "places-device-divider-d3a");
+
+        for (name, div, prev, next) in [("d2", div_d2, r_d1b, r_d2), ("d3a", div_d3a, r_d2, r_d3a)]
+        {
+            assert!(
+                div[2] > 0.0 && (div[3] - 1.0).abs() <= 0.01,
+                "step={step:?} {name}: expected 1 px hairline with positive width, got {div:?}"
+            );
+            assert!(
+                div[0] > next[0] && div[0] + div[2] < next[0] + next[2],
+                "step={step:?} {name}: divider {div:?} should be inset inside row {next:?}"
+            );
+            assert!(
+                div[1] > prev[1] + prev[3] && div[1] + div[3] < next[1],
+                "step={step:?} {name}: divider {div:?} should sit between {prev:?} and {next:?}"
+            );
+        }
+        let intra_group_gap = r_d1b[1] - (r_d1a[1] + r_d1a[3]);
+        let inter_group_gap = r_d2[1] - (r_d1b[1] + r_d1b[3]);
+        let trailing_intra_gap = r_d3b[1] - (r_d3a[1] + r_d3a[3]);
+        assert!(
+            inter_group_gap > intra_group_gap && (trailing_intra_gap - intra_group_gap).abs() < 0.1,
+            "step={step:?}: inter-group gap ({inter_group_gap}) should exceed intra-group gaps ({intra_group_gap}, {trailing_intra_gap})"
+        );
+
+        // Dividers stay hidden from AccessKit and do not inflate the DEVICES count.
+        let a11y = rt.accessibility_tree();
+        let (heading_id, heading_node) = a11y
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("DEVICES"))
+            .expect("DEVICES heading");
+        assert_eq!(
+            heading_node.description(),
+            Some("5 items"),
+            "step={step:?}: heading count must exclude dividers"
+        );
+        let devices_group = &a11y
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == rune::accesskit::Role::Group && n.children().contains(heading_id)
+            })
+            .expect("DEVICES group in accessibility tree")
+            .1;
+        let child_labels: Vec<Option<&str>> = devices_group
+            .children()
+            .iter()
+            .filter_map(|id| a11y.nodes.iter().find(|(nid, _)| nid == id))
+            .map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            child_labels,
+            [
+                Some("DEVICES"),
+                Some("d1a"),
+                Some("d1b"),
+                Some("d2"),
+                Some("d3a"),
+                Some("d3b"),
+            ],
+            "step={step:?}: dividers must be a11y_hidden"
+        );
+
+        // Keyboard Up/Down/Home/End navigation crosses dividers seamlessly.
+        let focused_key = |rt: &rune::Runtime<MountedHost>| -> Option<String> {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.focused)
+                .and_then(|e| e.key)
+        };
+        let send = |rt: &mut rune::Runtime<MountedHost>, key: Key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        };
+        rt.update(|_, tx| tx.focus("places-device-d1a", true));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_key(&rt).as_deref(), Some("places-device-d1a"));
+        for expected in [
+            "places-device-d1b",
+            "places-device-d2",
+            "places-device-d3a",
+            "places-device-d3b",
+        ] {
+            send(&mut rt, Key::Down);
+            assert_eq!(
+                focused_key(&rt).as_deref(),
+                Some(expected),
+                "step={step:?} Down"
+            );
+        }
+        for expected in [
+            "places-device-d3a",
+            "places-device-d2",
+            "places-device-d1b",
+            "places-device-d1a",
+        ] {
+            send(&mut rt, Key::Up);
+            assert_eq!(
+                focused_key(&rt).as_deref(),
+                Some(expected),
+                "step={step:?} Up"
+            );
+        }
+        send(&mut rt, Key::End);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("places-device-d3b"),
+            "step={step:?} End"
+        );
+        send(&mut rt, Key::Home);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("places-place-home"),
+            "step={step:?} Home"
+        );
+
+        // Even if the first device sets divider_before(true), no divider renders above index 0.
+        rt.update(|h, _| h.devices = make_devices(true));
+        settle_frames(&mut rt, 4);
+        assert!(
+            !mounted_key(&rt, "places-device-divider-d1a"),
+            "step={step:?}: never render a divider above the first device row"
+        );
+
+        // Collapsing DEVICES hides dividers along with rows.
+        rt.update(|h, _| h.sidebar.devices_collapsed = true);
+        settle_frames(&mut rt, 10);
+        assert!(!mounted_key(&rt, "places-device-divider-d2"));
+        assert!(!mounted_key(&rt, "places-device-divider-d3a"));
+    }
+}

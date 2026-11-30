@@ -241,6 +241,8 @@ pub struct Device {
     pub pending: bool,
     /// Files dropped on the row go to the device's root.
     pub accepts_drops: bool,
+    /// Starts a new drive group: draws a subtle inset divider above this row.
+    pub divider_before: bool,
 }
 
 impl Device {
@@ -261,6 +263,7 @@ impl Device {
             lock: None,
             pending: false,
             accepts_drops: true,
+            divider_before: false,
         }
     }
 
@@ -287,6 +290,11 @@ impl Device {
 
     pub fn accepts_drops(mut self, accepts: bool) -> Device {
         self.accepts_drops = accepts;
+        self
+    }
+
+    pub fn divider_before(mut self, divider_before: bool) -> Device {
+        self.divider_before = divider_before;
         self
     }
 

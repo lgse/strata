@@ -493,10 +493,29 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
     if collapsed {
         return Some(section);
     }
-    for d in data.devices {
+    for (index, d) in data.devices.iter().enumerate() {
+        if index > 0 && d.divider_before {
+            section = section.child(drive_divider(ctx, &d.id));
+        }
         section = section.child(device_row(ctx, d, data.current == Some(&d.item())));
     }
     Some(section)
+}
+
+/// Subtle inset hairline separating consecutive drive groups in DEVICES.
+fn drive_divider<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
+    let look = ctx.look;
+    let inset = if ctx.rail {
+        look.space.xxs
+    } else {
+        look.space.md
+    };
+    el().key(format!("{}-device-divider-{id}", ctx.key))
+        .h(1.0)
+        .mx(inset)
+        .my(look.space.xxs)
+        .fill(slot::divider_color(look))
+        .a11y_hidden()
 }
 
 /// The rail's separator above a section, which the full sidebar's heading rule replaces.

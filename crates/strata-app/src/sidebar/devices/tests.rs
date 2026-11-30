@@ -1512,3 +1512,105 @@ fn right_click_and_pick_properties(host: &mut crate::host::offscreen::Offscreen,
     .expect("Properties menu item key");
     click_key(host, &props_key, false);
 }
+
+#[test]
+fn devices_dress_marks_group_boundaries_and_leaves_pending_standins_without_dividers() {
+    clear_pending_for_test();
+    let labels = HashMap::new();
+
+    // End-to-end through finalize_rows (group_by_drive): two physical drives, a drive-less mount,
+    // and a network share produce four groups.
+    let placement_row = |home: DeviceHome, id: &str, name: &str, network: bool| {
+        let seen = synthetic_device(
+            id,
+            name,
+            Some(Location::local(format!("/media/{id}"))),
+            None,
+            None,
+            false,
+            network,
+        );
+        let placement = DevicePlacement {
+            home,
+            name: name.to_owned(),
+            identity: Some(id.to_owned()),
+        };
+        (placement, seen)
+    };
+    let groups = finalize_rows(vec![
+        placement_row(DeviceHome::Network, "share", "NAS Share", true),
+        placement_row(usb(), "sda2", "USB Part 2", false),
+        placement_row(nvme(), "nvme1", "System", false),
+        placement_row(DeviceHome::NoDrive, "phone", "Pixel Phone", false),
+        placement_row(usb(), "sda1", "USB Part 1", false),
+        placement_row(nvme(), "nvme2", "Data", false),
+    ]);
+
+    // Push both a matched pending release (for sda1) and an unmatched ghost release.
+    push_pending_for_test(
+        ReleaseKey {
+            unix_device: Some("/dev/sda1".into()),
+            uuid: None,
+            mount_root: None,
+            display_name: "USB Part 1".into(),
+        },
+        ReleaseKind::Eject,
+    );
+    push_pending_for_test(
+        ReleaseKey {
+            unix_device: Some("/dev/sdz1".into()),
+            uuid: None,
+            mount_root: None,
+            display_name: "Gone Stick".into(),
+        },
+        ReleaseKind::Eject,
+    );
+
+    let mut devices = super::Devices::default();
+    // Intersperse empty groups to verify only non-empty groups count as boundaries.
+    let mut with_empties = vec![Vec::new()];
+    for group in groups {
+        with_empties.push(group);
+        with_empties.push(Vec::new());
+    }
+    devices.seen = with_empties;
+    devices.dress(&labels);
+
+    let summary: Vec<(&str, bool, bool)> = devices
+        .shown()
+        .iter()
+        .map(|d| (d.id.as_str(), d.divider_before, d.pending))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            // Group 0 (nvme): Data, System
+            ("nvme2", false, false),
+            ("nvme1", false, false),
+            // Group 1 (usb): USB Part 1 (matched pending, group head), USB Part 2
+            ("sda1", true, true),
+            ("sda2", false, false),
+            // Group 2 (NoDrive): Pixel Phone
+            ("phone", true, false),
+            // Group 3 (Network): NAS Share
+            ("share", true, false),
+            // Unmatched pending stand-in: no leading divider (matches main)
+            ("releasing-0", false, true),
+        ]
+    );
+
+    // When only unmatched pending stand-ins remain, none get a divider.
+    devices.seen.clear();
+    devices.dress(&labels);
+    let ghost_summary: Vec<(&str, bool, bool)> = devices
+        .shown()
+        .iter()
+        .map(|d| (d.id.as_str(), d.divider_before, d.pending))
+        .collect();
+    assert_eq!(
+        ghost_summary,
+        [("releasing-0", false, true), ("releasing-1", false, true)]
+    );
+
+    clear_pending_for_test();
+}
