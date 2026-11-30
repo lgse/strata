@@ -229,7 +229,7 @@ fn closed(app: &mut App) {
     app.pane_header.swallow = false;
 }
 
-/// A press held on Back: its start, until it is let go.
+/// A press held on Back: its start, until it is let go or dragged past the threshold.
 fn held(app: &mut App, drag: &mut Drag, tx: &mut Tx) {
     let header = &mut app.pane_header;
     match drag.phase {
@@ -238,7 +238,11 @@ fn held(app: &mut App, drag: &mut Drag, tx: &mut Tx) {
             header.swallow = false;
             tx.wake_after(std::time::Duration::from_secs_f64(history::HOLD));
         }
-        Phase::Move => {}
+        Phase::Move => {
+            if drag.dx.hypot(drag.dy) > rune::drag_out::DRAG_THRESHOLD {
+                header.held = None;
+            }
+        }
         Phase::Up => header.held = None,
     }
 }
