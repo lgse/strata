@@ -97,6 +97,8 @@ pub(crate) struct Window {
     image_cache: Option<std::sync::Arc<rune::ImageCache>>,
     /// The store's place in the process's budget ([`thumbnail_budget`]).
     _thumbnail_share: thumbnail_budget::Share,
+    /// Requeues thumbnails stopped by a file operation once its fence lifts.
+    _thumbnail_operations: strata_core::file_activity::Subscription,
     /// The per-folder views, one store for the process ([`crate::folder_views`]).
     folder_views: folder_views::Kept,
     /// Theme library, Omarchy state, and system appearance monitor (`crate::theme`).
@@ -635,6 +637,7 @@ impl Window {
         let first = FirstTab::build(parts, saved, &events, (browser, services.power_saver));
         let keys = Live::registered(saved, first_window_reports().as_deref());
         let thumbnail_share = thumbnail_budget::Share::join(&events.later());
+        let thumbnail_operations = crate::thumbnails::watch_operations(&events.later());
         let thumbnails = thumbnail_store(saved);
         let preview = settings.theme_preview();
         let look = services.themes.build_look(
@@ -676,6 +679,7 @@ impl Window {
             thumbnails,
             image_cache: None,
             _thumbnail_share: thumbnail_share,
+            _thumbnail_operations: thumbnail_operations,
             folder_views: first.folder_views,
             themes: services.themes,
             animations_allowed: true,

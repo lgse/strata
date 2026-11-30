@@ -421,3 +421,173 @@ fn a_report_of_no_rows_in_a_listed_folder_cancels_no_render() {
     assert!(viewer.take_requests(&mut store, 0.1).is_empty());
     assert_eq!(viewer.pending.len(), 3, "every request still out");
 }
+
+fn assert_operation_refusal(row: &str, refused_after_end: bool) {
+    use strata_components::thumbnails::State;
+    use strata_core::file_activity::{self, HELD_FOR_OPERATION, OperationScope};
+
+    let inbox = Inbox::new();
+    let mut viewer = Viewer::new(inbox.later(), |_, _| None);
+    let mut store = ThumbnailStore::new(Settings::default());
+    let _ = viewer.take_requests(&mut store, 0.0);
+    let id = viewer.id().expect("a viewer");
+    let key = ThumbKey::new(7);
+    store.sync(id, &photo(), Viewport::new(0..1, Step::new(64)));
+    let ticket = viewer.take_requests(&mut store, 0.0)[0].ticket;
+    viewer.pending.insert(ticket, Cancellation::default());
+
+    let activity = file_activity::begin(OperationScope::default());
+    let fence = activity.fence([std::path::PathBuf::from("/photos/photo.png")]);
+    let active_fence = (!refused_after_end).then_some(fence);
+
+    let made = made(Err(HELD_FOR_OPERATION.to_owned()), 64);
+    assert!(made.metadata.is_none(), "{row}");
+    assert_eq!(made.outcome, Outcome::Stopped, "{row}");
+    assert!(viewer.finish(&mut store, (ticket, made.outcome), 0.0));
+
+    let stats = store.stats();
+    assert_eq!(
+        stats.failed, 0,
+        "{row}: refusal must not enter failure cache"
+    );
+    if refused_after_end {
+        assert_eq!(
+            (stats.stopped, store.state(key)),
+            (0, State::Empty),
+            "{row}"
+        );
+    } else {
+        assert_eq!(
+            (stats.stopped, store.state(key)),
+            (1, State::Stopped),
+            "{row}"
+        );
+        assert!(viewer.take_requests(&mut store, 1.0).is_empty(), "{row}");
+        drop(active_fence);
+        store.requeue_stopped();
+    }
+    let retried = viewer.take_requests(&mut store, 1.0);
+    assert_eq!(retried.len(), 1, "{row}: retried without waiting 30 s");
+    assert_eq!(retried[0].key, key, "{row}");
+}
+
+#[test]
+fn a_thumbnail_released_by_an_operation_is_not_remembered_as_failed() {
+    crate::test_support::in_own_process(
+        "thumbnails::tests::a_thumbnail_released_by_an_operation_is_not_remembered_as_failed",
+        &[],
+        || {
+            for (row, refused_after_end) in [
+                ("refused while a fence is active", false),
+                ("refused after the fence already lifted", true),
+            ] {
+                assert_operation_refusal(row, refused_after_end);
+            }
+        },
+    );
+}
+
+fn encode_png() -> Vec<u8> {
+    let mut png = Vec::new();
+    let image = image::RgbaImage::from_pixel(48, 32, image::Rgba([40, 160, 210, 255]));
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode png");
+    png
+}
+
+fn assert_held_thumbnail_recovers(
+    host: &mut crate::host::offscreen::Offscreen,
+    row: &str,
+    use_symlink: bool,
+    name: &str,
+    png: &[u8],
+) {
+    use std::os::unix::fs::MetadataExt;
+    use strata_components::{contract::EntrySource, thumbnails::State};
+    use strata_fs::adapters::{ActiveOperation, thumbnail_cache};
+
+    use crate::test_support::{
+        PATIENCE,
+        view::{Shape, open},
+    };
+
+    const LIST: Shape = Shape {
+        described: "List view",
+        list: "list",
+        entry: "list-item",
+    };
+
+    let real_folder = tempfile::tempdir().expect("folder");
+    let links = tempfile::tempdir().expect("link folder");
+    let link = links.path().join("media");
+    if use_symlink {
+        std::os::unix::fs::symlink(real_folder.path(), &link).expect("linked folder");
+    }
+    let shown_in = if use_symlink {
+        link.as_path()
+    } else {
+        real_folder.path()
+    };
+    let real_path = real_folder.path().join(name);
+    std::fs::write(&real_path, png).expect("write png");
+
+    let operation = ActiveOperation::begin([]);
+    glib::MainContext::default()
+        .block_on(operation.release(vec![real_path.clone()], &gio::Cancellable::new()));
+
+    open(host, LIST, shown_in);
+    let key = {
+        let listing = host.app().list.single.pane.listing().expect("folder shown");
+        let index = (0..listing.len())
+            .find(|index| listing.entry(*index).name == name)
+            .expect("the image's row");
+        listing.entry(index).thumbnail.expect("a thumbnail key")
+    };
+
+    let stopped = host.run_until(PATIENCE, |host| {
+        crate::shell::thumbnails(host.app()).state(key) == State::Stopped
+    });
+    let stats = crate::shell::thumbnails(host.app()).stats();
+    assert!(stopped, "{row}: expected State::Stopped while fenced");
+    assert_eq!(stats.failed, 0, "{row}: must not cache failure");
+
+    // Seed the disk cache off the UI thread only after the fenced render returned
+    // HELD_FOR_OPERATION, so the retry decodes deterministically without bwrap.
+    let shown_path = shown_in.join(name);
+    let mtime = std::fs::metadata(&shown_path).expect("metadata").mtime();
+    let cached = png.to_vec();
+    std::thread::spawn(move || thumbnail_cache::store(&shown_path, mtime, &cached))
+        .join()
+        .expect("store cached thumbnail");
+
+    drop(operation);
+
+    let ready = host.run_until(PATIENCE, |host| {
+        matches!(
+            crate::shell::thumbnails(host.app()).state(key),
+            State::Ready { .. }
+        )
+    });
+    let stats = crate::shell::thumbnails(host.app()).stats();
+    assert!(ready, "{row}: expected State::Ready after Notice::Lifted");
+    assert_eq!((stats.failed, stats.stopped), (0, 0), "{row}");
+}
+
+#[test]
+fn a_held_thumbnail_requeues_and_renders_when_its_operation_lifts() {
+    crate::test_support::view::hosted_in(
+        "thumbnails::tests",
+        "list",
+        "a_held_thumbnail_requeues_and_renders_when_its_operation_lifts",
+        |mut host| {
+            let png = encode_png();
+            for (row, use_symlink, name) in [
+                ("direct folder", false, "direct.png"),
+                ("symlinked folder", true, "linked.png"),
+            ] {
+                assert_held_thumbnail_recovers(&mut host, row, use_symlink, name, &png);
+            }
+        },
+    );
+}

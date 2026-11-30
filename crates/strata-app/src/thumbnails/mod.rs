@@ -11,7 +11,7 @@ use std::{
 
 use gio::prelude::FileExt;
 use strata_components::{contract::ThumbKey, thumbnails::Outcome};
-use strata_core::model::FileEntry;
+use strata_core::{file_activity, model::FileEntry};
 use strata_fs::adapters::thumbnail_cache;
 use strata_preview::{
     sandbox::{
@@ -29,7 +29,7 @@ mod viewer;
 use kind::Kind;
 
 use crate::listing::known;
-pub(crate) use viewer::Viewer;
+pub(crate) use viewer::{Viewer, watch_operations};
 
 /// How a file's thumbnail is produced, if it can have one.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -448,6 +448,10 @@ async fn render_camera(uri: String, edge: u32, cancellation: Cancellation) -> Ma
         }
         match rendered {
             Ok(png) => decode(&png, edge).into(),
+            Err(error) if error == file_activity::HELD_FOR_OPERATION => {
+                tracing::debug!(%error, "camera thumbnail held for file operation");
+                Outcome::Stopped.into()
+            }
             Err(error) => {
                 tracing::debug!(%error, "no camera thumbnail");
                 Outcome::Failed.into()
@@ -479,6 +483,10 @@ fn made(rendered: Result<Thumbnail, String>, edge: u32) -> Made {
             outcome: decode(&rendered.png, edge),
             metadata: rendered.metadata,
         },
+        Err(error) if error == file_activity::HELD_FOR_OPERATION => {
+            tracing::debug!(%error, "thumbnail held for file operation");
+            Outcome::Stopped.into()
+        }
         Err(error) => {
             tracing::debug!(%error, "no thumbnail");
             Outcome::Failed.into()
