@@ -6,7 +6,10 @@ use rune::Tx;
 use strata_core::model::Location;
 use strata_desktop::settings::{Preferences, settings_path};
 
-use super::{build_chooser_state, chooser_poll, close_chooser, configure_daemon_settings};
+use super::{
+    build_chooser_state, chooser_poll, close_chooser, configure_daemon_settings,
+    resolved_chooser_size,
+};
 use crate::{
     App,
     chooser::source::ChooserFileSource,
@@ -397,5 +400,45 @@ fn portal_daemon_adopts_external_settings_without_clobbering_in_flight_saves() {
                 "our merged in-flight save remains preserved after reloading"
             );
         },
+    );
+}
+
+#[test]
+fn portal_host_sizes_chooser_from_compositor_hint_and_display_geometry() {
+    let display = |size: (u32, u32), scale: f64, primary: bool| rune::Display {
+        id: None,
+        name: None,
+        position: (0, 0),
+        size,
+        scale,
+        primary,
+    };
+
+    assert_eq!(
+        resolved_chooser_size(None, || vec![display((800, 600), 1.0, true)], None),
+        (640.0, 468.0),
+        "800x600 primary display avoids 920x580 overflow"
+    );
+    assert_eq!(
+        resolved_chooser_size(None, || vec![display((2560, 1440), 1.0, false)], None),
+        (1000.0, 680.0),
+        "sole 1440p display expands chooser up to 1000x680"
+    );
+    assert_eq!(
+        resolved_chooser_size(
+            Some((800, 600)),
+            || vec![
+                display((2560, 1440), 1.0, false),
+                display((1920, 1080), 1.0, false),
+            ],
+            Some((2000, 1400)),
+        ),
+        (640.0, 468.0),
+        "Hyprland focused-monitor hint resolves multi-monitor Wayland and caps oversized parent"
+    );
+    assert_eq!(
+        resolved_chooser_size(None, || vec![display((1920, 1080), 0.0, true)], None),
+        (920.0, 580.0),
+        "degenerate display scale falls back cleanly to 920x580"
     );
 }

@@ -120,8 +120,15 @@ pub(crate) struct SelectedResult {
 
 pub(crate) type Completion = Box<dyn FnOnce(Result<SelectedResult, PortalError>)>;
 
+pub(crate) struct PortalPresent {
+    pub(crate) request: ChooserRequest,
+    pub(crate) monitor_size_hint: Option<(i32, i32)>,
+    pub(crate) cancelled: Arc<AtomicBool>,
+    pub(crate) completion: Completion,
+}
+
 pub(crate) struct PortalCallbacks {
-    pub(crate) present: Rc<dyn Fn(ChooserRequest, Arc<AtomicBool>, Completion)>,
+    pub(crate) present: Rc<dyn Fn(PortalPresent)>,
     pub(crate) cancel: Rc<dyn Fn(&str)>,
     pub(crate) quit: Rc<dyn Fn()>,
 }

@@ -7,13 +7,14 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-use super::{ChooserRequest, Completion, PortalCallbacks};
+use super::{ChooserRequest, Completion, PortalCallbacks, PortalPresent};
 
 /// One thing the service asks of the host.
 pub(crate) enum PortalEvent {
     /// Open a chooser for the request, unless `cancelled` is set first.
     Present {
         request: Box<ChooserRequest>,
+        monitor_size_hint: Option<(i32, i32)>,
         cancelled: Arc<AtomicBool>,
         completion: Completion,
     },
@@ -33,11 +34,12 @@ impl PortalInbox {
         let present = {
             let inbox = self.clone();
             let wake = wake.clone();
-            Rc::new(move |request, cancelled, completion| {
+            Rc::new(move |present: PortalPresent| {
                 inbox.push(PortalEvent::Present {
-                    request: Box::new(request),
-                    cancelled,
-                    completion,
+                    request: Box::new(present.request),
+                    monitor_size_hint: present.monitor_size_hint,
+                    cancelled: present.cancelled,
+                    completion: present.completion,
                 });
                 wake();
             })
