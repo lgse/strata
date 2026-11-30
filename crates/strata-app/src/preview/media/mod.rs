@@ -42,6 +42,8 @@ pub(in crate::preview) use audio_details::{
     PARSE as PARSE_AUDIO_DETAILS, clear_cache as clear_audio_details_cache,
 };
 #[cfg(test)]
+pub(in crate::preview) use details::PARSE as PARSE_VIDEO_DETAILS;
+#[cfg(test)]
 pub(in crate::preview) use peaks::{
     MockPeaks, START as START_PEAKS, clear_cache as clear_peaks_cache,
 };
@@ -158,8 +160,17 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     media.audio_only = family == Some(Family::Audio);
     let opening = Opening::of(app, &content_type);
     let later = app.preview.loader.later.clone();
-    let details = (family == Some(Family::Video))
-        .then(|| details::load(&entry, &media, (later.clone(), id), detailed));
+    let details = (family == Some(Family::Video)).then(|| {
+        details::load(
+            &entry,
+            &media,
+            details::Inlet {
+                later: later.clone(),
+                viewer: id,
+                deliver: detailed,
+            },
+        )
+    });
     let inlet = Inlet {
         later: later.clone(),
         viewer: id,
@@ -305,11 +316,12 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
 }
 
 /// The probe's answer for the player `viewer`.
-fn detailed(app: &mut App, viewer: u64, details: Details) -> bool {
+fn detailed(app: &mut App, viewer: u64, probed: details::Probed) -> bool {
     let Some(media) = shown(app, viewer) else {
         return false;
     };
-    media.state.set_details(details);
+    media.state.set_details(probed.details);
+    media.state.set_chapters(probed.chapters);
     true
 }
 

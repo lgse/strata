@@ -92,6 +92,7 @@ pub(crate) struct Shown {
     ambient: bool,
     cover: Option<u32>,
     bubble: Option<(Option<u32>, u64, Option<usize>)>,
+    chapters: u64,
     levels: u64,
     bars: usize,
     spectrum: usize,
@@ -119,6 +120,7 @@ pub struct MediaState {
 
     error: Option<MediaError>,
     chapters: Vec<Chapter>,
+    chapters_gen: u64,
     pub(crate) levels: Levels,
     levels_shown: u64,
     grow_at: f64,
@@ -190,6 +192,7 @@ impl MediaState {
             volume_drag: None,
             error: None,
             chapters: Vec::new(),
+            chapters_gen: 0,
             levels: Levels::default(),
             levels_shown: 0,
             grow_at: f64::NEG_INFINITY,
@@ -235,7 +238,10 @@ impl MediaState {
         self.seekable = false;
         self.pending_seek = None;
         self.error = None;
-        self.chapters.clear();
+        if !self.chapters.is_empty() {
+            self.chapters.clear();
+            self.chapters_gen = self.chapters_gen.wrapping_add(1);
+        }
         self.levels.clear();
         self.storyboard = None;
         self.details = Details::Loading;
@@ -299,8 +305,13 @@ impl MediaState {
         self.error.as_ref()
     }
 
-    pub fn set_chapters(&mut self, chapters: Vec<Chapter>) {
+    pub fn set_chapters(&mut self, mut chapters: Vec<Chapter>) {
+        chapters.sort_by_key(|c| c.start);
+        if self.chapters == chapters {
+            return;
+        }
         self.chapters = chapters;
+        self.chapters_gen = self.chapters_gen.wrapping_add(1);
     }
 
     pub fn chapters(&self) -> &[Chapter] {
@@ -990,6 +1001,7 @@ impl MediaState {
                     ch.map(|c| c.start.as_millis() as usize),
                 )
             }),
+            chapters: self.chapters_gen,
             levels: self.levels_shown,
             bars: self.bars,
             spectrum: self.spectrum.count(),

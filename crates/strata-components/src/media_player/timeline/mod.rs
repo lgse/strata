@@ -50,6 +50,7 @@ pub(crate) fn timeline<S: 'static>(
         .h(h)
         .min_w(0.0)
         .cursor(Cursor::Pointer)
+        .child_exit(rune::Transition::none())
         .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
             let st = access(s);
             let moved = (st.timeline_width() - r[2]).abs() > 0.01;
@@ -177,28 +178,35 @@ fn wave_parts(st: &MediaState, key: &str, w: f32, h: f32, look: &Look) -> Vec<El
         clipped("hovered", &st.live.hovered, slot::waveform_hover(look)),
         clipped("played", &st.live.played, slot::waveform_played(look)),
     ];
-    if let Some(d) = st.duration().filter(|d| !d.is_zero())
-        && !st.chapters().is_empty()
-    {
+    if let Some(d) = st.duration().filter(|d| !d.is_zero()) {
+        let mut has_ticks = false;
         let color = slot::waveform_chapter(look);
-        let ticks = st.chapters().iter().fold(Shape::new(), |s, c| {
-            let x = ((c.start.as_secs_f64() / d.as_secs_f64()) as f32 * w).clamp(0.5, w - 0.5);
-            s.fill(
-                vec![
-                    [x - 0.5, h - CHAPTER_TICK],
-                    [x + 0.5, h - CHAPTER_TICK],
-                    [x + 0.5, h],
-                    [x - 0.5, h],
-                ],
-                color,
-            )
-        });
-        parts.push(hidden(
-            canvas(ticks)
-                .key(format!("{key}-chapters"))
-                .pin(Some(0.0), Some(0.0), None, None)
-                .size(w, h),
-        ));
+        let ticks =
+            st.chapters()
+                .iter()
+                .filter(|c| !c.start.is_zero())
+                .fold(Shape::new(), |s, c| {
+                    has_ticks = true;
+                    let x =
+                        ((c.start.as_secs_f64() / d.as_secs_f64()) as f32 * w).clamp(0.5, w - 0.5);
+                    s.fill(
+                        vec![
+                            [x - 0.5, h - CHAPTER_TICK],
+                            [x + 0.5, h - CHAPTER_TICK],
+                            [x + 0.5, h],
+                            [x - 0.5, h],
+                        ],
+                        color,
+                    )
+                });
+        if has_ticks {
+            parts.push(hidden(
+                canvas(ticks)
+                    .key(format!("{key}-chapters"))
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .size(w, h),
+            ));
+        }
     }
     parts.push(hidden(
         el().key(format!("{key}-pointer"))

@@ -294,8 +294,8 @@ fn bubble(st: &MediaState, key: &str, look: &Look) -> Option<El> {
     st.set_bubble_width(bubble_w);
     st.place();
     let label = match chapter {
-        Some(c) => format!("{} · {}", time::clock(t), c.title),
-        None => time::clock(t),
+        Some(c) if !c.title.is_empty() => format!("{} · {}", time::clock(t), c.title),
+        _ => time::clock(t),
     };
     let mut picture = el()
         .key(format!("{key}-bubble-cell"))
