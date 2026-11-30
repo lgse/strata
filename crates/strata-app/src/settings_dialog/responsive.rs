@@ -27,6 +27,7 @@ const COMPACT_CONTENT_BOTTOM_PAD: f32 = 32.0;
 pub(super) struct ResponsiveLayout {
     pub(super) dialog_width: f32,
     pub(super) logical_width: f32,
+    pub(super) scale: f32,
     pub(super) compact_nav: bool,
     pub(super) compact_content: bool,
     pub(super) narrow_controls: bool,
@@ -61,6 +62,7 @@ impl ResponsiveLayout {
         Self {
             dialog_width,
             logical_width,
+            scale,
             compact_nav: logical_width < COMPACT_NAV_BREAKPOINT,
             compact_content: logical_width < COMPACT_CONTENT_BREAKPOINT,
             narrow_controls: logical_width < NARROW_CONTROLS_BREAKPOINT,
