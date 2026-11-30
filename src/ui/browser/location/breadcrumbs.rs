@@ -31,21 +31,6 @@ fn ellipsize_crumb_label(label: &gtk::Label) {
     );
 }
 
-pub(in crate::ui::browser) fn is_breadcrumb_button_target(mut target: gtk::Widget) -> bool {
-    loop {
-        if target.is::<gtk::Button>() {
-            return true;
-        }
-        let Some(parent) = target.parent() else {
-            return false;
-        };
-        if parent.has_css_class("breadcrumbs") {
-            return false;
-        }
-        target = parent;
-    }
-}
-
 fn is_filesystem_root(location: &Location) -> bool {
     location
         .native_path()
@@ -108,14 +93,22 @@ fn copy_path_button(location: &Location) -> gtk::Button {
     copy
 }
 
-fn current_crumb(crumb: &Location, label: &str, location: &Location) -> gtk::Box {
+fn current_crumb(location: &Location, label: &str, state: Weak<ViewState>) -> gtk::Box {
     let current = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     current.add_css_class("current-breadcrumb");
     let current_label = gtk::Label::new(Some(label));
     current_label.add_css_class("breadcrumb");
     current_label.add_css_class("current");
     ellipsize_crumb_label(&current_label);
-    crate::ui::accessibility::set_description(&current_label, Some(&crumb.display_path()));
+    crate::ui::accessibility::set_description(&current_label, Some(&location.display_path()));
+    current_label.set_cursor_from_name(Some("pointer"));
+    let edit = gtk::GestureClick::new();
+    edit.connect_released(move |_, count, _, _| {
+        if count == 1 && let Some(state) = state.upgrade() {
+            state.begin_location_edit();
+        }
+    });
+    current_label.add_controller(edit);
     current.append(&current_label);
     current.append(&copy_path_button(location));
     current
@@ -320,7 +313,7 @@ impl ViewState {
             let label = crumb_label(&crumb, &home);
             if index == last {
                 self.breadcrumbs
-                    .append(&current_crumb(&crumb, &label, location));
+                    .append(&current_crumb(location, &label, Rc::downgrade(self)));
             } else {
                 self.append_ancestor_crumb(crumb, &label);
             }

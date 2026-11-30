@@ -12,9 +12,7 @@ pub(super) use crate::ui::browser::columns::COLUMN_WIDTH;
 use crate::ui::browser::columns::ColumnView;
 use crate::ui::browser::desktop::selected_terminal_location;
 use crate::ui::browser::inline_edit::{PendingEntryRename, PendingRename};
-use crate::ui::browser::location::{
-    MountCredentials, PendingConnect, UnlockProgressSlot, is_breadcrumb_button_target,
-};
+use crate::ui::browser::location::{MountCredentials, PendingConnect, UnlockProgressSlot};
 use crate::ui::browser::paths::{can_pin_entry, is_trash_location};
 use crate::ui::browser::peek::{PeekAnchor, PeekView};
 use crate::ui::browser::progress::{BackgroundProgress, FileProgressState};

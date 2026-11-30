@@ -587,19 +587,6 @@ impl ViewState {
         bar.confirm_location.connect_clicked(move |_| submit());
         let cancel = on_state(self, |state| state.cancel_location_edit());
         bar.cancel_location.connect_clicked(move |_| cancel());
-        let breadcrumb_scroller = &bar.breadcrumb_scroller;
-        let edit_location = gtk::GestureClick::new();
-        let weak_state = Rc::downgrade(self);
-        edit_location.connect_released(move |gesture, _, x, y| {
-            let clicked_button = gesture
-                .widget()
-                .and_then(|widget| widget.pick(x, y, gtk::PickFlags::DEFAULT))
-                .is_some_and(is_breadcrumb_button_target);
-            if !clicked_button && let Some(state) = weak_state.upgrade() {
-                state.begin_location_edit();
-            }
-        });
-        breadcrumb_scroller.add_controller(edit_location);
 
         let hierarchy_menu = gtk::GestureClick::new();
         hierarchy_menu.set_button(gtk::gdk::BUTTON_SECONDARY);
@@ -613,7 +600,7 @@ impl ViewState {
                 state.show_breadcrumb_hierarchy_menu(&widget, x);
             }
         });
-        breadcrumb_scroller.add_controller(hierarchy_menu);
+        bar.breadcrumb_scroller.add_controller(hierarchy_menu);
     }
 
     fn wire(self: &Rc<Self>, bar: &LocationBar, pending_submit: &PendingSubmit) {
