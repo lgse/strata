@@ -95,3 +95,43 @@ pub fn failing_stream() -> Result<Session, String> {
         _slot: slot,
     })
 }
+
+/// Emits `Prepared(header)`, `frames` decoded frames starting at `header.start_tick`,
+/// and then `Event::Failed(error)` to simulate a mid-stream decoder failure.
+pub fn failing_after(
+    header: Header,
+    frames: u32,
+    error: impl Into<String>,
+) -> Result<Session, String> {
+    let slot = WorkerSlot::acquire().ok_or("Media previews are busy (four active players)")?;
+    let slot = Arc::new(slot);
+    let worker_slot = slot.clone();
+    let cancellation = Cancellation::default();
+    let cancelled = cancellation.clone();
+    let (sender, receiver) = mpsc::sync_channel(QUEUED_PACKETS);
+    let error = error.into();
+    let worker = thread::spawn(move || {
+        let _slot = worker_slot;
+        if send(&sender, Event::Prepared(header), &cancelled).is_err() {
+            return;
+        }
+        let end_tick = header.start_tick.saturating_add(frames).min(header.ticks());
+        for tick in header.start_tick..end_tick {
+            let frame = Frame {
+                tick,
+                pixels: vec![(tick % 255) as u8; header.video_bytes()],
+                samples: vec![0; crate::media::audio_bytes(header, tick)],
+            };
+            if send(&sender, Event::Packet(Packet::Frame(frame)), &cancelled).is_err() {
+                return;
+            }
+        }
+        let _sent = send(&sender, Event::Failed(error), &cancelled);
+    });
+    Ok(Session {
+        cancellation,
+        receiver,
+        worker,
+        _slot: slot,
+    })
+}

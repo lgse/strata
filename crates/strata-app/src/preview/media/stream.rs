@@ -40,6 +40,12 @@ const BUSY_RETRY: f64 = 0.25;
 const PAUSED_IDLE: f64 = 30.0;
 /// How long a resize settles before the decoder restarts at the new size (`RESIZE_DELAY`).
 const RESIZE_DELAY: f64 = 0.25;
+/// Maximum consecutive mid-play stall or decoder-failure restarts before failing fatally.
+const MAX_STALL_RECOVERIES: u8 = 3;
+/// How long an active audio clock may stay frozen before triggering stall recovery.
+const AUDIO_STUCK_TIMEOUT: f64 = 3.0;
+/// How long an actively playing stream may make no forward progress before triggering recovery.
+const PROGRESS_TIMEOUT: f64 = media::FRAME_TIMEOUT.as_secs_f64();
 /// How often the pump drains the worker's events.
 const PUMP_INTERVAL: Duration = Duration::from_millis(8);
 /// How often a waiting player polls while a cancelled worker finishes.
@@ -90,6 +96,8 @@ type Start = fn(SandboxedMedia, u32) -> Result<Session, String>;
 thread_local! {
     /// What starts a decoder in tests: a fixture stream in the sandbox's place.
     pub(in crate::preview) static START: Cell<Option<Start>> = const { Cell::new(None) };
+    /// Optional fixed `heard_duration` (microseconds) for deterministic audio-clock tests.
+    pub(super) static AUDIO_HEARD_US: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 fn start_session(source: SandboxedMedia, tick: u32) -> Result<Session, String> {
@@ -200,18 +208,30 @@ pub(super) struct Stream {
     pending_audio: VecDeque<Vec<u8>>,
     audio_chunks: u32,
     audio_base_us: u64,
+    /// Highest `heard_duration` (microseconds) observed in the current audio generation.
+    audio_heard_us: u64,
+    /// True once the audio sink has advanced past its start or resume position.
+    audio_anchored: bool,
+    /// When an already-advancing audio clock stopped moving while playing.
+    audio_stuck_since: Option<f64>,
     audio_eos_pending: bool,
     /// Frame slots owed back to the pump once the audio sink has room.
     held_room: usize,
     volume: f32,
     muted: bool,
     first_frame: bool,
+    /// Decoded frames received in the current session generation.
+    decoded_frames: u32,
     /// A seek runs: no frame from its place yet.
     seeking: bool,
     end: Option<u64>,
     position_us: u64,
     /// Playing without audio: the poll clock and the position it played on from.
     anchor: Option<(f64, u64)>,
+    /// When playback last made forward progress, started, resumed, or began recovery.
+    last_progress: Option<f64>,
+    /// Consecutive mid-play stall/failure restarts since the last healthy forward progress.
+    stall_recoveries: u8,
     playing: bool,
     ended: bool,
     paused_at: Option<f64>,
@@ -249,15 +269,21 @@ impl Stream {
             pending_audio: VecDeque::new(),
             audio_chunks: 0,
             audio_base_us: 0,
+            audio_heard_us: 0,
+            audio_anchored: false,
+            audio_stuck_since: None,
             audio_eos_pending: false,
             held_room: 0,
             volume: 1.0,
             muted: false,
             first_frame: false,
+            decoded_frames: 0,
             seeking: false,
             end: None,
             position_us: 0,
             anchor: None,
+            last_progress: None,
+            stall_recoveries: 0,
             playing: false,
             ended: false,
             paused_at: Some(now),
@@ -380,9 +406,14 @@ impl Stream {
             return;
         }
         let had_busy = self.error.take().is_some();
+        let was_playing = self.playing;
         self.restart_for_play(had_busy);
         self.playing = true;
         self.paused_at = None;
+        self.audio_stuck_since = None;
+        if !was_playing || self.last_progress.is_none() {
+            self.last_progress = Some(self.now);
+        }
         self.resume_clock_if_ready();
     }
 
@@ -412,9 +443,14 @@ impl Stream {
 
     pub(super) fn pause(&mut self, now: f64) {
         self.now = now;
-        self.capture();
+        self.capture_progress(true);
         self.playing = false;
         self.anchor = None;
+        // Resuming waits for the audio sink again, like a fresh start.
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
+        self.last_progress = None;
+        self.stall_recoveries = 0;
         self.paused_at = Some(self.now);
         if let Some(audio) = &self.audio {
             audio.pause();
@@ -447,6 +483,7 @@ impl Stream {
         self.error = None;
         self.ended = false;
         self.dormant = false;
+        self.stall_recoveries = 0;
         let recent_seek = self
             .last_seek_start
             .is_some_and(|at| self.now - at < SEEK_DELAY);
@@ -487,9 +524,14 @@ impl Stream {
         self.audio_eos_pending = false;
         self.held_room = 0;
         self.first_frame = false;
+        self.decoded_frames = 0;
         self.end = None;
         self.position_us = media::timestamp(tick);
         self.audio_base_us = self.position_us;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
+        self.last_progress = None;
         self.anchor = None;
         if let Some(audio) = &self.audio {
             audio.pause();
@@ -518,14 +560,37 @@ impl Stream {
         if !self.playing || !self.first_frame {
             return None;
         }
-        self.capture();
+        self.capture_progress(true);
         let ended = self.reached_end();
+        if !ended && self.check_stall_watchdog(tx) {
+            return None;
+        }
         let shown = self.due_frame();
         self.flush_room();
         if ended {
             self.finish();
         }
         shown
+    }
+
+    fn check_stall_watchdog(&mut self, tx: &mut Tx) -> bool {
+        let reason = if self
+            .audio_stuck_since
+            .is_some_and(|since| self.now - since > AUDIO_STUCK_TIMEOUT)
+        {
+            "Audio output stopped advancing"
+        } else if self
+            .last_progress
+            .is_some_and(|at| self.now - at > PROGRESS_TIMEOUT)
+        {
+            "Media playback clock stopped making progress"
+        } else {
+            return false;
+        };
+        if self.recover(reason.to_owned()) {
+            tx.wake_after(Duration::ZERO);
+        }
+        true
     }
 
     fn settle_resize(&mut self, tx: &mut Tx) {
@@ -542,7 +607,7 @@ impl Stream {
         }
         self.resized_at = None;
         if !self.dormant && self.has_video() {
-            self.capture();
+            self.capture_progress(true);
             self.restart_at(self.position_us);
         }
     }
@@ -570,12 +635,16 @@ impl Stream {
         self.pump = None;
         self.stopping = None;
         self.audio = None;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
         self.restart = None;
         self.frames.clear();
         self.pending_audio.clear();
         self.clear_history();
         self.audio_eos_pending = false;
         self.held_room = 0;
+        self.decoded_frames = 0;
         self.dormant = true;
         tracing::debug!("sandboxed media paused worker released");
     }
@@ -657,13 +726,49 @@ impl Stream {
                     }
                 }
                 Event::Packet(Packet::End(duration)) => self.on_end(duration),
-                Event::Failed(error) => self.fail(error),
+                Event::Failed(error) => self.on_failed(error),
             }
             if session != self.session {
                 break;
             }
         }
         shown
+    }
+
+    fn on_failed(&mut self, error: String) {
+        if error == strata_core::file_activity::HELD_FOR_OPERATION {
+            self.fail(error);
+            return;
+        }
+        if self.playing && (self.first_frame || self.stall_recoveries > 0) {
+            self.recover(error);
+            return;
+        }
+        self.fail(error);
+    }
+
+    fn recover(&mut self, reason: String) -> bool {
+        if self.stall_recoveries >= MAX_STALL_RECOVERIES {
+            self.fail(reason);
+            return false;
+        }
+        self.stall_recoveries += 1;
+        // Snapshot the playhead without resetting the strike counter on failure.
+        self.capture_progress(false);
+        let position = self.position_us;
+        tracing::warn!(
+            recoveries = self.stall_recoveries,
+            reason,
+            position_us = position,
+            "restarting stalled media playback"
+        );
+        // Drop the audio output so a wedged sink is reopened cleanly on recovery.
+        if let Some(audio) = self.audio.take() {
+            audio.pause();
+        }
+        self.restart_at(position);
+        self.last_progress = Some(self.now);
+        true
     }
 
     fn prepared(&mut self, header: Header) {
@@ -694,6 +799,9 @@ impl Stream {
     fn ensure_audio(&mut self, header: Header) {
         self.audio_base_us = media::timestamp(header.start_tick);
         self.audio_chunks = 0;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
         self.pending_audio.clear();
         self.clear_history();
         self.audio_eos_pending = false;
@@ -736,12 +844,16 @@ impl Stream {
     }
 
     fn degrade_to_silent_clock(&mut self) {
-        self.capture();
+        self.capture_progress(false);
         self.audio = None;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
         self.pending_audio.clear();
         self.audio_eos_pending = false;
         if self.playing && self.first_frame {
             self.anchor = Some((self.now, self.position_us));
+            self.last_progress = Some(self.now);
         }
         self.flush_room();
     }
@@ -754,6 +866,7 @@ impl Stream {
 
     /// Queues a decoded frame, or returns the first one to show at once.
     fn frame(&mut self, mut frame: Frame) -> Option<Shown> {
+        self.decoded_frames = self.decoded_frames.saturating_add(1);
         if let Some(header) = self.header.filter(|header| header.audio) {
             let samples = std::mem::take(&mut frame.samples);
             self.queue_audio(&header, samples);
@@ -771,6 +884,7 @@ impl Stream {
         self.first_frame = true;
         self.seeking = false;
         self.starting = None;
+        self.last_progress = Some(self.now);
         self.held_room += 1;
         self.flush_room();
         if self.playing {
@@ -916,24 +1030,60 @@ impl Stream {
         })
     }
 
-    fn capture(&mut self) {
+    fn audio_heard_us(&self) -> Option<u64> {
+        let audio = self.audio.as_ref()?;
+        #[cfg(test)]
+        if let Some(heard_us) = AUDIO_HEARD_US.get() {
+            return Some(heard_us);
+        }
+        Some(u64::try_from(audio.heard_duration().as_micros()).unwrap_or(u64::MAX))
+    }
+
+    fn capture_progress(&mut self, clears_recoveries: bool) {
+        if !self.first_frame {
+            return;
+        }
         let limit = self
             .end
             .or(self.header.map(|header| header.duration_us))
             .unwrap_or(u64::MAX);
-        if let Some(audio) = &self.audio {
-            if !self.first_frame {
-                return;
-            }
-            let heard_us = u64::try_from(audio.heard_duration().as_micros()).unwrap_or(u64::MAX);
-            self.position_us = self.audio_base_us.saturating_add(heard_us).min(limit);
+        if let Some(heard_us) = self.audio_heard_us() {
+            self.capture_audio_progress(heard_us, limit, clears_recoveries);
             return;
         }
         let Some((since, from)) = self.anchor else {
             return;
         };
         let played = ((self.now - since).max(0.0) * 1_000_000.0) as u64;
-        self.position_us = from.saturating_add(played).min(limit);
+        let position = from.saturating_add(played).min(limit);
+        if position != self.position_us {
+            self.last_progress = Some(self.now);
+            if clears_recoveries && self.decoded_frames > 1 {
+                self.stall_recoveries = 0;
+            }
+        }
+        self.position_us = position;
+    }
+
+    fn capture_audio_progress(&mut self, heard_us: u64, limit: u64, clears_recoveries: bool) {
+        let audio_flowing = heard_us > self.audio_heard_us;
+        if audio_flowing {
+            self.audio_heard_us = heard_us;
+            self.audio_anchored = true;
+            self.audio_stuck_since = None;
+        } else if self.playing && self.audio_anchored && self.audio_stuck_since.is_none() {
+            // The stuck timer only watches a sink that has already run; a slow
+            // initial/resuming start is bounded by `PROGRESS_TIMEOUT` instead.
+            self.audio_stuck_since = Some(self.now);
+        }
+        let position = self.audio_base_us.saturating_add(heard_us).min(limit);
+        if position != self.position_us {
+            self.last_progress = Some(self.now);
+            if clears_recoveries && audio_flowing {
+                self.stall_recoveries = 0;
+            }
+        }
+        self.position_us = position;
     }
 
     fn reached_end(&mut self) -> bool {
@@ -961,12 +1111,18 @@ impl Stream {
         self.pump = None;
         self.stopping = None;
         self.audio = None;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
         self.pending_audio.clear();
         self.clear_history();
         self.audio_eos_pending = false;
         self.held_room = 0;
         self.playing = false;
         self.anchor = None;
+        self.last_progress = None;
+        self.stall_recoveries = 0;
+        self.decoded_frames = 0;
         self.ended = true;
         self.paused_at = Some(self.now);
     }
@@ -976,6 +1132,9 @@ impl Stream {
         self.pump = None;
         self.stopping = None;
         self.audio = None;
+        self.audio_heard_us = 0;
+        self.audio_anchored = false;
+        self.audio_stuck_since = None;
         self.restart = None;
         self.frames.clear();
         self.pending_audio.clear();
@@ -984,11 +1143,14 @@ impl Stream {
         self.held_room = 0;
         self.playing = false;
         self.anchor = None;
+        self.last_progress = None;
+        self.stall_recoveries = 0;
+        self.decoded_frames = 0;
         self.error = Some(StreamError::Fatal(error));
     }
 
     pub(super) fn close(&mut self) {
-        self.capture();
+        self.capture_progress(false);
         self.pump = None;
         self.stopping = None;
         self.audio = None;
@@ -1045,7 +1207,7 @@ impl PlaybackClock for Stream {
         if self.error.is_some() {
             return PlaybackState::Paused;
         }
-        let settled = self.first_frame || self.dormant;
+        let settled = self.first_frame || self.dormant || self.stall_recoveries > 0;
         if self.ended {
             PlaybackState::Ended
         } else if settled && self.playing {
