@@ -1,4 +1,5 @@
 {
+  "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "KDE 的 MTP 服務也已安裝，先佔用手機的一方會讓另一方看不到任何儲存空間。如果手機顯示為空，請拔下手機，執行 pkill -x %{daemon}，然後在解鎖狀態下重新連接。",
   "Save bookmark": "儲存書籤",
   "Save current folder under a letter": "將目前資料夾儲存為字母書籤",
   "Jump to a bookmarked folder by letter": "以字母跳至書籤資料夾",

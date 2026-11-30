@@ -19,9 +19,9 @@ use std::{
 
 use rune::Tx;
 use strata_core::i18n::tr;
-use strata_desktop::services::package_manager::PackageManager;
+use strata_desktop::{build_info::updater_enabled, services::package_manager::PackageManager};
 
-use checks::{Check, CheckId, GROUPS, custom_actions, terminal};
+use checks::{Check, CheckId, GROUPS, check_enabled, custom_actions, terminal};
 pub(super) use view::build;
 
 use crate::{
@@ -99,7 +99,7 @@ impl DiagnosticsState {
     }
 
     fn apply_check(&mut self, generation: u64, check: Check) -> bool {
-        if self.generation != generation {
+        if self.generation != generation || !check_enabled(check.id, updater_enabled()) {
             return false;
         }
         self.results.insert(check.id, check);
@@ -128,9 +128,12 @@ impl DiagnosticsState {
         if self.pending_parts > 0 {
             return false;
         }
+        let updater = updater_enabled();
         for (_, ids) in GROUPS {
             for &id in ids {
-                self.results.entry(id).or_insert_with(|| Check::not_run(id));
+                if check_enabled(id, updater) {
+                    self.results.entry(id).or_insert_with(|| Check::not_run(id));
+                }
             }
         }
         self.running = false;

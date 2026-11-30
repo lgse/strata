@@ -18,7 +18,7 @@ use strata_desktop::{
     build_info::{COMMIT, displayed_version, updater_enabled},
     services::{InstallSource, update_check},
 };
-use strata_fs::services::{gio_error_message, io_error_message};
+use strata_fs::services::{gio_error_message, io_error_message, network_error::NetworkError};
 use strata_preview::sandbox::{self, Cancellation, MediaPreviewBackend, ParseOperation};
 
 use super::checks::{
@@ -32,11 +32,13 @@ type Worker = fn(&Sender<Check>);
 const RAW_TOOLS: [&str; 4] = ["magick", "convert", "dcraw", "simple_dcraw"];
 
 pub(super) fn spawn(sender: Sender<Check>) {
-    let workers: [(&str, Worker); 3] = [
+    let mut workers: Vec<(&str, Worker)> = vec![
         ("strata-diagnostics-previews", preview_checks),
         ("strata-diagnostics-system", system_checks),
-        ("strata-diagnostics-network", network_checks),
     ];
+    if updater_enabled() {
+        workers.push(("strata-diagnostics-network", network_checks));
+    }
     for (name, run) in workers {
         let sender = sender.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -194,7 +196,8 @@ fn system_checks(sender: &Sender<Check>) {
     send(audio_playback(probe_audio_backend()));
     let vfs = detect_vfs();
     send(gvfs(&vfs));
-    let session = bus_names(gio::BusType::Session);
+    let session_bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
+    let session = session_bus.as_ref().and_then(bus_names_on);
     let system = bus_names(gio::BusType::System);
     for id in [
         CheckId::Sftp,
@@ -206,7 +209,18 @@ fn system_checks(sender: &Sender<Check>) {
     ] {
         send(remote_backend(id, &vfs));
     }
-    send(mtp(&vfs, session.as_ref()));
+    let kde_mtp_owner = session
+        .as_ref()
+        .filter(|names| names.contains(checks::KDE_MTP_NAME))
+        .and(session_bus.as_ref())
+        .and_then(|connection| bus_owner_comm(connection, checks::KDE_MTP_NAME));
+    let kde_session_version = std::env::var("KDE_SESSION_VERSION").ok();
+    send(mtp(
+        &vfs,
+        session.as_ref(),
+        kde_mtp_owner.as_deref(),
+        kde_session_version.as_deref(),
+    ));
     send(drives(session.as_ref(), system.as_ref()));
     send(session_service(CheckId::Portal, session.as_ref()));
     send(session_service(CheckId::SecretService, session.as_ref()));
@@ -222,7 +236,18 @@ fn probe_audio_backend() -> Result<rune::AudioBackend, String> {
 }
 
 fn network_checks(sender: &Sender<Check>) {
-    let _ = sender.send(update_server(update_check::test_connection()));
+    run_network_checks(updater_enabled(), update_check::test_connection, sender);
+}
+
+pub(super) fn run_network_checks(
+    updater_enabled: bool,
+    test_connection: impl FnOnce() -> Result<(), NetworkError>,
+    sender: &Sender<Check>,
+) {
+    if !updater_enabled {
+        return;
+    }
+    let _ = sender.send(update_server(test_connection()));
 }
 
 fn render_one_shot(path: &Path) -> Result<(), String> {
@@ -263,6 +288,10 @@ fn detect_vfs() -> VfsState {
 
 fn bus_names(bus: gio::BusType) -> Option<HashSet<String>> {
     let connection = gio::bus_get_sync(bus, gio::Cancellable::NONE).ok()?;
+    bus_names_on(&connection)
+}
+
+fn bus_names_on(connection: &gio::DBusConnection) -> Option<HashSet<String>> {
     let mut names = HashSet::new();
     for method in ["ListNames", "ListActivatableNames"] {
         let reply = connection
@@ -282,6 +311,24 @@ fn bus_names(bus: gio::BusType) -> Option<HashSet<String>> {
         names.extend(list);
     }
     Some(names)
+}
+
+fn bus_owner_comm(connection: &gio::DBusConnection, name: &str) -> Option<String> {
+    let reply = connection
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixProcessID",
+            Some(&(name,).to_variant()),
+            Some(glib::VariantTy::new("(u)").expect("valid D-Bus reply type")),
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+        )
+        .ok()?;
+    let (pid,) = reply.get::<(u32,)>()?;
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()
 }
 
 /// Private RAII temporary directory (`0o700`), cleaned up on drop.

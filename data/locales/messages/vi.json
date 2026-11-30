@@ -1,4 +1,5 @@
 {
+  "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "Dịch vụ MTP của KDE cũng đã được cài đặt, và bên nào nhận điện thoại trước thì bên còn lại sẽ không thấy bộ nhớ nào. Nếu điện thoại hiện trống, hãy rút ra, chạy pkill -x %{daemon}, rồi cắm lại khi đã mở khóa.",
   "Save bookmark": "Lưu dấu trang",
   "Save current folder under a letter": "Lưu thư mục hiện tại bằng một chữ cái",
   "Jump to a bookmarked folder by letter": "Đi đến thư mục đã đánh dấu bằng chữ cái",

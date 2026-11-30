@@ -35,7 +35,8 @@ binary:
 - **Removable drives**, the **desktop portal**, and **password storage** look
   for owned or activatable names on the session and system D-Bus buses.
 - The **update server** check requests `https://api.github.com/rate_limit`,
-  which GitHub does not count against the API rate limit.
+  which GitHub does not count against the API rate limit. It is omitted in
+  builds with in-app updates disabled.
 - Syntax highlighting, folder change monitoring, the terminal, and custom
   actions run on the UI thread; everything else runs on worker threads and
   streams results to the page as they finish.
