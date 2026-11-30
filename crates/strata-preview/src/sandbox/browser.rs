@@ -285,6 +285,7 @@ pub fn thumbnail(
         ParseOperation::ThumbnailRaw => Operation::Raw,
         ParseOperation::ThumbnailPdf => Operation::Pdf,
         ParseOperation::ThumbnailVideo => Operation::Video,
+        ParseOperation::ThumbnailAppImage => Operation::AppImage,
         ParseOperation::ThumbnailModel(ModelFormat::ThreeMf) => Operation::ThreeMfThumbnail,
         ParseOperation::ThumbnailModel(ModelFormat::FreeCad) => Operation::FreeCadThumbnail,
         ParseOperation::ThumbnailModel(ModelFormat::Gcode) => Operation::GcodeThumbnail,
@@ -353,6 +354,7 @@ fn parse_operation(operation: Operation) -> ParseOperation {
         Operation::Raw => ParseOperation::ThumbnailRaw,
         Operation::Pdf => ParseOperation::ThumbnailPdf,
         Operation::Video => ParseOperation::ThumbnailVideo,
+        Operation::AppImage => ParseOperation::ThumbnailAppImage,
         Operation::ThreeMfThumbnail => ParseOperation::ThumbnailModel(ModelFormat::ThreeMf),
         Operation::FreeCadThumbnail => ParseOperation::ThumbnailModel(ModelFormat::FreeCad),
         Operation::GcodeThumbnail => ParseOperation::ThumbnailModel(ModelFormat::Gcode),
@@ -498,8 +500,13 @@ fn store_cached(
 }
 
 fn check_input_size(operation: Operation, size: u64, metadata_only: bool) -> Result<(), String> {
-    // The thumbnail is in a bounded header or block; the toolpath is not read.
-    if metadata_only || operation == Operation::Video || operation == Operation::GcodeThumbnail {
+    // Only bounded headers, keyframes, or embedded icons are read from these containers.
+    if metadata_only
+        || matches!(
+            operation,
+            Operation::Video | Operation::AppImage | Operation::GcodeThumbnail
+        )
+    {
         return Ok(());
     }
     let input_limit = if matches!(
@@ -760,6 +767,7 @@ impl Pool {
             Operation::Raw
                 | Operation::Pdf
                 | Operation::Video
+                | Operation::AppImage
                 | Operation::ThreeMfThumbnail
                 | Operation::FreeCadThumbnail
                 | Operation::GcodeThumbnail

@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use super::{
     RootEntry, desktop_icon, dir_icon_candidates, embedded_image_offset, icon_name_candidates,
-    root_entries,
+    render_icon, root_entries,
 };
 
 fn elf64(sections: &[(u32, u64, u64)], tail: &[u8]) -> Vec<u8> {
@@ -154,4 +154,26 @@ fn desktop_icon_name_matches_root_files_case_insensitively() {
         icon_name_candidates(&entries, "icons/app.png"),
         vec!["icons/app.png".to_owned()]
     );
+}
+
+#[test]
+fn render_icon_decodes_png_and_svg_icons_and_rejects_corrupt_bytes() {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([0x33, 0x66, 0x99, 0xff]))
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode fixture PNG");
+    let rendered_png = render_icon(&png, 256).expect("render PNG icon");
+    assert_eq!(
+        crate::sandbox::png_dimensions(&rendered_png),
+        Some((16, 16))
+    );
+
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#336699"/></svg>"##;
+    let rendered_svg = render_icon(svg, 256).expect("render SVG icon");
+    assert_eq!(
+        crate::sandbox::png_dimensions(&rendered_svg),
+        Some((32, 32))
+    );
+
+    assert!(render_icon(b"not an icon", 256).is_err());
 }
