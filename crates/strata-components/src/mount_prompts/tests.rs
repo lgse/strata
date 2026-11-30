@@ -603,6 +603,16 @@ fn update_processes_refreshes_in_place_without_replacing_ticket_and_preserves_fo
     assert_eq!(rt.state.prompt.ticket(), Some(&7));
     assert_eq!(focused(&rt), focus, "focus stays on Cancel");
     assert!(rt.state.answers.is_empty());
+
+    // Updating to an empty process list omits the list container while keeping the prompt open.
+    rt.update(|s, _| assert!(s.prompt.update_processes(busy(&[]))));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let empty_keys = keys(&rt);
+    assert!(!empty_keys.contains(&"m-processes-list".to_owned()));
+    assert!(empty_keys.contains(&"m-processes-dialog".to_owned()));
+    assert_eq!(rt.state.prompt.ticket(), Some(&7));
+    assert!(rt.state.answers.is_empty());
 }
 
 #[derive(Default)]

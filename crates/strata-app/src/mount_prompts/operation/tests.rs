@@ -204,6 +204,16 @@ impl ChildGuard {
             .arg("60")
             .spawn()
             .expect("spawn sleep 60");
+        // `vfork` resumes the parent inside `begin_new_exec` before `load_elf_binary` populates
+        // `mm->arg_start`, so wait briefly for `/proc/<pid>/cmdline` to become readable.
+        let cmdline_path = format!("/proc/{}/cmdline", child.id());
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            if fs::read(&cmdline_path).is_ok_and(|bytes| !bytes.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         Self(child)
     }
 
@@ -467,6 +477,24 @@ fn show_processes_opens_updates_in_place_terminates_child_and_replies_or_aborts(
                 replied.get(),
                 None,
                 "aborted must withdraw without replying"
+            );
+
+            // Emitting aborted immediately (before async /proc inspection completes) cancels
+            // the in-flight read so the dialog never opens and no reply is sent.
+            replied.set(None);
+            bound
+                .operation()
+                .emit_by_name::<()>("show-processes", &[&"Volume is busy", &refreshed, &choices]);
+            bound.operation().emit_by_name::<()>("aborted", &[]);
+            idle(&mut host);
+            assert!(
+                keyed(&host.tree(), "mount-processes-dialog").is_none(),
+                "stale /proc read after immediate abort must not open dialog"
+            );
+            assert_eq!(
+                replied.get(),
+                None,
+                "immediate abort must withdraw without replying"
             );
             drop(bound);
         },
