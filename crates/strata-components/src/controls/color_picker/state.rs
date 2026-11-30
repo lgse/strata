@@ -278,6 +278,10 @@ impl ColorPickerState {
         Some(if self.alpha { c } else { c.opaque() })
     }
 
+    pub(super) fn has_valid_hex(&self) -> bool {
+        self.parse().is_some()
+    }
+
     /// The text differs from the colour's own.
     pub(super) fn dirty(&self) -> bool {
         self.edit.text != self.value().hex()

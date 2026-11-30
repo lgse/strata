@@ -200,6 +200,7 @@ fn words() -> PickerWords {
         hue: "Hue".into(),
         alpha: "Alpha".into(),
         hex: "Hex color".into(),
+        done: "Done".into(),
         plane_value: |s, v| format!("Saturation {s}%, value {v}%"),
         ..PickerWords::default()
     }

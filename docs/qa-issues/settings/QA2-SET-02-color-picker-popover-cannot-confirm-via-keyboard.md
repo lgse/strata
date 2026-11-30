@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-02
 title: "Custom Theme Editor color picker popover cannot be confirmed via keyboard (`Return` does not close; `Escape` reverts color)"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass2
@@ -69,3 +69,10 @@ In the Custom Theme Editor, the `ColorPicker` popover has no `Done`/`Apply` butt
 1. In `crates/strata-components/src/controls/color_picker/view/parts.rs:312-318`, when `Key::Enter` is pressed on a valid hex value (or after committing text with `!state.invalid`), close the popover with `cancel = false` (committing the value and returning focus to the swatch trigger button).
 2. Add a keyboard-focusable `Done` (or `Apply`) button inside the `ColorPicker` popover (or allow `Enter` while the saturation/hue sliders are focused to commit & close) so keyboard users who adjust color via arrow keys on the plane/hue sliders can also confirm without touching the mouse.
 3. Add a unit/offscreen test in `crates/strata-components/src/controls/color_picker/tests.rs` verifying that typing a valid hex color + `Return` commits and closes the popover, while `Escape` cancels and reverts.
+
+## Resolution
+
+- Updated `ColorPicker` so pressing `Return` in the `Hex color` input commits and closes the popover (`close(false)`) when the hex text is valid, returning focus to the swatch trigger button, while keeping the popover open in its invalid state when the hex text is invalid.
+- Enabled `Return` confirmation on the Saturation/Value plane, Hue slider, and Alpha slider when the picker is open in a popover, and added a keyboard-focusable `Done` confirm button to the popover footer (localized via `PickerWords::done` using the existing `"Done"` translation key across all 13 locales, and activated with `Return` or `Space`).
+- Enabled `Return` activation on the trigger swatch button and preserved `Escape` cancellation (reverting to the pre-open value and returning focus to the trigger button) and outside-click confirmation.
+- Added offscreen behavioral tests in `crates/strata-components/src/controls/color_picker/tests.rs` and `crates/strata-app/src/settings_dialog/theme_editor/tests.rs`.

@@ -25,6 +25,10 @@ pub(super) fn escape_key(e: &KeyEvent) -> bool {
     e.key == Key::Escape && !(m.ctrl || m.alt || m.cmd || m.logo)
 }
 
+pub(super) fn enter_key(e: &KeyEvent) -> bool {
+    e.key == Key::Enter && e.mods == rune::Mods::default()
+}
+
 /// Sizes, all from Look tokens, so they follow the text size.
 #[derive(Clone, Copy)]
 pub(super) struct Metrics {
@@ -65,6 +69,7 @@ impl Metrics {
 
 /// What the handlers share: the state's accessor and the host's hooks.
 pub(super) struct Wire<S> {
+    button_key: Rc<str>,
     get_mut: GetMut<S>,
     report: Option<Report<S>>,
     closed: Option<Closed<S>>,
@@ -73,6 +78,7 @@ pub(super) struct Wire<S> {
 impl<S> Clone for Wire<S> {
     fn clone(&self) -> Self {
         Wire {
+            button_key: self.button_key.clone(),
             get_mut: self.get_mut,
             report: self.report.clone(),
             closed: self.closed.clone(),
@@ -122,13 +128,22 @@ impl<S> Wire<S> {
         }
     }
 
-    fn escape(&self, s: &mut S, tx: &mut Tx) -> bool {
+    fn finish(&self, s: &mut S, cancel: bool, tx: &mut Tx) -> bool {
         if !self.st(s).is_open() {
             return false;
         }
         tx.instant();
-        self.close(s, true, tx);
+        self.close(s, cancel, tx);
+        tx.return_focus(self.button_key.as_ref(), tx.focus_visible() || tx.by_keys());
         true
+    }
+
+    pub(super) fn confirm(&self, s: &mut S, tx: &mut Tx) -> bool {
+        self.finish(s, false, tx)
+    }
+
+    pub(super) fn escape(&self, s: &mut S, tx: &mut Tx) -> bool {
+        self.finish(s, true, tx)
     }
 }
 
@@ -207,6 +222,7 @@ impl<S: 'static> ColorPicker<S> {
 
     fn wire(&self) -> Wire<S> {
         Wire {
+            button_key: Rc::from(format!("{}-button", self.key)),
             get_mut: self.get_mut,
             report: self.report.clone(),
             closed: self.closed.clone(),

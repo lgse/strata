@@ -13,7 +13,7 @@ use strata_kit::look::Look;
 use super::super::state::{ColorChange, ColorPickerState, Part, percent};
 use super::super::swatch::SwatchRow;
 use super::super::value::{Hsv, Srgba};
-use super::{ColorPicker, Metrics, escape_key};
+use super::{ColorPicker, Metrics, enter_key, escape_key};
 use crate::contract::Point;
 
 fn hue_stops() -> [(f32, Color); 7] {
@@ -136,6 +136,9 @@ impl<S: 'static> ColorPicker<S> {
             .cursor(Cursor::Crosshair)
             .on_drag(drag)
             .on_key(move |s: &mut S, e: &KeyEvent, tx: &mut Tx| {
+                if enter_key(e) {
+                    return w.confirm(s, tx);
+                }
                 let mods = e.mods;
                 if mods.shift || mods.ctrl || mods.cmd || mods.logo {
                     return false;
@@ -256,10 +259,11 @@ impl<S: 'static> ColorPicker<S> {
         if self.disabled {
             return strip.disabled(true);
         }
-        let (w1, w2) = (self.wire(), self.wire());
+        let (w1, w2, w3) = (self.wire(), self.wire(), self.wire());
         strip
             .cursor(Cursor::Pointer)
             .on_drag(self.drag_handler(part, m))
+            .on_key(move |s: &mut S, e: &KeyEvent, tx: &mut Tx| enter_key(e) && w3.confirm(s, tx))
             .on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
                 tx.instant();
                 w1.pending(s, tx);
@@ -309,10 +313,18 @@ impl<S: 'static> ColorPicker<S> {
                     if escape_key(e) {
                         return w.st(s).revert_text() || w.escape(s, tx);
                     }
-                    if e.key != Key::Enter || e.mods != rune::Mods::default() {
+                    if !enter_key(e) {
                         return false;
                     }
-                    let moved = w.st(s).commit_text();
+                    let st = w.st(s);
+                    if !st.has_valid_hex() {
+                        st.edited();
+                        return true;
+                    }
+                    if st.is_open() {
+                        return w.confirm(s, tx);
+                    }
+                    let moved = st.commit_text();
                     w.commit(s, moved, tx);
                     true
                 });

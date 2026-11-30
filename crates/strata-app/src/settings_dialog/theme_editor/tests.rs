@@ -1056,3 +1056,118 @@ fn escape_via_dialog_dismiss_cancels_open_color_picker_instead_of_committing() {
         },
     );
 }
+
+#[test]
+fn theme_editor_color_picker_confirms_via_hex_return_and_done_button() {
+    hosted(
+        MODULE,
+        "theme_editor_color_picker_confirms_via_hex_return_and_done_button",
+        |mut host| {
+            open_appearance_settings(&mut host);
+            click(&mut host, ADD_THEME_KEY);
+
+            // Open Background popover, enter a valid hex color, and confirm with Return.
+            click(&mut host, "settings-theme-color-background-button");
+            assert!(host.app().settings_dialog.theme_editor.popover_open());
+            host.runtime().update(|_: &mut App, tx| {
+                tx.focus("settings-theme-color-background-hex", true);
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('a'),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("#ff0000".into()),
+                    mods: Mods::default(),
+                },
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+
+            let red = Srgba::rgb(0xff, 0x00, 0x00);
+            let state = &host.app().settings_dialog.theme_editor;
+            assert!(
+                !state.popover_open(),
+                "valid hex + Return closes the popover"
+            );
+            assert_eq!(state.picker(ColorField::Background).value(), red);
+            assert!(state.recent.contains(&red));
+            let focused = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key);
+            assert_eq!(
+                focused.as_deref(),
+                Some("settings-theme-color-background-button")
+            );
+
+            // Reopen, adjust via Hue slider, and confirm via the localized Done button.
+            click(&mut host, "settings-theme-color-background-button");
+            assert!(host.app().settings_dialog.theme_editor.popover_open());
+            host.runtime().update(|_: &mut App, tx| {
+                tx.focus("settings-theme-color-background-hue", true);
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::PageUp,
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+            let adjusted = host
+                .app()
+                .settings_dialog
+                .theme_editor
+                .picker(ColorField::Background)
+                .value();
+            assert_ne!(adjusted, red);
+
+            host.runtime().update(|_: &mut App, tx| {
+                tx.focus("settings-theme-color-background-done", true);
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+
+            let state = &host.app().settings_dialog.theme_editor;
+            assert!(!state.popover_open());
+            assert_eq!(state.picker(ColorField::Background).value(), adjusted);
+            assert!(state.recent.contains(&adjusted));
+            let focused = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key);
+            assert_eq!(
+                focused.as_deref(),
+                Some("settings-theme-color-background-button")
+            );
+        },
+    );
+}
