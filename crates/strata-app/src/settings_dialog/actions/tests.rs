@@ -198,6 +198,12 @@ fn create_edit_duplicate_and_delete_action_through_ui() {
                     .and_then(|e| e.selected_icon.as_deref()),
                 Some("printer")
             );
+            custom_actions::tests::assert_dialog_header_icon(
+                &mut host,
+                &format!("settings-action-editor-{editor_gen}"),
+                "strata-printer",
+                "strata-play",
+            );
 
             // Switch to Behavior tab: On failure is disabled for Whole selection, enabled for Per item.
             click(&mut host, "settings-action-editor-tabs-tab-2");
@@ -240,6 +246,13 @@ fn create_edit_duplicate_and_delete_action_through_ui() {
                 .as_ref()
                 .expect("editor open")
                 .generation;
+            idle(&mut host);
+            custom_actions::tests::assert_dialog_header_icon(
+                &mut host,
+                &format!("settings-action-editor-{edit_gen}"),
+                "strata-printer",
+                "strata-play",
+            );
             host.runtime().update(|app, _| {
                 app.settings_dialog
                     .actions
