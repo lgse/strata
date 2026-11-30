@@ -283,7 +283,7 @@ pub(crate) fn located(app: &App, key: TabKey) -> Option<Location> {
     browser.active_location().or_else(awaited)
 }
 
-pub(super) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
+pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
     if key == app.window.here.key {
         app.window.here.awaited = awaited;
         return;

@@ -422,7 +422,7 @@ impl App {
         crate::settings_dialog::schedule_startup_update_check(self);
     }
 
-    pub(super) fn retitle(&mut self, tx: &mut Tx) -> bool {
+    pub(crate) fn retitle(&mut self, tx: &mut Tx) -> bool {
         let location = tabs::located(self, self.window.here.key);
         if location == self.window.location {
             return false;

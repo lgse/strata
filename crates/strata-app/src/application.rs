@@ -11,7 +11,7 @@ use strata_platform::single_instance::{
     self, AppId, Claim, Event, Launch, Options, Reveal, RevealMethod as Called,
 };
 
-pub(crate) use argument::open as open_argument;
+pub(crate) use argument::{OpenArgument, open as open_argument, overlay as argument_overlay};
 pub(crate) use reveal::open as open_reveal;
 
 use crate::{sidebar::unlock_argument::UnlockTarget, startup::APPLICATION_ID};

@@ -494,7 +494,9 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     if files.is_none() {
         files_col = files_col.fill(app.look.kit.c.bg_base);
     }
-    let files = files_col.children(files);
+    let files = files_col
+        .children(files)
+        .children(crate::application::argument_overlay(app));
     let beside = row()
         .key("body-beside")
         .w_full()

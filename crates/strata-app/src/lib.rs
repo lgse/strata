@@ -102,6 +102,7 @@ slots::parts! {
     sidebar: sidebar::Sidebar,
     tab_strip: tab_strip::TabStrip,
     location: location::Bar,
+    open_argument: application::OpenArgument,
     open_failed: open_failed::OpenFailed,
     pane_header: pane_header::PaneHeader,
     run: run::Run,
