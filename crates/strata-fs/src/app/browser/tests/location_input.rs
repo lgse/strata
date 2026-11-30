@@ -383,6 +383,28 @@ fn typed_remote_addresses_drop_the_query_and_fragment_gvfs_would_mount() {
         ),
         ("smb://host/my share#frag", "smb://host/my%20share"),
         ("ftp://host/pub/a%2Fb?x=%FF", "ftp://host/pub/a%2Fb"),
+        ("sftp://hé/x?q=1#top", "sftp://hé/x"),
+        ("sftp://hé/x#frag?notquery", "sftp://hé/x"),
+        ("sftp://h%C3%A9/x?q=1", "sftp://h%C3%A9/x"),
+        ("sftp://hé?q=1", "sftp://hé"),
+        (
+            "sftp://u%3F1@hé:2222/path?q=1#frag",
+            "sftp://u%3F1@hé:2222/path",
+        ),
+        ("mtp://München_Phone/DCIM?a=1#b", "mtp://München_Phone/DCIM"),
+        ("smb://büro.local/share#frag", "smb://büro.local/share"),
+        (
+            "mtp://[usb:001,002]/Internal%20storage?q=1#top",
+            "mtp://[usb:001,002]/Internal%20storage",
+        ),
+        (
+            "mtp://[usb:001,002]/Internal storage?q=1",
+            "mtp://[usb:001,002]/Internal%20storage",
+        ),
+        (
+            "sftp://host/dir/a%3Fb%23c?q=1#frag",
+            "sftp://host/dir/a%3Fb%23c",
+        ),
     ] {
         browser.navigate(Location::local("/fixture"));
         assert_eq!(browser.navigate_input(input), Ok(()), "{input}");
@@ -390,6 +412,49 @@ fn typed_remote_addresses_drop_the_query_and_fragment_gvfs_would_mount() {
             browser.active_location(),
             Some(Location::uri(expected)),
             "{input}"
+        );
+    }
+}
+
+#[test]
+fn location_input_accepts_mtp_uris_and_validates_their_syntax() {
+    let browser = Browser::new(Rc::new(FakeFileSource));
+    for (input, expected) in [
+        ("mtp://host/phone", "mtp://host/phone"),
+        ("MTP://host/phone", "mtp://host/phone"),
+        (
+            "mtp://[usb:001,002]/Internal%20storage",
+            "mtp://[usb:001,002]/Internal%20storage",
+        ),
+        (
+            "mtp://[usb:001,002]/Internal storage",
+            "mtp://[usb:001,002]/Internal%20storage",
+        ),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM",
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0_Ace_5_Pro_9d231cfe/DCIM",
+        ),
+    ] {
+        browser.navigate(Location::local("/fixture"));
+        assert_eq!(browser.navigate_input(input), Ok(()), "{input}");
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::uri(expected)),
+            "{input}"
+        );
+    }
+
+    browser.navigate(Location::local("/fixture"));
+    for invalid in ["mtp://[]/", "mtp://[usb:001,002/", "mtp://[usb:002%ZZ]/"] {
+        assert_eq!(
+            browser.navigate_input(invalid),
+            Err(LocationValidationError::InvalidUri),
+            "{invalid}"
+        );
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::local("/fixture")),
+            "{invalid}"
         );
     }
 }

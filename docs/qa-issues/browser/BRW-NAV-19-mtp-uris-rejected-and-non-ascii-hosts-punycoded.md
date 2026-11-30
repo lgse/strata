@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-19
 title: "Typed `mtp://` addresses are rejected and non-ASCII hosts with query/fragment are converted to punycode"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -53,3 +53,9 @@ Two `main` bugs (`lgse/strata#2072`) in `strata-fs`'s location-bar URI parser re
 1. Add `"mtp"` to the accepted scheme list in `crates/strata-fs/src/app/browser/location_input/uri.rs:18-30` (and update the unsupported-scheme hint text if appropriate).
 2. In `without_query_or_fragment` (`uri.rs:54-75`), strip the `?query` / `#fragment` suffix directly from the validated URI string (finding the first `?` or `#` after the authority/path start) instead of round-tripping the host through `glib::Uri::build_with_user`.
 3. Add unit tests in `crates/strata-fs/src/app/browser/tests/location_input.rs` covering `mtp://` acceptance and non-ASCII host preservation when `?query` or `#fragment` is stripped.
+
+## Resolution
+
+- Added `"mtp"` to the accepted URI scheme allowlist in `crates/strata-fs/src/app/browser/location_input/uri.rs` so typed or edited `mtp://` locations (including bracketed USB device authorities and mixed-case `MTP://`) are accepted.
+- Updated `without_query_or_fragment` in `crates/strata-fs/src/app/browser/location_input/uri.rs` to truncate the already-validated URI string before the first literal `?` or `#` after `://`, instead of rebuilding through `glib::Uri::build_with_user`. This preserves non-ASCII hostnames (literal UTF-8 and percent-encoded) without IDNA punycode conversion, strips queries/fragments on bracketed GVfs device URIs, and keeps percent-encoded `%3F`/`%23` sequences intact.
+- Added unit tests in `crates/strata-fs/src/app/browser/tests/location_input.rs` covering `mtp://` acceptance/validation and non-ASCII host, bracketed-host, and encoded-character preservation when stripping queries and fragments.
