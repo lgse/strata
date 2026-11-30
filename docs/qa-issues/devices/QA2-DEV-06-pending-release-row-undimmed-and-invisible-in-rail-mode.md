@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-06
 title: "Pending release row has no visual dimming in full sidebar and zero visual pending cue in collapsed rail mode (and hides spinner from a11y)"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass2
@@ -68,3 +68,12 @@ While a device release (Eject, Unmount, or Lock) is pending after hiding the rel
    - In **collapsed rail mode** when `d.pending` is `true`, render the `Spinner` (sized to `look.icon_size.md` / `action_icon_size(look)`, `look.kit.c.icon_accent`) in place of the static drive icon (and update the rail tooltip to include the releasing state, e.g., `"{label} — {releasing}"`).
    - Expose the pending spinner / row state cleanly in accessibility (avoid suppressing a11y on `busy_slot` if it carries `role("progressbar")` + `label(ctx.labels.device.releasing)`, or ensure the disabled button clearly reports both disabled and releasing status without duplicating announcements).
 2. Add component tests in `crates/strata-components/src/sidebar/` verifying pending `Device` rows dim content in full mode and render the spinner in rail mode.
+
+## Resolution
+
+Updated `device_row`, `full_row`, `row_shell`, `busy_slot`, and `dress` in `crates/strata-components/src/sidebar/rows.rs`:
+
+- In full sidebar mode, pending release rows dim the leading drive icon and label text via `.layer_opacity(0.5)` (matching `rune-kit` disabled controls across all themes) and suppress hover/press background fills while keeping the trailing `busy_slot` spinner at full `1.0` contrast.
+- In collapsed rail mode, pending release rows replace the static drive icon with the `busy_slot` spinner (`slot::icon_box(look)`, `look.kit.c.icon_accent`) at full contrast, suppress hover/press fills, and include the releasing status in the rail hover tooltip (`"{label} — {releasing}"` when a releasing label is supplied).
+- Exposed `busy_slot` in AccessKit with `role("progressbar")` and the localized `ctx.labels.device.releasing` label (while hiding the inner `Spinner`'s default `"Loading"` label so assistive tech never reads duplicates) in both full and rail modes.
+- Added behavioral and rendering regression tests in `crates/strata-components/src/sidebar/tests.rs` covering dark/light themes, full/rail modes, hover/press suppression, rail tooltips, and AccessKit output.

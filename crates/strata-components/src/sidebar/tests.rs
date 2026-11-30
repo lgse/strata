@@ -1937,3 +1937,281 @@ fn device_action_buttons_brighten_glyph_without_background_pill_on_hover_press_a
         assert_eq!(action_icon_opacity(&rt, "places-device-vault-eject"), 1.0);
     }
 }
+
+struct PendingDeviceHost {
+    sidebar: SidebarState,
+    look: strata_kit::look::Look,
+    devices: Vec<Device>,
+    releasing: &'static str,
+    intents: Vec<SidebarIntent>,
+}
+
+fn pending_device_view(h: &PendingDeviceHost, _: &mut rune::Cx<PendingDeviceHost>) -> rune::El {
+    let data = SidebarData {
+        devices: &h.devices,
+        labels: SidebarLabels {
+            devices: "DEVICES",
+            rows: |n| format!("{n} items"),
+            device: DeviceLabels {
+                eject: "Eject",
+                unmount: "Unmount",
+                unlock: "Unlock",
+                lock: "Lock",
+                releasing: h.releasing,
+            },
+            ..SidebarLabels::default()
+        },
+        ..SidebarData::default()
+    };
+    PlacesSidebar::new(&h.sidebar, |h: &mut PendingDeviceHost| &mut h.sidebar, data)
+        .on_intent(|h, intent, _| h.intents.push(intent))
+        .build(&h.look)
+}
+
+fn mount_pending_devices(
+    dark: bool,
+    step: Step,
+    releasing: &'static str,
+) -> rune::Runtime<PendingDeviceHost> {
+    let look = strata_kit::look::Look::fallback(dark);
+    let mut sidebar = SidebarState::new(&look);
+    sidebar.width.choose(step);
+    let host = PendingDeviceHost {
+        sidebar,
+        look,
+        devices: vec![
+            Device::new("idle", "Idle USB", IconName::Drive, "/media/idle")
+                .mounted(true)
+                .release(Release::Eject),
+            Device::new("busy", "Slow USB", IconName::Drive, "/media/slow")
+                .mounted(true)
+                .release(Release::Eject)
+                .pending(true),
+        ],
+        releasing,
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        pending_device_view,
+        (260.0, 400.0),
+        rune::Env::new(true, 1.0),
+    );
+    settle_frames(&mut rt, 6);
+    rt
+}
+
+fn direct_child<S: 'static>(
+    rt: &rune::Runtime<S>,
+    parent_key: &str,
+    child_key: &str,
+) -> Option<rune::ElementInfo> {
+    let elements = rt.elements();
+    let parent_idx = elements
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some(parent_key))?;
+    elements
+        .into_iter()
+        .find(|e| !e.exiting && e.parent == Some(parent_idx) && e.key.as_deref() == Some(child_key))
+}
+
+fn spinner_dot_count<S: 'static>(rt: &rune::Runtime<S>, row_key: &str) -> usize {
+    let elements = rt.elements();
+    let Some(row_idx) = elements
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some(row_key))
+    else {
+        return 0;
+    };
+    let Some(status_idx) = elements.iter().position(|e| {
+        !e.exiting && e.parent == Some(row_idx) && e.key.as_deref() == Some("status")
+    }) else {
+        return 0;
+    };
+    elements
+        .iter()
+        .enumerate()
+        .filter(|&(idx, e)| {
+            !e.exiting
+                && e.key.as_deref().is_some_and(|k| k.starts_with('d'))
+                && std::iter::successors(e.parent, |&p| elements[p].parent).any(|p| p == status_idx)
+                && idx != status_idx
+        })
+        .count()
+}
+
+fn assert_pending_a11y<S: 'static>(
+    rt: &rune::Runtime<S>,
+    row_key: &str,
+    expected: (&str, &str),
+    ctx: &str,
+) {
+    use rune::accesskit::Role;
+
+    let (label, releasing) = expected;
+    let tree = rt.accessibility_tree();
+    let (_, row_node) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(row_key))
+        .unwrap_or_else(|| panic!("{ctx}: missing a11y node for {row_key}"));
+    assert_eq!(row_node.role(), Role::Button, "{ctx}: row role");
+    assert_eq!(row_node.label(), Some(label), "{ctx}: row label");
+    assert_eq!(
+        row_node.description(),
+        Some(releasing),
+        "{ctx}: row description"
+    );
+    assert!(row_node.is_disabled(), "{ctx}: row must report disabled");
+
+    let progress_nodes: Vec<_> = row_node
+        .children()
+        .iter()
+        .filter_map(|id| tree.nodes.iter().find(|(nid, _)| nid == id))
+        .map(|(_, n)| n)
+        .filter(|n| n.role() == Role::ProgressIndicator)
+        .collect();
+    assert_eq!(
+        progress_nodes.len(),
+        1,
+        "{ctx}: expected one progressbar child under {row_key}, got {progress_nodes:?}"
+    );
+    assert_eq!(progress_nodes[0].author_id(), Some("status"));
+    assert_eq!(progress_nodes[0].label(), Some(releasing));
+    assert!(
+        tree.nodes
+            .iter()
+            .all(|(_, n)| !(n.role() == Role::ProgressIndicator && n.label() == Some("Loading"))),
+        "{ctx}: inner Spinner default Loading label must stay hidden"
+    );
+}
+
+fn assert_pending_hover_and_press(
+    rt: &mut rune::Runtime<PendingDeviceHost>,
+    expected_tooltip: Option<&str>,
+    ctx: &str,
+) {
+    let idle_rect = element_rect(rt, "places-device-idle");
+    let busy_rect = element_rect(rt, "places-device-busy");
+    rt.pointer_move(
+        idle_rect[0] + idle_rect[2] * 0.25,
+        idle_rect[1] + idle_rect[3] * 0.5,
+    );
+    rt.frame(1.0 / 60.0);
+    assert!(has_filled_rect(rt, idle_rect), "{ctx}: idle hover fill");
+
+    let (bx, by) = (
+        busy_rect[0] + busy_rect[2] * 0.25,
+        busy_rect[1] + busy_rect[3] * 0.5,
+    );
+    rt.pointer_move(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !has_filled_rect(rt, busy_rect),
+        "{ctx}: pending row must suppress hover fill"
+    );
+    if let Some(tip) = expected_tooltip {
+        rt.frame(1.0);
+        assert_eq!(
+            rt.help_tooltip().map(|(text, _)| text),
+            Some(tip),
+            "{ctx}: pending rail row tooltip should open on hover"
+        );
+    }
+    rt.pointer_down(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !has_filled_rect(rt, busy_rect),
+        "{ctx}: pending row must suppress press fill"
+    );
+    rt.pointer_up(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.intents.is_empty(),
+        "{ctx}: clicking pending row emits no intent"
+    );
+}
+
+#[test]
+fn pending_device_row_dims_content_suppresses_hover_and_exposes_spinner_in_full_mode() {
+    const RELEASING: &str = "Writing data to the drive. Do not unplug it.";
+
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut rt = mount_pending_devices(dark, Step::Full, RELEASING);
+
+        let idle_icon = direct_child(&rt, "places-device-idle", "icon").expect("idle icon");
+        let idle_label = direct_child(&rt, "places-device-idle", "label").expect("idle label");
+        let busy_icon = direct_child(&rt, "places-device-busy", "icon").expect("busy icon");
+        let busy_label = direct_child(&rt, "places-device-busy", "label").expect("busy label");
+        let busy_status = direct_child(&rt, "places-device-busy", "status").expect("busy status");
+
+        assert_eq!(idle_icon.layer_opacity, 1.0, "{theme}: idle icon opacity");
+        assert_eq!(idle_label.layer_opacity, 1.0, "{theme}: idle label opacity");
+        assert!(busy_icon.layer_opacity < idle_icon.layer_opacity && busy_icon.layer_opacity > 0.0);
+        assert!(
+            busy_label.layer_opacity < idle_label.layer_opacity && busy_label.layer_opacity > 0.0
+        );
+        assert_eq!(busy_status.layer_opacity, 1.0);
+        assert_eq!(busy_status.opacity, 1.0);
+        assert!(spinner_dot_count(&rt, "places-device-busy") > 0);
+        assert!(!mounted_key(&rt, "places-device-busy-eject"));
+
+        let busy_info = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("places-device-busy"))
+            .expect("busy row info");
+        assert!(!busy_info.focusable, "{theme}: pending row not focusable");
+        assert_eq!(busy_info.help, None, "{theme}: full row carries no tooltip");
+
+        let ctx = format!("{theme} full");
+        assert_pending_hover_and_press(&mut rt, None, &ctx);
+        assert_pending_a11y(&rt, "places-device-busy", ("Slow USB", RELEASING), &ctx);
+    }
+}
+
+#[test]
+fn pending_device_row_replaces_icon_with_spinner_and_updates_tooltip_in_rail_mode() {
+    const RELEASING: &str = "Writing data to the drive. Do not unplug it.";
+    let expected_help = format!("Slow USB — {RELEASING}");
+
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut rt = mount_pending_devices(dark, Step::Rail, RELEASING);
+
+        assert!(direct_child(&rt, "places-device-idle", "icon").is_some());
+        assert!(direct_child(&rt, "places-device-idle", "status").is_none());
+        assert!(direct_child(&rt, "places-device-busy", "icon").is_none());
+        let busy_status =
+            direct_child(&rt, "places-device-busy", "status").expect("rail busy status");
+        assert_eq!(busy_status.layer_opacity, 1.0);
+        assert!(spinner_dot_count(&rt, "places-device-busy") > 0);
+
+        let elements = rt.elements();
+        let idle_info = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("places-device-idle"))
+            .expect("idle rail row");
+        let busy_info = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("places-device-busy"))
+            .expect("busy rail row");
+        assert_eq!(idle_info.help.as_deref(), Some("Idle USB"));
+        assert_eq!(busy_info.help.as_deref(), Some(expected_help.as_str()));
+        assert!(!busy_info.focusable, "{theme}: pending rail row disabled");
+
+        let ctx = format!("{theme} rail");
+        assert_pending_hover_and_press(&mut rt, Some(&expected_help), &ctx);
+        assert_pending_a11y(&rt, "places-device-busy", ("Slow USB", RELEASING), &ctx);
+    }
+
+    // Without a host-supplied releasing label, the rail tooltip falls back to the bare device name.
+    let rt = mount_pending_devices(true, Step::Rail, "");
+    let busy_info = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("places-device-busy"))
+        .expect("busy rail row without releasing label");
+    assert_eq!(busy_info.help.as_deref(), Some("Slow USB"));
+}
