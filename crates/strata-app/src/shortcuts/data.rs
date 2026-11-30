@@ -145,25 +145,31 @@ fn note() -> Vec<String> {
 }
 
 pub(super) fn panel_keys(tenxer: bool) -> ReferenceKeys {
-    let mut toggle = chords(REFERENCE);
-    if tenxer {
-        for tilde in ReferenceKeys::tenxer().toggle {
-            if !toggle.contains(&tilde) {
-                toggle.push(tilde);
-            }
+    let map = if tenxer {
+        keys::Map::Tenxer
+    } else {
+        keys::Map::Default
+    };
+    let mut toggle = chords(REFERENCE, map);
+    // Keep the US Shift+` chord only while `~` is still bound so non-Latin layouts close from
+    // categories/results without reintroducing `~` after the user unbinds it.
+    if toggle.contains(&Chord::new(ChordKey::Char('~'))) {
+        let us_tilde = reference::tilde();
+        if !toggle.contains(&us_tilde) {
+            toggle.push(us_tilde);
         }
     }
     ReferenceKeys {
         toggle,
-        categories: chords(REFERENCE_CATEGORIES),
-        search: chords(REFERENCE_SEARCH),
-        list: chords(REFERENCE_LIST),
+        categories: chords(REFERENCE_CATEGORIES, map),
+        search: chords(REFERENCE_SEARCH, map),
+        list: chords(REFERENCE_LIST, map),
     }
 }
 
-fn chords(command: Command) -> Vec<Chord> {
+fn chords(command: Command, map: keys::Map) -> Vec<Chord> {
     Shown::Command(command)
-        .bindings(keys::Map::active())
+        .bindings(map)
         .into_iter()
         .filter_map(chord)
         .collect()

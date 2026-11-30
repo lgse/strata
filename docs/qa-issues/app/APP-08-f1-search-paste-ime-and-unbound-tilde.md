@@ -1,7 +1,7 @@
 ---
 id: APP-08
 title: "Ctrl+V paste and Ctrl+Space IME switch are blocked in F1 search, and unbound ~ still closes panel"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass1
@@ -66,3 +66,9 @@ The F1 Shortcut Reference search field blocks `Ctrl+V` (making clipboard paste i
 - In `crates/strata-components/src/footer/reference/keys.rs:215-228`, include `'v'` in `Key::Command` (and allow `Ctrl+Shift+V` / `Ctrl+Space` / IME-switching chords to pass through to `TextInput`, matching `lgse/strata#1714`'s block-leakage-only policy rather than a narrow allow-list).
 - In `crates/strata-app/src/shortcuts/data.rs:147-155`, derive `toggle` strictly from `chords(REFERENCE)` (which already includes `~` in `Map::Tenxer` unless explicitly unbound).
 - Add regression tests in `crates/strata-components/src/footer/tests.rs` and `crates/strata-app/src/shortcuts/tests.rs` for `Ctrl+V` paste, `Ctrl+Space`, and unbound `~`.
+
+## Resolution
+
+- Updated `crates/strata-components/src/footer/reference/keys.rs` so `edits()` allows `Ctrl+V` (`"acvxy"`), `Shift+Insert` (off macOS), and `Ctrl+Space` / `Ctrl+Shift+Space` IME switch chords through to the search `TextInput` (while still blocking `Alt+Space`, `Ctrl+Alt+Space`, `Super+Space`, and window shortcuts), and `field_key()` yields while IME composition is active.
+- Updated `crates/strata-app/src/shortcuts/data.rs` so `panel_keys()` derives `toggle` strictly from `REFERENCE` bindings in the active map (only attaching the US `Shift+\`` layout fallback when `~` is still bound).
+- Added behavioral regression tests in `crates/strata-components/src/footer/reference/tests.rs`, `crates/strata-app/src/shortcuts/data/tests.rs`, and `crates/strata-app/src/shortcuts/tests.rs`.

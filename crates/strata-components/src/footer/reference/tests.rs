@@ -219,9 +219,20 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
     for (k, m) in [
         (Key::Text("a".into()), Mods::default()),
         (Key::Text("A".into()), shift()),
+        (Key::Text(" ".into()), Mods::default()),
+        (Key::Text(" ".into()), ctrl()),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                shift: true,
+                ..ctrl()
+            },
+        ),
         (Key::Command('a'), ctrl()),
         (Key::Command('c'), ctrl()),
+        (Key::Command('v'), ctrl()),
         (Key::Command('x'), ctrl()),
+        (Key::Command('y'), ctrl()),
         (
             Key::Command('z'),
             Mods {
@@ -229,6 +240,7 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
                 ..ctrl()
             },
         ),
+        (Key::Insert, shift()),
         (Key::Left, ctrl()),
         (Key::Backspace, ctrl()),
         (Key::Delete, Mods::default()),
@@ -238,10 +250,22 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
     }
     for (k, m) in [
         (Key::Command(','), ctrl()),
-        (Key::Command('v'), ctrl()),
         (Key::Command('1'), ctrl()),
         (Key::Command('k'), ctrl()),
-        (Key::Text(" ".into()), ctrl()),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                alt: true,
+                ..ctrl()
+            },
+        ),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                logo: true,
+                ..Mods::default()
+            },
+        ),
         (
             Key::Left,
             Mods {
@@ -476,6 +500,7 @@ struct ScrollHost {
     data: ShortcutData,
     look: Look,
     views: Cell<usize>,
+    passed_keys: Vec<KeyEvent>,
 }
 
 fn long_data() -> ShortcutData {
@@ -526,6 +551,7 @@ fn mounted_reference() -> Runtime<ScrollHost> {
         data: long_data(),
         look: Look::fallback(false),
         views: Cell::new(0),
+        passed_keys: Vec::new(),
     };
     let mut rt = Runtime::new(
         state,
@@ -663,4 +689,67 @@ fn scroll_keys_pass_rune_live_only_check_and_category_change_resets_scroll() {
         0.0,
         "switching category resets scroll offset to top"
     );
+}
+
+#[test]
+fn ctrl_v_and_shift_insert_paste_clipboard_into_reference_search() {
+    let mut rt = mounted_reference();
+    rt.on_key = Some(|s, ev, _| {
+        s.passed_keys.push(ev.clone());
+        false
+    });
+    let board = rune::clipboard::memory();
+    board.set_text("pasted_text");
+    rt.use_clipboard(&board);
+
+    rt.key(key(Key::Command('v'), ctrl()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.query(),
+        "pasted_text",
+        "Ctrl+V must paste clipboard text into the reference search field"
+    );
+
+    board.set_text(" more");
+    rt.key(key(Key::Insert, shift()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.query(),
+        "pasted_text more",
+        "Shift+Insert must paste clipboard text into the reference search field"
+    );
+    assert!(
+        rt.state.passed_keys.is_empty(),
+        "paste chords consumed by the search field must not leak to the host: {:?}",
+        rt.state.passed_keys
+    );
+}
+
+#[test]
+fn ctrl_space_passes_through_reference_search_without_inserting_space() {
+    let mut rt = mounted_reference();
+    rt.state.reference.set_query("copy");
+    rt.frame(1.0 / 60.0);
+    rt.on_key = Some(|s, ev, _| {
+        s.passed_keys.push(ev.clone());
+        false
+    });
+
+    rt.key(key(Key::Text(" ".into()), ctrl()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .passed_keys
+            .iter()
+            .any(|ev| matches!(&ev.key, Key::Text(t) if t == " ") && ev.mods.ctrl && !ev.mods.alt),
+        "Ctrl+Space must not be swallowed by the search field key handler"
+    );
+    assert_eq!(
+        rt.state.reference.query(),
+        "copy",
+        "Ctrl+Space must not insert a literal space into the search query"
+    );
+    assert!(rt.state.reference.is_open());
 }

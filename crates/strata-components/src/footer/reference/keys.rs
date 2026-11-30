@@ -104,6 +104,9 @@ impl<S: 'static> Route<S> {
     }
 
     pub fn field_key(&self, s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if (self.get_mut)(s).search.is_composing() {
+            return false;
+        }
         // `~` typed closes; a key that reads as `~` only through the layout types itself.
         if self.keys.toggles_typed(ev) || ev.key == Key::Escape {
             (self.get_mut)(s).close();
@@ -218,8 +221,12 @@ pub(super) fn edits(ev: &KeyEvent) -> bool {
         return true;
     }
     match &ev.key {
-        Key::Text(t) => !(m.cmd || m.ctrl || m.logo) && !(m.alt && t == " "),
-        Key::Command(c) => !m.alt && !m.logo && (*c == 'z' || (!m.shift && "acxy".contains(*c))),
+        // Let Ctrl+Space / Ctrl+Shift+Space pass through for IME switching while keeping
+        // Alt+Space (window menu), Ctrl+Alt+Space (media), and Super+Space taken.
+        Key::Text(t) if t == " " => !m.alt && !m.logo,
+        Key::Text(_) => !(m.cmd || m.ctrl || m.logo),
+        Key::Command(c) => !m.alt && !m.logo && (*c == 'z' || (!m.shift && "acvxy".contains(*c))),
+        Key::Insert => !cfg!(target_os = "macos") && m.shift && !has_non_shift_mod(m),
         Key::Left | Key::Right | Key::Home | Key::End | Key::Backspace | Key::Delete => {
             !m.alt && !m.logo
         }

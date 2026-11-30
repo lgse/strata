@@ -224,3 +224,139 @@ fn held_arrow_and_vim_keys_scroll_the_shortcuts_dialog_smoothly() {
         },
     );
 }
+
+#[test]
+fn ctrl_v_pastes_clipboard_and_ctrl_space_leaves_search_query_untouched() {
+    hosted(
+        MODULE,
+        "ctrl_v_pastes_clipboard_and_ctrl_space_leaves_search_query_untouched",
+        |mut host| {
+            let _folder = listed(&mut host);
+            let board = rune::clipboard::memory();
+            board.set_text("pasted_text");
+            host.runtime().use_clipboard(&board);
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(
+                focused_on(&mut host, "shortcuts-search"),
+                "search field starts focused"
+            );
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('v'),
+                    mods: ctrl,
+                },
+            );
+            // Frame 1 queues Rune's clipboard read; frame 2 delivers the pasted text.
+            host.turn();
+            while host.turn() {}
+            assert_eq!(
+                host.app().shortcuts.reference.query(),
+                "pasted_text",
+                "Ctrl+V must paste clipboard text into the F1 search field"
+            );
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text(" ".into()),
+                    mods: ctrl,
+                },
+            );
+            while host.turn() {}
+            assert!(open(&host), "Ctrl+Space keeps the reference open");
+            assert!(
+                focused_on(&mut host, "shortcuts-search"),
+                "Ctrl+Space keeps focus on the search field"
+            );
+            assert_eq!(
+                host.app().shortcuts.reference.query(),
+                "pasted_text",
+                "Ctrl+Space must pass through without inserting a space"
+            );
+        },
+    );
+}
+
+#[test]
+fn unbinding_tilde_in_tenxer_stops_it_from_closing_the_reference() {
+    hosted(
+        MODULE,
+        "unbinding_tilde_in_tenxer_stops_it_from_closing_the_reference",
+        |mut host| {
+            let _folder = listed(&mut host);
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|settings| {
+                    settings.tenxer_mode = true;
+                    settings.keymap.tenxer.insert(
+                        "shortcut_reference".to_owned(),
+                        vec!["F1".to_owned()].into(),
+                    );
+                });
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            while host.turn() {}
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(
+                focused_on(&mut host, "shortcuts-search"),
+                "search field starts focused"
+            );
+
+            let tilde = KeyEvent {
+                key: Key::Text("~".to_owned()),
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            };
+            send_key(&mut host, tilde.clone());
+            while host.turn() {}
+            assert!(
+                open(&host),
+                "unbound ~ must not close the reference from search"
+            );
+            assert_eq!(
+                host.app().shortcuts.reference.query(),
+                "~",
+                "unbound ~ types into the search field"
+            );
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('l'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            while host.turn() {}
+            assert!(
+                focused_on(&mut host, "shortcuts-results"),
+                "Ctrl+L focuses the results list"
+            );
+
+            send_key(&mut host, tilde);
+            while host.turn() {}
+            assert!(
+                open(&host),
+                "unbound ~ must not close the reference from results"
+            );
+
+            press(&mut host, Key::Function(1));
+            assert!(!open(&host), "F1 still closes the reference");
+        },
+    );
+}
