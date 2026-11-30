@@ -222,7 +222,17 @@ pub(super) fn release_unplug(
     }
 }
 
+fn disagrees<T: PartialEq>(left: Option<&T>, right: Option<&T>) -> bool {
+    left.zip(right).is_some_and(|(left, right)| left != right)
+}
+
 pub(super) fn device_matches(key: &ReleaseKey, device: &DeviceIds) -> bool {
+    if disagrees(key.unix_device.as_ref(), device.unix_device.as_ref())
+        || disagrees(key.mount_root.as_ref(), device.mount_root.as_ref())
+        || disagrees(key.uuid.as_ref(), device.uuid.as_ref())
+    {
+        return false;
+    }
     key.unix_device
         .as_ref()
         .is_some_and(|id| device.unix_device.as_ref() == Some(id))

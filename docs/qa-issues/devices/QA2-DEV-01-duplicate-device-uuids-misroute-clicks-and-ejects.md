@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-01
 title: "Duplicate device IDs produce duplicate Rune keys and misroute clicks & ejects to the wrong device"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass2
@@ -72,3 +72,10 @@ When two listed volumes produce the same `Seen.id` — for example, two `dd`-clo
    - Add a mandatory uniqueness pass at the end of `listing::read` (after `group_by_drive` produces deterministic row order) that tracks seen `id` strings in a `HashMap<String, usize>` and appends a deterministic suffix (e.g., `#{n}`) whenever any two `Seen` entries collide, guaranteeing invariant: every `Seen.id` in `Devices.seen` is strictly unique.
 2. Keep `label_id` separate (it already lives in `Seen.label_id`) so Strata user-label lookup semantics are unaffected.
 3. Add unit tests in `crates/strata-app/src/sidebar/devices/tests.rs` with two `Seen` rows sharing identical UUIDs / names, verifying both distinct `Device.id` keys and that clicking/releasing/menu-opening the second row targets the second row's `Source`.
+
+## Resolution
+
+- Differentiated volume row IDs (`volume_row_id` / `row_id_for_volume`) with the mount or activation root URI whenever `unix-device` is absent, keeping `label_id` untouched so custom `device_labels` lookup is preserved and keeping sibling IDs stable across refreshes and removals.
+- Added `finalize_rows` / `disambiguate_ids` at the end of `listing::read` so every `Seen.id` across all drive groups is strictly unique (suffixing collisions with `#2`, `#3`, … while skipping any already-used ID), and used the disambiguated ID in `volume_placement` for deterministic ordering.
+- Tightened `release::device_matches` so disagreeing `unix_device`, `mount_root`, or `uuid` fields prevent a pending release on one cloned device from bleeding onto its sibling.
+- Added unit and hosted sidebar regression tests in `crates/strata-app/src/sidebar/devices/tests.rs` verifying unique Rune keys, click navigation, eject/mount routing, context-menu inspection, custom `device_labels`, and isolated pending states for duplicate-UUID devices.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gio::prelude::*;
 use strata_components::sidebar::LockState;
@@ -27,6 +27,11 @@ pub(super) enum Source {
     Mount(gio::Mount),
     #[cfg(test)]
     Synthetic,
+    #[cfg(test)]
+    SyntheticObserved {
+        tag: String,
+        events: std::rc::Rc<std::cell::RefCell<Vec<(String, &'static str)>>>,
+    },
 }
 
 /// One row of DEVICES as the monitor shows it.
@@ -55,7 +60,10 @@ pub(super) fn read(local_only: bool) -> Vec<Vec<Seen>> {
     let mut rows: Vec<(DevicePlacement, Seen)> = volumes
         .iter()
         .filter(|volume| !hides_volume(volume, local_only))
-        .map(|volume| (volume_placement(volume), volume_row(volume)))
+        .map(|volume| {
+            let row = volume_row(volume);
+            (volume_placement(volume, &row.id), row)
+        })
         .collect();
     rows.extend(
         password_drives
@@ -73,7 +81,34 @@ pub(super) fn read(local_only: bool) -> Vec<Vec<Seen>> {
                 )
             }),
     );
-    group_by_drive(rows)
+    finalize_rows(rows)
+}
+
+pub(super) fn finalize_rows(rows: Vec<(DevicePlacement, Seen)>) -> Vec<Vec<Seen>> {
+    let mut groups = group_by_drive(rows);
+    disambiguate_ids(&mut groups);
+    groups
+}
+
+/// Guarantees every `Seen.id` across all drive groups is strictly unique.
+pub(super) fn disambiguate_ids(groups: &mut [Vec<Seen>]) {
+    let mut used = HashSet::new();
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
+    for seen in groups.iter_mut().flatten() {
+        if used.insert(seen.id.clone()) {
+            continue;
+        }
+        let base = seen.id.clone();
+        let suffix = next_suffix.entry(base.clone()).or_insert(2);
+        loop {
+            let candidate = format!("{base}#{}", *suffix);
+            *suffix += 1;
+            if used.insert(candidate.clone()) {
+                seen.id = candidate;
+                break;
+            }
+        }
+    }
 }
 
 fn volume_row(volume: &gio::Volume) -> Seen {
@@ -102,7 +137,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         .drive()
         .is_some_and(|drive| drive.is_removable() || drive.is_media_removable());
     Seen {
-        id: volume_identity(volume).unwrap_or_else(|| format!("volume:{}", volume.name())),
+        id: row_id_for_volume_with_mount(volume, mount.as_ref()),
         name: volume.name().to_string(),
         label_id: label_identity(uuid.as_deref(), uri.as_deref()),
         can_mount: removable && root.is_none() && volume.can_mount(),
@@ -210,6 +245,25 @@ pub(super) fn unix_device(volume: &gio::Volume) -> Option<glib::GString> {
     volume.identifier(gio::VOLUME_IDENTIFIER_KIND_UNIX_DEVICE.as_str())
 }
 
+pub(super) fn row_id_for_volume(volume: &gio::Volume) -> String {
+    let mount = volume.get_mount();
+    row_id_for_volume_with_mount(volume, mount.as_ref())
+}
+
+fn row_id_for_volume_with_mount(volume: &gio::Volume, mount: Option<&gio::Mount>) -> String {
+    let uri = mount
+        .map(|mount| mount.root().uri())
+        .or_else(|| volume.activation_root().map(|root| root.uri()));
+    let drive_id = volume.drive().and_then(|drive| drive_identity(&drive));
+    volume_row_id(VolumeRowKey {
+        unix_device: unix_device(volume).as_deref(),
+        uuid: volume.uuid().as_deref(),
+        drive_identifier: drive_id.as_deref(),
+        root_uri: uri.as_deref(),
+        name: &volume.name(),
+    })
+}
+
 pub(super) fn volume_identity(volume: &gio::Volume) -> Option<String> {
     device_identity(
         unix_device(volume).as_deref(),
@@ -246,11 +300,11 @@ fn drive_home(drive: Option<gio::Drive>) -> DeviceHome {
     })
 }
 
-fn volume_placement(volume: &gio::Volume) -> DevicePlacement {
+fn volume_placement(volume: &gio::Volume, id: &str) -> DevicePlacement {
     DevicePlacement {
         home: drive_home(volume.drive()),
         name: volume.name().to_string(),
-        identity: volume_identity(volume),
+        identity: Some(id.to_owned()),
     }
 }
 
@@ -274,6 +328,34 @@ fn mount_placement(mount: &gio::Mount, network_share: bool) -> DevicePlacement {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct VolumeRowKey<'a> {
+    pub(super) unix_device: Option<&'a str>,
+    pub(super) uuid: Option<&'a str>,
+    pub(super) drive_identifier: Option<&'a str>,
+    pub(super) root_uri: Option<&'a str>,
+    pub(super) name: &'a str,
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// The base row ID for a volume before list-level uniqueness disambiguation.
+///
+/// Without `unix_device`, cloned volumes or sibling partitions can share a UUID,
+/// parent drive identifier, or name; appending the mount or activation root URI
+/// keeps their IDs distinct and stable across refreshes and sibling removals.
+pub(super) fn volume_row_id(key: VolumeRowKey<'_>) -> String {
+    let unix_device = trimmed(key.unix_device);
+    let base = device_identity(unix_device, key.uuid, key.drive_identifier)
+        .unwrap_or_else(|| format!("volume:{}", key.name));
+    match (unix_device, trimmed(key.root_uri)) {
+        (None, Some(uri)) => format!("{base}@{uri}"),
+        _ => base,
+    }
+}
+
 /// The first of the device's path, its UUID and its drive's identifier that it has.
 pub(super) fn device_identity(
     unix_device: Option<&str>,
@@ -282,12 +364,8 @@ pub(super) fn device_identity(
 ) -> Option<String> {
     [unix_device, uuid, drive_identifier]
         .into_iter()
-        .find_map(|value| {
-            value
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned)
-        })
+        .find_map(trimmed)
+        .map(ToOwned::to_owned)
 }
 
 /// The settings key of a device's label: its volume's UUID, else its mount's root.
