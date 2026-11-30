@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-01
 title: "10xer chord panel overflows and hard-clips horizontally past panel border and window edge"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass2
@@ -67,3 +67,12 @@ The 10xer chord overlay panel (`list#footer-chord-panel`) unconditionally lays o
   - Constrain the panel and columns within the available viewport width (`max_w`), giving each column `.shrink().min_w(0.0)` and each option's `text(...)` `.truncate_middle().shrink().min_w(0.0)` (or `.truncate()` for short action names and `.truncate_middle()` for path options).
   - Fall back to a single-column layout (and vertical scroll if needed) when two columns cannot fit comfortably within the viewport width (e.g. narrow windows or large `text_size`).
 - Add layout tests in `strata-components` asserting that every `footer-chord-option-*` rect stays inside `footer-chord-panel` and within window bounds for (a) long bookmark paths at `1200×760` and (b) `g-` options at `640×480` with `text_size = 33`.
+
+## Resolution
+
+- Added viewport-aware responsive layout in `crates/strata-components/src/filter_bar/chord/view.rs` (`panel_in`, with `panel` delegating to it):
+  - Caps the panel and each column to the available viewport width (with Rune's 8 px margin), falling back to a single column when two columns cannot fit comfortably at the active text size, and using equal-width grid columns when no viewport hint is provided.
+  - Wraps options in `popover::fit_scroll` (`footer-chord-scroll`) with `.min_w(0.0).min_h(0.0)` so tall single-column lists clamp above the footer and scroll vertically inside short windows.
+  - Keeps keycap badges unshrunk (`flex-shrink: 0`) and middle-truncates long option labels (`.truncate_middle()`) while preserving full untruncated labels in AccessKit.
+- Wired `app.window_size()` from `crates/strata-app/src/tenxer.rs` into `chord::panel_in`.
+- Added offscreen Rune containment, single-column fallback, wheel-scrolling, and live-resize tests in `crates/strata-components/src/filter_bar/tests/chord.rs` and `crates/strata-app/src/tenxer/tests.rs`.

@@ -6,4 +6,4 @@ mod state;
 mod view;
 
 pub use state::{ChordMap, ChordOption, ChordOutcome, ChordState};
-pub use view::{option_key, panel, panel_key, pill, pill_key};
+pub use view::{option_key, panel, panel_in, panel_key, pill, pill_key};

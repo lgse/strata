@@ -762,3 +762,71 @@ fn extract_chords_take_several_archives_here_but_one_archive_to_a_folder() {
         },
     );
 }
+
+#[test]
+fn go_chord_panel_tracks_window_width_and_stays_contained_at_large_text() {
+    hosted(
+        MODULE,
+        "go_chord_panel_tracks_window_width_and_stays_contained_at_large_text",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let _folder = open_and_focus(&mut host);
+
+            let rect = |host: &mut Offscreen, key: &str| -> [f32; 4] {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("expected element {key}"))
+                    .target
+            };
+
+            // Standard desktop size @ default text size keeps two non-overlapping columns.
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            while host.turn() {}
+            tap(&mut host, char_key("g"), Mods::default());
+            let wide_panel = rect(&mut host, "footer-chord-panel");
+            let wide_0 = rect(&mut host, "footer-chord-option-0");
+            let wide_8 = rect(&mut host, "footer-chord-option-8");
+            assert!(
+                wide_0[0] + wide_0[2] <= wide_8[0] + 0.5
+                    && wide_8[0] + wide_8[2] <= wide_panel[0] + wide_panel[2] + 0.5,
+                "1200x760 default text should show two contained columns: panel={wide_panel:?} opt0={wide_0:?} opt8={wide_8:?}"
+            );
+
+            // Narrow 640x480 @ text_size=33 falls back to a single scrollable column inside bounds.
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| {
+                    s.text_size = strata_desktop::settings::TextSize::new(33);
+                });
+                shell::follow_look_tx(app, tx);
+            });
+            host.runtime().set_viewport((640.0, 480.0), 1.0);
+            while host.turn() {}
+            let narrow_panel = rect(&mut host, "footer-chord-panel");
+            assert!(
+                narrow_panel[0] >= -0.5
+                    && narrow_panel[0] + narrow_panel[2] <= 640.0 + 0.5
+                    && narrow_panel[1] >= -0.5
+                    && narrow_panel[1] + narrow_panel[3] <= 480.0 + 0.5,
+                "640x480 @ 33px panel overflows viewport: {narrow_panel:?}"
+            );
+            let first_x = rect(&mut host, "footer-chord-option-0")[0];
+            for i in 0..15 {
+                let opt = rect(&mut host, &format!("footer-chord-option-{i}"));
+                assert!(
+                    opt[0] >= narrow_panel[0] - 0.5
+                        && opt[0] + opt[2] <= narrow_panel[0] + narrow_panel[2] + 0.5
+                        && opt[0] + opt[2] <= 640.0 + 0.5,
+                    "option {i} {opt:?} overflows narrow panel {narrow_panel:?}"
+                );
+                assert!(
+                    (opt[0] - first_x).abs() < 0.5,
+                    "option {i} {opt:?} should align in one column at x={first_x}"
+                );
+            }
+        },
+    );
+}

@@ -227,7 +227,11 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .chord
         .armed()
         .is_some_and(|map| !map.options.is_empty());
-    if has_options && let Some(panel) = chord::panel(&app.look, CHORD_KEY, &app.tenxer.chord) {
+    let viewport_width = app.window_size().map(|(w, _)| w as f32);
+    if has_options
+        && let Some(panel) =
+            chord::panel_in(&app.look, CHORD_KEY, &app.tenxer.chord, viewport_width)
+    {
         frame.layer.push(panel);
     }
     None
