@@ -237,12 +237,7 @@ fn change_pin(app: &mut App, pin: bool, tx: &mut Tx) {
                 .flash
                 .show(rust_i18n::t!("Can’t pin “%{name}”", name = name), tx);
         }
-        (false, PinState::Pinned) => {
-            remove_pin(app.tenxer.later.clone(), location);
-            app.tenxer
-                .flash
-                .show(rust_i18n::t!("Unpinned “%{name}”", name = name), tx);
-        }
+        (false, PinState::Pinned) => remove_pin(app.tenxer.later.clone(), location, name),
         (false, _) => {
             app.tenxer
                 .flash
@@ -290,24 +285,23 @@ fn save_pin(later: Later<App>, location: Location, name: String) {
 }
 
 fn pinned_feedback(app: &App, location: &Location, name: &str) -> String {
-    let slot = app
+    let keys = app
         .sidebar
         .visible_pins()
         .iter()
         .position(|pinned| pinned == location)
-        .filter(|index| *index < 9);
-    match slot {
-        Some(index) => rust_i18n::t!(
-            "Pinned “%{name}” as %{keys}",
-            name = name,
-            keys = key_catalog::digit_label(PIN_NUMBERS, (index + 1) as u8)
-        )
-        .into_owned(),
+        .filter(|index| *index < 9)
+        .map(|index| key_catalog::digit_label(PIN_NUMBERS, (index + 1) as u8))
+        .filter(|keys| !keys.is_empty());
+    match keys {
+        Some(keys) => {
+            rust_i18n::t!("Pinned “%{name}” as %{keys}", name = name, keys = keys).into_owned()
+        }
         None => rust_i18n::t!("Pinned “%{name}”", name = name).into_owned(),
     }
 }
 
-fn remove_pin(later: Later<App>, location: Location) {
+fn remove_pin(later: Later<App>, location: Location, name: String) {
     let edit = move |contents: &[u8]| {
         let mut places = bookmarks::parse_pinned_places(contents);
         let before = places.len();
@@ -316,18 +310,28 @@ fn remove_pin(later: Later<App>, location: Location) {
     };
     glib::MainContext::default().spawn_local(async move {
         let result = bookmarks::update(edit).await;
-        later.then(move |app, _| {
+        later.then(move |app, tx| {
             sidebar::sync_pins_from_store(app);
-            if let Err(error) = result {
-                error_dialog::show(
-                    app,
-                    Error::new(
-                        tr("Unable to update pinned folders"),
-                        io_error_message(&error),
-                    ),
-                );
+            match result {
+                Ok(_) => {
+                    app.tenxer
+                        .flash
+                        .show(rust_i18n::t!("Unpinned “%{name}”", name = name), tx);
+                }
+                Err(error) => {
+                    error_dialog::show(
+                        app,
+                        Error::new(
+                            tr("Unable to update pinned folders"),
+                            io_error_message(&error),
+                        ),
+                    );
+                }
             }
             true
         });
     });
 }
+
+#[cfg(test)]
+mod tests;

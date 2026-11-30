@@ -1,7 +1,7 @@
 ---
 id: INT-10X-21
 title: "g - flashes 'Unpinned …' before async save completes; g + flashes truncated 'Pinned “Name” as ' when GO is unbound"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -56,3 +56,9 @@ Two pin/unpin feedback bugs present in `main` were ported verbatim into `strata-
 - Pass `name: String` into `remove_pin` in `crates/strata-app/src/tenxer/go.rs` and move `app.tenxer.flash.show(rust_i18n::t!("Unpinned “%{name}”", name = name), tx)` into the `Ok(_)` arm of `bookmarks::update`'s completion callback (removing the eager flash at `lines 242-244`).
 - In `pinned_feedback` (`tenxer/go.rs:292-308`), bind `let keys = key_catalog::digit_label(PIN_NUMBERS, (index + 1) as u8);` and fall back to `rust_i18n::t!("Pinned “%{name}”", name = name)` when `keys.is_empty()`.
 - Add unit tests verifying (1) failed `bookmarks::update` on `g -` does not flash `"Unpinned …"`, and (2) `pinned_feedback` with an empty digit label returns `"Pinned “Name”"` without trailing `" as "`.
+
+## Resolution
+
+- Deferred the `"Unpinned “%{name}”"` flash in `crates/strata-app/src/tenxer/go.rs` by passing `name` into `remove_pin` and flashing only inside `bookmarks::update`'s `Ok(_)` completion arm (leaving `Err` to show the `"Unable to update pinned folders"` error dialog without a false success flash).
+- Updated `pinned_feedback` in `crates/strata-app/src/tenxer/go.rs` to filter out empty `key_catalog::digit_label(PIN_NUMBERS, ...)` results so pinning falls back to `"Pinned “%{name}”"` when `go` / `PIN_NUMBERS` is unbound.
+- Added behavioral tests in `crates/strata-app/src/tenxer/go/tests.rs` covering deferred/error-suppressed `g -` unpin feedback and bound/rebound/unbound `pinned_feedback`.
