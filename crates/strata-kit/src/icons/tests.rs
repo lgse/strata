@@ -260,6 +260,23 @@ fn integration_category_icons_resolve_and_take_theme_tint() {
     }
 }
 
+#[test]
+fn custom_action_semantic_icons_resolve_and_take_theme_tint() {
+    let expected = [
+        (IconName::Key, "strata-key"),
+        (IconName::Printer, "strata-printer"),
+        (IconName::Monitor, "strata-monitor"),
+    ];
+    for (name, asset) in expected {
+        let icon = (lucide::SET.icon)(name);
+        assert_eq!(icon.name, asset);
+        assert!(
+            icon.body.contains("currentColor") && !names_its_colours(icon),
+            "{asset} must tint via currentColor"
+        );
+    }
+}
+
 fn lower_band_mass(icon: &Icon) -> (u32, u32) {
     const PX: u32 = 24;
     let size = PX as usize;

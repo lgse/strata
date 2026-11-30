@@ -250,6 +250,12 @@ icon_names! {
     Bug = "bug" => line!(r#"<rect x="5" y="5.5" width="6" height="7" rx="3"/><path d="M6 5.5V4M10 5.5V4M2.5 7.5H5M11 7.5h2.5M2.5 10.5H5M11 10.5h2.5"/>"#),
     /// License or legal terms.
     Scale = "scale" => line!(r#"<path d="M8 3v10M4 13h8M3 6h10M4 6l-1.5 3.5h3L4 6M12 6l-1.5 3.5h3L12 6"/>"#),
+    /// Key or credential.
+    Key = "key" => line!(r#"<circle cx="5.5" cy="10.5" r="2.5"/><path d="M7.5 8.5L13 3M11 5l1.5 1.5M9.5 6.5l1.5 1.5"/>"#),
+    /// Printer or printing action.
+    Printer = "printer" => line!(r#"<path d="M4.5 6V3h7v3"/><rect x="2.5" y="6" width="11" height="5" rx="1"/><path d="M4.5 9.5h7V13h-7z"/>"#),
+    /// Display or monitor.
+    Monitor = "monitor" => line!(r#"<rect x="2.5" y="3" width="11" height="7.5" rx="1"/><path d="M8 10.5V13M5.5 13h5"/>"#),
     /// Cloud services and cloud file providers.
     Cloud = "cloud" => line!(r#"<path d="M5 12h6.5a2.5 2.5 0 0 0 .4-5A4 4 0 0 0 4.3 6.2 2.8 2.8 0 0 0 5 12z"/>"#),
     /// Phones and nearby device integrations.

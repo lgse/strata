@@ -7,7 +7,7 @@ mod menu;
 mod shared;
 mod slots;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{cell::Cell, rc::Rc};
 

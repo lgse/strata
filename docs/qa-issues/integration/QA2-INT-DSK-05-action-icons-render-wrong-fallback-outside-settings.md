@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-05
 title: "Custom action icons `printer`, `scale`, `bug`, and `key` render wrong fallback glyphs outside Settings"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -54,3 +54,9 @@ When a custom action uses one of the bundled Lucide icons `printer`, `scale`, `b
 
 - Either add the four missing variants (`Printer`, `Scale`, `Bug`, `Key`) to `strata_kit::icons::IconName` (mapping them directly to `strata-printer`, `strata-scale`, `strata-bug`, `strata-key` so all `IconName`-accepting builders like `MenuEntry::icon`, `StrataDialog::icon`, and `JobRow` render the true glyph automatically), OR update those builders and all four callers to accept `&'static rune::Icon` via `action_icon_glyph(look, slug)`.
 - Add a unit test over `ACTION_ICON_SLUGS` asserting that every slug resolves to a distinct glyph whose `Icon::name` matches its expected `strata-<slug>` asset across both `action_icon` and `action_icon_glyph`.
+
+## Resolution
+
+- Added `IconName::Key`, `IconName::Printer`, and `IconName::Monitor` to `strata_kit::icons::IconName` and mapped them to `strata-key`, `strata-printer`, and `strata-monitor` in `crates/strata-kit/src/icons/lucide/semantic.rs` (`IconName::Bug`, `IconName::Scale`, `IconName::Code`, and `IconName::Globe` already existed and mapped to `strata-bug`, `strata-scale`, `strata-code-xml`, and `strata-globe`).
+- Updated `crates/strata-app/src/custom_actions/icons.rs` so every slug in `ACTION_ICON_SLUGS` maps directly to its exact `IconName` (`scale`, `bug`, `key`, `printer`, plus `code-xml`, `globe`, and `monitor` which previously resolved to `strata-file-code`, `strata-network`, and `strata-folder`) and unified `action_icon_glyph` to delegate to `look.icon(action_icon(slug))`.
+- Added unit and headless UI tests verifying all 24 `ACTION_ICON_SLUGS` resolve identically across `action_icon` and `action_icon_glyph` and render the exact Lucide glyph in the context menu, `"Run this action?"` confirmation dialog, Jobs dashboard, and Action Editor header.

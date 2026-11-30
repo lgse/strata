@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
-use rune::{Key, KeyEvent, Mods};
+use rune::{Icon, Key, KeyEvent, Mods, text::Facing};
 use strata_components::{
-    context_menu::MenuModel,
+    context_menu::{MenuIcon, MenuModel},
     contract::{EntryId, Rect},
     progress_dock::jobs::JobStatus,
 };
 use strata_core::{model::Location, storage::config_directory};
 use strata_desktop::keys::{Binding, Key as CatalogKey, Keymap, Map, bindings::*, use_keymap};
 use strata_fs::services::InvocationSource;
+use strata_kit::{
+    icons::{IconName, catppuccin, lucide},
+    look::Look,
+};
 
-use super::NumberedActions;
+use super::{
+    ACTION_ICON_SLUGS, NumberedActions, action_icon, action_icon_glyph, is_known_action_icon,
+};
 use crate::{
     host::offscreen::Offscreen,
     menus::{self, Request},
@@ -707,6 +713,270 @@ fn default_mode_columns_slot_shortcut_targets_focused_column_over_hovered_column
             assert_eq!(
                 std::fs::read_to_string(&slot_log).expect("slot log"),
                 expected
+            );
+        },
+    );
+}
+
+#[test]
+fn every_action_icon_slug_resolves_to_its_exact_lucide_asset() {
+    let sets = [lucide::SET, catppuccin::MOCHA, catppuccin::LATTE];
+    let mut distinct_names = BTreeSet::new();
+
+    for &slug in ACTION_ICON_SLUGS {
+        assert!(is_known_action_icon(slug), "{slug} should be known");
+        let semantic = action_icon(Some(slug));
+        assert!(
+            distinct_names.insert(semantic),
+            "{slug} collapsed onto duplicate IconName::{semantic:?}"
+        );
+        let expected_asset = format!("strata-{slug}");
+        for set in sets {
+            let mut look = Look::fallback(true);
+            look.icons = set;
+            let from_semantic = look.icon(semantic);
+            let from_glyph = action_icon_glyph(&look, Some(slug));
+            let from_named = look
+                .icon_named(&expected_asset)
+                .unwrap_or_else(|| panic!("{}: missing {expected_asset}", set.name));
+            assert_eq!(
+                from_semantic.name, expected_asset,
+                "{}: action_icon({slug:?}) resolved to {}",
+                set.name, from_semantic.name
+            );
+            assert!(
+                std::ptr::eq(from_semantic, from_glyph),
+                "{}: action_icon and action_icon_glyph diverge for {slug:?}",
+                set.name
+            );
+            assert!(
+                std::ptr::eq(from_semantic, from_named),
+                "{}: {slug:?} did not resolve to {expected_asset}",
+                set.name
+            );
+        }
+    }
+
+    assert_eq!(action_icon(None), IconName::Play);
+    assert_eq!(action_icon(Some("not-bundled")), IconName::Play);
+    let mut look = Look::fallback(true);
+    look.icons = lucide::SET;
+    assert_eq!(action_icon_glyph(&look, None).name, "strata-play");
+    assert_eq!(
+        action_icon_glyph(&look, Some("not-bundled")).name,
+        "strata-play"
+    );
+}
+
+fn icon_atlas_uv(host: &mut Offscreen, glyph: &'static Icon, size: f32) -> ([f32; 2], f32) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "icon sizes are small positive point values"
+    )]
+    let canvas = (size - 1.0 / 64.0).ceil().max(1.0) as u32;
+    let quad = host
+        .runtime()
+        .text
+        .icon_quad_sized(glyph, (canvas, size), [0.0, 0.0], Facing::Upright)
+        .expect("icon rasterizes into glyph atlas");
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "atlas UV y coordinate is non-negative"
+    )]
+    let page = (quad.uv[1] as u32) / rune::text::ATLAS_SIZE;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "atlas page offset fits exactly in f32"
+    )]
+    let uv = [
+        quad.uv[0],
+        quad.uv[1] - (page * rune::text::ATLAS_SIZE) as f32,
+    ];
+    #[expect(clippy::cast_precision_loss, reason = "atlas page index fits in f32")]
+    (uv, page as f32)
+}
+
+fn dialog_header_icon_rect(host: &Offscreen, dialog_key: &str) -> [f32; 4] {
+    let elements = host.elements();
+    let title_key = format!("{dialog_key}-title");
+    let title_el = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(title_key.as_str()))
+        .unwrap_or_else(|| panic!("missing dialog title {title_key:?}"));
+    let heading_id = title_el.parent.expect("title sits in dialog heading");
+    let header_id = elements
+        .get(heading_id)
+        .and_then(|el| el.parent)
+        .expect("heading sits in dialog header");
+    let icon_boxes: Vec<usize> = elements
+        .iter()
+        .enumerate()
+        .filter(|&(idx, el)| !el.exiting && el.parent == Some(header_id) && idx != heading_id)
+        .map(|(idx, _)| idx)
+        .collect();
+    let header_icons: Vec<_> = elements
+        .iter()
+        .filter(|el| {
+            !el.exiting
+                && el.role == "icon"
+                && el.parent.is_some_and(|parent| icon_boxes.contains(&parent))
+        })
+        .collect();
+    assert_eq!(
+        header_icons.len(),
+        1,
+        "{dialog_key}: expected one header icon"
+    );
+    header_icons[0].rect
+}
+
+pub(crate) fn assert_dialog_header_icon(
+    host: &mut Offscreen,
+    dialog_key: &str,
+    expected_asset: &str,
+    wrong_asset: &str,
+) {
+    let icon_rect = dialog_header_icon_rect(host, dialog_key);
+    let size = icon_rect[2].min(icon_rect[3]);
+    let expected = host
+        .app()
+        .look
+        .icon_named(expected_asset)
+        .unwrap_or_else(|| panic!("missing {expected_asset}"));
+    let wrong = host
+        .app()
+        .look
+        .icon_named(wrong_asset)
+        .unwrap_or_else(|| panic!("missing {wrong_asset}"));
+    let want_uv = icon_atlas_uv(host, expected, size);
+    let wrong_uv = icon_atlas_uv(host, wrong, size);
+    assert_ne!(
+        want_uv, wrong_uv,
+        "{expected_asset} and {wrong_asset} must occupy distinct atlas slots"
+    );
+
+    let matches_uv = |uv: [f32; 4], page: f32, target: ([f32; 2], f32)| -> bool {
+        (uv[0] - target.0[0]).abs() < 0.5
+            && (uv[1] - target.0[1]).abs() < 0.5
+            && (page - target.1).abs() < 0.5
+    };
+    let in_icon_box = |rect: [f32; 4]| -> bool {
+        (rect[0] - icon_rect[0]).abs() <= 1.5 && (rect[1] - icon_rect[1]).abs() <= 1.5
+    };
+    let instances = &host.runtime().instances;
+    let painted_expected = instances
+        .iter()
+        .any(|inst| in_icon_box(inst.rect) && matches_uv(inst.uv, inst.params[0], want_uv));
+    let painted_wrong = instances
+        .iter()
+        .any(|inst| in_icon_box(inst.rect) && matches_uv(inst.uv, inst.params[0], wrong_uv));
+    assert!(
+        painted_expected && !painted_wrong,
+        "{dialog_key}: expected header icon {expected_asset}, not {wrong_asset} (expected={painted_expected}, wrong={painted_wrong})"
+    );
+}
+
+#[test]
+fn action_icons_render_exact_glyph_in_menu_confirm_dialog_and_jobs() {
+    hosted(
+        MODULE,
+        "action_icons_render_exact_glyph_in_menu_confirm_dialog_and_jobs",
+        |mut host| {
+            let cases = [
+                ("act-printer", "Printer Mark", "printer", true),
+                ("act-scale", "Scale Check", "scale", false),
+                ("act-bug", "Bug Hunt", "bug", false),
+                ("act-key", "Key Sign", "key", false),
+                ("act-code-xml", "Xml Lint", "code-xml", false),
+                ("act-globe", "Globe Fetch", "globe", false),
+                ("act-monitor", "Monitor Preview", "monitor", false),
+            ];
+            for (id, name, slug, confirm) in cases {
+                let manifest = format!(
+                    "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\nicon = \"{slug}\"\nmenu = \"top\"\n\
+                     [when]\nextensions = [\"txt\"]\n\
+                     [run]\nruntime = \"command\"\nprogram = \"/bin/true\"\nconfirm = {confirm}\nargs = [\"{{paths}}\"]\n"
+                );
+                write_action(id, &manifest);
+            }
+
+            let folder = folder_of(&["todo.txt"]);
+            open_folder(&mut host, folder.path());
+            assert!(
+                host.run_until(PATIENCE, |h| catalog_len(h) == cases.len()),
+                "all custom actions loaded"
+            );
+
+            let id = entry_id(&host, folder.path(), "todo.txt");
+            open_entry_menu(&mut host, id);
+            let model = host
+                .app()
+                .menu
+                .state
+                .model()
+                .expect("open menu model")
+                .clone();
+            let section = custom_section(&model).expect("custom section present");
+            for (_, name, slug, _) in cases {
+                let item = section
+                    .items
+                    .iter()
+                    .find(|item| item.label == name)
+                    .unwrap_or_else(|| panic!("menu missing {name}"));
+                let Some(MenuIcon::Named(icon_name)) = item.icon else {
+                    panic!("{name} menu item missing named icon");
+                };
+                assert_eq!(
+                    host.app().look.icon(icon_name).name,
+                    format!("strata-{slug}"),
+                    "context menu item {name} should render strata-{slug}"
+                );
+            }
+
+            // Activate the printer action: confirm dialog header paints strata-printer, not strata-play.
+            let printer_action = section
+                .items
+                .iter()
+                .find(|item| item.label == "Printer Mark")
+                .expect("Printer Mark menu item")
+                .action
+                .clone();
+            host.runtime().update(|app, _| {
+                app.menu.state.close();
+                super::activate_menu_action(app, &printer_action);
+            });
+            while host.turn() {}
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().custom_actions.confirm_open),
+                "confirmation dialog opens"
+            );
+            while host.turn() {}
+            let confirm_key = format!(
+                "custom-action-confirm-{}",
+                host.app().custom_actions.confirm_generation
+            );
+            assert_dialog_header_icon(&mut host, &confirm_key, "strata-printer", "strata-play");
+
+            // Confirming the action populates a Jobs row with strata-printer.
+            assert!(host.run_until(PATIENCE, |h| focused(&h.tree(), "Run")));
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| !h.app().custom_actions.job_rows.is_empty()),
+                "Jobs row created"
+            );
+            let row = &host.app().custom_actions.job_rows[0];
+            assert_eq!(
+                host.app().look.icon(row.icon).name,
+                "strata-printer",
+                "Jobs row should resolve to strata-printer"
             );
         },
     );
