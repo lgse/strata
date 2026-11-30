@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-03
 title: "Integrations catalog 320 px column floor ignores text_size, crushing cards into unreadable vertical ribbons at text_size=24"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass2
@@ -74,3 +74,10 @@ The Settings → Integrations catalog grid calculates its column count using a f
 1. Expose the active text scale (or a `logical_content_width()` method dividing `content_width()` by `scale`) on `ResponsiveLayout` in `crates/strata-app/src/settings_dialog/responsive.rs` (also factoring in `LookParams.text_scale` once `SET-01` lands).
 2. In `crates/strata-app/src/settings_dialog/integrations/catalog.rs:67-77`, compute `fit` against `MIN_COLUMN_WIDTH * scale` (or `layout.logical_content_width() / MIN_COLUMN_WIDTH`), and compute per-card stacking in `catalog_card` from the actual card width (`card_width / scale < NARROW_CARD_THRESHOLD`) rather than dialog-wide `layout.narrow_controls`.
 3. Add a unit test in `crates/strata-app/src/settings_dialog/integrations/tests.rs` asserting `grid_columns` drops to 1–2 columns at `text_size=24` and `1200×760` and that card copy maintains a reasonable minimum width.
+
+## Resolution
+
+- Exposed the active combined typography `scale` factor on `ResponsiveLayout` in `crates/strata-app/src/settings_dialog/responsive.rs`.
+- Updated `grid_columns` in `crates/strata-app/src/settings_dialog/integrations/catalog.rs` to scale `MIN_COLUMN_WIDTH` by `layout.scale.max(1.0)`, dropping a `1200×760` catalog grid from 3 squeezed columns to 1 full-width column at `text_size=24` while preserving 2 columns at normal desktop text sizes (`13–14 px`).
+- Replaced the dialog-wide `layout.narrow_controls` check in `catalog_card` with per-card `card_stacks_action(layout, cols)`, stacking the card's trailing action below copy whenever the individual card width drops below `NARROW_CARD_WIDTH * layout.scale.max(1.0)`.
+- Added unit and live offscreen rendering tests in `crates/strata-app/src/settings_dialog/integrations/tests.rs`.

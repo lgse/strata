@@ -23,7 +23,14 @@ use crate::{
 
 const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: f32 = 320.0;
+const NARROW_CARD_WIDTH: f32 = 360.0;
 const GRID_GAP: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+struct CardLayout {
+    compact: bool,
+    stacked: bool,
+}
 
 pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLayout) -> Vec<El> {
     let look = &app.look;
@@ -38,9 +45,13 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
         .collect();
     if !shown.is_empty() {
         let cols = grid_columns(layout, shown.len());
+        let card = CardLayout {
+            compact: layout.compact_content,
+            stacked: card_stacks_action(layout, cols),
+        };
         let cards: Vec<El> = shown
             .into_iter()
-            .map(|row| catalog_card(look, state, row, layout))
+            .map(|row| catalog_card(look, state, row, card))
             .collect();
         items.push(
             el().key("integrations-catalog-grid")
@@ -64,16 +75,24 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
     items
 }
 
-fn grid_columns(layout: ResponsiveLayout, shown: usize) -> usize {
+pub(super) fn grid_columns(layout: ResponsiveLayout, shown: usize) -> usize {
     let content_w = layout.content_width();
+    let min_col = MIN_COLUMN_WIDTH * layout.scale.max(1.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "positive column count clamped to 1..=3"
     )]
-    let fit = (((content_w + GRID_GAP) / (MIN_COLUMN_WIDTH + GRID_GAP)).floor() as usize)
-        .clamp(1, MAX_COLUMNS);
+    let fit =
+        (((content_w + GRID_GAP) / (min_col + GRID_GAP)).floor() as usize).clamp(1, MAX_COLUMNS);
     fit.min(shown.max(1))
+}
+
+pub(super) fn card_stacks_action(layout: ResponsiveLayout, cols: usize) -> bool {
+    let cols = f32::from(u16::try_from(cols.max(1)).unwrap_or(u16::MAX));
+    let gaps = GRID_GAP * (cols - 1.0);
+    let card_w = ((layout.content_width() - gaps) / cols).max(0.0);
+    card_w < NARROW_CARD_WIDTH * layout.scale.max(1.0)
 }
 
 fn category_filters(look: &Look, state: &IntegrationsState) -> Option<El> {
@@ -162,12 +181,12 @@ fn catalog_card(
     look: &Look,
     state: &IntegrationsState,
     row_data: &CatalogRow,
-    layout: ResponsiveLayout,
+    card: CardLayout,
 ) -> El {
     let entry = &row_data.entry;
     let kit = &look.kit;
     let c = &kit.c;
-    let compact = layout.compact_content;
+    let compact = card.compact;
     let pad = if compact { 10.0 } else { 18.0 };
     let name = tr(&entry.name);
     let mut copy = col()
@@ -191,7 +210,7 @@ fn catalog_card(
     }
     let trailing = card_trailing(look, state, row_data, &name);
     let logo = logo_tile(look, row_data.logo.as_ref(), entry.category);
-    let body = catalog_card_body(look, (logo, copy, trailing), (pad, layout.narrow_controls));
+    let body = catalog_card_body(look, (logo, copy, trailing), (pad, card.stacked));
     col()
         .key(format!("integration-{}-card", entry.id))
         .w_full()

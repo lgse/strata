@@ -15,16 +15,23 @@ use std::{
 use rune::{Key, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
-use strata_desktop::services::{
-    integration_catalog::{Entry, RequirementResult, parse},
-    package_manager::PackageManager,
+use strata_desktop::{
+    services::{
+        integration_catalog::{Entry, RequirementResult, parse},
+        package_manager::PackageManager,
+    },
+    settings::TextSize,
 };
 
-use super::{Checker, Source};
+use super::{Checker, Source, catalog};
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
-    settings_dialog::tests::{click, has_state, press},
+    settings_dialog::{
+        responsive::ResponsiveLayout,
+        tests::{click, has_state, node_bounds, press, resize_window},
+    },
+    shell,
     test_support::{
         PATIENCE, hosted,
         view::{self, idle},
@@ -1192,6 +1199,179 @@ fn stray_files_and_symlinks_in_providers_are_ignored_in_installed_list() {
                         .is_some_and(|node| has_state(node, "checked"))
             }));
             assert!(!root.join("handmade/disabled").exists());
+        },
+    );
+}
+
+fn card_bounds(tree: &Value, id: &str) -> [f32; 4] {
+    node_bounds(tree, &format!("integration-{id}-card")).expect("catalog card bounds")
+}
+
+fn label_bounds(node: &Value, expected_name: &str) -> [f32; 4] {
+    let found = view::all(node, &|n| n["name"] == expected_name)
+        .into_iter()
+        .next()
+        .expect("card label");
+    let b = &found["bounds"];
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    [
+        b[0].as_f64().expect("x") as f32,
+        b[1].as_f64().expect("y") as f32,
+        b[2].as_f64().expect("w") as f32,
+        b[3].as_f64().expect("h") as f32,
+    ]
+}
+
+fn set_text_size(host: &mut Offscreen, pixels: u32) {
+    host.runtime().update(move |app, tx| {
+        shell::saved(app).change(|s| s.text_size = TextSize::new(pixels));
+        shell::follow_look_tx(app, tx);
+    });
+    idle(host);
+}
+
+#[test]
+fn catalog_grid_columns_and_card_stacking_scale_with_text_size() {
+    let margin = 24.0;
+
+    // Default desktop text sizes at 1200 px keep a 2-column grid with inline Install actions.
+    for size in [TextSize::DEFAULT, TextSize::new(14)] {
+        let layout = ResponsiveLayout::from_dimensions(Some(1200), margin, size, 1.0);
+        let cols = catalog::grid_columns(layout, 4);
+        assert_eq!(cols, 2, "normal desktop {size:?} keeps 2 columns");
+        assert!(
+            !catalog::card_stacks_action(layout, cols),
+            "normal desktop {size:?} keeps card action inline"
+        );
+    }
+
+    // Small text never shrinks the column floor below MIN_COLUMN_WIDTH into 3 cramped columns.
+    let small = ResponsiveLayout::from_dimensions(Some(1200), margin, TextSize::new(8), 1.0);
+    assert_eq!(catalog::grid_columns(small, 4), 2);
+
+    // At text_size=24 in 1200 px, compact_nav opens the rail, but scaled columns drop to 1
+    // instead of squeezing 3 narrow ribbons across the dialog.
+    let large = ResponsiveLayout::from_dimensions(Some(1200), margin, TextSize::new(24), 1.0);
+    assert!(large.compact_nav);
+    assert!(!large.narrow_controls);
+    let large_cols = catalog::grid_columns(large, 4);
+    assert_eq!(large_cols, 1);
+    assert!(!catalog::card_stacks_action(large, large_cols));
+
+    // At 1.5x desktop text_scale or text_size=20 in 1200 px, 2 columns fit and individual cards
+    // are narrow enough in scaled units to stack their action button even while dialog-wide
+    // narrow_controls remains false.
+    for (size, desktop_scale) in [(TextSize::DEFAULT, 1.5), (TextSize::new(20), 1.0)] {
+        let scaled = ResponsiveLayout::from_dimensions(Some(1200), margin, size, desktop_scale);
+        assert!(!scaled.narrow_controls);
+        let cols = catalog::grid_columns(scaled, 4);
+        assert_eq!(cols, 2);
+        assert!(
+            catalog::card_stacks_action(scaled, cols),
+            "narrow scaled card stacks action independently of dialog narrow_controls"
+        );
+    }
+
+    // At 800 px and default text size, 2 side-by-side cards stack their action, while filtering
+    // down to a single full-width card keeps its action inline.
+    let compact = ResponsiveLayout::from_dimensions(Some(800), margin, TextSize::DEFAULT, 1.0);
+    assert!(!compact.narrow_controls);
+    assert_eq!(catalog::grid_columns(compact, 4), 2);
+    assert!(catalog::card_stacks_action(compact, 2));
+    assert_eq!(catalog::grid_columns(compact, 1), 1);
+    assert!(!catalog::card_stacks_action(compact, 1));
+}
+
+#[test]
+fn catalog_grid_reflows_columns_and_stacks_card_actions_live() {
+    hosted(
+        MODULE,
+        "catalog_grid_reflows_columns_and_stacks_card_actions_live",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            let catalog_entries = vec![
+                entry("alpha", "Alpha Cloud", "cloud", b"#!/bin/sh\ncat\n"),
+                entry("beta", "Beta Sync", "devices", b"#!/bin/sh\ncat\n"),
+                entry("gamma", "Gamma Drive", "cloud", b"#!/bin/sh\ncat\n"),
+                entry("delta", "Delta Share", "other", b"#!/bin/sh\ncat\n"),
+            ];
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new(move || catalog_entries.clone()),
+                root: Some(root),
+                check: Arc::new(|_| Vec::new()),
+                detect_manager: Arc::new(|| None),
+                reload: Some(Rc::new(|_| {})),
+                open_folder: None,
+            };
+
+            resize_window(&mut host, (1200.0, 760.0));
+            set_text_size(&mut host, 14);
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                let tree = h.tree();
+                find_by_key(&tree, "integration-alpha-card").is_some()
+                    && find_by_key(&tree, "integration-delta-card").is_some()
+            }));
+            idle(&mut host);
+
+            // At text_size=14 in 1200x760: 2 columns (alpha + beta share row 1, gamma on row 2)
+            // and the Install button sits inline beside copy rather than stacked below it.
+            let tree = host.tree();
+            let alpha = card_bounds(&tree, "alpha");
+            let beta = card_bounds(&tree, "beta");
+            let gamma = card_bounds(&tree, "gamma");
+            assert!(
+                (alpha[1] - beta[1]).abs() < 1.0 && beta[0] > alpha[0],
+                "text_size=14 places first two cards side-by-side in row 1"
+            );
+            assert!(
+                gamma[1] > alpha[1] && (gamma[0] - alpha[0]).abs() < 1.0,
+                "text_size=14 wraps third card to row 2 in column 1"
+            );
+            let alpha_node = find_by_key(&tree, "integration-alpha-card").expect("alpha card");
+            let desc = label_bounds(alpha_node, "Share links for Alpha Cloud.");
+            let install =
+                node_bounds(&tree, "integration-alpha-install").expect("alpha install bounds");
+            assert!(
+                install[0] >= desc[0] + desc[2] && install[1] < desc[1] + desc[3],
+                "text_size=14 keeps Install button inline to the right of card copy"
+            );
+
+            // Switching live to text_size=24 drops the grid to a single column instead of 3.
+            set_text_size(&mut host, 24);
+            let tree = host.tree();
+            let alpha = card_bounds(&tree, "alpha");
+            let beta = card_bounds(&tree, "beta");
+            let gamma = card_bounds(&tree, "gamma");
+            assert!(
+                (alpha[0] - beta[0]).abs() < 1.0
+                    && (beta[0] - gamma[0]).abs() < 1.0
+                    && beta[1] > alpha[1]
+                    && gamma[1] > beta[1],
+                "text_size=24 reflows catalog into a single vertical column"
+            );
+
+            // At text_size=20 in 1200x760, dialog narrow_controls is still false and 2 columns fit,
+            // yet each card stacks its Install button below copy to preserve readable copy width.
+            set_text_size(&mut host, 20);
+            assert!(!ResponsiveLayout::for_app(host.app()).narrow_controls);
+            let tree = host.tree();
+            let alpha = card_bounds(&tree, "alpha");
+            let beta = card_bounds(&tree, "beta");
+            let gamma = card_bounds(&tree, "gamma");
+            assert!(
+                (alpha[1] - beta[1]).abs() < 1.0 && beta[0] > alpha[0] && gamma[1] > alpha[1],
+                "text_size=20 keeps 2 columns across 1200x760"
+            );
+            let alpha_node = find_by_key(&tree, "integration-alpha-card").expect("alpha card");
+            let desc = label_bounds(alpha_node, "Share links for Alpha Cloud.");
+            let install =
+                node_bounds(&tree, "integration-alpha-install").expect("alpha install bounds");
+            assert!(
+                install[1] >= desc[1] + desc[3],
+                "narrow scaled card stacks Install button below card copy"
+            );
         },
     );
 }
