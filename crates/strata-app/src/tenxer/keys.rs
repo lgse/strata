@@ -23,6 +23,8 @@ pub(super) fn reads_press(press: &KeyPress) -> bool {
     !press.is_modifier() && !press.is_void()
 }
 
+const HEADER_FIRST: &str = "header-sidebar-toggle";
+
 pub(super) const COMMANDS: &[Action<App>] = &[
     Action::new("tenxer-entry", bookmarks::on_entry_key).keys(&[Keys {
         stage: Stage::Entry,
@@ -52,12 +54,56 @@ pub(super) const COMMANDS: &[Action<App>] = &[
         reads: Reads::Press(reads_press),
         when: tenxer_active,
     }]),
+    Action::new("tenxer-tab-next", tenxer_tab_next)
+        .command(FOCUS_NEXT)
+        .keys(&[Keys::at(
+            Stage::FocusNavigation,
+            &[FOCUS_NEXT.ignoring(Modifiers::empty())],
+        )
+        .when(in_tenxer_browser_tab)]),
+    Action::new("tenxer-tab-previous", tenxer_tab_previous)
+        .command(FOCUS_PREVIOUS)
+        .keys(&[Keys::at(
+            Stage::FocusNavigation,
+            &[FOCUS_PREVIOUS.ignoring(Modifiers::empty())],
+        )
+        .when(in_tenxer_browser_tab)]),
     Action::new("tenxer-swallow-typing", swallow_unclaimed_typing).keys(&[Keys {
         stage: Stage::ItemNavigation,
         reads: Reads::Press(claims_file_list_typing),
         when: in_tenxer_listing,
     }]),
 ];
+
+fn in_tenxer_browser_tab(app: &App, at: &Situation) -> bool {
+    !app.chooser.is_active()
+        && shell::preferences(app).tenxer_mode
+        && at.holds().is_none()
+        && !at.within("preview")
+}
+
+fn tenxer_tab_next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    tenxer_tab_step(app, true, tx);
+    Outcome::Ran
+}
+
+fn tenxer_tab_previous(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    tenxer_tab_step(app, false, tx);
+    Outcome::Ran
+}
+
+fn tenxer_tab_step(app: &mut App, forward: bool, tx: &mut Tx) {
+    let at = Situation::of(app, tx);
+    if at.in_view() {
+        if forward {
+            tx.focus(HEADER_FIRST, true);
+        }
+        return;
+    }
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
 
 fn outside_modal(_: &App, at: &Situation) -> bool {
     !matches!(at.holds(), Some(Holds::Modal { .. }))

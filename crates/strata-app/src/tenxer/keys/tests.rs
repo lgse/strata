@@ -1054,3 +1054,177 @@ fn search_hits_swallow_paging_and_invert_in_icons() {
         "search_hits_swallow_paging_and_invert_in_icons",
     );
 }
+
+fn assert_tenxer_tab_round_trip(mode: &'static str, view_key: &'static str, name: &str) {
+    hosted_after(
+        MODULE,
+        name,
+        move || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            let saved = format!(
+                "browser_mode = \"{mode}\"\ntenxer_mode = true\nsingle_click_previews = false\n"
+            );
+            std::fs::write(file, saved).expect("settings");
+        },
+        |mut host| {
+            let (_root, sub) = open_nested_folder(&mut host);
+            let sub_location = Location::local(&sub);
+            assert!(host.run_until(PATIENCE, |h| has_key(h, "header-sidebar-toggle")));
+            assert!(has_key(&host, "footer-shortcuts"));
+
+            focus_key(&mut host, view_key);
+            assert_eq!(focused_key(&host).as_deref(), Some(view_key));
+
+            // One `Tab` from the file listing focuses the window header, never `footer-shortcuts`.
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some("header-sidebar-toggle"),
+                "{mode}: first Tab from listing must land in group#header, not footer-shortcuts"
+            );
+            assert_eq!(
+                host.app().browser().focused_item().map(|(_, pos, _)| pos),
+                Some(0)
+            );
+
+            // `h` from that focused header control returns to the listing without moving up or stepping.
+            tap(&mut host, char_key("h"), Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some(view_key));
+            assert_eq!(
+                host.app().browser().focused_item().map(|(_, pos, _)| pos),
+                Some(0)
+            );
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(sub_location.clone())
+            );
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+
+            // `Tab` then `j` returns to the listing without stepping the cursor down.
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some("header-sidebar-toggle"));
+            tap(&mut host, char_key("j"), Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some(view_key));
+            assert_eq!(
+                host.app().browser().focused_item().map(|(_, pos, _)| pos),
+                Some(0)
+            );
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(sub_location.clone())
+            );
+            assert_eq!(host.app().sidebar.step(), Step::Full);
+
+            // `Shift+Tab` from the file listing stays on the file listing.
+            tap(&mut host, Key::Tab, shift());
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some(view_key),
+                "{mode}: Shift+Tab from listing must keep focus in the listing"
+            );
+
+            // `Tab` from the header or from `footer-shortcuts` returns directly to the listing.
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some("header-sidebar-toggle"));
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some(view_key));
+
+            focus_key(&mut host, "footer-shortcuts");
+            assert_eq!(focused_key(&host).as_deref(), Some("footer-shortcuts"));
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some(view_key),
+                "{mode}: Tab from footer-shortcuts must return to the listing"
+            );
+
+            // `F1` still opens and closes the shortcut reference cleanly.
+            tap(&mut host, Key::Function(1), Mods::default());
+            assert!(host.app().shortcuts.reference.is_open());
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().shortcuts.reference.is_open());
+        },
+    );
+}
+
+#[test]
+fn tab_from_listing_focuses_header_not_footer_in_columns() {
+    assert_tenxer_tab_round_trip(
+        "columns",
+        crate::columns::VIEW,
+        "tab_from_listing_focuses_header_not_footer_in_columns",
+    );
+}
+
+#[test]
+fn tab_from_listing_focuses_header_not_footer_in_list() {
+    assert_tenxer_tab_round_trip(
+        "list",
+        crate::list::VIEW,
+        "tab_from_listing_focuses_header_not_footer_in_list",
+    );
+}
+
+#[test]
+fn tab_from_listing_focuses_header_not_footer_in_icons() {
+    assert_tenxer_tab_round_trip(
+        "icons",
+        crate::icons::VIEW,
+        "tab_from_listing_focuses_header_not_footer_in_icons",
+    );
+}
+
+#[test]
+fn tab_with_open_preview_focuses_header_from_listing_and_stays_inside_focused_preview() {
+    hosted_after(
+        MODULE,
+        "tab_with_open_preview_focuses_header_from_listing_and_stays_inside_focused_preview",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("config folder")).expect("config dir");
+            std::fs::write(
+                file,
+                "browser_mode = \"columns\"\ntenxer_mode = true\nsingle_click_previews = false\n",
+            )
+            .expect("settings");
+        },
+        |mut host| {
+            let (_root, _sub) = open_nested_folder(&mut host);
+            focus_key(&mut host, crate::columns::VIEW);
+
+            // Open preview without leaving the listing (`i`).
+            tap(&mut host, char_key("i"), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| crate::preview::is_open(h.app())));
+            assert_eq!(focused_key(&host).as_deref(), Some(crate::columns::VIEW));
+
+            // Pressing `Tab` from the listing with preview open still focuses `header-sidebar-toggle`.
+            tap(&mut host, Key::Tab, Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some("header-sidebar-toggle"));
+
+            // Return to listing, enter preview via `l`, and confirm `Tab` moves inside preview rather
+            // than snapping back to the listing, while `Shift+Tab` returns to the listing.
+            tap(&mut host, char_key("h"), Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some(crate::columns::VIEW));
+            tap(&mut host, char_key("l"), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                focused_key(h)
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("preview"))
+            }));
+            tap(&mut host, Key::Tab, Mods::default());
+            assert!(
+                focused_key(&host)
+                    .as_deref()
+                    .is_some_and(|key| key != crate::columns::VIEW),
+                "Tab inside focused preview must not jump straight back to the listing"
+            );
+            focus_key(&mut host, "preview-code");
+            tap(&mut host, Key::Tab, shift());
+            assert!(host.run_until(PATIENCE, |h| {
+                focused_key(h).as_deref() == Some(crate::columns::VIEW)
+            }));
+            assert!(crate::preview::is_open(host.app()));
+        },
+    );
+}

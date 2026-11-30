@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-05
 title: "Tab from the file list in 10xer mode focuses footer F1 Shortcuts instead of the window header"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -54,3 +54,13 @@ Pressing `Tab` once from the file listing in 10xer mode moves keyboard focus to 
 - In `crates/strata-app/src/tenxer/keys.rs` (inside `listing_keys` or `tenxer_stage`), handle `FOCUS_NEXT` (`Tab`) when `at.in_view()` in a browser window (non-chooser; chooser Tab cycle is tracked separately in `INT-DSK-12`) to move focus directly to the first focusable header control (`header-sidebar-toggle` / `shell::header_first(app)`), or keep `F1 Shortcuts` reachable via `F1` / `Shift+Tab` / dedicated focus order matching `main`.
 - Pair with `INT-10X-12` so `h`/`j` from header controls (and from `F1 Shortcuts` if ever focused) cleanly returns focus to the listing without executing a listing navigation step.
 - Add an offscreen test pressing `Tab` once from the file list in 10xer mode and asserting focus lands in `group#header`.
+
+## Resolution
+
+Added `FOCUS_NEXT` and `FOCUS_PREVIOUS` handlers (`tenxer-tab-next` / `tenxer-tab-previous`) at `Stage::FocusNavigation` in `crates/strata-app/src/tenxer/keys.rs` for non-chooser browser windows in 10xer mode, matching `main`'s `tenxer_pane_focus`:
+
+- Pressing `Tab` (`FOCUS_NEXT`) from the file listing focuses `header-sidebar-toggle` directly instead of landing on `footer-shortcuts`.
+- Pressing `Shift+Tab` (`FOCUS_PREVIOUS`) from the file listing keeps focus on the file listing.
+- Pressing `Tab` or `Shift+Tab` from surrounding chrome (header, `footer-shortcuts`, sidebar) returns focus to the active file listing.
+- Preview drawer focus, chooser Tab cycling, text fields/prompts/modals/popovers, and default mode remain unchanged, and `F1 Shortcuts` stays reachable via `F1` and pointer click.
+- Added offscreen regression tests in `crates/strata-app/src/tenxer/keys/tests.rs` covering Columns, List, Icons, `h`/`j` return from the header without stepping the cursor, `footer-shortcuts` return, and open-preview behavior.
