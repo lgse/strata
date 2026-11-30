@@ -346,7 +346,8 @@ impl Demo {
 
     /// The suggestions for `text`, delivered at once (a scene's).
     fn fill(&mut self, text: &str) {
-        let polled = self.bar.begin_edit(text);
+        let _ = self.bar.begin_edit(text);
+        let polled = self.bar.request_completion();
         for intent in polled.intents {
             if let LocationIntent::Complete(q) = intent {
                 let (found, _) = suggest(&q.text, &self.cwd);

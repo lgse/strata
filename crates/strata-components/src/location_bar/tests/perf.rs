@@ -93,7 +93,8 @@ fn measure(n: usize) -> Figures {
     let mut rt = Runtime::new(host, view, (900.0, 600.0), Env::new(false, 2.0));
     rt.frame(0.0);
     rt.update(|h, _| {
-        let polled = h.bar.begin_edit("~/");
+        let _ = h.bar.begin_edit("~/");
+        let polled = h.bar.request_completion();
         for i in polled.intents {
             if let LocationIntent::Complete(q) = i {
                 h.last = Some(q);

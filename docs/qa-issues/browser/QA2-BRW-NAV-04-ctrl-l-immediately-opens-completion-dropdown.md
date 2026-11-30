@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-04
 title: "Pressing `Ctrl+L` immediately pops up the path-completion dropdown before any typing"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -55,3 +55,9 @@ Immediately upon pressing `Ctrl+L` (with the current path fully selected and zer
 1. Remove the `out.merge(self.edited())` calls from `LocationBarState::begin_edit` in `crates/strata-components/src/location_bar/state.rs:196-216` so opening or re-focusing the location bar clears any stale completion state without firing `LocationIntent::Complete`.
 2. Keep completion triggered on subsequent user text edits and explicit completion keys (`Tab` / `Shift+Tab` / `Down`).
 3. Add a test in `crates/strata-app/src/location/completion/tests.rs` asserting that pressing `Ctrl+L` does not open `#location-suggestions` until text is edited or completion is requested.
+
+## Resolution
+
+- Removed the unconditional `self.edited()` calls from `LocationBarState::begin_edit` and cleared any stale completion state in both initial-open and re-select (`Ctrl+L` while editing) paths.
+- Added `LocationBarState::request_completion` for explicit gallery/perf scene setup, leaving runtime completion triggered by text edits and explicit `Down` / `Tab` requests.
+- Added component and offscreen-host regression tests covering `Ctrl+L`, clicking empty breadcrumb space, subsequent edits (`/` and `Backspace`), and immediate `Down` / `Tab` completion.

@@ -400,3 +400,174 @@ fn rebound_complete_key_is_honored_and_plain_printable_keys_stay_typed() {
         assert_eq!(host.app().location.state.edit.text, format!("{base}/djk"));
     });
 }
+
+fn open_folder_with_subfolders(host: &mut Offscreen, subfolders: &[&str]) -> tempfile::TempDir {
+    let folder = folder_of(&["one.txt"]);
+    for name in subfolders {
+        fs::create_dir(folder.path().join(name)).expect("a folder");
+    }
+    host.app().open(Location::local(folder.path()));
+    let named = host.run_until(PATIENCE, |host| host.app().location.shown.is_some());
+    assert!(named, "the bar named the folder");
+    idle(host);
+    folder
+}
+
+fn has_suggestions_listbox(host: &mut Offscreen) -> bool {
+    host.runtime()
+        .elements()
+        .iter()
+        .any(|element| !element.exiting && element.key.as_deref() == Some("location-suggestions"))
+}
+
+fn click_element(host: &mut Offscreen, key: &str) {
+    let elements = host.runtime().elements();
+    let target = elements
+        .iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is drawn"));
+    let [x, y, w, h] = target.visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    idle(host);
+    host.runtime().pointer_down(cx, cy);
+    host.turn();
+    host.runtime().pointer_up(cx, cy);
+    idle(host);
+}
+
+fn settle_completions(host: &mut Offscreen) {
+    for _ in 0..10 {
+        idle(host);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    idle(host);
+}
+
+#[test]
+fn ctrl_l_and_empty_crumb_click_keep_suggestions_closed_until_edit() {
+    let name = "ctrl_l_and_empty_crumb_click_keep_suggestions_closed_until_edit";
+    hosted(MODULE, name, |mut host| {
+        let folder = open_folder_with_subfolders(&mut host, &["documents", "downloads"]);
+        let path = folder.path().display().to_string();
+        let ctrl = Mods {
+            ctrl: true,
+            cmd: true,
+            ..Mods::default()
+        };
+
+        // Ctrl+L focuses and selects the current path without opening suggestions.
+        press_mods(&mut host, Key::Command('l'), ctrl);
+        settle_completions(&mut host);
+        let state = &host.app().location.state;
+        assert!(state.entry_focused(), "Ctrl+L focused the location entry");
+        assert_eq!(state.edit.text, path);
+        assert_eq!(state.edit.range(), (0, path.len()));
+        assert!(
+            !state.suggestions_open(),
+            "Ctrl+L must not open suggestions"
+        );
+        assert!(state.suggestions().is_empty());
+        assert!(!has_suggestions_listbox(&mut host));
+
+        // Clicking empty breadcrumb space also opens the entry without suggestions.
+        press(&mut host, Key::Escape);
+        assert!(!host.app().location.state.editing());
+        click_element(&mut host, "location-crumbs-space");
+        settle_completions(&mut host);
+        let state = &host.app().location.state;
+        assert!(state.entry_focused());
+        assert_eq!(state.edit.text, path);
+        assert_eq!(state.edit.range(), (0, path.len()));
+        assert!(!state.suggestions_open());
+        assert!(state.suggestions().is_empty());
+        assert!(!has_suggestions_listbox(&mut host));
+
+        // Moving the caret without editing keeps suggestions closed; typing '/' opens them.
+        press(&mut host, Key::Right);
+        settle_completions(&mut host);
+        assert!(!host.app().location.state.suggestions_open());
+        press(&mut host, Key::Text("/".into()));
+        assert!(
+            host.run_until(PATIENCE, |host| {
+                host.app().location.state.suggestions_open()
+                    && suggested(host) == ["documents/", "downloads/"]
+            }),
+            "typing '/' opens suggestions: {:?}",
+            suggested(&host)
+        );
+        assert!(has_suggestions_listbox(&mut host));
+
+        // Pressing Ctrl+L again while editing keeps the text selected and closes suggestions.
+        press_mods(&mut host, Key::Command('l'), ctrl);
+        settle_completions(&mut host);
+        let expected = format!("{path}/");
+        let state = &host.app().location.state;
+        assert_eq!(state.edit.text, expected);
+        assert_eq!(state.edit.range(), (0, expected.len()));
+        assert!(!state.suggestions_open());
+        assert!(!has_suggestions_listbox(&mut host));
+
+        // Deleting text with Backspace edits the field and opens suggestions for current dir.
+        press(&mut host, Key::Backspace);
+        assert!(
+            host.run_until(PATIENCE, |host| {
+                host.app().location.state.suggestions_open()
+                    && suggested(host) == ["documents/", "downloads/"]
+            }),
+            "deleting text triggers completion: {:?}",
+            suggested(&host)
+        );
+    });
+}
+
+#[test]
+fn down_and_tab_invoke_completion_immediately_after_ctrl_l() {
+    let name = "down_and_tab_invoke_completion_immediately_after_ctrl_l";
+    hosted(MODULE, name, |mut host| {
+        let folder = open_folder_with_subfolders(&mut host, &["documents", "downloads"]);
+        let path = folder.path().display().to_string();
+        let ctrl = Mods {
+            ctrl: true,
+            cmd: true,
+            ..Mods::default()
+        };
+
+        // Down immediately after Ctrl+L opens suggestions; a second Down highlights the first.
+        press_mods(&mut host, Key::Command('l'), ctrl);
+        settle_completions(&mut host);
+        assert!(!host.app().location.state.suggestions_open());
+
+        press(&mut host, Key::Down);
+        assert!(
+            host.run_until(PATIENCE, |host| {
+                host.app().location.state.suggestions_open()
+                    && suggested(host) == ["documents/", "downloads/"]
+            }),
+            "Down opens suggestions: {:?}",
+            suggested(&host)
+        );
+        assert_eq!(host.app().location.state.highlighted(), None);
+        assert!(has_suggestions_listbox(&mut host));
+
+        press(&mut host, Key::Down);
+        assert_eq!(host.app().location.state.highlighted(), Some(0));
+
+        // Tab immediately after Ctrl+L requests completion and inserts the common prefix.
+        press(&mut host, Key::Escape);
+        press_mods(&mut host, Key::Command('l'), ctrl);
+        settle_completions(&mut host);
+        assert!(!host.app().location.state.suggestions_open());
+
+        press(&mut host, Key::Tab);
+        let expected_prefix = format!("{path}/do");
+        assert!(
+            host.run_until(PATIENCE, |host| {
+                host.app().location.state.edit.text == expected_prefix
+            }),
+            "Tab completed to common prefix, got {:?}",
+            host.app().location.state.edit.text
+        );
+        assert!(!host.app().location.state.suggestions_open());
+    });
+}

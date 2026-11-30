@@ -44,25 +44,40 @@ fn long_labels_shorten_in_the_middle() {
 }
 
 #[test]
-fn begin_edit_selects_the_whole_path_and_asks_for_suggestions() {
+fn begin_edit_selects_the_whole_path_without_requesting_suggestions() {
     let mut s = LocationBarState::new();
     let p = s.begin_edit("~/Projects");
     assert!(s.editing());
     assert!(s.edit.focused);
     assert_eq!(s.edit.range(), (0, "~/Projects".len()));
-    assert_eq!(query(&p).text, "~/Projects");
+    assert!(
+        p.intents.is_empty(),
+        "opening the editor must not request completion: {:?}",
+        p.intents
+    );
+    assert!(!s.suggestions_open());
+
+    s.edit.replace_text("~/Projects/");
+    assert_eq!(query(&s.edited()).text, "~/Projects/");
 }
 
 #[test]
 fn escape_and_submit_end_the_edit_and_drop_the_listing() {
     let mut s = LocationBarState::new();
     let _ = s.begin_edit("~");
+    assert_eq!(intents(s.cancel()), [LocationIntent::Cancelled]);
+    assert!(!s.editing());
+
+    let _ = s.begin_edit("~");
+    let _ = s.edited();
     assert_eq!(
         intents(s.cancel()),
         [LocationIntent::CancelCompletion, LocationIntent::Cancelled]
     );
     assert!(!s.editing());
+
     let _ = s.begin_edit("~");
+    let _ = s.edited();
     assert_eq!(
         intents(s.submit("/tmp".into())),
         [
@@ -93,7 +108,8 @@ fn a_press_elsewhere_cancels_on_the_next_tick_only_after_the_entry_had_focus() {
 #[test]
 fn a_late_or_stale_answer_is_dropped() {
     let mut s = LocationBarState::new();
-    let first = query(&s.begin_edit("~"));
+    let _ = s.begin_edit("~");
+    let first = query(&s.edited());
     s.edit.replace_text("~/D");
     let second = query(&s.edited());
     assert!(!s.deliver(Completions::new(first.generation, two())).changed);
@@ -243,20 +259,29 @@ fn a_second_copy_restarts_the_feedback() {
 }
 
 #[test]
-fn ctrl_l_while_editing_keeps_the_typed_text() {
+fn ctrl_l_while_editing_keeps_the_typed_text_and_clears_suggestions() {
     let mut s = LocationBarState::new();
     let _ = s.begin_edit("~/Projects");
+    s.edit.replace_text("~/D");
+    let q = query(&s.edited());
+    let _ = s.deliver(Completions::new(q.generation, two()));
+    assert!(s.suggestions_open());
     s.edit.replace_text("~/Mu");
+    let _ = s.edited();
+
     let p = s.begin_edit("~/Projects");
     assert_eq!(s.edit.text, "~/Mu");
     assert_eq!(s.edit.range(), (0, "~/Mu".len()));
-    assert_eq!(query(&p).text, "~/Mu");
+    assert!(!s.suggestions_open());
+    assert!(s.suggestions().is_empty());
+    assert_eq!(intents(p), [LocationIntent::CancelCompletion]);
 }
 
 #[test]
 fn a_click_takes_its_suggestion_even_while_keys_wait() {
     let mut s = LocationBarState::new();
-    let q = query(&s.begin_edit("~/D"));
+    let _ = s.begin_edit("~/D");
+    let q = query(&s.edited());
     let _ = s.deliver(Completions::new(q.generation, two()));
     s.edit.replace_text("~/Do");
     let _ = s.edited();
@@ -522,6 +547,84 @@ fn copy_path_reveals_on_keyboard_focus_and_while_copied() {
         reset.opacity, 0.0,
         "Copy path hides again once copied feedback expires"
     );
+}
+
+#[test]
+fn clicking_empty_crumb_space_opens_entry_without_requesting_suggestions_until_edited() {
+    use rune::{Key, KeyEvent, Mods};
+
+    let mut rt = mount_bar_with_animations(true, false);
+    let (x, y) = element_center(&rt, "loc-crumbs-space");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    assert!(rt.state.state.editing());
+    assert!(rt.state.state.edit.focused);
+    assert_eq!(rt.state.state.edit.text, "~/Projects/strata");
+    assert_eq!(
+        rt.state.state.edit.range(),
+        (0, "~/Projects/strata".len()),
+        "clicking empty crumb space selects the full current path"
+    );
+    assert!(
+        rt.state.intents.is_empty(),
+        "opening via empty crumb space must not request completion: {:?}",
+        rt.state.intents
+    );
+    assert!(!rt.state.state.suggestions_open());
+
+    // Typing replaces the selection and immediately requests completion.
+    rt.key(KeyEvent {
+        key: Key::Text("/".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.state.edit.text, "/");
+    assert!(
+        matches!(
+            rt.state.intents.last(),
+            Some(LocationIntent::Complete(q)) if q.text == "/"
+        ),
+        "typing after opening requests completion: {:?}",
+        rt.state.intents
+    );
+}
+
+#[test]
+fn down_and_tab_request_completion_after_begin_edit_without_prior_typing() {
+    let mut s = LocationBarState::new();
+    let open = s.begin_edit("~/D");
+    assert!(open.intents.is_empty());
+    assert!(!s.suggestions_open());
+
+    // Down requests suggestions without prior typing and opens the list once delivered.
+    let (polled, proceeds) = s.command(completion::Command::Down);
+    assert!(!proceeds);
+    let q = query(&polled);
+    assert_eq!(q.text, "~/D");
+    let _ = s.deliver(Completions::new(q.generation, two()));
+    assert!(s.suggestions_open());
+    assert_eq!(s.highlighted(), None);
+
+    // Tab right after begin_edit requests suggestions and completes once delivered.
+    let mut s = LocationBarState::new();
+    let open = s.begin_edit("~/D");
+    assert!(open.intents.is_empty());
+    let (polled, proceeds) = s.command(completion::Command::Complete);
+    assert!(!proceeds);
+    let q = query(&polled);
+    assert_eq!(q.text, "~/D");
+    let _ = s.deliver(Completions::new(
+        q.generation,
+        vec![
+            Candidate::new("Documents/", "~/Documents/"),
+            Candidate::new("Downloads/", "~/Downloads/"),
+        ],
+    ));
+    assert_eq!(s.edit.text, "~/Do");
+    assert!(!s.suggestions_open());
 }
 
 mod perf;

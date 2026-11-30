@@ -196,23 +196,29 @@ impl LocationBarState {
     pub fn begin_edit(&mut self, text: &str) -> Polled {
         let mut out = Polled::changed();
         self.menu = None;
+        if self.completion.clear() {
+            out.push(LocationIntent::CancelCompletion);
+        }
         if self.editing {
             self.edit.set_selection(0, self.edit.text.len());
             self.edit.break_history_group();
             self.edit.focused = true;
-            out.merge(self.edited());
             return out;
-        }
-        if self.completion.clear() {
-            out.push(LocationIntent::CancelCompletion);
         }
         self.editing = true;
         self.seen_focus = false;
         self.edit = TextEdit::new(text);
         self.edit.set_selection(0, text.len());
         self.edit.focused = true;
-        out.merge(self.edited());
         out
+    }
+
+    /// Requests suggestions for the current entry text when editing (e.g. for a gallery scene).
+    pub fn request_completion(&mut self) -> Polled {
+        if !self.editing {
+            return Polled::default();
+        }
+        self.edited()
     }
 
     pub fn end_edit(&mut self) -> Polled {
