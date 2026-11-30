@@ -1016,6 +1016,33 @@ pub(crate) fn return_to_files_now(app: &mut App, tx: &mut Tx) {
     tx.wake_after(std::time::Duration::ZERO);
 }
 
+/// Releases keyboard focus from the preview drawer back to the active listing when leaving
+/// 10xer mode, keeping the drawer open. Leaves focus untouched while a modal, popover, or menu
+/// holds the keyboard.
+pub(crate) fn release_focus_on_mode_exit(app: &mut App, tx: &mut Tx) {
+    let at = Situation::of(app, tx);
+    let held_by_overlay = matches!(
+        at.holds(),
+        Some(Holds::Modal { .. } | Holds::Popover | Holds::Menu)
+    );
+    let pending_handoff = app
+        .preview
+        .focus_handoff
+        .as_ref()
+        .is_some_and(|handoff| tx.focused() == handoff.from.as_deref());
+    let preview_focused = !held_by_overlay
+        && app.preview.drawer.is_open()
+        && (preview_owns_focus(app, tx) || at.within("preview") || pending_handoff);
+    clear_focus_handoff(app);
+    app.preview.content_focus = ContentFocus::None;
+    app.preview.loader.focus_archive_on_ready = false;
+    app.preview.loader.focus_archive_request = None;
+    if preview_focused && let Some(view) = shell::view_focus(app) {
+        tx.focus_when_shown(view, true);
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+}
+
 pub(crate) fn toggle_entry(
     app: &mut App,
     entry: Option<FileEntry>,

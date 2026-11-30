@@ -569,3 +569,174 @@ fn enter_from_focused_preview_activates_active_search_hit_not_underlying_folder(
         },
     );
 }
+
+fn toggle_tenxer_mode(host: &mut Offscreen) {
+    tap(
+        host,
+        Key::Command('m'),
+        Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+}
+
+#[test]
+fn leaving_tenxer_mode_returns_focus_from_preview_surfaces_and_keeps_drawer_open() {
+    hosted(
+        MODULE,
+        "leaving_tenxer_mode_returns_focus_from_preview_surfaces_and_keeps_drawer_open",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let folder = tempfile::tempdir().expect("tempdir");
+            let alpha = folder.path().join("alpha.txt");
+            let pic = folder.path().join("pic.png");
+            let zip = folder.path().join("bundle.zip");
+            std::fs::write(&alpha, "hello world\nsecond line\n").expect("write text");
+            std::fs::write(&pic, tiny_png()).expect("write png");
+            std::fs::write(&zip, b"PK\x03\x04fixture").expect("write zip");
+            open_folder_with_files(&mut host, folder.path());
+
+            // 1. Code preview body.
+            select_entry(&mut host, &alpha);
+            focus_preview_via_l(&mut host, "preview-code");
+            toggle_tenxer_mode(&mut host);
+            assert!(!shell::preferences(host.app()).tenxer_mode);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 2. Preview Find input.
+            enable_tenxer(&mut host);
+            focus_preview_via_l(&mut host, "preview-code");
+            tap(&mut host, char_key("/"), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| preview::is_find_focused_for_test(h.app())));
+            toggle_tenxer_mode(&mut host);
+            assert!(!shell::preferences(host.app()).tenxer_mode);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::is_find_focused_for_test(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 3. Preview header control button.
+            enable_tenxer(&mut host);
+            focus_element(&mut host, "preview-wrap");
+            toggle_tenxer_mode(&mut host);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 4. Image preview.
+            enable_tenxer(&mut host);
+            select_entry(&mut host, &pic);
+            let png = tiny_png();
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                preview::show_image_for_test(app, png.clone(), tx);
+            });
+            while host.turn() {}
+            focus_element(&mut host, "preview-image-picture");
+            toggle_tenxer_mode(&mut host);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 5. Archive tree (Ctrl+Shift+M and preference update as from a sibling window).
+            enable_tenxer(&mut host);
+            select_entry(&mut host, &zip);
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                preview::show_archive_for_test(app, tx);
+            });
+            while host.turn() {}
+            focus_element(&mut host, "preview-archive");
+            toggle_tenxer_mode(&mut host);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+
+            enable_tenxer(&mut host);
+            focus_element(&mut host, "preview-archive");
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = false);
+                shell::settle(app, tx);
+            });
+            while host.turn() {}
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 6. Archive password input (inner key `"input"`).
+            enable_tenxer(&mut host);
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                preview::show_archive_prompt_for_test(app, tx);
+            });
+            while host.turn() {}
+            wait_focused(&mut host, "input");
+            toggle_tenxer_mode(&mut host);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+
+            // 7. PDF page-number input.
+            enable_tenxer(&mut host);
+            let pdf_png = tiny_png();
+            host.runtime().update(move |app: &mut App, _: &mut Tx| {
+                preview::show_pdf_for_test(app, &pdf_png);
+            });
+            while host.turn() {}
+            let page_key =
+                preview::pdf_page_input_key_for_test(host.app()).expect("pdf page input key");
+            focus_element(&mut host, &page_key);
+            toggle_tenxer_mode(&mut host);
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+        },
+    );
+}
+
+#[test]
+fn disabling_tenxer_mode_from_settings_keeps_focus_in_settings() {
+    hosted(
+        MODULE,
+        "disabling_tenxer_mode_from_settings_keeps_focus_in_settings",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let folder = open_names_and_focus(&mut host, &["alpha.txt", "beta.txt"]);
+            select_entry(&mut host, &folder.path().join("alpha.txt"));
+
+            focus_preview_via_l(&mut host, "preview-code");
+            assert!(preview::is_open(host.app()));
+
+            // Open Settings via Ctrl+, while the preview is focused.
+            tap(
+                &mut host,
+                char_key(","),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.app().settings_dialog.is_open());
+
+            // Focus and toggle the 10xer mode switch in Settings to disable it.
+            focus_element(&mut host, "settings-switch-tenxer");
+            tap(&mut host, char_key(" "), Mods::default());
+            assert!(!shell::preferences(host.app()).tenxer_mode);
+            assert!(host.app().settings_dialog.is_open());
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some("settings-switch-tenxer"),
+                "disabling 10xer mode in Settings must not steal focus from Settings"
+            );
+            assert!(preview::is_open(host.app()));
+
+            // Closing Settings returns focus to the file listing, keeping the preview open.
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+            wait_focused(&mut host, "columns");
+            assert!(preview::is_open(host.app()));
+            assert!(!preview::owns_focus(host.app()));
+        },
+    );
+}
