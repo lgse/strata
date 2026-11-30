@@ -19,6 +19,9 @@ use crate::{
 
 const MAX_SOURCE_PIXELS: u64 = 50_000_000;
 const MAX_ANIMATION_FRAMES: u32 = 100_000;
+// Allows up to `MAX_ANIMATION_FRAMES` `ANMF` chunks plus auxiliary metadata chunks
+// while rejecting RIFF streams padded with unbounded unknown chunks.
+pub(super) const MAX_RIFF_CHUNKS: u32 = MAX_ANIMATION_FRAMES + 1_024;
 const LOOP_GENERATION_US: u64 = 30_000_000;
 const DEFAULT_ZERO_DELAY_US: u64 = 100_000;
 const MAX_FRAME_CACHE_BYTES: usize = 32 * 1024 * 1024;
@@ -152,6 +155,10 @@ fn frame_duration_us(ms: u32) -> u64 {
 /// Sums per-frame `ANMF` durations by scanning RIFF chunk headers without decoding pixels.
 fn scan_cycle_duration_us(path: &Path) -> io::Result<u64> {
     let mut reader = BufReader::new(File::open(path)?);
+    scan_cycle_duration_us_from(&mut reader)
+}
+
+pub(super) fn scan_cycle_duration_us_from(reader: &mut (impl Read + Seek)) -> io::Result<u64> {
     let mut riff = [0u8; 12];
     reader.read_exact(&mut riff)?;
     if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WEBP" {
@@ -160,19 +167,24 @@ fn scan_cycle_duration_us(path: &Path) -> io::Result<u64> {
     let riff_size = u64::from(u32::from_le_bytes([riff[4], riff[5], riff[6], riff[7]]));
     let end = 8_u64.saturating_add(riff_size);
     let mut position = 12_u64;
+    let mut chunks = 0_u32;
     let mut frames = 0_u32;
     let mut total_us = 0_u64;
     while position < end {
-        let Some((fourcc, size)) = read_chunk_header(&mut reader)? else {
+        let Some((fourcc, size)) = read_chunk_header(reader)? else {
             break;
         };
+        chunks = chunks.saturating_add(1);
+        if chunks > MAX_RIFF_CHUNKS {
+            return Err(media::invalid("WebP exceeds maximum RIFF chunk count"));
+        }
         let padded = size.saturating_add(size & 1);
         if &fourcc == b"ANMF" {
             total_us = total_us
-                .saturating_add(read_anmf_duration(&mut reader, size, padded, &mut frames)?)
+                .saturating_add(read_anmf_duration(reader, size, padded, &mut frames)?)
                 .min(media::MAX_DURATION_US);
         } else {
-            skip_bytes(&mut reader, padded)?;
+            skip_bytes(reader, padded)?;
         }
         position = position.saturating_add(8).saturating_add(padded);
     }
@@ -218,6 +230,9 @@ fn read_anmf_duration(
 }
 
 fn skip_bytes(reader: &mut impl Seek, count: u64) -> io::Result<()> {
+    if count == 0 {
+        return Ok(());
+    }
     let offset = i64::try_from(count).map_err(|_| media::invalid("Chunk offset overflow"))?;
     reader.seek(SeekFrom::Current(offset))?;
     Ok(())

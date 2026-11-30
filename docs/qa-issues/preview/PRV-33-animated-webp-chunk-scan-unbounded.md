@@ -1,7 +1,7 @@
 ---
 id: PRV-33
 title: "Animated WebP chunk-header scan in pure-Rust helper still has no total-chunk count cap"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -47,3 +47,9 @@ consolidated_ids: []
 1. Define `const MAX_RIFF_CHUNKS: u32 = 65_536;` in `crates/strata-preview/src/sandbox_helper/media/webp.rs`.
 2. Increment a `chunks: u32` counter on every iteration of `while position < end` in `scan_cycle_duration_us` (lines `165-178`), returning `Err(media::invalid("WebP exceeds maximum RIFF chunk count"))` if `chunks >= MAX_RIFF_CHUNKS`.
 3. Add a unit test in `crates/strata-preview/src/sandbox_helper/media/webp.rs` feeding a synthetic RIFF `WEBP` buffer containing `MAX_RIFF_CHUNKS + 1` zero-length `JUNK` chunks and asserting fast rejection.
+
+## Resolution
+
+- Added `MAX_RIFF_CHUNKS = MAX_ANIMATION_FRAMES + 1_024` (101,024) in `crates/strata-preview/src/sandbox_helper/media/webp.rs`, keeping the existing `MAX_ANIMATION_FRAMES` (100,000) frame limit reachable while capping total RIFF chunks across all fourcc types.
+- Extracted `scan_cycle_duration_us_from` and tracked total inspected chunks on every iteration of the RIFF loop, immediately returning `InvalidData` (`"WebP exceeds maximum RIFF chunk count"`) once `chunks > MAX_RIFF_CHUNKS`, and short-circuited `skip_bytes` on zero-length payloads.
+- Added behavioral unit tests in `crates/strata-preview/src/sandbox_helper/media/tests/webp.rs` covering immediate rejection past `MAX_RIFF_CHUNKS` (both directly and end-to-end via `stream`), exact-boundary acceptance at `MAX_RIFF_CHUNKS`, and valid animated WebPs with auxiliary non-`ANMF` chunks.
