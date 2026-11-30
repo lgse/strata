@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "%{value1}를 복원할까요?",
   "This item will be moved back to the original location shown above.": "이 항목은 위에 표시된 원래 위치로 돌아갑니다.",
   "These items will be moved back to the original locations shown above.": "이 항목들은 위에 표시된 원래 위치로 돌아갑니다.",
-  "%{items} deleted": "%{items} 삭제됨"
+  "%{items} deleted": "%{items} 삭제됨",
+  "Copied to %{device_name}": "%{device_name}에 복사됨",
+  "%{items} copied to %{device_name}": "%{device_name}에 %{items} 복사됨",
+  "%{folder} (recent)": "%{folder} (최근)"
 }

@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "Восстановить %{value1}?",
   "This item will be moved back to the original location shown above.": "Этот элемент будет возвращён в исходное расположение, указанное выше.",
   "These items will be moved back to the original locations shown above.": "Эти элементы будут возвращены в исходные расположения, указанные выше.",
-  "%{items} deleted": "Удалено: %{items}"
+  "%{items} deleted": "Удалено: %{items}",
+  "Copied to %{device_name}": "Скопировано на %{device_name}",
+  "%{items} copied to %{device_name}": "Скопировано на %{device_name}: %{items}",
+  "%{folder} (recent)": "%{folder} (недавняя)"
 }

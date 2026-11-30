@@ -9,6 +9,7 @@ use strata_fs::{
     services::{PasteItem, ShownName, TransferConflict},
 };
 
+use super::send_to::{PendingSendToCompletion, SendToTransferContext};
 use crate::{
     App,
     conflict_dialog::{
@@ -49,6 +50,7 @@ pub(super) struct TransferPlan {
     pub(super) reveal: bool,
     pub(super) focus: ConflictFocus,
     pub(super) navigate_if_unrevealed: bool,
+    pub(super) send_to: Option<SendToTransferContext>,
 }
 
 /// Splits prepared targets into items that go straight through and those that collide.
@@ -198,11 +200,19 @@ fn apply_transfer_choice(
 fn start_resolved_transfer(app: &mut App, plan: TransferPlan, accepted: Vec<PasteItem>) {
     let destination = plan.destination;
     let pending_navigate = plan.navigate_if_unrevealed.then(|| destination.clone());
+    let send_to = plan.send_to.map(|ctx| PendingSendToCompletion {
+        device_name: ctx.device_name,
+        item_count: accepted.len(),
+    });
     shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
         let before = browser.last_started_operation();
         browser.transfer(destination, accepted, plan.move_sources, plan.reveal);
-        if browser.last_started_operation() != before {
+        let started = browser.last_started_operation();
+        if started != before {
             transfer.pending_navigate = pending_navigate;
+            if let (Some(request_id), Some(completion)) = (started, send_to) {
+                transfer.ops.set_pending_send_to(request_id, completion);
+            }
         }
     });
 }

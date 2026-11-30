@@ -20,7 +20,10 @@ use strata_fs::{
 };
 use strata_kit::icons::IconName;
 
-use super::words;
+use super::{
+    send_to::{self, FinishedSendToCompletion, PendingSendToCompletion},
+    words,
+};
 use crate::{
     App, archive,
     conflict_dialog::shown_name,
@@ -40,6 +43,7 @@ struct TrackedOp {
     docked: bool,
     compressing: bool,
     archive_destination: Option<Location>,
+    send_to: Option<PendingSendToCompletion>,
     total_items: usize,
     flushing: bool,
     last_transfer: TransferCounts,
@@ -50,6 +54,8 @@ pub(super) struct Ops {
     next_id: OpId,
     foreground: Option<TrackedOp>,
     background: HashMap<OperationRequestId, TrackedOp>,
+    pending_send_to: HashMap<OperationRequestId, PendingSendToCompletion>,
+    finished_send_to: Option<FinishedSendToCompletion>,
     pub(super) just_docked: Option<OperationRequestId>,
     pub(super) queued_cancels: Vec<OpId>,
 }
@@ -63,6 +69,8 @@ impl Default for Ops {
             next_id: 0,
             foreground: None,
             background: HashMap::new(),
+            pending_send_to: HashMap::new(),
+            finished_send_to: None,
             just_docked: None,
             queued_cancels: Vec::new(),
         }
@@ -70,6 +78,21 @@ impl Default for Ops {
 }
 
 impl Ops {
+    pub(super) fn set_pending_send_to(
+        &mut self,
+        request_id: OperationRequestId,
+        completion: PendingSendToCompletion,
+    ) {
+        self.pending_send_to.insert(request_id, completion);
+    }
+
+    fn take_pending_send_to(
+        &mut self,
+        request_id: OperationRequestId,
+    ) -> Option<PendingSendToCompletion> {
+        self.pending_send_to.remove(&request_id)
+    }
+
     fn allocate_id(&mut self) -> OpId {
         self.next_id += 1;
         self.next_id
@@ -281,16 +304,22 @@ pub(super) fn on_transfer_started(app: &mut App, start: StartedTransfer, tx: &mu
     spec.placement = placement;
     spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
 
+    let request_id = docked.or(start.request_id);
+    let send_to = request_id.and_then(|req_id| app.transfer.ops.take_pending_send_to(req_id));
+    if docked.is_none() {
+        app.transfer.ops.finished_send_to = None;
+    }
     let counts = TransferCounts {
         total_items: start.total,
         ..Default::default()
     };
     let tracked = TrackedOp {
         op_id,
-        request_id: docked.or(start.request_id),
+        request_id,
         docked: docked.is_some(),
         compressing: false,
         archive_destination: None,
+        send_to,
         total_items: start.total,
         flushing: false,
         last_transfer: counts,
@@ -356,6 +385,18 @@ pub(super) fn on_transfer_finished(app: &mut App, bg: Option<OperationRequestId>
     if bg.is_none()
         && let Some(fg) = app.transfer.ops.foreground.take()
     {
+        if let Some(completion) = fg.send_to {
+            let progress_shown = app
+                .transfer
+                .ops
+                .dock
+                .op(fg.op_id)
+                .is_some_and(|op| op.revealed());
+            app.transfer.ops.finished_send_to = Some(FinishedSendToCompletion {
+                completion,
+                progress_shown,
+            });
+        }
         app.transfer.ops.dock.remove(fg.op_id);
     }
 }
@@ -367,14 +408,37 @@ pub(super) fn on_transfer_completed(
 ) -> bool {
     if bg.is_none() {
         super::chosen::navigate_if_unrevealed(app);
+        if let Some(finished) = app.transfer.ops.finished_send_to.take()
+            && !finished.progress_shown
+        {
+            send_to::show_success(
+                app,
+                &finished.completion.device_name,
+                finished.completion.item_count,
+                tx,
+            );
+            return true;
+        }
     }
     let Some(tracked) = app.transfer.ops.take_tracked(bg) else {
         return false;
     };
-    app.transfer
+    let progress_shown = app
+        .transfer
         .ops
         .dock
-        .complete(tracked.op_id, tr("Copy complete"), tx)
+        .op(tracked.op_id)
+        .is_some_and(|op| op.revealed());
+    let completed = app
+        .transfer
+        .ops
+        .dock
+        .complete(tracked.op_id, tr("Copy complete"), tx);
+    if !progress_shown && let Some(completion) = tracked.send_to {
+        send_to::show_success(app, &completion.device_name, completion.item_count, tx);
+        return true;
+    }
+    completed
 }
 
 /// "Extracting archive 2 of 5" while "Extract here" works through several archives.
@@ -432,6 +496,7 @@ pub(super) fn on_archive_started(app: &mut App, start: StartedArchive, tx: &mut 
         docked: docked.is_some(),
         compressing: start.compressing,
         archive_destination,
+        send_to: None,
         total_items: start.total,
         flushing: false,
         last_transfer: TransferCounts::default(),
@@ -556,6 +621,7 @@ pub(super) fn on_removal_started(app: &mut App, start: StartedRemoval, tx: &mut 
         docked: docked.is_some(),
         compressing: false,
         archive_destination: None,
+        send_to: None,
         total_items: start.total,
         flushing: false,
         last_transfer: TransferCounts::default(),
@@ -706,6 +772,7 @@ pub(super) fn on_operation_failed(
         }
     } else {
         app.transfer.pending_reveal = None;
+        app.transfer.ops.finished_send_to = None;
         super::chosen::forget_navigation(app);
         let handled = archive::on_operation_failed(app, outcome.password_failure, &detail, tx);
         release_foreground(app, tracked);
@@ -719,6 +786,7 @@ pub(super) fn on_operation_failed(
 
 pub(super) fn on_operation_completed_with_errors(app: &mut App) -> bool {
     app.transfer.pending_reveal = None;
+    app.transfer.ops.finished_send_to = None;
     super::chosen::forget_navigation(app);
     if let Some(tracked) = app.transfer.ops.take_tracked(None) {
         app.transfer.ops.dock.remove(tracked.op_id);
@@ -737,6 +805,7 @@ pub(super) fn on_operation_cancelled(
     let mut earlier = None;
     if !from_background {
         app.transfer.pending_reveal = None;
+        app.transfer.ops.finished_send_to = None;
         super::chosen::forget_navigation(app);
         earlier = archive::abandon_follow_ups(app);
     }

@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod field;
+mod send_to;
 
 pub(crate) use field::{
     build as build_field_menu, is_open as field_menu_open, open as open_field_menu,
@@ -40,6 +41,10 @@ pub(crate) struct Menu {
     depth: usize,
     /// Index in `MenuModel::sections` where external file-provider sections are spliced.
     provider_slot: usize,
+    /// Active `Send to…` destinations and actions for the currently open item menu.
+    send_to: send_to::OpenSendTo,
+    /// Keeps the removable-destination watcher live while the window exists.
+    _removable_watch: Option<crate::removable::RemovableWatch>,
     /// What assistive technology hears the menu called: its entry or its folder.
     name: String,
     /// In-window text-field context menu opened through Rune's `App::on_field_menu`.
@@ -56,6 +61,7 @@ struct Opening {
     custom_slot: Option<usize>,
     provider_slot: usize,
     provider_paths: Option<Vec<std::path::PathBuf>>,
+    send_to_sources: Option<Vec<Location>>,
     background: bool,
 }
 
@@ -159,6 +165,7 @@ fn chooser_entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         custom_slot: None,
         provider_slot: 0,
         provider_paths: None,
+        send_to_sources: None,
         background: false,
     })
 }
@@ -175,6 +182,7 @@ fn chooser_folder_menu(app: &App, depth: usize) -> Option<Opening> {
         custom_slot: None,
         provider_slot: 0,
         provider_paths: None,
+        send_to_sources: None,
         background: true,
     })
 }
@@ -208,6 +216,8 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
                 .collect::<Option<Vec<_>>>()
         })
         .flatten();
+    let send_to_sources =
+        (!entries.is_empty()).then(|| entries.iter().map(|e| e.location.clone()).collect());
     Some(Opening {
         name: entry.display_name,
         target: MenuTarget::Entry(id),
@@ -215,6 +225,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         custom_slot: Some(3),
         provider_slot: 4,
         provider_paths,
+        send_to_sources,
         background: false,
     })
 }
@@ -242,6 +253,7 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
         custom_slot: Some(2),
         provider_slot: 3,
         provider_paths,
+        send_to_sources: None,
         background: true,
     })
 }
@@ -280,10 +292,12 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
     };
     if let Some(mut opening) = opening {
         fill_custom_slot(app, &mut opening, depth, entry);
-        let sections = crate::file_providers::begin_menu(
+        let send_to_sources = opening.send_to_sources.take();
+        let (sections, send_to_providers) = crate::file_providers::begin_menu(
             app,
             opening.provider_paths.take(),
             opening.background,
+            send_to_sources.is_some(),
             tx,
         );
         crate::file_providers::menus::splice_provider_sections(
@@ -291,6 +305,11 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
             opening.provider_slot,
             sections,
         );
+        let preferences = shell::preferences(app).clone();
+        app.menu
+            .send_to
+            .begin(send_to_sources, send_to_providers, &preferences);
+        app.menu.send_to.splice(&mut opening.model);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));
         crate::open_with::prepare_menu(app, depth, entry);
@@ -352,6 +371,7 @@ pub(crate) fn open_preview_text(app: &mut App, request: PreviewTextRequest, tx: 
         .unwrap_or_else(|| tr("Preview"));
     crate::preview::arm_focus_handoff(app, tx);
     crate::file_providers::clear_menu(app);
+    app.menu.send_to.clear();
     app.menu.show_other(
         name,
         MenuTarget::Other(Rc::new(PreviewTextTarget {
@@ -409,14 +429,22 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
     }
     if crate::custom_actions::is_menu_action(&action) {
         crate::file_providers::clear_menu(app);
+        app.menu.send_to.clear();
         crate::custom_actions::activate_menu_action(app, &action);
         return;
     }
+    if send_to::is_action(&action) {
+        crate::file_providers::clear_menu(app);
+        send_to::activate(app, &action);
+        return;
+    }
     if crate::file_providers::menus::is_provider_action(&action) {
+        app.menu.send_to.clear();
         crate::file_providers::activate_menu_action(app, &action, tx);
         return;
     }
     crate::file_providers::clear_menu(app);
+    app.menu.send_to.clear();
     let depth = app.menu.depth();
     let on = match target.entry() {
         Some(id) => On::Row((depth, id)),
@@ -435,6 +463,7 @@ fn min_width(look: &strata_kit::look::Look) -> f32 {
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
     crate::file_providers::clear_menu(app);
+    app.menu.send_to.clear();
     if let MenuTarget::Other(other) = target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
@@ -478,16 +507,42 @@ impl Part for Menu {
         (app.menu.state.is_open() || app.menu.field.is_open()).then_some(Holds::Menu)
     }
 
-    fn new(_: &Setup<'_>) -> Self {
+    fn new(setup: &Setup<'_>) -> Self {
+        let later = setup.later.downgrade();
+        let watch = crate::removable::watch_removable_destinations(move || {
+            if let Some(later) = later.upgrade() {
+                later.then(|app: &mut App, _| refresh_send_to_devices(app));
+                crate::host::queues::wake_pending();
+            }
+        });
         Self {
             state: ContextMenuState::default(),
             depth: 0,
             provider_slot: 0,
+            send_to: send_to::OpenSendTo::default(),
+            _removable_watch: Some(watch),
             name: String::new(),
             field: field::FieldMenu::default(),
             closing_at: None,
         }
     }
+}
+
+fn refresh_send_to_devices(app: &mut App) -> bool {
+    if !app.menu.state.is_open() {
+        app.menu.send_to.clear();
+        return false;
+    }
+    let preferences = shell::preferences(app).clone();
+    if !app.menu.send_to.refresh_devices(&preferences) {
+        return false;
+    }
+    let Some(mut model) = app.menu.state.model().cloned() else {
+        return false;
+    };
+    app.menu.send_to.splice(&mut model);
+    app.menu.state.update_model(model);
+    true
 }
 
 impl Menu {
@@ -516,6 +571,12 @@ impl Menu {
 
     pub(crate) fn provider_slot(&self) -> usize {
         self.provider_slot
+    }
+
+    pub(crate) fn state_and_send_to_mut(
+        &mut self,
+    ) -> (&mut ContextMenuState, &mut send_to::OpenSendTo) {
+        (&mut self.state, &mut self.send_to)
     }
 
     /// The Open row, with the hint `app`'s keymap shows.
@@ -696,6 +757,7 @@ pub(crate) const MOVE_TO: Row =
     row("move-to", "Move to…", IconName::FolderInput).tenxer_hint(key::MOVE_TO.shown());
 pub(crate) const COPY_TO: Row =
     row("copy-to", "Copy to…", IconName::FolderOutput).tenxer_hint(key::COPY_TO.shown());
+pub(crate) const SEND_TO: Row = row("send-to", "Send to…", IconName::Send);
 pub(crate) const COMPRESS: Row = row("compress", "Compress…", IconName::PackagePlus);
 pub(crate) const PIN: Row = row("pin", "Pin to sidebar", IconName::Pin).typed_hint(key::PIN);
 pub(crate) const CUSTOMIZE: Row = row("customize", "Customize…", IconName::Palette);
@@ -760,6 +822,7 @@ const ROWS: &[Row] = &[
     RENAME,
     MOVE_TO,
     COPY_TO,
+    SEND_TO,
     COMPRESS,
     PIN,
     CUSTOMIZE,

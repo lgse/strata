@@ -1502,5 +1502,12 @@
   "Unable to restore": "復元できません",
   "Cancel emptying Trash": "ゴミ箱を空にする操作をキャンセル",
   "Emptying Trash": "ゴミ箱を空にしています",
-  "This may take a moment": "しばらくかかる場合があります"
+  "This may take a moment": "しばらくかかる場合があります",
+  "Send to…": "送る…",
+  "Send to folder": "フォルダーに送る",
+  "Choose folder…": "フォルダーを選択…",
+  "Destination unavailable": "保存先を利用できません",
+  "The removable device is no longer available.": "リムーバブルデバイスは利用できなくなりました。",
+  "The removable device or folder is no longer available.": "リムーバブルデバイスまたはフォルダーは利用できなくなりました。",
+  "Drive root": "ドライブのルート"
 }

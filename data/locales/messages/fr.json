@@ -1107,5 +1107,8 @@
   "Restore %{value1}?": "Restaurer %{value1} ?",
   "This item will be moved back to the original location shown above.": "Cet élément sera replacé à l’emplacement d’origine indiqué ci-dessus.",
   "These items will be moved back to the original locations shown above.": "Ces éléments seront replacés dans les emplacements d’origine indiqués ci-dessus.",
-  "%{items} deleted": "Suppression : %{items}"
+  "%{items} deleted": "Suppression : %{items}",
+  "Copied to %{device_name}": "Copié vers %{device_name}",
+  "%{items} copied to %{device_name}": "Copie vers %{device_name} terminée : %{items}",
+  "%{folder} (recent)": "%{folder} (récent)"
 }

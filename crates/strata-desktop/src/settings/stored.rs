@@ -2,7 +2,21 @@
 
 //! How settings are stored: string forms of sorts and backends, and the ranges values are kept within.
 
+use std::path::Component;
+
 use super::*;
+
+#[cfg(test)]
+mod tests;
+
+pub const SEND_TO_RECENT_DESTINATIONS_LIMIT: usize = 3;
+
+/// Whether `path` is a non-empty relative path made solely of normal path components.
+pub fn is_valid_send_to_relative_path(path: &Path) -> bool {
+    let mut components = path.components();
+    matches!(components.next(), Some(Component::Normal(_)))
+        && components.all(|component| matches!(component, Component::Normal(_)))
+}
 
 pub fn normalized_volume(volume: f64) -> f64 {
     if volume.is_finite() {
@@ -129,5 +143,31 @@ impl Preferences {
         self.list_column_order = sanitize_list_column_order(&self.list_column_order);
         self.list_hidden_columns = sanitize_list_hidden_columns(&self.list_hidden_columns);
         self.interface_font = normalized_font_family(self.interface_font.take());
+    }
+
+    pub fn send_to_recent_destinations(&self, device_id: &str) -> Vec<PathBuf> {
+        self.send_to_recent_destinations
+            .get(device_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn remember_send_to_destination(
+        &mut self,
+        device_id: &str,
+        relative_path: &Path,
+        remove_relative_path: Option<&Path>,
+    ) -> bool {
+        if !is_valid_send_to_relative_path(relative_path) {
+            return false;
+        }
+        let recent = self
+            .send_to_recent_destinations
+            .entry(device_id.to_owned())
+            .or_default();
+        recent.retain(|path| path != relative_path && Some(path.as_path()) != remove_relative_path);
+        recent.insert(0, relative_path.to_path_buf());
+        recent.truncate(SEND_TO_RECENT_DESTINATIONS_LIMIT);
+        true
     }
 }

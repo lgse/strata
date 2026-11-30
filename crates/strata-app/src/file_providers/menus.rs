@@ -20,14 +20,18 @@ pub(crate) const ACTION_PREFIX: &str = "provider:";
 #[derive(Default)]
 pub(super) struct OpenMenu {
     key: Option<MenuKey>,
+    send_to_available: bool,
     sections: Vec<Section>,
+    send_to: Vec<Item>,
     leaves: Leaves,
 }
 
 impl OpenMenu {
     pub(super) fn clear(&mut self) {
         self.key = None;
+        self.send_to_available = false;
         self.sections.clear();
+        self.send_to.clear();
         self.leaves.clear();
     }
 
@@ -35,23 +39,42 @@ impl OpenMenu {
         self.key.as_ref()
     }
 
+    pub(super) fn send_to_available(&self) -> bool {
+        self.send_to_available
+    }
+
     /// Starts watching a newly opened menu and returns its initial cached provider sections.
+    #[cfg(test)]
     pub(super) fn begin(
         &mut self,
         key: Option<MenuKey>,
         built: (Vec<Section>, Leaves),
     ) -> Vec<Section> {
-        self.clear();
-        let Some(key) = key else {
-            return Vec::new();
-        };
         let (sections, leaves) = built;
-        self.key = Some(key);
-        self.sections = sections.clone();
-        self.leaves = leaves;
-        sections
+        self.begin_with_send_to(key, false, (sections, Vec::new(), leaves))
+            .0
     }
 
+    pub(super) fn begin_with_send_to(
+        &mut self,
+        key: Option<MenuKey>,
+        send_to_available: bool,
+        built: (Vec<Section>, Vec<Item>, Leaves),
+    ) -> (Vec<Section>, Vec<Item>) {
+        self.clear();
+        let Some(key) = key else {
+            return (Vec::new(), Vec::new());
+        };
+        let (sections, send_to, leaves) = built;
+        self.key = Some(key);
+        self.send_to_available = send_to_available;
+        self.sections = sections.clone();
+        self.send_to = send_to.clone();
+        self.leaves = leaves;
+        (sections, send_to)
+    }
+
+    #[cfg(test)]
     pub(super) fn refresh(
         &mut self,
         state: &mut ContextMenuState,
@@ -59,23 +82,35 @@ impl OpenMenu {
         built: (Vec<Section>, Leaves),
     ) -> bool {
         let (sections, leaves) = built;
+        self.refresh_with_send_to(
+            state,
+            provider_slot,
+            (sections, Vec::new(), leaves),
+            |_, _| {},
+        )
+    }
+
+    pub(super) fn refresh_with_send_to(
+        &mut self,
+        state: &mut ContextMenuState,
+        provider_slot: usize,
+        built: (Vec<Section>, Vec<Item>, Leaves),
+        apply_send_to: impl FnOnce(&mut MenuModel, Vec<Item>),
+    ) -> bool {
+        let (sections, send_to, leaves) = built;
         // Always update leaf context tokens in place, even when labels and structure match.
         self.leaves = leaves;
-        if self.sections == sections {
+        if self.sections == sections && self.send_to == send_to {
             return false;
         }
         let Some(mut model) = state.model().cloned() else {
             return false;
         };
-        let open_branches = open_branch_ids(&model, state.submenu());
         self.sections = sections.clone();
+        self.send_to = send_to.clone();
         splice_provider_sections(&mut model, provider_slot, sections);
-        let reopened = resolve_branch_ids(&model, &open_branches);
+        apply_send_to(&mut model, send_to);
         state.update_model(model);
-        state.close_submenu(0);
-        if !reopened.is_empty() {
-            state.open_submenu(&reopened);
-        }
         true
     }
 
@@ -178,6 +213,7 @@ fn single_entry(actions: &[MenuAction]) -> bool {
     )
 }
 
+#[cfg(test)]
 pub(super) fn build_sections_and_leaves(
     providers: &[Provider],
     result: MenuResult,
@@ -283,36 +319,4 @@ fn build_item(provider: usize, info: &Provider, action: &MenuAction, leaves: &mu
         item = item.icon(icon.clone());
     }
     item
-}
-
-fn open_branch_ids(model: &MenuModel, submenu_path: &[usize]) -> Vec<String> {
-    let mut ids = Vec::with_capacity(submenu_path.len());
-    for depth in 1..=submenu_path.len() {
-        let Some(item) = model.item_at(&submenu_path[..depth]) else {
-            break;
-        };
-        ids.push(item.action.to_string());
-    }
-    ids
-}
-
-fn resolve_branch_ids(model: &MenuModel, branch_ids: &[String]) -> Vec<usize> {
-    let mut path = Vec::with_capacity(branch_ids.len());
-    let mut sections: &[Section] = &model.sections;
-    for wanted in branch_ids {
-        let found = sections
-            .iter()
-            .flat_map(|s| &s.items)
-            .enumerate()
-            .find(|(_, item)| &*item.action == wanted && item.submenu.is_some());
-        let Some((index, item)) = found else {
-            break;
-        };
-        path.push(index);
-        let Some(sub) = item.submenu.as_deref() else {
-            break;
-        };
-        sections = sub;
-    }
-    path
 }

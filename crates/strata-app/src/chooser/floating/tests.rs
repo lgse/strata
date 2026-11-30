@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: MIT
 
-use std::{future::Future, path::Path};
+use std::{
+    cell::RefCell,
+    future::Future,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-use rune::Tx;
+use rune::{Key, KeyEvent, Mods, Tx};
+use strata_components::contract::Rect;
 use strata_core::model::Location;
 use strata_test_support::PrivateContext;
 
-use super::{FloatingRequest, existing_folder, take, transferable};
+use super::{FloatingRequest, existing_folder, send_to_with_resolver, take, transferable};
 use crate::{
     App,
+    chooser::source::OUTSIDE_ROOT,
     commands::{self, On, Outcome},
     host::offscreen::Offscreen,
     portal::{ChooserKind, PortalError, SelectedResult, local_uri},
     shell,
-    test_support::{PATIENCE, hosted, view::idle},
+    test_support::{PATIENCE, hosted, send_key, view::idle},
 };
 
 const MODULE: &str = "chooser::floating::tests";
@@ -266,4 +274,253 @@ fn a_move_leaves_out_what_cannot_be_removed_from_where_it_is() {
             "{sources:?} move={move_sources}"
         );
     }
+}
+
+#[test]
+fn send_to_opens_confined_chooser_refuses_outside_symlinks_and_copies_without_navigating() {
+    hosted(
+        MODULE,
+        "send_to_opens_confined_chooser_refuses_outside_symlinks_and_copies_without_navigating",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let source_dir = temp.path().join("source");
+            let drive = temp.path().join("drive");
+            let photos = drive.join("Photos");
+            let outside = temp.path().join("outside");
+            for dir in [&source_dir, &drive, &photos, &outside] {
+                std::fs::create_dir_all(dir).expect("create dir");
+            }
+            let escape_link = drive.join("escape");
+            symlink(&outside, &escape_link).expect("create escape symlink");
+            let note = source_dir.join("note.txt");
+            std::fs::write(&note, "hello usb").expect("write source");
+
+            open_listing(&mut host, &source_dir, "note.txt");
+
+            let device_id = "volume:confined-usb";
+            let current_root: Rc<RefCell<Option<PathBuf>>> =
+                Rc::new(RefCell::new(Some(drive.clone())));
+            let resolver = {
+                let current_root = Rc::clone(&current_root);
+                Rc::new(move |id: &str| {
+                    (id == device_id)
+                        .then(|| current_root.borrow().clone())
+                        .flatten()
+                })
+            };
+
+            let sources = vec![Location::local(&note)];
+            let resolver_for_open = Rc::clone(&resolver);
+            host.runtime().update(move |app: &mut App, _| {
+                send_to_with_resolver(app, device_id.to_owned(), sources, resolver_for_open);
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().chooser.floating.pending.is_some()),
+                "confined send-to chooser request becomes pending"
+            );
+            let request = take(host.app_mut()).expect("send-to chooser request");
+            let canonical_drive = std::fs::canonicalize(&drive).expect("canonical drive");
+            let canonical_photos = std::fs::canonicalize(&photos).expect("canonical photos");
+            assert_folder_chooser(
+                &host,
+                &request,
+                ("Send to folder", "Copy here"),
+                &canonical_drive,
+            );
+            assert_eq!(
+                request.source.root_limit.as_deref(),
+                Some(canonical_drive.as_path()),
+                "source is confined to the device root"
+            );
+            assert!(request.destination.confined, "destination host is confined");
+            assert!(
+                !request.destination.allow_create,
+                "Send to folder disables New Folder creation"
+            );
+
+            // Validator refuses off-device paths and off-device symlinks with OUTSIDE_ROOT.
+            let outside_err = run_async((request.destination.validate)(&outside));
+            assert_eq!(outside_err, Err(OUTSIDE_ROOT.to_owned()));
+            let symlink_err = run_async((request.destination.validate)(&escape_link));
+            assert_eq!(symlink_err, Err(OUTSIDE_ROOT.to_owned()));
+
+            // When the device disappears, validator refuses with unavailable message.
+            current_root.replace(None);
+            let unmounted_err = run_async((request.destination.validate)(&canonical_photos));
+            assert_eq!(
+                unmounted_err,
+                Err("The removable device is no longer available.".to_owned())
+            );
+            current_root.replace(Some(drive.clone()));
+
+            // Valid subfolder inside the device passes validation and records validated_root.
+            let validated = run_async((request.destination.validate)(&canonical_photos))
+                .expect("in-device folder validates");
+            assert_eq!(validated, canonical_photos);
+
+            answer(&mut host, request, Some(&validated));
+            let copied = photos.join("note.txt");
+            assert!(
+                host.run_until(PATIENCE, |_| copied.exists()),
+                "file copies to chosen in-device subfolder"
+            );
+            idle(&mut host);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::local(&source_dir)),
+                "Send to never navigates away from the source folder"
+            );
+            assert_eq!(
+                shell::preferences(host.app()).send_to_recent_destinations(device_id),
+                [PathBuf::from("Photos")],
+                "chosen subfolder is remembered for the device"
+            );
+
+            // Choosing the drive root copies without recording an empty recent path.
+            let sources = vec![Location::local(&note)];
+            let resolver_for_root = Rc::clone(&resolver);
+            host.runtime().update(move |app: &mut App, _| {
+                send_to_with_resolver(app, device_id.to_owned(), sources, resolver_for_root);
+            });
+            assert!(host.run_until(PATIENCE, |h| h.app().chooser.floating.pending.is_some()));
+            let root_request = take(host.app_mut()).expect("root request");
+            let validated_root = run_async((root_request.destination.validate)(&canonical_drive))
+                .expect("drive root validates");
+            answer(&mut host, root_request, Some(&validated_root));
+            assert!(
+                host.run_until(PATIENCE, |_| drive.join("note.txt").exists()),
+                "file copies to drive root"
+            );
+            assert_eq!(
+                shell::preferences(host.app()).send_to_recent_destinations(device_id),
+                [PathBuf::from("Photos")],
+                "drive root is not added to recent destinations"
+            );
+
+            // Opening Send to folder when the device is gone shows Destination unavailable dialog.
+            current_root.replace(None);
+            let sources = vec![Location::local(&note)];
+            host.runtime().update(move |app: &mut App, _| {
+                send_to_with_resolver(app, device_id.to_owned(), sources, resolver);
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    crate::error_dialog::shown_details(h.app())
+                        .is_some_and(|(_, _, title, _, _)| title == "Destination unavailable")
+                }),
+                "unavailable device shows Destination unavailable error dialog"
+            );
+            assert!(take(host.app_mut()).is_none(), "no chooser opens");
+        },
+    );
+}
+
+#[test]
+fn send_to_confined_chooser_hides_sidebar_blocks_global_search_and_disables_new_folder() {
+    hosted(
+        MODULE,
+        "send_to_confined_chooser_hides_sidebar_blocks_global_search_and_disables_new_folder",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let drive = temp.path().join("usb");
+            std::fs::create_dir_all(drive.join("Sub")).expect("usb/Sub");
+            let src = temp.path().join("doc.txt");
+            std::fs::write(&src, "abc").expect("src");
+            open_listing(&mut host, temp.path(), "doc.txt");
+
+            let drive_clone = drive.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                send_to_with_resolver(
+                    app,
+                    "volume:usb".to_owned(),
+                    vec![Location::local(src)],
+                    Rc::new(move |_| Some(drive_clone.clone())),
+                );
+            });
+            assert!(host.run_until(PATIENCE, |h| h.app().chooser.floating.pending.is_some()));
+            let FloatingRequest {
+                request,
+                source,
+                destination,
+                completion,
+            } = take(host.app_mut()).expect("floating request");
+
+            // Mount the chooser request into a real chooser App state on the same UI thread.
+            let initial = Location::local(request.initial_directory.clone());
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let chooser_app = App::new_chooser(
+                &ui,
+                crate::startup::load_settings(),
+                (request, source, Some(destination), completion),
+            );
+            chooser_app.open(initial.clone());
+            let mut chooser = Offscreen::from_app(ui, chooser_app, (800.0, 560.0));
+            assert!(chooser.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&initial)
+            }));
+            idle(&mut chooser);
+
+            assert!(chooser.app().chooser.is_confined(), "chooser is confined");
+            assert!(
+                !chooser.app().chooser.allows_create(),
+                "chooser forbids creating folders"
+            );
+            assert!(
+                !chooser
+                    .runtime()
+                    .elements()
+                    .iter()
+                    .any(|el| el.key.as_deref().is_some_and(|k| k.starts_with("sidebar-"))),
+                "sidebar is hidden in confined Send to chooser"
+            );
+
+            // Ctrl+K must not open global search palette while confined.
+            send_key(
+                &mut chooser,
+                KeyEvent {
+                    key: Key::Text("k".to_owned()),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            idle(&mut chooser);
+            assert!(
+                !chooser.app().palette.state().is_open(),
+                "Ctrl+K is blocked in confined Send to chooser"
+            );
+
+            // Background context menu shows New Folder disabled.
+            chooser.runtime().update(|app: &mut App, tx: &mut Tx| {
+                crate::menus::open(
+                    app,
+                    crate::menus::Request {
+                        depth: 0,
+                        entry: None,
+                        anchor: Rect::new(20.0, 20.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            idle(&mut chooser);
+            let new_folder = chooser
+                .app()
+                .menu
+                .state
+                .model()
+                .and_then(|model| {
+                    model
+                        .sections
+                        .iter()
+                        .flat_map(|s| &s.items)
+                        .find(|i| &*i.action == "new-folder")
+                })
+                .expect("New Folder row");
+            assert!(
+                !new_folder.enabled,
+                "New Folder is disabled in confined Send to chooser"
+            );
+        },
+    );
 }

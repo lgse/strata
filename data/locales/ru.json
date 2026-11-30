@@ -1502,5 +1502,12 @@
   "Unable to restore": "Не удалось восстановить",
   "Cancel emptying Trash": "Отменить очистку корзины",
   "Emptying Trash": "Очистка корзины",
-  "This may take a moment": "Это может занять некоторое время"
+  "This may take a moment": "Это может занять некоторое время",
+  "Send to…": "Отправить в…",
+  "Send to folder": "Отправить в папку",
+  "Choose folder…": "Выбрать папку…",
+  "Destination unavailable": "Место назначения недоступно",
+  "The removable device is no longer available.": "Съёмное устройство больше недоступно.",
+  "The removable device or folder is no longer available.": "Съёмное устройство или папка больше недоступны.",
+  "Drive root": "Корень диска"
 }

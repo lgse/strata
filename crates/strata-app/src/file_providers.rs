@@ -10,7 +10,11 @@ use std::{
 };
 
 use rune::{Pixels, Tx};
-use strata_components::{context_menu::Section, contract::EntryId, progress_dock::Notice};
+use strata_components::{
+    context_menu::{Item, Section},
+    contract::EntryId,
+    progress_dock::Notice,
+};
 use strata_core::i18n::tr;
 use strata_desktop::services::integration_catalog::Category;
 use strata_fs::services::file_providers as protocol;
@@ -328,15 +332,19 @@ fn refresh_open_menu(app: &mut App) -> bool {
     let Some(key) = app.file_providers.open_menu.key().cloned() else {
         return false;
     };
+    let send_to_available = app.file_providers.open_menu.send_to_available();
     let built = {
         let mut shared = app.file_providers.shared.borrow_mut();
         let result = shared.hub.menu(&key);
-        menus::build_sections_and_leaves(&shared.hub.providers, result)
+        menus::build_menu(&shared.hub.providers, result, send_to_available)
     };
     let slot = app.menu.provider_slot();
+    let (state, open_send_to) = app.menu.state_and_send_to_mut();
     app.file_providers
         .open_menu
-        .refresh(&mut app.menu.state, slot, built)
+        .refresh_with_send_to(state, slot, built, |model, send_to| {
+            open_send_to.apply_providers(model, send_to)
+        })
 }
 
 fn apply_effects(app: &mut App, effects: Vec<Effect>, tx: &mut Tx) -> bool {
@@ -423,13 +431,15 @@ fn valid_native_path(path: Option<&Path>) -> Option<String> {
         .then(|| text.to_owned())
 }
 
-/// Starts watching a newly opened context menu and returns its initial provider sections.
+/// Starts watching a newly opened context menu and returns its initial provider sections
+/// and `Send to…` items.
 pub(crate) fn begin_menu(
     app: &mut App,
     paths: Option<Vec<PathBuf>>,
     background: bool,
+    send_to_available: bool,
     _tx: &mut Tx,
-) -> Vec<Section> {
+) -> (Vec<Section>, Vec<Item>) {
     app.file_providers.ensure_started();
     let key = paths.and_then(|paths| menus::menu_key(&paths, background));
     let built = {
@@ -438,9 +448,11 @@ pub(crate) fn begin_menu(
             Some(k) => shared.hub.menu(k),
             None => Vec::new(),
         };
-        menus::build_sections_and_leaves(&shared.hub.providers, initial)
+        menus::build_menu(&shared.hub.providers, initial, send_to_available)
     };
-    app.file_providers.open_menu.begin(key, built)
+    app.file_providers
+        .open_menu
+        .begin_with_send_to(key, send_to_available, built)
 }
 
 /// Stops watching the active context menu when it closes or is replaced by a non-provider menu.
@@ -481,10 +493,12 @@ fn reset_window_for_reload(app: &mut App) -> bool {
     // while immediately stripping stale provider sections and leaf activations.
     let cleared_menu = if app.menu.state.is_open() && app.file_providers.open_menu.key().is_some() {
         let slot = app.menu.provider_slot();
-        app.file_providers.open_menu.refresh(
-            &mut app.menu.state,
+        let (state, open_send_to) = app.menu.state_and_send_to_mut();
+        app.file_providers.open_menu.refresh_with_send_to(
+            state,
             slot,
-            (Vec::new(), HashMap::new()),
+            (Vec::new(), Vec::new(), HashMap::new()),
+            |model, send_to| open_send_to.apply_providers(model, send_to),
         )
     } else {
         app.file_providers.open_menu.clear();

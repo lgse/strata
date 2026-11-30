@@ -72,6 +72,7 @@ mod portal_offer;
 mod preview;
 mod properties;
 mod raw_details;
+mod removable;
 mod rename;
 mod rename_failed;
 mod run;

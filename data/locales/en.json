@@ -1502,5 +1502,12 @@
   "Unable to restore": "Unable to restore",
   "Cancel emptying Trash": "Cancel emptying Trash",
   "Emptying Trash": "Emptying Trash",
-  "This may take a moment": "This may take a moment"
+  "This may take a moment": "This may take a moment",
+  "Send to…": "Send to…",
+  "Send to folder": "Send to folder",
+  "Choose folder…": "Choose folder…",
+  "Destination unavailable": "Destination unavailable",
+  "The removable device is no longer available.": "The removable device is no longer available.",
+  "The removable device or folder is no longer available.": "The removable device or folder is no longer available.",
+  "Drive root": "Drive root"
 }

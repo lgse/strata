@@ -33,6 +33,7 @@ mod collisions;
 mod dock;
 mod image_paste;
 pub(crate) mod reveal;
+pub(crate) mod send_to;
 mod tenxer;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,10 @@ mod words;
 
 pub(crate) use chosen::transfer_to_chosen;
 pub(crate) use dock::{outcome_detail, present_report, reported};
+pub(crate) use send_to::{
+    SendToTransferContext, send_to, send_to_display_name, send_to_recent_destination,
+    send_to_removable_device,
+};
 pub(crate) use tenxer::{paste_preferring, start_in_place_transfer};
 pub(crate) use words::translated as progress_words;
 
@@ -52,6 +57,7 @@ struct PreparingKey {
     reveal: bool,
     focus: ConflictFocus,
     navigate_if_unrevealed: bool,
+    send_to: Option<SendToTransferContext>,
 }
 
 pub(crate) struct Transfer {
@@ -585,6 +591,8 @@ struct TransferRequest {
     reveal: bool,
     focus: ConflictFocus,
     navigate_if_unrevealed: bool,
+    send_to: Option<SendToTransferContext>,
+    send_to_root: Option<send_to::SendToRoot>,
 }
 
 impl TransferRequest {
@@ -597,6 +605,8 @@ impl TransferRequest {
             reveal: true,
             focus: ConflictFocus::Replace,
             navigate_if_unrevealed: false,
+            send_to: None,
+            send_to_root: None,
         }
     }
 
@@ -614,6 +624,26 @@ impl TransferRequest {
         self.navigate_if_unrevealed = true;
         self
     }
+
+    fn sending_to(mut self, send_to: SendToTransferContext) -> Self {
+        self.send_to = Some(send_to);
+        self
+    }
+
+    fn validating_send_to(mut self, root: send_to::SendToRoot) -> Self {
+        self.send_to_root = Some(root);
+        self
+    }
+}
+
+enum PreparedTransfer {
+    Ready {
+        destination: Location,
+        remembered: Option<send_to::RememberedRecent>,
+        targets: Vec<TargetTuple>,
+    },
+    DestinationUnavailable(String),
+    Failed(String),
 }
 
 pub(crate) fn start_drop_transfer(
@@ -665,6 +695,8 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         reveal,
         focus,
         navigate_if_unrevealed,
+        send_to,
+        send_to_root,
     } = req;
     if transfer_refused(&destination, &sources, move_sources) {
         return;
@@ -684,6 +716,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         reveal,
         focus,
         navigate_if_unrevealed,
+        send_to,
     };
     let registered = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
         transfer.push_preparing(key.clone())
@@ -693,32 +726,58 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
     }
     let later = shell::window_later(app);
     glib::MainContext::default().spawn_local(async move {
-        let cancellable = gio::Cancellable::new();
-        let result = transfer_targets(&destination, &sources, move_sources, &cancellable)
-            .await
-            .map(|targets| {
-                sources
-                    .into_iter()
-                    .zip(targets)
-                    .map(|(source, target)| {
-                        (source, target.name, target.collision, target.fixes_inside)
-                    })
-                    .collect::<Vec<TargetTuple>>()
-            })
-            .map_err(|error| error.message().to_owned());
+        let prepared =
+            prepare_transfer_targets(destination, sources, move_sources, send_to_root).await;
         later.then(move |app, tx| {
-            finish_preparing(app, &key, result, tx);
+            finish_preparing(app, &key, prepared, tx);
             true
         });
+        crate::host::queues::wake_pending();
     });
 }
 
-fn finish_preparing(
-    app: &mut App,
-    key: &PreparingKey,
-    result: Result<Vec<TargetTuple>, String>,
-    tx: &mut Tx,
-) {
+async fn prepare_transfer_targets(
+    destination: Location,
+    sources: Vec<Location>,
+    move_sources: bool,
+    send_to_root: Option<send_to::SendToRoot>,
+) -> PreparedTransfer {
+    let (destination, remembered) = match send_to_root {
+        Some(device) => match device.destination().await {
+            Ok((resolved, remembered)) => (resolved, remembered),
+            Err(message) => return PreparedTransfer::DestinationUnavailable(message),
+        },
+        None => (destination, None),
+    };
+    let sources: Vec<Location> = sources
+        .into_iter()
+        .filter(|source| !transfer_is_noop(source, &destination, move_sources))
+        .collect();
+    if sources.is_empty() {
+        return PreparedTransfer::Ready {
+            destination,
+            remembered,
+            targets: Vec::new(),
+        };
+    }
+    let cancellable = gio::Cancellable::new();
+    match transfer_targets(&destination, &sources, move_sources, &cancellable).await {
+        Ok(targets) => PreparedTransfer::Ready {
+            destination,
+            remembered,
+            targets: sources
+                .into_iter()
+                .zip(targets)
+                .map(|(source, target)| {
+                    (source, target.name, target.collision, target.fixes_inside)
+                })
+                .collect(),
+        },
+        Err(error) => PreparedTransfer::Failed(error.message().to_owned()),
+    }
+}
+
+fn finish_preparing(app: &mut App, key: &PreparingKey, prepared: PreparedTransfer, tx: &mut Tx) {
     let origin_tab = key.origin_tab;
     let alive = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
         transfer.remove_preparing(key);
@@ -727,13 +786,33 @@ fn finish_preparing(
     if !alive {
         return;
     }
-    let targets = match result {
-        Ok(targets) => targets,
-        Err(message) => {
+    let (destination, remembered, targets) = match prepared {
+        PreparedTransfer::Ready {
+            destination,
+            remembered,
+            targets,
+        } => (destination, remembered, targets),
+        PreparedTransfer::DestinationUnavailable(message) => {
+            error_dialog::show(app, Error::new(tr("Destination unavailable"), message));
+            return;
+        }
+        PreparedTransfer::Failed(message) => {
             error_dialog::show(app, Error::new(tr("Unable to transfer"), message));
             return;
         }
     };
+    if let Some(remembered) = remembered {
+        shell::saved(app).change(|preferences| {
+            preferences.remember_send_to_destination(
+                &remembered.device_id,
+                &remembered.inside,
+                Some(&remembered.remove),
+            );
+        });
+    }
+    if targets.is_empty() {
+        return;
+    }
     let (sources, facts): (Vec<_>, Vec<_>) = targets
         .into_iter()
         .map(|(source, name, collision, fixes_inside)| (source, (name, collision, fixes_inside)))
@@ -741,11 +820,12 @@ fn finish_preparing(
     let (accepted, collisions) = collisions::sort_transfer_targets(sources, facts);
     let plan = collisions::TransferPlan {
         origin_tab,
-        destination: key.destination.clone(),
+        destination,
         move_sources: key.move_sources,
         reveal: key.reveal,
         focus: key.focus,
         navigate_if_unrevealed: key.navigate_if_unrevealed,
+        send_to: key.send_to.clone(),
     };
     if origin_tab == shell::tabs::shown_tab(app) {
         shell::publish(app);
