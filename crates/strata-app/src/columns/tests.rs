@@ -15,6 +15,7 @@ use crate::{
     test_support::{PATIENCE, fixture, folder_of, send_key},
 };
 
+mod dnd;
 mod fills;
 mod filter;
 mod history;

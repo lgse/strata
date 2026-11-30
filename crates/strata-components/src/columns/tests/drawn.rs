@@ -4,6 +4,7 @@ use rune::{Cx, El, Env, Runtime, Spring, Tx, col};
 use strata_kit::look::Look;
 
 use super::super::*;
+use crate::collection::element::DropOver;
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource, Point};
 use crate::scroll::Autoscroll;
@@ -131,7 +132,54 @@ fn drop_targets_follow_drawn_columns_through_a_width_spring() {
     rt.update(|s, tx| {
         super::super::view::drag_over(&v.sh, s, Some(at_350), tx);
     });
-    assert_eq!(rt.state.columns.drop_column(), Some(1));
+    assert_eq!(
+        rt.state.columns.drag.hovered(),
+        Some(1),
+        "autoscroll pointer tracking follows drawn column 1 even when drop is not accepted"
+    );
+    assert_eq!(
+        rt.state.columns.drop_column(),
+        None,
+        "refused or unaccepted column must not highlight as a drop column"
+    );
+
+    rt.update(|s, tx| {
+        s.columns
+            .column_mut(1)
+            .expect("col 1")
+            .collection
+            .set_drop_over(Some(DropOver::Row(col1_first)));
+        super::super::view::drag_over(&v.sh, s, Some(at_350), tx);
+    });
+    assert_eq!(
+        rt.state.columns.drop_column(),
+        None,
+        "hovering a specific folder row highlights the row rather than the whole column"
+    );
+
+    rt.update(|s, tx| {
+        s.columns
+            .column_mut(1)
+            .expect("col 1")
+            .collection
+            .set_drop_over(Some(DropOver::Background));
+        super::super::view::drag_over(&v.sh, s, Some(at_350), tx);
+    });
+    assert_eq!(
+        rt.state.columns.drop_column(),
+        Some(1),
+        "accepted background drop highlights column 1 through the width spring"
+    );
+
+    rt.update(|s, tx| {
+        s.columns
+            .column_mut(1)
+            .expect("col 1")
+            .collection
+            .set_drop_over(None);
+        super::super::view::drag_over(&v.sh, s, None, tx);
+    });
+    assert_eq!(rt.state.columns.drop_column(), None);
 
     // Once the spring settles at 500, both x = 350 and x = 420 belong to column 0's first row.
     for _ in 0..30 {
@@ -214,5 +262,52 @@ fn open_ancestor_and_parent_folders_keep_distinct_fills_without_selection() {
         row_fill_in_column(&rt, &col1, EntryId::new(101)),
         Some(active_parent_fill(&rt.state.look)),
         "immediate parent of active column gets active_parent_fill"
+    );
+}
+
+#[test]
+fn refused_drag_still_edge_autoscrolls_without_highlighting_column() {
+    let look = Look::fallback(false);
+    let mut state = Host {
+        sources: Sources(vec![listing(0), listing(1), listing(2), listing(3)]),
+        columns: ColumnsState::new("t", Autoscroll::new()),
+        look,
+    };
+    let mut tx = Tx::default();
+    for depth in 0..4 {
+        let source = &state.sources.0[depth];
+        state.columns.push(
+            Opening::new(source, Listing::Complete),
+            Focus::No,
+            &state.look,
+            &mut tx,
+        );
+    }
+    let mut rt = Runtime::new(state, view, (W, H), Env::new(false, 1.0));
+    rt.set_system_reduced_motion(false);
+    rt.poll = Some(|s: &mut Host, t, tx| view_of().tick(s, t, tx));
+    rt.frame(0.0);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.columns.strip_offset(), 0.0);
+
+    // Park a refused drag (no column DropOver) near the right edge of the strip.
+    let v = view_of();
+    let near_right_edge = Point::new(W - 8.0, H / 2.0);
+    rt.update(|s, tx| {
+        super::super::view::drag_over(&v.sh, s, Some(near_right_edge), tx);
+    });
+    for _ in 0..15 {
+        rt.frame(DT);
+        assert_eq!(
+            rt.state.columns.drop_column(),
+            None,
+            "refused drag must never highlight a column while autoscrolling"
+        );
+    }
+    assert!(
+        rt.state.columns.strip_offset() > 0.0,
+        "refused URI drag near strip edge still autoscrolls horizontally"
     );
 }

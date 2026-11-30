@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-05
 title: "Columns view falsely highlights refused drop targets with a bright cyan drop-target border"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -65,3 +65,9 @@ In **Columns** view, dragging an entry over a **refused** drop target — such a
 
 1. Separate horizontal strip edge-autoscroll pointer tracking from accepted drop-column highlighting in `crates/strata-components/src/columns/state.rs` (or pass `accepted: bool` / `drop_column: Option<usize>` into `state.drag_over(at, accepted)` from `crates/strata-app/src/columns/intents.rs:305-309`), so `drop_column()` returns `None` whenever `app.columns.strip_refused.is_some()` (or when hovering a specific folder row inside the column if only the row should highlight).
 2. Add an offscreen regression test in `crates/strata-app/src/columns/tests/` asserting `app.columns.state.drop_column() == None` while hovering a self-column background or a dragged folder's own descendant column.
+
+## Resolution
+
+- Separated drop-column highlight gating from edge-autoscroll pointer tracking in `ColumnsState::drop_column()` (`crates/strata-components/src/columns/state.rs`): `drop_column()` now returns `Some(depth)` only when the hovered column has an accepted background drop (`DropOver::Background`), keeping refused targets (self-column background, dragged folder's own descendant column, read-only columns) and folder-row targets unhighlighted at the column level while preserving horizontal/vertical edge autoscroll.
+- Updated `ColumnsView::drag_over` and `drive` (`crates/strata-components/src/columns/view.rs`) to track highlight changes via `drop_column()`, cleared column `DropOver` in `ColumnsState::reset()` and on refused `strip_hover` in `crates/strata-app/src/columns/intents.rs`, and updated the `c2-drop-column` gallery scene accordingly.
+- Added component and offscreen regression tests in `crates/strata-components/src/columns/tests/drawn.rs` and `crates/strata-app/src/columns/tests/dnd.rs`.
