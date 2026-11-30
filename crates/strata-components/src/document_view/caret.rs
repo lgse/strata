@@ -99,7 +99,8 @@ pub(crate) fn clamp_pos(content: &Content, pos: DocPos) -> Option<DocPos> {
         return None;
     }
     let offset = if is_text_unit(content, pos.unit) {
-        clamp_char_boundary(content.shown(pos.unit).0, pos.offset)
+        let clamped = clamp_char_boundary(content.shown(pos.unit).0, pos.offset);
+        skip_hidden_backward(content, pos.unit, clamped)
     } else {
         pos.offset.min(1)
     };
@@ -125,14 +126,14 @@ pub(crate) fn unit_local_range(
         return None;
     }
     let text = content.shown(unit).0;
-    let len = text.len();
+    let len = skip_hidden_backward(content, unit, text.len());
     let start = if unit == lo.unit {
-        clamp_char_boundary(text, lo.offset)
+        skip_hidden_backward(content, unit, clamp_char_boundary(text, lo.offset))
     } else {
         0
     };
     let end = if unit == hi.unit {
-        clamp_char_boundary(text, hi.offset)
+        skip_hidden_backward(content, unit, clamp_char_boundary(text, hi.offset))
     } else {
         len
     };

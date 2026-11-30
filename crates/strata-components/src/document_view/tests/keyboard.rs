@@ -699,6 +699,56 @@ fn vertical_navigation_skips_code_button_room_and_stale_utf8_offsets_never_panic
     send(&mut rt, Key::Left, mods_shift());
     assert_eq!(rt.state.doc.keyboard_selection(), None);
 
+    // Collapsing a pointer selection ending past BUTTON_ROOM on a trailing single-line code block
+    // via Right must normalize the caret before BUTTON_ROOM.
+    let full_len = rt.state.doc.content().shown(2).0.len();
+    let sel_key = format!("{}/t", rt.state.doc.row_key(2));
+    rt.update(|_, tx| tx.select_text(sel_key, 0..full_len));
+    settle(&mut rt);
+    send(&mut rt, Key::Right, Mods::default());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    send(&mut rt, Key::End, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    send(&mut rt, Key::Down, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    send(&mut rt, Key::Left, mods_shift());
+    assert!(rt.state.doc.keyboard_selection().is_some());
+    send(&mut rt, Key::Right, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+
+    // End on a single-line code block followed by a paragraph -> Shift+Right must anchor selection
+    // on the following paragraph (not on invisible BUTTON_ROOM) and still copy the inter-unit newline.
+    let mut rt2 = make_rt(
+        vec![
+            Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: Some("rust".into()),
+                },
+                "fn mid() {}",
+            ),
+            Unit::new(UnitKind::Paragraph, "After"),
+        ],
+        (600.0, 240.0),
+    );
+    let clip2 = clipboard::memory();
+    rt2.use_clipboard(&clip2);
+    let copied2 = || clip2.text().map(|t| t.to_string());
+
+    send(&mut rt2, Key::Home, mods_ctrl());
+    send(&mut rt2, Key::End, Mods::default());
+    send(&mut rt2, Key::Right, mods_shift());
+    let lo = DocPos::new(0, "fn mid() {}".len());
+    let hi = DocPos::new(1, 1);
+    assert_eq!(rt2.state.doc.keyboard_selection(), Some((lo, hi)));
+    assert_eq!(
+        caret::unit_local_range(&rt2.state.doc.content(), lo, hi, 0),
+        None
+    );
+    assert_eq!(rt2.selected_text().as_deref(), Some("A"));
+    send_cmd(&mut rt2, 'c');
+    assert_eq!(copied2().as_deref(), Some("\nA"));
+
     // Mid-character UTF-8 offsets (byte 2 inside 'é' bytes 1..3) must clamp without panicking.
     let mut utf8_doc = DocumentState::new(Arc::new(Document::new(vec![Unit::new(
         UnitKind::Paragraph,
