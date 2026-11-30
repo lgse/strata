@@ -557,3 +557,38 @@ fn seed_for_test(app: &mut App, groups: Vec<Vec<Seen>>) {
     app.sidebar.devices.seen = groups;
     redress(app);
 }
+
+#[cfg(test)]
+pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, DeviceMenuInfo)>) {
+    let seen: Vec<Seen> = items
+        .into_iter()
+        .map(|(name, info)| Seen {
+            description: info
+                .root
+                .as_ref()
+                .map(Location::display_path)
+                .unwrap_or_else(|| format!("/dev/{}", info.id)),
+            ids: release::DeviceIds {
+                unix_device: Some(format!("/dev/{}", info.id)),
+                uuid: None,
+                mount_root: info
+                    .root
+                    .as_ref()
+                    .and_then(Location::native_path)
+                    .map(ToOwned::to_owned),
+            },
+            label_id: info.can_label.then(|| format!("volume:{}", info.id)),
+            id: info.id,
+            name: name.to_owned(),
+            root: info.root,
+            release: info.release,
+            lock: info.lock,
+            can_mount: info.can_mount,
+            can_format: info.can_format,
+            has_properties: info.has_properties,
+            network: info.network,
+            source: Source::Synthetic,
+        })
+        .collect();
+    seed_for_test(app, vec![seen]);
+}

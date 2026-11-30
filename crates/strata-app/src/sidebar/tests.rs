@@ -768,7 +768,7 @@ fn down_from_the_header_returns_to_the_remembered_row_once() {
 #[test]
 fn each_rows_menu_lists_gtks_rows_in_its_order() {
     use super::{
-        menu::{self, CONNECT, CUSTOMIZE, OPEN_IN_TAB, PROPERTIES, UNPIN},
+        menu::{self, CONNECT, CUSTOMIZE, EMPTY_TRASH, OPEN_IN_TAB, PROPERTIES, UNPIN},
         places::{Navigation, Row},
         trash::Contents,
     };
@@ -779,45 +779,70 @@ fn each_rows_menu_lists_gtks_rows_in_its_order() {
     };
     let place = |id: &str| ItemId::Place(id.into());
     let folder = Location::local("/srv/work");
-    for (row, expected) in [
+    for (row, browser_expected, chooser_expected) in [
         (
             row(place("home"), folder.clone()),
             vec![vec![OPEN_IN_TAB], vec![UNPIN, CUSTOMIZE, PROPERTIES]],
+            vec![vec![UNPIN, CUSTOMIZE, PROPERTIES]],
         ),
         (
             row(ItemId::Pin("0".into()), folder),
             vec![vec![OPEN_IN_TAB], vec![UNPIN, CUSTOMIZE, PROPERTIES]],
+            vec![vec![UNPIN, CUSTOMIZE, PROPERTIES]],
         ),
         (
             row(place("network"), Location::uri("network:///")),
             vec![vec![OPEN_IN_TAB], vec![CONNECT, UNPIN, PROPERTIES]],
+            vec![vec![CONNECT, UNPIN, PROPERTIES]],
         ),
         (
             row(place("recent"), Location::uri("recent:///")),
             vec![vec![OPEN_IN_TAB], vec![UNPIN, PROPERTIES]],
+            vec![vec![UNPIN, PROPERTIES]],
         ),
         (
             row(place("trash"), Location::uri("trash:///")),
             vec![vec![OPEN_IN_TAB], vec![UNPIN, PROPERTIES]],
+            vec![vec![UNPIN, PROPERTIES]],
         ),
     ] {
         assert_eq!(
-            menu::rows(&row, Contents::Unknown),
-            expected,
-            "{:?}",
+            menu::rows(&row, Contents::Unknown, false),
+            browser_expected,
+            "browser mode: {:?}",
             row.item
         );
-        let built = menu::model(&row, Contents::NonEmpty);
-        for item in built.sections.iter().flat_map(|s| &s.items) {
-            assert!(
-                item.icon.is_some(),
-                "sidebar row {:?} missing icon",
-                item.label
-            );
+        assert_eq!(
+            menu::rows(&row, Contents::Unknown, true),
+            chooser_expected,
+            "chooser mode: {:?}",
+            row.item
+        );
+        for chooser in [false, true] {
+            let built = menu::model(&row, Contents::NonEmpty, chooser);
+            for item in built.sections.iter().flat_map(|s| &s.items) {
+                assert!(
+                    item.icon.is_some(),
+                    "sidebar row {:?} missing icon (chooser={chooser})",
+                    item.label
+                );
+            }
         }
     }
     let trash = row(place("trash"), Location::uri("trash:///"));
-    let empty = menu::model(&trash, Contents::NonEmpty)
+    assert_eq!(
+        menu::rows(&trash, Contents::NonEmpty, false),
+        vec![
+            vec![OPEN_IN_TAB],
+            vec![UNPIN, PROPERTIES],
+            vec![EMPTY_TRASH]
+        ]
+    );
+    assert_eq!(
+        menu::rows(&trash, Contents::NonEmpty, true),
+        vec![vec![UNPIN, PROPERTIES], vec![EMPTY_TRASH]]
+    );
+    let empty = menu::model(&trash, Contents::NonEmpty, false)
         .sections
         .into_iter()
         .flat_map(|s| s.items)
