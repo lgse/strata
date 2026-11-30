@@ -899,3 +899,158 @@ fn dialog_buttons_and_header_icon_scale_and_stay_contained_across_text_sizes() {
         }
     }
 }
+
+#[test]
+fn flex_body_shrinks_inner_scroll_list_and_clips_overflow_at_large_text_sizes() {
+    const WARNING: &str = "These items will be permanently deleted. This action cannot be undone.";
+
+    struct FlexCase {
+        look: Look,
+        min_list_h: f32,
+        cancelled: usize,
+    }
+
+    let view = |s: &FlexCase, _cx: &mut Cx<FlexCase>| {
+        let look = &s.look;
+        let rows = (0..30).map(|i| {
+            rune::text(format!("item-{i:02}.txt"))
+                .font(look.kit.ty.ui)
+                .color(look.kit.c.text_base)
+                .min_h(look.frame.control)
+        });
+        let list = col()
+            .key("d-items")
+            .w_full()
+            .shrink()
+            .min_h(s.min_list_h)
+            .max_h(256.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(col().w_full().py(look.space.md).children(rows));
+        let mut layer = Vec::new();
+        super::StrataDialog::new("d", "Permanently delete 30 items?", |s: &mut FlexCase| {
+            s.cancelled += 1;
+        })
+        .open(true)
+        .close_label("Close")
+        .width(super::MESSAGE_WIDTH)
+        .tone(super::Tone::Danger)
+        .flex_body(true)
+        .child(list)
+        .message(WARNING)
+        .secondary("Cancel", |s: &mut FlexCase| {
+            s.cancelled += 1;
+        })
+        .primary("Delete", |_: &mut FlexCase| {})
+        .build(look, &mut layer);
+        rune_kit::root(col(), layer)
+    };
+
+    for (text_size, viewport, require_unclipped_warning) in [
+        (13u16, (440.0, 420.0), true),
+        (24u16, (440.0, 420.0), false),
+        (48u16, (1200.0, 760.0), false),
+    ] {
+        let look = Look::fallback(false).with_params(&LookParams {
+            text_size,
+            animations: false,
+            ..LookParams::default()
+        });
+        let row_h = look
+            .frame
+            .control
+            .max(look.icon_size.md)
+            .max(typography::line_of(look.kit.ty.ui));
+        let min_list_h = (row_h + 2.0 * look.space.md).min(256.0);
+        let state = FlexCase {
+            look: look.clone(),
+            min_list_h,
+            cancelled: 0,
+        };
+        let mut rt = Runtime::new(state, view, viewport, Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let elements = rt.elements();
+        let find = |k: &str| {
+            elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(k))
+                .unwrap_or_else(|| panic!("text_size={text_size} vp={viewport:?}: missing {k}"))
+                .clone()
+        };
+        let dialog = find("d-dialog");
+        let body = find("d-body");
+        let items = find("d-items");
+        let cancel = find("d-secondary");
+        let confirm = find("d-primary");
+        let warning = elements
+            .iter()
+            .find(|el| el.label.as_deref() == Some(WARNING))
+            .expect("warning message")
+            .clone();
+
+        assert!(
+            body.clips && body.scroll_axes == [false, true],
+            "text_size={text_size} vp={viewport:?}: flex_body must still clip and scroll overflow"
+        );
+        assert!(items.clips && items.scroll_axes == [false, true]);
+        assert!(
+            items.rect[3] >= min_list_h - 0.5 && items.rect[3] <= 256.0 + 0.5,
+            "text_size={text_size} vp={viewport:?}: list height {:.1} outside [{min_list_h:.1}, 256.0]",
+            items.rect[3]
+        );
+        if require_unclipped_warning {
+            assert!(
+                items.rect[3] < 256.0,
+                "normal 440x420 should shrink list below 256 px, got {:.1}",
+                items.rect[3]
+            );
+            assert!(
+                warning.visible[3] >= warning.rect[3] - 1.0,
+                "normal 440x420 warning clipped: visible={:?} rect={:?}",
+                warning.visible,
+                warning.rect
+            );
+        }
+
+        // Body clips above footer buttons so warning text never paints over them.
+        let footer_top = cancel.rect[1].min(confirm.rect[1]);
+        assert!(
+            body.rect[1] + body.rect[3] <= footer_top + 0.5,
+            "text_size={text_size} vp={viewport:?}: body {:?} overlaps footer top {footer_top:.1}",
+            body.rect
+        );
+        if warning.visible[3] > 0.0 {
+            assert!(
+                warning.visible[1] + warning.visible[3] <= footer_top + 0.5,
+                "text_size={text_size} vp={viewport:?}: visible warning {:?} paints over footer top {footer_top:.1}",
+                warning.visible
+            );
+        }
+
+        // Footer buttons stay inside the dialog, unclipped, and clickable.
+        for (name, btn) in [("cancel", &cancel), ("confirm", &confirm)] {
+            assert!(
+                btn.visible[2] >= btn.rect[2] - 1.0
+                    && btn.visible[3] >= btn.rect[3] - 1.0
+                    && btn.rect[1] + btn.rect[3] <= dialog.rect[1] + dialog.rect[3] + 0.5,
+                "text_size={text_size} vp={viewport:?}: {name} {:?} clipped or outside dialog {:?}",
+                btn.rect,
+                dialog.rect
+            );
+        }
+        let cx = cancel.visible[0] + cancel.visible[2] * 0.5;
+        let cy = cancel.visible[1] + cancel.visible[3] * 0.5;
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.cancelled, 1,
+            "text_size={text_size} vp={viewport:?}: Cancel button must remain clickable"
+        );
+    }
+}

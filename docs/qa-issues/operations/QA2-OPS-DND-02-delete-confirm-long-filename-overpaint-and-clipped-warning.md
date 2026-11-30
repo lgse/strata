@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-02
 title: "Deletion confirmation overpaints long filenames over size column and clips or hides warning text"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass2
@@ -74,3 +74,9 @@ In deletion confirmation dialogs (`Shift+Delete`, `/dev/shm` no-Trash fallback, 
 1. In `crates/strata-app/src/trash/dialog.rs:119-128`, replace `.single_line()` with `.truncate_middle()` on `name` (keeping `.grow(1.0).min_w(0.0)`) and ensure `size` does not shrink (`.shrink(0.0)` / single-line) so filename and size can never collide.
 2. In `crates/strata-app/src/trash/dialog.rs:137-152`, place the item rows inside a bounded scrollable rounded container (`max_h(256.0)`, `scroll(...)`, `clip()`, `radius(look.round(3.0))`, subtle fill/padding, plus 16 px entry icons per `OPS-DND-15`) so the warning paragraphs below the list stay visible without scrolling.
 3. Add a layout regression test verifying (a) `name` bounds never overlap `size` bounds for a 120-character filename, and (b) the `"cannot be undone"` warning label stays fully inside the dialog viewport for 27+ items at `1200×760` and `440×420`.
+
+## Resolution
+
+- Replaced the no-op `.single_line()` call on deletion confirmation row filenames in `crates/strata-app/src/trash/dialog.rs` with `.truncate_middle()` (with `.grow(1.0).min_w(0.0)` and non-shrinking size metadata) and added the 16 px entry icon per row so long filenames middle-ellipsize cleanly without colliding with the size column.
+- Placed the item rows inside a tinted, rounded (`look.round(3.0)`), clipped vertical scroll viewport capped at `256.0` px with a 1-row minimum height floor and a `Kit` scrollbar, and added `StrataDialog::flex_body(true)` in `crates/strata-components/src/dialog/action.rs` so the item list flex-shrinks cleanly on short viewports (`440×420`) while keeping the dialog body clipped and scrollable at large text sizes (`24`/`48`).
+- Added offscreen Rune rendering and interaction tests in `crates/strata-app/src/trash/dialog/tests.rs` and `crates/strata-components/src/dialog/tests.rs` covering 120-character filename truncation, 27-item list scrolling, warning visibility at `1200×760` and `440×420`, single-item compactness, `TrashUnavailable` multi-paragraph warnings, and large `text_size` (`24`/`48`) overflow containment.

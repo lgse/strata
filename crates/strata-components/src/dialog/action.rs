@@ -149,6 +149,7 @@ pub struct StrataDialog<S> {
     loading: Option<String>,
     close_label: String,
     closable: bool,
+    flex_body: bool,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
 }
@@ -183,6 +184,7 @@ impl<S: 'static> StrataDialog<S> {
             loading: None,
             close_label: String::new(),
             closable: true,
+            flex_body: false,
             dismiss,
         }
     }
@@ -397,6 +399,15 @@ impl<S: 'static> StrataDialog<S> {
         self
     }
 
+    /// Lays body children directly inside the scrollable body column so shrinking children
+    /// (such as a bounded scrollable list) flex-shrink before the body itself overflows and
+    /// scrolls, keeping sibling messages visible on short viewports while still clipping and
+    /// scrolling overflow at large text sizes.
+    pub fn flex_body(mut self, flex: bool) -> Self {
+        self.flex_body = flex;
+        self
+    }
+
     /// Pushes the dialog onto `layer`, the overlays `rune_kit::root` mounts, when open.
     pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
         if !self.primary_enabled
@@ -508,25 +519,34 @@ impl<S: 'static> StrataDialog<S> {
             );
         }
 
-        let body = col()
-            .key(format!("{}-body", self.key))
+        let body_content = col()
             .w_full()
-            .shrink()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(
-                col()
-                    .w_full()
-                    .gap(space.lg)
-                    .px(space.xl)
-                    .pt(space.lg)
-                    .children(self.body.into_iter().map(|b| match b {
-                        Body::El(e) => *e,
-                        Body::Message(m) => paragraph(look, &m),
-                    })),
-            );
+            .gap(space.lg)
+            .px(space.xl)
+            .pt(space.lg)
+            .children(self.body.into_iter().map(|b| match b {
+                Body::El(e) => *e,
+                Body::Message(m) => paragraph(look, &m),
+            }));
+        let body = if self.flex_body {
+            body_content
+                .key(format!("{}-body", self.key))
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+        } else {
+            col()
+                .key(format!("{}-body", self.key))
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body_content)
+        };
 
         let dismiss = self.dismiss.clone();
         let close_key = format!("{}-close", self.key);
