@@ -632,7 +632,14 @@ pub(super) fn on_transfer_completed(
     tx: &mut Tx,
 ) -> bool {
     if bg.is_none() {
-        super::chosen::navigate_if_unrevealed(app, tab);
+        if tab == shell::tabs::shown_tab(app) {
+            super::chosen::navigate_if_unrevealed(app, tab);
+        } else {
+            shell::tabs::later_for(app, tab).then(move |app, _| {
+                super::chosen::navigate_if_unrevealed(app, tab);
+                true
+            });
+        }
         if let Some(finished) = app.progress_dock.ops.finished_send_to.remove(&tab)
             && !finished.progress_shown
         {
@@ -1129,6 +1136,7 @@ fn handle_foreground_failure(
         app.progress_dock.ops.dock.remove(tracked.op_id);
     }
     if !archive::has_foreground_follow_up(app, tab) {
+        let _ = archive::abandon_follow_ups(app, tab);
         return false;
     }
     let detail = detail.to_owned();

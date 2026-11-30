@@ -28,7 +28,7 @@ use crate::{
     host::offscreen::Offscreen,
     shell, tab_strip,
     test_support::{PATIENCE, hosted, send_key},
-    transfer::{SendToTransferContext, begin_transfer, send_to, show_notice},
+    transfer::{SendToTransferContext, begin_transfer, send_to, show_notice, transfer_to_chosen},
 };
 
 const MODULE: &str = "transfer::tests::window_dock";
@@ -728,6 +728,215 @@ fn parked_tab_preparing_copy_card_stays_visible_and_cancels_from_other_tab() {
             );
             assert!(!conflict_dialog::is_open(host.app()));
             assert!(error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn parked_tab_transfer_reveal_suppresses_deferred_navigate_if_unrevealed() {
+    hosted(
+        MODULE,
+        "parked_tab_transfer_reveal_suppresses_deferred_navigate_if_unrevealed",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let root = temp.path().join("root");
+            let dest = root.join("dest");
+            let tab2_dir = temp.path().join("tab2");
+            std::fs::create_dir_all(&dest).expect("dest");
+            std::fs::create_dir_all(&tab2_dir).expect("tab2");
+            let src_file = root.join("move_me.txt");
+            std::fs::write(&src_file, b"hello").expect("src_file");
+
+            let root_loc = Location::local(&root);
+            let dest_loc = Location::local(&dest);
+            let tab2_loc = Location::local(&tab2_dir);
+            host.app().open(root_loc.clone());
+            wait_listed(&mut host, &root_loc);
+
+            let held1 = Rc::new(HeldOperations::default());
+            host.app().browser().set_operation_provider(held1.clone());
+            let tab1 = shell::tabs::shown_tab(host.app());
+
+            // Start a foreground "Move to…" into child folder `dest` on Tab 1.
+            // This arms `pending_navigate = Some(dest)` and `reveal = true`.
+            let dest_for_move = dest_loc.clone();
+            let src_loc = Location::local(&src_file);
+            host.runtime().update(move |app: &mut App, _| {
+                transfer_to_chosen(app, dest_for_move, vec![src_loc], true);
+            });
+            let started = host.run_until(PATIENCE, |h| {
+                h.app().browser().last_started_operation().is_some()
+            });
+            assert!(started, "Move to… started on Tab 1");
+            let req1 = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("Move to… request id");
+
+            // Park Tab 1 by opening Tab 2 before the 350ms progress dialog reveal delay.
+            let tab2_open = tab2_loc.clone();
+            host.runtime().update(move |app, tx| {
+                shell::tabs::open(app, Some(tab2_open), 1, tx);
+            });
+            wait_listed(&mut host, &tab2_loc);
+            assert_ne!(shell::tabs::shown_tab(host.app()), tab1);
+
+            // Finish the foreground move while Tab 1 is parked: Browser emits TransferReveal
+            // (held in Tab 1) followed by TransferCompleted (handled at window scope).
+            let moved_path = dest.join("move_me.txt");
+            std::fs::rename(&src_file, &moved_path).expect("move file");
+            let moved_loc = Location::local(&moved_path);
+            held1.emit(
+                req1,
+                OperationEvent::Pasted {
+                    request_id: req1,
+                    locations: vec![moved_loc.clone()],
+                },
+            );
+            host.step_virtual(0.0);
+
+            // Parked Tab 1 must NOT have navigated away from `root` prematurely.
+            assert_eq!(
+                shell::tabs::tab_browser(host.app(), tab1)
+                    .and_then(|browser| browser.location_at(0)),
+                Some(root_loc.clone()),
+                "deferred navigate_if_unrevealed must not reset parked Tab 1 before TransferReveal"
+            );
+            #[cfg(feature = "qa")]
+            for (_, accounted) in shell::hidden_tabs(host.app()) {
+                assert!(accounted, "deferred navigate_if_unrevealed stays accounted");
+            }
+
+            // Returning to Tab 1 replays TransferReveal FIRST (clearing pending_navigate and
+            // descending into `dest` at depth 1), so column 0 stays at `root` and `move_me.txt`
+            // is selected inside column 1 (`dest`).
+            host.runtime().update(move |app, tx| {
+                shell::tabs::show(app, tab1, tx);
+            });
+            let revealed = host.run_until(PATIENCE, |h| {
+                h.app().browser().location_at(0).as_ref() == Some(&root_loc)
+                    && h.app().browser().location_at(1).as_ref() == Some(&dest_loc)
+                    && h.app()
+                        .browser()
+                        .focused_item()
+                        .is_some_and(|(depth, _, entry)| depth == 1 && entry.location == moved_loc)
+            });
+            assert!(
+                revealed,
+                "TransferReveal should run before deferred navigate_if_unrevealed, keeping depth 0 = root and revealing move_me.txt in depth 1 = dest"
+            );
+        },
+    );
+}
+
+#[test]
+fn parked_tab_non_password_archive_failure_clears_stale_pending_navigate() {
+    hosted(
+        MODULE,
+        "parked_tab_non_password_archive_failure_clears_stale_pending_navigate",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let src_dir = temp.path().join("src");
+            let chosen_dest = temp.path().join("chosen_dest");
+            let tab2_dir = temp.path().join("tab2");
+            std::fs::create_dir_all(&src_dir).expect("src");
+            std::fs::create_dir_all(&chosen_dest).expect("chosen_dest");
+            std::fs::create_dir_all(&tab2_dir).expect("tab2");
+            let first_tar = src_dir.join("first.tar");
+            let second_tar = src_dir.join("second.tar");
+            std::fs::write(&first_tar, b"corrupt").expect("first.tar");
+            std::fs::write(&second_tar, b"ok").expect("second.tar");
+
+            let src_loc = Location::local(&src_dir);
+            let chosen_loc = Location::local(&chosen_dest);
+            let tab2_loc = Location::local(&tab2_dir);
+            host.app().open(src_loc.clone());
+            wait_listed(&mut host, &src_loc);
+
+            let held1 = Rc::new(HeldOperations::default());
+            host.app().browser().set_operation_provider(held1.clone());
+            let tab1 = shell::tabs::shown_tab(host.app());
+
+            let make_tar_entry = |path: &Path| {
+                let mut entry = dir_entry(path);
+                entry.kind = EntryKind::File;
+                entry
+            };
+
+            // Start "Extract to…" on a .tar archive (no password support -> no password retry).
+            let first_entry = make_tar_entry(&first_tar);
+            let chosen_for_extract = chosen_loc.clone();
+            host.runtime().update(move |app: &mut App, tx| {
+                archive::extract_to_chosen(app, first_entry, chosen_for_extract, tx);
+            });
+            let req1 = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("first extraction started");
+
+            // Park Tab 1 by opening Tab 2 before the progress dialog reveals.
+            let tab2_open = tab2_loc.clone();
+            host.runtime().update(move |app, tx| {
+                shell::tabs::open(app, Some(tab2_open), 1, tx);
+            });
+            wait_listed(&mut host, &tab2_loc);
+            assert_ne!(shell::tabs::shown_tab(host.app()), tab1);
+
+            // Fail the foreground .tar extraction while Tab 1 is parked.
+            held1.emit(
+                req1,
+                OperationEvent::Failed {
+                    request_id: req1,
+                    message: "Corrupt archive".into(),
+                    password_failure: None,
+                },
+            );
+            host.step_virtual(0.0);
+            assert_eq!(
+                error_dialog::shown_details(host.app()).map(|d| d.2),
+                Some("Unable to complete operation"),
+                "non-password archive failure on parked tab opens error dialog immediately"
+            );
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            host.step_virtual(0.0);
+
+            // Switch back to Tab 1 and run an unrelated "Extract here" on second.tar.
+            host.runtime().update(move |app, tx| {
+                shell::tabs::show(app, tab1, tx);
+            });
+            wait_listed(&mut host, &src_loc);
+
+            let second_entry = make_tar_entry(&second_tar);
+            host.runtime().update(move |app: &mut App, tx| {
+                archive::extract_entry(app, second_entry, tx);
+            });
+            let req2 = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("second extraction started");
+            assert_ne!(req2, req1);
+
+            let extracted_file = src_dir.join("extracted.txt");
+            std::fs::write(&extracted_file, b"done").expect("extracted.txt");
+            held1.emit(
+                req2,
+                OperationEvent::Extracted {
+                    request_id: req2,
+                    first_name: Some("extracted.txt".into()),
+                    created: vec![Location::local(&extracted_file)],
+                },
+            );
+            host.step_virtual(0.0);
+
+            // Tab 1 must stay in `src_dir` and NOT navigate to the stale `chosen_dest`.
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(src_loc),
+                "stale pending_navigate from failed parked Extract to… must be cleared"
+            );
         },
     );
 }
