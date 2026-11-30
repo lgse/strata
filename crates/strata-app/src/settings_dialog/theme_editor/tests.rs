@@ -10,16 +10,18 @@ use strata_desktop::settings::{TextSize, settings_path};
 use strata_kit::theme::{DEFAULT_ID, Rgba8, Source, parse_custom};
 
 use super::{
-    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, EDITOR_PANEL_KEY, EditorError,
-    NAME_KEY, SAVE_KEY, ask_delete, confirm_delete, dismiss, finish_save, on_color_change,
-    open_create, open_edit, save,
+    ADD_THEME_KEY, CANCEL_KEY, ColorField, DELETE_CONFIRM_KEY, EDITOR_HEADING_KEY,
+    EDITOR_PANEL_KEY, EditorError, NAME_KEY, SAVE_KEY, ask_delete, confirm_delete, dismiss,
+    finish_save, on_color_change, open_create, open_edit, save,
 };
 use crate::{
     App,
     host::offscreen::Offscreen,
     settings_dialog::{
-        PageId, close_settings, dismiss_settings_or_notice, open_settings_tx,
-        tests::{click, click_at, element_help, has_state, press},
+        PageId, close_settings,
+        controls::PAGE_SCROLL,
+        dismiss_settings_or_notice, open_settings_tx,
+        tests::{click, click_at, element_help, has_state, node_bounds, press, resize_window},
     },
     shell,
     startup::{self, UiThread},
@@ -1444,6 +1446,125 @@ fn custom_theme_row_buttons_expose_unique_contextual_names_and_concise_tooltips(
                 host.app().settings_dialog.theme_editor.name.text,
                 "Sunset Glow"
             );
+        },
+    );
+}
+
+fn click_visible(host: &mut Offscreen, key: &str) {
+    let rect = node_bounds(&host.tree(), key).expect("visible target bounds");
+    click_at(host, rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+}
+
+fn assert_in_pane_y(pane: [f32; 4], rect: [f32; 4], label: &str) {
+    let (pane_top, pane_bottom) = (pane[1], pane[1] + pane[3]);
+    let (top, bottom) = (rect[1], rect[1] + rect[3]);
+    assert!(
+        rect[3] > 0.0 && top >= pane_top - 0.5 && bottom <= pane_bottom + 0.5,
+        "{label} ({top:.1}..{bottom:.1}) must lie inside settings-page ({pane_top:.1}..{pane_bottom:.1})"
+    );
+}
+
+fn focused_name_bounds(host: &Offscreen) -> [f32; 4] {
+    let tree = host.tree();
+    let inputs = view::all(&tree, &|n| {
+        n["role"] == "text-input" && view::text(n, "name") == "Theme name"
+    });
+    assert_eq!(inputs.len(), 1, "expected one Theme name text-input");
+    assert!(
+        has_state(inputs[0], "focused"),
+        "Theme name must be focused"
+    );
+    let b = &inputs[0]["bounds"];
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    [
+        b[0].as_f64().expect("x") as f32,
+        b[1].as_f64().expect("y") as f32,
+        b[2].as_f64().expect("w") as f32,
+        b[3].as_f64().expect("h") as f32,
+    ]
+}
+
+fn assert_editor_revealed(host: &Offscreen, check_full_panel: bool, context: &str) {
+    let tree = host.tree();
+    let pane = node_bounds(&tree, PAGE_SCROLL).expect("settings-page bounds");
+    let panel = node_bounds(&tree, EDITOR_PANEL_KEY).expect("editor panel bounds");
+    let heading = node_bounds(&tree, EDITOR_HEADING_KEY).expect("editor heading bounds");
+    let name = focused_name_bounds(host);
+    let save = node_bounds(&tree, SAVE_KEY).expect("editor save bounds");
+    assert_in_pane_y(pane, heading, &format!("{context}: heading"));
+    assert_in_pane_y(pane, name, &format!("{context}: Theme name"));
+    if check_full_panel {
+        assert_in_pane_y(pane, panel, &format!("{context}: editor panel"));
+        assert_in_pane_y(pane, save, &format!("{context}: save button"));
+    } else {
+        assert!(
+            panel[3] > pane[3],
+            "{context}: panel must exceed short viewport"
+        );
+    }
+}
+
+#[test]
+fn opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_keeps_user_scroll() {
+    hosted(
+        MODULE,
+        "opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_keeps_user_scroll",
+        |mut host| {
+            write_custom_theme_file("qa-custom", "QA Custom", "#22aa44");
+            host.runtime()
+                .update(|app: &mut App, _| _ = shell::reload_custom_themes(app));
+            resize_window(&mut host, (1200.0, 760.0));
+            open_appearance_settings(&mut host);
+
+            // Create mode at 1200x760: clicking Add theme scrolls the full editor into view.
+            assert_eq!(host.app().settings_dialog.page_bar.pos().offset[1], 0.0);
+            click_visible(&mut host, ADD_THEME_KEY);
+            let revealed_y = host.app().settings_dialog.page_bar.pos().offset[1];
+            assert!(revealed_y > 0.0, "Add theme must scroll settings-page");
+            assert_editor_revealed(&host, true, "Add theme at 1200x760");
+
+            // User wheel scrolling afterward is preserved and never snapped back on later frames.
+            let pane = node_bounds(&host.tree(), PAGE_SCROLL).expect("settings-page bounds");
+            host.runtime()
+                .wheel(pane[0] + pane[2] / 2.0, pane[1] + pane[3] / 2.0, 200.0);
+            idle(&mut host);
+            let scrolled_y = host.app().settings_dialog.page_bar.pos().offset[1];
+            assert!(
+                scrolled_y < revealed_y - 10.0,
+                "user wheel scroll must move upward"
+            );
+            for _ in 0..4 {
+                host.runtime().frame(0.016);
+            }
+            idle(&mut host);
+            assert!(
+                (host.app().settings_dialog.page_bar.pos().offset[1] - scrolled_y).abs() < 1.0,
+                "later frames must not snap scroll back after user scrolls"
+            );
+
+            // Edit mode at 1200x760: clicking Edit on a custom theme row also scrolls into view.
+            host.runtime().update(|app, tx| {
+                dismiss(app, tx);
+                tx.scroll_to_instant(PAGE_SCROLL, 0.0, 0.0);
+            });
+            idle(&mut host);
+            filter_theme_catalog(&mut host, "QA Custom");
+            assert_eq!(host.app().settings_dialog.page_bar.pos().offset[1], 0.0);
+            click_visible(&mut host, "settings-theme-edit-qa-custom");
+            assert!(
+                host.app().settings_dialog.page_bar.pos().offset[1] > 0.0,
+                "Edit theme must scroll settings-page"
+            );
+            assert_editor_revealed(&host, true, "Edit theme at 1200x760");
+
+            // Short viewport (< editor height): opening reveals heading + Theme name without
+            // pushing them above the top edge of settings-page.
+            host.runtime().update(dismiss);
+            idle(&mut host);
+            filter_theme_catalog(&mut host, "");
+            resize_window(&mut host, (1200.0, 380.0));
+            click(&mut host, ADD_THEME_KEY);
+            assert_editor_revealed(&host, false, "Add theme on short 1200x380 viewport");
         },
     );
 }

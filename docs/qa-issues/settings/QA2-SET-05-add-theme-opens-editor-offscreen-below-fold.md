@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-05
 title: "Clicking `Add theme` opens the Custom Theme Editor off-screen below the fold without scrolling it into view"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -61,3 +61,9 @@ On a default 1200×760 window, clicking `Add theme` on Settings → Appearance m
 
 1. In `open_create` and `open_edit` (`crates/strata-app/src/settings_dialog/theme_editor/mod.rs:340-370`), request scrolling `EDITOR_PANEL_KEY` (or `SAVE_KEY`/`NAME_KEY`) into view on `controls::PAGE_SCROLL` once mounted (e.g., via Rune's `scroll_into_view` / pending scroll on next frame in `theme_editor::poll`).
 2. Add an offscreen test clicking `Add theme` at `1200×760` and asserting that `Theme name` and the `Add a theme` panel lie within `scroll-view#settings-page`'s visible vertical bounds.
+
+## Resolution
+
+- Added `focus_and_reveal_editor(tx)` in `crates/strata-app/src/settings_dialog/theme_editor/mod.rs` and called it from both `open_create` and `open_edit` so opening the inline editor issues one-shot `tx.scroll_into_view_in(PAGE_SCROLL, ...)` requests for `EDITOR_PANEL_KEY`, `EDITOR_HEADING_KEY`, and `NAME_KEY` in the same frame the panel mounts.
+- Keyed the editor heading (`settings-theme-editor-heading`) with top padding in `crates/strata-app/src/settings_dialog/theme_editor/view.rs` so viewports shorter than the editor panel still keep the heading and focused `Theme name` field inside the top of `settings-page` rather than scrolling them past the top edge.
+- Added offscreen regression test `settings_dialog::theme_editor::tests::opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_keeps_user_scroll` covering `Add theme` at `1200×760`, `Edit` on a custom theme row, short-viewport bounds (`1200×380`), and preserving subsequent user wheel scrolling.
