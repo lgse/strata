@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 
+use std::collections::HashMap;
+
 use rune::Tx;
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::{
     Map, Modifiers,
     bindings::{DELETE_PERMANENTLY, LEFT, MOVE_TO_TRASH, RIGHT, TENXER_DELETE_CONFIRM},
 };
-use strata_fs::app::BrowserEvent;
+use strata_fs::{app::BrowserEvent, services::OperationRequestId};
 
 use crate::{
     App,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
     filter, shell,
-    slots::{At, Later, Listener, Part, Place, Setup},
+    slots::{At, Heard, Later, Listener, Part, Place, Setup},
 };
 
 pub(crate) mod delete_error;
@@ -54,7 +56,10 @@ pub(crate) struct Trash {
     sizing: Option<glib::JoinHandle<()>>,
     /// Counts the confirmations, so a size task's answer finds its own.
     opened: u64,
-    trashing: Vec<FileEntry>,
+    /// Entries for a Move to Trash currently running in the foreground.
+    foreground_trashing: Option<(OperationRequestId, Vec<FileEntry>)>,
+    /// Entries for docked background Move to Trash operations, keyed by request id.
+    docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
     /// Empty Trash's dialog ([`empty`]).
     empty: empty::Empty,
 }
@@ -71,21 +76,22 @@ impl Part for Trash {
             waiting: None,
             sizing: None,
             opened: 0,
-            trashing: Vec::new(),
+            foreground_trashing: None,
+            docked_trashing: HashMap::new(),
             empty: empty::Empty::default(),
         }
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
-        Some(Box::new(|event, _, heard| {
-            if let BrowserEvent::OperationCompletedWithErrors {
+        Some(Box::new(|event, browser, heard| match event {
+            BrowserEvent::OperationCompletedWithErrors {
                 message,
                 retryable_locations,
                 has_non_retryable_failures,
                 blocker,
                 report,
-            } = event
-            {
+            } => {
+                let request_id = browser.last_started_operation();
                 let failed = delete_error::Failed {
                     message: crate::transfer::outcome_detail(message.clone(), report),
                     retryable: retryable_locations.clone(),
@@ -93,9 +99,31 @@ impl Part for Trash {
                     blocker: blocker.clone(),
                 };
                 heard.then(move |app: &mut App, _: &mut Tx| {
-                    delete_error::completed_with_errors(app, failed)
+                    delete_error::completed_with_errors(app, request_id, failed)
                 });
             }
+            BrowserEvent::DeletionFinished { succeeded: true }
+            | BrowserEvent::OperationCancelled { .. } => {
+                if let Some(request_id) = browser.last_started_operation() {
+                    forget_foreground_trashing(request_id, heard);
+                }
+            }
+            BrowserEvent::OperationFailed { .. } if !browser.has_foreground_operation() => {
+                if let Some(request_id) = browser.last_started_operation() {
+                    forget_foreground_trashing(request_id, heard);
+                }
+            }
+            BrowserEvent::BackgroundOperation { request_id, event }
+                if matches!(
+                    event.as_ref(),
+                    BrowserEvent::DeletionFinished { succeeded: true }
+                        | BrowserEvent::OperationFailed { .. }
+                        | BrowserEvent::OperationCancelled { .. }
+                ) =>
+            {
+                forget_docked_trashing(*request_id, heard);
+            }
+            _ => {}
         }))
     }
 
@@ -320,11 +348,44 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> Outcome {
     Outcome::Ran
 }
 
+pub(crate) fn dock_trashing(app: &mut App, request_id: OperationRequestId) {
+    if let Some((_, entries)) = app
+        .trash
+        .foreground_trashing
+        .take_if(|(id, _)| *id == request_id)
+    {
+        app.trash.docked_trashing.insert(request_id, entries);
+    }
+}
+
+fn forget_foreground_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
+    heard.then(move |app: &mut App, _: &mut Tx| {
+        app.trash
+            .foreground_trashing
+            .take_if(|(id, _)| *id == request_id);
+        false
+    });
+}
+
+fn forget_docked_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
+    heard.then(move |app: &mut App, _: &mut Tx| {
+        app.trash.docked_trashing.remove(&request_id);
+        false
+    });
+}
+
 /// `move_to_trash`.
 fn move_to_trash(app: &mut App, entries: Vec<FileEntry>) {
     leave_folder_being_deleted(app, &entries);
-    app.trash.trashing.clone_from(&entries);
-    app.browser.delete(entries, false);
+    let before = app.browser.last_started_operation();
+    app.browser.delete(entries.clone(), false);
+    if let Some(request_id) = app
+        .browser
+        .last_started_operation()
+        .filter(|&id| Some(id) != before)
+    {
+        app.trash.foreground_trashing = Some((request_id, entries));
+    }
     app.browser.focus_active();
 }
 

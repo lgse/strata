@@ -519,8 +519,16 @@ pub(super) fn on_removal_started(app: &mut App, start: StartedRemoval, tx: &mut 
         app.transfer.ops.dock.remove(previous.op_id);
     }
     // No longer the browser's own: docked by someone else, or over before this ran.
-    let docked = start.backgroundable.filter(|req_id| {
-        app.browser.background_file_operation(*req_id) || !app.browser.is_current_operation(*req_id)
+    let backgrounded = start
+        .backgroundable
+        .filter(|req_id| app.browser.background_file_operation(*req_id));
+    if let Some(req_id) = backgrounded {
+        crate::trash::dock_trashing(app, req_id);
+    }
+    let docked = backgrounded.or_else(|| {
+        start
+            .backgroundable
+            .filter(|req_id| !app.browser.is_current_operation(*req_id))
     });
     app.transfer.ops.just_docked = docked;
     let op_id = app.transfer.ops.allocate_id();
@@ -848,6 +856,7 @@ fn on_background_outcome(
             }
             crate::trash::delete_error::background_completed_with_errors(
                 app,
+                request_id,
                 crate::trash::delete_error::Failed {
                     message: outcome_detail(message, &report),
                     retryable: retryable_locations,

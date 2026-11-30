@@ -5,7 +5,7 @@ use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
 };
-use strata_fs::services::DeleteBlocker;
+use strata_fs::services::{DeleteBlocker, OperationRequestId};
 
 use super::{
     dialog::Kind,
@@ -30,9 +30,20 @@ pub(super) struct DeleteErrorRetry {
     pub(super) require_choice: bool,
 }
 
-pub(super) fn completed_with_errors(app: &mut App, failed: Failed) -> bool {
-    let entries =
-        retryable_delete_entries(std::mem::take(&mut app.trash.trashing), &failed.retryable);
+pub(super) fn completed_with_errors(
+    app: &mut App,
+    request_id: Option<OperationRequestId>,
+    failed: Failed,
+) -> bool {
+    let entries = request_id
+        .and_then(|id| {
+            app.trash
+                .foreground_trashing
+                .take_if(|(pending, _)| *pending == id)
+                .map(|(_, entries)| entries)
+        })
+        .unwrap_or_default();
+    let entries = retryable_delete_entries(entries, &failed.retryable);
     show_partial_operation_failure(
         app,
         failed.message,
@@ -44,16 +55,17 @@ pub(super) fn completed_with_errors(app: &mut App, failed: Failed) -> bool {
     )
 }
 
-pub(crate) fn background_completed_with_errors(app: &mut App, failed: Failed) -> bool {
-    let mut entries = Vec::new();
-    app.trash.trashing.retain(|entry| {
-        if failed.retryable.contains(&entry.location) {
-            entries.push(entry.clone());
-            false
-        } else {
-            true
-        }
-    });
+pub(crate) fn background_completed_with_errors(
+    app: &mut App,
+    request_id: OperationRequestId,
+    failed: Failed,
+) -> bool {
+    let entries = app
+        .trash
+        .docked_trashing
+        .remove(&request_id)
+        .unwrap_or_default();
+    let entries = retryable_delete_entries(entries, &failed.retryable);
     let require_choice = failed.others_failed || app.browser.has_foreground_operation();
     show_partial_operation_failure(
         app,
