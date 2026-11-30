@@ -518,8 +518,8 @@ impl Pane {
                     handover::kept_neighbour(before, column, &self.collection, marks)
                 });
             self.adopt(kept.as_ref().unwrap_or(marks));
-            if kept.is_some() {
-                self.kept.keep(kept.as_ref());
+            if let Some(kept) = kept.as_ref() {
+                self.kept.keep(kept);
             }
         }
     }
