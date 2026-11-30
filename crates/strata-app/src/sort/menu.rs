@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text};
 use strata_core::model::{FolderSort, NameComparison, SortDirection, SortKey, ViewPreferences};
 use strata_desktop::settings::folder_sort_policy::{self, DefaultSort};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{Open, close};
 use crate::{
@@ -128,7 +127,8 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     let labels = &app.sort.labels;
     let prefs = shown.prefs;
     let mut body = col()
-        .w(300.0)
+        .min_w(0.0)
+        .items_stretch()
         .padding(look.space.sm)
         .gap(look.space.xxs)
         .child(heading(look, &labels.sort_by))
@@ -174,6 +174,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         anchor: open.anchor.clone(),
         kind: Kind::Menu,
         label: labels.choose.clone(),
+        min_width: 300.0,
         stops: shown.stops(),
         own_arrows: &[],
         listing: shell::view_focus(app),
@@ -340,28 +341,53 @@ fn option(look: &Look, row_of: Row) -> El {
     let checked = row_of.checked;
     let check = look.icon(IconName::Check);
     let press = row_of.press;
-    let built = Button::new(name.clone())
-        .variant(ButtonVariant::Ghost)
-        .disabled(!row_of.sensitive)
-        .label_with(move |font, ink| {
-            row()
-                .grow(1.0)
-                .gap(8.0)
-                .child(text(name).font(font).color(ink).grow(1.0))
-                .children(checked.then(|| icon(check, 16.0).color(ink)))
-        })
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| press(app, tx))
-        .build(kit)
+    let min_h = look
+        .frame
+        .control
+        .max(typography::line_of(kit.ty.ui_medium) + 2.0 * look.space.xs);
+    let mut built = row()
         .w_full()
-        .role(row_of.role);
-    let built = if row_of.role == "menuitem" {
+        .min_w(0.0)
+        .min_h(min_h)
+        .px(look.space.md)
+        .py(look.space.xs)
+        .gap(look.space.md)
+        .items_center()
+        .radius(kit.radius.md)
+        .role(row_of.role)
+        .label(name.clone())
+        .child(
+            text(name)
+                .font(kit.ty.ui_medium)
+                .color(kit.c.text_base)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .a11y_hidden(),
+        );
+    if checked {
+        built = built.child(spacer().a11y_hidden()).child(
+            icon(check, look.icon_size.md)
+                .color(kit.c.text_base)
+                .a11y_hidden(),
+        );
+    }
+    if row_of.role != "menuitem" {
+        built = built.checked(checked);
+    }
+    if let Some(description) = row_of.description {
+        built = built.description(description);
+    }
+    let built = if row_of.sensitive {
         built
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .hover(kit.c.hover)
+            .press(kit.c.pressed)
+            .focus_ring(2.0, -2.0, kit.alpha(kit.c.border_focus, 0.6))
+            .on_press_tx(move |app: &mut App, tx: &mut Tx| press(app, tx))
     } else {
-        built.checked(checked)
-    };
-    let built = match row_of.description {
-        Some(description) => built.description(description),
-        None => built,
+        built.disabled(true).layer_opacity(0.5)
     };
     buttons::on_return(row_of.key, built)
 }
@@ -370,6 +396,9 @@ fn heading(look: &Look, words: &str) -> El {
     text(words.to_owned())
         .font(look.ty.heading)
         .color(look.kit.c.text_muted)
+        .shrink()
+        .min_w(0.0)
+        .truncate()
         .px(look.space.sm)
         .py(look.space.xs)
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::{
     controls::slider::{Range, Slider, SliderChange, SliderState},
@@ -136,7 +136,8 @@ pub(crate) fn build(app: &App, frame: &mut Frame<'_, App>) {
     .build(app, look);
     let differs = size::differs_from_default(app);
     let mut body = col()
-        .w(220.0 + 2.0 * look.space.lg)
+        .min_w(0.0)
+        .items_stretch()
         .padding(look.space.lg)
         .gap(look.space.md)
         .child(heading(app, value))
@@ -150,6 +151,7 @@ pub(crate) fn build(app: &App, frame: &mut Frame<'_, App>) {
         anchor: BUTTON.into(),
         kind: Kind::Dialog,
         label: labels.title.clone(),
+        min_width: 220.0 + 2.0 * look.space.lg,
         stops: stops(app),
         own_arrows: &[SLIDER],
         listing: shell::view_focus(app),
@@ -176,20 +178,25 @@ fn heading(app: &App, value: String) -> El {
     let title = &app.pane_header.thumbnails.labels.title;
     row()
         .w_full()
+        .min_w(0.0)
         .gap(look.space.lg)
         .items_center()
         .child(
             text(title.clone())
                 .font(kit.ty.ui_medium)
                 .color(kit.c.text_base)
-                .grow(1.0),
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
         )
+        .child(spacer().a11y_hidden())
         .child(text(value).font(kit.ty.ui).color(kit.c.text_muted))
 }
 
 /// "Small" and "Large" under the slider's ends.
 fn extremes(app: &App) -> El {
-    let kit = &app.look.kit;
+    let look = &app.look;
+    let kit = &look.kit;
     let labels = &app.pane_header.thumbnails.labels;
     let end = |label: &str| {
         text(label.to_owned())
@@ -198,7 +205,10 @@ fn extremes(app: &App) -> El {
     };
     row()
         .w_full()
-        .child(end(&labels.small).grow(1.0))
+        .min_w(0.0)
+        .gap(look.space.md)
+        .child(end(&labels.small).shrink().min_w(0.0).truncate())
+        .child(spacer().a11y_hidden())
         .child(end(&labels.large))
 }
 
@@ -206,14 +216,24 @@ fn extremes(app: &App) -> El {
 fn actions(app: &App, labels: &Labels) -> El {
     let kit = &app.look.kit;
     let action = |key: &'static str, label: &str, act: fn(&mut App, &mut Tx)| {
+        let shown = label.to_owned();
         let button = Button::new(label.to_owned())
             .variant(ButtonVariant::Ghost)
+            .label_with(move |font, ink| {
+                text(shown)
+                    .font(font)
+                    .color(ink)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate()
+            })
             .on_press_tx(move |app: &mut App, tx: &mut Tx| {
                 close(app);
                 act(app, tx);
             })
             .build(kit)
             .w_full()
+            .min_w(0.0)
             .role("menuitem");
         buttons::on_return(key, button)
     };

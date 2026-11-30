@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-02
 title: "All four browser popovers (Appearance, Sort by, List Columns, Thumbnail size) overflow, jam rows, or clip controls at larger text sizes (24 px)"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass2
@@ -58,3 +58,10 @@ At `text_size = 24 px` (mid-range of Strata's supported 8–48 px range) in a st
 - Wrap `popover::Plain` content in a vertical scroll viewport when content height exceeds available viewport height (fixing Appearance's unreachable bottom controls at both large `text_size` and short windows like `420×320`).
 - Derive Sort by and List Columns menu row heights from `typography::line_of(look.kit.ty.ui) + vertical_padding` instead of hardcoded `24.0` / `28.0` px.
 - Add offscreen layout regression tests at `text_size = 24` and `48` verifying all four popovers stay within viewport bounds with zero clipped/off-screen controls and non-overlapping rows.
+
+## Resolution
+
+- Scaled `Kit::metrics.popup_row` in `strata-kit` (`crates/strata-kit/src/shape.rs`) from `typography::line_of(kit.ty.ui_compact)` for non-base text sizes (keeping built-in `28 px` at base `13 px` and syncing `radius.sm` overrides), so **List Columns** menu rows scale comfortably with `text_size`.
+- Wrapped `Plain` popover bodies (`crates/strata-app/src/popover.rs`) in `rune_kit::scroll_bar` + `popover::fit_scroll`, lifted `min_width` onto the `anchored_fit` surface so narrow viewports clamp cleanly, and let plain wheel events scroll the popover body instead of swallowing them.
+- Replaced fixed widths and zero-basis `.grow(1.0)` label rows on **Appearance** (`appearance/popover.rs`, `appearance/density.rs`), **Sort by** (`sort/menu.rs`), and **Thumbnail size** (`pane_header/thumbnail_size.rs`) with `min_width` + intrinsic-sizing truncating labels and `spacer()`, and derived **Sort by** row heights and checkmark icon sizes from `look.frame.control`, `typography::line_of(kit.ty.ui_medium)`, and `look.icon_size.md`.
+- Added offscreen regression tests covering all four popovers across `text_size = 24` / `48` and `1200×760` / `420×320` viewports plus `strata-kit` `popup_row` scaling tests.
