@@ -1,7 +1,7 @@
 ---
 id: SET-07
 title: "Omarchy theme watcher fails to rebind symlinks, flashes on staged switch, and never persists `mode = \"theme\"` on removal"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -54,3 +54,13 @@ Three live-tracking regressions affect Omarchy theme integration in `strata-next
 2. On `Removed`, clear any active theme-editor preview (`settings.clear_theme_preview()`), save `mode = "theme"` if currently `"omarchy"`, and set `self.omarchy = None`.
 3. Track the watched canonical `current/theme` path on `ThemeEngine` and rebind the directory watch whenever it changes in `reload_omarchy()`, with a 75 ms debounce.
 4. Port tests matching `src/ui/theme/tests/omarchy.rs` (repoint symlink + edit new target, briefly remove `current/theme`, truncate `colors.toml`, and delete `~/.local/state/omarchy`).
+
+## Resolution
+
+Replaced the static startup-only Omarchy folder watches with `OmarchyWatcher` (`crates/strata-app/src/theme/omarchy.rs`) mirroring `main` and `CustomThemeWatcher`:
+
+- Classifies off-UI-thread reads of `~/.local/state/omarchy/current` into `OmarchyRead::Present(OmarchyState)` (valid `theme.name` and parseable Quattro `theme/colors.toml`), `OmarchyRead::TransientInvalid` (`theme.name` still exists while `current/theme` is unlinked or `colors.toml` is truncated/invalid), and `OmarchyRead::Removed` (`theme.name` gone).
+- Retains the last valid `OmarchyState` on `TransientInvalid` so staged theme switches never flash back to the built-in theme or rewrite `settings.toml`.
+- On `Removed` while `mode == "omarchy"`, clears any active theme-editor preview and closes any open Omarchy variant popover, persists `mode = "theme"` to `settings.toml` (propagating to sibling windows), clears `self.omarchy`, restores the built-in theme, and hides the Omarchy switch.
+- Watches the canonical `current/theme` target directory plus existing state ancestors up to `HOME` with 75 ms debouncing, event filtering, dynamic monitor rebinding on symlink switches and state-tree deletion/recreation, generation guards against stale queued snapshots, and timer/monitor cleanup on `Drop`.
+- Added behavioral regression tests in `crates/strata-app/src/theme/omarchy/tests.rs`.
