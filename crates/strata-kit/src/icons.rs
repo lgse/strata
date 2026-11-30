@@ -238,6 +238,16 @@ icon_names! {
     Clipboard = "clipboard" => line!(r#"<rect x="3.5" y="3" width="9" height="11" rx="1"/><path d="M6 3V2h4v1"/><path d="M6 7h4M6 9.5h4"/>"#),
     /// Settings.
     Settings = "settings" => line!(r#"<circle cx="8" cy="8" r="2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>"#),
+    /// Website or web link.
+    Globe = "globe" => line!(r#"<circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.5" ry="5.5"/><path d="M2.5 8h11"/>"#),
+    /// Source code repository.
+    Code = "code" => line!(r#"<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3.5L7 12.5"/>"#),
+    /// Issue or bug tracker.
+    Bug = "bug" => line!(r#"<rect x="5" y="5.5" width="6" height="7" rx="3"/><path d="M6 5.5V4M10 5.5V4M2.5 7.5H5M11 7.5h2.5M2.5 10.5H5M11 10.5h2.5"/>"#),
+    /// License or legal terms.
+    Scale = "scale" => line!(r#"<path d="M8 3v10M4 13h8M3 6h10M4 6l-1.5 3.5h3L4 6M12 6l-1.5 3.5h3L12 6"/>"#),
+    /// Strata's monochrome brand mark.
+    StrataLogo = "strata_logo" => (284.0, r#"<g fill="currentColor"><path d="M38 82 142 22 174 40 70 100v24l104 62-32 18L38 142Z"/><path d="M142 88l104 60v60l-104 60-32-18 104-60v-24l-104-60Z"/><path d="M174 74l32-18 40 23v36l-72-41Z"/><path d="M38 176l72 42-32 18-40-23Z"/></g>"#),
 
     /// Play.
     Play = "play" => line!(r#"<path d="M5 3.5v9l7.5-4.5z"/>"#),

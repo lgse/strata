@@ -1,7 +1,7 @@
 ---
 id: SET-11
 title: "Settings → About page links are non-clickable plain text and the Strata logo tile is missing"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -64,3 +64,10 @@ On Settings → About, all four link rows (`Website`, `Source code`, `Report an 
 1. Replace the static `option_row` items in `about_links_card()` (`crates/strata-app/src/settings_dialog/pages.rs:106-148`) with focusable `role("link")` interactive rows (supporting pointer click and `Return`/`Space` via `buttons::on_return`), leading icons (`Globe`, `Code`, `Bug`, `Scale`), `MIT` detail on License, trailing external-link icon, and `on_press_tx` invoking the desktop URI opener (matching `updates/view.rs`).
 2. Register the bundled Strata monochrome logo in `strata-kit` icons and render the 1 px bordered surface logo tile colored with `kit.c.text_base` in `about_identity()` (`pages.rs:33-86`).
 3. Add tests verifying keyboard/pointer activation on all four About links and live logo tint updates when switching between light and dark themes.
+
+## Resolution
+
+- Registered Strata's monochrome brand mark (`crates/strata-kit/icons/own/strata-logo.svg`) and semantic icon names (`Globe`, `Code`, `Bug`, `Scale`, `StrataLogo`) in `strata-kit`, all tinted via `currentColor`.
+- Rendered the 1 px bordered surface logo tile (`kit.c.layer_01` fill, `kit.c.border_base` border, `kit.c.text_base` logo tint) inside `about_identity()` so the brand mark recolors live across light/dark theme switches.
+- Replaced the static `option_row` items in `about_links_card()` with focusable `role("link")` interactive rows supporting pointer click, `Return`, and `Space` via `buttons::on_return`, leading icons (`Globe`, `Code`, `Bug`, `Scale`), `MIT` detail on License, trailing external-link icon (`Open`), and `on_press_tx` invoking `updates::open_uri`.
+- Added offscreen behavioral tests in `crates/strata-app/src/settings_dialog/pages/tests.rs` and icon catalog assertions in `crates/strata-kit/src/icons/tests.rs`.
