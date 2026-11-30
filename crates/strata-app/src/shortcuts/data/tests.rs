@@ -79,12 +79,15 @@ fn no_reference_text_leaves_uninterpolated_placeholders() {
     for text in [
         &panel_labels.title,
         &panel_labels.search,
+        &panel_labels.categories,
         &panel_labels.all,
+        &panel_labels.results,
         &panel_labels.no_match,
     ]
     .into_iter()
     .chain(&panel_labels.note)
     {
+        assert!(!text.is_empty(), "reference label must not be empty");
         assert_no_placeholder("label", text);
     }
 

@@ -7,7 +7,7 @@ use crate::{
     App,
     host::offscreen::Offscreen,
     shell,
-    test_support::{PATIENCE, fixture, hosted, send_key},
+    test_support::{PATIENCE, fixture, hosted, send_key, view},
 };
 
 const MODULE: &str = "shortcuts::tests";
@@ -492,6 +492,101 @@ fn f1_escape_after_unmounted_opener_restores_listing_focus() {
                 focused_on(&mut host, &view),
                 "closing reference after an unmounted opener must fall back to the active view, got {:?}",
                 focused(&mut host)
+            );
+        },
+    );
+}
+
+fn a11y_by_key<'a>(tree: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    let matches = view::all(tree, &|node| node["key"] == key);
+    assert_eq!(matches.len(), 1, "expected one a11y node for key {key:?}");
+    matches[0]
+}
+
+fn has_state(node: &serde_json::Value, state: &str) -> bool {
+    node["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|held| held == state))
+}
+
+#[test]
+fn f1_reference_names_categories_tablist_and_results_table() {
+    hosted(
+        MODULE,
+        "f1_reference_names_categories_tablist_and_results_table",
+        |mut host| {
+            let _folder = listed(&mut host);
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            let tree = host.tree();
+            let categories = a11y_by_key(&tree, "shortcuts-categories");
+            assert_eq!(view::text(categories, "role"), "tab-list");
+            assert_eq!(view::text(categories, "name"), "Categories");
+
+            let results = a11y_by_key(&tree, "shortcuts-results");
+            assert_eq!(view::text(results, "role"), "table");
+            assert_eq!(view::text(results, "name"), "Shortcuts");
+
+            // Tabbing from search -> categories -> results preserves the landmarks' names.
+            press(&mut host, Key::Tab);
+            assert!(
+                focused_on(&mut host, "shortcuts-category-0"),
+                "first Tab moves focus into the categories tablist, got {:?}",
+                focused(&mut host)
+            );
+            let tree = host.tree();
+            let categories = a11y_by_key(&tree, "shortcuts-categories");
+            assert_eq!(view::text(categories, "role"), "tab-list");
+            assert_eq!(view::text(categories, "name"), "Categories");
+
+            press(&mut host, Key::Tab);
+            assert!(
+                focused_on(&mut host, "shortcuts-results"),
+                "second Tab focuses the shortcuts results table, got {:?}",
+                focused(&mut host)
+            );
+            let tree = host.tree();
+            let results = a11y_by_key(&tree, "shortcuts-results");
+            assert_eq!(view::text(results, "role"), "table");
+            assert_eq!(view::text(results, "name"), "Shortcuts");
+            assert!(
+                has_state(results, "focused"),
+                "focused results table must report focused state in the a11y tree"
+            );
+        },
+    );
+}
+
+#[test]
+fn f1_reference_localizes_categories_and_results_accessible_names() {
+    view::hosted_with(
+        MODULE,
+        "columns",
+        "language = \"fr\"\n".to_owned(),
+        "f1_reference_localizes_categories_and_results_accessible_names",
+        |mut host| {
+            let _folder = listed(&mut host);
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            let tree = host.tree();
+            let categories = a11y_by_key(&tree, "shortcuts-categories");
+            assert_eq!(view::text(categories, "role"), "tab-list");
+            assert_eq!(
+                view::text(categories, "name"),
+                rust_i18n::t!("Categories", locale = "fr").as_ref()
+            );
+
+            let results = a11y_by_key(&tree, "shortcuts-results");
+            assert_eq!(view::text(results, "role"), "table");
+            assert_eq!(
+                view::text(results, "name"),
+                rust_i18n::t!("Shortcuts", locale = "fr").as_ref()
             );
         },
     );
