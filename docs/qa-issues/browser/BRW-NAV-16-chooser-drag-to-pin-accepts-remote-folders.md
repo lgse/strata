@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-16
 title: "Drag-to-pin in the file chooser does not reject remote folders before probing"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -48,3 +48,9 @@ In portal file-chooser mode (whose sidebar only shows local pins), dragging a re
 
 1. Pass `local_only: bool` (`app.browser.is_chooser_mode()`) into `valid_pin_locations` (and any local-drag pin filter such as `known_pin_folders`) in `crates/strata-app/src/sidebar/drops.rs`, requiring `location.native_path().is_some()` whenever `local_only` is `true`.
 2. Add a unit test in `crates/strata-app/src/sidebar/tests.rs` verifying remote URIs yield `PinVerdict::Refused` immediately in chooser mode without running `folder_names`.
+
+## Resolution
+
+- Added `local_only: bool` enforcement (`!local_only || location.native_path().is_some()`) to `dnd::can_pin_location` (`crates/strata-app/src/dnd/mod.rs`) and wired `app.browser.is_chooser_mode()` through `build_entries_payload`, `valid_pin_locations`, `pin_hover` (including immediate `dnd::repick` on refusal), `known_pin_folders`, and `validate_and_pin` (`crates/strata-app/src/sidebar/drops.rs`).
+- Remote URIs (`sftp://`, `smb://`, `admin://`, etc.) and mixed local+remote drags in chooser mode now immediately refuse `PINNED` gaps (`PinVerdict::Refused`) without spawning `folder_names` GIO probes or writing bookmarks, while local folders in chooser mode and remote folders in browser mode continue to validate and pin.
+- Added behavioral tests in `crates/strata-app/src/sidebar/drops/tests.rs`.
