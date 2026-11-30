@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rune::{Key, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
 use strata_desktop::settings::{
     folder_views::{FolderViews, key_for_location},
@@ -10,13 +10,14 @@ use strata_desktop::settings::{
 };
 
 use crate::{
-    folder_views,
+    App, folder_views,
     host::offscreen::Offscreen,
     shell,
     test_support::{
-        PATIENCE, fixture, hosted_after,
-        view::{Shape, hosted_with, open, press, wheel_held},
+        PATIENCE, fixture, hosted_after, send_key,
+        view::{Shape, all, hosted_with, idle, open, press, shift, text, wheel_held},
     },
+    transfer,
 };
 
 const MODULE: &str = "icons::size::tests";
@@ -237,5 +238,194 @@ fn follow_folder_size_change_requests_repaint_on_next_poll() {
             "changing the default size must request a view rebuild on the next poll"
         );
         assert_eq!(size(&host), 96.0, "size followed the updated default");
+    });
+}
+
+fn status_notice_texts(host: &Offscreen) -> Vec<String> {
+    let tree = host.tree();
+    all(&tree, &|node| {
+        node["role"] == "status"
+            && node["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("dock-notice-"))
+    })
+    .into_iter()
+    .map(|node| text(node, "name"))
+    .collect()
+}
+
+fn assert_thumbnail_size_notice(host: &Offscreen, expected_px: i32, context: &str) {
+    let expected = format!("Thumbnail size: {expected_px}px");
+    let notices = transfer::dock_notices(host.app());
+    assert_eq!(notices.len(), 1, "{context}: expected single notice");
+    let notice = &notices[0];
+    assert_eq!(notice.text, expected, "{context}");
+    assert!(!notice.check, "{context}: status notice has no check icon");
+    assert!(
+        (notice.shown_for - 1.2).abs() < 1e-6,
+        "{context}: shown_for {}",
+        notice.shown_for
+    );
+    assert_eq!(status_notice_texts(host), vec![expected], "{context}");
+}
+
+fn send_chord(host: &mut Offscreen, key: char) {
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Command(key),
+            mods: ctrl_alt(),
+        },
+    );
+    host.step_virtual(0.0);
+}
+
+#[test]
+fn thumbnail_size_shortcuts_and_wheel_show_replacing_status_notice_including_clamp() {
+    let name = "thumbnail_size_shortcuts_and_wheel_show_replacing_status_notice_including_clamp";
+    let saved = "remember_folder_views = false\nicons_thumbnail_size = 224\n".to_owned();
+    hosted_with(MODULE, "icons", saved, name, |mut host| {
+        let folder = fixture();
+        opened(&mut host, folder.path());
+        host.step_virtual(0.0);
+        assert!(transfer::dock_notices(host.app()).is_empty());
+
+        // Step to max, clamp at max, step down, and reset: each emits one replacing status notice.
+        for (key, expected) in [('=', 256), ('=', 256), ('-', 224), ('0', 64)] {
+            send_chord(&mut host, key);
+            assert_eq!(size(&host), expected as f32, "Ctrl+Alt+{key}");
+            assert_thumbnail_size_notice(&host, expected, &format!("Ctrl+Alt+{key}"));
+        }
+
+        // Ctrl+Shift+wheel steps and replaces the notice on rapid repeat.
+        size_wheel(&mut host, true);
+        host.step_virtual(0.0);
+        assert_eq!(size(&host), 72.0);
+        assert_thumbnail_size_notice(&host, 72, "Ctrl+Shift+wheel up");
+
+        size_wheel(&mut host, false);
+        size_wheel(&mut host, false);
+        host.step_virtual(0.0);
+        assert_eq!(size(&host), 56.0);
+        assert_thumbnail_size_notice(&host, 56, "Ctrl+Shift+wheel down twice");
+
+        // Expire the wheel notice, change preference silently to min (32 px), then clamp at min.
+        host.step_virtual(1.3);
+        assert!(
+            transfer::dock_notices(host.app()).is_empty(),
+            "wheel notice should expire after 1.2 s"
+        );
+
+        host.runtime().update(|app, _| {
+            shell::saved(app).change(|settings| settings.icons_thumbnail_size = 32);
+        });
+        host.step_virtual(0.0);
+        assert_eq!(size(&host), 32.0, "settings update followed to 32 px");
+        assert!(
+            transfer::dock_notices(host.app()).is_empty(),
+            "settings change must not emit a dock notice"
+        );
+
+        send_chord(&mut host, '-');
+        assert_eq!(size(&host), 32.0, "clamped at min");
+        assert_thumbnail_size_notice(&host, 32, "clamped at min Ctrl+Alt+-");
+
+        // Notice stays alive before 1.2 s and expires once 1.2 s elapses.
+        host.step_virtual(1.1);
+        assert_eq!(transfer::dock_notices(host.app()).len(), 1);
+        host.step_virtual(0.2);
+        assert!(
+            transfer::dock_notices(host.app()).is_empty(),
+            "status notice should expire after 1.2 s"
+        );
+    });
+}
+
+#[test]
+fn tenxer_thumbnail_size_keys_show_replacing_status_notice() {
+    let name = "tenxer_thumbnail_size_keys_show_replacing_status_notice";
+    let saved =
+        "tenxer_mode = true\nremember_folder_views = false\nicons_thumbnail_size = 64\n".to_owned();
+    hosted_with(MODULE, "icons", saved, name, |mut host| {
+        let folder = fixture();
+        opened(&mut host, folder.path());
+        host.step_virtual(0.0);
+        assert!(transfer::dock_notices(host.app()).is_empty());
+
+        for (key, mods, expected, label) in [
+            (Key::Text("+".into()), shift(), 72, "10xer +"),
+            (Key::Text("=".into()), Mods::default(), 80, "10xer ="),
+            (Key::Text("-".into()), Mods::default(), 72, "10xer -"),
+            (Key::Command('0'), ctrl_alt(), 64, "10xer Ctrl+Alt+0"),
+        ] {
+            send_key(&mut host, KeyEvent { key, mods });
+            host.step_virtual(0.0);
+            assert_eq!(size(&host), expected as f32, "{label}");
+            assert_thumbnail_size_notice(&host, expected, label);
+        }
+    });
+}
+
+#[test]
+fn popover_slider_drag_and_actions_stay_silent() {
+    let name = "popover_slider_drag_and_actions_stay_silent";
+    let saved = "remember_folder_views = true\nicons_thumbnail_size = 64\n".to_owned();
+    hosted_with(MODULE, "icons", saved, name, |mut host| {
+        let folder = fixture();
+        opened(&mut host, folder.path());
+        host.step_virtual(0.0);
+        assert!(transfer::dock_notices(host.app()).is_empty());
+
+        host.runtime()
+            .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-thumbnail-size", true));
+        idle(&mut host);
+        press(&mut host, Key::Enter, Mods::default());
+        let opened_popover = host.run_until(PATIENCE, |host| {
+            let tree = host.tree();
+            !all(&tree, &|node| node["key"] == "icons-thumbnail-slider").is_empty()
+        });
+        assert!(opened_popover, "Thumbnail size popover should open");
+
+        // Drag the slider thumb rightward across the track.
+        let bounds = {
+            let tree = host.tree();
+            let slider = all(&tree, &|node| node["key"] == "icons-thumbnail-slider");
+            let b = &slider.first().expect("thumbnail slider")["bounds"];
+            (
+                b[0].as_f64().expect("x") as f32,
+                b[1].as_f64().expect("y") as f32,
+                b[2].as_f64().expect("w") as f32,
+                b[3].as_f64().expect("h") as f32,
+            )
+        };
+        let cy = bounds.1 + bounds.3 / 2.0;
+        let start_x = bounds.0 + bounds.2 * 0.2;
+        let end_x = bounds.0 + bounds.2 * 0.75;
+        host.runtime().pointer_move(start_x, cy);
+        host.runtime().pointer_down(start_x, cy);
+        host.runtime().pointer_move(end_x, cy);
+        host.runtime().pointer_up(end_x, cy);
+        idle(&mut host);
+
+        assert!(
+            size(&host) > 64.0,
+            "dragging popover slider should resize tiles (got {})",
+            size(&host)
+        );
+        assert!(
+            transfer::dock_notices(host.app()).is_empty(),
+            "popover slider drag must not emit a dock notice"
+        );
+
+        // Resetting to default via the popover action also stays silent.
+        host.runtime()
+            .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-thumbnail-reset", true));
+        idle(&mut host);
+        press(&mut host, Key::Enter, Mods::default());
+        assert_eq!(size(&host), 64.0, "popover Reset to default size");
+        assert!(
+            transfer::dock_notices(host.app()).is_empty(),
+            "popover Reset action must not emit a dock notice"
+        );
     });
 }

@@ -815,6 +815,7 @@
   "This runs “%{value1}” on %{value2}.": "此動作在 %{value2} 上執行“%{value1}”。",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "此磁碟區的密碼已儲存。鎖定將忘記它，解鎖時需再次輸入。",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "這些認證未被接受。請檢查 %{value1} 並再試一次。",
+  "Thumbnail size: %{size}px": "縮圖大小：%{size} px",
   "Timed out looking up the original location": "查詢原始位置逾時",
   "Toggle 10xer mode": "切換 10xer 模式",
   "Toggle folder peek for the focused directory": "切換焦點目錄的資料夾預覽",

@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Ez a következőt futtatja: „%{value1}” ezen: %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "Ezen kötet jelszava el van mentve. A zárolás elfelejti azt, és újra meg kell adnia a feloldáshoz.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "A hitelesítési adatok nem lettek elfogadva. Ellenőrizze a következőt: %{value1}, majd próbálja újra.",
+  "Thumbnail size: %{size}px": "Bélyegképek mérete: %{size}px",
   "Timed out looking up the original location": "Időtúllépés az eredeti hely keresésekor",
   "Toggle 10xer mode": "10xer mód be-/kikapcsolása",
   "Toggle folder peek for the focused directory": "Mappa-betekintés be-/kikapcsolása a fókuszban lévő könyvtárhoz",

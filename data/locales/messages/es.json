@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Esto ejecuta «%{value1}» en %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "La contraseña de este volumen está guardada. Al bloquearlo se olvidará y tendrás que volver a introducirla para desbloquearlo.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "No se aceptaron esas credenciales. Comprueba %{value1} e inténtalo de nuevo.",
+  "Thumbnail size: %{size}px": "Tamaño de las miniaturas: %{size} px",
   "Timed out looking up the original location": "Se agotó el tiempo al buscar la ubicación original",
   "Toggle 10xer mode": "Alternar el modo 10xer",
   "Toggle folder peek for the focused directory": "Alternar la exploración de carpetas para el directorio enfocado",

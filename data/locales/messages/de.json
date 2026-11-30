@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Dies führt „%{value1}“ auf %{value2} aus.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "Das Passwort dieses Volumes ist gespeichert. Beim Sperren wird es vergessen, und Sie müssen es zum Entsperren erneut eingeben.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "Diese Anmeldedaten wurden nicht akzeptiert. Prüfen Sie %{value1} und versuchen Sie es erneut.",
+  "Thumbnail size: %{size}px": "Vorschaubildgröße: %{size} px",
   "Timed out looking up the original location": "Zeitüberschreitung bei der Suche nach dem ursprünglichen Ort",
   "Toggle 10xer mode": "10xer-Modus umschalten",
   "Toggle folder peek for the focused directory": "Ordnervorschau für das fokussierte Verzeichnis umschalten",

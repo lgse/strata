@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::Tx;
-use strata_components::icons_grid::{IconsGrid, SizeCommand, SizeRequest};
+use strata_components::{
+    icons_grid::{IconsGrid, SizeCommand, SizeRequest},
+    progress_dock::Notice,
+};
 use strata_core::model::Location;
 use strata_desktop::{
     keys::{
@@ -20,6 +23,8 @@ use crate::{
     commands::{Action, Call, Keys, Outcome, Stage},
     folder_views, shell,
 };
+
+const SIZE_NOTICE_DURATION: f64 = 1.2;
 
 pub(super) const COMMANDS: &[Action<App>] = &[
     Action::new("thumbnails-larger", larger)
@@ -84,6 +89,11 @@ pub(super) fn resized(app: &mut App, request: SizeRequest, tx: &mut Tx) {
     };
     sync_resolved(app, shown);
     app.icons.size = size;
+    let notice =
+        Notice::new(rust_i18n::t!("Thumbnail size: %{size}px", size = stored(size)).into_owned())
+            .status()
+            .shown_for(SIZE_NOTICE_DURATION);
+    crate::transfer::show_notice(app, notice, tx);
 }
 
 /// The folder the Icons view shows, for the pane header's popover, which closes when it changes.
