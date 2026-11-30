@@ -183,11 +183,21 @@ fn the_floating_chooser_comes_forward_and_closes_with_its_browser() {
     let browser = s.wait_window_where("the browser window", |w| {
         w.pid == pid && w.title == "Projects — Strata"
     });
+    assert_eq!(
+        browser.app_id.as_deref(),
+        Some("io.github.lgse.Strata"),
+        "the browser window keeps the main Strata application id"
+    );
 
     ask_to_copy(&app);
     let chooser = s.wait_window_where("the Copy to chooser, in front", |w| {
         w.pid == pid && w.title == "Copy to" && w.focused
     });
+    assert_eq!(
+        chooser.app_id.as_deref(),
+        Some("io.github.lgse.Strata.FileChooser"),
+        "the floating chooser overrides app_id so compositor chooser rules match it"
+    );
 
     s.focus(&browser);
     ask_to_copy(&app);

@@ -3,7 +3,7 @@
 use rune::{AppHandle, AppSpec, Tx, WindowHandle, WindowOptions};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
-use crate::{App, commands, menus, shell};
+use crate::{App, commands, menus, portal::CHOOSER_APPLICATION_ID, shell};
 
 const OPENING_TITLE: &str = "Strata";
 
@@ -22,6 +22,10 @@ fn on_rest(app: &mut App, _: &mut Tx) -> bool {
 }
 
 /// The chooser's app, over a state the host builds with `App::new_chooser`.
+///
+/// Overrides the per-window desktop `app_id` / `WM_CLASS` to [`CHOOSER_APPLICATION_ID`] so
+/// floating destination choosers opened inside the browser process match compositor chooser rules
+/// independently of the browser's main application ID.
 pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
     rune::App::new(AppSpec {
         poll: Some(window.poll),
@@ -30,6 +34,7 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
         families: FAMILIES,
         ..AppSpec::new(OPENING_TITLE, window.size, || unreachable!(), shell::view)
     })
+    .app_id(CHOOSER_APPLICATION_ID)
     .window_options(WindowOptions {
         borderless: true,
         visible: window.visible,
