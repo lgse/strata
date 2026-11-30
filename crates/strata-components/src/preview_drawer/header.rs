@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -64,29 +64,41 @@ pub(super) fn action_button<S: 'static>(
         .press_on_return()
 }
 
+pub(super) struct HeaderLayout<'a, S> {
+    pub parts: &'a Parts<'a, S>,
+    pub width: f32,
+}
+
+struct HeaderControls {
+    els: Vec<El>,
+    width: f32,
+}
+
 pub(super) fn header<S: 'static>(
     shared: &Shared<S>,
     st: &DrawerState,
-    parts: &Parts<'_, S>,
+    layout: HeaderLayout<'_, S>,
     look: &Look,
 ) -> El {
     let k = &look.kit;
     let labels = &shared.labels;
-    let controls = header_controls(shared, st, parts, look);
-    let handle = header_handle(parts, &labels.detail_descriptions, look);
+    let controls = header_controls(shared, st, layout.parts, look);
+    let handle_room = available_handle_width(layout.width, &controls, look);
+    let handle = header_handle(layout.parts, &labels.detail_descriptions, handle_room, look);
 
     let mut bar = row()
         .key("preview-header")
         .w_full()
-        .h(look.frame.bar + 2.0 * look.frame.inset)
+        .min_h(look.frame.bar + 2.0 * look.frame.inset)
+        .py(look.frame.inset)
         .pl(look.space.md)
         .pr(look.space.sm)
         .gap(look.space.xs)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_base)
         .child(handle)
-        .children(controls);
-    if parts.focused {
+        .children(controls.els);
+    if layout.parts.focused {
         bar = bar
             .fill(strata_kit::slots::columns::header_fill(look))
             .child(
@@ -101,31 +113,48 @@ pub(super) fn header<S: 'static>(
     bar
 }
 
+fn available_handle_width(pane_width: f32, controls: &HeaderControls, look: &Look) -> f32 {
+    if pane_width <= 0.0 {
+        return f32::INFINITY;
+    }
+    let bar_pad = look.space.md + look.space.sm;
+    let bar_gaps = controls.els.len() as f32 * look.space.xs;
+    (pane_width - bar_pad - controls.width - bar_gaps).max(0.0)
+}
+
 fn header_controls<S: 'static>(
     shared: &Shared<S>,
     st: &DrawerState,
     parts: &Parts<'_, S>,
     look: &Look,
-) -> Vec<El> {
+) -> HeaderControls {
     let caps = parts.caps;
-    let mut controls: Vec<El> = Vec::new();
+    let mut els: Vec<El> = Vec::new();
+    let mut width = 0.0;
+    let mut push = |el: El, item_width: f32| {
+        els.push(el);
+        width += item_width;
+    };
     if let Some(view) = caps.view {
-        controls.push(view_switch_button(shared, view, look));
+        push(view_switch_button(shared, view, look), look.frame.control);
     }
     if caps.searchable {
-        controls.push(find_button(shared, st.find.open, look));
+        push(find_button(shared, st.find.open, look), look.frame.control);
     }
     if let Some(busy) = &caps.busy {
-        controls.push(busy_indicator(busy, look));
+        push(busy_indicator(busy, look), look.icon_size.md);
     }
     if parts.open_allowed {
-        controls.push(open_button(shared, parts.open_disabled, look));
+        push(
+            open_button(shared, parts.open_disabled, look),
+            look.frame.control,
+        );
     }
     if let Some(on) = caps.wrap {
-        controls.push(wrap_button(shared, on, look));
+        push(wrap_button(shared, on, look), look.frame.control);
     }
-    controls.push(close_button(shared, look));
-    controls
+    push(close_button(shared, look), look.frame.control);
+    HeaderControls { els, width }
 }
 
 fn view_switch_button<S: 'static>(shared: &Shared<S>, view: DocumentView, look: &Look) -> El {
@@ -230,38 +259,94 @@ fn close_button<S: 'static>(shared: &Shared<S>, look: &Look) -> El {
     )
 }
 
-fn header_handle<S: 'static>(parts: &Parts<'_, S>, descriptions: &[String; 3], look: &Look) -> El {
+fn header_handle<S: 'static>(
+    parts: &Parts<'_, S>,
+    descriptions: &[String; 3],
+    available_width: f32,
+    look: &Look,
+) -> El {
     let k = &look.kit;
     let info = parts.header;
-    let mut heading = col().grow(1.0).min_w(0.0);
+    let icon_slot = look.icon_size.md + look.space.sm;
+    let has_text = !info.title.is_empty() || !info.details.is_empty();
+    let icon_threshold = if has_text {
+        icon_slot + measure_text("00…", k.ty.ui_medium)
+    } else {
+        look.icon_size.md
+    };
+    let icon_el = info
+        .icon
+        .filter(|_| available_width >= icon_threshold)
+        .map(|i| {
+            icon(i, look.icon_size.md)
+                .color(k.c.icon_accent)
+                .a11y_hidden()
+        });
+    let heading_width = if icon_el.is_some() {
+        (available_width - icon_slot).max(0.0)
+    } else {
+        available_width
+    };
+    let mut heading = col().grow(1.0).min_w(0.0).clip_soft(0.0);
     if !info.title.is_empty() {
         heading = heading.child(
             text(info.title.clone())
                 .key("preview-title")
+                .w_full()
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base)
-                .max_lines(1),
+                .truncate(),
         );
     }
-    if !info.details.is_empty() {
-        heading = heading.child(details_row(&info.details, descriptions, look));
+    let visible = visible_detail_count(&info.details, heading_width, look);
+    if visible > 0 {
+        heading = heading.child(details_row(&info.details[..visible], descriptions, look));
     }
     let mut handle = row()
         .key("preview-handle")
         .grow(1.0)
         .min_w(0.0)
+        .clip_soft(0.0)
         .gap(look.space.sm)
         .items_center()
-        .children(info.icon.map(|i| {
-            icon(i, look.icon_size.md)
-                .color(k.c.icon_accent)
-                .a11y_hidden()
-        }))
+        .children(icon_el)
         .child(heading);
     if let Some((dnd, source)) = parts.drag {
         handle = dnd.drag_source_keyed(handle, "preview-handle", source.clone());
     }
     handle
+}
+
+fn measure_text(s: &str, style: TextStyle) -> f32 {
+    rune::text::measure(s, &[], style, None).0.ceil()
+}
+
+fn visible_detail_count(details: &[String], available_width: f32, look: &Look) -> usize {
+    if details.is_empty() {
+        return 0;
+    }
+    if !available_width.is_finite() {
+        return details.len();
+    }
+    let style = look.kit.ty.small;
+    let ellipsis_w = measure_text("…", style);
+    if available_width < ellipsis_w {
+        return 0;
+    }
+    let sep_slot = 2.0 * look.space.xxs + measure_text("·", style);
+    let min_truncated = measure_text("00…", style);
+    let mut used = measure_text(&details[0], style);
+    let mut count = 1;
+    for detail in &details[1..] {
+        let remaining = available_width - used - sep_slot;
+        let width = measure_text(detail, style);
+        if remaining < width.min(min_truncated) {
+            break;
+        }
+        count += 1;
+        used += sep_slot + width;
+    }
+    count
 }
 
 fn details_row(details: &[String], descriptions: &[String; 3], look: &Look) -> El {
@@ -270,23 +355,28 @@ fn details_row(details: &[String], descriptions: &[String; 3], look: &Look) -> E
         .key("preview-details")
         .w_full()
         .min_w(0.0)
+        .clip_soft(0.0)
         .gap(look.space.xxs)
         .items_center();
     for (index, detail) in details.iter().enumerate() {
         if index > 0 {
-            line = line.child(text("·").font(k.ty.small).color(k.c.text_muted));
+            line = line.child(
+                text("·")
+                    .key(format!("preview-detail-sep-{index}"))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+            );
         }
         let mut item = text(detail.clone())
             .label(detail.clone())
             .key(format!("preview-detail-{index}"))
             .font(k.ty.small)
-            .color(k.c.text_muted)
-            .max_lines(1);
+            .color(k.c.text_muted);
         if let Some(desc) = descriptions.get(index).filter(|desc| !desc.is_empty()) {
             item = item.description(desc.clone());
         }
         if index + 1 == details.len() {
-            item = item.grow(1.0).min_w(0.0);
+            item = item.truncate().grow(1.0).min_w(0.0);
         }
         line = line.child(item);
     }

@@ -559,7 +559,15 @@ fn pane<S: 'static>(
         backdrop = backdrop.on_background_press(|_: &mut S| {});
     }
     let content = col()
-        .child(header::header(shared, st, &parts, look))
+        .child(header::header(
+            shared,
+            st,
+            header::HeaderLayout {
+                parts: &parts,
+                width: solved.pane,
+            },
+            look,
+        ))
         .children((st.find.open && parts.caps.searchable).then(|| {
             find::bar(
                 shared,
