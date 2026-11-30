@@ -1071,3 +1071,139 @@ fn code_and_document_previews_expose_accessible_position_scrollbars() {
         },
     );
 }
+
+#[test]
+fn rendered_document_keyboard_selection_works_in_default_and_tenxer_modes() {
+    hosted(
+        MODULE,
+        "text_polish::rendered_document_keyboard_selection_works_in_default_and_tenxer_modes",
+        |mut host| {
+            let mem = attach_clipboard(&mut host);
+            let mut long_md =
+                String::from("# Title Heading\n\nAlpha beta gamma.\n\nDelta epsilon zeta.\n\n");
+            for i in 0..80 {
+                long_md.push_str(&format!("Paragraph {i} body text for scrolling.\n\n"));
+            }
+            let folder = open_folder_with_files(&mut host, &[("guide.md", &long_md)]);
+            select(&mut host, &Location::local(folder.path().join("guide.md")));
+            wait_for_rendered_document(&mut host);
+
+            focus_view(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some(document::DOCUMENT_KEY)
+            );
+
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            let ctrl_shift = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            let cmd = Mods {
+                cmd: true,
+                ..Mods::default()
+            };
+
+            // 1. Default mode: Ctrl+Home, Shift+Down, Shift+End, Ctrl+C copies across units.
+            press(&mut host, Key::Home, ctrl);
+            press(&mut host, Key::Down, shift);
+            press(&mut host, Key::End, shift);
+            press(&mut host, Key::Command('c'), cmd);
+            assert_eq!(
+                clipboard_text(&mem).as_deref(),
+                Some("Title Heading\nAlpha beta gamma.\n")
+            );
+
+            // Context menu Escape + Copy preserve the multi-unit keyboard selection.
+            let (cx, cy) = element_center(&mut host, document::DOCUMENT_KEY);
+            secondary_click_at(&mut host, cx, cy);
+            assert_eq!(
+                menu_items(&host),
+                vec![("copy".into(), true), ("select-all".into(), true)]
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().menu.state.is_open());
+            assert!(
+                host.app()
+                    .preview
+                    .viewer
+                    .document_state()
+                    .and_then(|d| d.keyboard_selection())
+                    .is_some(),
+                "multi-unit keyboard selection must survive context menu Escape"
+            );
+
+            // Plain End in default mode stays at line edge (does not scroll to bottom).
+            press(&mut host, Key::End, Mods::default());
+            assert_eq!(viewer_scroll_offset(&host), 0.0);
+
+            // Ctrl+Shift+Right selects one word; plain Right collapses it.
+            press(&mut host, Key::Home, ctrl);
+            press(&mut host, Key::Right, ctrl_shift);
+            press(&mut host, Key::Command('c'), cmd);
+            assert_eq!(clipboard_text(&mem).as_deref(), Some("Title"));
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(live_selected_text(&mut host), None);
+
+            // Pointer drag-select followed by plain Right collapses selection.
+            let p1 = find_text_rect(&mut host, "Alpha beta");
+            let mid_y = p1[1] + p1[3] * 0.5;
+            drag_select(
+                &mut host,
+                (p1[0] + 4.0, mid_y),
+                (p1[0] + p1[2] - 4.0, mid_y),
+            );
+            assert!(live_selected_text(&mut host).is_some());
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(live_selected_text(&mut host), None);
+
+            // Plain Left leaves preview back to listing.
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some(crate::columns::VIEW)
+            );
+
+            // 2. 10xer mode: Shift selection still reaches DocumentView; plain End/Home scroll.
+            enable_tenxer(&mut host);
+            focus_view(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some(document::DOCUMENT_KEY)
+            );
+
+            press(&mut host, Key::Home, ctrl);
+            press(&mut host, Key::Right, ctrl_shift);
+            press(&mut host, Key::Down, shift);
+            press(&mut host, Key::End, shift);
+            press(&mut host, Key::Command('c'), cmd);
+            assert_eq!(
+                clipboard_text(&mem).as_deref(),
+                Some("Title Heading\nAlpha beta gamma.\n")
+            );
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(live_selected_text(&mut host), None);
+
+            press(&mut host, Key::End, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| viewer_scroll_offset(h) > 0.0),
+                "plain End in 10xer mode must scroll document to bottom"
+            );
+            press(&mut host, Key::Home, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| viewer_scroll_offset(h) == 0.0),
+                "plain Home in 10xer mode must scroll document back to top"
+            );
+        },
+    );
+}

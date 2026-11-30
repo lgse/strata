@@ -354,6 +354,7 @@ pub(super) fn build_view(
     DocumentView::new(get, get_mut)
         .blocks(blocks)
         .labels(labels::document())
+        .document_home_end(crate::shell::preferences(app).tenxer_mode)
         .on_intent(on_document_intent)
         .build(app, &app.look, cx)
 }

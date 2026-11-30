@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Color, El, Icon, Link, LinkPaint, Span as RSpan, TextStyle, Tx, col, el, icon, row, text,
+    Color, El, Icon, Link, LinkPaint, Span as RSpan, TextHighlight, TextStyle, Tx, col, el, icon,
+    row, text,
 };
 use rune_kit::syntax::Paint as SyntaxPaint;
 use strata_kit::icons::IconName;
@@ -328,6 +329,7 @@ pub(crate) struct Styled {
     pub spans: Vec<RSpan>,
     pub strikes: Vec<(usize, usize, Option<Color>)>,
     pub links: Vec<(Range<usize>, std::sync::Arc<str>)>,
+    pub highlight: Option<Range<usize>>,
 }
 
 pub(crate) fn styled(spans: &[Span], p: &Paint) -> Styled {
@@ -380,6 +382,7 @@ pub(crate) fn styled(spans: &[Span], p: &Paint) -> Styled {
                 _ => None,
             })
             .collect(),
+        highlight: None,
     }
 }
 
@@ -401,6 +404,9 @@ pub(crate) fn styled_text<S: 'static>(
         .color(color)
         .selectable(true)
         .selection_color(p.selection);
+    if let Some(r) = st.highlight {
+        t = t.text_highlight(TextHighlight::new(r, p.selection));
+    }
     let uris: Vec<std::sync::Arc<str>> = st.links.iter().map(|(_, u)| u.clone()).collect();
     for (n, (r, uri)) in st.links.into_iter().enumerate() {
         t = t.link(
@@ -414,7 +420,7 @@ pub(crate) fn styled_text<S: 'static>(
     {
         let get_mut = ctx.get_mut;
         t = t.on_link(move |s: &mut S, id: &str, tx| {
-            get_mut(s).clear_all_selected();
+            get_mut(s).on_pointer_press();
             if tx.mods().shift {
                 return;
             }
@@ -444,7 +450,8 @@ fn unit_text<S: 'static>(
     wrap: bool,
 ) -> El {
     let (shown, spans) = st.shown(i);
-    let styled = styled(spans, &ctx.paint);
+    let mut styled = styled(spans, &ctx.paint);
+    styled.highlight = st.unit_highlight(i);
     styled_text(
         ctx,
         shown.to_owned(),
@@ -492,6 +499,9 @@ fn code<S: 'static>(
         .color(p.text)
         .selectable(true)
         .selection_color(p.selection);
+    if let Some(r) = st.unit_highlight(i) {
+        t = t.text_highlight(TextHighlight::new(r, p.selection));
+    }
     if has_copy_button(u) {
         let at = u.text.find('\n').unwrap_or(u.text.len());
         // Assistive technology reads the code, not the button's room.

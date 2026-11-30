@@ -316,6 +316,10 @@ pub(crate) enum SavedPreviewSelection {
     All,
     Node(String, std::ops::Range<usize>),
     CodeRange(usize, usize),
+    DocumentRange(
+        strata_components::document_view::DocPos,
+        strata_components::document_view::DocPos,
+    ),
 }
 
 #[derive(Clone, Debug)]

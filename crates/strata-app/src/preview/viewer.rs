@@ -312,6 +312,37 @@ impl Viewer {
                     code.restore_selection_range(*lo, *hi, tx);
                 }
             }
+            crate::menus::SavedPreviewSelection::DocumentRange(lo, hi) => {
+                if let Some(doc) = self.document_state_mut() {
+                    doc.restore_selection_range(*lo, *hi, tx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn document_state(&self) -> Option<&DocumentState> {
+        let Self::Document(doc) = self else {
+            return None;
+        };
+        if doc.active != DocumentView::Rendered {
+            return None;
+        }
+        match doc.rendered.as_ref()? {
+            RenderedBody::Document(rendered) => Some(&rendered.state),
+            RenderedBody::Sheet(_) => None,
+        }
+    }
+
+    fn document_state_mut(&mut self) -> Option<&mut DocumentState> {
+        let Self::Document(doc) = self else {
+            return None;
+        };
+        if doc.active != DocumentView::Rendered {
+            return None;
+        }
+        match doc.rendered.as_mut()? {
+            RenderedBody::Document(rendered) => Some(&mut rendered.state),
+            RenderedBody::Sheet(_) => None,
         }
     }
 
@@ -573,6 +604,8 @@ fn document_menu_snapshot(
         None
     } else if doc.selects_whole(sel) {
         Some(crate::menus::SavedPreviewSelection::All)
+    } else if let Some((lo, hi)) = doc.keyboard_selection_for(sel) {
+        Some(crate::menus::SavedPreviewSelection::DocumentRange(lo, hi))
     } else {
         single_node_selection(sel)
     };

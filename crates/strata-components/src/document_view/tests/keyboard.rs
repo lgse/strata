@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: MIT
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, clipboard};
+use strata_kit::look::Look;
+
+use super::super::*;
+use super::table as make_table;
+
+struct Host {
+    doc: DocumentState,
+    look: Look,
+    document_home_end: bool,
+    leaves: Option<Rc<Cell<usize>>>,
+}
+
+fn view(h: &Host, cx: &mut Cx<Host>) -> El {
+    let mut v = DocumentView::new(|h: &Host| &h.doc, |h: &mut Host| &mut h.doc)
+        .document_home_end(h.document_home_end);
+    if let Some(leaves) = h.leaves.clone() {
+        v = v.on_intent(move |_, intent, _| {
+            if intent == DocumentIntent::Leave {
+                leaves.set(leaves.get() + 1);
+            }
+        });
+    }
+    v.build(h, &h.look, cx)
+}
+
+fn settle(rt: &mut Runtime<Host>) {
+    let mut idle = 0;
+    for _ in 0..32 {
+        if rt.frame(1.0 / 60.0) {
+            idle = 0;
+        } else {
+            idle += 1;
+            if idle >= 2 {
+                break;
+            }
+        }
+    }
+}
+
+fn make_rt(units: Vec<Unit>, size: (f32, f32)) -> Runtime<Host> {
+    let mut rt = Runtime::new(
+        Host {
+            doc: DocumentState::new(Arc::new(Document::new(units))),
+            look: Look::fallback(false),
+            document_home_end: false,
+            leaves: None,
+        },
+        view,
+        size,
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(|h, t, tx| h.doc.tick(t) | h.doc.flush(tx));
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("doc", true));
+    settle(&mut rt);
+    rt
+}
+
+fn send(rt: &mut Runtime<Host>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    settle(rt);
+}
+
+fn send_cmd(rt: &mut Runtime<Host>, ch: char) {
+    rt.key(KeyEvent {
+        key: Key::Command(ch),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    settle(rt);
+}
+
+fn mods_shift() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+fn mods_ctrl() -> Mods {
+    Mods {
+        ctrl: true,
+        ..Mods::default()
+    }
+}
+
+fn mods_ctrl_shift() -> Mods {
+    Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+fn unit_rect(rt: &Runtime<Host>, unit: usize) -> [f32; 4] {
+    let needle = format!("/doc-u{unit}/");
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.contains(&needle) && e.path.ends_with("/t"))
+        .unwrap_or_else(|| panic!("unit {unit} text not mounted"))
+        .rect
+}
+
+#[test]
+fn shift_arrows_and_word_steps_respect_grapheme_clusters_and_unit_boundaries() {
+    let mut rt = make_rt(
+        vec![
+            Unit::new(UnitKind::Paragraph, "Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}!"),
+            Unit::new(UnitKind::Gap, "").copy_text(""),
+            Unit::new(UnitKind::Paragraph, "second line\nthird line"),
+        ],
+        (600.0, 320.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+    let copied = || clip.text().map(|t| t.to_string());
+
+    send(&mut rt, Key::Home, mods_ctrl());
+    for _ in 0..4 {
+        send(&mut rt, Key::Right, mods_shift());
+    }
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        copied().as_deref(),
+        Some("Hi 👨‍👩‍👧‍👦"),
+        "a single Shift+Right must cross the entire ZWJ family emoji"
+    );
+
+    // Cross space + skin-tone emoji + space + flag emoji in 4 presses.
+    for _ in 0..4 {
+        send(&mut rt, Key::Right, mods_shift());
+    }
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭"));
+
+    // Cross " mate\u{0301}" in 5 presses: space, m, a, t, e+combining acute.
+    for _ in 0..5 {
+        send(&mut rt, Key::Right, mods_shift());
+    }
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        copied().as_deref(),
+        Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}"),
+        "a single Shift+Right must cross base + combining mark atomically"
+    );
+
+    // Shift+Left steps back over the entire e\u{0301} cluster in one press.
+    send(&mut rt, Key::Left, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mat"));
+
+    // Shift+End reaches the end of unit 0, and one more Shift+Right skips Gap into unit 2.
+    send(&mut rt, Key::End, mods_shift());
+    send(&mut rt, Key::Right, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}!\ns"));
+
+    // Ctrl+Shift+Right / Ctrl+Shift+Left step by word cleanly across combining marks and units.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Right, mods_ctrl_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi"));
+
+    send(&mut rt, Key::Right, mods_ctrl_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}"));
+
+    send(&mut rt, Key::Right, mods_ctrl_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}!\n"));
+
+    // Next Ctrl+Shift+Right crosses Gap into "second".
+    send(&mut rt, Key::Right, mods_ctrl_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        copied().as_deref(),
+        Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}!\nsecond")
+    );
+
+    // Ctrl+Shift+Left shrinks back past "second" across the unit boundary.
+    send(&mut rt, Key::Left, mods_ctrl_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(copied().as_deref(), Some("Hi 👨‍👩‍👧‍👦 👍🏽 🇨🇭 mate\u{0301}!\n"));
+}
+
+#[test]
+fn shift_selection_extends_across_virtualized_scrolled_out_rows_and_copies() {
+    let units: Vec<Unit> = (0..80)
+        .map(|i| Unit::new(UnitKind::Paragraph, format!("row {i} alpha beta")))
+        .collect();
+    let mut rt = make_rt(units, (480.0, 180.0));
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    send(&mut rt, Key::Home, mods_ctrl());
+    for _ in 0..25 {
+        send(&mut rt, Key::Down, mods_shift());
+    }
+    send(&mut rt, Key::End, mods_shift());
+
+    assert!(
+        rt.state.doc.scroll_offset() > 0.0,
+        "extending selection downward must scroll the head into view"
+    );
+    assert!(
+        !rt.state.doc.visible.contains(&0),
+        "unit 0 should have scrolled out of the virtual viewport"
+    );
+    assert!(
+        rt.state.doc.visible.contains(&25),
+        "the moving head unit 25 must be visible in the viewport"
+    );
+
+    // Anchor unit 0 uses Rune's native selection (no duplicate TextHighlight);
+    // visible non-anchor units in the range carry paint highlights; unselected units do not.
+    assert_eq!(rt.state.doc.unit_highlight(0), None);
+    assert_eq!(
+        rt.state.doc.unit_highlight(25),
+        Some(0.."row 25 alpha beta".len())
+    );
+    assert_eq!(rt.state.doc.unit_highlight(26), None);
+
+    send_cmd(&mut rt, 'c');
+    let expected: String = (0..=25).map(|i| format!("row {i} alpha beta\n")).collect();
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some(expected.as_str()),
+        "Ctrl+C must copy all 26 units including scrolled-out rows"
+    );
+
+    // Shift+Up shrinks back to row 24.
+    send(&mut rt, Key::Up, mods_shift());
+    send_cmd(&mut rt, 'c');
+    let expected_up: String = (0..=24).map(|i| format!("row {i} alpha beta\n")).collect();
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some(expected_up.as_str())
+    );
+}
+
+#[test]
+fn home_end_line_edge_vs_ctrl_home_end_and_document_home_end_mode() {
+    let mut units = vec![Unit::new(UnitKind::Paragraph, "first line\nsecond line")];
+    for i in 1..50 {
+        units.push(Unit::new(UnitKind::Paragraph, format!("paragraph {i}")));
+    }
+    let mut rt = make_rt(units, (480.0, 180.0));
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // Default mode (document_home_end == false): Home/End move to line edges, not document edges.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, Mods::default());
+    assert_eq!(
+        rt.state.doc.scroll_offset(),
+        0.0,
+        "plain End in default mode must move to line end, not scroll to document bottom"
+    );
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+
+    send(&mut rt, Key::Home, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("second line")
+    );
+
+    // Ctrl+End jumps to document end and scrolls viewport down.
+    send(&mut rt, Key::End, mods_ctrl());
+    assert!(
+        rt.state.doc.scroll_offset() > 0.0,
+        "Ctrl+End must scroll to document bottom"
+    );
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+
+    // Ctrl+Shift+Home extends from document end back to document start.
+    send(&mut rt, Key::Home, mods_ctrl_shift());
+    assert_eq!(rt.state.doc.scroll_offset(), 0.0);
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some(rt.state.doc.copy_all().as_str())
+    );
+
+    // 10xer mode (document_home_end == true): plain End/Home scroll document edges,
+    // while Shift+End still selects to line edge.
+    rt.update(|h, _| h.document_home_end = true);
+    settle(&mut rt);
+
+    send(&mut rt, Key::End, Mods::default());
+    assert!(
+        rt.state.doc.scroll_offset() > 0.0,
+        "plain End in document_home_end mode must scroll to document bottom"
+    );
+    send(&mut rt, Key::Home, Mods::default());
+    assert_eq!(
+        rt.state.doc.scroll_offset(),
+        0.0,
+        "plain Home in document_home_end mode must scroll to document top"
+    );
+
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::End, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("first line")
+    );
+}
+
+#[test]
+fn right_collapses_keyboard_pointer_and_select_all_selections_and_left_behaviour() {
+    let mut rt = make_rt(
+        vec![
+            Unit::new(UnitKind::Paragraph, "Alpha beta"),
+            Unit::new(UnitKind::Paragraph, "Gamma delta"),
+            Unit::new(UnitKind::Paragraph, "Epsilon zeta"),
+        ],
+        (480.0, 240.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // 1. Keyboard selection -> Right collapses to end; another Right advances caret into next unit.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::End, mods_shift());
+    assert!(rt.state.doc.keyboard_selection().is_some());
+    send(&mut rt, Key::Right, Mods::default());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    assert_eq!(rt.selected_text(), None);
+
+    send(&mut rt, Key::Right, Mods::default());
+    send(&mut rt, Key::End, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("amma delta")
+    );
+
+    // 2. Pointer drag selection -> Right collapses it, and Shift+Left extends back from its end.
+    let u0 = unit_rect(&rt, 0);
+    rt.pointer_move(u0[0] + 1.0, u0[1] + 6.0);
+    rt.pointer_down(u0[0] + 1.0, u0[1] + 6.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(u0[0] + u0[2] - 1.0, u0[1] + 6.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(u0[0] + u0[2] - 1.0, u0[1] + 6.0);
+    settle(&mut rt);
+    assert!(
+        rt.selected_text()
+            .as_deref()
+            .is_some_and(|s| s.contains("Alpha")),
+        "drag selection should be active before pressing Right"
+    );
+    send(&mut rt, Key::Right, Mods::default());
+    assert_eq!(
+        rt.selected_text(),
+        None,
+        "Right must collapse an active pointer drag selection"
+    );
+    send(&mut rt, Key::Left, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(clip.text().map(|t| t.to_string()).as_deref(), Some("a"));
+
+    // 3. Ctrl+A -> Right collapses whole-document selection.
+    send_cmd(&mut rt, 'a');
+    assert!(rt.state.doc.all_selected());
+    send(&mut rt, Key::Right, Mods::default());
+    assert!(!rt.state.doc.all_selected());
+    assert_eq!(rt.selected_text(), None);
+
+    // 4. Standalone Left (no on_intent): collapses selection, then does nothing once collapsed.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Right, mods_shift());
+    assert!(rt.state.doc.keyboard_selection().is_some());
+    send(&mut rt, Key::Left, Mods::default());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    assert_eq!(rt.selected_text(), None);
+
+    // 5. Hosted Left (on_intent attached): emits DocumentIntent::Leave.
+    let leaves = Rc::new(Cell::new(0usize));
+    rt.update(|h, _| h.leaves = Some(leaves.clone()));
+    settle(&mut rt);
+    send(&mut rt, Key::Down, mods_shift());
+    assert!(rt.state.doc.keyboard_selection().is_some());
+    send(&mut rt, Key::Left, Mods::default());
+    assert_eq!(leaves.get(), 1);
+}
+
+#[test]
+fn keyboard_selection_handles_code_button_room_inline_math_tables_and_external_clear() {
+    let math_text = "Area \u{fffc} m.";
+    let math_at = math_text.find('\u{fffc}').unwrap();
+    let math_unit = Unit::new(UnitKind::Paragraph, math_text)
+        .copy_text("Area $r^2$ m.\n")
+        .spans([Span::new(
+            math_at..math_at + 3,
+            SpanStyle::Math("r^2".into()),
+        )]);
+    let mut rt = make_rt(
+        vec![
+            Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: Some("rust".into()),
+                },
+                "let x = 1;",
+            ),
+            math_unit,
+            make_table(&[&["Name", "Val"], &["B", "2"], &["A", "1"]]),
+            Unit::new(UnitKind::Paragraph, "After table"),
+        ],
+        (600.0, 360.0),
+    );
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // Shift+End on code block skips hidden BUTTON_ROOM; one Shift+Right crosses straight to unit 1.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::End, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("let x = 1;")
+    );
+
+    send(&mut rt, Key::Right, mods_shift());
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("let x = 1;\nA")
+    );
+
+    // Partial keyboard selection ending inside the inline math copies its `$...$` delimiters.
+    for _ in 0..5 {
+        send(&mut rt, Key::Right, mods_shift());
+    }
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("let x = 1;\nArea $r^2$")
+    );
+
+    // Extend across inline math unit + table unit + into "After table".
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, mods_shift());
+    assert!(
+        rt.state.doc.cell_highlight(2, (0, 0), 1).is_some(),
+        "selected table cells must carry highlight ranges"
+    );
+    send_cmd(&mut rt, 'c');
+    assert_eq!(
+        clip.text().map(|t| t.to_string()).as_deref(),
+        Some("let x = 1;\nArea $r^2$ m.\nName\tVal\nB\t2\nA\t1\nAfter table\n")
+    );
+
+    // External selection clear invalidates keyboard selection and clears unit/cell highlights.
+    rt.update(|_, tx: &mut Tx| tx.clear_text_selection());
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    assert_eq!(rt.state.doc.unit_highlight(1), None);
+    assert_eq!(rt.state.doc.cell_highlight(2, (0, 0), 1), None);
+}
