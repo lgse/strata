@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-18
 title: "Administrator 'Browsing as administrator...' lock notice banner is never rendered"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -46,3 +46,10 @@ In `main` (`lgse/strata#1837`), browsing an `admin://` location displays a persi
 - Add a reusable listing notice banner helper (shared with `BRW-VIEW-17`'s stalled-mount banner slot) displaying a lock icon (`IconName::Lock`) and wrapped text `tr("Browsing as administrator. New items belong to root, and deleted items skip Trash.")` with appropriate status/note semantics.
 - Mount it above the listing in Icons and List when `column.location().is_administrator()`, and on column `depth == 0` only in Columns view when `column.location().is_administrator()`.
 - Add offscreen tests in Columns, Icons, and List (including narrow 400 px width and verifying depth > 0 child columns in Columns view do not duplicate the banner).
+
+## Resolution
+
+- Extended `surface::Surface` and `surface::notices` (via `surface::NoticeSlot`) to render the persistent `role("status")` administrator warning banner with `IconName::Lock` and `tr("Browsing as administrator. New items belong to root, and deleted items skip Trash.")` stacked below any stalled-mount notice.
+- Enabled the administrator notice on `depth == 0` only in Columns (`columns/view.rs`) and on the active pane in Icons and List (`single/mod.rs`) whenever `listing.location().is_administrator()`, preserving visibility across `Load::Failed(_)` to match `main`.
+- Added translations for `"Browsing as administrator. New items belong to root, and deleted items skip Trash."` across all 13 `data/locales/*.json` catalogs.
+- Added offscreen behavioral tests in `surface::tests` covering Columns root vs. child column deduplication, Icons and List modes (including mode switching from deeper admin columns), non-admin hiding, coexistence and ordering with the stalled-mount notice, and persistence over failed loads.

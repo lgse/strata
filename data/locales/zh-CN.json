@@ -1556,5 +1556,6 @@
   "Channel": "渠道",
   "Tag": "标签",
   "Published": "发布时间",
-  "Not responding. This list may be out of date.": "无响应。此列表可能不是最新的。"
+  "Not responding. This list may be out of date.": "无响应。此列表可能不是最新的。",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "正在以管理员身份浏览。新项目归 root 所有，删除的项目不会进入回收站。"
 }

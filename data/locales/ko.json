@@ -1556,5 +1556,6 @@
   "Channel": "채널",
   "Tag": "태그",
   "Published": "게시일",
-  "Not responding. This list may be out of date.": "응답하지 않습니다. 이 목록은 최신 상태가 아닐 수 있습니다."
+  "Not responding. This list may be out of date.": "응답하지 않습니다. 이 목록은 최신 상태가 아닐 수 있습니다.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "관리자로 탐색 중입니다. 새 항목의 소유자는 root이며, 삭제한 항목은 휴지통을 거치지 않습니다."
 }

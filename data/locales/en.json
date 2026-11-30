@@ -1556,5 +1556,6 @@
   "Channel": "Channel",
   "Tag": "Tag",
   "Published": "Published",
-  "Not responding. This list may be out of date.": "Not responding. This list may be out of date."
+  "Not responding. This list may be out of date.": "Not responding. This list may be out of date.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Browsing as administrator. New items belong to root, and deleted items skip Trash."
 }
