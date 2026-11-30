@@ -41,9 +41,14 @@ fn dropped(items: &[(&str, &[u8])]) -> Dropped {
 }
 
 fn encoded(format: image::ImageFormat) -> Vec<u8> {
-    let pixel = image::RgbImage::from_pixel(2, 2, image::Rgb([200, 40, 10]));
     let mut bytes = Cursor::new(Vec::new());
-    pixel.write_to(&mut bytes, format).expect("encode");
+    if format == image::ImageFormat::Ico {
+        let pixel = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 40, 10, 255]));
+        pixel.write_to(&mut bytes, format).expect("encode");
+    } else {
+        let pixel = image::RgbImage::from_pixel(2, 2, image::Rgb([200, 40, 10]));
+        pixel.write_to(&mut bytes, format).expect("encode");
+    }
     bytes.into_inner()
 }
 
@@ -75,6 +80,8 @@ struct Fixtures {
     png: Vec<u8>,
     uris: String,
     mixed: String,
+    data_uri: String,
+    credentialed_uri: String,
 }
 
 impl Fixtures {
@@ -83,6 +90,8 @@ impl Fixtures {
             png: encoded(image::ImageFormat::Png),
             uris: format!("{ADDRESS}\r\n"),
             mixed: format!("{ADDRESS}\r\nfile:///tmp/a.txt\r\n"),
+            data_uri: "data:image/png;base64,iVBORw0KGgo=\r\n".to_owned(),
+            credentialed_uri: "https://user:pass@example.com/pic.png\r\n".to_owned(),
         }
     }
 
@@ -125,7 +134,25 @@ fn text_and_link_cases(f: &Fixtures) -> Vec<Case<'_>> {
             vec![(URI_LIST, f.mixed.as_bytes())],
             Some(Content::Refused),
         ),
+        (
+            "addresses mixed with files alongside an image",
+            vec![(URI_LIST, f.mixed.as_bytes()), ("image/png", &f.png)],
+            Some(Content::Refused),
+        ),
+        (
+            "credentialed web address without an image",
+            vec![
+                (URI_LIST, f.credentialed_uri.as_bytes()),
+                ("text/plain", f.credentialed_uri.as_bytes()),
+            ],
+            Some(Content::Refused),
+        ),
         ("files", vec![(URI_LIST, b"file:///tmp/a.txt\r\n")], None),
+        (
+            "remote VFS files",
+            vec![(URI_LIST, b"sftp://host.example/notes.txt\r\n")],
+            None,
+        ),
     ]
 }
 
@@ -142,6 +169,16 @@ fn image_cases(f: &Fixtures) -> Vec<Case<'_>> {
             ]),
         ),
         (
+            "a browser's image bytes alongside a data URI",
+            vec![
+                ("application/octet-stream;name=\"foo.bin\"", png),
+                (URI_LIST, f.data_uri.as_bytes()),
+            ],
+            saves(vec![
+                DroppedFile::image(Some("foo.bin"), "unused", png.clone()).expect("an image"),
+            ]),
+        ),
+        (
             "unreadable image bytes, falling back on the address",
             vec![(NAMED, b"not an image"), (URI_LIST, uris.as_bytes())],
             saves(vec![link_file(ADDRESS)]),
@@ -152,11 +189,33 @@ fn image_cases(f: &Fixtures) -> Vec<Case<'_>> {
             saves(vec![text_file("caption")]),
         ),
         (
+            "unreadable image with credentialed URI does not fall back to text",
+            vec![
+                (URI_LIST, f.credentialed_uri.as_bytes()),
+                ("image/png", b"not an image"),
+                ("text/plain", f.credentialed_uri.as_bytes()),
+            ],
+            Some(Content::Unreadable(tr("Unsupported image format"))),
+        ),
+        (
             "unreadable image bytes alone",
             vec![(NAMED, b"not an image")],
             Some(Content::Unreadable(tr("Unsupported image format"))),
         ),
         ("PNG image data", vec![("image/png", png)], f.pasted_png()),
+        (
+            "PNG image data alongside a data URI",
+            vec![(URI_LIST, f.data_uri.as_bytes()), ("image/png", png)],
+            f.pasted_png(),
+        ),
+        (
+            "PNG image data alongside a credentialed web URI",
+            vec![
+                (URI_LIST, f.credentialed_uri.as_bytes()),
+                ("image/png", png),
+            ],
+            f.pasted_png(),
+        ),
         (
             "PNG image data after an image type the zone does not list",
             vec![("image/svg+xml", UNREAD), ("image/png", png)],
@@ -174,25 +233,35 @@ fn image_cases(f: &Fixtures) -> Vec<Case<'_>> {
     ]
 }
 
-/// Image data in another format is saved as a PNG of the same picture.
+/// Image data in non-PNG raster formats (JPEG, TIFF, ICO) is decoded and saved as PNG.
 #[test]
 fn dropped_image_data_is_saved_as_png() {
-    let jpeg = encoded(image::ImageFormat::Jpeg);
-    let Some(Content::Save(files)) = read(&dropped(&[("image/jpeg", &jpeg)])) else {
-        panic!("the image is saved");
-    };
-    let [file] = files.as_slice() else {
-        panic!("one file: {files:?}");
-    };
-    let expected_png = super::decode::png_of(&jpeg).expect("decodes");
-    assert_eq!(
-        image::guess_format(&expected_png).ok(),
-        Some(image::ImageFormat::Png)
-    );
-    assert_eq!(
-        file,
-        &DroppedFile::png(&tr("pasted_image.name"), expected_png)
-    );
+    for (mime, format) in [
+        ("image/jpeg", image::ImageFormat::Jpeg),
+        ("image/tiff", image::ImageFormat::Tiff),
+        ("image/x-icon", image::ImageFormat::Ico),
+    ] {
+        let bytes = encoded(format);
+        let Some(Content::Save(files)) = read(&dropped(&[(mime, &bytes)])) else {
+            panic!("{mime} must be saved");
+        };
+        let [file] = files.as_slice() else {
+            panic!("one file for {mime}: {files:?}");
+        };
+        let expected_png = super::decode::png_of(&bytes).expect("decodes to png");
+        assert_eq!(
+            image::guess_format(&expected_png).ok(),
+            Some(image::ImageFormat::Png),
+            "{mime} must encode to PNG"
+        );
+        let decoded = image::load_from_memory(&expected_png).expect("valid PNG bytes");
+        assert_eq!((decoded.width(), decoded.height()), (2, 2), "{mime}");
+        assert_eq!(
+            file,
+            &DroppedFile::png(&tr("pasted_image.name"), expected_png),
+            "{mime}"
+        );
+    }
 }
 
 #[test]
@@ -329,6 +398,15 @@ fn a_drop_reads_only_the_types_it_uses() {
             &files,
             vec![(URI_LIST, b"file:///tmp/a.png\r\n")],
             vec![URI_LIST],
+        ),
+        (
+            "data URI with image data skips text",
+            &files,
+            vec![
+                (URI_LIST, b"data:image/png;base64,iVBORw0KGgo=\r\n"),
+                ("image/png", &png),
+            ],
+            vec![URI_LIST, "image/png"],
         ),
     ];
     for (what, offered, answers, wanted) in cases {

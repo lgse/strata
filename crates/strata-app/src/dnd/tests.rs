@@ -1562,3 +1562,131 @@ fn dnd_hit_testing_succeeds_at_rest_and_while_motion_layer_is_playing() {
         },
     );
 }
+
+#[test]
+fn content_drop_hover_accepts_image_with_non_file_or_credentialed_uris_and_refuses_mixed_or_remote()
+{
+    hosted(
+        MODULE,
+        "content_drop_hover_accepts_image_with_non_file_or_credentialed_uris_and_refuses_mixed_or_remote",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let archive = Location::local(root.join("archive"));
+            let remote = Location::uri("sftp://host.example/share");
+            let todo_uri = file_uri(&root.join("todo.txt"));
+            open_listed(&mut host, root);
+            host.runtime().update(|app, _| {
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Same));
+            });
+
+            let offer = |mimes: &[&'static str], uris: Vec<String>| {
+                let mimes: Vec<std::borrow::Cow<'static, str>> =
+                    mimes.iter().map(|&m| m.into()).collect();
+                DropOffer::new(mimes, DropActions::COPY | DropActions::MOVE).uris(uris)
+            };
+
+            let data_uri = "data:image/png;base64,iVBORw0KGgo=".to_owned();
+            let credentialed = "https://user:pass@example.com/pic.png".to_owned();
+            let web_url = "https://example.com/pic.png".to_owned();
+            let named_bin = "application/octet-stream;name=\"foo.bin\"";
+
+            let cases: Vec<(&str, &Location, DropOffer, Option<DropAction>)> = vec![
+                (
+                    "image/png with data: URI into local folder",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], vec![data_uri.clone()]),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "image/png with credentialed web URL into local folder",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], vec![credentialed.clone()]),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "application/octet-stream;name with data: URI into local folder",
+                    &archive,
+                    offer(&[URI_LIST, named_bin], vec![data_uri.clone()]),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "application/octet-stream;name with credentialed URL into local folder",
+                    &archive,
+                    offer(&[URI_LIST, named_bin], vec![credentialed.clone()]),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "mixed file + web URI list is refused even with image/png",
+                    &archive,
+                    offer(
+                        &[URI_LIST, "image/png"],
+                        vec![web_url.clone(), todo_uri.clone()],
+                    ),
+                    None,
+                ),
+                (
+                    "mixed file + data URI list is refused even with image/png",
+                    &archive,
+                    offer(
+                        &[URI_LIST, "image/png"],
+                        vec![data_uri.clone(), todo_uri.clone()],
+                    ),
+                    None,
+                ),
+                (
+                    "image/png with data: URI into remote folder is refused",
+                    &remote,
+                    offer(&[URI_LIST, "image/png"], vec![data_uri.clone()]),
+                    None,
+                ),
+                (
+                    "image/png with credentialed URL into remote folder is refused",
+                    &remote,
+                    offer(&[URI_LIST, "image/png"], vec![credentialed.clone()]),
+                    None,
+                ),
+                (
+                    "credentialed URL with text/plain only (no image) is refused",
+                    &archive,
+                    offer(&[URI_LIST, "text/plain"], vec![credentialed]),
+                    None,
+                ),
+                (
+                    "in-app local drag with data: URI and image/png is refused",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], vec![data_uri]).local(true),
+                    None,
+                ),
+                (
+                    "real local file alongside image/png keeps file move semantics",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], vec![todo_uri]),
+                    Some(DropAction::Move),
+                ),
+                (
+                    "normal web link into local folder copies",
+                    &archive,
+                    offer(&[URI_LIST], vec![web_url.clone()]),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "normal web link into remote folder is refused",
+                    &remote,
+                    offer(&[URI_LIST], vec![web_url]),
+                    None,
+                ),
+            ];
+
+            for (label, destination, offer, expected) in cases {
+                assert_eq!(
+                    super::drop_action(host.app(), destination, &offer, Mods::default()),
+                    expected,
+                    "{label}"
+                );
+            }
+        },
+    );
+}
