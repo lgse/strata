@@ -43,7 +43,6 @@ mod general_more;
 mod install_command;
 mod integrations;
 mod keyboard;
-mod message;
 mod notice;
 mod pages;
 mod responsive;
@@ -538,15 +537,15 @@ pub(super) fn close_settings(app: &mut App) {
 
 fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
     if app.settings_dialog.notice.is_open() {
-        notice::dismiss_tx(app, tx);
+        notice::dismiss(app);
         return;
     }
     if app.settings_dialog.keyboard.confirm_open() {
-        keyboard::reset_all::dismiss(app, tx);
+        keyboard::reset_all::dismiss(app);
         return;
     }
     if app.settings_dialog.theme_editor.confirm_open() {
-        theme_editor::dismiss_delete(app, tx);
+        theme_editor::dismiss_delete(app);
         return;
     }
     if app.settings_dialog.page == PageId::Appearance
@@ -580,7 +579,7 @@ impl Part for SettingsDialog {
         if !dialog.open && !dialog.notice.is_open() && !dialog.updates.dialog_open() {
             return None;
         }
-        if dialog.updates.dialog_open() {
+        if dialog.updates.dialog_open() || dialog.message_open() {
             return Some(Holds::Modal { field: false });
         }
         if dialog.popover_open() {
@@ -699,7 +698,7 @@ fn sync_open_settings(app: &mut App) -> bool {
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if !app.settings_dialog.open {
-        notice::standalone_dialog(app, frame);
+        notice::build_dialog(app, frame);
         updates::dialog::build(app, frame);
         return None;
     }
@@ -711,8 +710,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if layout.compact_nav && app.settings_dialog.search_popover_open {
         menu_layer.push(build_compact_search_popover(app, &search));
     }
-    let notice_open = app.settings_dialog.message_open();
-    let mut body = row()
+    let body = row()
         .key("settings-body")
         .w_full()
         .grow(1.0)
@@ -720,21 +718,6 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .instant_changes()
         .child(rail)
         .child(main);
-    if notice_open {
-        body = body.inert();
-    }
-    let mut stack = col()
-        .key("settings-stack")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(body);
-    if let Some(overlay) = notice::inline_overlay(app)
-        .or_else(|| keyboard::reset_all_overlay(app))
-        .or_else(|| theme_editor::delete_overlay(app))
-    {
-        stack = stack.child(overlay);
-    }
     let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
     let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
         .on_dismiss_tx(dismiss_settings_or_notice)
@@ -747,13 +730,16 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .margin(app.look.space.xxl)
         .fill(app.look.transparency.overlay_color(app.look.kit.c.bg_base))
         .panel_radius(app.look.kit.radius.xl)
-        .child(stack);
+        .child(body);
     if let Some(view) = shell::view_focus(app) {
         shell = shell.return_focus(view);
     }
     shell.build(&app.look, frame.layer);
     frame.layer.extend(menu_layer);
     actions::build_overlays(app, frame.layer);
+    keyboard::build_reset_all_dialog(app, frame);
+    theme_editor::build_delete_dialog(app, frame);
+    notice::build_dialog(app, frame);
     updates::dialog::build(app, frame);
     None
 }

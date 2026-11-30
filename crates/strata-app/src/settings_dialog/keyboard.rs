@@ -29,7 +29,7 @@ pub(super) use capture::is_capturing;
 pub(super) use names::search_targets;
 #[cfg(test)]
 pub(super) use names::target_id;
-pub(super) use reset_all::overlay as reset_all_overlay;
+pub(super) use reset_all::build_dialog as build_reset_all_dialog;
 
 const SEARCH_KEY: &str = "settings-keymap-search";
 const RESET_ALL_KEY: &str = "settings-keymap-reset-all";
@@ -292,7 +292,7 @@ fn reset_all_button(app: &App, overridden: bool) -> El {
     let button = Button::new(tr("Reset all"))
         .variant(ButtonVariant::Neutral)
         .disabled(!overridden)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| reset_all::ask(app, tx))
+        .on_press(reset_all::ask)
         .build(&app.look.kit)
         .description(tr(
             "Restore the shipped keys of every action in the shown mode.",

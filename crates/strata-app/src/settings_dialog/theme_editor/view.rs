@@ -2,7 +2,10 @@
 
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
-use strata_components::controls::color_picker::{PickerWords, Swatch, SwatchRow};
+use strata_components::{
+    controls::color_picker::{PickerWords, Swatch, SwatchRow},
+    dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
+};
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::{ENTER, ESCAPE_ANY_SHIFT};
 use strata_kit::{icons::IconName, look::Look, theme::Theme};
@@ -14,17 +17,16 @@ use super::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    settings_dialog::{
-        controls::{PageCtx, card_surface, panel_border},
-        message::{MessageButton, MessageSpec, inline_message},
-    },
+    settings_dialog::controls::{PageCtx, card_surface, panel_border},
+    slots::Frame,
 };
 
 pub(in crate::settings_dialog) const ADD_THEME_KEY: &str = "settings-theme-add";
 pub(in crate::settings_dialog) const NAME_KEY: &str = "settings-theme-editor-name";
 pub(in crate::settings_dialog) const CANCEL_KEY: &str = "settings-theme-editor-cancel";
 pub(in crate::settings_dialog) const SAVE_KEY: &str = "settings-theme-editor-save";
-pub(in crate::settings_dialog) const DELETE_CONFIRM_KEY: &str = "settings-theme-delete-confirm";
+#[cfg(test)]
+pub(in crate::settings_dialog) const DELETE_CONFIRM_KEY: &str = "settings-theme-delete-primary";
 
 const EDITOR_PANEL_KEY: &str = "settings-theme-editor";
 const ERROR_KEY: &str = "settings-theme-editor-error";
@@ -339,43 +341,31 @@ fn card_icon_button(
     buttons::on_return(spec.key, btn)
 }
 
-/// Confirmation overlay shown inside Settings before deleting a custom theme file.
-pub(in crate::settings_dialog) fn delete_overlay(app: &App) -> Option<El> {
-    let confirm = app.settings_dialog.theme_editor.delete_confirm.as_ref()?;
-    let button = |key, label: &str, variant, on_press| MessageButton {
-        key,
-        label: tr(label),
-        variant,
-        on_press,
-        autofocus: false,
+/// Builds the stacked confirmation dialog shown over Settings before deleting a custom theme.
+pub(in crate::settings_dialog) fn build_delete_dialog(app: &App, frame: &mut Frame<'_, App>) {
+    let Some(confirm) = app.settings_dialog.theme_editor.delete_confirm.as_ref() else {
+        return;
     };
-    Some(inline_message(
-        &app.look,
-        MessageSpec {
-            key: "settings-theme-delete",
-            icon: IconName::Trash,
-            title: tr("Delete this theme?"),
-            subtitle: confirm.name.clone(),
-            body: tr("The theme file is removed from your themes directory."),
-            buttons: vec![
-                button(
-                    "settings-theme-delete-cancel",
-                    "Cancel",
-                    ButtonVariant::Neutral,
-                    dismiss_delete,
-                ),
-                button(
-                    DELETE_CONFIRM_KEY,
-                    "Delete",
-                    ButtonVariant::Danger,
-                    confirm_delete,
-                ),
-            ],
-            close_key: "settings-theme-delete-close",
-            dismiss: dismiss_delete,
-            enter_dismisses: false,
-        },
-    ))
+    StrataDialog::new(
+        "settings-theme-delete",
+        tr("Delete this theme?"),
+        dismiss_delete,
+    )
+    .open(true)
+    .stacked(true)
+    .reduced_motion(frame.cx.is_reduced_motion())
+    .icon(IconName::Trash)
+    .tone(Tone::Danger)
+    .subtitle(confirm.name.clone())
+    .expose_subtitle(true)
+    .message(tr("The theme file is removed from your themes directory."))
+    .secondary(tr("Cancel"), dismiss_delete)
+    .primary_tx(tr("Delete"), confirm_delete)
+    .initial_focus(Focus::Primary)
+    .return_focus(ADD_THEME_KEY)
+    .close_label(tr("Close dialog"))
+    .width(MESSAGE_WIDTH)
+    .build(&app.look, frame.layer);
 }
 
 pub(super) fn picker_words() -> PickerWords {

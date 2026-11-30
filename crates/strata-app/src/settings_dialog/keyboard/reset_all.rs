@@ -1,39 +1,31 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx};
-use rune_kit::ButtonVariant;
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::tr;
 use strata_desktop::keys::Map;
 use strata_kit::icons::IconName;
 
-use super::{
-    super::message::{MessageButton, MessageSpec, inline_message},
-    RESET_ALL_KEY,
-};
-use crate::{App, shell};
+use super::RESET_ALL_KEY;
+use crate::{App, shell, slots::Frame};
 
-const CONFIRM_KEY: &str = "settings-keymap-reset-all-confirm";
+#[cfg(test)]
+pub(super) const CONFIRM_KEY: &str = "settings-keymap-reset-all-primary";
 
-pub(super) fn ask(app: &mut App, tx: &mut Tx) {
+pub(super) fn ask(app: &mut App) {
     let state = &mut app.settings_dialog.keyboard;
     state.end_capture();
     state.confirm = Some(state.shown);
-    tx.focus_when_shown(CONFIRM_KEY, tx.focus_visible() || tx.by_keys());
 }
 
-/// Closes the confirmation, giving Reset all the keyboard back.
-pub(in crate::settings_dialog) fn dismiss(app: &mut App, tx: &mut Tx) {
-    if app.settings_dialog.keyboard.confirm.take().is_some() {
-        tx.focus(RESET_ALL_KEY, true);
-    }
+pub(in crate::settings_dialog) fn dismiss(app: &mut App) {
+    app.settings_dialog.keyboard.confirm = None;
 }
 
-fn confirm(app: &mut App, tx: &mut Tx) {
-    if let Some(map) = app.settings_dialog.keyboard.confirm {
+fn confirm(app: &mut App) {
+    if let Some(map) = app.settings_dialog.keyboard.confirm.take() {
         shell::saved(app).change(|s| s.keymap.reset_map(map));
         shell::live_keys(app);
     }
-    dismiss(app, tx);
 }
 
 fn mode_name(map: Map) -> String {
@@ -43,36 +35,31 @@ fn mode_name(map: Map) -> String {
     })
 }
 
-/// The confirmation while it is open.
-pub(in crate::settings_dialog) fn overlay(app: &App) -> Option<El> {
-    let map = app.settings_dialog.keyboard.confirm?;
-    let button = |key, label: &str, variant, on_press| MessageButton {
-        key,
-        label: tr(label),
-        variant,
-        on_press,
-        autofocus: false,
+/// Builds the stacked confirmation dialog on `frame.layer` while it is open.
+pub(in crate::settings_dialog) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) {
+    let Some(map) = app.settings_dialog.keyboard.confirm else {
+        return;
     };
-    Some(inline_message(
-        &app.look,
-        MessageSpec {
-            key: "settings-keymap-reset-all",
-            icon: IconName::Refresh,
-            title: tr("Reset all keybinds?"),
-            subtitle: mode_name(map),
-            body: tr("Restore the shipped keys of every action in the shown mode."),
-            buttons: vec![
-                button(
-                    "settings-keymap-reset-all-cancel",
-                    "Cancel",
-                    ButtonVariant::Neutral,
-                    dismiss,
-                ),
-                button(CONFIRM_KEY, "Reset", ButtonVariant::Danger, confirm),
-            ],
-            close_key: "settings-keymap-reset-all-close",
-            dismiss,
-            enter_dismisses: false,
-        },
+    StrataDialog::new(
+        "settings-keymap-reset-all",
+        tr("Reset all keybinds?"),
+        dismiss,
+    )
+    .open(true)
+    .stacked(true)
+    .reduced_motion(frame.cx.is_reduced_motion())
+    .icon(IconName::Refresh)
+    .tone(Tone::Danger)
+    .subtitle(mode_name(map))
+    .expose_subtitle(true)
+    .message(tr(
+        "Restore the shipped keys of every action in the shown mode.",
     ))
+    .secondary(tr("Cancel"), dismiss)
+    .primary(tr("Reset"), confirm)
+    .initial_focus(Focus::Primary)
+    .return_focus(RESET_ALL_KEY)
+    .close_label(tr("Close dialog"))
+    .width(MESSAGE_WIDTH)
+    .build(&app.look, frame.layer);
 }

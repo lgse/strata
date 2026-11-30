@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, text};
-use rune_kit::ButtonVariant;
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
+use rune::Tx;
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::tr;
 use strata_kit::icons::IconName;
 
-use super::message::{MessageButton, MessageSpec, inline_message};
 use crate::{App, settings::PendingSaveNotice, shell, slots::Frame};
-
-const PRIMARY_KEY: &str = "settings-save-notice-close";
-const CORNER_KEY: &str = "settings-save-notice-x";
 
 #[derive(Default)]
 pub(super) struct NoticeState {
@@ -42,86 +37,49 @@ pub(crate) fn deliver(
     }
     notice.shown = Some(pending);
     notice.open = true;
-    if app.settings_dialog.is_open() {
-        tx.focus_when_shown(PRIMARY_KEY, tx.focus_visible() || tx.by_keys());
-    }
     true
 }
 
-pub(super) fn dismiss_tx(app: &mut App, tx: &mut Tx) {
-    let opener = {
-        let notice = &mut app.settings_dialog.notice;
-        if !notice.open {
-            return;
-        }
-        notice.open = false;
-        notice.opener.take()
-    };
-    if app.settings_dialog.is_open()
-        && let Some(opener) = opener
-    {
-        tx.focus(opener, true);
-    }
+pub(super) fn dismiss(app: &mut App) {
+    let notice = &mut app.settings_dialog.notice;
+    notice.open = false;
+    notice.opener = None;
 }
 
-fn dismiss(app: &mut App) {
-    app.settings_dialog.notice.open = false;
-}
-
-pub(super) fn inline_overlay(app: &App) -> Option<El> {
+pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) {
     let state = &app.settings_dialog.notice;
     if !state.open {
-        return None;
-    }
-    let notice = state.shown.as_ref()?;
-    Some(inline_message(
-        &app.look,
-        MessageSpec {
-            key: "settings-save-notice",
-            icon: IconName::Close,
-            title: notice.title.clone(),
-            subtitle: notice.summary.clone(),
-            body: notice.message.clone(),
-            buttons: vec![MessageButton {
-                key: PRIMARY_KEY,
-                label: tr("Close"),
-                variant: ButtonVariant::Danger,
-                on_press: dismiss_tx,
-                autofocus: true,
-            }],
-            close_key: CORNER_KEY,
-            dismiss: dismiss_tx,
-            enter_dismisses: true,
-        },
-    ))
-}
-
-pub(super) fn standalone_dialog(app: &App, frame: &mut Frame<'_, App>) {
-    let state = &app.settings_dialog.notice;
-    if !state.open || app.settings_dialog.is_open() {
         return;
     }
     let Some(notice) = state.shown.as_ref() else {
         return;
     };
-    let look = &app.look;
-    let summary = text(keep_words_whole(&notice.summary))
-        .label(notice.summary.clone())
-        .font(look.kit.ty.small)
-        .color(look.kit.c.text_muted)
-        .wrap();
-    let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
-    StrataDialog::new("settings-save-notice", notice.title.clone(), dismiss)
+    let stacked = app.settings_dialog.is_open()
+        || crate::transfer::dialog_open(app)
+        || crate::conflict_dialog::is_open(app);
+    let mut dialog = StrataDialog::new("settings-save-notice", notice.title.clone(), dismiss)
         .open(true)
         .stacked(stacked)
+        .reduced_motion(frame.cx.is_reduced_motion())
         .icon(IconName::Close)
         .tone(Tone::Danger)
         .subtitle(notice.summary.clone())
-        .child(summary)
+        .expose_subtitle(true)
         .message(notice.message.clone())
         .primary(tr("Close"), dismiss)
         .initial_focus(Focus::Primary)
         .close_label(tr("Close dialog"))
-        .width(MESSAGE_WIDTH)
-        .build(look, frame.layer);
+        .width(MESSAGE_WIDTH);
+    let return_key = if app.settings_dialog.is_open() {
+        state.opener.clone()
+    } else {
+        state
+            .opener
+            .clone()
+            .or_else(|| shell::view_focus(app).map(str::to_owned))
+    };
+    if let Some(key) = return_key {
+        dialog = dialog.return_focus(key);
+    }
+    dialog.build(&app.look, frame.layer);
 }
