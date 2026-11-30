@@ -34,6 +34,7 @@ use crate::{
 
 pub(crate) type RemovableRootResolver = Rc<dyn Fn(&str) -> Option<PathBuf>>;
 type ValidatedRoot = Rc<RefCell<Option<PathBuf>>>;
+type PickedFolder = Box<dyn FnOnce(&mut App, &mut Tx, Option<PathBuf>)>;
 
 /// A floating chooser for the host to open.
 pub(crate) struct FloatingRequest {
@@ -65,29 +66,37 @@ enum Destined {
         validated_root: ValidatedRoot,
         sources: Vec<Location>,
     },
+    Pick(PickedFolder),
 }
 
 impl Destined {
-    fn finish(self, app: &mut App, folder: PathBuf, tx: &mut Tx) {
-        match self {
-            Self::Transfer {
-                sources,
-                move_sources,
-            } => crate::transfer::transfer_to_chosen(
+    fn finish(self, app: &mut App, folder: Option<PathBuf>, tx: &mut Tx) {
+        match (self, folder) {
+            (Self::Pick(on_done), folder) => on_done(app, tx, folder),
+            (
+                Self::Transfer {
+                    sources,
+                    move_sources,
+                },
+                Some(folder),
+            ) => crate::transfer::transfer_to_chosen(
                 app,
                 Location::local(folder),
                 sources,
                 move_sources,
             ),
-            Self::Extract(entry) => {
+            (Self::Extract(entry), Some(folder)) => {
                 crate::archive::extract_to_chosen(app, *entry, Location::local(folder), tx)
             }
-            Self::SendTo {
-                device_id,
-                opened_root,
-                validated_root,
-                sources,
-            } => finish_send_to_folder(
+            (
+                Self::SendTo {
+                    device_id,
+                    opened_root,
+                    validated_root,
+                    sources,
+                },
+                Some(folder),
+            ) => finish_send_to_folder(
                 app,
                 folder,
                 sources,
@@ -95,6 +104,7 @@ impl Destined {
                 &opened_root,
                 &validated_root,
             ),
+            (Self::Transfer { .. } | Self::Extract(_) | Self::SendTo { .. }, None) => {}
         }
     }
 }
@@ -192,11 +202,7 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
     if !transferable(&sources, move_sources) {
         return Outcome::Ran;
     }
-    let base = app
-        .browser
-        .active_location()
-        .and_then(|location| location.native_path().map(Path::to_path_buf))
-        .unwrap_or_else(crate::launch::home_directory);
+    let base = active_local_folder(app);
     let labels = if move_sources {
         (tr("Move to"), tr("Move here"))
     } else {
@@ -208,6 +214,30 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
     };
     open(app, labels, base, destined);
     Outcome::Ran
+}
+
+/// Opens an in-process folder chooser over the window and delivers the chosen folder,
+/// or `None` when cancelled.
+pub(crate) fn pick_folder(
+    app: &mut App,
+    title: String,
+    accept_label: String,
+    on_done: impl FnOnce(&mut App, &mut Tx, Option<PathBuf>) + 'static,
+) {
+    let base = active_local_folder(app);
+    open(
+        app,
+        (title, accept_label),
+        base,
+        Destined::Pick(Box::new(on_done)),
+    );
+}
+
+fn active_local_folder(app: &App) -> PathBuf {
+    app.browser
+        .active_location()
+        .and_then(|location| location.native_path().map(Path::to_path_buf))
+        .unwrap_or_else(crate::launch::home_directory)
 }
 
 /// Something to transfer, and, for a move, nothing GVfs cannot remove from where it is.
@@ -400,9 +430,7 @@ fn answered(later: Later<App>, destined: Destined) -> Completion {
         later.then(move |app: &mut App, tx: &mut Tx| {
             app.chooser.floating.open = false;
             app.chooser.floating.raise = false;
-            if let Some(folder) = folder {
-                destined.finish(app, folder, tx);
-            }
+            destined.finish(app, folder, tx);
             true
         });
     })

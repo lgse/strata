@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{collections::HashSet, fs, path::PathBuf, rc::Rc};
 
-use glib::variant::ToVariant;
 use rune::{Key, Mods};
 use serde_json::Value;
 use strata_core::{
@@ -26,7 +20,7 @@ use super::{
         EDITOR_NAME_KEY, EDITOR_PROGRAM_KEY, EditorDraft, EditorMode, EditorSession, GENERAL_TAB,
         SCRIPT_TAB, draft_definition,
     },
-    examples, folder_picker, icon_chooser, readiness,
+    examples, icon_chooser, readiness,
     view::{IMPORT_ACTION_KEY, NEW_ACTION_KEY},
 };
 use crate::{
@@ -863,30 +857,6 @@ fn editor_validation_runtime_preservation_examples_and_portal_parser() {
                 "nonexistent-xyz",
                 "All"
             ));
-
-            // Portal FileChooser Response variant parsing.
-            let mut ok_map: HashMap<String, glib::Variant> = HashMap::new();
-            ok_map.insert(
-                "uris".to_owned(),
-                vec!["file:///tmp/my-action"].to_variant(),
-            );
-            let accepted = (0u32, ok_map).to_variant();
-            assert_eq!(
-                folder_picker::parse_portal_response(&accepted),
-                Some(PathBuf::from("/tmp/my-action"))
-            );
-            let mut encoded_map: HashMap<String, glib::Variant> = HashMap::new();
-            encoded_map.insert(
-                "uris".to_owned(),
-                vec!["file:///tmp/my%20action"].to_variant(),
-            );
-            let encoded = (0u32, encoded_map).to_variant();
-            assert_eq!(
-                folder_picker::parse_portal_response(&encoded),
-                Some(PathBuf::from("/tmp/my action"))
-            );
-            let cancelled = (1u32, HashMap::<String, glib::Variant>::new()).to_variant();
-            assert_eq!(folder_picker::parse_portal_response(&cancelled), None);
         },
     );
 }
