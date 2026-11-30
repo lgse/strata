@@ -1,7 +1,7 @@
 ---
 id: APP-05
 title: "Omarchy updates skip floating presentation launcher and managed-update buttons allow duplicate clicks"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -52,3 +52,9 @@ On Omarchy package-managed installs, clicking **Open Omarchy Update** bypasses `
 - In `crates/strata-app/src/settings_dialog/updates/install.rs:187-209`, probe `omarchy-launch-floating-terminal-with-presentation` first and execute it with `omarchy-update`, falling back to `Emulator::resolve().exec_command(&["omarchy", "update"])` with a `tracing::warn!` on failure.
 - Track an in-flight spawning flag on `UpdatePhase::Available` (or `UpdatesState`) and disable the managed-update button in `updates/view.rs` until `set_managed_status` completes.
 - Add unit tests for the stub-launcher preference, fallback path, and duplicate-click suppression.
+
+## Resolution
+
+- Added `omarchy_presentation_command` in `crates/strata-app/src/terminal/launcher.rs` and updated `spawn_omarchy_update_process` / `launch_omarchy_update` in `crates/strata-app/src/settings_dialog/updates/install.rs` (shared by Settings → **Updates** and the standalone Update Dialog) to probe and spawn `omarchy-launch-floating-terminal-with-presentation omarchy-update` first, falling back to `Emulator::resolve_with(...).exec_command(&["omarchy", "update"])` with `tracing::warn!` if absent or if spawning fails.
+- Added `managed_launching: bool` to `UpdatePhase::Available` so Settings → **Updates** disables **Open Omarchy Update** / **Open AUR Update** and ignores duplicate activations while a managed launch is in flight until `set_managed_status` completes (matching the standalone Update Dialog's `managed_launching` guard).
+- Added unit and offscreen tests in `crates/strata-app/src/terminal/tests.rs` and `crates/strata-app/src/settings_dialog/updates/tests.rs` covering floating-launcher preference, absent/failed-spawn fallback, UI invocation from both Settings and Update Dialog, and duplicate-click suppression.

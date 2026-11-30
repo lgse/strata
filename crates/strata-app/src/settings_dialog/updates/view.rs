@@ -333,8 +333,9 @@ fn status_presentation(
         UpdatePhase::Available {
             method,
             returns_to_stable,
+            managed_launching,
             ..
-        } => available_presentation(*method, *returns_to_stable, managed),
+        } => available_presentation(*method, *returns_to_stable, *managed_launching, managed),
         UpdatePhase::Installing {
             cancelling,
             finalizing,
@@ -362,6 +363,7 @@ fn status_presentation(
 fn available_presentation(
     method: UpdateMethod,
     returns_to_stable: bool,
+    managed_launching: bool,
     managed: Option<&ManagedInstall>,
 ) -> StatusPresentation {
     let label = match method {
@@ -372,7 +374,8 @@ fn available_presentation(
         UpdateMethod::Omarchy => "Open Omarchy Update",
     };
     let presentation =
-        StatusPresentation::new(IconName::Downloads, "An update is available", label);
+        StatusPresentation::new(IconName::Downloads, "An update is available", label)
+            .disabled(managed_launching);
     if method == UpdateMethod::InPlace {
         presentation.submit()
     } else {

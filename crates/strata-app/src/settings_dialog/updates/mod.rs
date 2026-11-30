@@ -59,6 +59,9 @@ type OpenUriHook = std::rc::Rc<dyn Fn(&str)>;
 #[cfg(test)]
 type ManagedLaunchHook = std::rc::Rc<dyn Fn(UpdateMethod) -> Result<String, String>>;
 #[cfg(test)]
+type ManagedLaunchAsyncHook =
+    std::rc::Rc<dyn Fn(UpdateMethod, Box<dyn FnOnce(Result<String, String>)>)>;
+#[cfg(test)]
 type ReleaseNotesHook = std::rc::Rc<dyn Fn(&'static str) -> Receiver<ReleaseNotes>>;
 
 pub(super) enum CurrentNotesFailure {
@@ -101,6 +104,7 @@ enum UpdatePhase {
         method: UpdateMethod,
         returns_to_stable: bool,
         managed_status: Option<String>,
+        managed_launching: bool,
         install_busy: bool,
     },
     Installing {
@@ -147,6 +151,8 @@ pub(super) struct UpdatesState {
     #[cfg(test)]
     pub(super) managed_launch_hook: Option<ManagedLaunchHook>,
     #[cfg(test)]
+    pub(super) managed_launch_async_hook: Option<ManagedLaunchAsyncHook>,
+    #[cfg(test)]
     pub(super) managed_override: Option<Option<ManagedInstall>>,
     #[cfg(test)]
     pub(super) release_notes_hook: Option<ReleaseNotesHook>,
@@ -178,6 +184,8 @@ impl UpdatesState {
             open_uri_hook: None,
             #[cfg(test)]
             managed_launch_hook: None,
+            #[cfg(test)]
+            managed_launch_async_hook: None,
             #[cfg(test)]
             managed_override: None,
             #[cfg(test)]
@@ -482,6 +490,7 @@ fn phase_from_check(channel: Channel, method: UpdateMethod, result: UpdateCheck)
                 method,
                 returns_to_stable,
                 managed_status: None,
+                managed_launching: false,
                 install_busy: false,
             }
         }
@@ -801,11 +810,15 @@ fn handle_available_action(app: &mut App, tx: &mut Tx) {
             install,
             method,
             returns_to_stable,
+            managed_launching,
             ..
         } = &app.settings_dialog.updates.phase
         else {
             return;
         };
+        if *managed_launching {
+            return;
+        }
         (*method, release.kind, *returns_to_stable, install.clone())
     };
 
