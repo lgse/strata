@@ -1556,6 +1556,7 @@
   "Channel": "チャンネル",
   "Tag": "タグ",
   "Published": "公開日",
+  "Not responding. This list may be out of date.": "応答がありません。この一覧は最新ではない可能性があります。",
   "Roll back or switch to another release your channel offers.": "以前のリリースに戻すか、チャンネルで提供されている別のリリースに切り替えます。",
   "Loading releases…": "リリースを読み込み中…",
   "Couldn't load releases": "リリースを読み込めませんでした",

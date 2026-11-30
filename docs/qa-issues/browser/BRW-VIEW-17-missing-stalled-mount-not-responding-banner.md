@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-17
 title: "Stalled-mount 'Not responding. This list may be out of date.' banner is never rendered"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -52,3 +52,9 @@ consolidated_ids: [BRW-SEL-04]
 - Add `not_responding: bool` to `listing::Column` (initialized from `ColumnSnapshot.not_responding` and updated via a `Change::NotResponding { depth, stalled }` dispatched from `events.rs`).
 - Render a `role("status")` banner displaying `tr("Not responding. This list may be out of date.")` above the listing in Columns, Icons, and List whenever `column.not_responding()` is true and `!matches!(column.load(), Load::Failed(_))`.
 - Port `main`'s `the_view_shows_the_not_responding_notice_in_every_mode` test to `strata-app` covering Columns, Icons, and List (including error-page exclusion and clearing when the mount recovers).
+
+## Resolution
+
+- Tracked `not_responding: bool` on `listing::Column` (initialized from `BrowserColumnSnapshot.not_responding` on add/replay/relocate, updated via `Change::NotResponding { depth, stalled }` dispatched from `BrowserEvent::ColumnNotResponding`, and cleared whenever `Load::Failed(_)` is active).
+- Added a reusable semantic `surface::notice_banner` / `surface::notices` helper and mounted the `role("status")` `"Not responding. This list may be out of date."` warning banner above the listing in Columns (`header_band`), Icons, and List (`single::group`), localized across all 13 `data/locales/*.json` catalogs.
+- Added unit and offscreen behavioral tests in `listing::tests`, `events::tests`, and `surface::tests` (including `the_view_shows_the_not_responding_notice_in_every_mode` and stuck-initial-load / failed-load exclusion coverage).

@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-02
 title: "Permanent-delete dissolve and Trash flight animations are unwired in strata-app"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -53,3 +53,10 @@ Although `crates/strata-components/src/motion/` already implements `MotionLayer`
 2. Capture source row rects/icons and prepare `Dissolve` on permanent-delete confirmation (`trash.rs::delete_confirmed`, including parent-column capture when deleting an open Columns folder) and `Flight` on `move_to_trash`, `restore`, and `undo_last_trash`.
 3. Attach pending animation handles to `TrackedOp` in `transfer/dock.rs` keyed by `OperationRequestId`, starting playback on fast completion and discarding them if the operation reveals a progress card/dialog, fails, or is cancelled.
 4. Verify against `tests/qa/scenarios/drag_animation/delete-animation-keeps-survivors.jsonl` and `operations/trash/animation` probes (including reduced-motion suppression).
+
+## Resolution
+
+- Added pre-captured window-rect support (`Dissolve::rects` / `.clip`, `Flight::into_target_from_rects` / `Flight::release_from_rects` / `.rows_clip`) in `crates/strata-components/src/motion/` so effects can launch cleanly after `Browser` removes deleted or released rows from listings while still clipping against viewports and tracking live sidebar Trash geometry.
+- Added a window-scoped `motion::Motion` part (`crates/strata-app/src/motion/`) mounting `MotionLayer` in `Place::Overlays` (`frame.layer`), wiring `dress_target` onto the sidebar Trash icon, `RowMarks::vanished` for outbound Trash restores, and empty-state deferral during pending and playing permanent-delete dissolves.
+- Wired animation preparation into `trash::move_to_trash`, `trash::delete_confirmed` (including parent-column capture when deleting the currently open folder in Columns), `trash::restore::poll`, and `undo::undo_last` (`undo_last_trash`), keyed by `(TabKey, OperationRequestId)`.
+- Wired completion playback and cancellation cleanup into `transfer::dock` and `transfer::ProgressDock`, playing only on fast completion (`!revealed && succeeded`) when `look.animations` is enabled and `< 16` items, and discarding cleanly when a progress card/dialog reveals, an operation fails/partially fails/cancels, or its tab closes.

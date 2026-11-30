@@ -1556,6 +1556,7 @@
   "Channel": "Kanal",
   "Tag": "Tag",
   "Published": "Veröffentlicht am",
+  "Not responding. This list may be out of date.": "Reagiert nicht. Diese Liste ist möglicherweise nicht mehr aktuell.",
   "Roll back or switch to another release your channel offers.": "Kehren Sie zu einer früheren Version zurück oder wechseln Sie zu einer anderen Version Ihres Kanals.",
   "Loading releases…": "Versionen werden geladen…",
   "Couldn't load releases": "Versionen konnten nicht geladen werden",

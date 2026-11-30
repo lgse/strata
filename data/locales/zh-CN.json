@@ -1556,6 +1556,7 @@
   "Channel": "渠道",
   "Tag": "标签",
   "Published": "发布时间",
+  "Not responding. This list may be out of date.": "无响应。此列表可能不是最新的。",
   "Roll back or switch to another release your channel offers.": "回退到旧版本，或切换到当前渠道提供的其他版本。",
   "Loading releases…": "正在加载版本…",
   "Couldn't load releases": "无法加载版本",

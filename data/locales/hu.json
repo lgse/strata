@@ -1556,6 +1556,7 @@
   "Channel": "Csatorna",
   "Tag": "Címke",
   "Published": "Közzétéve",
+  "Not responding. This list may be out of date.": "Nem válaszol. Ez a lista elavult lehet.",
   "Roll back or switch to another release your channel offers.": "Térjen vissza vagy váltson a csatornája által kínált másik kiadásra.",
   "Loading releases…": "Kiadások betöltése…",
   "Couldn't load releases": "Nem sikerült betölteni a kiadásokat",

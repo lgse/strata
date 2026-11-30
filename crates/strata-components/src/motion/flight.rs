@@ -123,7 +123,8 @@ pub struct Flight {
     pub(super) target: String,
     pub(super) target_in: Option<String>,
     pub(super) rows_in: Option<String>,
-    pub(super) legs: Vec<(String, &'static Icon)>,
+    pub(super) rows_clip: Option<[f32; 4]>,
+    pub(super) legs: Vec<(String, &'static Icon, Option<[f32; 4]>)>,
 }
 
 impl Flight {
@@ -137,7 +138,26 @@ impl Flight {
             target: target.into(),
             target_in: None,
             rows_in: None,
-            legs: legs.into_iter().collect(),
+            rows_clip: None,
+            legs: legs.into_iter().map(|(k, i)| (k, i, None)).collect(),
+        }
+    }
+
+    fn from_rects(
+        mode: Mode,
+        target: impl Into<String>,
+        legs: impl IntoIterator<Item = ([f32; 4], &'static Icon)>,
+    ) -> Self {
+        Self {
+            mode,
+            target: target.into(),
+            target_in: None,
+            rows_in: None,
+            rows_clip: None,
+            legs: legs
+                .into_iter()
+                .map(|(r, i)| (String::new(), i, Some(r)))
+                .collect(),
         }
     }
 
@@ -146,6 +166,14 @@ impl Flight {
         sources: impl IntoIterator<Item = (String, &'static Icon)>,
     ) -> Self {
         Self::new(Mode::Inbound, target, sources)
+    }
+
+    /// Flies icons from already-measured window rects into `target`.
+    pub fn into_target_from_rects(
+        target: impl Into<String>,
+        sources: impl IntoIterator<Item = ([f32; 4], &'static Icon)>,
+    ) -> Self {
+        Self::from_rects(Mode::Inbound, target, sources)
     }
 
     pub fn out_of_target(
@@ -163,6 +191,14 @@ impl Flight {
         Self::new(Mode::Release, target, sources)
     }
 
+    /// Icons lift up off already-measured window rects and fade, while `target` shakes.
+    pub fn release_from_rects(
+        target: impl Into<String>,
+        sources: impl IntoIterator<Item = ([f32; 4], &'static Icon)>,
+    ) -> Self {
+        Self::from_rects(Mode::Release, target, sources)
+    }
+
     pub fn target_in(mut self, viewport: impl Into<String>) -> Self {
         self.target_in = Some(viewport.into());
         self
@@ -172,12 +208,19 @@ impl Flight {
         self.rows_in = Some(viewport.into());
         self
     }
+
+    /// Clips pre-measured source rects to `rect` in window coordinates (intersected with the window).
+    pub fn rows_clip(mut self, rect: [f32; 4]) -> Self {
+        self.rows_clip = Some(rect);
+        self
+    }
 }
 
 /// One leg of a flight that is playing.
 pub(super) struct LegRun {
     pub row: String,
     pub icon: &'static Icon,
+    pub preset: Option<[f32; 4]>,
     pub seen: Cell<Option<[f32; 4]>>,
 }
 
@@ -199,6 +242,7 @@ pub(super) struct FlightRun {
     pub target: String,
     pub target_in: Option<String>,
     pub rows_in: Option<String>,
+    pub rows_clip: Option<[f32; 4]>,
     pub legs: Vec<LegRun>,
     pub phase: Phase,
     /// The legs that launched, in order: a flyer's place here is its stagger.
@@ -218,6 +262,7 @@ impl FlightRun {
             .map(|i| LegRun {
                 row: f.legs[i].0.clone(),
                 icon: f.legs[i].1,
+                preset: f.legs[i].2,
                 seen: Cell::new(None),
             })
             .collect();
@@ -227,6 +272,7 @@ impl FlightRun {
             target: f.target,
             target_in: f.target_in,
             rows_in: f.rows_in,
+            rows_clip: f.rows_clip,
             legs,
             phase: Phase::Mount { ticks: 0 },
             flying: Vec::new(),

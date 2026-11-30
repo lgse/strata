@@ -380,6 +380,8 @@ pub(crate) struct Column {
     load: Load,
     /// The last finished load stopped early (entry cap or timeout) and is partial.
     truncated: bool,
+    /// The folder's source has stopped responding to reads or freshness probes.
+    not_responding: bool,
     /// A sort or a refresh is running over a listing that stays up.
     busy: bool,
     /// The row of the column before this one whose folder this is.
@@ -406,6 +408,7 @@ impl Column {
             thumb_version: 0,
             load: Load::Loading,
             truncated: false,
+            not_responding: false,
             busy: false,
             from,
             grouping: None,
@@ -458,6 +461,9 @@ impl Column {
         if load != Load::Listed {
             self.truncated = false;
         }
+        if matches!(load, Load::Failed(_)) {
+            self.not_responding = false;
+        }
         self.load = load;
     }
 
@@ -467,6 +473,14 @@ impl Column {
 
     pub(crate) fn set_truncated(&mut self, truncated: bool) {
         self.truncated = truncated && self.load == Load::Listed;
+    }
+
+    pub(crate) fn not_responding(&self) -> bool {
+        self.not_responding
+    }
+
+    pub(crate) fn set_not_responding(&mut self, not_responding: bool) {
+        self.not_responding = not_responding && !matches!(self.load, Load::Failed(_));
     }
 
     pub(crate) fn set_busy(&mut self, busy: bool) {

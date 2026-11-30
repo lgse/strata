@@ -1556,6 +1556,7 @@
   "Channel": "Channel",
   "Tag": "Tag",
   "Published": "Published",
+  "Not responding. This list may be out of date.": "Not responding. This list may be out of date.",
   "Roll back or switch to another release your channel offers.": "Roll back or switch to another release your channel offers.",
   "Loading releases…": "Loading releases…",
   "Couldn't load releases": "Couldn't load releases",

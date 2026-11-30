@@ -924,3 +924,38 @@ fn clicks_reach_surviving_rows_during_a_dissolve() {
     rt.frame(DT);
     assert_eq!(rt.state.clicks, [3]);
 }
+
+#[test]
+fn pre_captured_dissolve_and_flight_play_after_source_rows_are_removed() {
+    let mut rt = runtime(Host::new(6));
+    let row_rect = rt.presented("row-1").unwrap().0;
+    let icon_rect = rt.presented("row-2/icon").unwrap().0;
+    let list_rect = rt.presented("list").unwrap().0;
+
+    // Remove the rows before starting the effects, mirroring Browser's post-delete removal.
+    rt.update(|s, tx| {
+        s.rows.retain(|&r| r != 1 && r != 2);
+        let d =
+            Dissolve::rects([(row_rect, 1), ([120.0, H + 80.0, 200.0, ROW_H], 99)]).clip(list_rect);
+        let f = Flight::into_target_from_rects("trash", [(icon_rect, s.icon())])
+            .target_in("side")
+            .rows_clip(list_rect);
+        let Host { fx, look, .. } = s;
+        fx.dissolve(d, look, tx).expect("dissolve starts");
+        fx.fly(f, look, tx).expect("flight starts");
+    });
+    rt.frame(DT);
+    assert!(rt.state.fx.dissolving());
+    assert!(rt.state.fx.playing());
+    {
+        let d = rt.state.fx.dissolve.as_ref().unwrap();
+        let plan = d.plan.borrow();
+        let plan = plan.as_ref().unwrap();
+        assert_eq!(plan.rows.len(), 1, "off-clip pre-captured rect is excluded");
+    }
+    wake_to_wake(&mut rt, 2.0, |s| !s.fx.playing());
+    assert!(rt.state.kinds().contains(&"launched"));
+    assert!(rt.state.kinds().contains(&"landed"));
+    assert_eq!(rt.state.kinds().iter().filter(|&&k| k == "done").count(), 2);
+    assert_eq!(rt.wake_deadline(), None, "returns to idle after completion");
+}

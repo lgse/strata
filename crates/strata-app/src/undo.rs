@@ -72,8 +72,8 @@ fn taken(replayed: bool) -> Outcome {
     }
 }
 
-fn undone(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    taken(undo_last(app))
+fn undone(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    taken(undo_last(app, tx))
 }
 
 fn redone(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
@@ -81,7 +81,7 @@ fn redone(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 }
 
 /// `undo_last_operation`: the newest entry that is not the Trash's first, then the Trash's.
-fn undo_last(app: &mut App) -> bool {
+fn undo_last(app: &mut App, tx: &mut Tx) -> bool {
     let browser = app.browser.clone();
     if let Some((generation, _, _)) = browser.pending_undo_rename() {
         return browser.undo_rename(generation);
@@ -98,7 +98,18 @@ fn undo_last(app: &mut App) -> bool {
     if let Some((generation, created, overwritten)) = browser.pending_undo_merge() {
         return undo_merge(app, generation, created, overwritten);
     }
-    browser.undo_last_trash()
+    let locations = browser.pending_undo_trash();
+    let before = browser.last_started_operation();
+    let undone = browser.undo_last_trash();
+    if undone
+        && let Some(locations) = locations
+        && let Some(request_id) = browser
+            .last_started_operation()
+            .filter(|&id| Some(id) != before)
+    {
+        crate::motion::prepare_undo_trash_flight(app, request_id, &locations, tx);
+    }
+    undone
 }
 
 /// `redo_last_operation`.

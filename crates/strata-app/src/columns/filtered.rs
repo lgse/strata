@@ -41,6 +41,16 @@ impl Columns {
         self.listings.columns.get(depth)
     }
 
+    /// What column `depth` currently shows (filter hits if active, otherwise the folder's rows).
+    pub(crate) fn shown(&self, depth: usize) -> Option<&Column> {
+        self.listings.shown(depth)
+    }
+
+    /// Number of currently open columns.
+    pub(crate) fn column_count(&self) -> usize {
+        self.listings.columns.len()
+    }
+
     pub(crate) fn mirror_no_landing(&self) {
         self.mirror.note_input(false);
     }

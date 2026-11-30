@@ -7,7 +7,10 @@ use std::{
 
 use rune::{El, Tx};
 use strata_components::{
-    collection::element::{Collection, RowMarks},
+    collection::{
+        element::{Collection, RowMarks},
+        selection::Selection,
+    },
     contract::{EntryId, EntrySource, Rect},
     folder_peek::{
         Change, FolderPeek, More, Origin, PeekBehavior, PeekContents, PeekLabels, PeekState,
@@ -168,6 +171,7 @@ fn poll_thumbnails(app: &mut App, clock: f64) -> bool {
 #[derive(Clone, Copy)]
 struct Opened {
     scope: &'static str,
+    results: bool,
     seen: Seen,
 }
 
@@ -192,35 +196,52 @@ fn listing_pane<'a>(app: &'a App, scope: &str) -> Option<&'a crate::pane::Pane> 
     }
 }
 
-fn relisting(app: &App, scope: &str) -> bool {
-    listing_pane(app, scope)
-        .and_then(crate::pane::Pane::listing)
-        .is_some_and(crate::listing::Column::is_loading)
+fn relisting(app: &App, opened: Opened) -> bool {
+    !opened.results
+        && listing_pane(app, opened.scope)
+            .and_then(crate::pane::Pane::listing)
+            .is_some_and(crate::listing::Column::is_loading)
 }
 
-/// The selection of the view keyed `scope`, while it shows its listing.
-fn seen(app: &App, scope: &str) -> Option<Seen> {
-    let pane = listing_pane(app, scope)?;
-    let selection = &pane.collection().selection;
+fn selection_seen(selection: &Selection, source: Option<&dyn EntrySource>) -> Seen {
     let mut picked = DefaultHasher::new();
     selection.cursor().hash(&mut picked);
-    if let Some(listing) = pane.listing() {
-        selection.selected_ids(listing).hash(&mut picked);
+    if let Some(source) = source {
+        selection.selected_ids(source).hash(&mut picked);
     }
-    Some(Seen {
+    Seen {
         revision: selection.revision(),
         picked: picked.finish(),
-    })
+    }
+}
+
+/// The selection of the view keyed `scope`, over its listing or filter results.
+fn seen(app: &App, scope: &str, results: bool) -> Option<Seen> {
+    if results {
+        if !app.filter.pane.shows() || !crate::tenxer::shows(app, scope) {
+            return None;
+        }
+        let hits = app.filter.pane.hits()?;
+        return Some(selection_seen(
+            &app.filter.pane.collection().selection,
+            Some(hits),
+        ));
+    }
+    let pane = listing_pane(app, scope)?;
+    Some(selection_seen(
+        &pane.collection().selection,
+        pane.listing().map(|listing| listing as &dyn EntrySource),
+    ))
 }
 
 fn close_once_moved(app: &mut App) -> bool {
     let Some(opened) = app.peek.opened else {
         return false;
     };
-    if relisting(app, opened.scope) {
+    if relisting(app, opened) {
         return false;
     }
-    match seen(app, opened.scope) {
+    match seen(app, opened.scope, opened.results) {
         Some(now) if now == opened.seen => false,
         Some(now) if now.picked == opened.seen.picked => {
             app.peek.opened = Some(Opened {
@@ -267,6 +288,7 @@ fn follow_preference(app: &mut App) {
 pub(crate) fn hold_rest(app: &mut App) {
     Icons::single_mut(app).pane.parts_mut().1.hold_rest();
     List::single_mut(app).pane.parts_mut().1.hold_rest();
+    app.filter.pane.parts_mut().1.hold_rest();
 }
 
 fn follow_cover(app: &mut App) {
@@ -302,7 +324,12 @@ fn pointer_opened(app: &mut App) {
         close(app);
         return;
     };
-    app.peek.opened = seen(app, scope).map(|seen| Opened { scope, seen });
+    let results = app.filter.pane.shows();
+    app.peek.opened = seen(app, scope, results).map(|seen| Opened {
+        scope,
+        results,
+        seen,
+    });
     listen_to(app, depth, entry);
 }
 
@@ -319,6 +346,9 @@ fn folder_of(app: &App, scope: &str, id: EntryId) -> Option<(usize, FileEntry)> 
         _ => &List::single(app).pane,
     };
     let depth = pane.depth()?;
+    if app.filter.pane.shows() {
+        return Some((depth, crate::filter::targets::at(app, depth, id)?));
+    }
     let position = pane.position(depth, id)?;
     Some((depth, app.browser.entry_at(depth, position)?))
 }
@@ -423,7 +453,11 @@ pub(crate) fn close(app: &mut App) -> bool {
 
 pub(crate) fn toggle_at_cursor(app: &mut App) -> bool {
     shell::publish(app);
-    let Some((depth, _, entry)) = app.browser.focused_item() else {
+    if app.peek.state.target().is_some() {
+        close(app);
+        return true;
+    }
+    let Some((depth, entry)) = cursor_entry(app) else {
         return false;
     };
     if !entry.is_directory() {
@@ -432,10 +466,6 @@ pub(crate) fn toggle_at_cursor(app: &mut App) -> bool {
     let Some(spot) = cursor_spot(app, &entry) else {
         return false;
     };
-    if app.peek.state.target().is_some() {
-        close(app);
-        return true;
-    }
     app.peek.state.set_enabled(true);
     let change = app.peek.state.open(
         spot.scope,
@@ -446,8 +476,10 @@ pub(crate) fn toggle_at_cursor(app: &mut App) -> bool {
     );
     match change {
         Change::Opened => {
-            app.peek.opened = seen(app, spot.scope).map(|seen| Opened {
+            let results = app.filter.pane.shows();
+            app.peek.opened = seen(app, spot.scope, results).map(|seen| Opened {
                 scope: spot.scope,
+                results,
                 seen,
             });
             listen_to(app, depth, entry);
@@ -455,6 +487,16 @@ pub(crate) fn toggle_at_cursor(app: &mut App) -> bool {
         _ => ended(app),
     }
     true
+}
+
+fn cursor_entry(app: &App) -> Option<(usize, FileEntry)> {
+    if app.filter.pane.shows() {
+        crate::filter::targets::under_cursor(app)
+    } else {
+        app.browser
+            .focused_item()
+            .map(|(depth, _, entry)| (depth, entry))
+    }
 }
 
 fn listen_to(app: &mut App, depth: usize, entry: FileEntry) {
@@ -475,10 +517,10 @@ struct Spot {
 }
 
 fn cursor_spot(app: &App, entry: &FileEntry) -> Option<Spot> {
-    if app.filter.pane.shows() {
-        return None;
-    }
     let id = shell::id_of(app, &entry.location);
+    if app.filter.pane.shows() {
+        return results_spot(app, id);
+    }
     if crate::tenxer::shows(app, "icons") {
         let collection = crate::icons::view::grid().collection(app);
         spot::<Icons>(app, &collection, id)
@@ -488,6 +530,25 @@ fn cursor_spot(app: &App, entry: &FileEntry) -> Option<Spot> {
     } else {
         None
     }
+}
+
+fn results_spot(app: &App, id: EntryId) -> Option<Spot> {
+    let (scope, collection) = if crate::tenxer::shows(app, "icons") {
+        (Icons::KEY, crate::icons::view::results().collection(app))
+    } else if crate::tenxer::shows(app, "list") {
+        (List::KEY, crate::list::view::results(app))
+    } else {
+        return None;
+    };
+    let hits = &app.filter.pane;
+    let index = hits.source().index_of(id)?;
+    let viewport = peek().viewport(app, hits.collection().viewport());
+    Some(Spot {
+        scope,
+        id,
+        item: collection.window_rect_of(app, index),
+        viewport,
+    })
 }
 
 fn spot<V: SinglePane>(app: &App, collection: &Collection<App>, id: EntryId) -> Option<Spot> {

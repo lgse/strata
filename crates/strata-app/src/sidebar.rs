@@ -48,6 +48,16 @@ pub(crate) fn refresh_trash(app: &mut App) {
     trash::refresh(app);
 }
 
+/// Element key of the sidebar's Trash icon target for flight and pulse motion effects.
+pub(crate) fn trash_target() -> String {
+    strata_components::sidebar::trash_target_key(KEY)
+}
+
+/// Element key of the sidebar's scroll viewport for clipping Trash flight targets.
+pub(crate) fn scroll_viewport() -> String {
+    format!("{KEY}-scroll")
+}
+
 use menu::OPEN_IN_TAB;
 use places::{Environment, Listed, Navigation};
 
@@ -614,6 +624,7 @@ fn element(app: &App, look: &Look, data: SidebarData<'_>) -> El {
     // A middle click opens a row in a new tab once a part registers the command.
     .open_in_new_tab(!app.browser.is_chooser_mode() && commands::has(app, OPEN_IN_TAB.id))
     .tenxer(shell::preferences(app).tenxer_mode)
+    .trash_icon(|el| crate::motion::dress_trash_icon(app, el))
     .on_background_drag(crate::pointer::leading_origin_drag)
     .on_intent(heard);
     if let Some(notice) = update_notice::for_sidebar(app) {

@@ -302,7 +302,7 @@ pub(super) fn confirmed(app: &mut App) {
     restore.open = false;
 }
 
-pub(super) fn poll(app: &mut App) -> bool {
+pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some((generation, items)) = app.trash.restore.confirmed.take() else {
         return false;
     };
@@ -315,7 +315,16 @@ pub(super) fn poll(app: &mut App) -> bool {
     if latest != Some(generation) || items.is_empty() {
         return false;
     }
+    let entries: Vec<FileEntry> = items.iter().map(|item| item.entry.clone()).collect();
+    let before = app.browser.last_started_operation();
     app.browser.restore(items);
+    if let Some(request_id) = app
+        .browser
+        .last_started_operation()
+        .filter(|&id| Some(id) != before)
+    {
+        crate::motion::prepare_restore_flight(app, request_id, &entries, tx);
+    }
     app.browser.focus_active();
     true
 }
