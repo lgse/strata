@@ -9,9 +9,9 @@
 {"wait":{"present":{"role":"dialog","name":"Settings can't be saved"}},"message":"the save notice"}
 {"expect":{"subtree_text":{"target":{"role":"dialog","name":"Settings can't be saved"},"contains":"Changes last only until Strata closes"}}}
 {"expect":{"subtree_text":{"target":{"role":"dialog","name":"Settings can't be saved"},"contains":"$config/strata/settings.toml","strip_newlines":true}}}
-{"expect":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Folder peeking","rendered":false},"checked":true}}}
 {"key":"Escape"}
 {"wait":{"all":[{"absent":{"role":"dialog","name":"Settings can't be saved"}},{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Folder peeking","rendered":false},"focused":true}}]},"message":"the notice to close with focus back on the switch"}
+{"expect":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Folder peeking","rendered":false},"checked":true}}}
 {"key":"space"}
 {"wait":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Folder peeking","rendered":false},"checked":false}},"message":"the second change to apply"}
 {"expect":{"absent":{"role":"dialog","name":"Settings can't be saved"}},"message":"one notice per failure streak"}

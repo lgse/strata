@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-03
 title: "Inline confirmation overlays (`Delete this theme?`, `Reset all keybinds?`) leak the underlying Settings tree to accessibility and lack a dimming scrim over Settings"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -66,3 +66,9 @@ Unlike `Delete this action?` (which uses `StrataDialog` on the modal overlay lay
 
 1. Render `Delete this theme?`, `Reset all keybinds?`, and Settings save notices using `StrataDialog` on `frame.layer` (stacked above Settings, identical to `Delete this action?` in `actions::build_overlays`) — or mark `settings-body` `.a11y_hidden()` and make `inline_message` a proper modal scrim over the entire window/dialog.
 2. Add an offscreen accessibility test opening `Delete this theme?` and `Reset all keybinds?` and asserting that no background `settings-nav-*` or row buttons appear in the accessibility tree while the confirmation is open, and that clicking `{"role":"button","name":"Delete"}` triggers `confirm_delete`.
+
+## Resolution
+
+- Replaced `settings_dialog::message::inline_message` (and deleted `crates/strata-app/src/settings_dialog/message.rs`) so `Delete this theme?`, `Reset all keybinds?`, and Settings save notices all render as stacked `StrataDialog` modals on `frame.layer` (`stacked(true)` over Settings, matching `Delete this action?` in `actions::build_overlays` and the standalone Update Dialog).
+- Removed the `settings-stack` / `body.inert()` wrapper in `settings_dialog::build`; Rune's modal stack now isolates the accessibility tree (exposing zero background `settings-nav-*` or row controls and a single `"Delete"` button while `Delete this theme?` is open), keeps the full-window backdrop mounted, routes Escape / structural Escape aliases / Close X / outside clicks / Return cleanly, and returns focus inside Settings via `return_focus`.
+- Updated `tests/qa/scenarios/preferences/unsaved-changes-one-notice.jsonl` (and its mutation patch) to check the `"Folder peeking"` switch state after Escape closes the modal save notice, and added offscreen behavioral tests covering all three dialogs.

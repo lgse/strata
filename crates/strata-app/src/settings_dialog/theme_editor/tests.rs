@@ -18,7 +18,8 @@ use crate::{
     App,
     host::offscreen::Offscreen,
     settings_dialog::{
-        PageId, close_settings, dismiss_settings_or_notice, open_settings_tx, tests::click,
+        PageId, close_settings, dismiss_settings_or_notice, open_settings_tx,
+        tests::{click, click_at, has_state, press},
     },
     shell,
     startup::{self, UiThread},
@@ -1170,6 +1171,109 @@ fn theme_editor_color_picker_confirms_via_hex_return_and_done_button() {
                 focused.as_deref(),
                 Some("settings-theme-color-background-button")
             );
+        },
+    );
+}
+
+fn assert_delete_dialog_isolated(host: &Offscreen) {
+    let tree = host.tree();
+    assert!(
+        host.elements().iter().any(
+            |e| !e.exiting && e.key.as_deref() == Some(strata_components::dialog::BACKDROP_KEY)
+        ),
+        "full-window modal backdrop must be mounted while Delete this theme? is open"
+    );
+    assert!(
+        view::all(&tree, &|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("settings-nav-"))
+        })
+        .is_empty(),
+        "background Settings nav buttons must not leak into AccessKit"
+    );
+    assert!(
+        view::all(&tree, &|n| n["key"] == "settings-theme-delete-qa-custom").is_empty(),
+        "background theme row Delete button must not leak into AccessKit"
+    );
+    let delete_buttons = view::all(&tree, &|n| {
+        matches!(n["role"].as_str(), Some("button" | "default-button"))
+            && view::text(n, "name") == "Delete"
+    });
+    assert_eq!(
+        delete_buttons.len(),
+        1,
+        "only one Delete button may be exposed in AccessKit while Delete this theme? is open"
+    );
+    assert_eq!(delete_buttons[0]["key"], DELETE_CONFIRM_KEY);
+    assert!(
+        has_state(delete_buttons[0], "focused"),
+        "Delete confirmation primary button should start focused"
+    );
+    assert!(
+        !view::all(&tree, &|n| view::text(n, "name") == "QA Custom").is_empty(),
+        "theme name subtitle should remain accessible inside the confirmation dialog"
+    );
+}
+
+#[test]
+fn delete_confirmation_isolates_settings_a11y_and_confirms_or_dismisses_cleanly() {
+    hosted(
+        MODULE,
+        "delete_confirmation_isolates_settings_a11y_and_confirms_or_dismisses_cleanly",
+        |mut host| {
+            write_custom_theme_file("qa-custom", "QA Custom", "#336699");
+            host.runtime().update(|app: &mut App, _| {
+                shell::reload_custom_themes(app);
+                app.settings_dialog.theme_query.replace_text("QA Custom");
+            });
+            open_appearance_settings(&mut host);
+
+            let open_confirm = |host: &mut Offscreen| {
+                click(host, "settings-theme-delete-qa-custom");
+                assert!(host.app().settings_dialog.theme_editor.confirm_open());
+                assert_delete_dialog_isolated(host);
+            };
+
+            // Escape, Cancel, Close X, and outside backdrop click all close only the confirm
+            // modal, keep Settings open, restore focus inside Settings, and keep the theme file.
+            for action in [
+                |h: &mut Offscreen| press(h, Key::Escape, Mods::default()),
+                |h: &mut Offscreen| click(h, "settings-theme-delete-secondary"),
+                |h: &mut Offscreen| click(h, "settings-theme-delete-close"),
+                |h: &mut Offscreen| click_at(h, 5.0, 5.0),
+            ] {
+                open_confirm(&mut host);
+                action(&mut host);
+                assert!(!host.app().settings_dialog.theme_editor.confirm_open());
+                assert!(host.app().settings_dialog.is_open());
+                assert_eq!(
+                    host.runtime().presented_focus_key(),
+                    Some(ADD_THEME_KEY),
+                    "dismissing Delete this theme? restores focus inside Settings"
+                );
+                assert!(themes_directory().join("qa-custom.toml").exists());
+            }
+
+            // Re-opening and clicking the unique Delete button removes the custom theme file.
+            open_confirm(&mut host);
+            let delete_key = view::all(&host.tree(), &|n| {
+                matches!(n["role"].as_str(), Some("button" | "default-button"))
+                    && view::text(n, "name") == "Delete"
+            })[0]["key"]
+                .as_str()
+                .expect("delete button key")
+                .to_owned();
+            click(&mut host, &delete_key);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    !h.app().settings_dialog.theme_editor.confirm_open()
+                        && shell::themes(h.app()).custom_theme("qa-custom").is_none()
+                }),
+                "activating Delete removes custom theme"
+            );
+            assert!(host.app().settings_dialog.is_open());
+            assert!(!themes_directory().join("qa-custom.toml").exists());
         },
     );
 }

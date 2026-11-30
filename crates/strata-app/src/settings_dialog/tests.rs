@@ -1266,3 +1266,92 @@ fn inline_message_ignores_ctrl_escape_and_dismisses_on_plain_escape_and_alias() 
         },
     );
 }
+
+fn deliver_test_save_notice(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut crate::App, tx| {
+        let delivered = super::deliver_save_notice(
+            app,
+            crate::settings::PendingSaveNotice {
+                title: "Settings can't be saved".to_owned(),
+                summary: "Changes last only until Strata closes".to_owned(),
+                message: "Could not write /tmp/settings.toml: permission denied".to_owned(),
+            },
+            |can_show| can_show,
+            tx,
+        );
+        assert!(
+            delivered,
+            "save notice should deliver while window is active"
+        );
+    });
+    idle(host);
+}
+
+fn assert_save_notice_isolated(host: &mut Offscreen) {
+    let tree = host.tree();
+    assert!(
+        host.elements().iter().any(
+            |e| !e.exiting && e.key.as_deref() == Some(strata_components::dialog::BACKDROP_KEY)
+        ),
+        "full-window modal backdrop must be mounted while save notice is open"
+    );
+    assert!(
+        view::all(&tree, &|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("settings-nav-"))
+        })
+        .is_empty(),
+        "background Settings nav buttons must not leak into AccessKit while save notice is open"
+    );
+    assert!(
+        view::all(&tree, &|n| n["key"] == "settings-save-notice-dialog").len() == 1,
+        "save notice dialog must be present in AccessKit"
+    );
+    assert!(
+        !view::all(&tree, &|n| {
+            view::text(n, "name") == "Changes last only until Strata closes"
+        })
+        .is_empty(),
+        "save notice summary must be exposed in AccessKit"
+    );
+    assert_eq!(
+        host.runtime().presented_focus_key(),
+        Some("settings-save-notice-primary"),
+        "Close primary button should start focused"
+    );
+}
+
+#[test]
+fn save_notice_over_settings_isolates_a11y_and_restores_focus_on_dismiss() {
+    hosted(
+        MODULE,
+        "save_notice_over_settings_isolates_a11y_and_restores_focus_on_dismiss",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert!(host.app().settings_dialog.is_open());
+            host.runtime().update(|_: &mut crate::App, tx| {
+                tx.focus("settings-nav-general", true);
+            });
+            idle(&mut host);
+
+            for dismiss_action in [
+                |h: &mut Offscreen| press(h, Key::Escape, Mods::default()),
+                |h: &mut Offscreen| press(h, Key::Enter, Mods::default()),
+                |h: &mut Offscreen| click(h, "settings-save-notice-close"),
+                |h: &mut Offscreen| click_at(h, 5.0, 5.0),
+            ] {
+                deliver_test_save_notice(&mut host);
+                assert_save_notice_isolated(&mut host);
+                dismiss_action(&mut host);
+                assert!(!host.app().settings_dialog.notice.is_open());
+                assert!(host.app().settings_dialog.is_open());
+                assert_eq!(
+                    host.runtime().presented_focus_key(),
+                    Some("settings-nav-general"),
+                    "dismissing save notice restores focus to its Settings opener"
+                );
+            }
+        },
+    );
+}

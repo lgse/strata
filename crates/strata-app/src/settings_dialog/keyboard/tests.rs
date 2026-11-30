@@ -15,7 +15,7 @@ use strata_desktop::keys::{
 use super::{
     super::{
         PageId,
-        tests::{click, has_state, press},
+        tests::{click, click_at, has_state, press},
     },
     names::{name, title},
     rows::RowKeys,
@@ -237,7 +237,7 @@ fn each_table_edits_its_own_map_and_reset_all_asks_first() {
             assert_eq!(saved_rename(&host, Map::Tenxer), Some(accelerators(&["r"])));
 
             click(&mut host, super::RESET_ALL_KEY);
-            click(&mut host, "settings-keymap-reset-all-confirm");
+            click(&mut host, super::reset_all::CONFIRM_KEY);
             assert_eq!(saved_rename(&host, Map::Tenxer), None);
             assert_eq!(
                 saved_rename(&host, Map::Default),
@@ -693,6 +693,81 @@ fn capture_mode_does_not_rewrite_structural_aliases() {
                 host.app().settings_dialog.is_open(),
                 "cancelling capture keeps Settings open"
             );
+        },
+    );
+}
+
+fn assert_reset_all_dialog_isolated(host: &Offscreen) {
+    let tree = host.tree();
+    assert!(
+        host.elements().iter().any(
+            |e| !e.exiting && e.key.as_deref() == Some(strata_components::dialog::BACKDROP_KEY)
+        ),
+        "full-window modal backdrop must be mounted while Reset all keybinds? is open"
+    );
+    assert!(
+        view::all(&tree, &|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("settings-nav-"))
+        })
+        .is_empty(),
+        "background Settings nav buttons must not leak into AccessKit"
+    );
+    assert!(
+        view::all(&tree, &|n| n["key"] == super::RESET_ALL_KEY).is_empty(),
+        "background Reset all trigger button must not leak into AccessKit"
+    );
+    assert!(
+        !named(&tree, "Reset all keybinds?").is_empty(),
+        "Reset all keybinds? dialog must be present"
+    );
+    assert_eq!(
+        focused(host).as_deref(),
+        Some(super::reset_all::CONFIRM_KEY),
+        "Reset primary button should start focused"
+    );
+}
+
+#[test]
+fn reset_all_confirmation_isolates_settings_a11y_and_handles_dismiss_and_return() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "[keymap.default]\nrename = [\"<Control>e\"]\n".to_owned(),
+        "reset_all_confirmation_isolates_settings_a11y_and_handles_dismiss_and_return",
+        |mut host| {
+            open_keyboard(&mut host, "Rename");
+
+            for dismiss_action in [
+                |h: &mut Offscreen| press(h, Key::Escape, Mods::default()),
+                |h: &mut Offscreen| click(h, "settings-keymap-reset-all-secondary"),
+                |h: &mut Offscreen| click(h, "settings-keymap-reset-all-close"),
+                |h: &mut Offscreen| click_at(h, 5.0, 5.0),
+            ] {
+                click(&mut host, super::RESET_ALL_KEY);
+                assert_reset_all_dialog_isolated(&host);
+                dismiss_action(&mut host);
+                assert!(!host.app().settings_dialog.keyboard.confirm_open());
+                assert!(host.app().settings_dialog.is_open());
+                assert_eq!(
+                    focused(&host).as_deref(),
+                    Some(super::RESET_ALL_KEY),
+                    "dismissing Reset all keybinds? restores focus to Reset all"
+                );
+                assert_eq!(
+                    saved_rename(&host, Map::Default),
+                    Some(accelerators(&["<Control>e"]))
+                );
+            }
+
+            // Re-open and confirm with Return on the initially focused Reset button.
+            click(&mut host, super::RESET_ALL_KEY);
+            assert_reset_all_dialog_isolated(&host);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(!host.app().settings_dialog.keyboard.confirm_open());
+            assert!(host.app().settings_dialog.is_open());
+            assert_eq!(saved_rename(&host, Map::Default), None);
         },
     );
 }

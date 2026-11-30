@@ -27,12 +27,11 @@ use crate::{
     },
 };
 
-pub(super) use view::{
-    ADD_THEME_KEY, DELETE_CONFIRM_KEY, NAME_KEY, build_footer_and_editor, custom_card_actions,
-    delete_overlay,
-};
 #[cfg(test)]
-pub(super) use view::{CANCEL_KEY, SAVE_KEY};
+pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, SAVE_KEY};
+pub(super) use view::{
+    NAME_KEY, build_delete_dialog, build_footer_and_editor, custom_card_actions,
+};
 
 type PickerGet = fn(&App) -> &ColorPickerState;
 type PickerGetMut = fn(&mut App) -> &mut ColorPickerState;
@@ -586,19 +585,10 @@ fn select_saved_theme(app: &mut App, id: &str, tx: &mut Tx) {
 pub(super) fn ask_delete(app: &mut App, id: String, name: String, tx: &mut Tx) {
     close_open_popover(app, false, tx);
     app.settings_dialog.theme_editor.delete_confirm = Some(DeleteConfirm { id, name });
-    tx.focus_when_shown(DELETE_CONFIRM_KEY, tx.focus_visible() || tx.by_keys());
 }
 
-pub(super) fn dismiss_delete(app: &mut App, tx: &mut Tx) {
-    if app
-        .settings_dialog
-        .theme_editor
-        .delete_confirm
-        .take()
-        .is_some()
-    {
-        tx.focus(ADD_THEME_KEY, true);
-    }
+pub(super) fn dismiss_delete(app: &mut App) {
+    app.settings_dialog.theme_editor.delete_confirm = None;
 }
 
 pub(super) fn confirm_delete(app: &mut App, _tx: &mut Tx) {
