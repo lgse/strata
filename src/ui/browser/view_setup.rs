@@ -588,7 +588,6 @@ impl ViewState {
         let cancel = on_state(self, |state| state.cancel_location_edit());
         bar.cancel_location.connect_clicked(move |_| cancel());
         let breadcrumb_scroller = &bar.breadcrumb_scroller;
-        breadcrumb_scroller.set_cursor_from_name(Some("text"));
         let edit_location = gtk::GestureClick::new();
         let weak_state = Rc::downgrade(self);
         edit_location.connect_released(move |gesture, _, x, y| {
