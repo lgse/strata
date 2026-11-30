@@ -52,15 +52,19 @@ mod hosted {
     use strata_components::collection::selection::Extend;
     use strata_core::model::Location;
 
-    use super::super::{DEBOUNCE, delivered, open, picked, queried, session::Batch};
+    use super::super::{
+        DEBOUNCE, Where, delivered, has_pending_search, is_open, open, picked, queried,
+        session::Batch, status,
+    };
     use crate::{
         commands::Holds,
         filter::Filter,
         host::offscreen::Offscreen,
+        shell,
         slots::Part,
         test_support::{
             PATIENCE, fixture,
-            view::{field, hosted_in, press},
+            view::{field, hosted_in, hosted_with, idle, press},
         },
     };
 
@@ -303,6 +307,248 @@ mod hosted {
             "list",
             super::super::Where::List,
             "hosted::slash_in_list_enters_the_folder_and_keeps_the_filter_focused",
+        );
+    }
+
+    fn tenxer_toggle_mods() -> Mods {
+        Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        }
+    }
+
+    fn shown_names(host: &Offscreen, place: Where) -> Vec<String> {
+        let Some((source, _)) = place.shown_with_selection(host.app(), 0) else {
+            return Vec::new();
+        };
+        (0..source.len())
+            .map(|i| source.entry(i).name.to_owned())
+            .collect()
+    }
+
+    fn ctrl_f_reruns_on_tenxer_toggle(mode: &'static str, place: Where, name: &str) {
+        hosted_with(
+            MODULE,
+            mode,
+            "tenxer_mode = false\n".to_owned(),
+            name,
+            |mut host| {
+                let folder = tempfile::tempdir().expect("tempdir");
+                std::fs::write(folder.path().join("readme.md"), "hello").expect("readme");
+                std::fs::write(folder.path().join("notes.txt"), "world").expect("notes");
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| place.listed(h.app(), 0)),
+                    "{mode}: folder was not listed"
+                );
+                idle(&mut host);
+
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut host, Key::Text("f".to_owned()), ctrl);
+                for ch in "rdm".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                let zero_hits = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && status(h.app()).as_deref() == Some("No matching files")
+                });
+                assert!(
+                    zero_hits,
+                    "{mode}: substring filter for `rdm` should settle at 0 matches"
+                );
+                assert!(shown_names(&host, place).is_empty());
+
+                // Toggling 10xer ON immediately re-runs the open Ctrl+F query with fuzzy matching.
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                assert!(shell::preferences(host.app()).tenxer_mode);
+                let fuzzy_hit = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["readme.md"]
+                });
+                assert!(
+                    fuzzy_hit,
+                    "{mode}: enabling 10xer should re-run `rdm` with fuzzy matching; got {:?}, status={:?}",
+                    shown_names(&host, place),
+                    status(host.app())
+                );
+                assert_eq!(status(host.app()), None);
+
+                // Toggling 10xer OFF keeps the Ctrl+F filter open and re-runs substring matching.
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                assert!(!shell::preferences(host.app()).tenxer_mode);
+                assert!(is_open(host.app()), "{mode}: Ctrl+F filter stays open");
+                assert_eq!(host.app().filter.state.text(), "rdm");
+                let back_to_zero = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && status(h.app()).as_deref() == Some("No matching files")
+                });
+                assert!(
+                    back_to_zero,
+                    "{mode}: disabling 10xer should re-run `rdm` with substring matching; got {:?}",
+                    shown_names(&host, place)
+                );
+                assert!(shown_names(&host, place).is_empty());
+
+                // Preference-driven sync (e.g. from Settings or another window) also re-runs it.
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|settings| settings.tenxer_mode = true);
+                });
+                let pref_hit = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["readme.md"]
+                });
+                assert!(
+                    pref_hit,
+                    "{mode}: preference-driven 10xer toggle should re-run `rdm`; got {:?}",
+                    shown_names(&host, place)
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn toggling_tenxer_during_ctrl_f_reruns_filter_in_columns() {
+        ctrl_f_reruns_on_tenxer_toggle(
+            "columns",
+            Where::Columns,
+            "hosted::toggling_tenxer_during_ctrl_f_reruns_filter_in_columns",
+        );
+    }
+
+    #[test]
+    fn toggling_tenxer_during_ctrl_f_reruns_filter_in_list() {
+        ctrl_f_reruns_on_tenxer_toggle(
+            "list",
+            Where::List,
+            "hosted::toggling_tenxer_during_ctrl_f_reruns_filter_in_list",
+        );
+    }
+
+    #[test]
+    fn toggling_tenxer_during_ctrl_f_reruns_filter_in_icons() {
+        ctrl_f_reruns_on_tenxer_toggle(
+            "icons",
+            Where::Icons,
+            "hosted::toggling_tenxer_during_ctrl_f_reruns_filter_in_icons",
+        );
+    }
+
+    #[test]
+    fn disabling_tenxer_closes_tenxer_owned_filters_without_restarting() {
+        hosted_with(
+            MODULE,
+            "columns",
+            "tenxer_mode = true\n".to_owned(),
+            "hosted::disabling_tenxer_closes_tenxer_owned_filters_without_restarting",
+            |mut host| {
+                let folder = tempfile::tempdir().expect("tempdir");
+                std::fs::write(folder.path().join("readme.md"), "hello").expect("readme");
+                std::fs::write(folder.path().join("notes.txt"), "world").expect("notes");
+                let sub = folder.path().join("sub");
+                std::fs::create_dir(&sub).expect("sub");
+                std::fs::write(sub.join("deep.txt"), "deep").expect("deep");
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 0)),
+                    "folder was not listed"
+                );
+                idle(&mut host);
+
+                // Focus the listing and start a 10xer `f` filter matching `readme.md`.
+                host.runtime().update(|_, tx| {
+                    tx.focus(Where::Columns.view_key(), true);
+                });
+                idle(&mut host);
+                press(&mut host, Key::Text("f".to_owned()), Mods::default());
+                for ch in "rdm".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                press(&mut host, Key::Enter, Mods::default());
+                let matched = host.run_until(PATIENCE, |h| {
+                    Where::Columns.shows_hits(h.app(), 0)
+                        && shown_names(h, Where::Columns) == vec!["readme.md"]
+                });
+                assert!(matched, "10xer `f` filter should match readme.md");
+
+                // Flip tenxer_mode via saved preferences so Filter::poll runs before Tenxer::poll.
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|settings| settings.tenxer_mode = false);
+                });
+                idle(&mut host);
+                assert!(!is_open(host.app()), "10xer `f` filter must close");
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+                assert!(!Where::Columns.shows_hits(host.app(), 0));
+
+                // Re-enable 10xer, open a subfolder `s` search, then toggle off with Ctrl+Shift+M.
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                assert!(shell::preferences(host.app()).tenxer_mode);
+                press(&mut host, Key::Text("s".to_owned()), Mods::default());
+                for ch in "deep".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                press(&mut host, Key::Enter, Mods::default());
+                let deep = host.run_until(PATIENCE, |h| {
+                    Where::Columns.shows_hits(h.app(), 0)
+                        && shown_names(h, Where::Columns) == vec!["deep.txt"]
+                });
+                assert!(deep, "10xer `s` search should match sub/deep.txt");
+
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                idle(&mut host);
+                assert!(!is_open(host.app()), "10xer `s` search must close");
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+                assert!(!Where::Columns.shows_hits(host.app(), 0));
+            },
+        );
+    }
+
+    #[test]
+    fn toggling_tenxer_with_closed_or_empty_filter_starts_no_search() {
+        hosted_with(
+            MODULE,
+            "columns",
+            "tenxer_mode = false\n".to_owned(),
+            "hosted::toggling_tenxer_with_closed_or_empty_filter_starts_no_search",
+            |mut host| {
+                let _folder = opened(&mut host);
+                idle(&mut host);
+
+                // Closed filter: toggling 10xer does not open or start a search.
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                idle(&mut host);
+                assert!(shell::preferences(host.app()).tenxer_mode);
+                assert!(!is_open(host.app()));
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                idle(&mut host);
+                assert!(!shell::preferences(host.app()).tenxer_mode);
+
+                // Open Ctrl+F with an empty query: toggling 10xer starts no search.
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut host, Key::Text("f".to_owned()), ctrl);
+                assert!(is_open(host.app()));
+                press(&mut host, Key::Command('m'), tenxer_toggle_mods());
+                idle(&mut host);
+                assert!(is_open(host.app()));
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+                assert!(!Where::Columns.shows_hits(host.app(), 0));
+            },
         );
     }
 }
