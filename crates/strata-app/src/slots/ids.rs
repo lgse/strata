@@ -77,7 +77,6 @@ struct Table {
 pub(crate) struct Ids(Rc<RefCell<Table>>);
 
 impl Ids {
-    #[cfg(feature = "qa")]
     pub(crate) fn known(&self, location: &Location) -> Option<EntryId> {
         self.0.borrow().by_location.get(location).copied()
     }

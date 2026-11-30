@@ -1,7 +1,7 @@
 ---
 id: PRV-15
 title: "Video stand-in poster (dimmed thumbnail or cached storyboard cell on resume) is never populated"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -51,3 +51,10 @@ While waiting for the sandboxed FFmpeg video decoder to deliver its first decode
    - Call `viewer.state.set_poster(Some(pixels), aspect)` so the dimmed stand-in displays immediately until the first real frame arrives.
 2. Clear or replace the poster once the first decoded video frame renders.
 3. Add an offscreen/unit test opening a video with a pre-populated thumbnail cache while delaying the first decoded frame and asserting `MediaState` holds the stand-in poster before frame 1 arrives.
+
+## Resolution
+
+- Added synchronous in-memory lookup `ThumbnailStore::ready_pixels` and `strata_app::thumbnails::cached` (no disk I/O, no entry allocation, and respects disabled thumbnails).
+- Populated `MediaState::set_poster` in `crates/strata-app/src/preview/media/mod.rs::ready` for video previews (`Family::Video` only), preferring the nearest cached storyboard cell when resuming past the first second (`positions::resume`) and otherwise falling back to the cached browser thumbnail (or probed aspect when no image is cached).
+- Updated `MediaState` to clear the stand-in poster once the stand-in retires after the first decoded frame or when a decode error is set, and exposed `poster`, `aspect`, and `stand_in_shown` accessors.
+- Added behavioral regression tests in `crates/strata-app/src/preview/tests/media_poster.rs`, `crates/strata-components/src/media_player/tests.rs`, and `crates/strata-components/src/thumbnails/tests.rs`.

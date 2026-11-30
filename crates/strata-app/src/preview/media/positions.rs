@@ -14,7 +14,7 @@ const MAX_REMEMBERED: usize = 128;
 static POSITIONS: LazyLock<Mutex<HashMap<PathBuf, (u64, Instant)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) fn remember(path: PathBuf, position: u64) {
+pub(in crate::preview) fn remember(path: PathBuf, position: u64) {
     let Ok(mut positions) = POSITIONS.lock() else {
         return;
     };
@@ -30,7 +30,7 @@ pub(super) fn remember(path: PathBuf, position: u64) {
     positions.insert(path, (position, Instant::now()));
 }
 
-pub(super) fn forget(path: &Path) {
+pub(in crate::preview) fn forget(path: &Path) {
     if let Ok(mut positions) = POSITIONS.lock() {
         positions.remove(path);
     }

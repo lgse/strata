@@ -98,6 +98,13 @@ impl PaneHits {
         self.hits.is_some()
     }
 
+    pub(crate) fn thumbnail_of(
+        &self,
+        id: EntryId,
+    ) -> Option<strata_components::contract::ThumbKey> {
+        self.hits.as_ref().and_then(|col| col.thumbnail_of(id))
+    }
+
     /// The results and their selection, while they show.
     pub(crate) fn shown_with_selection(&self) -> Option<(&dyn EntrySource, &Selection)> {
         let hits: &dyn EntrySource = self.hits.as_ref()?;
