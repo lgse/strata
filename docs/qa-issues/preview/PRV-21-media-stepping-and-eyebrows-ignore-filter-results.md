@@ -1,7 +1,7 @@
 ---
 id: PRV-21
 title: "Media stepping and position eyebrows ignore active filter/search results (results: false hardcoded)"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -53,3 +53,10 @@ When previewing an audio, video, 3D model, or GPX/KML route file from an active 
 2. Use that helper in both `crates/strata-app/src/preview/labels.rs::listing_position` and `crates/strata-app/src/preview/media/sequence.rs::listing`, passing `in_results` into `Position { index, count, results: in_results }`.
 3. Ensure `sequence::step` selects the target inside the filtered listing (updating filter cursor/selection cleanly) and refresh position/listing whenever filter results change.
 4. Add tests narrowing a folder of audio, video, `.stl`, and `.gpx` files with `Ctrl+F`, asserting `"N of M in results"` and bounded Previous/Next stepping.
+
+## Resolution
+
+- Added `filter::targets::{displayed_at, showing_at, cursor_at}` and shared `preview::labels::active_listing` so `preview::labels::listing_position` (3D model and GPX/KML route eyebrows) and `preview::media::sequence::listing` / `preview::media::place` (audio and video eyebrows and stepping) read active filtered/search entries when a filter is active at `current_depth` and set `Position { results: true }` (`"N of M in results"`).
+- Bounded `preview::media::sequence::step` to anchor on the active filter cursor when replacement search results are showing, trimmed `Checks::reads.covered` in `keep_only` so evicted folder entries are re-read when clearing a filter, and kept Columns filters open in `filter::blur` while focus is inside the preview drawer of the filtered column.
+- Added `ModelState::set_position`, `RouteState::set_position`, and `preview::refresh_listing` wired into filter delivery, pruning, in-place filtering, view switching, and filter dismissal so open media, model, and route eyebrows refresh live when filter queries change or clear.
+- Added regression coverage in `crates/strata-app/src/preview/tests/filter_listing.rs` (Columns, List, Icons video stepping, subfolder audio stepping, live 3D model and GPX route eyebrow refreshes, and filter clear restoration) and `crates/strata-app/src/preview/media/sequence/tests.rs`.

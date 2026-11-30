@@ -152,3 +152,34 @@ fn an_answer_holds_while_the_file_is_the_one_read() {
         assert_eq!(unread.len(), unread_count, "{why}");
     }
 }
+
+#[test]
+fn keep_only_forgets_covered_reads_for_dropped_entries() {
+    let alpha = file("alpha.mp4");
+    let beta = file("beta.mp4");
+    let alpha_path = alpha.location.native_path().unwrap().to_path_buf();
+    let beta_path = beta.location.native_path().unwrap().to_path_buf();
+    let mut checks = Checks::default();
+    checks
+        .answers
+        .insert(alpha_path.clone(), (Fingerprint::of(&alpha), true));
+    checks
+        .answers
+        .insert(beta_path.clone(), (Fingerprint::of(&beta), true));
+    checks.reads = Some(super::Reads {
+        anchor: alpha.location.clone(),
+        covered: [alpha_path, beta_path.clone()].into_iter().collect(),
+        cancellable: gio::Cancellable::new(),
+    });
+
+    checks.keep_only(std::slice::from_ref(&alpha));
+
+    assert!(
+        !checks.answers.contains_key(&beta_path),
+        "dropped entry answer is evicted"
+    );
+    assert!(
+        !checks.already_reading(&alpha.location, &[(beta_path, Fingerprint::of(&beta))]),
+        "dropped entry must not stay marked covered so clearing a filter re-reads it"
+    );
+}

@@ -169,16 +169,35 @@ pub(super) fn position_caption(position: Position) -> String {
     .into_owned()
 }
 
+/// Active listing entries for the previewed depth and whether they come from filter results.
+pub(super) fn active_listing(
+    app: &crate::App,
+) -> Option<(Vec<strata_core::model::FileEntry>, bool)> {
+    let depth = app.preview.current_depth?;
+    if let Some(entries) = crate::filter::targets::displayed_at(app, depth) {
+        return Some((entries, true));
+    }
+    let show_hidden = app
+        .browser
+        .column_preferences(depth)
+        .unwrap_or_else(|| app.browser.preferences())
+        .show_hidden;
+    let entries = (0..)
+        .map_while(|position| app.browser.entry_at(depth, position))
+        .filter(|file| show_hidden || !file.is_hidden)
+        .collect();
+    Some((entries, false))
+}
+
 pub(super) fn listing_position(
     app: &crate::App,
     entry: &strata_core::model::FileEntry,
     kind: fn(&strata_core::model::FileEntry) -> bool,
 ) -> Option<Position> {
-    let depth = app.preview.current_depth?;
-    let show_hidden = app.browser.preferences().show_hidden;
-    let files: Vec<_> = (0..)
-        .map_while(|position| app.browser.entry_at(depth, position))
-        .filter(|file| (show_hidden || !file.is_hidden) && file.is_file() && kind(file))
+    let (entries, results) = active_listing(app)?;
+    let files: Vec<_> = entries
+        .into_iter()
+        .filter(|file| file.is_file() && kind(file))
         .collect();
     let index = files
         .iter()
@@ -186,6 +205,6 @@ pub(super) fn listing_position(
     Some(Position {
         index: index + 1,
         count: files.len(),
-        results: false,
+        results,
     })
 }

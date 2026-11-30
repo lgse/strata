@@ -32,8 +32,11 @@ fn situation_holds_focus(app: &App, tx: &Tx) -> bool {
 }
 
 /// Overlays and transitions that keep a Columns filter open while focus is outside its column.
-fn keeps_filter_open(app: &App, tx: &Tx) -> bool {
-    filter_holds_itself_open(app) || overlay_holds_focus(app, tx) || situation_holds_focus(app, tx)
+fn keeps_filter_open(app: &App, depth: usize, tx: &Tx) -> bool {
+    filter_holds_itself_open(app)
+        || overlay_holds_focus(app, tx)
+        || situation_holds_focus(app, tx)
+        || crate::preview::owns_focus_for_depth(app, depth, tx)
 }
 
 pub(super) fn follow(app: &mut App, tx: &mut Tx) -> bool {
@@ -55,7 +58,7 @@ pub(super) fn follow(app: &mut App, tx: &mut Tx) -> bool {
     if !app.filter.seen_in_column || focused.is_none() {
         return false;
     }
-    if keeps_filter_open(app, tx) {
+    if keeps_filter_open(app, depth, tx) {
         return false;
     }
     let polled = app.filter.state.close();

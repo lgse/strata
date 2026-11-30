@@ -322,6 +322,16 @@ pub(crate) fn refresh_header(app: &mut App) {
     }
 }
 
+/// Refreshes the open viewer's listing position eyebrow and media stepping bounds.
+pub(crate) fn refresh_listing(app: &mut App) -> bool {
+    match &app.preview.viewer {
+        Viewer::Media(_) => media::refresh_listing(app),
+        Viewer::Model(_) => model::refresh_listing(app),
+        Viewer::Route(_) => route::refresh_listing(app),
+        _ => false,
+    }
+}
+
 pub(crate) fn sync_theme(app: &mut App) {
     let _ = sync_theme_inner(app);
 }
@@ -531,6 +541,11 @@ pub(crate) fn owns_focus(app: &App) -> bool {
             || app.preview.viewer.is_prompt_focused()
             || app.preview.viewer.is_page_input_focused()
             || crate::menus::is_preview_text_menu(app))
+}
+
+/// Whether focus is currently inside a preview drawer showing an entry from column `depth`.
+pub(crate) fn owns_focus_for_depth(app: &App, depth: usize, tx: &Tx) -> bool {
+    app.preview.current_depth == Some(depth) && preview_owns_focus(app, tx)
 }
 
 /// Whether the preview drawer is currently open.

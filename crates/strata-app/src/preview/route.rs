@@ -278,8 +278,24 @@ fn viewer_mut(app: &mut App, id: u64) -> Option<&mut RouteViewer> {
     }
 }
 
+fn is_route(entry: &FileEntry) -> bool {
+    RouteFormat::for_name(&entry.native_name).is_some()
+}
+
+/// Recomputes the open route's listing position eyebrow. True when it changed.
+pub(super) fn refresh_listing(app: &mut App) -> bool {
+    let Viewer::Route(route) = &app.preview.viewer else {
+        return false;
+    };
+    let entry = route.entry.clone();
+    let position = labels::listing_position(app, &entry, is_route);
+    let Viewer::Route(route) = &mut app.preview.viewer else {
+        return false;
+    };
+    route.state.set_position(position)
+}
+
 fn route_data(app: &App, entry: &FileEntry, preview: RoutePreview, decoded: &Decoded) -> RouteData {
-    let is_route = |file: &FileEntry| RouteFormat::for_name(&file.native_name).is_some();
     let (width, height) = decoded.image.dimensions();
     RouteData {
         name: entry.display_name.clone(),

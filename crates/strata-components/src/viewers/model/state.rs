@@ -319,6 +319,14 @@ impl ModelState {
         &self.file
     }
 
+    pub fn set_position(&mut self, position: Option<Position>) -> bool {
+        if self.file.position == position {
+            return false;
+        }
+        self.file.position = position;
+        true
+    }
+
     pub fn labels(&self) -> &ModelLabels {
         &self.labels
     }

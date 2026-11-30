@@ -103,6 +103,7 @@ fn refresh_entry_metadata(app: &mut App, entry: FileEntry) {
         *source = entry;
         super::refresh_header(app);
     }
+    super::refresh_listing(app);
 }
 
 pub(super) fn evict_current(app: &App) {

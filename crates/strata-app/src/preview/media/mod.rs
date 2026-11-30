@@ -285,17 +285,17 @@ fn place(
 ) -> (Option<Position>, bool, bool) {
     family
         .and_then(|family| sequence::listing(app, family, location, None))
-        .map_or((None, false, false), |(files, index)| {
+        .map_or((None, false, false), |(files, index, results)| {
             let position = Position {
                 index: index + 1,
                 count: files.len(),
-                results: false,
+                results,
             };
             (Some(position), index > 0, index + 1 < files.len())
         })
 }
 
-/// Reads that answered refresh the shown player's place. True when one shows.
+/// Reads or filter changes refresh the shown player's place. True when it changed.
 pub(super) fn refresh_listing(app: &mut App) -> bool {
     let Viewer::Media(media) = &app.preview.viewer else {
         return false;
@@ -305,8 +305,11 @@ pub(super) fn refresh_listing(app: &mut App) -> bool {
     let Viewer::Media(media) = &mut app.preview.viewer else {
         return false;
     };
+    let clip = media.state.clip();
+    let changed =
+        clip.position != position || clip.has_previous != previous || clip.has_next != next;
     media.state.set_listing(position, previous, next);
-    true
+    changed
 }
 
 /// A pump's events for the player `viewer`, dropped when it has gone.
