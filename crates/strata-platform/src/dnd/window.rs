@@ -20,6 +20,22 @@ use super::registry::Registry;
 use super::session::{self, Decision, Guard, Landing, Step};
 use crate::transfer::{ReadError, mime};
 
+/// Marker attached via [`El::data`] by [`pass_through`] so DnD hit-testing looks through
+/// decorative overlays whose [`El::inert`] flag is not filtered by `Pick::new().transparent(true)`.
+#[derive(Clone, Copy, Debug)]
+struct PassThrough;
+
+/// Marks `el` and its descendants as transparent to [`Dnd`] drop-target hit-testing.
+pub fn pass_through(el: El) -> El {
+    el.data(PassThrough)
+}
+
+/// The topmost element in a `Tx::elements_at_with` stack that is not inside a [`pass_through`]
+/// subtree.
+pub fn top_target(picked: &[Picked]) -> Option<&Picked> {
+    picked.iter().find(|p| p.data::<PassThrough>().is_none())
+}
+
 pub struct Dnd<S: 'static>(Rc<Core<S>>);
 
 impl<S: 'static> Clone for Dnd<S> {
@@ -502,13 +518,14 @@ impl<S: 'static> Core<S> {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
         let core = Rc::downgrade(self);
-        tx.element_at_with(
+        tx.elements_at_with(
             x,
             y,
             Pick::new().transparent(true),
-            move |s: &mut S, picked: Option<Picked>, tx: &mut Tx| {
+            move |s: &mut S, picked: Vec<Picked>, tx: &mut Tx| {
                 if let Some(core) = core.upgrade() {
-                    core.landed(seq, picked.as_ref().map(Picked::path), s, tx);
+                    let path = top_target(&picked).map(Picked::path);
+                    core.landed(seq, path, s, tx);
                 }
             },
         );

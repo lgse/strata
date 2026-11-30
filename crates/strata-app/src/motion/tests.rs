@@ -117,7 +117,10 @@ fn permanent_delete_dissolve_plays_defers_empty_state_keeps_survivors_and_idles(
             let held = install_held_ops(&mut host);
             select_entry(&mut host, 0, &only);
 
-            assert!(has_element_key(&host, LAYER), "motion layer is mounted");
+            assert!(
+                !has_element_key(&host, LAYER),
+                "motion layer is omitted while idle"
+            );
 
             let shift = Mods {
                 shift: true,
@@ -157,6 +160,10 @@ fn permanent_delete_dissolve_plays_defers_empty_state_keeps_survivors_and_idles(
                 "empty state stays deferred while dissolve plays"
             );
             assert!(
+                has_element_key(&host, LAYER),
+                "motion layer mounts while dissolve plays"
+            );
+            assert!(
                 has_element_prefix(&host, "c23-dissolve-"),
                 "dissolve fragments mounted in motion overlay"
             );
@@ -175,6 +182,10 @@ fn permanent_delete_dissolve_plays_defers_empty_state_keeps_survivors_and_idles(
             assert!(
                 !has_element_prefix(&host, "c23-dissolve-"),
                 "dissolve fragments unmount cleanly"
+            );
+            assert!(
+                !has_element_key(&host, LAYER),
+                "motion layer unmounts once idle"
             );
         },
     );

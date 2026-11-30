@@ -163,6 +163,8 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .clip_soft(0.0)
         .child(scene);
-    frame.layer.push(overlay);
+    frame
+        .layer
+        .push(strata_platform::dnd::pass_through(overlay));
     None
 }

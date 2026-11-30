@@ -34,7 +34,7 @@ pub use api::{
 pub use hub::TestRoute;
 pub use icon::{DragIcon, DragImage};
 pub use local::LOCAL_MIME;
-pub use window::Dnd;
+pub use window::{Dnd, pass_through, top_target};
 
 pub fn shutdown() -> Result<bool, Error> {
     hub::shutdown()

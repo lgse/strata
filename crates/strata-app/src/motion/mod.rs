@@ -175,10 +175,18 @@ impl Part for Motion {
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
-    let layer = MotionLayer::new(|app: &App| &app.motion.fx)
+    if !app.motion.fx.playing() {
+        return None;
+    }
+    let mut layer = MotionLayer::new(|app: &App| &app.motion.fx)
         .ghost(ghost::build)
-        .build(app, &app.look, frame.cx);
-    frame.layer.push(layer);
+        .bounds_of("kit-root");
+    if let Some((w, h)) = app.window_size() {
+        layer = layer.window_size([w as f32, h as f32]);
+    }
+    if let Some(el) = layer.build(app, &app.look, frame.cx) {
+        frame.layer.push(strata_platform::dnd::pass_through(el));
+    }
     None
 }
 
