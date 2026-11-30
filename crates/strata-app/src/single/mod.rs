@@ -24,7 +24,7 @@ use strata_core::{
 };
 use strata_desktop::settings::Preferences;
 
-use self::first_visit::FirstVisit;
+use self::{first_visit::FirstVisit, focus::NavigationFocus};
 use crate::{
     App,
     commands::{self, On},
@@ -53,6 +53,8 @@ pub(crate) struct Single {
     surface: Surface,
     /// Another folder shows, until its load ends or the user's input reaches the pane.
     first_visit: FirstVisit,
+    /// Whether an in-flight navigation may hand keyboard focus to the listing on arrival.
+    navigation_focus: NavigationFocus,
     /// Display scale at the last build, for drag preview icons.
     scale: Cell<f32>,
 }
@@ -111,6 +113,7 @@ impl Single {
             entries: tr("Files"),
             surface: Surface::translated(),
             first_visit: FirstVisit::default(),
+            navigation_focus: NavigationFocus::default(),
             scale: Cell::new(1.0),
         }
     }
@@ -404,6 +407,13 @@ pub(crate) fn listen<V: SinglePane>(setup: &Setup<'_>) -> Option<Listener<App>> 
     let ids = setup.ids.clone();
     Some(Box::new(move |event, browser, heard| {
         match event {
+            strata_fs::app::BrowserEvent::NavigationStarting { history } => {
+                let history = *history;
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    focus::leave::<V>(app, history, tx);
+                    false
+                });
+            }
             strata_fs::app::BrowserEvent::FolderCountsInvalidated => {
                 heard.then(|app: &mut App, _: &mut Tx| {
                     V::fills_mut(app).invalidate();
@@ -434,6 +444,14 @@ pub(crate) fn listen<V: SinglePane>(setup: &Setup<'_>) -> Option<Listener<App>> 
 pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -> bool {
     let layout = V::layout_key(app);
     let memory = shell::restore_memory(app).clone();
+    let transient = matches!(
+        change,
+        Change::Reset
+            | Change::Truncated {
+                replacing: true,
+                ..
+            }
+    );
     let single = V::single_mut(app);
     single.pane.set_layout_key(layout);
     single.pane.share_memory(&memory);
@@ -441,11 +459,14 @@ pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -
     let relocated = single.pane.take_relocated_thumbnails();
     // A folder back at its remembered position arms no first visit.
     single.first_visit.follow(applied, &single.pane);
+    let arrived = !transient
+        && single.pane.depth().is_some()
+        && matches!(applied, Applied::Entered | Applied::Returned);
     for (from, to) in relocated {
         app.window.thumbnails_mut().relocate(from, to);
     }
-    if matches!(applied, Applied::Entered | Applied::Returned) {
-        tx.focus(V::KEY, false);
+    if arrived {
+        focus::arrive::<V>(app, tx);
     }
     true
 }
@@ -765,6 +786,7 @@ pub(crate) fn presented<V: SinglePane>(app: &App) -> crate::handover::Presented<
 }
 
 mod first_visit;
+mod focus;
 
 #[cfg(test)]
 mod tests;
