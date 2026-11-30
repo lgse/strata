@@ -505,7 +505,7 @@ fn stale_mutation_keeps_new_busy_lock_and_refresh_mid_mutation_rescans() {
             }));
 
             let (stale_tx, stale_rx) = mpsc::channel::<()>();
-            super::probe::run_mutation(host.app_mut(), "example".to_owned(), move || {
+            super::probe::run_mutation(host.app_mut(), "example".to_owned(), None, move || {
                 let _ = stale_rx.recv();
                 Err("stale failure".to_owned())
             });
@@ -527,7 +527,7 @@ fn stale_mutation_keeps_new_busy_lock_and_refresh_mid_mutation_rescans() {
                 find_by_key(&h.tree(), "integration-example-install").is_some()
             }));
             let (fresh_tx, fresh_rx) = mpsc::channel::<()>();
-            super::probe::run_mutation(host.app_mut(), "example".to_owned(), move || {
+            super::probe::run_mutation(host.app_mut(), "example".to_owned(), None, move || {
                 let _ = fresh_rx.recv();
                 Ok(())
             });
@@ -568,7 +568,7 @@ fn stale_mutation_keeps_new_busy_lock_and_refresh_mid_mutation_rescans() {
             let (install_tx, install_rx) = mpsc::channel::<()>();
             let install_entry = entry_data.clone();
             let install_root = root.clone();
-            super::probe::run_mutation(host.app_mut(), "example".to_owned(), move || {
+            super::probe::run_mutation(host.app_mut(), "example".to_owned(), None, move || {
                 let _ = install_rx.recv();
                 strata_desktop::services::integration_catalog::install(
                     &install_entry,
@@ -609,6 +609,398 @@ fn stale_mutation_keeps_new_busy_lock_and_refresh_mid_mutation_rescans() {
                             .contains_key("example")
                 }),
                 "completing a mutation after mid-flight refresh rescans and unlocks the row"
+            );
+        },
+    );
+}
+
+fn focus_key(host: &Offscreen) -> Option<String> {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.focused)
+        .and_then(|el| el.key)
+}
+
+fn is_focus_visible(host: &Offscreen, key: &str) -> bool {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .is_some_and(|el| el.focused && el.focus_visible)
+}
+
+fn keyboard_focus(host: &mut Offscreen, key: &str) {
+    let target = key.to_owned();
+    host.runtime().update(move |_, tx| tx.focus(target, true));
+    idle(host);
+}
+
+fn write_manual_provider(root: &std::path::Path, id: &str, name: &str) {
+    fs::create_dir_all(root.join(id)).expect("manual provider dir");
+    fs::write(
+        root.join(id).join("provider.json"),
+        format!(r#"{{"version":1,"id":"{id}","name":"{name}","command":["/bin/sh"]}}"#),
+    )
+    .expect("manual manifest");
+}
+
+fn verify_update_confirmation_focus(
+    host: &mut Offscreen,
+    catalog: &Arc<Mutex<Vec<Entry>>>,
+    root: &std::path::Path,
+) {
+    *catalog.lock().expect("catalog") = vec![
+        entry("alpha", "Alpha Cloud", "cloud", b"#!/bin/sh\nexec cat\n"),
+        entry("beta", "Beta Sync", "devices", b"#!/bin/sh\ncat\n"),
+    ];
+    fs::write(root.join("alpha/provider.sh"), b"local edit").expect("edit");
+    revisit_integrations(host);
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-alpha-update").is_some()
+    }));
+    keyboard_focus(host, "integration-alpha-update");
+    press(host, Key::Enter, Mods::default());
+    assert!(find_by_key(&host.tree(), "integration-alpha-confirm").is_some());
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-alpha-cancel"),
+        "opening Update confirmation focuses Cancel"
+    );
+    assert!(is_focus_visible(host, "integration-alpha-cancel"));
+
+    press(host, Key::Enter, Mods::default());
+    assert!(find_by_key(&host.tree(), "integration-alpha-confirm").is_none());
+    assert_eq!(
+        host.app().settings_dialog.page,
+        crate::settings_dialog::PageId::Integrations,
+        "pressing Enter on Cancel stays on Integrations instead of switching to General"
+    );
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-alpha-update"),
+        "cancelling Update confirmation restores focus to Update"
+    );
+    assert!(is_focus_visible(host, "integration-alpha-update"));
+
+    press(host, Key::Enter, Mods::default());
+    press(host, Key::Tab, Mods::default());
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-alpha-confirm")
+    );
+    press(host, Key::Enter, Mods::default());
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-alpha-update").is_none()
+            && focus_key(h).as_deref() == Some("integration-alpha-enabled")
+    }));
+    assert!(is_focus_visible(host, "integration-alpha-enabled"));
+}
+
+fn verify_manual_remove_confirmation_focus(host: &mut Offscreen, root: &std::path::Path) {
+    write_manual_provider(root, "handmade", "Handmade");
+    click(host, "integrations-refresh");
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-handmade-remove").is_some()
+    }));
+    keyboard_focus(host, "integration-handmade-remove");
+    press(host, Key::Enter, Mods::default());
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-handmade-cancel"),
+        "opening Remove confirmation focuses Cancel"
+    );
+    assert!(is_focus_visible(host, "integration-handmade-cancel"));
+
+    press(host, Key::Enter, Mods::default());
+    assert!(find_by_key(&host.tree(), "integration-handmade-confirm").is_none());
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-handmade-remove"),
+        "cancelling Remove confirmation restores focus to Remove"
+    );
+    assert!(is_focus_visible(host, "integration-handmade-remove"));
+
+    press(host, Key::Enter, Mods::default());
+    press(host, Key::Tab, Mods::default());
+    assert_eq!(
+        focus_key(host).as_deref(),
+        Some("integration-handmade-confirm")
+    );
+    press(host, Key::Enter, Mods::default());
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-handmade").is_none()
+            && focus_key(h).as_deref() == Some("integrations-refresh")
+    }));
+    assert!(is_focus_visible(host, "integrations-refresh"));
+}
+
+#[test]
+fn mutations_and_confirmations_preserve_in_page_focus() {
+    hosted(
+        MODULE,
+        "mutations_and_confirmations_preserve_in_page_focus",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            let catalog = Arc::new(Mutex::new(vec![
+                entry("alpha", "Alpha Cloud", "cloud", b"#!/bin/sh\ncat\n"),
+                entry("beta", "Beta Sync", "devices", b"#!/bin/sh\ncat\n"),
+            ]));
+            let reloads = Rc::new(Cell::new(0usize));
+
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new({
+                    let catalog = Arc::clone(&catalog);
+                    move || catalog.lock().expect("catalog").clone()
+                }),
+                root: Some(root.clone()),
+                check: Arc::new(|_| Vec::new()),
+                detect_manager: Arc::new(|| None),
+                reload: Some(Rc::new({
+                    let reloads = Rc::clone(&reloads);
+                    move |_| reloads.set(reloads.get() + 1)
+                })),
+                open_folder: None,
+            };
+
+            // Opening Settings on a non-General page focuses that page's nav button.
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-install").is_some()
+            }));
+            press(&mut host, Key::Escape, Mods::default());
+            press(
+                &mut host,
+                Key::Text(",".into()),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-install").is_some()
+            }));
+            idle(&mut host);
+            assert_eq!(
+                focus_key(&host).as_deref(),
+                Some("settings-nav-integrations"),
+                "reopening Settings on Integrations focuses its nav button"
+            );
+
+            // Install moves focus to the newly installed integration's Enabled switch.
+            click(&mut host, "integration-alpha-install");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-enabled").is_some()
+                    && focus_key(h).as_deref() == Some("integration-alpha-enabled")
+            }));
+            click(&mut host, "integration-beta-install");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-beta-enabled").is_some()
+                    && focus_key(h).as_deref() == Some("integration-beta-enabled")
+            }));
+
+            // Pointer toggle restores focus to the switch without flashing a focus ring.
+            click(&mut host, "integration-alpha-enabled");
+            assert!(host.run_until(PATIENCE, |h| {
+                reloads.get() == 3
+                    && find_by_key(&h.tree(), "integration-alpha-enabled")
+                        .is_some_and(|n| !has_state(n, "checked"))
+                    && focus_key(h).as_deref() == Some("integration-alpha-enabled")
+            }));
+            assert!(
+                !is_focus_visible(&host, "integration-alpha-enabled"),
+                "pointer toggle does not flash a keyboard focus ring"
+            );
+
+            // Keyboard toggle restores focus to the switch with the focus ring preserved.
+            keyboard_focus(&mut host, "integration-alpha-enabled");
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                reloads.get() == 4
+                    && find_by_key(&h.tree(), "integration-alpha-enabled")
+                        .is_some_and(|n| has_state(n, "checked"))
+                    && focus_key(h).as_deref() == Some("integration-alpha-enabled")
+            }));
+            assert!(
+                is_focus_visible(&host, "integration-alpha-enabled"),
+                "keyboard toggle preserves the visible focus ring"
+            );
+
+            // Failed toggle restores focus to the switch alongside the row error message.
+            fs::create_dir(root.join("alpha/disabled")).expect("blocking directory");
+            keyboard_focus(&mut host, "integration-alpha-enabled");
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-message").is_some()
+                    && focus_key(h).as_deref() == Some("integration-alpha-enabled")
+            }));
+            assert!(is_focus_visible(&host, "integration-alpha-enabled"));
+            fs::remove_dir(root.join("alpha/disabled")).expect("cleanup blocking directory");
+
+            verify_update_confirmation_focus(&mut host, &catalog, &root);
+
+            // Removing one installed row moves focus to the remaining installed row's switch.
+            click(&mut host, "integration-alpha-remove");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha").is_none()
+                    && focus_key(h).as_deref() == Some("integration-beta-enabled")
+            }));
+
+            // Removing the last catalog row moves focus to its catalog Install button.
+            click(&mut host, "integration-beta-remove");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-beta").is_none()
+                    && focus_key(h).as_deref() == Some("integration-beta-install")
+            }));
+
+            verify_manual_remove_confirmation_focus(&mut host, &root);
+        },
+    );
+}
+
+#[test]
+fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
+    hosted(
+        MODULE,
+        "async_mutation_does_not_yank_to_general_or_steal_moved_focus",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            let entry_data = entry("alpha", "Alpha Cloud", "cloud", b"#!/bin/sh\ncat\n");
+            strata_desktop::services::integration_catalog::install(&entry_data, &root)
+                .expect("preinstall alpha");
+
+            struct ScanGate {
+                started: mpsc::Sender<()>,
+                release: mpsc::Receiver<()>,
+            }
+            let gate: Arc<Mutex<Option<ScanGate>>> = Arc::new(Mutex::new(None));
+
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new({
+                    let entry_data = entry_data.clone();
+                    let gate = Arc::clone(&gate);
+                    move || {
+                        if let Some(pair) = gate.lock().expect("gate").take() {
+                            let _ = pair.started.send(());
+                            glib::MainContext::default().wakeup();
+                            let _ = pair.release.recv();
+                        }
+                        vec![entry_data.clone()]
+                    }
+                }),
+                root: Some(root.clone()),
+                check: Arc::new(|_| Vec::new()),
+                detect_manager: Arc::new(|| None),
+                reload: Some(Rc::new(|_| {})),
+                open_folder: None,
+            };
+
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-enabled").is_some()
+            }));
+
+            // Gate the post-toggle rescan and move focus to Settings search while it runs.
+            let (started_tx, started_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            *gate.lock().expect("gate") = Some(ScanGate {
+                started: started_tx,
+                release: release_rx,
+            });
+
+            click(&mut host, "integration-alpha-enabled");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .pending_focus
+                        .as_ref()
+                        .and_then(|p| p.await_scan)
+                        .is_some()
+                }),
+                "first toggle finished and started post-toggle rescan"
+            );
+            idle(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |_| started_rx.try_recv().is_ok()),
+                "post-toggle scan started"
+            );
+            assert_ne!(
+                focus_key(&host).as_deref(),
+                Some("settings-nav-general"),
+                "in-flight mutation never yanks focus to General"
+            );
+
+            click(&mut host, "settings-search-field");
+            assert_eq!(focus_key(&host).as_deref(), Some("settings-search-field"));
+
+            release_tx.send(()).expect("release post-toggle scan");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-alpha-enabled")
+                    .is_some_and(|n| !has_state(n, "checked"))
+            }));
+            idle(&mut host);
+            assert_eq!(
+                focus_key(&host).as_deref(),
+                Some("settings-search-field"),
+                "settling scan must not steal focus the user moved elsewhere"
+            );
+
+            // Gate another toggle and navigate to General before the scan settles.
+            let (started_tx, started_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            *gate.lock().expect("gate") = Some(ScanGate {
+                started: started_tx,
+                release: release_rx,
+            });
+
+            click(&mut host, "integration-alpha-enabled");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .pending_focus
+                        .as_ref()
+                        .and_then(|p| p.await_scan)
+                        .is_some()
+                }),
+                "second toggle finished and started post-toggle rescan"
+            );
+            idle(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |_| started_rx.try_recv().is_ok()),
+                "second post-toggle scan started"
+            );
+            click(&mut host, "settings-nav-general");
+            assert_eq!(
+                host.app().settings_dialog.page,
+                crate::settings_dialog::PageId::General
+            );
+            assert_eq!(focus_key(&host).as_deref(), Some("settings-nav-general"));
+
+            release_tx.send(()).expect("release second scan");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .rows
+                        .first()
+                        .is_some_and(|r| r.enabled)
+                }),
+                "second scan applied after navigating away"
+            );
+            idle(&mut host);
+            assert_eq!(
+                host.app().settings_dialog.page,
+                crate::settings_dialog::PageId::General
+            );
+            assert_eq!(
+                focus_key(&host).as_deref(),
+                Some("settings-nav-general"),
+                "settling scan must not steal focus after switching away from Integrations"
             );
         },
     );

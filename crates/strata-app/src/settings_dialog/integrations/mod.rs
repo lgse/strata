@@ -75,6 +75,36 @@ pub(super) struct ManualRow {
     pub(super) logo: Option<Pixels>,
 }
 
+pub(super) const REFRESH_KEY: &str = "integrations-refresh";
+
+pub(super) fn enabled_key(id: &str) -> String {
+    format!("integration-{id}-enabled")
+}
+
+pub(super) fn install_key(id: &str) -> String {
+    format!("integration-{id}-install")
+}
+
+pub(super) fn update_key(id: &str) -> String {
+    format!("integration-{id}-update")
+}
+
+pub(super) fn remove_key(id: &str) -> String {
+    format!("integration-{id}-remove")
+}
+
+pub(super) fn cancel_key(id: &str) -> String {
+    format!("integration-{id}-cancel")
+}
+
+pub(super) fn confirm_key(id: &str) -> String {
+    format!("integration-{id}-confirm")
+}
+
+fn focus_ring(tx: &Tx) -> bool {
+    tx.focus_visible() || tx.by_keys()
+}
+
 #[derive(Clone)]
 pub(super) enum ConfirmAction {
     Replace(Box<Entry>),
@@ -87,6 +117,53 @@ pub(super) struct PendingConfirm {
     pub(super) question: &'static str,
     pub(super) accept_label: &'static str,
     pub(super) accessible: String,
+}
+
+#[derive(Clone)]
+pub(super) enum MutationOutcomeFocus {
+    RowEnabled { id: String, on_error: String },
+    AfterRemove { id: String, index: Option<usize> },
+}
+
+impl MutationOutcomeFocus {
+    pub(super) fn id(&self) -> &str {
+        match self {
+            Self::RowEnabled { id, .. } | Self::AfterRemove { id, .. } => id,
+        }
+    }
+
+    pub(super) fn error_key(&self) -> String {
+        match self {
+            Self::RowEnabled { on_error, .. } => on_error.clone(),
+            Self::AfterRemove { id, .. } => remove_key(id),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct MutationFocus {
+    pub(super) target: MutationOutcomeFocus,
+    pub(super) ring: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct PendingFocus {
+    pub(super) token: u64,
+    pub(super) target: MutationOutcomeFocus,
+    pub(super) ring: bool,
+    pub(super) await_scan: Option<u64>,
+}
+
+pub(super) struct UpdateRequest {
+    pub(super) entry: Entry,
+    pub(super) name: String,
+    pub(super) modified: bool,
+}
+
+pub(super) struct RemoveRequest {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) question: Option<&'static str>,
 }
 
 pub(in crate::settings_dialog) struct IntegrationsState {
@@ -109,6 +186,7 @@ pub(in crate::settings_dialog) struct IntegrationsState {
     pub(super) row_messages: HashMap<String, String>,
     pub(super) copied_command: Option<(CommandKey, f64)>,
     pub(super) terminal_status: HashMap<CommandKey, Result<String, String>>,
+    pub(super) pending_focus: Option<PendingFocus>,
 }
 
 impl IntegrationsState {
@@ -133,11 +211,16 @@ impl IntegrationsState {
             row_messages: HashMap::new(),
             copied_command: None,
             terminal_status: HashMap::new(),
+            pending_focus: None,
         }
     }
 
     pub(in crate::settings_dialog) fn mark_needs_scan(&mut self) {
         self.needs_scan = true;
+    }
+
+    pub(in crate::settings_dialog) fn clear_pending_focus(&mut self) {
+        self.pending_focus = None;
     }
 
     /// Discards in-flight probe/scan completions and clears transient row state when Settings closes.
@@ -152,6 +235,7 @@ impl IntegrationsState {
         self.row_messages.clear();
         self.copied_command = None;
         self.terminal_status.clear();
+        self.pending_focus = None;
     }
 
     pub(super) fn next_scan_generation(&mut self) -> u64 {
@@ -197,6 +281,7 @@ pub(super) fn refresh(app: &mut App) {
     state.row_messages.clear();
     state.confirmations.clear();
     state.copied_command = None;
+    state.pending_focus = None;
     probe::start_scan(app);
 }
 
@@ -213,7 +298,9 @@ pub(super) fn open_folder(app: &mut App) {
 }
 
 pub(super) fn select_category(app: &mut App, category: Option<Category>) {
-    app.settings_dialog.integrations.category = category;
+    let state = &mut app.settings_dialog.integrations;
+    state.category = category;
+    state.pending_focus = None;
 }
 
 pub(super) fn toggle_requirements(app: &mut App, id: String) {
@@ -249,7 +336,17 @@ pub(super) fn run_command(app: &mut App, key: CommandKey, command: &str) {
     });
 }
 
-pub(super) fn install_entry(app: &mut App, entry: Entry) {
+pub(super) fn install_entry(app: &mut App, entry: Entry, tx: &Tx) {
+    let on_error = install_key(&entry.id);
+    install_or_update(app, entry, on_error, tx);
+}
+
+fn update_entry(app: &mut App, entry: Entry, tx: &Tx) {
+    let on_error = update_key(&entry.id);
+    install_or_update(app, entry, on_error, tx);
+}
+
+fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &Tx) {
     let id = entry.id.clone();
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         app.settings_dialog
@@ -258,79 +355,114 @@ pub(super) fn install_entry(app: &mut App, entry: Entry) {
             .insert(id, tr("No configuration folder is available."));
         return;
     };
-    probe::run_mutation(app, id, move || {
+    let focus = MutationFocus {
+        target: MutationOutcomeFocus::RowEnabled {
+            id: id.clone(),
+            on_error,
+        },
+        ring: focus_ring(tx),
+    };
+    probe::run_mutation(app, id, Some(focus), move || {
         integration_catalog::install(&entry, &root).map(|_| ())
     });
 }
 
-pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool) {
+pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &Tx) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         return;
     };
     let target = id.clone();
-    probe::run_mutation(app, id, move || {
+    let focus = MutationFocus {
+        target: MutationOutcomeFocus::RowEnabled {
+            on_error: enabled_key(&id),
+            id: id.clone(),
+        },
+        ring: focus_ring(tx),
+    };
+    probe::run_mutation(app, id, Some(focus), move || {
         integration_catalog::set_enabled(&root, &target, enabled)
     });
 }
 
-pub(super) fn request_update(app: &mut App, entry: Entry, name: String, modified: bool) {
-    if !modified {
-        install_entry(app, entry);
+pub(super) fn request_update(app: &mut App, req: UpdateRequest, tx: &mut Tx) {
+    if !req.modified {
+        update_entry(app, req.entry, tx);
         return;
     }
-    let id = entry.id.clone();
-    app.settings_dialog.integrations.confirmations.insert(
-        id,
+    let id = req.entry.id.clone();
+    let state = &mut app.settings_dialog.integrations;
+    state.pending_focus = None;
+    state.confirmations.insert(
+        id.clone(),
         PendingConfirm {
-            action: ConfirmAction::Replace(Box::new(entry)),
+            action: ConfirmAction::Replace(Box::new(req.entry)),
             question: "The installed copy has local changes. Updating replaces them with the bundled files.",
             accept_label: "Replace",
-            accessible: rust_i18n::t!("Confirm replacing %{name}", name = name).into_owned(),
+            accessible: rust_i18n::t!("Confirm replacing %{name}", name = req.name).into_owned(),
         },
     );
+    tx.focus_when_shown(cancel_key(&id), focus_ring(tx));
 }
 
-pub(super) fn request_remove(
-    app: &mut App,
-    id: String,
-    name: String,
-    question: Option<&'static str>,
-) {
-    let Some(question) = question else {
-        remove_entry(app, id);
+pub(super) fn request_remove(app: &mut App, req: RemoveRequest, tx: &mut Tx) {
+    let Some(question) = req.question else {
+        remove_entry(app, req.id, tx);
         return;
     };
-    app.settings_dialog.integrations.confirmations.insert(
-        id,
+    let id = req.id;
+    let state = &mut app.settings_dialog.integrations;
+    state.pending_focus = None;
+    state.confirmations.insert(
+        id.clone(),
         PendingConfirm {
             action: ConfirmAction::Remove,
             question,
             accept_label: "Remove",
-            accessible: rust_i18n::t!("Confirm removing %{name}", name = name).into_owned(),
+            accessible: rust_i18n::t!("Confirm removing %{name}", name = req.name).into_owned(),
         },
     );
+    tx.focus_when_shown(cancel_key(&id), focus_ring(tx));
 }
 
-pub(super) fn cancel_confirm(app: &mut App, id: &str) {
-    app.settings_dialog.integrations.confirmations.remove(id);
+pub(super) fn cancel_confirm(app: &mut App, id: &str, tx: &mut Tx) {
+    let Some(confirm) = app.settings_dialog.integrations.confirmations.remove(id) else {
+        return;
+    };
+    let return_key = match confirm.action {
+        ConfirmAction::Replace(_) => update_key(id),
+        ConfirmAction::Remove => remove_key(id),
+    };
+    tx.focus_when_shown(return_key, focus_ring(tx));
 }
 
-pub(super) fn accept_confirm(app: &mut App, id: String) {
+pub(super) fn accept_confirm(app: &mut App, id: String, tx: &Tx) {
     let Some(confirm) = app.settings_dialog.integrations.confirmations.remove(&id) else {
         return;
     };
     match confirm.action {
-        ConfirmAction::Replace(entry) => install_entry(app, *entry),
-        ConfirmAction::Remove => remove_entry(app, id),
+        ConfirmAction::Replace(entry) => update_entry(app, *entry, tx),
+        ConfirmAction::Remove => remove_entry(app, id, tx),
     }
 }
 
-fn remove_entry(app: &mut App, id: String) {
+fn remove_entry(app: &mut App, id: String, tx: &Tx) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         return;
     };
+    let index = installed::ordered_ids(&app.settings_dialog.integrations)
+        .iter()
+        .position(|existing| existing == &id);
     let target = id.clone();
-    probe::run_mutation(app, id, move || integration_catalog::remove(&root, &target));
+    let focus = MutationFocus {
+        target: MutationOutcomeFocus::AfterRemove {
+            id: id.clone(),
+            index,
+        },
+        ring: focus_ring(tx),
+    };
+    probe::run_mutation(app, id, Some(focus), move || {
+        integration_catalog::remove(&root, &target)
+    });
 }
 
 pub(super) fn reload_providers(app: &mut App) {

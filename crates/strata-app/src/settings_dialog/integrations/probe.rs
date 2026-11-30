@@ -5,14 +5,18 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use rune::Pixels;
+use rune::{Pixels, Tx};
 use strata_core::i18n::tr;
 use strata_desktop::services::{
     integration_catalog::{self, Entry, Installation, RequirementResult, Status},
     package_manager::PackageManager,
 };
 
-use super::{CatalogRow, ManualRow, reload_providers};
+use super::{
+    CatalogRow, IntegrationsState, ManualRow, MutationFocus, MutationOutcomeFocus, PendingFocus,
+    REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers, remove_key,
+    update_key,
+};
 use crate::{App, settings_dialog::PageId, slots::WeakLater};
 
 struct DecodedIcon {
@@ -59,7 +63,7 @@ struct ScanPayload {
     manager: Option<PackageManager>,
 }
 
-pub(super) fn start_scan(app: &mut App) {
+pub(super) fn start_scan(app: &mut App) -> u64 {
     let state = &mut app.settings_dialog.integrations;
     let generation = state.next_scan_generation();
     let active_scan = Arc::clone(&state.active_scan);
@@ -82,8 +86,9 @@ pub(super) fn start_scan(app: &mut App) {
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, _| apply_scan(app, generation, payload));
+        later.then(move |app, tx| apply_scan(app, generation, payload, tx));
     });
+    generation
 }
 
 fn scan_blocking(
@@ -128,7 +133,7 @@ fn scan_blocking(
     }
 }
 
-fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload) -> bool {
+fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx) -> bool {
     if !app.settings_dialog.is_open() {
         return false;
     }
@@ -177,6 +182,7 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload) -> bool {
         let checker = Arc::clone(&state.source.check);
         spawn_requirement_check(handle, checker, unchecked);
     }
+    restore_focus_after_scan(app, generation, tx);
     true
 }
 
@@ -231,9 +237,16 @@ fn apply_requirements(
     true
 }
 
+struct MutationResult {
+    id: String,
+    token: u64,
+    outcome: Option<Result<(), String>>,
+}
+
 pub(super) fn run_mutation(
     app: &mut App,
     id: String,
+    focus: Option<MutationFocus>,
     work: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) {
     let state = &mut app.settings_dialog.integrations;
@@ -241,6 +254,14 @@ pub(super) fn run_mutation(
     state.busy.insert(id.clone(), token);
     state.row_messages.remove(&id);
     state.confirmations.remove(&id);
+    if let Some(focus) = focus {
+        state.pending_focus = Some(PendingFocus {
+            token,
+            target: focus.target,
+            ring: focus.ring,
+            await_scan: None,
+        });
+    }
     let weak = state.later.downgrade();
 
     glib::MainContext::default().spawn_local(async move {
@@ -248,49 +269,156 @@ pub(super) fn run_mutation(
         let Some(later) = weak.upgrade() else {
             return;
         };
-        later.then(move |app, _| finish_mutation(app, id, token, outcome));
+        let result = MutationResult { id, token, outcome };
+        later.then(move |app, tx| finish_mutation(app, result, tx));
     });
 }
 
-fn finish_mutation(
-    app: &mut App,
-    id: String,
-    token: u64,
-    outcome: Option<Result<(), String>>,
-) -> bool {
+fn finish_mutation(app: &mut App, result: MutationResult, tx: &mut Tx) -> bool {
+    let MutationResult { id, token, outcome } = result;
     let owned = app.settings_dialog.integrations.busy.get(&id).copied() == Some(token);
     if owned {
         app.settings_dialog.integrations.busy.remove(&id);
     }
     let show_in_page =
         app.settings_dialog.is_open() && app.settings_dialog.page == PageId::Integrations;
-    match outcome {
-        Some(Ok(())) => {
-            reload_providers(app);
-            if show_in_page {
-                start_scan(app);
+    if matches!(outcome, Some(Ok(()))) {
+        reload_providers(app);
+        if show_in_page {
+            let scan_gen = start_scan(app);
+            if let Some(pending) = app.settings_dialog.integrations.pending_focus.as_mut()
+                && pending.token == token
+            {
+                pending.await_scan = Some(scan_gen);
             }
-            owned || show_in_page
+        } else {
+            clear_pending_for_token(app, token);
         }
+        return owned || show_in_page;
+    }
+    if !app.settings_dialog.is_open() || !owned {
+        clear_pending_for_token(app, token);
+        return false;
+    }
+    let message = match outcome {
         Some(Err(error)) => {
-            if !app.settings_dialog.is_open() || !owned {
-                return false;
-            }
-            app.settings_dialog.integrations.row_messages.insert(
-                id,
-                rust_i18n::t!("The change failed: %{error}", error = error).into_owned(),
-            );
-            true
+            rust_i18n::t!("The change failed: %{error}", error = error).into_owned()
         }
-        None => {
-            if !app.settings_dialog.is_open() || !owned {
-                return false;
+        _ => tr("The change failed."),
+    };
+    app.settings_dialog
+        .integrations
+        .row_messages
+        .insert(id, message);
+    restore_focus_after_error(app, token, tx);
+    true
+}
+
+fn clear_pending_for_token(app: &mut App, token: u64) {
+    let _ = app
+        .settings_dialog
+        .integrations
+        .pending_focus
+        .take_if(|pending| pending.token == token);
+}
+
+fn should_restore_focus(app: &App, id: &str, tx: &Tx) -> bool {
+    if !app.settings_dialog.is_open() || app.settings_dialog.page != PageId::Integrations {
+        return false;
+    }
+    let Some(focused) = tx.focused() else {
+        return true;
+    };
+    focused == PageId::Integrations.nav_key()
+        || focused == enabled_key(id)
+        || focused == install_key(id)
+        || focused == update_key(id)
+        || focused == remove_key(id)
+        || focused == confirm_key(id)
+}
+
+fn restore_focus_after_error(app: &mut App, token: u64, tx: &mut Tx) {
+    let Some(pending) = app
+        .settings_dialog
+        .integrations
+        .pending_focus
+        .take_if(|pending| pending.token == token)
+    else {
+        return;
+    };
+    if should_restore_focus(app, pending.target.id(), tx) {
+        tx.focus_when_shown(pending.target.error_key(), pending.ring);
+    }
+}
+
+fn restore_focus_after_scan(app: &mut App, generation: u64, tx: &mut Tx) {
+    let Some(pending) = app
+        .settings_dialog
+        .integrations
+        .pending_focus
+        .take_if(|pending| {
+            pending
+                .await_scan
+                .is_some_and(|needed| needed <= generation)
+        })
+    else {
+        return;
+    };
+    if !should_restore_focus(app, pending.target.id(), tx) {
+        return;
+    }
+    let key = resolve_post_scan_focus(&app.settings_dialog.integrations, &pending.target);
+    tx.focus_when_shown(key, pending.ring);
+}
+
+fn resolve_post_scan_focus(state: &IntegrationsState, target: &MutationOutcomeFocus) -> String {
+    match target {
+        MutationOutcomeFocus::RowEnabled { id, .. } => {
+            if is_installed_unlocked(state, id) {
+                enabled_key(id)
+            } else {
+                visible_install_key(state, id).unwrap_or_else(|| REFRESH_KEY.to_owned())
             }
-            app.settings_dialog
-                .integrations
-                .row_messages
-                .insert(id, tr("The change failed."));
-            true
+        }
+        MutationOutcomeFocus::AfterRemove { id, index } => {
+            nearest_unlocked_installed(state, index.unwrap_or(0))
+                .or_else(|| visible_install_key(state, id))
+                .unwrap_or_else(|| REFRESH_KEY.to_owned())
         }
     }
+}
+
+fn is_installed_unlocked(state: &IntegrationsState, id: &str) -> bool {
+    if state.busy.contains_key(id) || state.confirmations.contains_key(id) {
+        return false;
+    }
+    state
+        .rows
+        .iter()
+        .any(|row| row.entry.id == id && row.status != Status::NotInstalled)
+        || state.manual.iter().any(|row| row.installation.id == id)
+}
+
+fn nearest_unlocked_installed(state: &IntegrationsState, preferred: usize) -> Option<String> {
+    let ordered = installed::ordered_ids(state);
+    let unlocked =
+        |id: &String| !state.busy.contains_key(id) && !state.confirmations.contains_key(id);
+    let start = preferred.min(ordered.len());
+    ordered[start..]
+        .iter()
+        .find(|id| unlocked(id))
+        .or_else(|| ordered[..start].iter().rev().find(|id| unlocked(id)))
+        .map(|id| enabled_key(id))
+}
+
+fn visible_install_key(state: &IntegrationsState, id: &str) -> Option<String> {
+    if state.busy.contains_key(id) {
+        return None;
+    }
+    let visible = state.rows.iter().any(|row| {
+        row.entry.id == id
+            && row.status == Status::NotInstalled
+            && state.category.is_none_or(|cat| row.entry.category == cat)
+    });
+    visible.then(|| install_key(id))
 }

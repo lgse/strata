@@ -193,7 +193,7 @@ impl PageId {
         }
     }
 
-    fn nav_key(self) -> String {
+    pub(super) fn nav_key(self) -> String {
         format!("settings-nav-{}", self.key())
     }
 }
@@ -205,7 +205,6 @@ fn entry_shown(entry: &NavEntry) -> bool {
 pub(crate) struct SettingsDialog {
     open: bool,
     page: PageId,
-    opened_page: PageId,
     open_choice: Option<&'static str>,
     search_popover_open: bool,
     search: SettingsSearchState,
@@ -297,7 +296,6 @@ impl SettingsDialog {
         Self {
             open: false,
             page: PageId::General,
-            opened_page: PageId::General,
             open_choice: None,
             search_popover_open: false,
             search: SettingsSearchState::new(),
@@ -366,6 +364,9 @@ impl SettingsDialog {
             self.choice_bar.release();
             self.exclusions.release_bar();
             self.keyboard.end_capture();
+            if page != PageId::Integrations {
+                self.integrations.clear_pending_focus();
+            }
         }
     }
 
@@ -469,7 +470,6 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.open = true;
     state.open_choice = None;
     state.search_popover_open = false;
-    state.opened_page = state.page;
     let nav_key = state.page.nav_key();
     let on_actions = state.page == PageId::Actions;
     let on_integrations = state.page == PageId::Integrations;
@@ -919,7 +919,7 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
         .on_press_tx(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
-    if entry.id == app.settings_dialog.opened_page {
+    if entry.id == app.settings_dialog.page {
         btn = btn.autofocus();
     }
     buttons::on_return(entry.id.nav_key(), btn)
@@ -995,6 +995,7 @@ fn nav_badge_dot(kit: &rune_kit::Kit, page_key: &str) -> El {
 
 fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
     app.settings_dialog.search_popover_open = false;
+    app.settings_dialog.integrations.clear_pending_focus();
     let tenxer_mode = shell::preferences(app).tenxer_mode;
     if app.settings_dialog.select_page(page, tenxer_mode) {
         tx.scroll_to_instant(controls::PAGE_SCROLL, 0.0, 0.0);
