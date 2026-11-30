@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use rune::{El, Tx};
 use strata_components::{
@@ -55,8 +55,8 @@ pub(crate) struct Palette {
     session: Session,
     /// The palette's generation of the query the field holds, for the answers.
     asked: u64,
-    /// Where it searches, read as it opens ([`roots`]).
-    roots: Vec<PathBuf>,
+    /// Where and how global search runs, snapshotted as Ctrl+K opens ([`search::Snapshot`]).
+    search: search::Snapshot,
     /// Each result shown, by its id: its path.
     found: HashMap<String, SearchItem>,
     /// The result's menu ([`menu`]).
@@ -108,7 +108,7 @@ impl Part for Palette {
             state: PaletteState::new(),
             session: Session::default(),
             asked: 0,
-            roots: Vec::new(),
+            search: search::Snapshot::default(),
             found: HashMap::new(),
             menu: ContextMenuState::default(),
             ids: setup.ids.clone(),
@@ -246,9 +246,9 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
             return Outcome::Declined;
         }
         leave_location_edit(app, tx);
-        app.palette.roots = roots::global_search_roots();
+        app.palette.search = search::Snapshot::capture(app);
     }
-    let mode = search::mode(&app.palette.roots);
+    let mode = search::mode(app.palette.search.roots());
     let polled = app.palette.state.toggle(mode);
     route(app, polled, tx);
     Outcome::Ran

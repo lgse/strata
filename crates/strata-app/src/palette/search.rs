@@ -13,7 +13,7 @@ use strata_desktop::keys::{
     bindings::{DOWN, OPEN_CONTAINING_FOLDER, UP},
     shown,
 };
-use strata_fs::services::SearchItem;
+use strata_fs::services::{SearchItem, SearchLimits};
 use strata_kit::icons::IconName;
 
 use crate::{
@@ -88,21 +88,45 @@ pub(super) fn hints() -> Vec<Hint> {
     ]
 }
 
-/// What the index reads: the roots, hidden entries as the browser shows them, the exclusions.
-fn input(app: &App) -> Input {
-    Input {
-        scope: Scope::Trees {
-            roots: app.palette.roots.clone(),
-            exclusions: shell::preferences(app).search_exclusions.clone(),
-        },
-        show_hidden: app.browser.preferences().show_hidden,
+/// Search scope, visibility, and limits snapshotted when Ctrl+K opens.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Snapshot {
+    roots: Vec<PathBuf>,
+    exclusions: Vec<String>,
+    show_hidden: bool,
+    limits: SearchLimits,
+}
+
+impl Snapshot {
+    pub(super) fn capture(app: &App) -> Self {
+        let preferences = shell::preferences(app);
+        Self {
+            roots: super::roots::global_search_roots(),
+            exclusions: preferences.search_exclusions.clone(),
+            show_hidden: app.browser.preferences().show_hidden,
+            limits: limits(preferences),
+        }
+    }
+
+    pub(super) fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    fn input(&self) -> Input {
+        Input {
+            scope: Scope::Trees {
+                roots: self.roots.clone(),
+                exclusions: self.exclusions.clone(),
+            },
+            show_hidden: self.show_hidden,
+        }
     }
 }
 
 pub(super) fn asked(app: &mut App, query: &PaletteQuery) {
     app.palette.asked = query.generation;
-    let input = input(app);
-    let limits = limits(shell::preferences(app));
+    let input = app.palette.search.input();
+    let limits = app.palette.search.limits;
     let later = app.palette.later.clone();
     let deliver = move |batch: Batch| {
         later.then(move |app: &mut App, tx: &mut Tx| delivered(app, batch, tx));
