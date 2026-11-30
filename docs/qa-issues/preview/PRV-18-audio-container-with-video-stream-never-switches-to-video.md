@@ -1,7 +1,7 @@
 ---
 id: PRV-18
 title: "Audio-typed container carrying a real video stream never switches to the Video view"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -48,3 +48,10 @@ Media containers classified with an audio extension or MIME type (such as `.ogg`
 1. Do not force `media.audio_only = true` for container formats that can legally carry video tracks (such as `.ogg`/`.oga`/`audio/ogg`, `.mp4`/`.m4a`, `.webm`/`.mka`), or let the sandboxed media decoder report non-attached-picture video streams (`header.width > 0`) in `Event::Prepared`.
 2. When `Event::Prepared(header)` arrives with `header.width > 0` for a `MediaKind::Audio` viewer in `crates/strata-app/src/preview/media/mod.rs`, promote the viewer to `MediaKind::Video`, clear audio-only spectrum/artwork state, and start video details loading.
 3. Add a unit/integration test using an Ogg Theora `.ogg` fixture asserting the viewer promotes from Audio to Video upon prepare.
+
+## Resolution
+
+- Kept `audio_only = true` (`ProbeMode::SkipArtwork`) on initial audio-classified probes so static attached cover art (`attached_pic == 1`) continues to be ignored while real non-attached-picture video streams (`header.width > 0`) are probed and decoded.
+- Added `MediaState::promote_to_video` (and tracked `kind` in `Shown`) in `crates/strata-components/src/media_player/state.rs` to switch an audio-classified clip to `MediaKind::Video` without resetting playback, clearing audio-only artwork, tags, disc offset, and spectrum state and preparing video details/storyboard state.
+- Added `Stream::promote_to_video` and promotion handling in `crates/strata-app/src/preview/media/mod.rs` when `Event::Prepared` reports a video track on a `Family::Audio` viewer: switches `family` to `Family::Video`, cancels/drops audio details and spectrum state, clears `audio_only` and PCM history on the stream, restores cached storyboard if present, starts video metadata/chapters loading, refreshes the listing position, and transfers keyboard focus to the video frame if the audio root was focused.
+- Added unit and offscreen tests covering Ogg Theora video decoding vs Ogg Vorbis embedded cover art (`crates/strata-preview/src/sandbox_helper/media/tests/audio.rs`), component promotion (`crates/strata-components/src/media_player/tests.rs`), and end-to-end preview promotion vs pure-audio retention (`crates/strata-app/src/preview/tests/media_promotion.rs`).

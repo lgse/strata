@@ -315,6 +315,12 @@ impl Stream {
         self.history.get_or_insert_with(PcmHistory::default);
     }
 
+    /// Clears audio-only decode and PCM-history state after discovering a real video track.
+    pub(super) fn promote_to_video(&mut self) {
+        self.source.audio_only = false;
+        self.history = None;
+    }
+
     pub(super) fn played_samples(&self, window: &mut [f32]) -> bool {
         if !self.playing || !self.first_frame {
             return false;

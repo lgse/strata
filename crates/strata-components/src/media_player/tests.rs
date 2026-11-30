@@ -1148,3 +1148,83 @@ fn video_chapters_sort_mount_ticks_after_zero_and_omit_empty_bubble_titles() {
     assert!(rt.state.media.chapters().is_empty());
     assert!(!has_ticks(&rt));
 }
+
+#[test]
+fn promote_to_video_switches_audio_view_clears_audio_state_and_requests_storyboard() {
+    let mut rt = host::mount();
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Audio,
+        name: "theora.ogg".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_tags(AudioTags {
+        title: Some("Track".into()),
+        artist: Some("Artist".into()),
+        ..AudioTags::default()
+    });
+    rt.state.media.set_art(Some(Art {
+        id: 7,
+        pixels: rune::Pixels::new(),
+        size: [64, 64],
+    }));
+    rt.state.media.set_details(Details::Failed);
+    rt.state.clock.play_now();
+    rt.invalidate();
+    for _ in 0..20 {
+        rt.frame(host::DT);
+    }
+
+    let has_key = |rt: &rune::Runtime<host::Host>, key: &str| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    };
+    assert!(has_key(&rt, "media-art-7"), "audio artwork mounts first");
+    assert!(!has_key(&rt, "media-frame"), "video frame not mounted yet");
+
+    rt.state.media.promote_to_video();
+    assert_eq!(rt.state.media.clip().kind, MediaKind::Video);
+    assert!(rt.state.media.art().is_none());
+    assert_eq!(rt.state.media.tags(), &AudioTags::default());
+    assert_eq!(rt.state.media.disc_offset(), audio::DISC_TUCKED);
+    assert!(matches!(rt.state.media.details(), Details::Loading));
+    assert!(
+        rt.state.media.stale(),
+        "promotion marks the view stale so the player rebuilds into the video layout"
+    );
+    assert!(
+        rt.state.media.playing(),
+        "promotion preserves live playback state"
+    );
+
+    // Do not call `rt.invalidate()`: `tick()` must detect `stale()` from the kind change.
+    for _ in 0..20 {
+        rt.frame(host::DT);
+    }
+    assert!(
+        has_key(&rt, "media-frame"),
+        "promoted player mounts video frame"
+    );
+    assert!(!has_key(&rt, "media-art-7"));
+    assert!(!has_key(&rt, "media-spectrum"));
+
+    // First video frame after promotion requests a storyboard.
+    let (mut promoted, clock) = playing(MediaKind::Audio);
+    promoted.promote_to_video();
+    promoted.drain_intents();
+    promoted.set_frame(Some([64, 48]));
+    sync(&mut promoted, &clock);
+    assert!(
+        promoted
+            .drain_intents()
+            .contains(&MediaIntent::StoryboardWanted),
+        "first video frame after promotion requests storyboard"
+    );
+
+    // Non-audio kinds ignore promote_to_video.
+    let mut anim = MediaState::new(Clip {
+        kind: MediaKind::Animation,
+        name: "loop.gif".into(),
+        ..Clip::default()
+    });
+    anim.promote_to_video();
+    assert_eq!(anim.clip().kind, MediaKind::Animation);
+}
