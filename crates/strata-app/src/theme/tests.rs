@@ -889,6 +889,7 @@ fn build_look_applies_text_scale_and_sanitizes_invalid_factors() {
             let ctx = |text_scale| LookContext {
                 transparency: shell::transparency(host.app()),
                 animations_allowed: true,
+                system_reduced_motion: false,
                 window_active: true,
                 text_scale,
                 preview: None,
@@ -1046,6 +1047,7 @@ fn rune_text_scale_env_preset_applies_on_first_frame() {
                 LookContext {
                     transparency: shell::transparency(host.app()),
                     animations_allowed: true,
+                    system_reduced_motion: false,
                     window_active: true,
                     text_scale: 1.25,
                     preview: None,
@@ -1062,6 +1064,249 @@ fn rune_text_scale_env_preset_applies_on_first_frame() {
             host.turn();
             assert_eq!(shell::text_scale(host.app()), 1.25);
             assert_eq!(host.app().look.kit.ty.ui.size, expected.kit.ty.ui.size);
+        },
+    );
+}
+
+#[test]
+fn build_look_combines_desktop_motion_saved_reduce_motion_and_override() {
+    with_empty_gnome_schemas(
+        "build_look_combines_desktop_motion_saved_reduce_motion_and_override",
+        "mode = \"theme\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let appearance = shell::themes(host.app()).system_appearance().clone();
+            let transparency = shell::transparency(host.app());
+
+            let cases = [
+                // (host_allowed, portal_reduced, gnome_anim, saved_reduced, override_opt, expected)
+                (true, false, true, false, None, true),
+                (true, true, true, false, None, false),
+                (true, false, false, false, None, false),
+                (true, false, true, true, None, false),
+                (false, false, true, false, None, false),
+                (false, true, false, true, Some(true), true),
+                (true, false, true, false, Some(false), false),
+            ];
+
+            for (allowed, reduced, gnome_anim, saved_reduced, override_opt, expected) in cases {
+                appearance.set_gnome_animations(gnome_anim);
+                host.app_mut()
+                    .window
+                    .themes_mut()
+                    .override_animations(override_opt);
+                let prefs = Preferences {
+                    reduce_motion: saved_reduced,
+                    ..Preferences::default()
+                };
+                let look = shell::themes(host.app()).build_look(
+                    &prefs,
+                    LookContext {
+                        transparency,
+                        animations_allowed: allowed,
+                        system_reduced_motion: reduced,
+                        window_active: true,
+                        text_scale: 1.0,
+                        preview: None,
+                    },
+                );
+                assert_eq!(
+                    look.animations, expected,
+                    "allowed={allowed} reduced={reduced} gnome_anim={gnome_anim} saved_reduced={saved_reduced} override={override_opt:?}"
+                );
+            }
+        },
+    );
+}
+
+fn gnome_animation_settings() -> Option<gio::Settings> {
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .filter(|schema| schema.has_key("enable-animations"))
+        .map(|schema| gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None))
+}
+
+fn set_desktop_animations(
+    gnome: Option<&gio::Settings>,
+    appearance: &SystemAppearance,
+    enabled: bool,
+) {
+    match gnome {
+        Some(settings) => settings
+            .set_boolean("enable-animations", enabled)
+            .expect("set enable-animations"),
+        None => appearance.set_gnome_animations(enabled),
+    }
+}
+
+fn assert_hosts_animations(hosts: &mut [&mut Offscreen], expected_animations: bool, context: &str) {
+    for host in hosts {
+        assert!(
+            host.run_until(PATIENCE, |h| {
+                h.app().look.animations == expected_animations
+                    && h.runtime_ref().reduced_motion == !expected_animations
+            }),
+            "{context}: look.animations={} reduced_motion={}",
+            host.app().look.animations,
+            host.runtime_ref().reduced_motion
+        );
+    }
+}
+
+#[test]
+fn desktop_enable_animations_updates_look_live_across_browser_and_chooser_windows() {
+    in_own_process(
+        &format!(
+            "{MODULE}::desktop_enable_animations_updates_look_live_across_browser_and_chooser_windows"
+        ),
+        &[("GSETTINGS_BACKEND", OsStr::new("memory"))],
+        || {
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            fs::write(&path, "mode = \"theme\"\ntheme = \"onedark-dark\"\n")
+                .expect("write settings");
+
+            let gnome = gnome_animation_settings();
+            if let Some(settings) = &gnome {
+                settings
+                    .set_boolean("enable-animations", false)
+                    .expect("disable initial GNOME animations");
+            }
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut browser = Offscreen::new(ui, startup::load_settings());
+            let mut chooser = chooser_host(ui, shell::share_settings(browser.app()));
+            let appearance = shell::themes(browser.app()).system_appearance().clone();
+
+            if gnome.is_some() {
+                assert!(
+                    !browser.app().look.animations && !chooser.app().look.animations,
+                    "startup enable-animations = false disables Look.animations before frame 0"
+                );
+            } else {
+                appearance.set_gnome_animations(false);
+            }
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                false,
+                "enable-animations = false disables animations live",
+            );
+
+            // Re-enabling desktop animations restores Look.animations while saved.reduce_motion is false.
+            set_desktop_animations(gnome.as_ref(), &appearance, true);
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                true,
+                "enable-animations = true restores animations live",
+            );
+
+            // Disabling desktop animations again turns Look.animations off live in non-system theme mode.
+            set_desktop_animations(gnome.as_ref(), &appearance, false);
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                false,
+                "toggling enable-animations back to false disables animations live",
+            );
+
+            // Strata's own saved.reduce_motion keeps Look.animations off even when desktop animations re-enable.
+            browser.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| s.reduce_motion = true);
+                shell::follow_look_tx(app, tx);
+            });
+            set_desktop_animations(gnome.as_ref(), &appearance, true);
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                false,
+                "saved.reduce_motion = true keeps animations disabled",
+            );
+
+            // Explicit QA/test override takes precedence over both desktop and saved preferences.
+            set_desktop_animations(gnome.as_ref(), &appearance, false);
+            shell::set_animations_allowed(browser.app_mut(), true);
+            assert!(browser.run_until(PATIENCE, |h| {
+                h.app().look.animations && !h.runtime_ref().reduced_motion
+            }));
+        },
+    );
+}
+
+#[test]
+fn portal_reduced_motion_updates_look_live_across_browser_and_chooser_and_respects_overrides() {
+    with_empty_gnome_schemas(
+        "portal_reduced_motion_updates_look_live_across_browser_and_chooser_and_respects_overrides",
+        "mode = \"theme\"\ntheme = \"onedark-dark\"\n",
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut browser = Offscreen::new(ui, startup::load_settings());
+            let mut chooser = chooser_host(ui, shell::share_settings(browser.app()));
+
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                true,
+                "animations start enabled when desktop and saved preferences allow motion",
+            );
+
+            // XDG portal reduced-motion = 1 (via Rune Cx::system_reduced_motion) disables Look.animations live.
+            for host in [&mut browser, &mut chooser] {
+                host.runtime().set_system_reduced_motion(true);
+            }
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                false,
+                "portal reduced-motion = 1 disables Look.animations live",
+            );
+
+            // Unrelated preference rebuilds preserve reduced-motion Look.animations = false.
+            browser.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| s.text_size = TextSize::new(16));
+                shell::follow_look_tx(app, tx);
+            });
+            assert!(!browser.app().look.animations);
+
+            // Resetting portal reduced-motion = 0 restores Look.animations live across both windows.
+            for host in [&mut browser, &mut chooser] {
+                host.runtime().set_system_reduced_motion(false);
+            }
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                true,
+                "portal reduced-motion = 0 restores Look.animations live",
+            );
+
+            // Strata's saved.reduce_motion = true stays disabled even after portal toggles back to 0.
+            browser.runtime().update(|app, tx| {
+                shell::saved(app).change(|s| s.reduce_motion = true);
+                shell::follow_look_tx(app, tx);
+            });
+            browser.runtime().set_system_reduced_motion(true);
+            browser.turn();
+            browser.runtime().set_system_reduced_motion(false);
+            assert_hosts_animations(
+                &mut [&mut browser, &mut chooser],
+                false,
+                "saved.reduce_motion = true overrides portal reduced-motion = 0",
+            );
+
+            // Explicit animations_override takes precedence over portal reduced-motion and saved.reduce_motion.
+            browser.runtime().set_system_reduced_motion(true);
+            shell::set_animations_allowed(browser.app_mut(), true);
+            assert!(browser.run_until(PATIENCE, |h| h.app().look.animations));
+
+            // Clearing the override returns Look.animations to false under reduced motion.
+            browser.runtime().update(|app, tx| {
+                app.window.themes_mut().override_animations(None);
+                shell::follow_look_tx(app, tx);
+            });
+            assert!(!browser.app().look.animations);
+
+            // Host without_animations keeps Look.animations = false even with desktop motion enabled.
+            #[cfg(feature = "qa")]
+            {
+                let mut quiet = Offscreen::new(ui, startup::load_settings()).without_animations();
+                quiet.turn();
+                assert!(!quiet.app().look.animations);
+            }
         },
     );
 }
