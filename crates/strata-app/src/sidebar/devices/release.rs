@@ -184,6 +184,7 @@ pub(super) fn register_sidebar(app: &App) -> SidebarWatch {
 
 /// Queues a device sidebar refresh on every live window in the process.
 pub(super) fn refresh_all_sidebars() {
+    super::bump_generation();
     let mut seen_windows = HashSet::new();
     let laters: Vec<Later<App>> = WATCHES.with(|watches| {
         watches
@@ -196,8 +197,10 @@ pub(super) fn refresh_all_sidebars() {
     });
     for later in laters {
         later.then(|app: &mut App, tx: &mut Tx| {
-            super::refresh(app, Some(tx));
-            true
+            if !app.sidebar.started {
+                return false;
+            }
+            super::refresh_if_stale(app, Some(tx))
         });
     }
 }

@@ -78,6 +78,47 @@ pub(super) fn release_action(
     }
 }
 
+#[cfg(test)]
+type TestListing = Rc<dyn Fn(bool) -> Vec<Vec<Seen>>>;
+
+thread_local! {
+    /// Monotonic counter bumped whenever global device state (`VolumeMonitor`, async probe caches,
+    /// or cross-tab release/unlock updates) changes so parked tabs refresh lazily on activation.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+    #[cfg(test)]
+    static TEST_LISTING: std::cell::RefCell<Option<TestListing>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn bump_generation() {
+    GENERATION.with(|generation| {
+        generation.set(generation.get().wrapping_add(1));
+    });
+}
+
+fn current_generation() -> u64 {
+    GENERATION.with(Cell::get)
+}
+
+fn read_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+    if cfg!(test) {
+        test_listing(local_only)
+    } else {
+        Some(listing::read(local_only))
+    }
+}
+
+#[cfg(test)]
+fn test_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+    let reader = TEST_LISTING.with(|slot| slot.borrow().clone());
+    reader.map(|read| read(local_only))
+}
+
+#[cfg(not(test))]
+fn test_listing(_local_only: bool) -> Option<Vec<Vec<Seen>>> {
+    None
+}
+
 /// What DEVICES shows, and what runs on its devices.
 #[derive(Default)]
 pub(super) struct Devices {
@@ -87,6 +128,8 @@ pub(super) struct Devices {
     shown: Vec<Device>,
     /// The mounted rows, with where each opens.
     rows: Vec<places::Row>,
+    /// The global device-state generation last read into `seen`.
+    generation: Option<u64>,
     watch: Option<Watch>,
     sidebar_watch: Option<release::SidebarWatch>,
 }
@@ -210,13 +253,25 @@ pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
     refresh(app, tx);
 }
 
-/// Reads the monitor again. None in this crate's tests: they never list the machine's drives.
+/// Reads the monitor again. In tests, uses an installed synthetic listing source if present and
+/// otherwise keeps seeded rows so tests never list the machine's drives.
 pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
+    let generation = current_generation();
     let local_only = app.browser.is_chooser_mode();
-    if !cfg!(test) {
-        app.sidebar.devices.seen = listing::read(local_only);
+    if let Some(seen) = read_listing(local_only) {
+        app.sidebar.devices.seen = seen;
     }
+    app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
+}
+
+/// Refreshes device rows when global device state changed while this tab was parked.
+pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
+    if app.sidebar.devices.generation == Some(current_generation()) {
+        return false;
+    }
+    refresh(app, tx);
+    true
 }
 
 /// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
@@ -238,6 +293,7 @@ impl Watch {
         let later = later.downgrade();
         let queued = Rc::new(Cell::new(false));
         let heard: Rc<dyn Fn()> = Rc::new(move || {
+            bump_generation();
             if queued.replace(true) {
                 return;
             }
@@ -556,6 +612,22 @@ pub(super) fn disconnect(app: &mut App, id: &str, tx: &mut Tx) {
 /// Whether a browser at `active` is on the device mounted at `root`.
 pub(super) fn leaves(active: &Location, root: &Location) -> bool {
     active == root || active.is_within(root)
+}
+
+#[cfg(test)]
+struct TestListingGuard;
+
+#[cfg(test)]
+impl Drop for TestListingGuard {
+    fn drop(&mut self) {
+        TEST_LISTING.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
+fn install_test_listing(read: impl Fn(bool) -> Vec<Vec<Seen>> + 'static) -> TestListingGuard {
+    TEST_LISTING.with(|slot| *slot.borrow_mut() = Some(Rc::new(read)));
+    TestListingGuard
 }
 
 #[cfg(test)]
