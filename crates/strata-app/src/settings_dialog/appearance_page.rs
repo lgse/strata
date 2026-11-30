@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Align, Color, Cursor, El, LiveRegion, ScrollSpec, Tx, col, el, icon, row, text};
 use strata_components::controls::number_field::NumberField;
 use strata_core::i18n::tr;
 use strata_desktop::settings::{
@@ -22,6 +22,8 @@ use super::controls::{
 use super::slider_field::{SliderField, slider_field_access};
 use super::theme_editor;
 use crate::{App, buttons, shell};
+
+pub(super) const THEME_CATALOG_EMPTY_KEY: &str = "settings-theme-catalog-empty";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ThemeFilter {
@@ -409,7 +411,11 @@ fn custom_theme_row(app: &App, theme: &Theme, (selected, disabled): (bool, bool)
 fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
     let look = &app.look;
     let theme_bar = &app.settings_dialog.theme_bar;
-    let inner = col().w_full().min_w(0.0).pb(look.space.xs).children(cards);
+    let inner = if cards.is_empty() {
+        col().w_full().min_w(0.0).child(theme_catalog_empty(look))
+    } else {
+        col().w_full().min_w(0.0).pb(look.space.xs).children(cards)
+    };
     let viewport = col()
         .key("settings-theme-catalog-scroll")
         .w_full()
@@ -435,6 +441,28 @@ fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
     .clip_soft(radius)
     .fill(card_surface(look))
     .border(1.0, panel_border(look))
+}
+
+fn theme_catalog_empty(look: &Look) -> El {
+    let message = tr("No matching themes");
+    col()
+        .key(THEME_CATALOG_EMPTY_KEY)
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .label(message.clone())
+        .w_full()
+        .min_w(0.0)
+        .px(look.space.lg)
+        .py(look.space.xl)
+        .items_center()
+        .child(
+            text(message)
+                .font(look.kit.ty.ui)
+                .color(look.kit.c.text_muted)
+                .align(Align::Center)
+                .wrap()
+                .a11y_hidden(),
+        )
 }
 
 fn library_toolbar(ctx: PageCtx<'_>) -> El {

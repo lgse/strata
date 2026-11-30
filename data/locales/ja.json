@@ -576,6 +576,7 @@
   "No matching files or folders": "一致するファイルやフォルダーなし",
   "No matching folders": "一致するフォルダーはありません",
   "No matching shortcuts": "一致するショートカットはありません",
+  "No matching themes": "一致するテーマはありません",
   "No password": "パスワードなし",
   "No preview for this selection": "この選択項目はプレビューできません",
   "No previous folder handler was recorded and Nautilus was not detected. Choose another default file manager first, then retry Restore default.": "以前のフォルダーハンドラーが記録されておらず、Nautilus も見つかりませんでした。先に別のファイルマネージャーをデフォルトに設定してから、もう一度「デフォルトに戻す」をお試しください。",

@@ -5,7 +5,10 @@ use serde_json::Value;
 use strata_core::util::{DateDisplay, modified_date_for_seconds};
 use strata_preview::sandbox::MediaPreviewBackend;
 
-use super::{COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog};
+use super::{
+    COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog,
+    appearance_page::THEME_CATALOG_EMPTY_KEY,
+};
 use crate::{
     commands::Holds,
     host::offscreen::Offscreen,
@@ -1393,6 +1396,65 @@ fn save_notice_over_settings_isolates_a11y_and_restores_focus_on_dismiss() {
                     "dismissing save notice restores focus to its Settings opener"
                 );
             }
+        },
+    );
+}
+
+#[test]
+fn theme_catalog_shows_empty_state_when_search_has_no_matches() {
+    fn has_theme_cards(tree: &Value) -> bool {
+        !view::all(tree, &|n| {
+            n["key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("settings-theme-card-"))
+        })
+        .is_empty()
+    }
+    hosted(
+        MODULE,
+        "theme_catalog_shows_empty_state_when_search_has_no_matches",
+        |mut host| {
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-theme");
+
+            let initial = host.tree();
+            assert!(
+                has_theme_cards(&initial),
+                "Theme Library should list bundled theme cards initially"
+            );
+            assert!(
+                view::all(&initial, &|n| n["key"] == THEME_CATALOG_EMPTY_KEY).is_empty(),
+                "empty state must stay hidden while theme cards match"
+            );
+
+            click(&mut host, "settings-theme-search");
+            type_text(&mut host, "zzzzzz");
+
+            let empty_tree = host.tree();
+            assert!(
+                !has_theme_cards(&empty_tree),
+                "unmatched query should hide all theme cards"
+            );
+            let status_nodes = view::all(&empty_tree, &|n| n["key"] == THEME_CATALOG_EMPTY_KEY);
+            assert_eq!(
+                status_nodes.len(),
+                1,
+                "unmatched query should render the Theme Library empty-state status node"
+            );
+            assert_eq!(status_nodes[0]["role"], "status");
+            assert_eq!(view::text(status_nodes[0], "name"), "No matching themes");
+
+            click(&mut host, "settings-theme-search-clear");
+
+            let restored = host.tree();
+            assert!(
+                view::all(&restored, &|n| n["key"] == THEME_CATALOG_EMPTY_KEY).is_empty(),
+                "clearing the search query should remove the empty-state message"
+            );
+            assert!(
+                has_theme_cards(&restored),
+                "clearing the search query should restore theme cards"
+            );
         },
     );
 }
