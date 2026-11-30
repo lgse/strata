@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-11
 title: "New Folder / New File in remote folders uses Naming::NewItem instead of Naming::Single"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -54,3 +54,8 @@ Creating a New Folder or New File inside a remote directory (`smb://`, `sftp://`
   };
   ```
 - Add a unit test in `crates/strata-app/src/rename/tests.rs` verifying that `begin_new_item` with `Naming::NewItem` on an `smb://` or `sftp://` entry flags `a/b` and `docs/` inline with `"Names cannot contain /"` and does not dispatch `place_entry`.
+
+## Resolution
+
+- Clamped `naming` to `Naming::Single` inside `rename::open` (`crates/strata-app/src/rename.rs`) whenever `entry.location.native_path().is_none()`, matching `main`'s `src/ui/collection_edit.rs` so remote (`sftp://`, `smb://`, `admin://`) new items and recovered leftovers validate as single basenames and never dispatch local-only `place_entry`.
+- Added offscreen behavioral tests in `crates/strata-app/src/rename/tests.rs` verifying that `begin_new_item` on `sftp://`, `smb://`, and `admin://` entries flags `a/b` and `docs/` inline with `"Names cannot contain /"`, refuses submission on `Enter` without dispatching `place_entry`, still renames valid single basenames, and preserves typed-path placement (`a/b`, `docs/`) for local new items.

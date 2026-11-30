@@ -221,6 +221,11 @@ fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut 
     let Some(_ended) = (view.editing.begin)(app, (depth, id), tx) else {
         return false;
     };
+    let naming = if entry.location.native_path().is_some() {
+        naming
+    } else {
+        Naming::Single
+    };
     app.rename.editing = Some(Editing {
         depth,
         id,
