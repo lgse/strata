@@ -1207,3 +1207,118 @@ fn window_image_cache_settles_fallback_and_scale_change_through_poll() {
         },
     );
 }
+
+fn settle_async_fallbacks(host: &mut Offscreen) {
+    let settle_until = std::time::Instant::now() + std::time::Duration::from_millis(80);
+    while std::time::Instant::now() < settle_until {
+        host.turn();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn trigger_open(host: &mut Offscreen, location: &Location, times: usize) {
+    let loc = location.clone();
+    host.runtime().update(move |app: &mut App, _: &mut Tx| {
+        for _ in 0..times {
+            super::open_location_at(app, &loc, None);
+        }
+    });
+}
+
+fn write_unassociated_file(folder: &Path) -> Location {
+    let path = folder.join("unassociated.bin");
+    std::fs::write(&path, [0x00_u8, 0x01, 0x02, 0x03]).expect("write unassociated file");
+    let info = gio::File::for_path(&path)
+        .query_info(
+            "standard::content-type",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .expect("unassociated info");
+    let mime = info.content_type().expect("unassociated content type");
+    assert!(
+        gio::AppInfo::default_for_type(&mime, false).is_none(),
+        "test fixture must have no default handler for {mime}"
+    );
+    Location::local(path)
+}
+
+#[test]
+fn fallback_chooser_opens_once_on_double_activation_and_preserves_search_input() {
+    hosted_with_apps(
+        "fallback_chooser_opens_once_on_double_activation_and_preserves_search_input",
+        |mut host, _log| {
+            let folder = fixture();
+            let unassociated = write_unassociated_file(folder.path());
+            open_fixture(&mut host, folder.path());
+
+            // Rapid double activation spawns two fallback reads; only the first may open the chooser.
+            trigger_open(&mut host, &unassociated, 2);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.open),
+                "fallback chooser opened on unassociated file"
+            );
+            settle_async_fallbacks(&mut host);
+            assert_eq!(
+                host.app().open_with.opened,
+                1,
+                "double activation must open the fallback chooser only once"
+            );
+
+            // Typing into the open chooser must not be wiped by another fallback completion.
+            for ch in "beta".chars() {
+                press_key(&mut host, Key::Text(ch.to_string()));
+            }
+            assert_eq!(search_text(&host), "beta");
+            trigger_open(&mut host, &unassociated, 1);
+            settle_async_fallbacks(&mut host);
+            assert!(host.app().open_with.open);
+            assert_eq!(host.app().open_with.opened, 1);
+            assert_eq!(
+                search_text(&host),
+                "beta",
+                "late fallback completion must preserve existing search query"
+            );
+
+            // First Escape clears search; second closes the chooser.
+            press_key(&mut host, Key::Escape);
+            press_key(&mut host, Key::Escape);
+            assert!(!host.app().open_with.open);
+
+            // Hidden window or foreign modal blocks fallback activation.
+            host.runtime()
+                .update(|app, tx| shell::window_shown(app, false, tx));
+            trigger_open(&mut host, &unassociated, 1);
+            settle_async_fallbacks(&mut host);
+            assert!(!host.app().open_with.open);
+            assert_eq!(host.app().open_with.opened, 1);
+            host.runtime()
+                .update(|app, tx| shell::window_shown(app, true, tx));
+
+            host.runtime().update(|app, _| {
+                error_dialog::show(app, error_dialog::Error::new("Busy", "Another dialog"));
+            });
+            while host.turn() {}
+            trigger_open(&mut host, &unassociated, 1);
+            settle_async_fallbacks(&mut host);
+            assert!(!host.app().open_with.open);
+            assert_eq!(host.app().open_with.opened, 1);
+            press_key(&mut host, Key::Escape);
+            assert!(!shell::modal_open(host.app()));
+
+            // Control cases: reopening after closing and explicit Open With still work normally.
+            trigger_open(&mut host, &unassociated, 1);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.open),
+                "fallback chooser reopens after being closed"
+            );
+            assert_eq!(host.app().open_with.opened, 2);
+            press_key(&mut host, Key::Escape);
+            assert!(!host.app().open_with.open);
+
+            open_chooser_for_todo(&mut host, folder.path());
+            assert!(host.app().open_with.open);
+            assert_eq!(host.app().open_with.opened, 3);
+        },
+    );
+}
