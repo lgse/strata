@@ -41,7 +41,7 @@ type BlockingWork<T> = Box<dyn FnOnce() -> Result<T, String> + Send>;
 #[cfg(test)]
 pub(super) struct TestBackend {
     pub(super) portal_status: std::sync::Arc<dyn Fn() -> PortalCheckResult + Send + Sync>,
-    pub(super) portal_apply: std::sync::Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
+    pub(super) portal_apply: std::sync::Arc<dyn Fn(bool) -> Result<bool, String> + Send + Sync>,
     pub(super) udiskie_status:
         std::sync::Arc<dyn Fn() -> Result<UdiskieStatus, String> + Send + Sync>,
     pub(super) udiskie_apply:
@@ -214,7 +214,7 @@ trait IntegrationRow: Sized + Send + 'static {
 }
 
 impl IntegrationRow for PortalPair {
-    type ApplyOutput = ();
+    type ApplyOutput = bool;
 
     fn row(state: &mut DesktopIntegrationState) -> &mut RowState<Self> {
         &mut state.portal
@@ -234,7 +234,7 @@ impl IntegrationRow for PortalPair {
         })
     }
 
-    fn apply_work(state: &DesktopIntegrationState, enable: bool) -> BlockingWork<()> {
+    fn apply_work(state: &DesktopIntegrationState, enable: bool) -> BlockingWork<bool> {
         #[cfg(test)]
         if let Some(hook) = state.backend.as_ref().map(|b| b.portal_apply.clone()) {
             return Box::new(move || hook(enable));
@@ -242,20 +242,26 @@ impl IntegrationRow for PortalPair {
         let _ = state;
         Box::new(move || {
             if enable {
-                portal_setup::install()?;
+                let outcome = portal_setup::install_outcome()?;
                 portal_setup::install_file_manager()?;
+                Ok(outcome.restart_needed)
             } else {
                 portal_setup::uninstall_file_manager()?;
-                portal_setup::uninstall()?;
+                let outcome = portal_setup::uninstall_outcome()?;
+                Ok(outcome.restart_needed)
             }
-            Ok(())
         })
     }
 
-    fn apply_notice(result: Result<(), String>) -> Option<InlineMessage> {
-        result
-            .err()
-            .map(|error| InlineMessage::new(error, MessageKind::ApplyError))
+    fn apply_notice(result: Result<bool, String>) -> Option<InlineMessage> {
+        match result {
+            Ok(true) => Some(InlineMessage::new(
+                tr(portal_setup::PORTAL_RESTART_WARNING),
+                MessageKind::RestartNotice,
+            )),
+            Ok(false) => None,
+            Err(error) => Some(InlineMessage::new(error, MessageKind::ApplyError)),
+        }
     }
 }
 
