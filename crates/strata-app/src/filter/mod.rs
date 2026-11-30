@@ -149,6 +149,8 @@ pub(crate) struct Filter {
     /// Counts the columns the filter opened in, for the bar's key.
     serial: u64,
     edits: u64,
+    /// The `edits` generation of a debounced search queued before `search()` has run.
+    scheduled_edit: Option<u64>,
     debounce: Rc<RefCell<Option<glib::SourceId>>>,
     later: Later<App>,
     ids: Ids,
@@ -407,6 +409,7 @@ fn queried(app: &mut App, text: String, tx: &mut Tx) {
 }
 
 fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
+    app.filter.scheduled_edit = None;
     let (Some(open), true) = (app.filter.open_in.clone(), app.filter.state.is_open()) else {
         return false;
     };
@@ -445,6 +448,13 @@ fn searching(app: &mut App, tx: &mut Tx) {
     open.show_hits(app, HitsUpdate::plain(hits, true), tx);
 }
 
+/// Whether a local search is debouncing, queued to start, or still awaiting/indexing batches.
+pub(super) fn has_pending_search(app: &App) -> bool {
+    app.filter.scheduled_edit.is_some()
+        || app.filter.debounce.borrow().is_some()
+        || app.filter.session.has_pending()
+}
+
 fn schedule(app: &mut App, text: String) {
     if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
         earlier.remove();
@@ -452,6 +462,7 @@ fn schedule(app: &mut App, text: String) {
     app.filter.session.expect(&text);
     app.filter.edits += 1;
     let edit = app.filter.edits;
+    app.filter.scheduled_edit = Some(edit);
     let later = app.filter.later.clone();
     let waiting = app.filter.debounce.clone();
     let source = glib::timeout_add_local_once(DEBOUNCE, move || {
@@ -459,6 +470,7 @@ fn schedule(app: &mut App, text: String) {
         later.then(move |app: &mut App, _: &mut Tx| {
             // Queued before a later edit, or before the filter stopped: not this text's turn.
             if app.filter.edits == edit {
+                app.filter.scheduled_edit = None;
                 search(app, &text);
             }
             false
@@ -472,6 +484,7 @@ fn flush_search(app: &mut App, text: &str, tx: &mut Tx) {
     if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
         earlier.remove();
     }
+    app.filter.scheduled_edit = None;
     app.filter.edits += 1;
     if app.filter.state.shows() == Shows::InPlace {
         apply_in_place(app, text, tx);
@@ -682,6 +695,7 @@ fn stop(app: &mut App) {
     if let Some(waiting) = app.filter.debounce.borrow_mut().take() {
         waiting.remove();
     }
+    app.filter.scheduled_edit = None;
     app.filter.edits += 1;
     app.filter.session.cancel();
     app.filter.items.clear();
@@ -1276,6 +1290,7 @@ impl Part for Filter {
             focus_on_arrival: false,
             serial: 0,
             edits: 0,
+            scheduled_edit: None,
             debounce: Rc::default(),
             later: setup.later.clone(),
             ids: setup.ids.clone(),

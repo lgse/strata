@@ -20,8 +20,8 @@ use strata_desktop::keys::{
 use strata_fs::services::{PathMatcher, PathQuery};
 
 use super::{
-    OpenIn, flush_search, place::Where, prepare_open, result_entry, results, route, shows_in_place,
-    targets,
+    OpenIn, flush_search, has_pending_search, place::Where, prepare_open, result_entry, results,
+    route, shows_in_place, targets,
 };
 use crate::{
     App,
@@ -447,7 +447,7 @@ pub(crate) fn settled_descent_folder(app: &App, at_cursor: bool) -> Option<Optio
         return None;
     }
     let in_place = app.filter.state.shows() == Shows::InPlace;
-    if !in_place && (app.filter.debounce.borrow().is_some() || app.filter.session.has_pending()) {
+    if !in_place && has_pending_search(app) {
         return None;
     }
     let shown = results(app).source;

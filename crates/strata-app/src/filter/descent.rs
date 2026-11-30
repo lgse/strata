@@ -3,7 +3,7 @@
 use rune::Tx;
 use strata_components::filter_bar::filter::Shows;
 
-use super::{OpenIn, bar, place::Where, result_entry, results, route};
+use super::{OpenIn, bar, has_pending_search, place::Where, result_entry, results, route};
 use crate::{App, listing::Column, shell};
 
 /// A lone `/` edit over `before`: where the caret returns when `/` is stripped.
@@ -81,8 +81,7 @@ pub(super) fn finish(app: &mut App, tx: &mut Tx) {
         return;
     }
     let in_place = app.filter.state.shows() == Shows::InPlace;
-    let settled =
-        in_place || (app.filter.debounce.borrow().is_none() && !app.filter.session.has_pending());
+    let settled = in_place || !has_pending_search(app);
     let active = in_place || app.filter.session.is_active();
     let shown = active && app.filter.state.text().trim() == pending.query.trim();
     if !(settled && shown) {

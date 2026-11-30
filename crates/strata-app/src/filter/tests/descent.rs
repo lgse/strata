@@ -9,12 +9,12 @@ use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError, RequestId,
 };
 
-use super::super::{Where, bar, is_open};
+use super::super::{DEBOUNCE, Where, bar, descent, has_pending_search, is_open};
 use crate::{
     App,
     host::offscreen::Offscreen,
     listing::Load,
-    tenxer::{PromptKind, has_pending_filter_descent},
+    tenxer::{PromptKind, finish_filter_descent, has_pending_filter_descent},
     test_support::{
         PATIENCE, fixture,
         remote::{RemoteFileSource, remote_directory_entry, remote_file_entry},
@@ -843,6 +843,135 @@ fn tenxer_f_slash_waits_while_folder_is_loading_then_descends_or_clears() {
                 "LoadFailed must clear pending 10xer descent"
             );
             assert_eq!(host.app().browser().location_at(0), Some(failing));
+        },
+    );
+}
+
+fn open_two_folder_dir(host: &mut Offscreen, place: Where) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(dir.path().join("alpha")).expect("alpha dir");
+    std::fs::create_dir(dir.path().join("beta")).expect("beta dir");
+    host.app().open(Location::local(dir.path()));
+    assert!(
+        host.run_until(PATIENCE, |h| place.listed(h.app(), 0)),
+        "{place:?}: tempdir was not listed"
+    );
+    idle(host);
+    focus_view(host, place);
+    dir
+}
+
+#[test]
+fn tenxer_f_slash_waits_between_debounce_fire_and_queued_search() {
+    hosted_on_with_source_and_settings(
+        (
+            MODULE,
+            "tenxer_f_slash_waits_between_debounce_fire_and_queued_search",
+        ),
+        "columns",
+        "tenxer_mode = true\n".to_owned(),
+        || Rc::new(RemoteFileSource::new()),
+        |mut host| {
+            let dir = open_two_folder_dir(&mut host, Where::Columns);
+            let root = Location::local(dir.path());
+            let beta = Location::local(dir.path().join("beta"));
+
+            // Settle an initial query ("alpha") so results currently hold `alpha/`.
+            press(&mut host, Key::Text("f".to_owned()), Mods::default());
+            type_text(&mut host, "alpha");
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().filter.found.len() == 1),
+                "initial alpha match did not arrive"
+            );
+
+            // Switch to "beta/" so descent is pending while "beta" is debounced.
+            press(&mut host, Key::Command('a'), ctrl());
+            type_fast(&mut host, "beta/");
+            assert!(has_pending_filter_descent(host.app()));
+
+            // Fire the GLib debounce timer without running a Rune frame so `debounce` is None
+            // and `later.then(search("beta"))` is queued before `session.awaiting` is set.
+            std::thread::sleep(DEBOUNCE * 3);
+            while glib::MainContext::default().iteration(false) {}
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert!(app.filter.debounce.borrow().is_none());
+                assert!(!app.filter.session.has_pending());
+                assert!(has_pending_search(app));
+                finish_filter_descent(app, tx);
+            });
+            assert!(
+                has_pending_filter_descent(host.app()),
+                "10xer descent must wait while debounced search is queued to run"
+            );
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(root),
+                "10xer descent must not enter stale alpha match before queued beta search runs"
+            );
+
+            // Once frames drain and the queued beta search finishes, descent enters `beta/`.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location() == Some(beta.clone())
+                        && h.app().tenxer.prompt.kind() == Some(PromptKind::Filter)
+                        && h.app().tenxer.prompt.text().is_empty()
+                }),
+                "10xer descent should enter beta once queued search finishes"
+            );
+        },
+    );
+}
+
+#[test]
+fn ctrl_f_slash_waits_between_debounce_fire_and_queued_search() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_f_slash_waits_between_debounce_fire_and_queued_search",
+        |mut host| {
+            let dir = open_two_folder_dir(&mut host, Where::Columns);
+            let root = Location::local(dir.path());
+            let beta = Location::local(dir.path().join("beta"));
+
+            // Settle an initial query ("alpha") so the local session is already active.
+            press(&mut host, Key::Text("f".to_owned()), ctrl());
+            type_text(&mut host, "alpha");
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().filter.found.len() == 1),
+                "initial alpha match did not arrive"
+            );
+
+            // Replace with "beta/" so descent is pending while "beta" is debounced.
+            press(&mut host, Key::Command('a'), ctrl());
+            type_fast(&mut host, "beta/");
+            assert!(host.app().filter.descent.is_some());
+
+            // Fire the GLib debounce timer without running a Rune frame.
+            std::thread::sleep(DEBOUNCE * 3);
+            while glib::MainContext::default().iteration(false) {}
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert!(app.filter.debounce.borrow().is_none());
+                assert!(!app.filter.session.has_pending());
+                assert!(has_pending_search(app));
+                descent::finish(app, tx);
+            });
+            assert!(
+                host.app().filter.descent.is_some(),
+                "Ctrl+F descent must not be dropped while debounced search is queued to run"
+            );
+            assert_eq!(host.app().browser().active_location(), Some(root));
+
+            // Once frames drain and the queued beta search finishes, descent enters `beta/`.
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().location_at(0) == Some(beta.clone())
+                        && Where::Columns.listed(h.app(), 0)
+                        && field(h) == Some((String::new(), true))
+                }),
+                "Ctrl+F descent should enter beta once queued search finishes"
+            );
         },
     );
 }
