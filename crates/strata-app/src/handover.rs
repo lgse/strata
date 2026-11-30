@@ -67,9 +67,9 @@ impl Kept {
         self.0
     }
 
-    /// Starts keeping the cursor of `marks`, [`kept_neighbour`]'s, or nothing.
-    pub(crate) fn keep(&mut self, marks: Option<&Marks>) {
-        self.0 = marks.and_then(|marks| marks.cursor);
+    /// Starts keeping the cursor of `marks` ([`kept_neighbour`]'s).
+    pub(crate) fn keep(&mut self, marks: &Marks) {
+        self.0 = marks.cursor;
     }
 
     pub(crate) fn marks(&mut self, collection: &CollectionState, marks: &Marks) -> Option<Marks> {

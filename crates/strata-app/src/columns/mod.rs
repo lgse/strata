@@ -550,8 +550,10 @@ impl Columns {
     fn adopt_settled_marks(&mut self, depth: usize, before: Option<EntryId>, marks: &Marks) {
         let kept = self.kept_neighbour(depth, before, marks);
         self.adopt(depth, kept.as_ref().unwrap_or(marks));
-        if let Some(slot) = self.kept.get_mut(depth) {
-            slot.keep(kept.as_ref());
+        // A settle that removed nothing leaves any kept neighbour to `Kept::marks`, which
+        // clears it once the browser places marks or the cursor leaves that entry.
+        if let (Some(kept), Some(slot)) = (kept.as_ref(), self.kept.get_mut(depth)) {
+            slot.keep(kept);
         }
     }
 

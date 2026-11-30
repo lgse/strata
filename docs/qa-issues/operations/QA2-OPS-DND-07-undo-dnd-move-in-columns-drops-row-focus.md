@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-07
 title: "Undoing (Ctrl+Z) an internal drag-and-drop move in Columns view drops row focus to null"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -66,3 +66,9 @@ After moving a file into a sibling folder via drag-and-drop in **Columns** view 
 1. In `crates/strata-app/src/columns/mod.rs:493-499` (`adopt_settled_marks`), do not overwrite `self.kept[depth]` with `None` when `kept` is `None` if `self.kept[depth]` is still actively preserving the cursor across an unplaced `marks` update — only clear `Kept` when `marks` is placed or the kept entry disappears / cursor moves elsewhere (as `Kept::marks` in `handover.rs:75-82` already does!).
 2. Consider also publishing the kept neighbor cursor to `Browser` (or revealing the undone item on `undo_move` completion) so `Browser` and `Columns` never diverge with `browser.cursor == None` while the UI focuses a row.
 3. Add an offscreen regression test in `crates/strata-app/src/columns/tests/moved.rs` dragging `readme.md` into `archive` and pressing `Ctrl+Z`, asserting `focused` remains non-null (`Some("todo.txt")` or `Some("readme.md")`).
+
+## Resolution
+
+- Updated `Columns::adopt_settled_marks` in `crates/strata-app/src/columns/mod.rs` to only update `self.kept[depth]` when `kept_neighbour` returns `Some`, matching `Pane::settle` in `crates/strata-app/src/pane.rs` so `Kept::marks` retains the neighbour focus across subsequent unplaced `marks` settles until the browser places marks or the cursor leaves that entry.
+- Tightened `Kept::keep` in `crates/strata-app/src/handover.rs` to accept `&Marks` instead of `Option<&Marks>` so callers cannot accidentally clear a kept neighbour on settles that removed nothing.
+- Added the offscreen regression test `columns::tests::moved::an_undone_move_out_leaves_the_keyboard_on_the_neighbour` in `crates/strata-app/src/columns/tests/moved.rs`.
