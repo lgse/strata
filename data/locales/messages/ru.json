@@ -1129,5 +1129,7 @@
   "Starting download…": "Начало загрузки…",
   "Release installed — restart to apply": "Выпуск установлен — перезапустите для применения",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Загрузка… %{value1}%  (%{value2} из %{value3} МБ)",
-  "Downloading… %{value1} MB": "Загрузка… %{value1} МБ"
+  "Downloading… %{value1} MB": "Загрузка… %{value1} МБ",
+  "Couldn't load releases: %{message}": "Не удалось загрузить выпуски: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

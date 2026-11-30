@@ -289,12 +289,13 @@ impl InitialFields {
 impl SettingsDialog {
     fn from_preferences(prefs: &Preferences, later: crate::slots::Later<App>) -> Self {
         let locale = rust_i18n::locale().to_string();
+        let updates = updates::UpdatesState::new(prefs);
         let avail = search_index::Availability {
             system: true,
             omarchy: false,
             udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
-            update_release: false,
-            update_notes: true,
+            update_release: updates.has_release_picker(),
+            update_notes: updates.has_release_notes(),
         };
         let keymap = strata_desktop::keys::Keymap::defaults();
         let index = search_index::build_index(1, avail, &keymap, None);
@@ -325,7 +326,7 @@ impl SettingsDialog {
             notice: notice::NoticeState::default(),
             later: later.clone(),
             exclusions: exclusions::ExclusionsState::new(),
-            updates: updates::UpdatesState::new(prefs),
+            updates,
             actions: actions::ActionsState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
@@ -368,6 +369,7 @@ impl SettingsDialog {
             self.page = page;
             self.open_choice = None;
             self.font_picker.close();
+            self.updates.close_release_picker();
             self.page_bar.release();
             self.theme_bar.release();
             self.choice_bar.release();
@@ -385,6 +387,7 @@ impl SettingsDialog {
         self.theme_bar.release();
         self.choice_bar.release();
         self.font_picker.release_bar();
+        self.updates.release_picker_bar();
         self.exclusions.release_bar();
     }
 
@@ -436,7 +439,8 @@ impl SettingsDialog {
             || (self.open
                 && (self.actions.popover_open()
                     || (self.page == PageId::Appearance
-                        && (self.theme_editor.popover_open() || self.font_picker.is_open()))))
+                        && (self.theme_editor.popover_open() || self.font_picker.is_open()))
+                    || (self.page == PageId::Updates && self.updates.release_picker_open())))
     }
 
     fn modal_field_active(&self) -> bool {
@@ -468,6 +472,9 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
         return;
     }
     actions::ensure_observing(app);
+    if updater_enabled() {
+        updates::ensure_method_detected(app);
+    }
     sync_search_index(app);
     let prefs = shell::preferences(app).clone();
     let transparency = shell::transparency(app);
@@ -478,6 +485,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.open = true;
     state.open_choice = None;
     state.font_picker.close();
+    state.updates.close_release_picker();
     state.search_popover_open = false;
     let nav_key = state.page.nav_key();
     let on_integrations = state.page == PageId::Integrations;
@@ -540,6 +548,9 @@ fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
         && (font_picker::close_open_popover(app, true, tx)
             || theme_editor::close_open_popover(app, true, tx))
     {
+        return;
+    }
+    if app.settings_dialog.page == PageId::Updates && updates::close_release_picker(app, true, tx) {
         return;
     }
     if app.settings_dialog.search_popover_open {
@@ -663,6 +674,10 @@ fn sync_open_settings(app: &mut App) -> bool {
         && (!avail.omarchy || shell::preferences(app).mode != "omarchy")
     {
         app.settings_dialog.open_choice = None;
+        changed = true;
+    }
+    if app.settings_dialog.updates.release_picker_open() && !avail.update_release {
+        app.settings_dialog.updates.close_release_picker();
         changed = true;
     }
     sync_search_index(app);

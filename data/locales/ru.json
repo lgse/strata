@@ -1555,5 +1555,9 @@
   "This installation is managed by pacman. Install it through a full system update.": "Эта установка управляется pacman. Установите обновление через полное обновление системы.",
   "Channel": "Канал",
   "Tag": "Тег",
-  "Published": "Дата публикации"
+  "Published": "Дата публикации",
+  "Roll back or switch to another release your channel offers.": "Откатитесь или перейдите на другой выпуск, доступный в вашем канале.",
+  "Loading releases…": "Загрузка выпусков…",
+  "Couldn't load releases": "Не удалось загрузить выпуски",
+  "No releases are available on this channel.": "В этом канале нет доступных выпусков."
 }

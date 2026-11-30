@@ -1129,5 +1129,7 @@
   "Starting download…": "開始下載…",
   "Release installed — restart to apply": "已安裝版本 — 請重新啟動以套用",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "正在下載… %{value1}%  （%{value2} / %{value3} MB）",
-  "Downloading… %{value1} MB": "正在下載… %{value1} MB"
+  "Downloading… %{value1} MB": "正在下載… %{value1} MB",
+  "Couldn't load releases: %{message}": "無法載入版本：%{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

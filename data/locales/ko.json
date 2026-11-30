@@ -1555,5 +1555,9 @@
   "This installation is managed by pacman. Install it through a full system update.": "이 설치는 pacman이 관리합니다. 전체 시스템 업데이트로 설치하세요.",
   "Channel": "채널",
   "Tag": "태그",
-  "Published": "게시일"
+  "Published": "게시일",
+  "Roll back or switch to another release your channel offers.": "이전 릴리스로 되돌리거나 채널에서 제공하는 다른 릴리스로 전환합니다.",
+  "Loading releases…": "릴리스 불러오는 중…",
+  "Couldn't load releases": "릴리스를 불러올 수 없습니다",
+  "No releases are available on this channel.": "이 채널에서 사용할 수 있는 릴리스가 없습니다."
 }

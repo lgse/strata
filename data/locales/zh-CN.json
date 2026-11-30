@@ -1555,5 +1555,9 @@
   "This installation is managed by pacman. Install it through a full system update.": "已安装的 Strata 由 pacman 管理。请通过完整系统更新安装此更新。",
   "Channel": "渠道",
   "Tag": "标签",
-  "Published": "发布时间"
+  "Published": "发布时间",
+  "Roll back or switch to another release your channel offers.": "回退到旧版本，或切换到当前渠道提供的其他版本。",
+  "Loading releases…": "正在加载版本…",
+  "Couldn't load releases": "无法加载版本",
+  "No releases are available on this channel.": "此渠道没有可用版本。"
 }

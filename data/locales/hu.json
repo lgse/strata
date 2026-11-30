@@ -1555,5 +1555,9 @@
   "This installation is managed by pacman. Install it through a full system update.": "Ezt a telepítést a pacman kezeli. Teljes rendszerfrissítésen keresztül telepítse.",
   "Channel": "Csatorna",
   "Tag": "Címke",
-  "Published": "Közzétéve"
+  "Published": "Közzétéve",
+  "Roll back or switch to another release your channel offers.": "Térjen vissza vagy váltson a csatornája által kínált másik kiadásra.",
+  "Loading releases…": "Kiadások betöltése…",
+  "Couldn't load releases": "Nem sikerült betölteni a kiadásokat",
+  "No releases are available on this channel.": "Ezen a csatornán nem érhetők el kiadások."
 }

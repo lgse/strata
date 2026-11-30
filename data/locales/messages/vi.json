@@ -1129,5 +1129,7 @@
   "Starting download…": "Đang bắt đầu tải xuống…",
   "Release installed — restart to apply": "Đã cài đặt bản phát hành — khởi động lại để áp dụng",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Đang tải xuống… %{value1}%  (%{value2} trên %{value3} MB)",
-  "Downloading… %{value1} MB": "Đang tải xuống… %{value1} MB"
+  "Downloading… %{value1} MB": "Đang tải xuống… %{value1} MB",
+  "Couldn't load releases: %{message}": "Không thể tải các bản phát hành: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

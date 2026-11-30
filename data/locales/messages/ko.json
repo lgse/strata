@@ -1129,5 +1129,7 @@
   "Starting download…": "다운로드 시작 중…",
   "Release installed — restart to apply": "릴리스 설치됨 — 적용하려면 다시 시작하세요",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "다운로드 중… %{value1}%  (%{value3} MB 중 %{value2} MB)",
-  "Downloading… %{value1} MB": "다운로드 중… %{value1} MB"
+  "Downloading… %{value1} MB": "다운로드 중… %{value1} MB",
+  "Couldn't load releases: %{message}": "릴리스를 불러올 수 없습니다: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

@@ -1129,5 +1129,7 @@
   "Starting download…": "ダウンロードを開始中…",
   "Release installed — restart to apply": "リリースをインストールしました。適用するには再起動してください",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "ダウンロード中… %{value1}%（%{value3} MB 中 %{value2} MB）",
-  "Downloading… %{value1} MB": "ダウンロード中… %{value1} MB"
+  "Downloading… %{value1} MB": "ダウンロード中… %{value1} MB",
+  "Couldn't load releases: %{message}": "リリースを読み込めませんでした: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

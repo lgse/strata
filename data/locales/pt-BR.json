@@ -1555,5 +1555,9 @@
   "This installation is managed by pacman. Install it through a full system update.": "Esta instalação é gerenciada pelo pacman. Instale-a por meio de uma atualização completa do sistema.",
   "Channel": "Canal",
   "Tag": "Tag",
-  "Published": "Publicada em"
+  "Published": "Publicada em",
+  "Roll back or switch to another release your channel offers.": "Volte a uma versão anterior ou troque para outra versão oferecida pelo seu canal.",
+  "Loading releases…": "Carregando versões…",
+  "Couldn't load releases": "Não foi possível carregar as versões",
+  "No releases are available on this channel.": "Nenhuma versão disponível neste canal."
 }
