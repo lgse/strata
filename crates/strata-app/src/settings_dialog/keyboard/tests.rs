@@ -768,6 +768,105 @@ fn reset_all_confirmation_isolates_settings_a11y_and_handles_dismiss_and_return(
             assert!(!host.app().settings_dialog.keyboard.confirm_open());
             assert!(host.app().settings_dialog.is_open());
             assert_eq!(saved_rename(&host, Map::Default), None);
+            assert_eq!(
+                focused(&host).as_deref(),
+                Some("settings-keymap-maps-0"),
+                "confirming Reset all with Enter moves focus to the active Default segment"
+            );
+            host.runtime().frame(0.1);
+            idle(&mut host);
+            assert_eq!(
+                focused(&host).as_deref(),
+                Some("settings-keymap-maps-0"),
+                "focus stays on the active Default segment across subsequent frames"
+            );
+        },
+    );
+}
+
+fn is_disabled(host: &Offscreen, key: &str) -> bool {
+    let tree = host.tree();
+    let nodes = view::all(&tree, &|node| node["key"] == key);
+    let node = nodes
+        .first()
+        .unwrap_or_else(|| panic!("missing node {key}"));
+    has_state(node, "disabled")
+}
+
+fn verify_reset_all_focus_cycle(host: &mut Offscreen, map: Map, segment_key: &str) {
+    if host.app().settings_dialog.keyboard.shown != map {
+        click(host, segment_key);
+        assert_eq!(host.app().settings_dialog.keyboard.shown, map);
+    }
+    assert!(
+        is_disabled(host, super::RESET_ALL_KEY),
+        "Reset all starts disabled with no overrides in {map:?}"
+    );
+
+    let chip = format!("{}-chip-0", RowKeys::of(map, UP).base);
+    click(host, &chip);
+    assert!(
+        !is_disabled(host, super::RESET_ALL_KEY),
+        "removing a shortcut enables Reset all in {map:?}"
+    );
+
+    for (label, dismiss) in [
+        (
+            "Cancel",
+            (|h: &mut Offscreen| click(h, "settings-keymap-reset-all-secondary"))
+                as fn(&mut Offscreen),
+        ),
+        ("Escape", |h: &mut Offscreen| {
+            press(h, Key::Escape, Mods::default());
+        }),
+    ] {
+        click(host, super::RESET_ALL_KEY);
+        assert_reset_all_dialog_isolated(host);
+        dismiss(host);
+        assert!(!host.app().settings_dialog.keyboard.confirm_open());
+        assert!(!is_disabled(host, super::RESET_ALL_KEY));
+        assert_eq!(
+            focused(host).as_deref(),
+            Some(super::RESET_ALL_KEY),
+            "{label} returns focus to Reset all in {map:?}"
+        );
+    }
+
+    click(host, super::RESET_ALL_KEY);
+    assert_reset_all_dialog_isolated(host);
+    click(host, super::reset_all::CONFIRM_KEY);
+    assert!(!host.app().settings_dialog.keyboard.confirm_open());
+    assert!(host.app().settings_dialog.is_open());
+    assert!(
+        is_disabled(host, super::RESET_ALL_KEY),
+        "confirming Reset disables Reset all in {map:?}"
+    );
+    assert_eq!(
+        focused(host).as_deref(),
+        Some(segment_key),
+        "confirming Reset focuses the active {map:?} switcher segment"
+    );
+
+    for _ in 0..5 {
+        host.runtime().frame(0.05);
+        idle(host);
+    }
+    assert_eq!(
+        focused(host).as_deref(),
+        Some(segment_key),
+        "focus remains on {segment_key} across subsequent frames in {map:?}"
+    );
+}
+
+#[test]
+fn reset_all_confirm_focuses_active_map_segment_and_cancel_returns_to_reset_all() {
+    hosted(
+        MODULE,
+        "reset_all_confirm_focuses_active_map_segment_and_cancel_returns_to_reset_all",
+        |mut host| {
+            open_keyboard(&mut host, &title(UP));
+            verify_reset_all_focus_cycle(&mut host, Map::Default, "settings-keymap-maps-0");
+            verify_reset_all_focus_cycle(&mut host, Map::Tenxer, "settings-keymap-maps-1");
         },
     );
 }
