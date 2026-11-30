@@ -60,11 +60,13 @@ fn notice_button_base(look: &Look, description: String) -> El {
 }
 
 fn notice_icon(look: &Look) -> El {
+    let size = slot::icon_box(look);
     row()
-        .size(slot::ICON_BOX, slot::ICON_BOX)
+        .size(size, size)
         .center()
         .child(
-            icon(look.icon(IconName::Downloads), look.icon_size.sm).color(look.kit.c.icon_accent),
+            icon(look.icon(IconName::Downloads), look.icon_size.sm.min(size))
+                .color(look.kit.c.icon_accent),
         )
         .a11y_hidden()
 }

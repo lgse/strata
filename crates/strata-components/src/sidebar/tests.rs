@@ -903,3 +903,225 @@ fn scrollbar_works_in_rail_mode_and_releases_on_mode_transitions() {
     assert!(!animating);
     assert_eq!(rt.wake_deadline(), None);
 }
+
+fn look_at_text_size(text_size: u16) -> strata_kit::look::Look {
+    let params = strata_kit::shape::LookParams {
+        text_size,
+        ..strata_kit::shape::LookParams::default()
+    };
+    strata_kit::look::Look::fallback(false).with_params(&params)
+}
+
+fn element_rect<S: 'static>(rt: &rune::Runtime<S>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element {key}"))
+        .rect
+}
+
+fn click_point<S: 'static>(rt: &mut rune::Runtime<S>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn scaled_split_view(h: &MountedHost, cx: &mut rune::Cx<MountedHost>) -> rune::El {
+    rune::row()
+        .w_full()
+        .h_full()
+        .child(mounted_view(h, cx))
+        .child(rune::col().grow(1.0).h_full())
+}
+
+fn mount_scaled_sidebar(text_size: u16, step: Step) -> rune::Runtime<MountedHost> {
+    let look = look_at_text_size(text_size);
+    let mut sidebar = SidebarState::new(&look);
+    if text_size >= 48 {
+        sidebar.width.pane.set_width(320.0);
+    }
+    sidebar.width.choose(step);
+    let host = MountedHost {
+        sidebar,
+        look,
+        places: vec![
+            Place::folder("home", "Home", IconName::Home),
+            Place::trash("Trash", true),
+        ],
+        pins: vec![Pin::new("docs", "Docs")],
+        devices: vec![
+            dev("sdd1")
+                .mounted(true)
+                .lock(LockState::Unlocked)
+                .release(Release::Eject),
+            dev("sdc1")
+                .mounted(true)
+                .lock(LockState::Locked)
+                .release(Release::Eject),
+            dev("busy").mounted(true).pending(true),
+        ],
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 900.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 6);
+    rt
+}
+
+fn assert_device_action_bounds(
+    rt: &rune::Runtime<MountedHost>,
+    id: &str,
+    text_size: u16,
+) -> ([f32; 4], [f32; 4]) {
+    let row = element_rect(rt, &format!("places-device-{id}"));
+    let lock = element_rect(rt, &format!("places-device-{id}-lock"));
+    let eject = element_rect(rt, &format!("places-device-{id}-eject"));
+    let icon_size = rows::action_icon_size(&rt.state.look);
+
+    assert!(
+        lock[0] + lock[2] <= eject[0] + 0.01,
+        "text_size={text_size} {id}: lock {lock:?} collides horizontally with eject {eject:?}"
+    );
+    for (name, btn) in [("lock", lock), ("eject", eject)] {
+        assert!(
+            btn[2] >= icon_size && btn[3] >= icon_size,
+            "text_size={text_size} {id} {name}: button {btn:?} must enclose icon {icon_size}"
+        );
+        assert!(
+            btn[1] >= row[1] - 0.01 && btn[1] + btn[3] <= row[1] + row[3] + 0.01,
+            "text_size={text_size} {id} {name}: button {btn:?} overflows row {row:?}"
+        );
+    }
+    (lock, eject)
+}
+
+#[test]
+fn device_actions_scale_without_collision_or_row_overflow_across_text_sizes() {
+    let default_look = look_at_text_size(13);
+    assert_eq!(rows::action_slot(&default_look), 20.0);
+    assert_eq!(strata_kit::slots::sidebar::icon_box(&default_look), 16.0);
+    assert_eq!(strata_kit::slots::sidebar::rail_width(&default_look), 32.0);
+
+    for text_size in [8, 13, 25, 38, 48] {
+        let mut rt = mount_scaled_sidebar(text_size, Step::Full);
+        let (lock1, eject1) = assert_device_action_bounds(&rt, "sdd1", text_size);
+        let (lock2, eject2) = assert_device_action_bounds(&rt, "sdc1", text_size);
+
+        assert!(
+            lock1[1] + lock1[3] <= lock2[1] + 0.01 && eject1[1] + eject1[3] <= eject2[1] + 0.01,
+            "text_size={text_size}: adjacent device actions overlap vertically ({lock1:?} vs {lock2:?})"
+        );
+
+        let busy_row = element_rect(&rt, "places-device-busy");
+        let busy_status = element_rect(&rt, "status");
+        assert!(
+            busy_status[1] >= busy_row[1] - 0.01
+                && busy_status[1] + busy_status[3] <= busy_row[1] + busy_row[3] + 0.01,
+            "text_size={text_size}: busy slot {busy_status:?} overflows row {busy_row:?}"
+        );
+
+        let heading = element_rect(&rt, "places-heading-devices");
+        let chevron_slots: Vec<[f32; 4]> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some("chevron-slot"))
+            .map(|e| e.rect)
+            .collect();
+        assert!(
+            chevron_slots.iter().any(|slot| {
+                slot[1] >= heading[1] - 0.01 && slot[1] + slot[3] <= heading[1] + heading[3] + 0.01
+            }),
+            "text_size={text_size}: heading chevron slot must fit inside {heading:?} (saw {chevron_slots:?})"
+        );
+
+        // Clicking near the inner edges between adjacent rows still hits the intended row's button.
+        click_point(
+            &mut rt,
+            lock1[0] + lock1[2] * 0.5,
+            lock1[1] + lock1[3] - 1.0,
+        );
+        click_point(
+            &mut rt,
+            eject1[0] + eject1[2] * 0.5,
+            eject1[1] + eject1[3] * 0.5,
+        );
+        click_point(&mut rt, lock2[0] + lock2[2] * 0.5, lock2[1] + 1.0);
+        click_point(
+            &mut rt,
+            eject2[0] + eject2[2] * 0.5,
+            eject2[1] + eject2[3] * 0.5,
+        );
+
+        assert_eq!(
+            rt.state.intents,
+            [
+                SidebarIntent::Lock("sdd1".into()),
+                SidebarIntent::Eject("sdd1".into()),
+                SidebarIntent::Unlock("sdc1".into()),
+                SidebarIntent::Eject("sdc1".into()),
+            ],
+            "text_size={text_size}"
+        );
+    }
+}
+
+#[test]
+fn rail_mode_scales_width_and_encloses_icons_across_text_sizes() {
+    let mut prev_rail_w = 0.0;
+    for text_size in [8, 13, 25, 38, 48] {
+        let mut rt = mount_scaled_sidebar(text_size, Step::Rail);
+        let sidebar = element_rect(&rt, "places");
+        let icon_size = rt.state.look.icon_size.md;
+        let expected_rail = strata_kit::slots::sidebar::rail_width(&rt.state.look);
+
+        assert!(
+            (sidebar[2] - expected_rail).abs() <= 0.5,
+            "text_size={text_size}: rail width {} != expected {expected_rail}",
+            sidebar[2]
+        );
+        assert!(
+            sidebar[2] > prev_rail_w,
+            "text_size={text_size}: rail width {} did not grow past {prev_rail_w}",
+            sidebar[2]
+        );
+        prev_rail_w = sidebar[2];
+
+        for key in [
+            "places-place-home",
+            "places-place-trash",
+            "places-device-sdd1",
+        ] {
+            let row = element_rect(&rt, key);
+            assert!(
+                row[2] >= icon_size && row[3] >= icon_size,
+                "text_size={text_size} {key}: rail row {row:?} clips icon {icon_size}"
+            );
+            assert!(
+                row[0] >= sidebar[0] - 0.01 && row[0] + row[2] <= sidebar[0] + sidebar[2] + 0.01,
+                "text_size={text_size} {key}: rail row {row:?} overflows sidebar {sidebar:?}"
+            );
+        }
+
+        let trash_box = element_rect(&rt, "places-trash-icon");
+        assert!(
+            trash_box[2] >= icon_size && trash_box[3] >= icon_size,
+            "text_size={text_size}: trash icon box {trash_box:?} must enclose {icon_size}"
+        );
+
+        let (dx, dy) = element_center(&rt, "places-device-sdd1");
+        click_point(&mut rt, dx, dy);
+        assert_eq!(
+            rt.state.intents,
+            [SidebarIntent::Open {
+                item: ItemId::Device("sdd1".into()),
+                via: Via::Pointer,
+            }],
+            "text_size={text_size}"
+        );
+    }
+}

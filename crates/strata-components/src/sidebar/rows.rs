@@ -13,14 +13,33 @@ use super::state::SidebarState;
 use super::{ActionFn, Emit, trash_target_key};
 use crate::contract::dnd::{Dnd, DropHover};
 
-pub(crate) const ACTION_SLOT: f32 = 20.0;
-
-pub(crate) fn action_icon_size(look: &Look) -> f32 {
+fn raw_action_icon_size(look: &Look) -> f32 {
     ((look.icon_size.sm + look.icon_size.md) / 2.0).round()
 }
 
+/// Square container for a trailing action or heading chevron, capped to `max_height`.
+pub(crate) fn action_slot_for(look: &Look, max_height: f32) -> f32 {
+    (raw_action_icon_size(look) + look.space.sm)
+        .min(max_height)
+        .max(1.0)
+}
+
+/// Glyph size inside an [`action_slot_for`] box, capped so it never overflows its container.
+pub(crate) fn action_icon_size_for(look: &Look, slot_size: f32) -> f32 {
+    let max_icon = (slot_size - 2.0).max(1.0).min(slot_size);
+    raw_action_icon_size(look).min(max_icon).max(1.0)
+}
+
+pub(crate) fn action_slot(look: &Look) -> f32 {
+    action_slot_for(look, slot::row_height(look))
+}
+
+pub(crate) fn action_icon_size(look: &Look) -> f32 {
+    action_icon_size_for(look, action_slot(look))
+}
+
 fn row_shell(look: &Look, icon: El, selected: bool) -> El {
-    let size = slot::ICON_BOX;
+    let size = slot::icon_box(look);
     let r = row()
         .w_full()
         .h(slot::row_height(look))
@@ -69,9 +88,10 @@ fn full_row(look: &Look, icon: El, label: &str, selected: bool, trailing: Option
 
 /// The busy spinner shown in the release column while a device is being ejected/unmounted.
 fn busy_slot(look: &Look) -> El {
+    let slot_size = action_slot(look);
     row()
         .key("status")
-        .size(ACTION_SLOT, ACTION_SLOT)
+        .size(slot_size, slot_size)
         .center()
         .child(
             Spinner::new()
@@ -139,17 +159,18 @@ pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
 
 pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, selected: bool) -> El {
     let badge_fill = tint.unwrap_or(look.kit.c.icon_accent);
+    let size = slot::icon_box(look);
     match i {
         RowIcon::Catalog(name) => crate::thumbnails::folder_badge(
             look,
             crate::contract::EntryGlyph::Icon(name),
-            look.icon_size.md,
+            size,
             badge_fill,
         ),
         RowIcon::Emoji(emoji) => crate::thumbnails::folder_badge(
             look,
             crate::contract::EntryGlyph::Emoji(emoji),
-            look.icon_size.md,
+            size,
             badge_fill,
         ),
         RowIcon::Name(n) => {
@@ -160,7 +181,7 @@ pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, sele
                     look.kit.c.icon_accent
                 }
             });
-            icon(look.icon(*n), look.icon_size.md).color(colour)
+            icon(look.icon(*n), size).color(colour)
         }
     }
 }
@@ -178,7 +199,7 @@ pub(crate) fn trash_icon(
         IconName::Trash
     };
     let glyph = row_icon(look, &RowIcon::Name(name), None, selected);
-    let size = slot::ICON_BOX;
+    let size = slot::icon_box(look);
     let target = row()
         .key(trash_target_key(key))
         .size(size, size)
@@ -446,6 +467,7 @@ pub(crate) fn device_row<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, selected: boo
 
 fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device) -> El {
     let look = ctx.look;
+    let slot_size = action_slot(look);
     let icon_size = action_icon_size(look);
     let mut actions = row().gap(look.space.xxs).center_y();
     let button = |key: String, glyph: IconName, label: &str, intent: SidebarIntent| {
@@ -461,7 +483,7 @@ fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device) -> El {
             .role("button")
             .label(label)
             .help(label)
-            .size(ACTION_SLOT, ACTION_SLOT)
+            .size(slot_size, slot_size)
             .center()
             .radius(look.kit.radius.sm)
             .hover_group()

@@ -91,11 +91,17 @@ pub fn heading_height(look: &Look) -> f32 {
         .unwrap_or(look.frame.control)
 }
 
+/// The square box holding a sidebar row's leading icon, scaled from `icon_size.md`
+/// and capped to [`row_height`] so the glyph stays within its row.
+pub fn icon_box(look: &Look) -> f32 {
+    look.icon_size.md.round().min(row_height(look)).max(1.0)
+}
+
 pub fn rail_width(look: &Look) -> f32 {
     look.slots
         .sidebar
         .rail_width
-        .unwrap_or(ICON_BOX + 2.0 * (ROW_INSET + look.space.xs))
+        .unwrap_or_else(|| icon_box(look) + 2.0 * (ROW_INSET + look.space.xs))
 }
 
 pub fn pane_width(look: &Look) -> f32 {
