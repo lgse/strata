@@ -1,7 +1,7 @@
 ---
 id: PRV-19
 title: "Video and animated-media previews cannot be dragged out as files"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -48,3 +48,9 @@ Unlike `ImageView`, `ModelView`, `RouteView`, and the preview header handle (whi
 1. Add `.drag_source(dnd: Dnd<S>, source: DragSource<S>)` to `MediaPlayer` (`crates/strata-components/src/media_player/mod.rs`) and attach it exclusively to the video/animation viewport surface in `media_player/video.rs` (not the seek bar or volume slider, and keeping double-click handoff / click play-pause working cleanly).
 2. Wire `.drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source())` in `crates/strata-app/src/preview/media/mod.rs:706-714`, matching `ImageView` (`preview/image.rs`).
 3. Add a component/integration test verifying a drag initiated on `preview-media-frame` starts a file drag payload without breaking click/double-click or timeline scrubbing.
+
+## Resolution
+
+- Added `.drag_source(dnd: Dnd<S>, source: DragSource<S>)` to `MediaPlayer` (`crates/strata-components/src/media_player/mod.rs`) and attached it exclusively to the video/animation frame surface (`{key}-frame`) in `crates/strata-components/src/media_player/video.rs`, leaving the timeline, volume slider, transport controls, and audio view untouched while preserving click play/pause and keyboard handoff.
+- Wired `.drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source())` in `crates/strata-app/src/preview/media/mod.rs::build_view`, recognized `preview-media-frame` in `InWindowDrag::started_in_preview` (`crates/strata-app/src/dnd/drag.rs`), and stored `OffscreenSource`'s press origin on `router::Core` (`crates/strata-app/src/dnd/router.rs`) so view rebuilds during a held press do not discard it.
+- Added behavioral tests in `crates/strata-components/src/media_player/tests.rs` and `crates/strata-app/src/preview/tests/media_drag.rs`.

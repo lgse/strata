@@ -33,6 +33,7 @@ pub use state::{GROW_INTERVAL, MediaState, STAND_IN_FADE};
 pub use storyboard::{Sheet, Storyboard};
 pub use timeline::levels::Levels;
 
+use crate::contract::{Dnd, DragSource};
 use crate::viewers::viewport::ViewportState;
 
 /// Where the view's handlers send intents.
@@ -103,6 +104,7 @@ pub struct MediaPlayer<'a, S> {
     key: String,
     pixels: Option<&'a Pixels>,
     emit: Emit<S>,
+    drag: Option<(Dnd<S>, DragSource<S>)>,
 }
 
 impl<'a, S: 'static> MediaPlayer<'a, S> {
@@ -118,6 +120,7 @@ impl<'a, S: 'static> MediaPlayer<'a, S> {
             key: "media".into(),
             pixels: None,
             emit: None,
+            drag: None,
         }
     }
 
@@ -129,6 +132,12 @@ impl<'a, S: 'static> MediaPlayer<'a, S> {
     /// The frames the host writes in place (video and plain).
     pub fn video(mut self, pixels: &'a Pixels) -> Self {
         self.pixels = Some(pixels);
+        self
+    }
+
+    /// Dragging the video or animation frame drags the file.
+    pub fn drag_source(mut self, dnd: Dnd<S>, source: DragSource<S>) -> Self {
+        self.drag = Some((dnd, source));
         self
     }
 
@@ -145,16 +154,17 @@ impl<'a, S: 'static> MediaPlayer<'a, S> {
             key,
             pixels,
             emit,
+            drag,
         } = self;
         st.motion.set(look.animations);
         st.glow.set(look.glow.on);
         let e = match st.clip().kind {
-            MediaKind::Video => {
-                video::video(st, access, viewport, emit, &key, pixels, false, look, cx)
-            }
-            MediaKind::Plain | MediaKind::Animation => {
-                video::video(st, access, viewport, emit, &key, pixels, true, look, cx)
-            }
+            MediaKind::Video => video::video(
+                st, access, viewport, emit, &key, pixels, drag, false, look, cx,
+            ),
+            MediaKind::Plain | MediaKind::Animation => video::video(
+                st, access, viewport, emit, &key, pixels, drag, true, look, cx,
+            ),
             MediaKind::Audio => audio::audio(st, access, emit, &key, look),
         };
         st.note_built();

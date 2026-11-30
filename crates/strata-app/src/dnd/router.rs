@@ -38,6 +38,7 @@ struct Core {
     in_window: RefCell<Option<InWindowDrag>>,
     serial: Cell<u64>,
     swallow_until_up: Cell<bool>,
+    source_pressed: Cell<Option<[f32; 2]>>,
 }
 
 impl Default for Wiring {
@@ -56,6 +57,7 @@ impl Wiring {
             in_window: RefCell::new(None),
             serial: Cell::new(0),
             swallow_until_up: Cell::new(false),
+            source_pressed: Cell::new(None),
         }))
     }
 
@@ -107,6 +109,7 @@ impl Wiring {
     /// A new press: a release Escape swallowed before is not this one's.
     fn arm(&self) {
         self.0.swallow_until_up.set(false);
+        self.0.source_pressed.set(None);
     }
 
     /// Escape cancelled the drag, and the button has not come up since.
@@ -187,7 +190,6 @@ impl Wiring {
             wiring: self.clone(),
             key: key.key().to_owned(),
             source,
-            pressed: Cell::new(None),
         };
         el.key(key.key())
             .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| offscreen.on_drag(app, d, tx))
@@ -229,6 +231,7 @@ impl Wiring {
     }
 
     fn release(&self, app: &mut App, d: &Drag, tx: &mut Tx) -> bool {
+        self.0.source_pressed.set(None);
         if self.0.swallow_until_up.replace(false) {
             return true;
         }
@@ -324,6 +327,7 @@ impl Wiring {
 
     /// Puts `drag` under way from where the gesture `d` is now.
     fn begin_in_window(&self, mut drag: InWindowDrag, d: &Drag, tx: &mut Tx) {
+        self.0.source_pressed.set(None);
         let [wx, wy] = d.window_point();
         drag.at = [wx, wy];
         let probe = TailProbe {
@@ -425,6 +429,7 @@ impl Wiring {
     }
 
     pub(crate) fn cancel(&self, app: &mut App, tx: &mut Tx, swallow_release: bool) {
+        self.0.source_pressed.set(None);
         if self.0.windowed.get() {
             self.0.p1.borrow().cancel_drag();
         }
@@ -657,7 +662,6 @@ struct OffscreenSource {
     wiring: Wiring,
     key: String,
     source: DragSource<App>,
-    pressed: Cell<Option<[f32; 2]>>,
 }
 
 impl OffscreenSource {
@@ -665,11 +669,10 @@ impl OffscreenSource {
         match d.phase {
             Phase::Down => {
                 self.wiring.arm();
-                self.pressed.set(Some(d.window_point()));
+                self.wiring.0.source_pressed.set(Some(d.window_point()));
             }
             Phase::Move => self.moved(app, d, tx),
             Phase::Up => {
-                self.pressed.set(None);
                 self.wiring.release(app, d, tx);
             }
         }
@@ -702,7 +705,9 @@ impl OffscreenSource {
 
     fn past_slop(&self, d: &Drag) -> bool {
         let [wx, wy] = d.window_point();
-        self.pressed
+        self.wiring
+            .0
+            .source_pressed
             .get()
             .is_some_and(|[sx, sy]| (wx - sx).abs().max((wy - sy).abs()) > SOURCE_SLOP)
     }
