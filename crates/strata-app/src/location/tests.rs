@@ -439,26 +439,43 @@ fn reopening_active_location_from_location_bar_clears_pending_credentials() {
     );
 }
 
-#[test]
-fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable() {
+fn missing_file_source(share_uri: &str, missing_uris: &[&str]) -> RemoteFileSource {
     let source = RemoteFileSource::new();
-    let share_uri = "smb://nas.example/share";
-    let notes_uri = "smb://nas.example/share/notes.txt";
-    let vanish_uri = "smb://nas.example/share/vanish.txt";
-    let ghost_uri = "smb://nas.example/share/ghost.txt";
+    let notes_uri = format!("{share_uri}/notes.txt");
     source.mark_mounted(share_uri);
     source.set_listing(
         share_uri,
-        vec![remote_file_entry(Location::uri(notes_uri), "notes.txt")],
+        vec![remote_file_entry(Location::uri(&notes_uri), "notes.txt")],
     );
-    source.set_validation_error(
-        &Location::uri(vanish_uri),
-        LocationValidationError::NotDirectory,
+    for uri in missing_uris {
+        source.set_validation_error(&Location::uri(*uri), LocationValidationError::NotDirectory);
+    }
+    source
+}
+
+fn assert_reveal_failed_dialog(host: &mut Offscreen, expected_path: &str) {
+    let shown = host.run_until(PATIENCE, |h| dialog_name(&h.tree()).is_some());
+    assert!(shown, "reveal failure dialog did not open");
+    assert_eq!(
+        dialog_name(&host.tree()).as_deref(),
+        Some("Unable to select file")
     );
-    source.set_validation_error(
-        &Location::uri(ghost_uri),
-        LocationValidationError::NotDirectory,
+    let (_, _, title, _, message) =
+        error_dialog::shown_details(host.app()).expect("error dialog details");
+    assert_eq!(title, "Unable to select file");
+    assert_eq!(
+        message,
+        format!("{expected_path} is not available in the loaded folder.")
     );
+    assert_eq!(host.app().location.typed, None);
+}
+
+#[test]
+fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable() {
+    let share_uri = "smb://alice@nas.example/share";
+    let vanish_uri = "smb://alice@nas.example/share/vanish.txt";
+    let ghost_uri = "smb://alice@nas.example/share/ghost.txt";
+    let source = missing_file_source(share_uri, &[vanish_uri, ghost_uri]);
 
     hosted_with_source(
         MODULE,
@@ -470,20 +487,7 @@ fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable(
 
             // Navigating from another folder to a file omitted from its parent listing.
             submit(&mut host, vanish_uri);
-            let shown = host.run_until(PATIENCE, |h| dialog_name(&h.tree()).is_some());
-            assert!(shown, "reveal failure dialog did not open");
-            assert_eq!(
-                dialog_name(&host.tree()).as_deref(),
-                Some("Unable to select file")
-            );
-            let (_, _, title, _, message) =
-                error_dialog::shown_details(host.app()).expect("error dialog details");
-            assert_eq!(title, "Unable to select file");
-            assert_eq!(
-                message,
-                format!("{vanish_uri} is not available in the loaded folder.")
-            );
-            assert_eq!(host.app().location.typed, None);
+            assert_reveal_failed_dialog(&mut host, vanish_uri);
 
             dismiss(&mut host);
             let view = shell::view_focus(host.app()).map(str::to_owned);
@@ -499,19 +503,11 @@ fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable(
             );
             assert_eq!(reopened(&mut host), share_uri);
 
-            // Submitting another missing file while the parent folder is already open
-            // refreshes in place without column-rename events, and still clears `typed`.
-            submit(&mut host, ghost_uri);
-            let shown = host.run_until(PATIENCE, |h| dialog_name(&h.tree()).is_some());
-            assert!(shown, "in-place reveal failure dialog did not open");
-            let (_, _, title, _, message) =
-                error_dialog::shown_details(host.app()).expect("in-place error dialog details");
-            assert_eq!(title, "Unable to select file");
-            assert_eq!(
-                message,
-                format!("{ghost_uri} is not available in the loaded folder.")
-            );
-            assert_eq!(host.app().location.typed, None);
+            // Submitting another missing file (with credentials) while the parent folder
+            // is already open refreshes in place and still clears `typed` and credentials.
+            submit(&mut host, "smb://alice:secret@nas.example/share/ghost.txt");
+            assert_reveal_failed_dialog(&mut host, ghost_uri);
+            assert!(!open_failed::has_pending_credentials(host.app()));
 
             dismiss(&mut host);
             assert_eq!(focused(&mut host), view, "focus returns to the view");

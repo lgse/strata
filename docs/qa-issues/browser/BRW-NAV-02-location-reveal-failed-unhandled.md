@@ -51,7 +51,7 @@ When a user submits a typed file path in the location bar whose parent directory
 
 ## Resolution
 
-- Handled `BrowserEvent::LocationRevealFailed { location }` in `crates/strata-app/src/open_failed.rs` by clearing pending one-shot credentials and showing the `"Unable to select file"` error dialog with `"%{path} is not available in the loaded folder."` formatted using `location.display_path()`, returning focus to the active view on dismiss.
+- Handled `BrowserEvent::LocationRevealFailed { location }` in `crates/strata-app/src/open_failed.rs` by clearing matching pending one-shot credentials (preserving credentials for unrelated targets) and showing the `"Unable to select file"` error dialog with `"%{path} is not available in the loaded folder."` formatted using `location.display_path()`, returning focus to the active view on dismiss.
 - Cleared `app.location.typed = None` in `crates/strata-app/src/location/mod.rs` on `BrowserEvent::LocationRevealFailed` so in-place parent refreshes also reset stale typed text.
 - Marked `BrowserEvent::LocationRevealFailed` as a `Source::Outcome` event in `crates/strata-app/src/slots/inbox.rs` so parked tabs retain the dialog across queue outrun and display it when shown without affecting the active tab.
 - Restored the `"Unable to select file"` and `"%{path} is not available in the loaded folder."` translations across all 13 locale catalogs in `data/locales/` and `data/locales/messages/`.

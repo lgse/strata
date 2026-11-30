@@ -102,6 +102,23 @@ pub(crate) fn clear_pending_credentials(app: &mut App) {
     app.open_failed.pending_credentials = None;
 }
 
+fn clear_pending_credentials_for(app: &mut App, location: &Location) {
+    let parent = location.parent();
+    let matches = app
+        .open_failed
+        .pending_credentials
+        .as_ref()
+        .is_some_and(|(stored, _)| {
+            same_location(stored, location)
+                || parent
+                    .as_ref()
+                    .is_some_and(|parent| same_location(stored, parent))
+        });
+    if matches {
+        app.open_failed.pending_credentials = None;
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn has_pending_credentials(app: &App) -> bool {
     app.open_failed.pending_credentials.is_some()
@@ -233,7 +250,7 @@ pub(crate) fn typed_refused(app: &mut App, error: &LocationValidationError) {
 }
 
 fn report_reveal_failed(app: &mut App, location: &Location) {
-    clear_pending_credentials(app);
+    clear_pending_credentials_for(app, location);
     let title = app.open_failed.reveal_failed.clone();
     let message = rust_i18n::t!(
         "%{path} is not available in the loaded folder.",

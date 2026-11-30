@@ -232,6 +232,16 @@ impl Tabs {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn parked_outran(app: &App, key: TabKey) -> bool {
+    app.window
+        .tabs
+        .parked
+        .iter()
+        .find(|(parked, _)| *parked == key)
+        .is_some_and(|(_, parked)| parked.held.outran())
+}
+
 /// The tabs, in the strip's order.
 pub(crate) fn tabs(app: &App) -> &[TabKey] {
     &app.window.tabs.order

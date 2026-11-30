@@ -12,10 +12,11 @@ use serde_json::Value;
 use strata_core::model::Location;
 use strata_fs::services::{LocationValidationError, MountStrategy};
 
-use super::{MountRunner, set_mount_runner};
+use super::{MountRunner, has_pending_credentials, set_mount_runner, set_pending_credentials};
 use crate::{
     App,
     host::offscreen::Offscreen,
+    mount_prompts::operation::credentials_from_location_input,
     shell,
     test_support::{
         PATIENCE, folder_of, hosted, hosted_with_source,
@@ -566,25 +567,40 @@ fn navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt() {
     );
 }
 
-#[test]
-fn location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown() {
+fn missing_reveal_source(share_uri: &str, missing_uri: &str) -> RemoteFileSource {
     let source = RemoteFileSource::new();
-    let share_uri = "smb://nas.example/share";
-    let notes_uri = "smb://nas.example/share/notes.txt";
-    let vanish_uri = "smb://nas.example/share/vanish.txt";
+    let notes_uri = format!("{share_uri}/notes.txt");
     source.mark_mounted(share_uri);
     source.set_listing(
         share_uri,
-        vec![remote_file_entry(Location::uri(notes_uri), "notes.txt")],
+        vec![remote_file_entry(Location::uri(&notes_uri), "notes.txt")],
     );
     source.set_validation_error(
-        &Location::uri(vanish_uri),
+        &Location::uri(missing_uri),
         LocationValidationError::NotDirectory,
     );
+    source
+}
+
+fn assert_reveal_failed_shown(host: &mut Offscreen, expected_uri: &str) {
+    let (title, labels) = shown(host);
+    assert_eq!(title, "Unable to select file");
+    let expected = format!("{expected_uri} is not available in the loaded folder.");
+    assert!(
+        labels.iter().any(|label| label == &expected),
+        "reveal failure detail: {labels:?}"
+    );
+}
+
+#[test]
+fn location_reveal_failed_on_parked_tab_survives_queue_outrun_until_shown() {
+    let share_uri = "smb://nas.example/share";
+    let vanish_uri = "smb://nas.example/share/vanish.txt";
+    let source = missing_reveal_source(share_uri, vanish_uri);
 
     hosted_with_source(
         MODULE,
-        "location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown",
+        "location_reveal_failed_on_parked_tab_survives_queue_outrun_until_shown",
         move || Rc::new(source),
         move |mut host| {
             let first_dir = folder_of(&["a.txt"]);
@@ -608,35 +624,31 @@ fn location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown() {
             }));
             idle(&mut host);
 
-            // Trigger a reveal failure on the parked first tab while the second tab is active.
+            // Queue a reveal failure on the parked first tab, then outrun its event queue.
             host.runtime().update(move |app, _| {
-                let parked_browser = shell::tabs::tab_browser(app, first_tab)
+                let parked = shell::tabs::tab_browser(app, first_tab)
                     .expect("parked tab browser")
                     .clone();
-                let opened = parked_browser.navigate_input_located(vanish_uri, None);
-                assert!(opened.is_ok(), "parked tab input should begin validation");
+                assert!(parked.navigate_input_located(vanish_uri, None).is_ok());
+                for _ in 0..(shell::tabs::HELD_EVENTS * 2) {
+                    parked.toggle_hidden();
+                }
             });
             idle(&mut host);
+            assert!(
+                shell::tabs::parked_outran(host.app(), first_tab),
+                "parked tab event queue must outrun to verify Source::Outcome retention"
+            );
             assert!(
                 dialog(&host.tree()).is_none(),
                 "active tab must not show a parked tab's reveal failure dialog"
             );
-            assert_eq!(
-                host.app().browser().active_location().as_ref(),
-                Some(&second_loc)
-            );
 
-            // Switching back to the first tab replays its held reveal failure dialog.
+            // Switching back to the first tab still replays the held reveal failure dialog.
             host.runtime().update(move |app, tx| {
                 assert!(shell::tabs::show(app, first_tab, tx));
             });
-            let (title, labels) = shown(&mut host);
-            assert_eq!(title, "Unable to select file");
-            let expected = format!("{vanish_uri} is not available in the loaded folder.");
-            assert!(
-                labels.iter().any(|label| label == &expected),
-                "reveal failure detail: {labels:?}"
-            );
+            assert_reveal_failed_shown(&mut host, vanish_uri);
             closes_on_return(&mut host);
             assert_eq!(
                 host.app().browser().active_location().as_ref(),
@@ -646,6 +658,64 @@ fn location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown() {
                 host.app().browser().with_column_entries(0, <[_]>::len),
                 Some(1)
             );
+        },
+    );
+}
+
+#[test]
+fn location_reveal_failed_clears_matching_credentials_and_preserves_unrelated_ones() {
+    let share_uri = "smb://alice@nas.example/share";
+    let vanish_uri = "smb://alice@nas.example/share/vanish.txt";
+    let source = missing_reveal_source(share_uri, vanish_uri);
+
+    hosted_with_source(
+        MODULE,
+        "location_reveal_failed_clears_matching_credentials_and_preserves_unrelated_ones",
+        move || Rc::new(source),
+        move |mut host| {
+            let share = Location::uri(share_uri);
+            host.app().open(share.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&share)
+            }));
+            idle(&mut host);
+
+            let (_, matching_creds) =
+                credentials_from_location_input("smb://alice:secret@nas.example/share/vanish.txt")
+                    .expect("matching credentials");
+            let (_, unrelated_creds) =
+                credentials_from_location_input("smb://bob:secret@other.example/vault")
+                    .expect("unrelated credentials");
+            assert!(matching_creds.is_some() && unrelated_creds.is_some());
+
+            // In-place reveal failure clears pending credentials matching the failed target.
+            host.runtime().update(move |app, _| {
+                set_pending_credentials(app, Location::uri(vanish_uri), matching_creds);
+                assert!(
+                    app.browser
+                        .clone()
+                        .navigate_input_located(vanish_uri, None)
+                        .is_ok()
+                );
+            });
+            assert_reveal_failed_shown(&mut host, vanish_uri);
+            assert!(!has_pending_credentials(host.app()));
+            closes_on_return(&mut host);
+
+            // In-place reveal failure preserves pending credentials for an unrelated target.
+            let unrelated_target = Location::uri("smb://bob@other.example/vault");
+            host.runtime().update(move |app, _| {
+                set_pending_credentials(app, unrelated_target, unrelated_creds);
+                assert!(
+                    app.browser
+                        .clone()
+                        .navigate_input_located(vanish_uri, None)
+                        .is_ok()
+                );
+            });
+            assert_reveal_failed_shown(&mut host, vanish_uri);
+            assert!(has_pending_credentials(host.app()));
+            closes_on_return(&mut host);
         },
     );
 }
