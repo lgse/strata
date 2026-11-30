@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-11
 title: "Location path completion ignores rebound `focus_next` / `focus_previous` keys (and chooser `open_in_new` flag is unwired)"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -48,3 +48,10 @@ consolidated_ids: []
 1. In `crates/strata-app/src/location/mod.rs:72-84`, resolve the current `FOCUS_NEXT` and `FOCUS_PREVIOUS` chords from the active keymap and pass them to `.complete_keys(&chords)`.
 2. Pass `.open_in_new(!app.browser.is_chooser_mode())` on the same `LocationBar` builder.
 3. Add an offscreen test in `crates/strata-app/src/location/completion/tests.rs` binding `F7` to `focus_next` in `[keymap.default]` and verifying `F7` completes a partial path in the location bar.
+
+## Resolution
+
+Wired both `LocationBar::complete_keys` and `LocationBar::open_in_new(!app.browser.is_chooser_mode())` in `crates/strata-app/src/location/mod.rs`:
+- Resolved the active map's `COMPLETE` bindings (ignoring Shift and keeping user-added plain printable keys typed, matching `strata-desktop`'s `COMPLETE.ignoring(SHIFT)` rule) via `shortcuts::binding_chord` so both user-rebound `complete` keys and structural `focus_next` / `focus_previous` aliases (rewritten to canonical `Tab` / `Shift+Tab` by `commands::key_preview`) trigger single-step location path completion cleanly without double-firing.
+- Passed `.open_in_new(!app.browser.is_chooser_mode())` so file chooser breadcrumbs omit middle-click open-in-new handlers.
+- Added offscreen regression tests in `crates/strata-app/src/location/completion/tests.rs` and `crates/strata-app/src/location/tests.rs`.

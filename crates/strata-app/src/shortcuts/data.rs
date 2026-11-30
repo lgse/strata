@@ -175,11 +175,12 @@ fn chords(command: Command, map: keys::Map) -> Vec<Chord> {
         .collect()
 }
 
-fn chord(binding: Binding) -> Option<Chord> {
+pub(crate) fn chord(binding: Binding) -> Option<Chord> {
     let key = binding.key();
     let named = [
         (Key::Return, ChordKey::Enter),
         (Key::Tab, ChordKey::Tab),
+        (Key::ISO_Left_Tab, ChordKey::Tab),
         (Key::Escape, ChordKey::Escape),
         (Key::BackSpace, ChordKey::Backspace),
         (Key::Delete, ChordKey::Delete),
@@ -193,6 +194,9 @@ fn chord(binding: Binding) -> Option<Chord> {
         (Key::Up, ChordKey::Up),
         (Key::Down, ChordKey::Down),
         (Key::Menu, ChordKey::ContextMenu),
+        (Key::Print, ChordKey::PrintScreen),
+        (Key::Scroll_Lock, ChordKey::ScrollLock),
+        (Key::Pause, ChordKey::Pause),
     ];
     let function = key
         .keysym()

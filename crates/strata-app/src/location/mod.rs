@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx};
+use rune::{Chord, ChordMod, El, Tx};
 use strata_components::location_bar::{LocationBar, LocationBarState, Trail};
 use strata_core::model::Location;
-use strata_desktop::keys::{Modifiers, bindings::LOCATION};
+use strata_desktop::keys::{
+    self, Modifiers,
+    bindings::{COMPLETE, LOCATION},
+};
 use strata_fs::app::{Browser, BrowserEvent};
 
 use crate::{
@@ -76,8 +79,35 @@ impl Bar {
     }
 }
 
+fn push_unique(chords: &mut Vec<Chord>, chord: Chord) {
+    if !chords.contains(&chord) {
+        chords.push(chord);
+    }
+}
+
+fn complete_keys(app: &App) -> Vec<Chord> {
+    let _ = shell::live_keys(app);
+    let map = keys::Map::active();
+    let defaults = COMPLETE.defaults(map);
+    let mut chords = Vec::new();
+    for binding in COMPLETE.bindings_in(map) {
+        if binding.is_typed() && !defaults.contains(&binding) {
+            continue;
+        }
+        let Some(chord) = crate::shortcuts::binding_chord(binding) else {
+            continue;
+        };
+        push_unique(&mut chords, chord);
+        if !binding.modifiers().contains(Modifiers::SHIFT_MASK) {
+            push_unique(&mut chords, chord.with(ChordMod::Shift));
+        }
+    }
+    chords
+}
+
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let bar = &app.location;
+    let complete = complete_keys(app);
     let labels = labels::current();
     let element = LocationBar::new(
         KEY,
@@ -90,6 +120,8 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .dnd(crate::dnd::binder(app))
     .content_types(crate::dnd::CONTENT_TYPES)
     .drop_action(intents::drop_action)
+    .open_in_new(!app.browser.is_chooser_mode())
+    .complete_keys(&complete)
     .labels(&labels)
     .build(frame.cx, frame.layer);
     Some(element)

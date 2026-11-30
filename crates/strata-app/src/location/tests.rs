@@ -5,18 +5,22 @@
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::{FileExt, ObjectExt};
-use rune::{Cursor, Key, KeyEvent, Mods, Tx};
+use rune::{Cursor, Key, KeyEvent, Mods, PointerButton, Tx};
 use strata_core::model::Location;
 use strata_fs::services::LocationValidationError;
 
 use crate::{
     App,
+    chooser::source::ChooserFileSource,
     commands::{self, On, Outcome},
     error_dialog,
     host::offscreen::Offscreen,
-    open_failed, shell,
+    open_failed,
+    portal::{ChooserKind, ChooserRequest},
+    shell,
+    startup::{self, UiThread},
     test_support::{
-        PATIENCE, folder_of, hosted, hosted_with_source,
+        PATIENCE, folder_of, hosted, hosted_with_source, in_own_process,
         remote::{RemoteFileSource, next_reply, remote_file_entry},
         send_key, view,
     },
@@ -737,6 +741,140 @@ fn remote_mount_failure_and_prompt_cancellations_restore_active_folder_on_next_e
                 reopened(&mut host),
                 folder_path,
                 "cancelling auth-retry prompt clears typed"
+            );
+        },
+    );
+}
+
+#[test]
+fn browser_ancestor_crumb_middle_click_opens_new_tab() {
+    hosted(
+        MODULE,
+        "browser_ancestor_crumb_middle_click_opens_new_tab",
+        |mut host| {
+            let folder = open(&mut host);
+            let sub = folder.path().join("child");
+            std::fs::create_dir(&sub).expect("child folder");
+            let sub_loc = Location::local(&sub);
+            host.app().open(sub_loc.clone());
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().location.shown.as_ref()
+                    == Some(&sub_loc)),
+                "location bar named child folder"
+            );
+            idle(&mut host);
+
+            let last_ancestor_index = host.app().location.crumbs.len() - 2;
+            let crumb_key = format!("location-crumb-{last_ancestor_index}");
+            let (x, y) = hover(&mut host, &crumb_key);
+            host.runtime().button_down(x, y, PointerButton::Middle);
+            host.turn();
+            host.runtime().button_up(x, y, PointerButton::Middle);
+            idle(&mut host);
+
+            assert_eq!(
+                shell::tabs::tabs(host.app()).len(),
+                2,
+                "middle-clicking an ancestor crumb in the browser opens a new tab"
+            );
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::local(folder.path())),
+                "the new tab opens at the middle-clicked ancestor folder"
+            );
+        },
+    );
+}
+
+#[test]
+fn chooser_ancestor_crumb_omits_middle_handler() {
+    in_own_process(
+        &format!("{MODULE}::chooser_ancestor_crumb_omits_middle_handler"),
+        &[],
+        || {
+            let root = tempfile::tempdir().expect("tempdir");
+            let deep = root
+                .path()
+                .join("segment_one_long_name")
+                .join("segment_two_long_name")
+                .join("segment_three_long_name")
+                .join("segment_four_long_name")
+                .join("leaf_directory_name");
+            std::fs::create_dir_all(&deep).expect("deep directory");
+
+            let ui = UiThread::claim().expect("UI thread");
+            let settings = startup::load_settings();
+            let request = ChooserRequest {
+                token: "location-open-in-new-chooser-test".into(),
+                title: "Choose".into(),
+                accept_label: "Accept".into(),
+                modal: true,
+                parent: None,
+                parent_size_hint: None,
+                initial_directory: deep.clone(),
+                kind: ChooserKind::Open {
+                    multiple: false,
+                    directory: false,
+                },
+                filters: Vec::new(),
+                current_filter: None,
+                choices: Vec::new(),
+            };
+            let app = App::new_chooser(
+                &ui,
+                settings,
+                (
+                    request,
+                    ChooserFileSource::new(None),
+                    None,
+                    Box::new(|_| {}),
+                ),
+            );
+            let mut chooser = Offscreen::from_app(ui, app, (640.0, 480.0));
+            let deep_loc = Location::local(&deep);
+            chooser.app().open(deep_loc.clone());
+            assert!(
+                chooser.run_until(PATIENCE, |h| h.app().location.shown.as_ref()
+                    == Some(&deep_loc)),
+                "chooser location bar named deep folder"
+            );
+            idle(&mut chooser);
+            assert!(chooser.app().browser().is_chooser_mode());
+
+            // Pick an ancestor crumb currently inside the overflowing breadcrumb strip.
+            let crumb_key = chooser
+                .runtime()
+                .elements()
+                .into_iter()
+                .rev()
+                .find(|el| {
+                    !el.exiting
+                        && el
+                            .key
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("location-crumb-"))
+                        && el.visible[2] > 4.0
+                })
+                .and_then(|el| el.key)
+                .expect("visible ancestor crumb in chooser");
+
+            let (x, y) = hover(&mut chooser, &crumb_key);
+            assert_eq!(chooser.runtime().cursor(), Cursor::Pointer);
+            chooser.runtime().button_down(x, y, PointerButton::Middle);
+            chooser.turn();
+            // Without an `on_middle_press` handler (`open_in_new(false)`), Rune hands the middle
+            // press over to horizontal autoscroll on the overflowing strip instead of capturing it.
+            assert!(
+                matches!(chooser.runtime().cursor(), Cursor::Image(_)),
+                "chooser ancestor crumb must omit on_middle_press (cursor: {:?})",
+                chooser.runtime().cursor()
+            );
+            chooser.runtime().button_up(x, y, PointerButton::Middle);
+            idle(&mut chooser);
+            assert_eq!(
+                shell::tabs::tabs(chooser.app()).len(),
+                1,
+                "chooser never opens a new tab on middle click"
             );
         },
     );
