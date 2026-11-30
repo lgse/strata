@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: это расположение не поддерживает корзину.",
   "%{name}: This location is read-only.": "%{name}: это расположение доступно только для чтения.",
   "%{package} is not available in the AUR": "%{package} нет в AUR",
+  "%{path} is not available in the loaded folder.": "%{path} отсутствует в загруженной папке.",
   "%{percent} downloaded": "Загружено %{percent}",
   "%{position} of %{count}": "%{position} из %{count}",
   "%{position} of %{count} in folder": "%{position} из %{count} в папке",

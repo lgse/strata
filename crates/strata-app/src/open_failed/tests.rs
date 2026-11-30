@@ -10,15 +10,16 @@ use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::model::Location;
-use strata_fs::services::MountStrategy;
+use strata_fs::services::{LocationValidationError, MountStrategy};
 
 use super::{MountRunner, set_mount_runner};
 use crate::{
     App,
     host::offscreen::Offscreen,
+    shell,
     test_support::{
         PATIENCE, folder_of, hosted, hosted_with_source,
-        remote::{RemoteFileSource, next_reply, remote_directory_entry},
+        remote::{RemoteFileSource, next_reply, remote_directory_entry, remote_file_entry},
         send_key,
         view::idle,
     },
@@ -561,6 +562,90 @@ fn navigating_away_cancels_in_flight_non_connect_mount_and_withdraws_prompt() {
             }));
             idle(&mut host);
             assert!(dialog(&host.tree()).is_none());
+        },
+    );
+}
+
+#[test]
+fn location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown() {
+    let source = RemoteFileSource::new();
+    let share_uri = "smb://nas.example/share";
+    let notes_uri = "smb://nas.example/share/notes.txt";
+    let vanish_uri = "smb://nas.example/share/vanish.txt";
+    source.mark_mounted(share_uri);
+    source.set_listing(
+        share_uri,
+        vec![remote_file_entry(Location::uri(notes_uri), "notes.txt")],
+    );
+    source.set_validation_error(
+        &Location::uri(vanish_uri),
+        LocationValidationError::NotDirectory,
+    );
+
+    hosted_with_source(
+        MODULE,
+        "location_reveal_failed_on_parked_tab_is_held_until_that_tab_is_shown",
+        move || Rc::new(source),
+        move |mut host| {
+            let first_dir = folder_of(&["a.txt"]);
+            let second_dir = folder_of(&["b.txt"]);
+            let first_loc = Location::local(first_dir.path());
+            let second_loc = Location::local(second_dir.path());
+            host.app().open(first_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&first_loc)
+            }));
+            idle(&mut host);
+
+            let first_tab = shell::tabs::shown_tab(host.app());
+            let second_tab_loc = second_loc.clone();
+            host.runtime().update(move |app, tx| {
+                shell::tabs::open(app, Some(second_tab_loc), 1, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::tabs::shown_tab(h.app()) != first_tab
+                    && h.app().browser().active_location().as_ref() == Some(&second_loc)
+            }));
+            idle(&mut host);
+
+            // Trigger a reveal failure on the parked first tab while the second tab is active.
+            host.runtime().update(move |app, _| {
+                let parked_browser = shell::tabs::tab_browser(app, first_tab)
+                    .expect("parked tab browser")
+                    .clone();
+                let opened = parked_browser.navigate_input_located(vanish_uri, None);
+                assert!(opened.is_ok(), "parked tab input should begin validation");
+            });
+            idle(&mut host);
+            assert!(
+                dialog(&host.tree()).is_none(),
+                "active tab must not show a parked tab's reveal failure dialog"
+            );
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&second_loc)
+            );
+
+            // Switching back to the first tab replays its held reveal failure dialog.
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::show(app, first_tab, tx));
+            });
+            let (title, labels) = shown(&mut host);
+            assert_eq!(title, "Unable to select file");
+            let expected = format!("{vanish_uri} is not available in the loaded folder.");
+            assert!(
+                labels.iter().any(|label| label == &expected),
+                "reveal failure detail: {labels:?}"
+            );
+            closes_on_return(&mut host);
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&Location::uri(share_uri))
+            );
+            assert_eq!(
+                host.app().browser().with_column_entries(0, <[_]>::len),
+                Some(1)
+            );
         },
     );
 }

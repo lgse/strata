@@ -42,6 +42,7 @@ impl MountedAttempt {
 pub(crate) struct OpenFailed {
     from_listing: String,
     by_path: String,
+    reveal_failed: String,
     administrator: String,
     connect_failed: String,
     later: Later<App>,
@@ -231,6 +232,18 @@ pub(crate) fn typed_refused(app: &mut App, error: &LocationValidationError) {
     error_dialog::show(app, Error::new(title, error.message()).returning_to(view));
 }
 
+fn report_reveal_failed(app: &mut App, location: &Location) {
+    clear_pending_credentials(app);
+    let title = app.open_failed.reveal_failed.clone();
+    let message = rust_i18n::t!(
+        "%{path} is not available in the loaded folder.",
+        path = location.display_path()
+    )
+    .into_owned();
+    let view = shell::view_focus(app);
+    error_dialog::show(app, Error::new(title, message).returning_to(view));
+}
+
 fn mount_target(error: &LocationValidationError) -> Option<(Location, MountStrategy)> {
     match error {
         LocationValidationError::NotMounted(location) => {
@@ -296,6 +309,7 @@ impl Part for OpenFailed {
         Self {
             from_listing: tr("Unable to open directory"),
             by_path: tr("Unable to open location"),
+            reveal_failed: tr("Unable to select file"),
             administrator: tr("Open as Administrator"),
             connect_failed: tr("Unable to connect"),
             later: setup.later.clone(),
@@ -344,6 +358,13 @@ impl Part for OpenFailed {
                 };
                 heard.then(move |app: &mut App, _| {
                     handle_rejection(app, rejection);
+                    true
+                });
+            }
+            BrowserEvent::LocationRevealFailed { location } => {
+                let location = location.clone();
+                heard.then(move |app: &mut App, _| {
+                    report_reveal_failed(app, &location);
                     true
                 });
             }

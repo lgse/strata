@@ -168,7 +168,7 @@ impl Part for Bar {
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
         Some(Box::new(|event, _, heard| {
-            if renames(event) {
+            if renames(event) || matches!(event, BrowserEvent::LocationRevealFailed { .. }) {
                 heard.then(forget_typed);
             }
             if moves(event) {

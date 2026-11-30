@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}：此位置不支持回收站。",
   "%{name}: This location is read-only.": "%{name}：此位置为只读。",
   "%{package} is not available in the AUR": "AUR 中没有 %{package}",
+  "%{path} is not available in the loaded folder.": "已加载的文件夹中没有 %{path}。",
   "%{percent} downloaded": "已下载 %{percent}",
   "%{position} of %{count}": "第 %{position} 个，共 %{count} 个",
   "%{position} of %{count} in folder": "文件夹中第 %{position} 个，共 %{count} 个",

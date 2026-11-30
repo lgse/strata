@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: este local não oferece suporte à Lixeira.",
   "%{name}: This location is read-only.": "%{name}: este local é somente leitura.",
   "%{package} is not available in the AUR": "%{package} não está disponível no AUR",
+  "%{path} is not available in the loaded folder.": "%{path} não está disponível na pasta carregada.",
   "%{percent} downloaded": "%{percent} baixado",
   "%{position} of %{count}": "%{position} de %{count}",
   "%{position} of %{count} in folder": "%{position} de %{count} na pasta",

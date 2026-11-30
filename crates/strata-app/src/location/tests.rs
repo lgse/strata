@@ -7,14 +7,18 @@ use std::rc::Rc;
 use gio::prelude::FileExt;
 use rune::{Cursor, Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
+use strata_fs::services::LocationValidationError;
 
 use crate::{
     App,
     commands::{self, On, Outcome},
+    error_dialog,
     host::offscreen::Offscreen,
     open_failed, shell,
     test_support::{
-        PATIENCE, folder_of, hosted, hosted_with_source, remote::RemoteFileSource, send_key, view,
+        PATIENCE, folder_of, hosted, hosted_with_source,
+        remote::{RemoteFileSource, remote_file_entry},
+        send_key, view,
     },
 };
 
@@ -431,6 +435,91 @@ fn reopening_active_location_from_location_bar_clears_pending_credentials() {
             submit(&mut host, "smb://alice:secret@nas.example/share");
             assert!(!open_failed::has_pending_credentials(host.app()));
             assert!(!reopened(&mut host).contains("secret"));
+        },
+    );
+}
+
+#[test]
+fn missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable() {
+    let source = RemoteFileSource::new();
+    let share_uri = "smb://nas.example/share";
+    let notes_uri = "smb://nas.example/share/notes.txt";
+    let vanish_uri = "smb://nas.example/share/vanish.txt";
+    let ghost_uri = "smb://nas.example/share/ghost.txt";
+    source.mark_mounted(share_uri);
+    source.set_listing(
+        share_uri,
+        vec![remote_file_entry(Location::uri(notes_uri), "notes.txt")],
+    );
+    source.set_validation_error(
+        &Location::uri(vanish_uri),
+        LocationValidationError::NotDirectory,
+    );
+    source.set_validation_error(
+        &Location::uri(ghost_uri),
+        LocationValidationError::NotDirectory,
+    );
+
+    hosted_with_source(
+        MODULE,
+        "missing_file_target_shows_reveal_error_clears_typed_and_leaves_parent_usable",
+        move || Rc::new(source),
+        move |mut host| {
+            let _start = open(&mut host);
+            let share = Location::uri(share_uri);
+
+            // Navigating from another folder to a file omitted from its parent listing.
+            submit(&mut host, vanish_uri);
+            let shown = host.run_until(PATIENCE, |h| dialog_name(&h.tree()).is_some());
+            assert!(shown, "reveal failure dialog did not open");
+            assert_eq!(
+                dialog_name(&host.tree()).as_deref(),
+                Some("Unable to select file")
+            );
+            let (_, _, title, _, message) =
+                error_dialog::shown_details(host.app()).expect("error dialog details");
+            assert_eq!(title, "Unable to select file");
+            assert_eq!(
+                message,
+                format!("{vanish_uri} is not available in the loaded folder.")
+            );
+            assert_eq!(host.app().location.typed, None);
+
+            dismiss(&mut host);
+            let view = shell::view_focus(host.app()).map(str::to_owned);
+            assert_eq!(focused(&mut host), view, "focus returns to the view");
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&share)
+            );
+            assert_eq!(host.app().location.shown.as_ref(), Some(&share));
+            assert_eq!(
+                host.app().browser().with_column_entries(0, <[_]>::len),
+                Some(1)
+            );
+            assert_eq!(reopened(&mut host), share_uri);
+
+            // Submitting another missing file while the parent folder is already open
+            // refreshes in place without column-rename events, and still clears `typed`.
+            submit(&mut host, ghost_uri);
+            let shown = host.run_until(PATIENCE, |h| dialog_name(&h.tree()).is_some());
+            assert!(shown, "in-place reveal failure dialog did not open");
+            let (_, _, title, _, message) =
+                error_dialog::shown_details(host.app()).expect("in-place error dialog details");
+            assert_eq!(title, "Unable to select file");
+            assert_eq!(
+                message,
+                format!("{ghost_uri} is not available in the loaded folder.")
+            );
+            assert_eq!(host.app().location.typed, None);
+
+            dismiss(&mut host);
+            assert_eq!(focused(&mut host), view, "focus returns to the view");
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&share)
+            );
+            assert_eq!(reopened(&mut host), share_uri);
         },
     );
 }

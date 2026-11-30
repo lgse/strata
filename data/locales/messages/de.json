@@ -84,6 +84,7 @@
   "%{name}: This location doesn't support Trash.": "%{name}: Dieser Ort unterstützt keinen Papierkorb.",
   "%{name}: This location is read-only.": "%{name}: Dieser Ort ist schreibgeschützt.",
   "%{package} is not available in the AUR": "%{package} ist im AUR nicht verfügbar",
+  "%{path} is not available in the loaded folder.": "%{path} ist im geladenen Ordner nicht verfügbar.",
   "%{percent} downloaded": "%{percent} heruntergeladen",
   "%{position} of %{count}": "%{position} von %{count}",
   "%{position} of %{count} in folder": "%{position} von %{count} im Ordner",
