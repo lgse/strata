@@ -339,8 +339,12 @@ impl Columns {
                 depth, edit, marks, ..
             } => self.edit(depth, edit, marks, hands),
             Change::Loaded {
-                depth, load, marks, ..
-            } => self.loaded(depth, load, &marks, hands),
+                depth,
+                load,
+                truncated,
+                marks,
+                ..
+            } => self.loaded(depth, (load, truncated), &marks, hands),
             Change::Busy { depth, busy } => {
                 if let Some(column) = self.listings.columns.get_mut(depth) {
                     column.set_busy(busy);
@@ -376,9 +380,16 @@ impl Columns {
         }
     }
 
-    fn loaded(&mut self, depth: usize, load: Load, marks: &Marks, hands: &mut Hands<'_>) {
+    fn loaded(
+        &mut self,
+        depth: usize,
+        (load, truncated): (Load, bool),
+        marks: &Marks,
+        hands: &mut Hands<'_>,
+    ) {
         if let Some(column) = self.listings.columns.get_mut(depth) {
             column.set_load(load);
+            column.set_truncated(truncated);
             column.set_busy(false);
             self.settle(depth, marks, hands);
         }

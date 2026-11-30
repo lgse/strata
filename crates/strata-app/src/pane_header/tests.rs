@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 
+use std::{cell::Cell, ffi::OsString, rc::Rc};
+
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
-use strata_core::model::Location;
+use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_fs::services::{
+    DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError,
+};
 
 use crate::{
+    commands::{self, On},
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, fixture, send_key, view::hosted_in},
+    test_support::{PATIENCE, fixture, hosted_with_source, send_key, view::hosted_in},
 };
 
 const MODULE: &str = "pane_header::tests";
@@ -184,6 +190,212 @@ fn localized_selection_announcement_and_menu_names_propagate_in_french() {
             let expected_menu = rust_i18n::t!("Back history", locale = "fr").into_owned();
             assert_ne!(expected_menu, "Context menu");
             assert_eq!(menu_label, expected_menu);
+        },
+    );
+}
+
+const PARTIAL_MESSAGE: &str =
+    "This directory has more entries than could be loaded; showing a partial listing.";
+
+struct TruncatingSource {
+    partial_path: std::path::PathBuf,
+    partial_truncated: Rc<Cell<bool>>,
+}
+
+impl TruncatingSource {
+    fn entry(parent: &Location, name: &str, kind: EntryKind) -> FileEntry {
+        FileEntry {
+            location: parent.child(std::ffi::OsStr::new(name)).expect("child"),
+            thumbnail_path: None,
+            native_name: OsString::from(name),
+            display_name: name.to_owned(),
+            kind,
+            size: MetadataValue::Known(42),
+            modified_unix_seconds: MetadataValue::Unavailable,
+            created_unix_seconds: MetadataValue::Unavailable,
+            recent_unix_seconds: MetadataValue::Unavailable,
+            recent_uri: None,
+            mode: MetadataValue::Unavailable,
+            image_dimensions: MetadataValue::Unavailable,
+            child_count: MetadataValue::Unavailable,
+            duration_seconds: MetadataValue::Unavailable,
+            listable: MetadataValue::Unavailable,
+            is_hidden: false,
+        }
+    }
+}
+
+impl FileSource for TruncatingSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+
+    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        let is_partial = request.location.native_path() == Some(self.partial_path.as_path());
+        let entries = if is_partial {
+            vec![
+                Self::entry(&request.location, "sub", EntryKind::Directory),
+                Self::entry(&request.location, "item.txt", EntryKind::File),
+            ]
+        } else {
+            vec![Self::entry(&request.location, "leaf.txt", EntryKind::File)]
+        };
+        emit(DirectoryEvent::Batch {
+            request_id: request.id,
+            entries,
+        });
+        emit(DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: is_partial && self.partial_truncated.get(),
+            can_trash: Some(true),
+            can_delete: Some(true),
+        });
+        LoadHandle::new(|| {})
+    }
+}
+
+fn run_command(host: &mut Offscreen, name: &'static str) {
+    host.runtime().update(move |app, tx| {
+        commands::run(app, name, On::Focus, tx);
+    });
+    idle(host);
+}
+
+fn truncated_nodes(tree: &Value) -> Vec<Value> {
+    crate::test_support::view::all(tree, &|n| {
+        n["key"]
+            .as_str()
+            .is_some_and(|key| key.ends_with("-truncated"))
+    })
+    .into_iter()
+    .cloned()
+    .collect()
+}
+
+fn hover_tooltip(host: &mut Offscreen, key: &str) -> Option<String> {
+    let (x, y) = centre(host, key);
+    let rt = host.runtime();
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    let delay = rt.help_delay;
+    rt.frame(delay + 0.1);
+    rt.help_tooltip().map(|(tip, _)| tip.to_owned())
+}
+
+fn assert_warning_shown(host: &mut Offscreen, expected_key: &str, context: &str) {
+    let tree = host.tree();
+    let badge = node(&tree, expected_key)
+        .unwrap_or_else(|| panic!("{context}: missing warning icon {expected_key:?}"));
+    assert_eq!(badge["role"], "image", "{context}: role");
+    assert_eq!(badge["name"], PARTIAL_MESSAGE, "{context}: accessible name");
+    assert_eq!(
+        badge["description"], PARTIAL_MESSAGE,
+        "{context}: accessible description"
+    );
+    assert_eq!(
+        hover_tooltip(host, expected_key).as_deref(),
+        Some(PARTIAL_MESSAGE),
+        "{context}: hover tooltip"
+    );
+}
+
+#[test]
+fn truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_reload() {
+    let name =
+        "truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_reload";
+    let partial_truncated = Rc::new(Cell::new(true));
+    let partial_path = std::path::PathBuf::from("/virtual/very-long-partial-directory-name");
+    let sub_path = partial_path.join("sub");
+    let complete_path = std::path::PathBuf::from("/virtual/complete");
+
+    let flag = partial_truncated.clone();
+    let source_path = partial_path.clone();
+    hosted_with_source(
+        MODULE,
+        name,
+        move || {
+            Rc::new(TruncatingSource {
+                partial_path: source_path,
+                partial_truncated: flag,
+            })
+        },
+        |mut host| {
+            let partial = Location::local(&partial_path);
+            let sub = Location::local(&sub_path);
+            let complete = Location::local(&complete_path);
+
+            // Columns view: depth 0 is truncated; opening non-truncated child depth 1 shows
+            // warning only on depth 0.
+            run_command(&mut host, "view-columns");
+            host.app().open(partial.clone());
+            shows(&mut host, &partial, "open partial in Columns");
+            let col0_key = truncated_nodes(&host.tree())
+                .into_iter()
+                .next()
+                .and_then(|n| n["key"].as_str().map(str::to_owned))
+                .expect("Columns depth 0 warning icon");
+            assert_warning_shown(&mut host, &col0_key, "Columns depth 0");
+
+            // Open non-truncated child column: only depth 0 has a warning icon.
+            host.app().browser().activate(0, 0);
+            shows(&mut host, &sub, "open non-truncated child column");
+            assert_eq!(
+                truncated_nodes(&host.tree()).len(),
+                1,
+                "only the truncated parent column should display the warning icon"
+            );
+
+            // Switch back to depth 0 as active column so single-pane views show /partial.
+            host.app().open(partial.clone());
+            shows(&mut host, &partial, "re-open partial root");
+
+            // Icons view: warning icon survives view switch and shows accessible label + tooltip.
+            run_command(&mut host, "view-icons");
+            assert_warning_shown(&mut host, "icons-truncated", "Icons view");
+
+            // List view: warning icon survives view switch and shows accessible label + tooltip.
+            run_command(&mut host, "view-list");
+            assert_warning_shown(&mut host, "list-truncated", "List view");
+
+            // Tab switch preserves truncated state via replay.
+            run_command(&mut host, "new-tab");
+            run_command(&mut host, "tab-next");
+            assert_warning_shown(&mut host, "list-truncated", "List view after tab switch");
+
+            // Navigating to a normal non-truncated folder hides the warning icon.
+            host.app().open(complete.clone());
+            shows(&mut host, &complete, "open complete folder");
+            assert!(
+                truncated_nodes(&host.tree()).is_empty(),
+                "non-truncated folder must not show warning icon"
+            );
+
+            // Re-open truncated folder, flip source to non-truncated, and verify refresh clears
+            // the warning icon in List, Icons, and Columns.
+            for (cmd, key) in [
+                ("view-list", "list-truncated"),
+                ("view-icons", "icons-truncated"),
+                ("view-columns", "columns-truncated"),
+            ] {
+                partial_truncated.set(true);
+                run_command(&mut host, cmd);
+                host.app().open(complete.clone());
+                shows(&mut host, &complete, "reset to complete");
+                host.app().open(partial.clone());
+                shows(&mut host, &partial, "open partial before reload");
+                assert!(
+                    !truncated_nodes(&host.tree()).is_empty(),
+                    "{cmd}: warning icon present before reload ({key})"
+                );
+
+                partial_truncated.set(false);
+                run_command(&mut host, "refresh");
+                let cleared = host.run_until(PATIENCE, |h| truncated_nodes(&h.tree()).is_empty());
+                assert!(
+                    cleared,
+                    "{cmd}: warning icon must clear after non-truncated refresh"
+                );
+            }
         },
     );
 }

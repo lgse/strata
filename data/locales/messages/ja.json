@@ -825,6 +825,7 @@
   "This action has not been saved yet": "このアクションはまだ保存されていません",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "このアクションはスキーマバージョン %{found} を使用していますが、この Strata ビルドが対応しているのは %{supported} です",
   "This application cannot open files at this location": "このアプリケーションはこの場所のファイルを開けません",
+  "This directory has more entries than could be loaded; showing a partial listing.": "このディレクトリには読み込み可能数を超える項目があります。一部の一覧を表示しています。",
   "This file is not a valid archive or is damaged.": "このファイルは有効なアーカイブではないか、破損しています。",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "この画像は %{value1} で、選択したフィルターでは使用できません。PNG に変換しますか？",
   "This install tracks the %{channel} release channel.": "このインストールは %{channel} リリースチャンネルを追跡します。",

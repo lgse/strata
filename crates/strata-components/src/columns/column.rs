@@ -347,12 +347,29 @@ fn title_label(
         .color(color)
         .truncate_middle()
         .shrink()
-        .grow(1.0)
         .min_w(0.0);
     match described {
         Some(described) => label.role("label").label(title).description(described),
         None => label.a11y_hidden(),
     }
+}
+
+fn header_heading(label: El, truncated: Option<&str>, key: &str, look: &Look) -> El {
+    let mut heading = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(look.space.xs)
+        .items_center()
+        .child(label);
+    if let Some(message) = truncated {
+        heading = heading.child(crate::header::warning_icon(
+            look,
+            keys::truncated(key),
+            message,
+        ));
+    }
+    heading
 }
 
 pub(super) fn header<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize, serial: u64) -> El {
@@ -366,6 +383,8 @@ pub(super) fn header<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize, serial
     let targeted = depth == st.targeted();
     let loading = depth < p.sources.len() && p.sources.loading(depth);
     let spinner = depth < p.sources.len() && p.sources.spinner(depth);
+    let truncated = (depth < p.sources.len() && p.sources.truncated(depth))
+        .then_some(sh.labels.truncated.as_str());
     let title = if depth < p.sources.len() {
         p.sources.title(depth).to_owned()
     } else {
@@ -380,6 +399,7 @@ pub(super) fn header<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize, serial
     } else {
         tokens::fade(look, k.c.bg_accent, tokens::header_title_opacity(look))
     };
+    let label = title_label(title, described, &key, look, color);
     let mut bar = row()
         .key(keys::header(&key))
         .w_full()
@@ -392,7 +412,7 @@ pub(super) fn header<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize, serial
             [0.0, 0.0, tokens::edge_width(look), 0.0],
             tokens::fade(look, k.c.std_border, tokens::edge_opacity(look)),
         )
-        .child(title_label(title, described, &key, look, color));
+        .child(header_heading(label, truncated, &key, look));
     if header_active {
         bar = bar.fill(tokens::header_fill(look)).child(
             el().key(keys::indicator(&key))

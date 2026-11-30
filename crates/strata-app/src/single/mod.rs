@@ -335,7 +335,15 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
         let filter_band = filter::pane::band(app)
             .map(|band| col().w_full().fill(app.look.kit.c.bg_base).child(band));
         group = group
-            .child(pane_header::bar(app, V::KEY, &title, actions))
+            .child(pane_header::bar(
+                app,
+                pane_header::PaneHeaderSpec {
+                    view: V::KEY,
+                    title: &title,
+                    truncated: pane::<V>(app).listing().is_some_and(Column::is_truncated),
+                    own: actions,
+                },
+            ))
             .children(filter_band);
     }
     // What is left under the header: the component fills its parent's height.

@@ -441,6 +441,7 @@ fn return_into_a_mirrored_column_still_loading_keeps_its_first_entry_across_empt
                     Change::Loaded {
                         depth: 1,
                         load: Load::Listed,
+                        truncated: false,
                         marks: Marks::default(),
                         grouping: None,
                     },

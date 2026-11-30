@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, Tx, row};
+use rune::{El, Tx, el, icon, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -135,6 +135,23 @@ pub fn action(look: &Look, icon: IconName, label: &str) -> IconButton {
         .variant(IconButtonVariant::Ghost)
         .control_size(control_size(look.frame.control))
         .help(label.to_owned())
+}
+
+/// Non-interactive warning icon for a pane or column header (e.g. partial listing).
+pub fn warning_icon(look: &Look, key: impl Into<String>, message: &str) -> El {
+    let size = look.icon_size.sm;
+    el().key(key.into())
+        .role("image")
+        .size(size, size)
+        .label(message.to_owned())
+        .description(message.to_owned())
+        .help(message.to_owned())
+        .center()
+        .child(
+            icon(look.icon(IconName::Warning), size)
+                .color(look.kit.c.icon_accent)
+                .a11y_hidden(),
+        )
 }
 
 fn control_size(points: f32) -> ControlSize {

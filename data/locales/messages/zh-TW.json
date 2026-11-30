@@ -794,6 +794,7 @@
   "This action has not been saved yet": "此動作尚未儲存",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "此動作使用結構描述版本 %{found}，但此 Strata 組建支援 %{supported}",
   "This application cannot open files at this location": "此應用程式無法在此位置開啟檔案",
+  "This directory has more entries than could be loaded; showing a partial listing.": "此目錄的項目多於可載入數量；顯示部分清單。",
   "This file is not a valid archive or is damaged.": "此檔案不是有效封存檔或已損壞。",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "此影像為 %{value1}，所選篩選器不接受。要轉換為 PNG 嗎？",
   "This install tracks the %{channel} release channel.": "此安裝追蹤 %{channel} 發行頻道。",

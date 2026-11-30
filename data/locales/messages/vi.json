@@ -825,6 +825,7 @@
   "This action has not been saved yet": "Hành động này chưa được lưu",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "Hành động này dùng phiên bản lược đồ %{found}, nhưng bản dựng Strata này hỗ trợ %{supported}",
   "This application cannot open files at this location": "Ứng dụng này không thể mở tệp ở vị trí này",
+  "This directory has more entries than could be loaded; showing a partial listing.": "Thư mục này có nhiều mục hơn khả năng tải; đang hiển thị một phần danh sách.",
   "This file is not a valid archive or is damaged.": "Tệp này không phải là tệp nén hợp lệ hoặc đã bị hỏng.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "Ảnh này có định dạng %{value1}, không được bộ lọc đã chọn chấp nhận. Chuyển sang PNG?",
   "This install tracks the %{channel} release channel.": "Bản cài đặt này theo dõi kênh phát hành %{channel}.",

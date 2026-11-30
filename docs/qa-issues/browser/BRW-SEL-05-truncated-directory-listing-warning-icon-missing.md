@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-05
 title: "Partial/truncated directory listing warning icon (LoadFinished { truncated: true }) is dropped and never shown"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -50,3 +50,9 @@ When a folder load stops early at the 250,000-entry cap or 10-second timeout, `s
 1. Track `truncated: bool` per column in `crates/strata-app/src/listing/` (e.g., `Load::Listed { truncated: bool }` or a field reset on `ColumnReloaded` / updated on `LoadFinished { depth, truncated }`) in `crates/strata-app/src/events.rs:434-439`.
 2. Render the localized warning icon (`IconName::Warning`) with `.label(...)`/`.description(...)` and `.help(...)` set to `tr("This directory has more entries than could be loaded; showing a partial listing.")` in Columns headers and Icons/List `pane_header`.
 3. Add a hosted test in `crates/strata-app` driving a mock `FileSource` that returns `truncated: true` and asserting the warning icon appears in Columns, Icons, and List and disappears after a non-truncated reload.
+
+## Resolution
+
+- Propagated `truncated: bool` from `BrowserEvent::LoadFinished` and `BrowserColumnSnapshot::truncated` through `crates/strata-app/src/events.rs` into `listing::Column` (clearing on `ColumnReloaded`, `LoadFailed`, and `LoadFinished { truncated: false }`, and preserving across view/tab switches via `events::replay`).
+- Added a shared semantic `header::warning_icon` in `strata-components` (`IconName::Warning`, `look.icon_size.sm`, `look.kit.c.icon_accent`, accessible role/label/description, and hover `.help(...)` tooltip) and rendered it in Columns column headers (`ColumnSources::truncated` / `ColumnsLabels::truncated`) and Icons/List pane headers (`pane_header::bar`).
+- Restored the localized partial-listing message across all 13 `data/locales/messages/*.json` catalogs and added unit and offscreen hosted tests covering Columns, Icons, List, view/tab switching, and non-truncated reloads.

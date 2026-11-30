@@ -281,12 +281,14 @@ impl Pane {
             Change::Loaded {
                 depth,
                 load,
+                truncated,
                 marks,
                 grouping,
             } => {
                 self.follow_grouping(depth, grouping);
                 if let Some(column) = self.columns.get_mut(depth) {
                     column.set_load(load);
+                    column.set_truncated(truncated);
                     column.set_busy(false);
                 }
                 self.settle_at(depth, &marks, tx);

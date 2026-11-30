@@ -40,6 +40,11 @@ pub trait ColumnSources {
         self.loading(depth)
     }
 
+    /// Whether column `depth`'s listing stopped early and is partial.
+    fn truncated(&self, _depth: usize) -> bool {
+        false
+    }
+
     /// The entry in column `depth` whose folder column `depth + 1` shows: the open path.
     fn open_child(&self, depth: usize) -> Option<EntryId>;
 

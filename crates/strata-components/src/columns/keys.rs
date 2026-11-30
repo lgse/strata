@@ -45,6 +45,11 @@ pub fn spinner(column: &str) -> String {
     format!("{column}-spinner")
 }
 
+/// The key of a column header's partial-listing warning icon.
+pub fn truncated(column: &str) -> String {
+    format!("{column}-truncated")
+}
+
 /// The key of the static vertical divider line along a column's right edge.
 pub fn edge_line(column: &str) -> String {
     format!("{column}-edge-line")

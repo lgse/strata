@@ -825,6 +825,7 @@
   "This action has not been saved yet": "Это действие ещё не сохранено",
   "This action uses schema version %{found}, but this Strata build supports %{supported}": "Это действие использует схему версии %{found}, а эта сборка Strata поддерживает версию %{supported}",
   "This application cannot open files at this location": "Это приложение не может открывать файлы в этом расположении",
+  "This directory has more entries than could be loaded; showing a partial listing.": "В этом каталоге больше элементов, чем удалось загрузить; показан неполный список.",
   "This file is not a valid archive or is damaged.": "Этот файл не является допустимым архивом или повреждён.",
   "This image is %{value1}, which the selected filter does not accept. Convert it to PNG?": "Это изображение имеет формат %{value1}, который не принимает выбранный фильтр. Преобразовать его в PNG?",
   "This install tracks the %{channel} release channel.": "Эта установка отслеживает канал выпуска «%{channel}».",
