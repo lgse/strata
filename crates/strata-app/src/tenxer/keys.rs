@@ -110,7 +110,17 @@ fn tenxer_stage(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
     window_or_chord(app, press, &at, tx)
         .or_else(|| chrome_or_escape(app, press, &at, tx))
-        .or_else(|| listing_or_unbound(app, press, &at, tx))
+        .or_else(|| {
+            listing_or_unbound(
+                app,
+                preview_keys::Input {
+                    press,
+                    event: call.event,
+                },
+                &at,
+                tx,
+            )
+        })
         .unwrap_or(Outcome::Declined)
 }
 
@@ -212,15 +222,16 @@ fn send_plain(tx: &mut Tx, key: Key) {
 
 fn listing_or_unbound(
     app: &mut App,
-    press: &KeyPress,
+    input: preview_keys::Input<'_>,
     at: &Situation,
     tx: &mut Tx,
 ) -> Option<Outcome> {
     if at.within("preview")
-        && let Some(outcome) = preview_keys::in_preview(app, press, at, tx)
+        && let Some(outcome) = preview_keys::in_preview(app, input, at, tx)
     {
         return Some(outcome);
     }
+    let press = input.press;
     let mut in_view = at.in_view();
     if routes_typing_to_listing(in_view, at, press)
         && let Some(view) = shell::view_focus(app)

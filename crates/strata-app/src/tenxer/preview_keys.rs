@@ -96,13 +96,21 @@ pub(super) fn scroll(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Out
     Some(Outcome::Ran)
 }
 
+/// A key press arriving from `Stage::TenxerKeys` alongside its raw Rune event for replay.
+#[derive(Clone, Copy)]
+pub(super) struct Input<'a> {
+    pub(super) press: &'a KeyPress,
+    pub(super) event: Option<&'a KeyEvent>,
+}
+
 /// The keys inside a focused preview.
 pub(super) fn in_preview(
     app: &mut App,
-    press: &KeyPress,
+    input: Input<'_>,
     at: &Situation,
     tx: &mut Tx,
 ) -> Option<Outcome> {
+    let press = input.press;
     if let Some(outcome) = scroll(app, press, tx) {
         return Some(outcome);
     }
@@ -117,7 +125,7 @@ pub(super) fn in_preview(
         return Some(Outcome::Declined);
     }
     if reaches_listing(app, press) {
-        return Some(handoff_to_listing(app, press, tx));
+        return Some(handoff_to_listing(app, input, tx));
     }
     None
 }
@@ -161,20 +169,33 @@ fn reaches_listing(app: &App, press: &KeyPress) -> bool {
     press.is_any(REACHES_LISTING) || press.is(BACKSPACE) || press.is(ENTER)
 }
 
-fn handoff_to_listing(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Outcome {
+fn handoff_to_listing(app: &mut App, input: Input<'_>, tx: &mut Tx) -> Outcome {
     preview::return_to_files_now(app, tx);
-    if let Some(outcome) = crate::chooser::handoff_in_view(app, press, tx) {
+    if let Some(outcome) = crate::chooser::handoff_in_view(app, input.press, tx) {
         return outcome;
     }
-    if let Some(outcome) = keys::listing_keys(app, press, tx) {
+    if let Some(outcome) = keys::listing_keys(app, input.press, tx) {
         return outcome;
     }
-    handed_off_command(app, press, tx)
+    handed_off_command(app, input, tx)
 }
 
-fn handed_off_command(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Outcome {
+fn handed_off_command(app: &mut App, input: Input<'_>, tx: &mut Tx) -> Outcome {
+    let press = input.press;
     if press.is(CONTEXT_MENU) {
-        tx.send_key(KeyEvent::from(Key::ContextMenu));
+        let replay = input
+            .event
+            .cloned()
+            .unwrap_or_else(|| KeyEvent::from(Key::ContextMenu));
+        tx.send_key(replay);
+        return Outcome::Ran;
+    }
+    if press.is(ENTER) && crate::filter::results_shown(app) {
+        let replay = input
+            .event
+            .cloned()
+            .unwrap_or_else(|| KeyEvent::from(Key::Enter));
+        tx.send_key(replay);
         return Outcome::Ran;
     }
     let id = if press.is(ENTER) {

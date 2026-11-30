@@ -227,6 +227,7 @@ pub(crate) fn handoff_in_view(app: &mut App, press: &KeyPress, tx: &mut Tx) -> O
             &Call {
                 on: crate::commands::On::Focus,
                 press: Some(press),
+                event: None,
             },
             tx,
         ));

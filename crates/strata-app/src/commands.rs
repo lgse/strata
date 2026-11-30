@@ -135,6 +135,7 @@ pub(crate) enum On {
 pub(crate) struct Call<'a> {
     pub(crate) on: On,
     pub(crate) press: Option<&'a KeyPress>,
+    pub(crate) event: Option<&'a KeyEvent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,7 +320,16 @@ pub(crate) fn run(app: &mut App, id: &str, on: On, tx: &mut Tx) -> Outcome {
         tracing::debug!(id, "a command no part of this interface has");
         return Outcome::Declined;
     };
-    call(app, action, &Call { on, press: None }, tx)
+    call(
+        app,
+        action,
+        &Call {
+            on,
+            press: None,
+            event: None,
+        },
+        tx,
+    )
 }
 
 /// The commands that read `press` at `stage` where it lands, in the order they are asked.
@@ -340,15 +350,22 @@ fn reading(
 /// A press and the stages it is offered where it was heard.
 struct Offer<'a> {
     press: &'a KeyPress,
+    event: &'a KeyEvent,
     at: &'a Situation,
     span: Span,
 }
 
 fn walk(app: &mut App, offer: &Offer<'_>, tx: &mut Tx) -> Outcome {
-    let Offer { press, at, span } = *offer;
+    let Offer {
+        press,
+        event,
+        at,
+        span,
+    } = *offer;
     let key = Call {
         on: On::Focus,
         press: Some(press),
+        event: Some(event),
     };
     for stage in Stage::ALL.iter().filter(|stage| span.has(**stage)) {
         for (part, action) in reading(app, press, at, *stage) {
@@ -391,6 +408,7 @@ fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     let press = read(app, event, &at, tx);
     let offer = Offer {
         press: &press,
+        event,
         at: &at,
         span,
     };

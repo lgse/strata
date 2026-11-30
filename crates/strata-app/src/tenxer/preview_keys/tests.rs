@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use rune::{Key, Mods, Tx};
 use strata_core::model::Location;
+use strata_fs::app::BrowserEvent;
 
 use crate::{
-    App, clipboard,
+    App, clipboard, filter,
     host::offscreen::Offscreen,
     preview, shell,
     tenxer::{
@@ -470,13 +471,13 @@ fn remapped_tenxer_listing_command_hands_off_from_focused_preview() {
                 "single_click_previews = false\n",
                 "[keymap.tenxer]\n",
                 "rename = [\"w\"]\n",
+                "context_menu = [\"F9\"]\n",
             );
             std::fs::write(file, saved).expect("write settings");
         },
         |mut host| {
-            let _folder = open_names_and_focus(&mut host, &["alpha.txt", "beta.txt"]);
-            host.app().browser().select(0, 0);
-            while host.turn() {}
+            let folder = open_names_and_focus(&mut host, &["alpha.txt", "beta.txt"]);
+            select_entry(&mut host, &folder.path().join("alpha.txt"));
 
             focus_preview_via_l(&mut host, "preview-code");
 
@@ -489,6 +490,81 @@ fn remapped_tenxer_listing_command_hands_off_from_focused_preview() {
             tap(&mut host, char_key("w"), Mods::default());
             assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::Rename));
             wait_focused(&mut host, "prompt-field");
+            assert!(preview::is_open(host.app()));
+            tap(&mut host, Key::Escape, Mods::default());
+            wait_focused(&mut host, "columns");
+
+            // Remapped `F9` replays the actual event to open the listing context menu.
+            focus_preview_via_l(&mut host, "preview-code");
+            tap(&mut host, Key::Function(9), Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().menu.state.is_open()),
+                "remapped context_menu key from focused preview opens the listing context menu"
+            );
+            assert!(preview::is_open(host.app()));
+        },
+    );
+}
+
+#[test]
+fn enter_from_focused_preview_activates_active_search_hit_not_underlying_folder() {
+    hosted(
+        MODULE,
+        "enter_from_focused_preview_activates_active_search_hit_not_underlying_folder",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let folder = tempfile::tempdir().expect("tempdir");
+            let alpha = folder.path().join("alpha.txt");
+            let sub = folder.path().join("sub");
+            let target = sub.join("target.txt");
+            std::fs::create_dir_all(&sub).expect("create sub");
+            std::fs::write(&alpha, "underlying folder file").expect("write alpha");
+            std::fs::write(&target, "nested search hit").expect("write target");
+            open_folder_with_files(&mut host, folder.path());
+
+            // Select alpha.txt in the underlying folder so activating it would be distinguishable.
+            select_entry(&mut host, &alpha);
+
+            let opened: Rc<RefCell<Vec<Location>>> = Rc::new(RefCell::new(Vec::new()));
+            let seen = opened.clone();
+            host.app().browser().observe(move |event| {
+                if let BrowserEvent::OpenRequested { location } = event {
+                    seen.borrow_mut().push(location.clone());
+                }
+            });
+
+            // Open subfolder search (`s`), search for `target`, and commit to the results list.
+            tap(&mut host, char_key("s"), Mods::default());
+            assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::Search));
+            wait_focused(&mut host, "prompt-field");
+            for ch in ["t", "a", "r", "g", "e", "t"] {
+                tap(&mut host, char_key(ch), Mods::default());
+            }
+            assert!(
+                host.run_until(PATIENCE, |h| filter::results_shown(h.app())),
+                "search results show target.txt"
+            );
+            tap(&mut host, Key::Enter, Mods::default());
+            wait_focused(&mut host, "columns");
+
+            // Focus preview for the search hit `sub/target.txt`, then press Enter.
+            focus_preview_via_l(&mut host, "preview-code");
+            assert_eq!(
+                preview::current_entry(host.app()).map(|e| &e.location),
+                Some(&Location::local(&target)),
+                "preview shows the search hit"
+            );
+
+            tap(&mut host, Key::Enter, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |_| !opened.borrow().is_empty()),
+                "Enter from focused preview activates the search hit"
+            );
+            assert_eq!(
+                opened.borrow().as_slice(),
+                &[Location::local(&target)],
+                "Enter must activate the previewed search hit, not the underlying folder entry"
+            );
             assert!(preview::is_open(host.app()));
         },
     );
