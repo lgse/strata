@@ -1418,4 +1418,5 @@ fn chooser_mode_hides_restore_on_trash_items() {
 }
 
 mod gating;
+mod rename_field;
 mod send_to;

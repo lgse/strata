@@ -291,6 +291,8 @@ struct App {
     returns: Option<&'static str>,
     /// Lay the entries out as Icons' tiles of this size, not as rows.
     tile: Option<f32>,
+    /// Passed to [`RenameEditor::field_menu`].
+    field_menu: bool,
 }
 
 /// What the host does with a [`RenameIntent::FieldMenu`].
@@ -321,9 +323,10 @@ fn listing(n: usize) -> ListSource {
     )
 }
 
-fn editor() -> RenameEditor<App> {
+fn editor(field_menu: bool) -> RenameEditor<App> {
     RenameEditor::new(|s: &App| &s.rename, |s: &mut App| &mut s.rename)
         .validate(|_: &App, _, name: &str| name.contains("//").then(|| "Enter a name".to_owned()))
+        .field_menu(field_menu)
         .on_intent(|s: &mut App, intent, _: &mut Tx| {
             if let RenameIntent::FieldMenu { at, .. } = &intent
                 && s.menu != HostMenu::None
@@ -345,7 +348,10 @@ fn collection(s: &App) -> Collection<App> {
         |s: &App| &s.look,
         |_: &App| 0,
     )
-    .rename(|s: &App| s.rename.renaming_in(KEY), editor().slot())
+    .rename(
+        |s: &App| s.rename.renaming_in(KEY),
+        editor(s.field_menu).slot(),
+    )
     .on_press(|s: &mut App, p, _| s.collection_heard.push(format!("press {:?}", p.button)))
     .on_intent(|s: &mut App, i, _| s.collection_heard.push(format!("{i:?}")));
     match s.tile {
@@ -368,7 +374,10 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
                 .on_edit(|s: &mut App| &mut s.other),
         )
         .child(col().w(300.0).grow(1.0).min_h(0.0).child(list));
-    let mut layer: Vec<El> = editor().message(s, &s.look).into_iter().collect();
+    let mut layer: Vec<El> = editor(s.field_menu)
+        .message(s, &s.look)
+        .into_iter()
+        .collect();
     let menu = rune_kit::context_menu("menu", rune::el().key("menu-trigger"), s.menu_at)
         .item(rune_kit::MenuItem::new("Copy"))
         .on_close(|s: &mut App| {
@@ -394,6 +403,7 @@ fn app(n: usize) -> App {
         collection_heard: Vec::new(),
         returns: None,
         tile: None,
+        field_menu: true,
     }
 }
 
@@ -501,8 +511,8 @@ const BAR: &str = "bar";
 
 fn hosted_view(s: &App, sibling: bool) -> El {
     let editor = match s.returns {
-        Some(key) => editor().focus_return(key),
-        None => editor(),
+        Some(key) => editor(s.field_menu).focus_return(key),
+        None => editor(s.field_menu),
     };
     let list = Collection::new(
         KEY,
@@ -964,4 +974,47 @@ fn a_pasted_line_break_or_tab_is_dropped() {
     rt.paste("a\nb\tc");
     frames(&mut rt, 2);
     assert_eq!(rt.state.rename.edit.text, "abc.md");
+}
+
+#[test]
+fn hold_suppresses_blur_commit_until_released() {
+    let mut st = opened("Notes.md");
+    let src = listing(10);
+    let coll = CollectionState::new();
+    st.edit.focused = true;
+    assert!(st.tick(KEY, &src, &coll).intents.is_empty());
+
+    st.hold(true);
+    st.edit.focused = false;
+    assert!(
+        st.tick(KEY, &src, &coll).intents.is_empty(),
+        "blur while held must not commit"
+    );
+    assert!(st.is_open());
+
+    st.hold(false);
+    let polled = st.tick(KEY, &src, &coll);
+    assert_eq!(ended(&mut st, polled).by(), Some(By::Blur));
+}
+
+#[test]
+fn field_menu_disabled_defers_secondary_press_to_runes_field_menu() {
+    let mut rt = mount(20);
+    rt.state.field_menu = false;
+    begin(&mut rt, 1);
+    right_click_field(&mut rt);
+    assert!(
+        rt.state.heard.is_empty(),
+        "must not emit RenameIntent::FieldMenu: {:?}",
+        rt.state.heard
+    );
+    assert!(
+        rt.state.collection_heard.is_empty(),
+        "secondary press on the field must not reach the collection: {:?}",
+        rt.state.collection_heard
+    );
+    assert!(
+        rt.popup_menu().is_some(),
+        "secondary press reaches Rune's native field menu"
+    );
 }

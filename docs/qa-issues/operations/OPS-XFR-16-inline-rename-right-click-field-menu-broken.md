@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-16
 title: "Right-clicking inside the inline rename text field is broken (FieldMenu dropped and no blur hold)"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -65,3 +65,9 @@ Right-clicking inside an active inline rename text field (`F2`) does nothing: no
   1. Remove the intercepting `.on_secondary_press(menu_press(cfg))` from `RenameEditor` (or make it opt-in for non-`App::on_field_menu` hosts like `strata-gallery`) so secondary clicks reach Rune's `App::on_field_menu` → `menus::field::open`.
   2. Guard blur commit in `rename::tick` (calling `app.rename.state.menu_opened()` / `menu_closed()` or passing a `field_menu_open` flag) whenever `menus::field_menu_open(app, tx)` is true, ensuring focus returns to the rename field when the menu resolves or dismisses.
 - Add a headless test in `crates/strata-app/src/menus/tests.rs` (mirroring `right_clicking_the_location_bar_keeps_editing_open_and_resolves_actions`) verifying right-clicking the inline rename field opens Cut/Copy/Paste/Select All without blur-committing and applies Paste/Select All cleanly.
+
+## Resolution
+
+- Added `RenameEditor::field_menu(bool)` (default `true` for gallery/component callers) so `strata-app`'s inline rename editor disables `RenameEditor`'s intercepting `on_secondary_press`, letting secondary clicks and the Context Menu key reach Rune's `App::on_field_menu` → `menus::field::open` without opening the file-row context menu.
+- Added `RenameState::hold(bool)` and wired `rename::tick` to hold blur commits while `menus::field_menu_open(app, tx)` is active, keeping inline rename open across menu actions and dismissals while preserving genuine blur commits.
+- Added behavioral tests in `crates/strata-components/src/rename/tests.rs` and `crates/strata-app/src/menus/tests/rename_field.rs` covering Columns, List, and Icons views.
