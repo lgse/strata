@@ -908,10 +908,23 @@ fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
             });
 
             click(&mut host, "integration-alpha-enabled");
-            started_rx
-                .recv_timeout(Duration::from_secs(5))
-                .expect("post-toggle scan started");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .pending_focus
+                        .as_ref()
+                        .and_then(|p| p.await_scan)
+                        .is_some()
+                }),
+                "first toggle finished and started post-toggle rescan"
+            );
             idle(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |_| started_rx.try_recv().is_ok()),
+                "post-toggle scan started"
+            );
             assert_ne!(
                 focus_key(&host).as_deref(),
                 Some("settings-nav-general"),
@@ -942,9 +955,23 @@ fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
             });
 
             click(&mut host, "integration-alpha-enabled");
-            started_rx
-                .recv_timeout(Duration::from_secs(5))
-                .expect("second post-toggle scan started");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .pending_focus
+                        .as_ref()
+                        .and_then(|p| p.await_scan)
+                        .is_some()
+                }),
+                "second toggle finished and started post-toggle rescan"
+            );
+            idle(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |_| started_rx.try_recv().is_ok()),
+                "second post-toggle scan started"
+            );
             click(&mut host, "settings-nav-general");
             assert_eq!(
                 host.app().settings_dialog.page,
@@ -953,7 +980,17 @@ fn async_mutation_does_not_yank_to_general_or_steal_moved_focus() {
             assert_eq!(focus_key(&host).as_deref(), Some("settings-nav-general"));
 
             release_tx.send(()).expect("release second scan");
-            host.wait(Duration::from_millis(120));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .integrations
+                        .rows
+                        .first()
+                        .is_some_and(|r| r.enabled)
+                }),
+                "second scan applied after navigating away"
+            );
             idle(&mut host);
             assert_eq!(
                 host.app().settings_dialog.page,
