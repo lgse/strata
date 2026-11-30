@@ -7,6 +7,7 @@ pub(in crate::settings_dialog) mod dialog;
 mod install;
 mod messages;
 mod release_notes;
+mod release_picker;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -19,7 +20,7 @@ use std::{
 use rune::Tx;
 use strata_core::i18n::tr;
 use strata_desktop::{
-    build_info::{RELEASE_TAG, build_kind, installed_version},
+    build_info::{RELEASE_TAG, build_kind, installed_version, updater_enabled},
     services::{
         BuildKind, Channel, InstallCancel, InstallRequest, InstallSource, ManagedInstall,
         ReleaseMetadata, ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod, check_for_updates,
@@ -31,6 +32,7 @@ use strata_fs::services::UNEXPECTED_SYSTEM_ERROR;
 pub(crate) use coordinator::{
     AvailableUpdate, available_update, register_window, schedule_startup_check, shutdown,
 };
+pub(in crate::settings_dialog) use release_picker::close_open_popover as close_release_picker;
 pub(in crate::settings_dialog) use view::build;
 
 use crate::{App, settings_dialog::close_settings, shell};
@@ -126,6 +128,7 @@ pub(super) struct UpdatesState {
     current_notes: CurrentNotesState,
     current_notes_expanded: bool,
     current_notes_generation: u64,
+    release_picker: release_picker::ReleasePickerState,
     dialog: dialog::UpdateDialogState,
     #[cfg(test)]
     pub(super) check_hook: Option<CheckHook>,
@@ -157,6 +160,7 @@ impl UpdatesState {
             current_notes: CurrentNotesState::Idle,
             current_notes_expanded: false,
             current_notes_generation: 0,
+            release_picker: release_picker::ReleasePickerState::new(),
             dialog: dialog::UpdateDialogState::default(),
             #[cfg(test)]
             check_hook: None,
@@ -195,8 +199,20 @@ impl UpdatesState {
         self.dialog.is_open()
     }
 
+    pub(in crate::settings_dialog) fn release_picker_open(&self) -> bool {
+        self.release_picker.is_open()
+    }
+
+    pub(in crate::settings_dialog) fn close_release_picker(&mut self) {
+        self.release_picker.close();
+    }
+
+    pub(in crate::settings_dialog) fn release_picker_bar(&self) {
+        self.release_picker.release_bar();
+    }
+
     pub(super) fn has_release_picker(&self) -> bool {
-        false
+        updater_enabled() && self.managed().is_none() && self.method == Some(UpdateMethod::InPlace)
     }
 
     pub(super) fn has_release_notes(&self) -> bool {
@@ -215,6 +231,7 @@ impl UpdatesState {
             self.phase,
             UpdatePhase::Checking { .. } | UpdatePhase::Installing { .. }
         ) || matches!(self.current_notes, CurrentNotesState::Loading { .. })
+            || self.release_picker.is_polling()
     }
 
     pub(super) fn closed(&mut self) {
@@ -233,6 +250,7 @@ impl UpdatesState {
             self.current_notes_generation = self.current_notes_generation.saturating_add(1);
             self.current_notes = CurrentNotesState::Idle;
         }
+        self.release_picker.closed();
     }
 }
 
@@ -282,6 +300,9 @@ pub(super) fn sync_observed_preferences(app: &mut App) -> bool {
     app.settings_dialog.updates.observed_prefs = current;
     let withdrawn = dialog::sync_channel_eligibility(app);
     let transition = coordinator::observe_preferences(current);
+    if previous.1 != current.1 {
+        release_picker::on_channel_changed(app, current.1, None);
+    }
     if matches!(transition, coordinator::ObservedTransition::AutoDisabled) {
         reset_if_not_installing(&mut app.settings_dialog.updates);
         return true;
@@ -377,6 +398,7 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
         _ => false,
     };
     changed |= poll_current_notes(state);
+    changed |= release_picker::poll(app, tx);
     changed |= dialog::poll(app, tx);
     changed |= sync_from_coordinator(app);
     if app.settings_dialog.updates.is_polling() || app.settings_dialog.updates.dialog.is_polling() {
@@ -751,6 +773,7 @@ pub(super) fn on_channel_changed(app: &mut App, tx: &mut Tx) {
     coordinator::record_observed_preferences(current);
     coordinator::clear_for_channel(current.1);
     dialog::sync_channel_eligibility(app);
+    release_picker::on_channel_changed(app, current.1, Some(tx));
     if app.settings_dialog.updates.is_install_underway() {
         return;
     }

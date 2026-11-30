@@ -681,22 +681,31 @@ fn settings_search_gates_release_notes_and_rollback_on_availability() {
         "settings_search_gates_release_notes_and_rollback_on_availability",
         |mut host| {
             host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::InPlace);
+            host.app_mut().settings_dialog.updates.managed_override = Some(None);
 
             open_updates(&mut host);
 
-            // While idle, the installed release-notes expander is always searchable,
-            // while rollback stays hidden until the release picker is available.
+            // On in-place installs, both rollback and release notes are searchable.
             set_settings_search(&mut host, "rollback");
-            assert!(host.app().settings_dialog.search.no_results());
+            assert_eq!(host.app().settings_dialog.page, PageId::Updates);
+            let tree = host.tree();
+            assert!(find_by_key(&tree, super::release_picker::TOGGLE_KEY).is_some());
+            assert!(find_by_key(&tree, CURRENT_NOTES_EXPANDER_KEY).is_none());
 
             set_settings_search(&mut host, "release notes");
             assert_eq!(host.app().settings_dialog.page, PageId::Updates);
             let tree = host.tree();
             assert!(find_by_key(&tree, CURRENT_NOTES_EXPANDER_KEY).is_some());
             assert!(find_by_key(&tree, CURRENT_NOTES_TOGGLE_KEY).is_some());
+            assert!(find_by_key(&tree, super::release_picker::TOGGLE_KEY).is_none());
             assert!(find_by_key(&tree, ACTION_BUTTON_KEY).is_none());
             assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
             assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+
+            // On package-managed installs, rollback is excluded while release notes remains searchable.
+            host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::Pacman);
+            set_settings_search(&mut host, "rollback");
+            assert!(host.app().settings_dialog.search.no_results());
         },
     );
 }

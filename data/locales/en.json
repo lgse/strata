@@ -1557,5 +1557,9 @@
   "Tag": "Tag",
   "Published": "Published",
   "Not responding. This list may be out of date.": "Not responding. This list may be out of date.",
-  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Browsing as administrator. New items belong to root, and deleted items skip Trash."
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Browsing as administrator. New items belong to root, and deleted items skip Trash.",
+  "Roll back or switch to another release your channel offers.": "Roll back or switch to another release your channel offers.",
+  "Loading releases…": "Loading releases…",
+  "Couldn't load releases": "Couldn't load releases",
+  "No releases are available on this channel.": "No releases are available on this channel."
 }

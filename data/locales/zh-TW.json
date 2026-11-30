@@ -1557,5 +1557,9 @@
   "Tag": "標籤",
   "Published": "已發布",
   "Not responding. This list may be out of date.": "沒有回應。此清單可能已過時。",
-  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "正在以管理員身分瀏覽。新項目歸 root 所有，刪除的項目不會移至回收桶。"
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "正在以管理員身分瀏覽。新項目歸 root 所有，刪除的項目不會移至回收桶。",
+  "Roll back or switch to another release your channel offers.": "回復到舊版本，或切換到目前頻道提供的其他版本。",
+  "Loading releases…": "載入版本…",
+  "Couldn't load releases": "無法載入版本",
+  "No releases are available on this channel.": "此頻道沒有可用的版本。"
 }

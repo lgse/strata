@@ -573,6 +573,7 @@ fn close_choice(app: &mut App) {
 fn toggle_choice_popup(app: &mut App, id: &'static str, first_opt_key: &str, tx: &mut Tx) {
     app.settings_dialog.search_popover_open = false;
     app.settings_dialog.font_picker.close();
+    app.settings_dialog.updates.close_release_picker();
     if app.settings_dialog.open_choice == Some(id) {
         close_choice(app);
     } else {
@@ -731,7 +732,7 @@ fn choice_menu_key(
     true
 }
 
-fn next_choice_stop(
+pub(super) fn next_choice_stop(
     press: &strata_desktop::keys::KeyPress,
     focused: Option<&str>,
     stops: &[String],

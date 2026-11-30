@@ -23,6 +23,7 @@ use super::{
     },
     on_action_press, on_auto_updates_toggled, on_channel_changed,
     release_notes::{self, link_button},
+    release_picker,
 };
 use crate::{
     buttons,
@@ -62,7 +63,7 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
     }
     status_rows.push(check_status_row(ctx, updates, method, managed));
 
-    let pref_rows = vec![
+    let mut pref_rows = vec![
         switch_row(
             ctx,
             RowSpec::new(
@@ -78,6 +79,9 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
         ),
         channel_row(ctx, managed, (channel, channel_disabled), menu),
     ];
+    if updates.has_release_picker() {
+        pref_rows.push(release_picker::build_row(ctx, menu_layer));
+    }
 
     let notes_card = group_card(
         look,

@@ -1129,5 +1129,7 @@
   "Starting download…": "Letöltés indítása…",
   "Release installed — restart to apply": "Kiadás telepítve — indítsa újra a Strata fájlkezelőt a használatbavételhez",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Letöltés… %{value1}%  (%{value2} / %{value3} MB)",
-  "Downloading… %{value1} MB": "Letöltés… %{value1} MB"
+  "Downloading… %{value1} MB": "Letöltés… %{value1} MB",
+  "Couldn't load releases: %{message}": "Nem sikerült betölteni a kiadásokat: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

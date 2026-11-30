@@ -1557,5 +1557,9 @@
   "Tag": "Tag",
   "Published": "Publicada em",
   "Not responding. This list may be out of date.": "Não está respondendo. Esta lista pode estar desatualizada.",
-  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Navegando como administrador. Os novos itens pertencem ao root, e os itens excluídos não vão para a Lixeira."
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Navegando como administrador. Os novos itens pertencem ao root, e os itens excluídos não vão para a Lixeira.",
+  "Roll back or switch to another release your channel offers.": "Volte a uma versão anterior ou troque para outra versão oferecida pelo seu canal.",
+  "Loading releases…": "Carregando versões…",
+  "Couldn't load releases": "Não foi possível carregar as versões",
+  "No releases are available on this channel.": "Nenhuma versão disponível neste canal."
 }

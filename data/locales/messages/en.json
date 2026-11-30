@@ -1129,5 +1129,7 @@
   "Starting download…": "Starting download…",
   "Release installed — restart to apply": "Release installed — restart to apply",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Downloading… %{value1}%  (%{value2} of %{value3} MB)",
-  "Downloading… %{value1} MB": "Downloading… %{value1} MB"
+  "Downloading… %{value1} MB": "Downloading… %{value1} MB",
+  "Couldn't load releases: %{message}": "Couldn't load releases: %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }

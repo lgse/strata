@@ -1129,5 +1129,7 @@
   "Starting download…": "Démarrage du téléchargement…",
   "Release installed — restart to apply": "Version installée — redémarrez pour l’appliquer",
   "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Téléchargement… %{value1} %  (%{value2} sur %{value3} Mo)",
-  "Downloading… %{value1} MB": "Téléchargement… %{value1} Mo"
+  "Downloading… %{value1} MB": "Téléchargement… %{value1} Mo",
+  "Couldn't load releases: %{message}": "Impossible de charger les versions : %{message}",
+  "%{kind} · %{date}": "%{kind} · %{date}"
 }
