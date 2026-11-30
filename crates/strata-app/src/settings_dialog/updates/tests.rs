@@ -575,8 +575,8 @@ fn managed_install_shows_banner_disables_channel_and_launches_managed_updater() 
 
             let tree = host.tree();
             assert!(find_by_key(&tree, MANAGED_BANNER_KEY).is_some());
-            let channel_choice =
-                find_by_key(&tree, "settings-choice-release-channel").expect("channel choice");
+            let channel_choice = find_by_key(&tree, "settings-choice-release-channel-toggle")
+                .expect("channel choice");
             assert!(has_state(channel_choice, "disabled"));
 
             click(&mut host, ACTION_BUTTON_KEY);
@@ -703,7 +703,7 @@ fn settings_search_gates_release_notes_and_rollback_on_availability() {
             assert!(find_by_key(&tree, super::release_picker::TOGGLE_KEY).is_none());
             assert!(find_by_key(&tree, ACTION_BUTTON_KEY).is_none());
             assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
-            assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+            assert!(find_by_key(&tree, "settings-choice-release-channel-toggle").is_none());
 
             // On package-managed installs, rollback is excluded while release notes remains searchable.
             host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::Pacman);

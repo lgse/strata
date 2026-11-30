@@ -472,7 +472,6 @@ pub(super) fn choice_menu(ctx: PageCtx<'_>, spec: ChoiceSpec<'_>, menu_layer: &m
         (compact, spec.disabled, is_open),
         &first_opt_key,
     );
-    let inner = buttons::on_return(toggle_key.clone(), toggle);
     if is_open {
         let popup = PopupSpec {
             id,
@@ -487,18 +486,7 @@ pub(super) fn choice_menu(ctx: PageCtx<'_>, spec: ChoiceSpec<'_>, menu_layer: &m
             menu_layer,
         );
     }
-    let mut wrapper = el()
-        .key(format!("settings-choice-{id}"))
-        .role("button")
-        .label(title)
-        .description(spec.current)
-        .disabled(spec.disabled)
-        .focusable(false)
-        .child(inner);
-    if compact {
-        wrapper = wrapper.w_full().min_w(0.0);
-    }
-    wrapper
+    buttons::on_return(toggle_key, toggle)
 }
 
 fn choice_toggle_button(

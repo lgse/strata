@@ -13,7 +13,7 @@ use strata_desktop::{
     },
 };
 
-use super::{POPOVER_KEY, RETRY_KEY, STATUS_KEY, TOGGLE_KEY, WRAPPER_KEY, option_key};
+use super::{POPOVER_KEY, RETRY_KEY, STATUS_KEY, TOGGLE_KEY, option_key};
 use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
@@ -353,7 +353,7 @@ fn picking_release_resolves_commit_opens_chosen_dialog_stacked_over_settings_and
             assert_eq!(commits.borrow().len(), 1);
             assert!(!host.app().settings_dialog.updates.dialog_open());
             assert!(has_state(
-                find_by_key(&host.tree(), WRAPPER_KEY).expect("disabled picker"),
+                find_by_key(&host.tree(), TOGGLE_KEY).expect("disabled picker"),
                 "disabled"
             ));
 
@@ -544,10 +544,9 @@ fn release_picker_visibility_and_search_navigation_require_in_place_method() {
             set_settings_search(&mut host, "Install a specific release");
             assert_eq!(host.app().settings_dialog.page, PageId::Updates);
             let tree = host.tree();
-            assert!(find_by_key(&tree, WRAPPER_KEY).is_some());
             assert!(find_by_key(&tree, TOGGLE_KEY).is_some());
             assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
-            assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+            assert!(find_by_key(&tree, "settings-choice-release-channel-toggle").is_none());
 
             // 2. Package-managed methods hide the picker row and exclude it from Settings search.
             let managed: ManagedInstall = toml::from_str(

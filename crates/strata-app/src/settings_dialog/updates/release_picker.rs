@@ -33,7 +33,6 @@ pub(super) const ROW_ID: &str = "release";
 pub(super) const TITLE: &str = "Install a specific release";
 const DESCRIPTION: &str = "Roll back or switch to another release your channel offers.";
 
-pub(super) const WRAPPER_KEY: &str = "settings-choice-release-picker";
 pub(super) const TOGGLE_KEY: &str = "settings-choice-release-picker-toggle";
 pub(super) const POPOVER_KEY: &str = "settings-choice-release-picker-menu";
 pub(super) const SCROLL_KEY: &str = "settings-choice-release-picker-scroll";
@@ -390,22 +389,10 @@ fn build_control(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
     let title = tr(TITLE);
     let current = format!("v{}", installed_version());
     let toggle = toggle_button(&app.look, (&title, &current), (compact, disabled, is_open));
-    let inner = buttons::on_return(TOGGLE_KEY, toggle);
     if is_open {
         build_popover(app, &title, menu_layer);
     }
-    let mut wrapper = el()
-        .key(WRAPPER_KEY)
-        .role("button")
-        .label(title)
-        .description(current)
-        .disabled(disabled)
-        .focusable(false)
-        .child(inner);
-    if compact {
-        wrapper = wrapper.w_full().min_w(0.0);
-    }
-    wrapper
+    buttons::on_return(TOGGLE_KEY, toggle)
 }
 
 fn toggle_button(
