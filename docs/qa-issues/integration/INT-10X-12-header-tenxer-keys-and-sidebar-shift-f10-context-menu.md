@@ -1,7 +1,7 @@
 ---
 id: INT-10X-12
 title: "Header keyboard handling (tenxer_header) is missing and sidebar Shift+F10 context menu is swallowed in 10xer mode"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -62,3 +62,9 @@ Two non-listing chrome focus areas diverge from `main` in 10xer mode: (1) window
   - Yield `ENTER` / `SPACE` (`Some(Outcome::Declined)`) so the focused header button activates, and swallow `MOVE_TO_TRASH.in_map(Map::Default)`.
 - In `tenxer_sidebar` (`tenxer/keys.rs:154-167`), check `if press.is(CONTEXT_MENU)` *before* the `SHIFT_MASK` swallow (either returning `Some(Outcome::Declined)` so the sidebar row's context-menu handler runs, or invoking the sidebar context menu directly and cancelling any chord).
 - Add offscreen tests covering `h`/`j`/`Shift+A`/`Delete` from top-bar buttons and `Shift+F10`/`Menu` in the sidebar under 10xer mode.
+
+## Resolution
+
+- Added `tenxer_header` handling in `crates/strata-app/src/tenxer/keys.rs` for top-bar, location bar, tab strip, and non-listing pane controls (`in_tenxer_header`): yields on `Ctrl`/`Alt`/`Super` shortcuts and `Shift+Tab` (`FOCUS_PREVIOUS`), swallows other `Shift`-held keys and default `Delete` (`MOVE_TO_TRASH`), returns focus to `shell::view_focus(app)` on `h`/`j` (`LEFT`/`DOWN` alternates) without executing listing commands, and yields `Enter`/`Space` (`Outcome::Left`) so the focused control activates.
+- Added `sidebar::open_focused_context_menu` (`crates/strata-app/src/sidebar/menu.rs`) and handled `CONTEXT_MENU` in `tenxer_sidebar` (and when a chord is armed while focus is in the sidebar) before modifier guards, so `Shift+F10`, `Menu`, and remapped `[keymap.tenxer] context_menu` bindings open the focused sidebar row's context menu and cancel any armed chord. Also allowed `Shift+Tab` (`FOCUS_PREVIOUS`) in `tenxer_sidebar` and swallowed unbound default `menu_chord` presses when `context_menu` is remapped.
+- Added offscreen behavioral tests in `crates/strata-app/src/tenxer/keys/tests.rs` covering top-bar, location bar, tab strip, and sidebar context menu behavior in 10xer mode.

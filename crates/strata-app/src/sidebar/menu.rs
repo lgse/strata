@@ -169,15 +169,15 @@ enum Target {
     Device { id: String, root: Option<Location> },
 }
 
-pub(super) fn open(app: &mut App, item: &ItemId, point: PointerPress, tx: &mut Tx) {
+pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx: &mut Tx) -> bool {
     let (model, target, opens_trash) = match item {
         ItemId::Device(id) => {
             let Some(info) = app.sidebar.devices.menu_info(id) else {
-                return;
+                return false;
             };
             let sections = device_rows(&info, app.browser.is_chooser_mode());
             if sections.is_empty() {
-                return;
+                return false;
             }
             (
                 sections_to_model(sections),
@@ -190,7 +190,7 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: PointerPress, tx: &mut T
         }
         ItemId::Place(_) | ItemId::Pin(_) => {
             let Some(row) = app.sidebar.location_of(item) else {
-                return;
+                return false;
             };
             (
                 model(row, app.sidebar.trash.contents),
@@ -204,7 +204,7 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: PointerPress, tx: &mut T
     };
     let by_keys = tx.by_keys();
     let keyboard = by_keys.then(|| app.sidebar.state.row_box(item)).flatten();
-    let pointed = keyboard.unwrap_or([point.x, point.y, 0.0, 0.0]);
+    let pointed = keyboard.unwrap_or_else(|| point.map_or([0.0; 4], |p| [p.x, p.y, 0.0, 0.0]));
     let at = under(
         pointed,
         model.width_with_min(&app.look, min_width(&app.look)),
@@ -216,6 +216,32 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: PointerPress, tx: &mut T
     if opens_trash {
         trash::refresh(app);
     }
+    true
+}
+
+fn focused_item(focused: &str) -> Option<ItemId> {
+    let rest = focused.strip_prefix(super::KEY)?.strip_prefix('-')?;
+    rest.strip_prefix("place-")
+        .map(|id| ItemId::Place(id.to_owned()))
+        .or_else(|| {
+            rest.strip_prefix("pin-")
+                .map(|id| ItemId::Pin(id.to_owned()))
+        })
+        .or_else(|| {
+            rest.strip_prefix("device-")
+                .map(|id| ItemId::Device(id.to_owned()))
+        })
+}
+
+/// Opens the context menu of the focused sidebar row, if that row has one.
+pub(crate) fn open_focused(app: &mut App, tx: &mut Tx) -> bool {
+    let Some(item) = tx.focused().and_then(focused_item) else {
+        return false;
+    };
+    if tx.key_repeat() {
+        return true;
+    }
+    open(app, &item, None, tx)
 }
 
 fn under([x, y, w, h]: [f32; 4], width: f32) -> Point {

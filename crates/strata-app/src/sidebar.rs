@@ -41,6 +41,7 @@ mod width;
 pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
+pub(crate) use menu::open_focused as open_focused_context_menu;
 pub(crate) use width::toggle_face;
 
 pub(crate) fn refresh_trash(app: &mut App) {
@@ -634,7 +635,9 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
         SidebarIntent::ContextMenu {
             item: Some(item),
             point,
-        } => menu::open(app, &item, point, tx),
+        } => {
+            menu::open(app, &item, Some(point), tx);
+        }
         SidebarIntent::Unlock(id) => devices::unlock(app, &id),
         SidebarIntent::Lock(id) => devices::lock(app, &id),
         SidebarIntent::Eject(id) => devices::release(app, &id, tx),
