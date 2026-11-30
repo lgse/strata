@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use super::super::webp::is_animated_webp_file;
+use super::super::webp::{MAX_RIFF_CHUNKS, is_animated_webp_file, scan_cycle_duration_us_from};
 use super::*;
 use image::{ColorType, ImageEncoder, Rgba, RgbaImage, codecs::webp::WebPEncoder};
 
@@ -259,4 +259,113 @@ fn animated_webp_rejects_storyboard_malformed_and_oversized_inputs() {
         huge_out.is_empty(),
         "oversized canvas must fail before emitting any header"
     );
+}
+
+fn wrap_riff_webp(body: &[u8]) -> Vec<u8> {
+    let mut riff = Vec::with_capacity(12 + body.len());
+    riff.extend_from_slice(b"RIFF");
+    riff.extend_from_slice(&((4 + body.len()) as u32).to_le_bytes());
+    riff.extend_from_slice(b"WEBP");
+    riff.extend_from_slice(body);
+    riff
+}
+
+fn minimal_anmf_payload(duration_ms: u32) -> [u8; 24] {
+    let mut anmf = [0u8; 24];
+    anmf[12..15].copy_from_slice(&duration_ms.to_le_bytes()[..3]);
+    anmf
+}
+
+#[test]
+fn riff_chunk_scan_rejects_excessive_junk_chunks_at_cap() {
+    let total_chunks = MAX_RIFF_CHUNKS + 100;
+    let mut body = Vec::with_capacity(total_chunks as usize * 8);
+    for _ in 0..total_chunks {
+        write_chunk(&mut body, b"JUNK", &[]);
+    }
+    let bytes = wrap_riff_webp(&body);
+    let mut cursor = Cursor::new(bytes.as_slice());
+
+    let error = scan_cycle_duration_us_from(&mut cursor)
+        .expect_err("RIFF chunk count above MAX_RIFF_CHUNKS must fail");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(
+        error.to_string().contains("maximum RIFF chunk count"),
+        "unexpected error: {error}"
+    );
+    let expected_stop = 12 + 8 * (u64::from(MAX_RIFF_CHUNKS) + 1);
+    assert_eq!(
+        cursor.position(),
+        expected_stop,
+        "chunk scan must stop immediately upon exceeding MAX_RIFF_CHUNKS"
+    );
+
+    // End-to-end stream path also rejects a valid animated WebP padded past the chunk cap.
+    let mut padded_valid = build_animated_webp(8, 8, &[([255, 0, 0, 255], 100)]);
+    for _ in 0..MAX_RIFF_CHUNKS {
+        write_chunk(&mut padded_valid, b"JUNK", &[]);
+    }
+    let riff_size = (padded_valid.len() - 8) as u32;
+    padded_valid[4..8].copy_from_slice(&riff_size.to_le_bytes());
+
+    let directory = tempfile::tempdir().expect("chunk-cap webp fixture");
+    let path = directory.path().join("junk-padded.webp");
+    std::fs::write(&path, &padded_valid).expect("save junk-padded webp");
+    let mut out = Vec::new();
+    let stream_error = stream(
+        &path,
+        "160x90",
+        MediaPreviewBackend::Software,
+        0,
+        false,
+        &mut out,
+    )
+    .expect_err("junk-padded animated WebP must fail during probe");
+    assert!(
+        stream_error.contains("maximum RIFF chunk count"),
+        "unexpected stream error: {stream_error}"
+    );
+    assert!(
+        out.is_empty(),
+        "rejected stream must not emit partial output"
+    );
+}
+
+#[test]
+fn riff_chunk_scan_accepts_auxiliary_chunks_up_to_cap() {
+    // Exact upper boundary: MAX_RIFF_CHUNKS total chunks (MAX_RIFF_CHUNKS - 1 JUNK + 1 ANMF).
+    let mut at_cap_body = Vec::with_capacity((MAX_RIFF_CHUNKS as usize) * 8 + 24);
+    for _ in 0..(MAX_RIFF_CHUNKS - 1) {
+        write_chunk(&mut at_cap_body, b"JUNK", &[]);
+    }
+    write_chunk(&mut at_cap_body, b"ANMF", &minimal_anmf_payload(250));
+    let at_cap = wrap_riff_webp(&at_cap_body);
+    assert_eq!(
+        scan_cycle_duration_us_from(&mut Cursor::new(at_cap.as_slice()))
+            .expect("scan at exact MAX_RIFF_CHUNKS cap should succeed"),
+        250_000
+    );
+
+    // Valid animated WebP with auxiliary non-ANMF chunks (including odd-length payloads).
+    let mut with_aux =
+        build_animated_webp(8, 8, &[([255, 0, 0, 255], 300), ([0, 255, 0, 255], 200)]);
+    write_chunk(&mut with_aux, b"JUNK", &[]);
+    write_chunk(&mut with_aux, b"JUNK", &[1, 2, 3]);
+    write_chunk(&mut with_aux, b"EXIF", b"odd-exif-bytes!");
+    let with_aux_size = (with_aux.len() - 8) as u32;
+    with_aux[4..8].copy_from_slice(&with_aux_size.to_le_bytes());
+
+    assert_eq!(
+        scan_cycle_duration_us_from(&mut Cursor::new(with_aux.as_slice()))
+            .expect("valid animated WebP with auxiliary chunks should scan"),
+        500_000
+    );
+
+    let directory = tempfile::tempdir().expect("auxiliary chunk webp fixture");
+    let path = directory.path().join("aux-chunks.webp");
+    std::fs::write(&path, &with_aux).expect("save auxiliary chunk animated webp");
+    let (header, frames, _) = decoded(&path, "160x90", 0);
+    assert_eq!((header.width, header.height), (8, 8));
+    assert_eq!(&frames[0].pixels[..4], &[255, 0, 0, 255]);
+    assert_eq!(&frames[10].pixels[..4], &[0, 255, 0, 255]);
 }
