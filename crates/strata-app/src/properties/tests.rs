@@ -1,26 +1,31 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{cell::RefCell, fs, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::Location;
-use strata_fs::adapters::directory_summary::DirectorySummary;
+use strata_fs::adapters::{bookmarks, directory_summary::DirectorySummary};
 
 use super::{
     Dialog, Properties,
-    actions::{PinAction, pin_action_for},
+    actions::{self, PinAction, pin_action_for},
     measure::{directory_counts_label, measurement_warning_text, size_label},
     media::media_rows,
     permissions::{toggled_permission, with_execute_permissions},
 };
 use crate::{
     App,
+    chooser::source::ChooserFileSource,
     commands::{self, Holds, On, Outcome},
     host::offscreen::Offscreen,
+    portal::{ChooserKind, ChooserRequest, PortalError, SelectedResult},
     raw_details, shell,
     sidebar::PinState,
     slots::Part,
-    test_support::{PATIENCE, fixture, hosted, hosted_with_env, send_key, view::idle},
+    startup::{self, UiThread},
+    test_support::{
+        PATIENCE, fixture, hosted, hosted_with_env, in_own_process, send_key, view::idle,
+    },
 };
 use strata_preview::sandbox::{
     metadata::{Chapter, MediaMetadata, SubtitleTrack},
@@ -398,6 +403,163 @@ fn open_action_on_executable_settles_run_confirmation_immediately() {
                 "Run this program?",
                 None,
             ));
+        },
+    );
+}
+
+fn is_mounted(host: &Offscreen, key: &str) -> bool {
+    host.elements()
+        .iter()
+        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+}
+
+fn find_a11y_node<'a>(
+    node: &'a serde_json::Value,
+    role: &str,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    if node.get("role").and_then(|v| v.as_str()) == Some(role)
+        && node.get("name").and_then(|v| v.as_str()) == Some(name)
+    {
+        return Some(node);
+    }
+    node.get("children")
+        .and_then(|v| v.as_array())?
+        .iter()
+        .find_map(|child| find_a11y_node(child, role, name))
+}
+
+fn assert_chooser_properties_actions(host: &Offscreen, opened: u64, title: &str) {
+    let tree = host.tree();
+    let dialog = find_a11y_node(&tree, "dialog", title).expect("properties dialog");
+    assert!(is_mounted(host, &format!("properties-{opened}-rename")));
+    assert!(is_mounted(host, &format!("properties-{opened}-copy-path")));
+    assert!(!is_mounted(host, &format!("properties-{opened}-open")));
+    assert!(!is_mounted(host, &format!("properties-{opened}-pin")));
+    assert!(!has_a11y_node(dialog, "button", "Open", None));
+    assert!(!has_a11y_node(dialog, "button", "Pin", None));
+    assert!(!has_a11y_node(dialog, "button", "Unpin", None));
+}
+
+type Chosen = Rc<RefCell<Option<Result<SelectedResult, PortalError>>>>;
+
+fn chooser_host(initial_directory: &Path) -> (Offscreen, Chosen) {
+    let settings = startup::load_settings();
+    let ui = UiThread::claim().expect("UI thread");
+    let chosen: Chosen = Rc::new(RefCell::new(None));
+    let slot = chosen.clone();
+    let request = ChooserRequest {
+        token: "properties-chooser-test".into(),
+        title: "Choose".into(),
+        accept_label: "Open".into(),
+        modal: true,
+        parent: None,
+        parent_size_hint: None,
+        initial_directory: initial_directory.to_path_buf(),
+        kind: ChooserKind::Open {
+            multiple: false,
+            directory: false,
+        },
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+    };
+    let app = App::new_chooser(
+        &ui,
+        settings,
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(move |res| *slot.borrow_mut() = Some(res)),
+        ),
+    );
+    let mut host = Offscreen::from_app(ui, app, (1200.0, 800.0));
+    open_fixture(&mut host, initial_directory);
+    (host, chosen)
+}
+
+#[test]
+fn chooser_properties_hides_open_and_pin_and_blocks_premature_accept() {
+    let name = "chooser_properties_hides_open_and_pin_and_blocks_premature_accept";
+    in_own_process(&format!("{MODULE}::{name}"), &[], || {
+        let folder = fixture();
+        let pinned_dir = folder.path().join("pinned-folder");
+        fs::create_dir(&pinned_dir).expect("pinned folder");
+        let pinned_loc = Location::local(&pinned_dir);
+        let bookmarks_path = bookmarks::pinned_places_path();
+        fs::create_dir_all(bookmarks_path.parent().expect("bookmarks dir")).expect("mkdir");
+        fs::write(
+            &bookmarks_path,
+            bookmarks::serialize_pinned_places(&[(pinned_loc.clone(), "pinned-folder".into())]),
+        )
+        .expect("write bookmarks");
+
+        let (mut host, chosen) = chooser_host(folder.path());
+
+        let file_id = shell::id_of(host.app(), &Location::local(folder.path().join("todo.txt")));
+        assert_eq!(run_on(&mut host, On::Row((0, file_id))), Outcome::Ran);
+        assert_chooser_properties_actions(&host, host.app().properties.opened, "todo.txt");
+        host.runtime().update(actions::open_clicked);
+        idle(&mut host);
+        assert!(host.app().properties.open);
+        assert!(chosen.borrow().is_none(), "chooser must not accept");
+
+        let doc_loc = Location::local(folder.path().join("documents"));
+        assert_eq!(host.app().sidebar.pin_state(&doc_loc), PinState::Available);
+        let doc_id = shell::id_of(host.app(), &doc_loc);
+        assert_eq!(run_on(&mut host, On::Row((0, doc_id))), Outcome::Ran);
+        assert_chooser_properties_actions(&host, host.app().properties.opened, "documents");
+        host.runtime().update(|app, _| actions::pin_clicked(app));
+        idle(&mut host);
+        assert!(host.app().properties.open);
+        assert_eq!(host.app().sidebar.pin_state(&doc_loc), PinState::Available);
+
+        assert_eq!(host.app().sidebar.pin_state(&pinned_loc), PinState::Pinned);
+        let pinned_id = shell::id_of(host.app(), &pinned_loc);
+        assert_eq!(run_on(&mut host, On::Row((0, pinned_id))), Outcome::Ran);
+        assert_chooser_properties_actions(&host, host.app().properties.opened, "pinned-folder");
+        host.runtime().update(|app, _| actions::unpin_clicked(app));
+        idle(&mut host);
+        assert!(host.app().properties.open);
+        assert_eq!(host.app().sidebar.pin_state(&pinned_loc), PinState::Pinned);
+        assert!(chosen.borrow().is_none(), "chooser stays open");
+    });
+}
+
+#[test]
+fn normal_browser_properties_shows_and_wires_open_and_pin_for_folders() {
+    hosted(
+        MODULE,
+        "normal_browser_properties_shows_and_wires_open_and_pin_for_folders",
+        |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let doc_loc = Location::local(folder.path().join("documents"));
+            let doc_id = shell::id_of(host.app(), &doc_loc);
+            assert_eq!(host.app().sidebar.pin_state(&doc_loc), PinState::Available);
+            assert_eq!(run_on(&mut host, On::Row((0, doc_id))), Outcome::Ran);
+            let opened = host.app().properties.opened;
+            let tree = host.tree();
+            assert!(is_mounted(&host, &format!("properties-{opened}-open")));
+            assert!(is_mounted(&host, &format!("properties-{opened}-pin")));
+            assert!(has_a11y_node(&tree, "button", "Open", None));
+            assert!(has_a11y_node(&tree, "button", "Pin", None));
+
+            click(&mut host, &format!("properties-{opened}-pin"));
+            assert!(!host.app().properties.open);
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().sidebar.pin_state(&doc_loc) == PinState::Pinned
+            }));
+
+            assert_eq!(run_on(&mut host, On::Row((0, doc_id))), Outcome::Ran);
+            let opened = host.app().properties.opened;
+            assert!(has_a11y_node(&host.tree(), "button", "Unpin", None));
+            click(&mut host, &format!("properties-{opened}-pin"));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().sidebar.pin_state(&doc_loc) == PinState::Available
+            }));
         },
     );
 }

@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-10
 title: "Properties dialog in the portal file chooser shows Open and Pin/Unpin, and clicking Open prematurely accepts the chooser"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -50,3 +50,9 @@ When Properties is opened inside the portal file chooser, `strata-next` still mo
 
 1. In `crates/strata-app/src/properties/view.rs:51-65`, compute `let interactive = !app.browser.is_chooser_mode();` and gate both `.action_tx("open", ...)` and `.action("pin", ...)` on `interactive`.
 2. Add a hosted unit test in `crates/strata-app/src/properties/tests.rs` (or `chooser/tests.rs`) opening Properties for both a file and a folder in chooser mode and asserting neither `properties-*-open` nor `properties-*-pin` buttons exist in the accessibility/UI tree.
+
+## Resolution
+
+- Gated the **Open** and **Pin/Unpin** footer actions in `crates/strata-app/src/properties/view.rs` (`build_single`) on `!app.browser.is_chooser_mode()`.
+- Guarded `open_clicked`, `pin_clicked`, and `unpin_clicked` in `crates/strata-app/src/properties/actions.rs` against `app.browser.is_chooser_mode()` so chooser mode cannot emit `BrowserEvent::OpenRequested` or modify sidebar bookmarks from Properties.
+- Added behavioral regression tests in `crates/strata-app/src/properties/tests.rs` verifying chooser Properties hides **Open** and **Pin/Unpin** and blocks premature acceptance/pin changes while normal browser Properties still mounts and wires them.
