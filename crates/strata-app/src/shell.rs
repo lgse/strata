@@ -700,7 +700,7 @@ fn sync_reduced_motion_from_cx(app: &App, cx: &Cx<App>) {
 }
 
 fn thumbnail_store(saved: &strata_desktop::settings::Preferences) -> ThumbnailStore {
-    strata_preview::sandbox::browser::set_worker_limit(saved.thumbnail_workers);
+    crate::thumbnails::set_worker_limit(saved.thumbnail_workers);
     let mut store = ThumbnailStore::new(Settings::default().budget(thumbnail_budget::share()));
     let _ = store.set_enabled(saved.show_thumbnails);
     store

@@ -315,6 +315,12 @@ pub(crate) fn submit(job: Job) {
     start();
 }
 
+/// Updates the thumbnail worker limit and starts any waiting jobs the new limit allows.
+pub(crate) fn set_worker_limit(count: usize) {
+    browser::set_worker_limit(count);
+    start();
+}
+
 fn start() {
     let limit = browser::worker_limit();
     while let Some(next) = POOL.with_borrow_mut(|pool| pool.next(limit)) {
@@ -402,9 +408,15 @@ async fn render_file(request: FileRender) -> Made {
         edge,
         cancellation,
     } = request;
+    #[cfg(test)]
+    let test_render = TEST_RENDER.with_borrow(Clone::clone);
     gio::spawn_blocking(move || {
         if cancellation.is_cancelled() {
             return Outcome::Stopped.into();
+        }
+        #[cfg(test)]
+        if let Some(hook) = test_render {
+            return hook(&path, &cancellation);
         }
         let rendered = kind::render(&path, kind, &cancellation);
         if cancellation.is_cancelled() {
@@ -514,4 +526,43 @@ fn decode(png: &[u8], edge: u32) -> Outcome {
 }
 
 #[cfg(test)]
-mod tests;
+type TestRender = std::sync::Arc<dyn Fn(&Path, &Cancellation) -> Made + Send + Sync>;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RENDER: RefCell<Option<TestRender>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct TestRenderGuard(Option<TestRender>);
+
+#[cfg(test)]
+impl Drop for TestRenderGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        TEST_RENDER.with_borrow_mut(|slot| *slot = previous);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_render(
+    hook: impl Fn(&Path, &Cancellation) -> Made + Send + Sync + 'static,
+) -> TestRenderGuard {
+    let previous = TEST_RENDER.with_borrow_mut(|slot| slot.replace(std::sync::Arc::new(hook)));
+    TestRenderGuard(previous)
+}
+
+#[cfg(test)]
+pub(crate) fn pool_counts() -> (usize, usize, usize, usize) {
+    POOL.with_borrow(|pool| {
+        (
+            pool.reads.len(),
+            pool.reading,
+            pool.renders.len(),
+            pool.running,
+        )
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

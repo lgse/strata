@@ -118,3 +118,57 @@ fn default_directory_chooser_picks_abbreviates_cancels_errors_and_resets() {
         },
     );
 }
+
+#[test]
+fn raising_thumbnail_workers_in_settings_wakes_queued_renders() {
+    use strata_preview::sandbox::browser;
+
+    use crate::thumbnails::{self, pool_counts, tests::RenderGate};
+
+    hosted(
+        MODULE,
+        "raising_thumbnail_workers_in_settings_wakes_queued_renders",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|prefs| prefs.thumbnail_workers = 1);
+                thumbnails::set_worker_limit(1);
+            });
+            while host.turn() {}
+            assert_eq!(browser::worker_limit(), 1);
+
+            click(&mut host, "header-settings");
+
+            let gate = RenderGate::new();
+            gate.submit_images(2);
+            assert!(
+                gate.drive_until(|| gate.started() == 1 && pool_counts() == (0, 0, 1, 1)),
+                "one render running and one queued at limit 1; started={}, pool={:?}",
+                gate.started(),
+                pool_counts()
+            );
+
+            click(&mut host, "settings-thumbnail-workers-input");
+            press(&mut host, Key::Up, Mods::default());
+            assert_eq!(shell::preferences(host.app()).thumbnail_workers, 2);
+            assert_eq!(browser::worker_limit(), 2);
+            assert!(
+                gate.drive_until(|| gate.started() == 2 && pool_counts() == (0, 0, 0, 2)),
+                "raising thumbnail workers in Settings wakes queued render immediately; started={}, pool={:?}",
+                gate.started(),
+                pool_counts()
+            );
+            assert_eq!(
+                gate.finished(),
+                0,
+                "second render started while first remained blocked"
+            );
+
+            assert!(
+                gate.drain(2),
+                "both renders complete cleanly; finished={}, pool={:?}",
+                gate.finished(),
+                pool_counts()
+            );
+        },
+    );
+}

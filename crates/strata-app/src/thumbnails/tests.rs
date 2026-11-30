@@ -669,3 +669,150 @@ fn a_held_thumbnail_requeues_and_renders_when_its_operation_lifts() {
         },
     );
 }
+
+pub(crate) struct RenderGate {
+    state: std::sync::Arc<(std::sync::Mutex<(usize, bool)>, std::sync::Condvar)>,
+    finished: std::rc::Rc<std::cell::Cell<usize>>,
+    _guard: super::TestRenderGuard,
+    dir: tempfile::TempDir,
+}
+
+impl RenderGate {
+    pub(crate) fn new() -> Self {
+        let state = std::sync::Arc::new((
+            std::sync::Mutex::new((0_usize, false)),
+            std::sync::Condvar::new(),
+        ));
+        let hook_state = std::sync::Arc::clone(&state);
+        let guard = super::install_test_render(move |_path, cancellation| {
+            let (lock, changed) = &*hook_state;
+            let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+            guard.0 += 1;
+            changed.notify_all();
+            while !guard.1 && !cancellation.is_cancelled() {
+                guard = changed
+                    .wait_timeout(guard, std::time::Duration::from_millis(20))
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0;
+            }
+            red(16).into()
+        });
+        Self {
+            state,
+            finished: std::rc::Rc::new(std::cell::Cell::new(0)),
+            _guard: guard,
+            dir: tempfile::tempdir().expect("temp dir for thumbnail jobs"),
+        }
+    }
+
+    pub(crate) fn submit_images(&self, count: usize) {
+        for index in 0..count {
+            let path = self.dir.path().join(format!("img-{index}.png"));
+            std::fs::write(&path, b"not cached").expect("write dummy png");
+            let finished = std::rc::Rc::clone(&self.finished);
+            super::submit(Job {
+                target: Target {
+                    source: Source::File(path),
+                    kind: Kind::Image,
+                },
+                edge: 64,
+                cancellation: Cancellation::default(),
+                done: Box::new(move |_| finished.set(finished.get() + 1)),
+            });
+        }
+    }
+
+    pub(crate) fn started(&self) -> usize {
+        self.state.0.lock().unwrap_or_else(|p| p.into_inner()).0
+    }
+
+    pub(crate) fn finished(&self) -> usize {
+        self.finished.get()
+    }
+
+    pub(crate) fn drive_until(&self, predicate: impl Fn() -> bool) -> bool {
+        let context = glib::MainContext::default();
+        let deadline = std::time::Instant::now() + crate::test_support::PATIENCE;
+        while std::time::Instant::now() < deadline {
+            if predicate() {
+                return true;
+            }
+            if !context.iteration(false) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        predicate()
+    }
+
+    pub(crate) fn release(&self) {
+        let (lock, changed) = &*self.state;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        guard.1 = true;
+        changed.notify_all();
+    }
+
+    pub(crate) fn drain(&self, expected: usize) -> bool {
+        self.release();
+        self.drive_until(|| self.finished() == expected && super::pool_counts() == (0, 0, 0, 0))
+    }
+}
+
+impl Drop for RenderGate {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+#[test]
+fn raising_worker_limit_wakes_queued_renders_without_waiting_for_active_job() {
+    use strata_preview::sandbox::browser;
+
+    crate::test_support::in_own_process(
+        "thumbnails::tests::raising_worker_limit_wakes_queued_renders_without_waiting_for_active_job",
+        &[],
+        || {
+            super::set_worker_limit(1);
+            assert_eq!(browser::worker_limit(), 1);
+
+            let gate = RenderGate::new();
+            gate.submit_images(4);
+
+            assert!(
+                gate.drive_until(|| gate.started() == 1 && super::pool_counts() == (0, 0, 3, 1)),
+                "one render running and three queued at limit 1; started={}, pool={:?}",
+                gate.started(),
+                super::pool_counts()
+            );
+            assert_eq!(gate.finished(), 0, "first render remains blocked");
+
+            // Raising the limit must immediately wake waiting renders up to the new limit
+            // without waiting for the blocked active render to finish.
+            super::set_worker_limit(3);
+            assert_eq!(browser::worker_limit(), 3);
+            assert!(
+                gate.drive_until(|| gate.started() == 3 && super::pool_counts() == (0, 0, 1, 3)),
+                "queued renders wake immediately up to new limit 3; started={}, pool={:?}",
+                gate.started(),
+                super::pool_counts()
+            );
+            assert_eq!(
+                gate.finished(),
+                0,
+                "queued renders woke while the first render was still blocked"
+            );
+
+            // Lowering the limit below active count does not start the 4th queued job.
+            super::set_worker_limit(2);
+            assert_eq!(browser::worker_limit(), 2);
+            assert_eq!(gate.started(), 3);
+            assert_eq!(super::pool_counts(), (0, 0, 1, 3));
+
+            assert!(
+                gate.drain(4),
+                "releasing blocked renders drains all four jobs; finished={}, pool={:?}",
+                gate.finished(),
+                super::pool_counts()
+            );
+        },
+    );
+}
