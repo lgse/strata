@@ -11,6 +11,7 @@ use strata_kit::{
     fonts::FAMILIES,
     icons::{catppuccin, lucide},
     look::{Look, LookParams},
+    overrides::Overrides,
     theme::{Colors, Library, Source, Theme, switch},
     transparency::TransparencyParams,
 };
@@ -19,6 +20,7 @@ use crate::{App, settings::Saved, slots::Later};
 
 pub(crate) mod custom;
 mod omarchy;
+mod overrides;
 mod system_appearance;
 mod watch;
 
@@ -26,6 +28,8 @@ pub(crate) use omarchy::OmarchyRead;
 use omarchy::{
     OmarchyState, OmarchyWatcher, omarchy_state_dir, omarchy_theme_of, read_omarchy_snapshot,
 };
+pub(crate) use overrides::OverridesSnapshot;
+use overrides::OverridesWatcher;
 #[cfg(test)]
 pub(crate) use system_appearance::ColorScheme;
 pub(crate) use system_appearance::{
@@ -91,10 +95,13 @@ pub(crate) enum OmarchyAdoption {
     RemovedWhileFollowing,
 }
 
-/// Holds the loaded theme catalog, Omarchy state, and desktop light/dark monitor for the window.
+/// Holds the loaded theme catalog, user overrides, Omarchy state, and desktop light/dark monitor
+/// for the window.
 pub(crate) struct ThemeEngine {
     library: Library,
     omarchy: Option<OmarchyState>,
+    overrides: Overrides,
+    overrides_read_failed: bool,
     system: SystemAppearance,
     #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
     system_dark_override: Option<bool>,
@@ -103,6 +110,7 @@ pub(crate) struct ThemeEngine {
     _system_guard: SystemAppearanceGuard,
     custom_watch: CustomThemeWatcher,
     _omarchy_watch: OmarchyWatcher,
+    _overrides_watch: OverridesWatcher,
 }
 
 /// Default desktop text-scaling factor when no desktop preference or preset is active.
@@ -147,6 +155,14 @@ pub(crate) struct LookContext<'a> {
 
 impl ThemeEngine {
     pub(crate) fn load(settings: &mut Saved, later: Later<App>, async_only: bool) -> Self {
+        let config_dir = storage::config_directory();
+        overrides::migrate_legacy_stylesheet_once(&config_dir);
+        let overrides_file = config_dir.join(overrides::OVERRIDES_FILE);
+        let overrides_snapshot = overrides::read_overrides(&overrides_file);
+        overrides::emit_warnings(&overrides_snapshot);
+        let overrides_read_failed = overrides_snapshot.read_error.is_some();
+        let overrides = overrides_snapshot.overrides;
+
         let directory = themes_directory();
         let snapshot = watch::read_custom_themes_in(&directory);
         watch::emit_warnings(&snapshot.warnings);
@@ -175,9 +191,12 @@ impl ThemeEngine {
             omarchy_snapshot.targets,
             later.downgrade(),
         );
+        let overrides_watch = OverridesWatcher::new(overrides_file, later.downgrade());
         Self {
             library,
             omarchy,
+            overrides,
+            overrides_read_failed,
             system,
             #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
             system_dark_override: None,
@@ -186,6 +205,7 @@ impl ThemeEngine {
             _system_guard: system_guard,
             custom_watch,
             _omarchy_watch: omarchy_watch,
+            _overrides_watch: overrides_watch,
         }
     }
 
@@ -261,6 +281,51 @@ impl ThemeEngine {
     #[cfg(test)]
     pub(crate) fn all_omarchy_watches_live(&self) -> bool {
         self._omarchy_watch.all_watches_live()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overrides_reload_count(&self) -> usize {
+        self._overrides_watch.reload_count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_overrides_refresh(&self) -> bool {
+        self._overrides_watch.has_pending_refresh()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_overrides_folder_watch(&self) -> bool {
+        self._overrides_watch.has_folder_watch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_overrides_folder_watch_live(&self) -> bool {
+        self._overrides_watch.is_folder_watch_live()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_overrides_ancestor_watch(&self) -> bool {
+        self._overrides_watch.has_ancestor_watch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_overrides_ancestor_watch_live(&self) -> bool {
+        self._overrides_watch.is_ancestor_watch_live()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watched_overrides_linked_directories(&self) -> Vec<PathBuf> {
+        self._overrides_watch.watched_linked_directories()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all_overrides_linked_watches_live(&self) -> bool {
+        self._overrides_watch.all_linked_watches_live()
     }
 
     pub(crate) fn system_available(&self) -> bool {
@@ -393,6 +458,7 @@ impl ThemeEngine {
             FileIconColors::Brand => catppuccin::for_background(dark_bg),
             FileIconColors::Theme => lucide::SET,
         };
+        self.overrides.apply(&mut look);
         look
     }
 
@@ -454,6 +520,29 @@ impl ThemeEngine {
                 .then(|| self.system.prefers_dark())
                 .flatten()
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reload_overrides(&mut self) -> bool {
+        let path = overrides::overrides_path();
+        let snapshot = overrides::read_overrides(&path);
+        self._overrides_watch
+            .sync_linked_targets(overrides::resolve_link_targets(&path));
+        self.adopt_overrides(snapshot)
+    }
+
+    pub(crate) fn adopt_overrides(&mut self, snapshot: OverridesSnapshot) -> bool {
+        let read_failed = snapshot.read_error.is_some();
+        if snapshot.overrides == self.overrides && read_failed == self.overrides_read_failed {
+            return false;
+        }
+        overrides::emit_warnings(&snapshot);
+        self.overrides_read_failed = read_failed;
+        if snapshot.overrides == self.overrides {
+            return false;
+        }
+        self.overrides = snapshot.overrides;
+        true
     }
 
     #[cfg(test)]

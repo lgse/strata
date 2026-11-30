@@ -1,7 +1,7 @@
 ---
 id: SET-03
 title: "User stylesheet / `overrides.toml` (and `style.css` migration) is unwired in `strata-app`"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -50,3 +50,12 @@ consolidated_ids: []
 2. Load and store parsed `Overrides` on `ThemeEngine`, applying them in `ThemeEngine::build_look()` right after `theme.look().with_params(&params)`.
 3. Watch `$XDG_CONFIG_HOME/strata/overrides.toml` (and resolved symlink targets) with a 75 ms debounce, logging warnings on invalid rules while preserving partial apply and resetting cleanly when the file is removed or unreadable.
 4. Add unit tests covering initial load, live reload, symlink edits, invalid rule warning + partial apply, file deletion reset, and `style.css` migration.
+
+## Resolution
+
+Wired `strata_kit::overrides` into `strata-app` (`crates/strata-app/src/theme/overrides.rs`, `crates/strata-app/src/theme.rs`, and `crates/strata-app/src/shell/preferences.rs`):
+
+- Runs a process-deduplicated one-time migration from `$XDG_CONFIG_HOME/strata/style.css` to `$XDG_CONFIG_HOME/strata/overrides.toml` in `ThemeEngine::load` when `overrides.toml` (including any dangling symlink) is absent, creating `overrides.toml` atomically without modifying `style.css` or creating an empty file when zero rules convert, and logging `tracing::warn!` for unconverted rules.
+- Loads and stores parsed `Overrides` on `ThemeEngine` and applies them last in `ThemeEngine::build_look()` on top of built-in themes, custom themes, Omarchy, follow-system polarity, theme-editor previews, and appearance parameters (`LookParams`).
+- Added `OverridesWatcher` to watch `$XDG_CONFIG_HOME/strata/overrides.toml` (falling back to the nearest existing ancestor directory when the config directory does not exist yet) plus every resolved multi-hop or dangling symlink target directory with a 75 ms debounce, off-UI-thread disk reads via `storage::writer::run`, generation guards against stale queued snapshots, `tracing::warn!` on invalid rules/read errors with partial apply or clean reset on deletion/unreadable files, and timer/monitor cleanup on `Drop`.
+- Added behavioral tests in `crates/strata-app/src/theme/overrides/tests.rs` covering startup load across modes, one-time `style.css` migration, live direct/atomic edits, partial apply + warnings, unreadable/deletion reset, multi-hop and dangling symlink rebinding, missing config directory creation, 75 ms burst debouncing, clean `Drop` cancellation, and stale snapshot rejection.

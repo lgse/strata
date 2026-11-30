@@ -147,7 +147,7 @@ fn resolve_theme_link(link: &Path) -> Option<PathBuf> {
 
 /// Returns `(existing_ancestor, expected_child)` for a missing `directory` so the watcher can
 /// observe external creation of `directory` (or its missing parent) after startup.
-fn nearest_missing_step(directory: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn nearest_missing_step(directory: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut child = directory;
     while let Some(parent) = child.parent() {
         if parent.is_dir() {
@@ -163,7 +163,7 @@ fn is_toml_extension(path: &Path) -> bool {
 }
 
 /// Each target's parent directory, once, omitting `skip_dir` which already has the folder watch.
-fn parent_directories(targets: &[PathBuf], skip_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn parent_directories(targets: &[PathBuf], skip_dir: &Path) -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
     for parent in targets.iter().filter_map(|target| target.parent()) {
         if parent != skip_dir && !directories.iter().any(|path| path == parent) {
