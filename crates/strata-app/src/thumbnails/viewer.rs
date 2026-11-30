@@ -53,6 +53,14 @@ pub(crate) struct Viewer {
     locate: Locate,
 }
 
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        for cancellation in self.pending.values() {
+            cancellation.cancel();
+        }
+    }
+}
+
 /// A request sent to the pool: what its result is for.
 struct Sent {
     ticket: Ticket,
@@ -92,11 +100,30 @@ impl Viewer {
         }
     }
 
+    /// Drops every viewer this view registered in `store`, returning any tickets cancelled.
+    pub(crate) fn clear(&mut self, store: &mut ThumbnailStore) -> Vec<Ticket> {
+        while let Some(id) = self.ids.pop() {
+            store.drop_viewer(id);
+        }
+        store.take_cancelled()
+    }
+
+    pub(crate) fn cancel(&mut self, tickets: &[Ticket]) {
+        for ticket in tickets {
+            if let Some(cancellation) = self.pending.remove(ticket) {
+                cancellation.cancel();
+            }
+        }
+    }
+
     pub(crate) fn pump(app: &mut App, parts: Parts, now: f64) {
-        let (requests, locate) = {
+        let (cancelled, requests, locate) = {
             let (viewer, store) = parts(app);
-            (viewer.take_requests(store, now), viewer.locate)
+            let cancelled = store.take_cancelled();
+            let requests = viewer.pop_requests(store, now);
+            (cancelled, requests, viewer.locate)
         };
+        cancel_in_app(app, &cancelled);
         for request in requests {
             match resolve(app, locate, request.entry) {
                 Some((location, target)) => {
@@ -111,15 +138,17 @@ impl Viewer {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn take_requests(&mut self, store: &mut ThumbnailStore, now: f64) -> Vec<Request> {
         if self.ids.is_empty() {
             self.ids.push(store.viewer());
         }
-        for ticket in store.take_cancelled() {
-            if let Some(cancellation) = self.pending.remove(&ticket) {
-                cancellation.cancel();
-            }
-        }
+        let cancelled = store.take_cancelled();
+        self.cancel(&cancelled);
+        self.pop_requests(store, now)
+    }
+
+    fn pop_requests(&self, store: &mut ThumbnailStore, now: f64) -> Vec<Request> {
         std::iter::from_fn(|| store.pop(now)).take(room()).collect()
     }
 
@@ -138,17 +167,23 @@ impl Viewer {
             cancellation,
             done: Box::new(move |made: Made| {
                 later.then(move |app: &mut App, tx: &mut Tx| {
-                    let (viewer, store) = parts(app);
-                    let locate = viewer.locate;
-                    if let Some(requeued) =
-                        viewer.complete(store, (sent.ticket, made.outcome), tx.clock())
-                    {
+                    let clock = tx.clock();
+                    let (requeued, locate) = {
+                        let (viewer, store) = parts(app);
+                        let locate = viewer.locate;
+                        (
+                            viewer.complete(store, (sent.ticket, made.outcome), clock),
+                            locate,
+                        )
+                    };
+                    if let Some(requeued) = requeued {
                         if requeued {
                             tx.wake_after(Duration::ZERO);
                         }
                         if let Some(metadata) = made.metadata {
                             publish(app, locate, &sent, &metadata);
                         }
+                        Viewer::pump(app, parts, clock);
                     }
                     false
                 });
@@ -182,21 +217,58 @@ impl Viewer {
     }
 }
 
-/// The thumbnail target of entry `id`, through the browser or the active filter results.
+/// Drops a part's registered viewer(s) from the window store and cancels any orphaned jobs.
+pub(crate) fn drop_viewer(app: &mut App, parts: Parts) {
+    let cancelled = {
+        let (viewer, store) = parts(app);
+        viewer.clear(store)
+    };
+    cancel_in_app(app, &cancelled);
+}
+
+/// Drains cancelled tickets from the window store and cancels matching jobs across every viewer.
+pub(crate) fn drain_cancelled(app: &mut App) {
+    let cancelled = app.window.thumbnails_mut().take_cancelled();
+    cancel_in_app(app, &cancelled);
+}
+
+fn cancel_in_app(app: &mut App, tickets: &[Ticket]) {
+    if tickets.is_empty() {
+        return;
+    }
+    app.columns.cancel_thumbnails(tickets);
+    app.icons.cancel_thumbnails(tickets);
+    app.list.cancel_thumbnails(tickets);
+    app.peek.cancel_thumbnails(tickets);
+    app.palette.cancel_thumbnails(tickets);
+}
+
+fn locate_browser(app: &App, locate: Locate, id: EntryId) -> Option<(usize, usize)> {
+    locate(app, id).or_else(|| match crate::shell::view_focus(app) {
+        Some(crate::columns::VIEW) => crate::columns::thumbs::locate(app, id),
+        Some(crate::icons::VIEW) => crate::icons::locate_thumbnail(app, id),
+        Some(crate::list::VIEW) => crate::list::locate_thumbnail(app, id),
+        _ => None,
+    })
+}
+
+/// The thumbnail target of entry `id`, through the browser, filter, peek, or search palette.
 fn resolve(app: &App, locate: Locate, id: EntryId) -> Option<(Location, Target)> {
-    if let Some((depth, position)) = locate(app, id)
+    if let Some((depth, position)) = locate_browser(app, locate, id)
         && let Some(entry) = app.browser.entry_at(depth, position)
     {
         let resolved = target(&entry)?;
         return Some((entry.location, resolved));
     }
-    let entry = crate::filter::entry(app, id)?;
+    let entry = crate::filter::entry(app, id)
+        .or_else(|| crate::peek::entry(app, id))
+        .or_else(|| crate::palette::entry(app, id))?;
     let resolved = target(entry)?;
     Some((entry.location.clone(), resolved))
 }
 
 fn publish(app: &App, locate: Locate, sent: &Sent, metadata: &MediaMetadata) {
-    let Some((depth, position)) = locate(app, sent.entry) else {
+    let Some((depth, position)) = locate_browser(app, locate, sent.entry) else {
         return;
     };
     let Some(entry) = app.browser.entry_at(depth, position) else {

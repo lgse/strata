@@ -428,15 +428,17 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
             }
             item
         });
-        d = d.child(
-            col()
-                .key(format!("{dk}-list"))
-                .role("list")
-                .label(l.processes.clone())
-                .w_full()
-                .gap(space.xs)
-                .children(rows),
-        );
+        if !p.processes.is_empty() {
+            d = d.child(
+                col()
+                    .key(format!("{dk}-list"))
+                    .role("list")
+                    .label(l.processes.clone())
+                    .w_full()
+                    .gap(space.xs)
+                    .children(rows),
+            );
+        }
         self.choices(d, &p.choices).build(look, layer);
     }
 

@@ -5,8 +5,11 @@ use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 use rune::{El, Tx};
 use strata_components::{
     context_menu::ContextMenuState,
+    contract::EntryId,
     search_palette::{By, PaletteIntent, PaletteState, Polled, SearchPalette},
+    thumbnails::Ticket,
 };
+use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Map, Modifiers,
     bindings::{JUMP_TO_FOLDER, SEARCH},
@@ -18,7 +21,7 @@ use crate::{
     commands::{Action, Call, Holds, Keys, Outcome, Situation, Stage},
     filter::session::Session,
     shell,
-    slots::{Frame, Later, Listener, Part, Place, Setup},
+    slots::{Frame, Ids, Later, Listener, Part, Place, Setup},
 };
 
 mod act;
@@ -26,6 +29,7 @@ mod jump;
 pub(crate) mod menu;
 mod roots;
 mod search;
+mod thumbs;
 mod visits;
 
 #[cfg(test)]
@@ -57,6 +61,8 @@ pub(crate) struct Palette {
     found: HashMap<String, SearchItem>,
     /// The result's menu ([`menu`]).
     menu: ContextMenuState,
+    ids: Ids,
+    thumbs: thumbs::Thumbs,
     later: Later<App>,
     /// The folders visited, for the jump: the process's one history.
     history: Rc<NavigationHistory>,
@@ -67,6 +73,24 @@ pub(crate) struct Palette {
     last_open_build: Cell<u64>,
     /// Tracks dismissal so closing after an unmounted opener restores the active file view.
     close_focus: CloseFocus,
+}
+
+impl Palette {
+    pub(crate) fn collect_ids(&self, out: &mut impl Extend<EntryId>) {
+        self.thumbs.collect_ids(out);
+    }
+
+    pub(crate) fn cancel_thumbnails(&mut self, tickets: &[Ticket]) {
+        self.thumbs.cancel(tickets);
+    }
+}
+
+/// The search palette's entry for `id`, for thumbnails of search hits.
+pub(crate) fn entry(app: &App, id: EntryId) -> Option<&FileEntry> {
+    if !app.palette.state.is_open() {
+        return None;
+    }
+    app.palette.thumbs.entry(id)
 }
 
 #[cfg(test)]
@@ -87,6 +111,8 @@ impl Part for Palette {
             roots: Vec::new(),
             found: HashMap::new(),
             menu: ContextMenuState::default(),
+            ids: setup.ids.clone(),
+            thumbs: thumbs::Thumbs::new(setup.later.clone(), setup.worn.clone()),
             later: setup.later.clone(),
             history: NavigationHistory::shared(),
             visits: visits::Visits::default(),
@@ -94,6 +120,20 @@ impl Part for Palette {
             last_open_build: Cell::new(0),
             close_focus: CloseFocus::Idle,
         }
+    }
+
+    fn customized(app: &mut App) {
+        let worn = shell::worn(app).clone();
+        app.palette.thumbs.set_worn(&worn);
+    }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        thumbs::deactivate(app);
+    }
+
+    fn tab_shown(app: &mut App, _: &mut Tx) {
+        let worn = shell::worn(app).clone();
+        app.palette.thumbs.set_worn(&worn);
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
@@ -107,12 +147,13 @@ impl Part for Palette {
         }))
     }
 
-    fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
+    fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let open = app.palette.state.is_open();
         if open {
             app.palette.state.tick();
         }
-        restore_after_close(app, open, tx)
+        let thumbs = thumbs::poll(app, clock, tx);
+        restore_after_close(app, open, tx) | thumbs
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -167,11 +208,24 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if app.palette.state.is_open() {
         app.palette.last_open_build.set(build_id);
     }
+    app.palette.thumbs.set_scale(frame.cx.env().scale);
+    let step = app.palette.thumbs.step(&app.look);
     let mut palette = SearchPalette::new(
         KEY,
         |app: &App| &app.palette.state,
         |app: &mut App| &mut app.palette.state,
     )
+    .thumbnails(shell::thumbnails, step)
+    .on_visible(|app: &mut App, range| {
+        if app.palette.thumbs.see(range) {
+            app.palette.later.then(|_, tx| {
+                tx.wake_after(std::time::Duration::ZERO);
+                false
+            });
+            crate::host::queues::wake_pending();
+        }
+        false
+    })
     .new_tab_keys(Vec::new())
     .middle_click_opens(false)
     .reduced_motion(frame.cx.is_reduced_motion())
@@ -286,6 +340,7 @@ fn closed(app: &mut App, by: By) {
     app.palette.session.cancel();
     app.palette.found.clear();
     app.palette.menu.close();
+    thumbs::clear(app);
     if matches!(by, By::Open | By::Reveal) {
         app.palette.close_focus = CloseFocus::Idle;
     }

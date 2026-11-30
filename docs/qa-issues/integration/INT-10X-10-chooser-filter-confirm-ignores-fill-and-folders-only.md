@@ -1,7 +1,7 @@
 ---
 id: INT-10X-10
 title: "Multiple-file portal chooser over f/s filter results submits only one file and omits 'Choose folders only' on files"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -60,3 +60,11 @@ When confirming (`Enter` or `o`) a file hit in 10xer `f` filter or `s` search re
 - Pass `tx: &mut Tx` into `filter::open_hit` (or handle chooser mode at its call site in `filter/mod.rs`) and when `app.browser.is_chooser_mode()` is true, call `crate::chooser::accept::confirm_file(app, &entry, tx)` instead of `app.browser.open_location(entry.location)`.
 - Verify that `chooser::accept::has_fill(app)` and `chooser::accept::accept(app, tx)` also inspect active `f`/`s` filter result selections (via `filter::targets::selected(app)`), not only the underlying listing column selection.
 - Add chooser offscreen tests selecting two `f` hits with `Space` and confirming with `Enter`/`o` (asserting both paths are returned), plus confirming a file hit in a `directory = true` chooser (asserting `"Choose folders only"`).
+
+## Resolution
+
+- Routed non-directory `filter::open_hit` activations in chooser mode through `chooser::accept::confirm_file(app, &entry, tx)` (threading `tx` through `open_hit` and `Rows::activate`) so `Enter`, `o`, double-click, and `Ctrl+F` field confirmation all honor multi-file fills and folder-only errors.
+- Updated `chooser::confirms_focused` to consult `filter::targets::under_cursor` when filter/search hits are shown, matching `main`.
+- Checked `ChooserKind::Open { directory: true, .. }` before `!app.browser.allows_entry(entry)` in `chooser::accept::confirm_file` so confirming a file in a folder-only chooser reports `"Choose folders only"` instead of returning silently.
+- Guarded `preview::keys::on_filtered_result` with `!shell::preferences(app).tenxer_mode` so default-mode `Space` quick-preview no longer steals subsequent `Space` toggles when marking multiple 10xer `f`/`s` hits.
+- Added behavioral offscreen regression tests in `crates/strata-app/src/chooser/tests/filter_confirm.rs` covering 10xer `f`/`s` multi-fill confirmation (`Enter`, `o`, `v` visual range, and the Accept button across Columns, List, and Icons), `Ctrl+F` multi-selection and field confirmation, folder-only descent and `"Choose folders only"` refusal, and `SaveFile` overwrite confirmation.

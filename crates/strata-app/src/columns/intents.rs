@@ -195,7 +195,7 @@ pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
     match intent {
         ColumnsIntent::Collection { depth, intent } => app.collection(depth, intent, tx),
         ColumnsIntent::EnterFolder { depth, id } if app.columns.shows_hits(depth) => {
-            filter::open_hit(app, depth, id);
+            filter::open_hit(app, depth, id, tx);
         }
         ColumnsIntent::EnterFolder { depth, id } => app.enter(depth, id),
         ColumnsIntent::CloseFrom(depth) => app.browser.close_column(depth),
@@ -342,9 +342,9 @@ pub(crate) fn spring_open(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx)
     shell::settle(app, tx);
 }
 
-pub(super) fn clicked_open(app: &mut App, (depth, id): At) {
+pub(super) fn clicked_open(app: &mut App, (depth, id): At, tx: &mut Tx) {
     if app.columns.shows_hits(depth) {
-        filter::open_hit(app, depth, id);
+        filter::open_hit(app, depth, id, tx);
         return;
     }
     if let Some(position) = app.columns.position(depth, id) {

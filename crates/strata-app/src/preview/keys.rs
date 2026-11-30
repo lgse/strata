@@ -138,7 +138,9 @@ pub(super) const COMMANDS: &[Action<App>] = &[
 ];
 
 fn on_filtered_result(app: &App, at: &Situation) -> bool {
-    at.in_view() && filter::targets::preview_result(app).is_some()
+    !shell::preferences(app).tenxer_mode
+        && at.in_view()
+        && filter::targets::preview_result(app).is_some()
 }
 
 fn password_prompt_focused(app: &App, _: &Situation) -> bool {

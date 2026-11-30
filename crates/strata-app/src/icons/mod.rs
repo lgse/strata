@@ -109,6 +109,17 @@ impl Icons {
     pub(crate) fn autoscroll(&self) -> &Autoscroll {
         &self.autoscroll
     }
+
+    pub(crate) fn cancel_thumbnails(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
+        self.thumbs.cancel(tickets);
+    }
+}
+
+pub(crate) fn locate_thumbnail(
+    app: &crate::App,
+    id: strata_components::contract::EntryId,
+) -> Option<(usize, usize)> {
+    part::locate(app, id)
 }
 
 #[cfg(test)]

@@ -13,10 +13,10 @@ use glib::prelude::*;
 
 use super::{
     BACKEND_NAME, ChooserKind, ChooserRequest, FILE_CHOOSER_VERSION, FilterRule, MAX_STRING_BYTES,
-    PortalCallbacks, PortalChoice, PortalError, PortalFileFilter, RequestTracker, SelectedResult,
-    TrackedRequest, accessible_folder, default_accept_label, invalid_argument, request_title,
-    save_file_suggestion, validate_common_request, validate_filename, validate_filters,
-    validate_path, validate_save_filenames, window_geometry,
+    PortalCallbacks, PortalChoice, PortalError, PortalFileFilter, PortalPresent, RequestTracker,
+    SelectedResult, TrackedRequest, accessible_folder, default_accept_label, invalid_argument,
+    request_title, save_file_suggestion, validate_common_request, validate_filename,
+    validate_filters, validate_path, validate_save_filenames, window_geometry,
 };
 
 const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -355,8 +355,8 @@ async fn dispatch_method(
     pending: Rc<RefCell<PendingCall>>,
     callbacks: Rc<PortalCallbacks>,
 ) {
-    let size_hint =
-        window_geometry::parent_size_hint(&params.app_id, params.parent.as_deref()).await;
+    let geometry_hints =
+        window_geometry::portal_geometry_hints(&params.app_id, params.parent.as_deref()).await;
     let built = match method {
         "OpenFile" => build_open_request(params).await,
         "SaveFile" => build_save_file_request(params).await,
@@ -372,17 +372,18 @@ async fn dispatch_method(
             return;
         }
     };
-    request.parent_size_hint = size_hint;
+    request.parent_size_hint = geometry_hints.parent_size;
     let cancelled = pending.borrow().tracked.cancelled.clone();
     if !cancelled.load(Ordering::SeqCst) {
         window_geometry::prepare_chooser_placement().await;
     }
     let done = pending.clone();
-    (callbacks.present)(
+    (callbacks.present)(PortalPresent {
         request,
+        monitor_size_hint: geometry_hints.monitor_size,
         cancelled,
-        Box::new(move |result| done.borrow_mut().complete(result)),
-    );
+        completion: Box::new(move |result| done.borrow_mut().complete(result)),
+    });
 }
 
 async fn build_open_request(params: CallParams) -> Result<ChooserRequest, PortalError> {

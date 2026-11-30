@@ -904,7 +904,7 @@ pub(super) fn result_entry(app: &App, id: EntryId) -> Option<FileEntry> {
 
 fn open_target(app: &mut App, open: &OpenIn, id: EntryId, tx: &mut Tx) {
     if open.place.shows_hits(app, open.depth) {
-        open_hit(app, open.depth, id);
+        open_hit(app, open.depth, id, tx);
         return;
     }
     open_in_place(app, open, id, tx);
@@ -936,7 +936,7 @@ fn open_in_place(app: &mut App, open: &OpenIn, id: EntryId, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId) {
+pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
     let open = app.filter.open_in.as_ref();
     if open.is_none_or(|open| open.depth != depth) {
         return;
@@ -946,6 +946,8 @@ pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId) {
     };
     if entry.is_directory() {
         app.browser.navigate(entry.location);
+    } else if app.browser.is_chooser_mode() {
+        crate::chooser::accept::confirm_file(app, &entry, tx);
     } else {
         app.browser.open_location(entry.location);
     }
@@ -1001,13 +1003,13 @@ pub(crate) fn hit_intent(
             true
         }
         Intent::Activate { id, .. } => {
-            open_hit(app, depth, *id);
+            open_hit(app, depth, *id, tx);
             true
         }
         Intent::Clicked { id } => {
             if let Some(entry) = app.filter.found.get(id).cloned() {
                 if entry.is_directory() {
-                    open_hit(app, depth, *id);
+                    open_hit(app, depth, *id, tx);
                 } else if shell::preferences(app).single_click_previews
                     && !crate::preview::one_click_files_in_shown_view(app)
                     && crate::preview::entry_supports_quick_preview(&entry)

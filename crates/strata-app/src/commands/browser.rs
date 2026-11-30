@@ -49,7 +49,7 @@ fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-fn open(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+fn open(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let On::Row(row) = call.on else {
         return Outcome::Declined;
     };
@@ -59,7 +59,7 @@ fn open(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let Some(view) = shell::shown_view(app) else {
         return Outcome::Declined;
     };
-    (view.rows.activate)(app, row);
+    (view.rows.activate)(app, row, tx);
     Outcome::Ran
 }
 

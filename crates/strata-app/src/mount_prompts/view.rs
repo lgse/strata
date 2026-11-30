@@ -41,12 +41,47 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     )
     .labels(translated_labels())
     .stacked(stacked)
+    .on_end_process(|_app: &mut App, pid: u32| {
+        let _ = end_process(pid);
+    })
     .build(&app.look, app, frame.layer);
     None
 }
 
+#[expect(
+    unsafe_code,
+    reason = "sending SIGTERM to a blocking process calls libc::kill directly"
+)]
+pub(super) fn end_process(pid: u32) -> Result<(), std::io::Error> {
+    let Ok(target) = libc::pid_t::try_from(pid) else {
+        tracing::warn!(pid, "refusing to terminate process with invalid pid");
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid process id",
+        ));
+    };
+    if target <= 0 || pid == std::process::id() {
+        tracing::warn!(pid, "refusing to terminate unsafe or self pid");
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to signal target pid",
+        ));
+    }
+    // SAFETY: `target` is verified strictly positive (`> 0`) and not our own PID; `libc::kill`
+    // takes no pointers and sends `SIGTERM` only to that specific process.
+    let rc = unsafe { libc::kill(target, libc::SIGTERM) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    tracing::warn!(pid, %error, "failed to terminate blocking process");
+    Err(error)
+}
+
 fn translated_labels() -> MountLabels {
-    let defaults = MountLabels::default();
     MountLabels {
         sign_in_title: tr("Authentication required"),
         passphrase_title: tr("Passphrase required"),
@@ -75,8 +110,10 @@ fn translated_labels() -> MountLabels {
         host_key_warning: tr(
             "If the server did not provide a fingerprint, verify it outside Strata before continuing.",
         ),
+        processes: tr("Programs using the volume"),
+        pid: tr("PID"),
+        end_process: tr("End process"),
         close: tr("Close dialog"),
-        ..defaults
     }
 }
 

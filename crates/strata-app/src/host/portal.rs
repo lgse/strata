@@ -4,10 +4,7 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -26,7 +23,7 @@ use crate::{
     chooser::{geometry::chooser_initial_dimensions, source::ChooserFileSource},
     folder_views,
     portal::{
-        CHOOSER_APPLICATION_ID, ChooserRequest, Completion, PortalError,
+        CHOOSER_APPLICATION_ID, ChooserRequest, Completion, PortalError, PortalPresent,
         dbus::PortalService,
         inbox::{PortalEvent, PortalInbox},
     },
@@ -112,10 +109,19 @@ fn drain(daemon: &mut Daemon, tx: &mut Tx) {
         match event {
             PortalEvent::Present {
                 request,
+                monitor_size_hint,
                 cancelled,
                 completion,
             } => {
-                open_chooser_window(daemon, *request, cancelled, completion);
+                open_chooser_window(
+                    daemon,
+                    PortalPresent {
+                        request: *request,
+                        monitor_size_hint,
+                        cancelled,
+                        completion,
+                    },
+                );
                 if daemon.system_appearance.is_none() {
                     daemon.system_appearance = crate::theme::SystemAppearance::current();
                 }
@@ -193,6 +199,8 @@ pub(crate) fn run_with(
         .windowless()
         .keep_running()
         .args(Vec::new())
+        // Keeps Rune's display cache live across hotplug/scale changes while no chooser is open.
+        .on_displays(|_, _| {})
         .on_quit(|_: &mut Daemon, _: &mut Tx| {
             crate::file_providers::shutdown();
             crate::dnd::shutdown();
@@ -320,12 +328,24 @@ fn build_chooser_state(
     )
 }
 
-fn open_chooser_window(
-    daemon: &mut Daemon,
-    request: ChooserRequest,
-    cancelled: Arc<AtomicBool>,
-    completion: Completion,
-) {
+fn resolved_chooser_size(
+    monitor_size_hint: Option<(i32, i32)>,
+    displays: impl FnOnce() -> Vec<rune::Display>,
+    parent_size_hint: Option<(i32, i32)>,
+) -> (f32, f32) {
+    let monitor = super::monitor::resolve_portal_monitor(monitor_size_hint, displays);
+    let (width, height) = chooser_initial_dimensions(monitor, parent_size_hint);
+    #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
+    (width as f32, height as f32)
+}
+
+fn open_chooser_window(daemon: &mut Daemon, present: PortalPresent) {
+    let PortalPresent {
+        request,
+        monitor_size_hint,
+        cancelled,
+        completion,
+    } = present;
     if cancelled.load(Ordering::SeqCst) {
         completion(Err(PortalError::Cancelled(
             "file chooser request was cancelled".into(),
@@ -337,9 +357,7 @@ fn open_chooser_window(
     if let Some((old_window, _)) = previous {
         old_window.close();
     }
-    let (width, height) = chooser_initial_dimensions(None, request.parent_size_hint);
-    #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
-    let size = (width as f32, height as f32);
+    let size = resolved_chooser_size(monitor_size_hint, rune::displays, request.parent_size_hint);
     let initial = Location::local(request.initial_directory.clone());
     let dnd = Dnd::<App>::new();
     let app = chooser_app(&request, size, dnd.clone());

@@ -212,6 +212,9 @@ impl Tabs {
             if let Some(peek) = &parked.parts.peek {
                 peek.collect_ids(out);
             }
+            if let Some(palette) = &parked.parts.palette {
+                palette.collect_ids(out);
+            }
             parked.here.restore.collect_ids(out);
         }
     }

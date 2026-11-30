@@ -99,7 +99,7 @@ pub(crate) struct Rows<S: 'static> {
     /// The entry so many rows after a row, as the view lists them.
     pub(crate) neighbour: fn(&S, At, isize) -> Option<EntryId>,
     /// Opens a row's entry as a click on it does.
-    pub(crate) activate: fn(&mut S, At),
+    pub(crate) activate: fn(&mut S, At, &mut Tx),
     /// Selects a row alone, with the cursor and the keyboard on it.
     pub(crate) select_only: fn(&mut S, At, &mut Tx),
     /// Selects every row of one of the browser's columns.

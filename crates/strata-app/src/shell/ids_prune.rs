@@ -41,6 +41,7 @@ fn collect_live_ids(app: &App, keep: &mut HashSet<EntryId>) {
     app.list.single.pane.collect_ids(keep);
     app.filter.pane.collect_ids(keep);
     app.peek.collect_ids(keep);
+    app.palette.collect_ids(keep);
     app.window.here.restore.collect_ids(keep);
     // Parked tabs.
     app.window.tabs.collect_parked_ids(keep);

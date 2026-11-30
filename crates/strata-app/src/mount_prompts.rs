@@ -6,7 +6,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use strata_components::mount_prompts::{MountPromptState, MountRequest, MountResponse};
+use strata_components::mount_prompts::{
+    MountPromptState, MountRequest, MountResponse, ProcessesRequest,
+};
 use strata_core::i18n::tr;
 use strata_kit::icons::IconName;
 
@@ -135,7 +137,8 @@ impl Part for MountPromptsPart {
     }
 }
 
-/// Opens a C26 mount prompt (`ask-password` or `ask-question`). Any replaced prompt aborts.
+/// Opens a C26 mount prompt (`ask-password`, `ask-question`, or `show-processes`). Any replaced
+/// prompt aborts.
 pub(crate) fn open_prompt(app: &mut App, request: MountRequest, ticket: PromptTicket) {
     if ticket.withdrawn.get() {
         return;
@@ -143,6 +146,16 @@ pub(crate) fn open_prompt(app: &mut App, request: MountRequest, ticket: PromptTi
     if let Some(old) = app.mount_prompts.prompt.open(request, ticket) {
         old.answer(MountResponse::Abort);
     }
+}
+
+/// Updates an active `show-processes` prompt in place when GVfs refreshes the blocking process list.
+pub(crate) fn update_processes_prompt(app: &mut App, id: u64, request: ProcessesRequest) -> bool {
+    let matches = app
+        .mount_prompts
+        .prompt
+        .ticket()
+        .is_some_and(|ticket| ticket.id == id);
+    matches && app.mount_prompts.prompt.update_processes(request)
 }
 
 /// Closes the active C26 mount prompt without replying when GIO aborts or finishes its operation.

@@ -38,3 +38,6 @@ pub(crate) fn chooser_initial_dimensions(
         |(width, height)| chooser_default_dimensions_for_monitor(width, height),
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -39,6 +39,12 @@ pub(crate) fn bind(ui: UiThread) {
     });
 }
 
+struct BrowserHost {
+    id: u64,
+    handle: AppHandle<App>,
+    size: (f32, f32),
+}
+
 pub(crate) fn open_requested(app: &mut App) {
     let id = shell::window_id(app);
     if crate::chooser::floating::take_raise(app) {
@@ -49,7 +55,20 @@ pub(crate) fn open_requested(app: &mut App) {
     };
     let ui = UI.with(|cell| cell.get().copied());
     match ui.zip(super::windowed::handle_of(id)) {
-        Some((ui, browser)) => open(ui, (id, browser), shell::share_settings(app), request),
+        Some((ui, handle)) => {
+            let placement = shell::window_handle(app).and_then(WindowHandle::placement);
+            let size = resolved_chooser_size(
+                placement.as_ref(),
+                rune::displays,
+                request.request.parent_size_hint,
+            );
+            open(
+                ui,
+                BrowserHost { id, handle, size },
+                shell::share_settings(app),
+                request,
+            );
+        }
         None => (request.completion)(Err(crate::portal::PortalError::Cancelled(
             "no window to open the chooser over".into(),
         ))),
@@ -102,21 +121,25 @@ fn waking(completion: Completion, browser: AppHandle<App>) -> Completion {
     })
 }
 
-fn open(
-    ui: UiThread,
-    (id, browser): (u64, AppHandle<App>),
-    settings: Saved,
-    request: FloatingRequest,
-) {
+fn resolved_chooser_size(
+    placement: Option<&rune::WindowPlacement>,
+    displays: impl FnOnce() -> Vec<rune::Display>,
+    parent_size_hint: Option<(i32, i32)>,
+) -> (f32, f32) {
+    let monitor = super::monitor::resolve_floating_monitor(placement, displays);
+    let (width, height) = chooser_initial_dimensions(monitor, parent_size_hint);
+    #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
+    (width as f32, height as f32)
+}
+
+fn open(ui: UiThread, browser: BrowserHost, settings: Saved, request: FloatingRequest) {
     let FloatingRequest {
         request,
         source,
         destination,
         completion,
     } = request;
-    let (width, height) = chooser_initial_dimensions(None, request.parent_size_hint);
-    #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
-    let size = (width as f32, height as f32);
+    let size = browser.size;
     let token = request.token.clone();
     let initial = Location::local(request.initial_directory.clone());
     let mut state = App::new_chooser(
@@ -126,7 +149,7 @@ fn open(
             request,
             source,
             Some(destination),
-            waking(completion, browser),
+            waking(completion, browser.handle),
         ),
     );
     state.open(initial);
@@ -153,9 +176,12 @@ fn open(
     tracing::debug!("a floating chooser opened");
     OPEN.with(|open| {
         open.borrow_mut().push(Open {
-            browser: id,
+            browser: browser.id,
             chooser,
             window,
         });
     });
 }
+
+#[cfg(test)]
+mod tests;

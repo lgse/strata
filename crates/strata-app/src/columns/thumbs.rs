@@ -179,6 +179,10 @@ impl Thumbs {
             .into()
     }
 
+    pub(super) fn cancel(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
+        self.viewer.cancel(tickets);
+    }
+
     #[cfg(test)]
     pub(super) fn viewers(&self) -> usize {
         (0..)
@@ -188,7 +192,7 @@ impl Thumbs {
 }
 
 /// Where entry `id` is: the open column that lists it, and its position there.
-fn locate(app: &App, id: EntryId) -> Option<(usize, usize)> {
+pub(crate) fn locate(app: &App, id: EntryId) -> Option<(usize, usize)> {
     let columns = &app.columns.listings.columns;
     columns
         .iter()
