@@ -41,6 +41,7 @@ struct TrackedOp {
     op_id: OpId,
     request_id: Option<OperationRequestId>,
     docked: bool,
+    restoring: bool,
     compressing: bool,
     archive_destination: Option<Location>,
     send_to: Option<PendingSendToCompletion>,
@@ -100,6 +101,11 @@ impl Ops {
 
     pub(super) fn foreground_op_id(&self) -> Option<OpId> {
         self.foreground.as_ref().map(|op| op.op_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn dock_op_for_request(&self, request_id: OperationRequestId) -> Option<OpId> {
+        self.background.get(&request_id).map(|op| op.op_id)
     }
 
     pub(super) fn dialog_holds_keyboard(&self) -> bool {
@@ -317,6 +323,7 @@ pub(super) fn on_transfer_started(app: &mut App, start: StartedTransfer, tx: &mu
         op_id,
         request_id,
         docked: docked.is_some(),
+        restoring: false,
         compressing: false,
         archive_destination: None,
         send_to,
@@ -494,6 +501,7 @@ pub(super) fn on_archive_started(app: &mut App, start: StartedArchive, tx: &mut 
         op_id,
         request_id: docked.or(start.request_id),
         docked: docked.is_some(),
+        restoring: false,
         compressing: start.compressing,
         archive_destination,
         send_to: None,
@@ -561,6 +569,8 @@ pub(super) struct StartedRemoval {
     total: usize,
     restoring: bool,
     info: String,
+    destination: String,
+    destination_description: String,
     request_id: Option<OperationRequestId>,
     backgroundable: Option<OperationRequestId>,
 }
@@ -571,6 +581,8 @@ impl StartedRemoval {
             total,
             restoring,
             info: browser.operation_description(),
+            destination: browser.operation_destination_label(),
+            destination_description: browser.operation_destination_description(),
             request_id: browser.last_started_operation(),
             backgroundable: browser.backgroundable_operation(),
         }
@@ -608,6 +620,9 @@ pub(super) fn on_removal_started(app: &mut App, start: StartedRemoval, tx: &mut 
     };
     let mut spec = OpSpec::new(icon, title, start.info);
     spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
+    spec.destination = (!start.destination.is_empty()).then_some(start.destination);
+    spec.destination_description =
+        (!start.destination_description.is_empty()).then_some(start.destination_description);
     spec.cancel_label = cancel_label;
     spec.placement = if docked.is_some() {
         Placement::Dock
@@ -619,6 +634,7 @@ pub(super) fn on_removal_started(app: &mut App, start: StartedRemoval, tx: &mut 
         op_id,
         request_id: docked.or(start.request_id),
         docked: docked.is_some(),
+        restoring: start.restoring,
         compressing: false,
         archive_destination: None,
         send_to: None,
@@ -642,17 +658,10 @@ fn removal_sample(completed: usize, total: usize) -> Sample {
     if total == 0 {
         return Sample::new(Progress::Unknown).status(tr("Preparing…"));
     }
-    let status = rust_i18n::t!(
-        "%{completed} / %{items}",
-        completed = integer(completed as u64),
-        items = count("items", total)
-    )
-    .into_owned();
     Sample::new(Progress::Items {
         done: completed,
         total,
     })
-    .status(status)
 }
 
 pub(super) fn on_removal_progress(
@@ -665,16 +674,59 @@ pub(super) fn on_removal_progress(
     let Some(tracked) = app.transfer.ops.tracked_mut(bg) else {
         return false;
     };
+    tracked.total_items = total;
     let op_id = tracked.op_id;
     let sample = removal_sample(completed, total);
     app.transfer.ops.dock.progress(op_id, sample, now, tx)
 }
 
+/// A single item stays at 0% until it is gone, so pulse and show the entries removed
+/// instead. With several items the item count already carries the progress.
+pub(super) fn on_deletion_entries_removed(
+    app: &mut App,
+    bg: Option<OperationRequestId>,
+    removed: usize,
+    tx: &mut Tx,
+) -> bool {
+    let now = tx.clock();
+    let Some(tracked) = app.transfer.ops.tracked_mut(bg) else {
+        return false;
+    };
+    if tracked.restoring || tracked.total_items > 1 {
+        return false;
+    }
+    let op_id = tracked.op_id;
+    if app
+        .transfer
+        .ops
+        .dock
+        .op(op_id)
+        .is_none_or(|op| !op.running())
+    {
+        return false;
+    }
+    let status = rust_i18n::t!("%{items} deleted", items = count("items", removed)).into_owned();
+    let sample = Sample::new(Progress::Count(removed)).status(status);
+    app.transfer.ops.dock.progress(op_id, sample, now, tx)
+}
+
 /// A failure or a cancellation has taken the job down already when it reported one.
-pub(super) fn on_removal_finished(app: &mut App, bg: Option<OperationRequestId>) -> bool {
+pub(super) fn on_removal_finished(
+    app: &mut App,
+    bg: Option<OperationRequestId>,
+    succeeded: bool,
+    tx: &mut Tx,
+) -> bool {
     let Some(tracked) = app.transfer.ops.take_tracked(bg) else {
         return false;
     };
+    if succeeded && tracked.docked && !tracked.restoring {
+        return app
+            .transfer
+            .ops
+            .dock
+            .complete(tracked.op_id, tr("Deletion complete"), tx);
+    }
     app.transfer.ops.dock.remove(tracked.op_id);
     true
 }
@@ -885,8 +937,12 @@ pub(super) fn on_background_event(
         | BrowserEvent::RestorationProgress { completed, total } => {
             on_removal_progress(app, Some(request_id), (completed, total), tx)
         }
-        BrowserEvent::DeletionFinished { .. } | BrowserEvent::RestorationFinished { .. } => {
-            on_removal_finished(app, Some(request_id))
+        BrowserEvent::DeletionEntriesRemoved { removed } => {
+            on_deletion_entries_removed(app, Some(request_id), removed, tx)
+        }
+        BrowserEvent::DeletionFinished { succeeded }
+        | BrowserEvent::RestorationFinished { succeeded } => {
+            on_removal_finished(app, Some(request_id), succeeded, tx)
         }
         other => on_background_outcome(app, request_id, other, tx),
     }

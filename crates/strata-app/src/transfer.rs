@@ -258,8 +258,15 @@ fn queue_removal_event(
             heard.then(move |app, tx| dock::on_removal_progress(app, None, (completed, total), tx));
             true
         }
-        BrowserEvent::DeletionFinished { .. } | BrowserEvent::RestorationFinished { .. } => {
-            heard.then(|app, _| dock::on_removal_finished(app, None));
+        BrowserEvent::DeletionEntriesRemoved { removed } => {
+            let removed = *removed;
+            heard.then(move |app, tx| dock::on_deletion_entries_removed(app, None, removed, tx));
+            true
+        }
+        BrowserEvent::DeletionFinished { succeeded }
+        | BrowserEvent::RestorationFinished { succeeded } => {
+            let succeeded = *succeeded;
+            heard.then(move |app, tx| dock::on_removal_finished(app, None, succeeded, tx));
             true
         }
         _ => false,
