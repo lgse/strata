@@ -13,14 +13,28 @@ use strata_kit::icons::IconName;
 use super::{Opener, open_at, toggle};
 use crate::{App, buttons, shell};
 
+pub(crate) fn direction_enabled(app: &App, depth: usize) -> bool {
+    let prefs = app.browser.column_preferences(depth).unwrap_or_default();
+    !matches!(prefs.sort_key, SortKey::DeviceOrder | SortKey::Unsorted)
+}
+
+pub(crate) fn recent_direction_enabled(app: &App, depth: usize) -> bool {
+    app.browser
+        .location_at(depth)
+        .is_some_and(|location| location.is_recent_root())
+        && direction_enabled(app, depth)
+}
+
 pub(crate) fn column(app: &App, depth: usize) -> [El; 2] {
-    let direction = direction_button(app, depth).key(format!("columns-sort-direction-{depth}"));
+    let direction = buttons::on_return(
+        format!("columns-sort-direction-{depth}"),
+        direction_button(app, depth),
+    )
+    .tab_index(-1);
     let anchor = format!("columns-sort-{depth}");
-    let menu = menu_button(app, depth, &anchor, false, true).key(anchor);
-    [
-        direction.focusable(false).no_focus_ring(),
-        menu.focusable(false).no_focus_ring(),
-    ]
+    let menu =
+        buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor, false)).tab_index(-1);
+    [direction, menu]
 }
 
 /// Icons' direction button and Sort by, after the thumbnail size, over the view keyed `view`.
@@ -34,10 +48,7 @@ pub(crate) fn direction_and_menu(app: &App, view: &str) -> Vec<El> {
             format!("{view}-sort-direction"),
             direction_button(app, depth),
         ),
-        buttons::on_return(
-            anchor.clone(),
-            menu_button(app, depth, &anchor, false, false),
-        ),
+        buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor, false)),
     ]
 }
 
@@ -46,7 +57,7 @@ pub(crate) fn list_menu(app: &App, view: &str) -> Option<El> {
     let anchor = format!("{view}-sort");
     Some(buttons::on_return(
         anchor.clone(),
-        menu_button(app, depth, &anchor, true, false),
+        menu_button(app, depth, &anchor, true),
     ))
 }
 
@@ -64,7 +75,7 @@ pub(crate) fn recent_direction(app: &App, view: &str) -> Option<El> {
     })
 }
 
-fn menu_button(app: &App, depth: usize, anchor: &str, list: bool, in_columns: bool) -> El {
+fn menu_button(app: &App, depth: usize, anchor: &str, list: bool) -> El {
     let look = &app.look;
     let pressed = open_at(app, anchor);
     let owned = anchor.to_owned();
@@ -73,7 +84,6 @@ fn menu_button(app: &App, depth: usize, anchor: &str, list: bool, in_columns: bo
             depth,
             anchor: owned.clone(),
             list,
-            in_columns,
         };
         toggle(app, opener, tx);
     };

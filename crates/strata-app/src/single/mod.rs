@@ -611,8 +611,8 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         }
         Intent::OpenInNew { id, window } => open_in_new::<V>(app, (depth, id), window, tx),
         Intent::Reveal { id } => reveal::<V>(app, (depth, id), tx),
-        Intent::Edge(Direction::Up) => {
-            let _ = filter::edge_up(app, depth, tx);
+        Intent::Edge(Direction::Up) if !filter::edge_up(app, depth, tx) => {
+            pane_header::focus_from_listing(app, V::KEY, tx);
         }
         Intent::Edge(Direction::Left) => {
             shell::leave_view_at_start(app, tx);
@@ -630,7 +630,6 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
                 .collect();
             crate::dnd::begin_entries(app, entries, V::single(app).scale(), tx);
         }
-        // The pane header an edge moves to is another package's part.
         _ => {}
     }
     shell::settle(app, tx);

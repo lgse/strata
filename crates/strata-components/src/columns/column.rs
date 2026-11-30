@@ -475,8 +475,8 @@ fn header_controls<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: HeaderCx, serial: 
                     }
                 })
                 .build(&look.accent_icon_kit())
-                .focusable(false)
-                .no_focus_ring()
+                .press_on_return()
+                .tab_index(-1)
                 .key(keys::close(&key)),
         );
         any = true;

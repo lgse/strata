@@ -14,8 +14,12 @@ use crate::{
     shell,
 };
 
+pub(super) fn chooser_new_folder_shown(app: &App) -> bool {
+    app.browser.is_chooser_mode() && app.chooser.allows_create()
+}
+
 fn chooser_new_folder(app: &App, depth: usize) -> Option<El> {
-    if !app.browser.is_chooser_mode() || !app.chooser.allows_create() {
+    if !chooser_new_folder_shown(app) {
         return None;
     }
     let look = &app.look;
@@ -80,24 +84,28 @@ pub(crate) fn column(app: &App, cx: &HeaderCx) -> Option<El> {
     let mut any = false;
     if let Some(button) = leftovers::built(app, depth) {
         let key = format!("columns-leftovers-{depth}");
-        actions = actions.child(button.key(key).focusable(false).no_focus_ring());
+        actions = actions.child(buttons::on_return(key, button).tab_index(-1));
         any = true;
     }
     if let Some(button) = empty_trash::built(app, depth) {
         let key = format!("columns-empty-trash-{depth}");
-        actions = actions.child(button.key(key).focusable(false).no_focus_ring());
+        actions = actions.child(buttons::on_return(key, button).tab_index(-1));
         any = true;
     }
     if !tenxer && let Some(button) = chooser_new_folder(app, depth) {
         let key = format!("columns-new-folder-{depth}");
-        actions = actions.child(button.key(key).focusable(false).no_focus_ring());
+        actions = actions.child(buttons::on_return(key, button).tab_index(-1));
         any = true;
     }
     if tenxer {
         return any.then_some(actions);
     }
-    let refresh = refresh::built(app, depth).key(format!("columns-refresh-{depth}"));
-    actions = actions.child(refresh.focusable(false).no_focus_ring());
+    let refresh = buttons::on_return(
+        format!("columns-refresh-{depth}"),
+        refresh::built(app, depth),
+    )
+    .tab_index(-1);
+    actions = actions.child(refresh);
     actions = actions.children(crate::sort::column(app, depth));
     Some(actions.children(crate::filter::column_actions(app, depth)))
 }

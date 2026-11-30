@@ -178,14 +178,10 @@ fn a_columns_menu_sorts_its_own_column() {
         press(&mut host, Key::Escape, Mods::default());
         let closed = host.run_until(PATIENCE, |host| !drawn(host, NAME));
         assert!(closed, "Escape closed the menu");
-        let mut view = None;
-        host.runtime()
-            .update(|app: &mut App, _: &mut Tx| view = shell::view_focus(app));
-        idle(&mut host);
         assert_eq!(
             focused(&mut host).as_deref(),
-            view,
-            "the Columns view has the keyboard"
+            Some(format!("columns-sort-{depth}").as_str()),
+            "Escape returns focus to the column's sort button"
         );
     });
 }

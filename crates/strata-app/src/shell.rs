@@ -922,10 +922,7 @@ pub(crate) fn arrows_scoped(app: &App) -> bool {
     saved.tenxer_mode || saved.arrow_navigation_scoped
 }
 
-pub(crate) fn leave_view_at_start(app: &mut App, tx: &mut Tx) -> bool {
-    if arrows_scoped(app) {
-        return false;
-    }
+pub(crate) fn focus_sidebar(app: &mut App, tx: &mut Tx) -> bool {
     let Some(key) = app
         .window
         .here
@@ -938,6 +935,13 @@ pub(crate) fn leave_view_at_start(app: &mut App, tx: &mut Tx) -> bool {
     app.sidebar.clear_previous_focus();
     tx.focus(key, true);
     true
+}
+
+pub(crate) fn leave_view_at_start(app: &mut App, tx: &mut Tx) -> bool {
+    if arrows_scoped(app) {
+        return false;
+    }
+    focus_sidebar(app, tx)
 }
 
 pub(crate) fn sidebar_held_back(app: &App) -> f32 {

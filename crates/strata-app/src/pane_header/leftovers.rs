@@ -6,9 +6,13 @@ use strata_kit::icons::IconName;
 
 use crate::App;
 
+pub(super) fn present(app: &App, depth: usize) -> bool {
+    !app.browser.column_leftovers(depth).is_empty()
+}
+
 /// The button over the column at `depth`, when it lists recoverable leftovers.
 pub(super) fn built(app: &App, depth: usize) -> Option<El> {
-    if app.browser.column_leftovers(depth).is_empty() {
+    if !present(app, depth) {
         return None;
     }
     let look = &app.look;

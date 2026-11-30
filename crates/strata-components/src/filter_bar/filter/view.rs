@@ -31,6 +31,7 @@ impl Default for FilterLabels {
 type ResultsFn<S> = for<'a> fn(&'a S) -> Results<'a>;
 type IntentFn<S> = Rc<dyn Fn(&mut S, FilterIntent, &mut Tx)>;
 type PreviewsFn<S> = Rc<dyn Fn(&S) -> bool>;
+type TabFn<S> = Rc<dyn Fn(&mut S, bool, &mut Tx) -> bool>;
 
 pub struct FilterBar<S> {
     key: String,
@@ -40,7 +41,9 @@ pub struct FilterBar<S> {
     results: Option<ResultsFn<S>>,
     previews: Option<PreviewsFn<S>>,
     on_intent: Option<IntentFn<S>>,
+    on_tab: Option<TabFn<S>>,
     tab_to_results: bool,
+    tab_index: i32,
     focus_return: Option<String>,
 }
 
@@ -54,7 +57,9 @@ impl<S> Clone for FilterBar<S> {
             results: self.results,
             previews: self.previews.clone(),
             on_intent: self.on_intent.clone(),
+            on_tab: self.on_tab.clone(),
             tab_to_results: self.tab_to_results,
+            tab_index: self.tab_index,
             focus_return: self.focus_return.clone(),
         }
     }
@@ -75,7 +80,9 @@ impl<S: 'static> FilterBar<S> {
             results: None,
             previews: None,
             on_intent: None,
+            on_tab: None,
             tab_to_results: true,
+            tab_index: 0,
             focus_return: None,
         }
     }
@@ -104,6 +111,18 @@ impl<S: 'static> FilterBar<S> {
 
     pub fn tab_to_results(mut self, on: bool) -> Self {
         self.tab_to_results = on;
+        self
+    }
+
+    /// Overrides the field's Tab-order index (`-1` removes it from raw Tab order).
+    pub fn tab_index(mut self, order: i32) -> Self {
+        self.tab_index = order;
+        self
+    }
+
+    /// Intercepts `Tab` (`backward == false`) and `Shift+Tab` (`backward == true`) in the field.
+    pub fn on_tab(mut self, f: impl Fn(&mut S, bool, &mut Tx) -> bool + 'static) -> Self {
+        self.on_tab = Some(Rc::new(f));
         self
     }
 
@@ -143,7 +162,10 @@ impl<S: 'static> FilterBar<S> {
             invalid: false,
             font: look.kit.ty.ui_compact,
         };
-        let input = field::input(look, &st.edit, &spec, &handlers);
+        let mut input = field::input(look, &st.edit, &spec, &handlers);
+        if self.tab_index != 0 {
+            input = input.tab_index(self.tab_index);
+        }
         let inner = field::frame_row(look, format!("{}-box", self.key))
             .child(
                 icon(look.icon(IconName::Filter), look.icon_size.sm)
@@ -273,6 +295,9 @@ fn key<S: 'static>(bar: &FilterBar<S>, s: &mut S, ev: &KeyEvent, tx: &mut Tx) ->
                 bar.route(s, polled, tx);
             }
             previews
+        }
+        Key::Tab if !(ev.mods.ctrl || ev.mods.alt || ev.mods.cmd || ev.mods.logo) => {
+            bar.on_tab.as_ref().is_some_and(|f| f(s, ev.mods.shift, tx))
         }
         _ => false,
     }

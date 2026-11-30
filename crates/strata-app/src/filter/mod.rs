@@ -205,7 +205,7 @@ fn bar(app: &App) -> FilterBar<App> {
     let items = open.map_or(0, |open| open.place.listing_len(app, open.depth));
     let place = open.map_or(Where::Columns, |open| open.place);
     let key = format!("{KEY}-{}", app.filter.serial);
-    FilterBar::new(
+    let bar = FilterBar::new(
         key,
         |app: &App| &app.filter.state,
         |app: &mut App| &mut app.filter.state,
@@ -217,7 +217,13 @@ fn bar(app: &App) -> FilterBar<App> {
     .results(results)
     .previews(|app: &App| field_preview_entry(app).is_some())
     .tab_to_results(false)
-    .on_intent(heard)
+    .on_intent(heard);
+    match place {
+        Where::Columns => bar
+            .tab_index(-1)
+            .on_tab(crate::pane_header::column_filter_tab),
+        Where::Icons | Where::List => bar,
+    }
 }
 
 /// Sends `polled`'s intents to the part.
@@ -1038,11 +1044,8 @@ pub(crate) fn column_actions(app: &App, depth: usize) -> Vec<El> {
     )
     .on_press_tx(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
     .build(&look.accent_icon_kit())
-    .checked(open_here)
-    .key(format!("columns-filter-{depth}"))
-    .focusable(false)
-    .no_focus_ring();
-    vec![toggle]
+    .checked(open_here);
+    vec![crate::buttons::on_return(format!("columns-filter-{depth}"), toggle).tab_index(-1)]
 }
 
 pub(crate) fn column_band(app: &App, depth: usize) -> Option<El> {
@@ -1098,6 +1101,46 @@ fn empty_at(app: &mut App, depth: usize, tx: &mut Tx) {
 
 pub(crate) fn is_open(app: &App) -> bool {
     app.filter.state.is_open()
+}
+
+pub(crate) fn is_open_in_column(app: &App, depth: usize) -> bool {
+    up_returns_to_field(app)
+        && app
+            .filter
+            .open_in
+            .as_ref()
+            .is_some_and(|open| open.place == Where::Columns && open.depth == depth)
+}
+
+pub(crate) fn is_open_in_pane(app: &App, view: &str) -> bool {
+    up_returns_to_field(app)
+        && app
+            .filter
+            .open_in
+            .as_ref()
+            .is_some_and(|open| open.place != Where::Columns && open.place.view_key() == view)
+}
+
+pub(crate) fn column_field_has_focus(app: &App, focused: Option<&str>) -> Option<usize> {
+    if !up_returns_to_field(app) {
+        return None;
+    }
+    let open = app
+        .filter
+        .open_in
+        .as_ref()
+        .filter(|open| open.place == Where::Columns)?;
+    let field = bar(app).field_key();
+    (focused == Some(field.as_str())).then_some(open.depth)
+}
+
+pub(crate) fn focus_open_field(app: &mut App, tx: &mut Tx) -> bool {
+    if !up_returns_to_field(app) {
+        return false;
+    }
+    app.filter.state.focus_field();
+    tx.focus_when_shown(bar(app).field_key(), false);
+    true
 }
 
 /// Whether column `depth` has an active filter or search query.

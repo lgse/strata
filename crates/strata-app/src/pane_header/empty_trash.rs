@@ -10,15 +10,20 @@ use crate::{
     trash::empty,
 };
 
+pub(super) fn enabled(app: &App, depth: usize) -> bool {
+    app.browser.location_at(depth) == Some(empty::root())
+        && app
+            .browser
+            .column_entry_counts(depth)
+            .is_some_and(|counts| counts.total > 0)
+}
+
 /// The button over the column at `depth`, if it lists the Trash's root.
 pub(super) fn built(app: &App, depth: usize) -> Option<El> {
     if app.browser.location_at(depth)? != empty::root() {
         return None;
     }
-    let listed = app
-        .browser
-        .column_entry_counts(depth)
-        .is_some_and(|counts| counts.total > 0);
+    let listed = enabled(app, depth);
     let look = &app.look;
     let built = header::action(look, IconName::Trash, &app.pane_header.labels.empty_trash)
         .disabled(!listed)

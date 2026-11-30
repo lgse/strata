@@ -15,7 +15,7 @@ use strata_kit::icons::IconName;
 
 use crate::{
     App, buttons,
-    commands::{self, Holds, On, Situation},
+    commands::{self, Action, Holds, On, Situation},
     location::labels::with_keys,
     shell,
     slots::{Frame, Part, Place, Setup},
@@ -25,8 +25,13 @@ pub(crate) mod actions;
 mod empty_trash;
 mod history;
 mod leftovers;
+mod nav;
 mod refresh;
 mod thumbnail_size;
+
+pub(crate) use nav::{
+    column_filter_tab, focus_column_from_listing, focus_from_listing, is_column_control,
+};
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +48,8 @@ pub(crate) struct PaneHeader {
     /// Back's box in window points, where the history opens under it.
     back: [f32; 4],
     thumbnails: thumbnail_size::ThumbnailSize,
+    /// One-shot pass-through so a synthetic `Shift+Tab` from `"columns"` leaves before the strip.
+    pass_through_tab: bool,
 }
 
 /// The header's own words.
@@ -291,6 +298,14 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 impl Part for PaneHeader {
     const PLACE: Place<App> = Place::Overlays(build);
 
+    const COMMANDS: &'static [Action<App>] = &[
+        nav::TO_LEFT,
+        nav::TO_RIGHT,
+        nav::TO_DOWN,
+        nav::COLUMNS_TAB_NEXT,
+        nav::COLUMNS_TAB_PREV,
+    ];
+
     fn new(_: &Setup<'_>) -> Self {
         Self {
             menu: ContextMenuState::default(),
@@ -306,6 +321,7 @@ impl Part for PaneHeader {
             swallow: false,
             back: [0.0; 4],
             thumbnails: thumbnail_size::ThumbnailSize::new(),
+            pass_through_tab: false,
         }
     }
 
