@@ -1,7 +1,7 @@
 ---
 id: PRV-09
 title: "Theme changes do not re-render open or narrow-suspended Model or Route previews"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -62,3 +62,12 @@ Switching between light and dark themes updates rendered Markdown diagrams and c
    - If visible and `Viewer::Model`, re-request the model view render with the updated theme while preserving the current camera preset/orbit.
    - If visible and `Viewer::Route`, trigger route reload with the updated `theme_dark` flag (preserving current playback/hover state where practical).
 3. Add an offscreen/unit test toggling light/dark theme on open and narrow-suspended `.stl` and `.gpx` previews and verifying re-render is triggered.
+
+## Resolution
+
+- Tracked the last applied `ModelPalette` (`accent` + `surface` RGB from `model::palette(&app.look)`) in `preview::load::Loader` so light/dark and custom-theme palette transitions trigger re-rendering without spurious reloads on unrelated preference or look updates.
+- Wired `preview::sync_theme` (and `Preview::poll`) through `load::sync_palette`:
+  - Open visible `Viewer::Model` previews re-render in place via `model::rerender` (preserving the active camera preset via `ModelState::begin_render` and guarding against stale render/decode replies with per-request serials and decode generations).
+  - Open visible `Viewer::Route` previews re-render in place via `route::rerender` (updating `Pixels` in place while keeping marker position, playback state, and units intact).
+  - In-flight initial model/route loads and `Viewer::Decoding` states cancel and restart with the new palette; narrow-suspended model/route previews invalidate pending renders and set `defer_on_resume = true` so `load::resume_deferred` re-renders in place when drawer space returns.
+- Added offscreen regression tests in `crates/strata-app/src/preview/tests/model.rs` and `crates/strata-app/src/preview/tests/route.rs` covering open, custom-theme, narrow-suspended, closed, and mid-load theme changes.

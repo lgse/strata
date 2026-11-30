@@ -323,8 +323,14 @@ pub(crate) fn refresh_header(app: &mut App) {
 }
 
 pub(crate) fn sync_theme(app: &mut App) {
+    let _ = sync_theme_inner(app);
+}
+
+fn sync_theme_inner(app: &mut App) -> bool {
     app.preview.loader.sync_theme(&app.look);
-    let _ = app.preview.viewer.sync_theme(&app.look);
+    let viewer = app.preview.viewer.sync_theme(&app.look);
+    let palette = load::sync_palette(app);
+    viewer | palette
 }
 
 pub(crate) fn sync_media_keys(app: &mut App) {
@@ -418,8 +424,7 @@ impl Part for Preview {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         ensure_operations_watch(app);
-        app.preview.loader.sync_theme(&app.look);
-        let media_theme = app.preview.viewer.sync_theme(&app.look);
+        let media_theme = sync_theme_inner(app);
         let blocks = app.preview.loader.poll_blocks();
         app.columns
             .refresh_mirror_preferences(shell::preferences(app));
@@ -744,7 +749,17 @@ fn suspend_drawer(app: &mut App, tx: &mut Tx) {
                 tx.wake_after(std::time::Duration::ZERO);
             }
         }
-        Viewer::Route(route) => route.state.pause(),
+        Viewer::Model(model) => {
+            if model.cancel_render() {
+                app.preview.loader.defer_on_resume = true;
+            }
+        }
+        Viewer::Route(route) => {
+            route.state.pause();
+            if route.cancel_render() {
+                app.preview.loader.defer_on_resume = true;
+            }
+        }
         _ => {}
     }
 }
@@ -759,7 +774,7 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
     }
     if reload {
         if let Some(entry) = app.preview.current.clone() {
-            load::start(app, entry);
+            load::resume_deferred(app, entry);
         }
         return;
     }

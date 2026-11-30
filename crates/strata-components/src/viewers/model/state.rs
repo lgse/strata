@@ -292,6 +292,12 @@ impl ModelState {
         Some(view)
     }
 
+    /// Starts a re-render of the active camera view without resetting camera state or the picture.
+    pub fn begin_render(&mut self) {
+        self.error = None;
+        self.set_stage(Some(Stage::Loading));
+    }
+
     /// Whether the camera buttons are sensitive: once the first picture is there.
     pub fn can_step(&self) -> bool {
         self.has_image && self.failed.is_none()
