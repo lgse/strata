@@ -87,6 +87,8 @@ pub(super) struct DocumentViewer {
 
 /// The key of a feedback card, such as `No visual preview`, that takes the keyboard on Right.
 pub(super) const MESSAGE_KEY: &str = "preview-message";
+/// The key of the external `Open` action button on a message preview card.
+pub(super) const OPEN_EXTERNAL_KEY: &str = "preview-open-external";
 
 pub(super) enum Viewer {
     Empty,
@@ -191,6 +193,20 @@ impl Viewer {
                 tx.focus_when_shown(archive::PROMPT_FIELD_KEY, true);
                 true
             }
+            _ => false,
+        }
+    }
+
+    pub(super) fn select_archive_edge(&mut self, last: bool, tx: &mut Tx) -> bool {
+        match self {
+            Self::Archive(state) => state.select_edge(last, tx),
+            _ => false,
+        }
+    }
+
+    pub(super) fn archive_up(&mut self, tx: &mut Tx) -> bool {
+        match self {
+            Self::Archive(state) => state.up(tx),
             _ => false,
         }
     }
@@ -1098,7 +1114,7 @@ fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) ->
                 .font(look.kit.ty.ui_medium)
                 .color(look.kit.c.text_base),
         );
-    if !can_open && app.preview.content_focus != super::ContentFocus::None {
+    if app.preview.content_focus != super::ContentFocus::None {
         card = card.focusable(true).no_focus_ring();
     }
     if let Some(detail) = detail.filter(|detail| !detail.is_empty()) {
@@ -1113,10 +1129,7 @@ fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) ->
         let button = Button::new(&open_label)
             .on_press(|app: &mut App| super::open_current(app))
             .build(&look.kit);
-        card = card.child(buttons::on_return(
-            "preview-open-external".to_owned(),
-            button,
-        ));
+        card = card.child(buttons::on_return(OPEN_EXTERNAL_KEY.to_owned(), button));
     }
     card
 }

@@ -547,4 +547,114 @@ mod element {
         assert!(rt.state.archive.at_root());
         assert_eq!(focused(&mut rt).as_deref(), Some("archive"));
     }
+
+    #[test]
+    fn select_edge_moves_to_first_or_last_member_and_reports_false_when_empty() {
+        use crate::contract::EntrySource;
+
+        let mut app = App {
+            archive: ArchiveState::new("archive", tree()),
+            look: Look::fallback(false),
+            leave: false,
+            letters: false,
+        };
+        app.archive.enter();
+        let mut rt = Runtime::new(app, view, (420.0, 400.0), Env::new(false, 1.0));
+        rt.frame(1.0 / 60.0);
+
+        let cursor_name = |rt: &Runtime<App>| -> Option<String> {
+            let l = rt.state.archive.listing();
+            let i = rt.state.archive.coll.selection.cursor_index(l)?;
+            Some(l.entry(i).name.to_owned())
+        };
+        assert_eq!(cursor_name(&rt).as_deref(), Some("docs/"));
+
+        let mut moved_last = false;
+        rt.update(|s, tx| moved_last = s.archive.select_edge(true, tx));
+        rt.frame(1.0 / 60.0);
+        assert!(moved_last);
+        assert_eq!(cursor_name(&rt).as_deref(), Some("README.md"));
+
+        let mut moved_first = false;
+        rt.update(|s, tx| moved_first = s.archive.select_edge(false, tx));
+        rt.frame(1.0 / 60.0);
+        assert!(moved_first);
+        assert_eq!(cursor_name(&rt).as_deref(), Some("docs/"));
+
+        // Enter empty folder `src/`: `select_edge` returns false cleanly.
+        rt.update(|s, tx| {
+            assert!(s.archive.open(1, tx));
+        });
+        let mut moved_empty = true;
+        rt.update(|s, tx| moved_empty = s.archive.select_edge(true, tx));
+        assert!(!moved_empty);
+    }
+
+    #[test]
+    fn before_keys_runs_ahead_of_archive_keys_when_claiming_a_press() {
+        use crate::contract::EntrySource;
+
+        struct HookApp {
+            archive: ArchiveState,
+            look: Look,
+            claim_down: bool,
+            intercepted: u32,
+        }
+
+        fn hook_view(s: &HookApp, _cx: &mut Cx<HookApp>) -> El {
+            ArchiveView::new(
+                |s: &HookApp| &s.archive,
+                |s: &mut HookApp| &mut s.archive,
+                |s: &HookApp| &s.look,
+            )
+            .before_keys(|s: &mut HookApp, ev, _| {
+                if s.claim_down && ev.key == Key::Down {
+                    s.intercepted += 1;
+                    return true;
+                }
+                false
+            })
+            .build(s)
+        }
+
+        let mut archive = ArchiveState::new("archive", tree());
+        archive.enter();
+        let app = HookApp {
+            archive,
+            look: Look::fallback(false),
+            claim_down: true,
+            intercepted: 0,
+        };
+        let mut rt = Runtime::new(app, hook_view, (420.0, 400.0), Env::new(false, 1.0));
+        rt.update(|_, tx| tx.focus("archive", true));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let cursor_name = |rt: &Runtime<HookApp>| -> Option<String> {
+            let l = rt.state.archive.listing();
+            let i = rt.state.archive.coll.selection.cursor_index(l)?;
+            Some(l.entry(i).name.to_owned())
+        };
+        assert_eq!(cursor_name(&rt).as_deref(), Some("docs/"));
+
+        // Claimed by before_keys: ArchiveKeys does not advance the cursor.
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.intercepted, 1);
+        assert_eq!(cursor_name(&rt).as_deref(), Some("docs/"));
+
+        // Declined by before_keys: ArchiveKeys advances to `src/`.
+        rt.state.claim_down = false;
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.intercepted, 1);
+        assert_eq!(cursor_name(&rt).as_deref(), Some("src/"));
+    }
 }

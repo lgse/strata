@@ -418,6 +418,10 @@ fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     outcome == Outcome::Ran
 }
 
+pub(crate) fn before_view(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    hear(app, event, Heard::BeforeView, tx)
+}
+
 pub(crate) fn in_view(collection: Collection<App>) -> Collection<App> {
     in_view_with(collection, |_| {})
 }

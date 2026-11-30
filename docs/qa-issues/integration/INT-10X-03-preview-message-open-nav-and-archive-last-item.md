@@ -1,7 +1,7 @@
 ---
 id: INT-10X-03
 title: "Preview Message Open-button keyboard navigation and Archive G / rebound first/last keys are missing"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -59,3 +59,9 @@ Two preview-surface keyboard navigation behaviors from `main` are missing in `st
 - In `crates/strata-app/src/tenxer/preview_keys.rs` (and/or `crates/strata-app/src/preview/archive.rs`), dispatch `FIRST_ITEM`/`HOME_KEY` and `LAST_ITEM`/`END_KEY` (resolved from `strata-desktop` catalog bindings, including `G` in 10xer mode) to the archive tree's first/last navigation when `Viewer::Archive` is focused.
 - Add `Viewer::Message` Open-button focus handling in `preview_keys::in_preview`: when `can_open` is true, move focus to `"preview-open-external"` on `DOWN.or_alternates()` / `RIGHT.or_alternates()`, return to the listing on `LEFT.or_alternates()`, and swallow `UP`/`DOWN`/`RIGHT` (and alternates) while `"preview-open-external"` is focused.
 - Add offscreen tests covering `G` and rebound `first_item`/`last_item` in Archive preview, and `j`/`k`/`l`/`h` navigation on a `Viewer::Message` preview with `can_open = true`.
+
+## Resolution
+
+- Added `ArchiveState::select_edge` and `ArchiveView::before_keys` in `crates/strata-components/src/viewers/archive/mod.rs`, wired `ArchiveView` in `crates/strata-app/src/preview/archive.rs` through `commands::before_view`, and routed `HOME_KEY`/`FIRST_ITEM` and `END_KEY`/`LAST_ITEM` (including `G` in 10xer mode and live user-rebound `[keymap.tenxer]` / `[keymap.default]` bindings) to `preview::select_archive_edge` in both `crates/strata-app/src/tenxer/preview_keys.rs` and `crates/strata-app/src/preview/keys.rs` (plus updating `preview::to_top` for `gg`).
+- Added `Viewer::Message` external Open-button (`"preview-open-external"`) navigation and trapping in `crates/strata-app/src/tenxer/preview_keys.rs` and `crates/strata-app/src/preview/keys.rs`, while preserving `Enter`/`Space` activation and chooser-mode hiding.
+- Added behavioral tests in `crates/strata-components/src/viewers/archive/tests.rs` and `crates/strata-app/src/tenxer/preview_keys/tests.rs`.

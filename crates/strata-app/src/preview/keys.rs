@@ -6,8 +6,8 @@ use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
     bindings::{
-        ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FOCUS_PREVIOUS, LEFT, PREVIEW, RIGHT,
-        SPACE,
+        DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FIRST_ITEM, FOCUS_PREVIOUS,
+        LAST_ITEM, LEFT, PREVIEW, RIGHT, SPACE, UP,
     },
 };
 
@@ -106,6 +106,30 @@ pub(super) const COMMANDS: &[Action<App>] = &[
             &[LEFT.ignoring(Modifiers::empty())],
         )
         .when(in_preview_body_outside_find)]),
+    Action::new("preview-archive-first", archive_first)
+        .command(FIRST_ITEM)
+        .keys(&[Keys::at(
+            Stage::PreviewNavigation,
+            &[FIRST_ITEM.ignoring(Modifiers::empty())],
+        )
+        .when(super::in_archive_tree)]),
+    Action::new("preview-archive-last", archive_last)
+        .command(LAST_ITEM)
+        .keys(&[Keys::at(
+            Stage::PreviewNavigation,
+            &[LAST_ITEM.ignoring(Modifiers::empty())],
+        )
+        .when(super::in_archive_tree)]),
+    Action::new("preview-message-open-focus", focus_message_open).keys(&[Keys {
+        stage: Stage::PreviewNavigation,
+        reads: Reads::Press(focuses_message_open_key),
+        when: super::in_message_body,
+    }]),
+    Action::new("preview-message-open-trap", trap_message_open).keys(&[Keys {
+        stage: Stage::PreviewNavigation,
+        reads: Reads::Press(traps_message_open_key),
+        when: super::is_message_open_focused,
+    }]),
     Action::new("preview-divider", focus_divider).keys(&[Keys {
         stage: Stage::FocusNavigation,
         reads: Reads::Press(|press| press.is(DIVIDER_KEY)),
@@ -127,6 +151,14 @@ fn opens_archive_key(press: &KeyPress) -> bool {
 
 fn opens_archive_enter_key(press: &KeyPress) -> bool {
     press.is(ENTER)
+}
+
+fn focuses_message_open_key(press: &KeyPress) -> bool {
+    press.is(DOWN) || press.is(RIGHT)
+}
+
+fn traps_message_open_key(press: &KeyPress) -> bool {
+    press.is(UP) || press.is(DOWN) || press.is(RIGHT)
 }
 
 fn opens_archive_in_columns(app: &App, at: &Situation) -> bool {
@@ -405,6 +437,38 @@ fn leave_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
     super::return_to_files(app);
     tx.wake_after(std::time::Duration::ZERO);
+    Outcome::Ran
+}
+
+fn archive_first(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    let _ = super::select_archive_edge(app, false, tx);
+    Outcome::Ran
+}
+
+fn archive_last(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    let _ = super::select_archive_edge(app, true, tx);
+    Outcome::Ran
+}
+
+fn focus_message_open(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if let Some(press) = call.press
+        && is_plain_letter_with_type_to_search(app, press)
+    {
+        return Outcome::Declined;
+    }
+    if super::focus_message_open(app, tx) {
+        Outcome::Ran
+    } else {
+        Outcome::Declined
+    }
+}
+
+fn trap_message_open(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+    if let Some(press) = call.press
+        && is_plain_letter_with_type_to_search(app, press)
+    {
+        return Outcome::Declined;
+    }
     Outcome::Ran
 }
 
