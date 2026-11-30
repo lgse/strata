@@ -13,7 +13,6 @@ use crate::transfer::{self, ReadError, Subscription, Transfer, Wants, windows};
 use super::api::{Actions, DragAction, DragItem, Error, Status};
 use super::icon::{self, DragImage};
 use super::local;
-use super::negotiate;
 use super::session::Release;
 use super::{wayland, x11};
 
@@ -676,14 +675,15 @@ pub(crate) fn start_drag(win_id: u64, item: DragItem, mods: Mods) -> Result<(u64
     if item.is_empty() {
         return Err(Error::Refused("a drag with nothing to carry"));
     }
+    let actions = item.actions;
     #[cfg(test)]
     if let Some(release) = tests::FAKE_START.get() {
+        tests::LAST_START_ACTIONS.set(Some(actions));
         return Ok((tests::next_id(), release));
     }
     // One drag at a time: an earlier one this process lost track of ends now.
     cancel_drag();
     let id = next_id();
-    let actions = negotiate::source_actions(item.actions, mods);
     let x11 = with(|hub| hub.transfer.x11().is_some()).unwrap_or(false);
     let token = (!x11 || item.local.is_some()).then(local::new_token);
     let spec = item.spec(token.as_deref());

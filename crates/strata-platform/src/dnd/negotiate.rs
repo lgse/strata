@@ -34,14 +34,6 @@ pub fn drop_action(
     }
 }
 
-pub fn source_actions(item: Actions, mods: Mods) -> Actions {
-    let ask = item.intersect(Actions::ASK);
-    match modifier_action(Some(mods), item) {
-        Some(a) => Actions::of(a) | ask,
-        None => item,
-    }
-}
-
 pub fn proposed_action(allowed: Actions, mods: Mods) -> Option<DragAction> {
     modifier_action(Some(mods), allowed).or_else(|| plain_action(allowed))
 }

@@ -219,3 +219,73 @@ fn a_target_asking_by_point_hears_where_the_drag_is() {
         "80 pt into the row: refused"
     );
 }
+
+#[test]
+fn unnarrowed_offer_lets_target_switch_between_copy_and_move_as_modifiers_change() {
+    let mut r = Registry::<S>::default();
+    r.put(
+        "row",
+        uri_target().action(|_: &S, _, mods| {
+            let mods = mods.unwrap_or_default();
+            if mods.ctrl {
+                Some(DragAction::Copy)
+            } else {
+                Some(DragAction::Move)
+            }
+        }),
+    );
+    let ctrl = Some(Mods {
+        ctrl: true,
+        ..Mods::default()
+    });
+    let plain = Some(Mods::default());
+    let shift = Some(Mods {
+        shift: true,
+        ..Mods::default()
+    });
+
+    // Offering both COPY and MOVE lets the target switch from Copy (Ctrl held) to Move (released).
+    let both = offer(&["text/uri-list"], Actions::COPY | Actions::MOVE);
+    assert!(matches!(
+        land(&r, Some(PATH), &s(), &both, None, ctrl),
+        Landing::Accepting {
+            action: DragAction::Copy,
+            ..
+        }
+    ));
+    assert!(matches!(
+        land(&r, Some(PATH), &s(), &both, None, plain),
+        Landing::Accepting {
+            action: DragAction::Move,
+            ..
+        }
+    ));
+
+    // And a default (cross-device Copy) target switches from Move (Shift held) to Copy (released).
+    let mut cross = Registry::<S>::default();
+    cross.put(
+        "row",
+        uri_target().action(|_: &S, _, mods| {
+            let mods = mods.unwrap_or_default();
+            if mods.shift {
+                Some(DragAction::Move)
+            } else {
+                Some(DragAction::Copy)
+            }
+        }),
+    );
+    assert!(matches!(
+        land(&cross, Some(PATH), &s(), &both, None, shift),
+        Landing::Accepting {
+            action: DragAction::Move,
+            ..
+        }
+    ));
+    assert!(matches!(
+        land(&cross, Some(PATH), &s(), &both, None, plain),
+        Landing::Accepting {
+            action: DragAction::Copy,
+            ..
+        }
+    ));
+}

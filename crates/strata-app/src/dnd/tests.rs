@@ -615,42 +615,36 @@ fn non_movable_source_offers_copy_only_while_movable_source_offers_copy_and_move
             let non_movable =
                 test_file_entry("nested.txt", Location::uri("trash:///folder/nested.txt"));
             let archive = Location::local(root.join("archive"));
-            let all_mods = [
-                Mods::default(),
-                ctrl_mods(),
-                shift_mods(),
-                Mods {
-                    ctrl: true,
-                    shift: true,
-                    ..Mods::default()
-                },
-            ];
 
-            for mods in all_mods {
-                host.modifiers(mods);
-                let (movable_payload, _) =
-                    super::build_entries_payload(host.app(), std::slice::from_ref(&movable))
-                        .expect("movable payload");
-                assert_eq!(
-                    movable_payload.actions,
-                    DropActions::COPY | DropActions::MOVE,
-                    "movable entries must offer COPY|MOVE regardless of start mods: {mods:?}"
-                );
+            let (movable_payload, _) =
+                super::build_entries_payload(host.app(), std::slice::from_ref(&movable))
+                    .expect("movable payload");
+            assert_eq!(
+                movable_payload.actions,
+                DropActions::COPY | DropActions::MOVE,
+                "movable entries must offer COPY|MOVE"
+            );
 
-                let (readonly_payload, _) =
-                    super::build_entries_payload(host.app(), std::slice::from_ref(&non_movable))
-                        .expect("non-movable payload");
-                assert_eq!(
-                    readonly_payload.actions,
-                    DropActions::COPY,
-                    "non-movable entries must offer COPY only: {mods:?}"
-                );
-            }
-
-            // Even with Shift held, a non-movable payload resolves to Copy, never Move.
             let (readonly_payload, _) =
                 super::build_entries_payload(host.app(), std::slice::from_ref(&non_movable))
                     .expect("non-movable payload");
+            assert_eq!(
+                readonly_payload.actions,
+                DropActions::COPY,
+                "non-movable entries must offer COPY only"
+            );
+
+            // A mixed selection containing any non-movable entry also offers COPY only.
+            let (mixed_payload, _) =
+                super::build_entries_payload(host.app(), &[movable.clone(), non_movable.clone()])
+                    .expect("mixed payload");
+            assert_eq!(
+                mixed_payload.actions,
+                DropActions::COPY,
+                "mixed selections with a non-movable entry must offer COPY only"
+            );
+
+            // Even with Shift held, a non-movable payload resolves to Copy, never Move.
             let offer = DropOffer::new(vec![URI_LIST.into()], readonly_payload.actions)
                 .local(true)
                 .uris(readonly_payload.uris);
