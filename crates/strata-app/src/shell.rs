@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, path::Path, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
 
 use rune::{Cx, Tx, WindowBackdrop, WindowHandle};
 use strata_components::contract::EntryId;
@@ -11,6 +14,7 @@ use strata_desktop::settings::{TrashedCustomizations, sort_preferences, trashed:
 use strata_fs::{
     adapters::{LocalFileSource, LocalOperationProvider, RecentRemovalState},
     app::{Browser, BrowserEvent, FreshnessInput},
+    services::ItemIdentity,
 };
 
 use crate::{
@@ -161,7 +165,8 @@ fn attach(
         });
     });
     let queue = ctx.events.later();
-    browser.observe(move |event| follow_item_customizations(event, &queue));
+    let observed = Rc::downgrade(browser);
+    browser.observe(move |event| follow_item_lifecycle(event, &observed, &queue));
     crate::transfer::observe_tab_operations(browser, key, ctx.events.later());
     ctx.folder_views.follow_sorts(browser, setup.settings);
     sync_browser_freshness(
@@ -174,66 +179,98 @@ fn attach(
     grouped
 }
 
-fn follow_item_customizations(event: &BrowserEvent, queue: &Later<App>) {
+fn follow_item_lifecycle(event: &BrowserEvent, browser: &Weak<Browser>, queue: &Later<App>) {
     match event {
         BrowserEvent::ItemRelocated { from, to, merged } => {
-            let Some(from) = from.native_path().map(Path::to_path_buf) else {
-                return;
-            };
-            let (to, merged) = (to.native_path().map(Path::to_path_buf), *merged);
-            queue.then(move |app: &mut App, _: &mut Tx| {
-                app.window.customizations_dirty |= app.window.settings.mutate(|preferences| {
-                    preferences.relocate_item_customizations(&from, to.as_deref(), merged)
-                });
-                false
-            });
+            on_item_relocated(from, to, *merged, queue);
         }
         BrowserEvent::ItemRemoved {
             location,
             trash_identity,
         } => {
-            let Some(path) = location.native_path().map(Path::to_path_buf) else {
-                return;
-            };
-            let trash_identity = *trash_identity;
-            queue.then(move |app: &mut App, _: &mut Tx| {
-                let Window {
-                    settings,
-                    trashed_customizations,
-                    customizations_dirty,
-                    ..
-                } = &mut app.window;
-                *customizations_dirty |= settings.mutate(|preferences| {
-                    preferences.forget_item_customizations(
-                        &path,
-                        trash_identity,
-                        trashed_customizations,
-                    )
-                });
-                false
-            });
+            on_item_removed(location, *trash_identity, queue);
         }
         BrowserEvent::ItemRestored { location, identity } => {
-            let (Some(path), Some(identity)) =
-                (location.native_path().map(Path::to_path_buf), *identity)
-            else {
-                return;
-            };
-            queue.then(move |app: &mut App, _: &mut Tx| {
-                let Window {
-                    settings,
-                    trashed_customizations,
-                    customizations_dirty,
-                    ..
-                } = &mut app.window;
-                *customizations_dirty |= settings.mutate(|preferences| {
-                    preferences.restore_item_customizations(&path, identity, trashed_customizations)
-                });
-                false
-            });
+            on_item_restored(location, *identity, queue);
+        }
+        BrowserEvent::LoadFailed { depth, .. } => {
+            on_load_failed(*depth, browser, queue);
         }
         _ => {}
     }
+}
+
+fn on_item_relocated(from: &Location, to: &Location, merged: bool, queue: &Later<App>) {
+    if from.native_path().is_none() {
+        return;
+    }
+    let (from, to) = (from.clone(), to.clone());
+    queue.then(move |app: &mut App, tx: &mut Tx| {
+        if let Some(from_path) = from.native_path() {
+            app.window.customizations_dirty |= app.window.settings.mutate(|preferences| {
+                preferences.relocate_item_customizations(from_path, to.native_path(), merged)
+            });
+        }
+        folder_views::relocate(app, &from, &to, merged, tx)
+    });
+}
+
+fn on_item_removed(location: &Location, trash_identity: Option<ItemIdentity>, queue: &Later<App>) {
+    if location.native_path().is_none() {
+        return;
+    }
+    let location = location.clone();
+    queue.then(move |app: &mut App, tx: &mut Tx| {
+        if let Some(path) = location.native_path() {
+            let Window {
+                settings,
+                trashed_customizations,
+                customizations_dirty,
+                ..
+            } = &mut app.window;
+            *customizations_dirty |= settings.mutate(|preferences| {
+                preferences.forget_item_customizations(path, trash_identity, trashed_customizations)
+            });
+        }
+        folder_views::forget_within(app, &location, trash_identity, tx)
+    });
+}
+
+fn on_item_restored(location: &Location, identity: Option<ItemIdentity>, queue: &Later<App>) {
+    if location.native_path().is_none() || identity.is_none() {
+        return;
+    }
+    let location = location.clone();
+    queue.then(move |app: &mut App, tx: &mut Tx| {
+        if let (Some(path), Some(identity)) = (location.native_path(), identity) {
+            let Window {
+                settings,
+                trashed_customizations,
+                customizations_dirty,
+                ..
+            } = &mut app.window;
+            *customizations_dirty |= settings.mutate(|preferences| {
+                preferences.restore_item_customizations(path, identity, trashed_customizations)
+            });
+        }
+        folder_views::restore(app, &location, identity, tx)
+    });
+}
+
+fn on_load_failed(depth: usize, browser: &Weak<Browser>, queue: &Later<App>) {
+    let Some(location) = browser
+        .upgrade()
+        .and_then(|browser| browser.location_at(depth))
+    else {
+        return;
+    };
+    if location.native_path().is_none() {
+        return;
+    }
+    queue.then(move |app: &mut App, _: &mut Tx| {
+        folder_views::forget_missing_folder(app, &location);
+        false
+    });
 }
 
 fn hear(event: &BrowserEvent, _: &Browser, heard: &mut Heard<'_, App>) {

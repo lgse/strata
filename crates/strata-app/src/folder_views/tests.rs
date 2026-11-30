@@ -11,6 +11,8 @@ use strata_desktop::settings::{
 use super::{Tick, Timer};
 use crate::test_support::{PATIENCE, hosted, hosted_after};
 
+mod relocations;
+
 const SAVE: Duration = Duration::from_millis(500);
 const USE: Duration = Duration::from_secs(60);
 
