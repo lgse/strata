@@ -5,7 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 use rune::Tx;
 use strata_core::{
     i18n::tr,
-    model::{ActionInput, FileEntry, Location},
+    model::{ActionInput, Location},
 };
 use strata_desktop::keys::{Map, bindings::*};
 use strata_fs::services::{ActionCatalog, ActionHandle, InvocationSource, JobRequest};
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Situation, Stage},
-    filter, shell,
+    filter, shell, tenxer,
 };
 
 pub(crate) struct NumberedActions {
@@ -188,8 +188,8 @@ fn actions_for_targets(
     app: &mut App,
     choose: impl FnOnce(&ActionCatalog, &[ActionInput]) -> Vec<Rc<ActionHandle>>,
 ) -> NumberedActions {
+    let entries = tenxer::command_targets(app);
     let parent = focused_folder(app).and_then(|location| location.native_path().map(PathBuf::from));
-    let entries = command_targets(app);
     let targets = entries.iter().map(|entry| entry.location.clone()).collect();
     let (inputs, paths) = match (inputs_for_entries(&entries), native_paths(&entries)) {
         (Some(inputs), Some(paths)) if parent.is_some() => (inputs, paths),
@@ -214,36 +214,5 @@ fn focused_folder(app: &App) -> Option<Location> {
     if let Some((_, depth)) = filter::targets::selected_with_depth(app) {
         return app.browser.location_at(depth);
     }
-    let shows_columns = shell::shown_view(app).is_some_and(|view| (view.shows)("columns"));
-    if shows_columns {
-        app.browser.location_at(app.columns.active_depth())
-    } else {
-        app.browser.active_location()
-    }
-}
-
-fn command_targets(app: &mut App) -> Vec<FileEntry> {
-    let tenxer = shell::preferences(app).tenxer_mode;
-    if let Some(results) = filter::targets::selected(app) {
-        if !results.is_empty() || !tenxer {
-            return results;
-        }
-        return filter::targets::under_cursor(app)
-            .map(|(_, entry)| entry)
-            .into_iter()
-            .collect();
-    }
-    shell::publish(app);
-    if !tenxer {
-        return app.browser.transfer_entries();
-    }
-    let shows_columns = shell::shown_view(app).is_some_and(|view| (view.shows)("columns"));
-    let depth = if shows_columns {
-        Some(app.columns.targeted())
-    } else {
-        app.browser.active_depth()
-    };
-    depth
-        .map(|d| app.browser.command_entries(d))
-        .unwrap_or_default()
+    tenxer::focused_listing_depth(app).and_then(|depth| app.browser.location_at(depth))
 }

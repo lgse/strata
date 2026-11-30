@@ -437,3 +437,277 @@ fn assert_numbered_and_slot_runs(host: &mut Offscreen, ran_path: &Path) {
         "Alt+1 runs slot 1 on todo.txt"
     );
 }
+
+fn write_recording_action(id: &str, name: &str, when: &str, log_path: &Path) {
+    let manifest = format!(
+        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\nmenu = \"top\"\n\
+         [when]\n{when}\n\
+         [run]\nruntime = \"command\"\nprogram = \"/bin/sh\"\nworking_directory = \"parent\"\n\
+         args = [\"-c\", \"printf '%s|%s|%s' \\\"$1\\\" \\\"$2\\\" \\\"$(pwd)\\\" > '{}'\", \"sh\", \"{{parent}}\", \"{{paths}}\"]\n",
+        log_path.display()
+    );
+    write_action(id, &manifest);
+}
+
+fn open_hovered_root_focused_child(
+    host: &mut Offscreen,
+    tenxer: bool,
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    host.runtime().update(|app, _| {
+        shell::saved(app).change(|s| s.tenxer_mode = tenxer);
+    });
+    let root = folder_of(&["root.txt"]);
+    let child = root.path().join("sub");
+    std::fs::create_dir(&child).expect("child dir");
+    std::fs::write(child.join("nested.md"), "nested").expect("nested file");
+
+    open_folder(host, root.path());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .browser()
+            .column_entry_counts(0)
+            .is_some_and(|counts| counts.total == 2)
+    }));
+    while host.turn() {}
+
+    if tenxer {
+        send_key(
+            host,
+            KeyEvent {
+                key: Key::Text("l".to_owned()),
+                mods: Mods::default(),
+            },
+        );
+    } else {
+        host.app().browser().select(0, 0);
+        while host.turn() {}
+        send_key(
+            host,
+            KeyEvent {
+                key: Key::Right,
+                mods: Mods::default(),
+            },
+        );
+    }
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .browser()
+            .column_entry_counts(1)
+            .is_some_and(|counts| counts.total == 1)
+            && h.app().columns.active_depth() == 1
+    }));
+    while host.turn() {}
+    if !tenxer {
+        host.app().browser().select(1, 0);
+        while host.turn() {}
+    }
+    host.runtime().update(|app, _| {
+        app.columns.hold_header(Some(0));
+    });
+    while host.turn() {}
+    assert_eq!(host.app().columns.targeted(), 0);
+    assert_eq!(host.app().columns.active_depth(), 1);
+    (root, child)
+}
+
+fn refocus_view(host: &mut Offscreen) {
+    host.runtime().update(|app, tx| {
+        if let Some(view) = shell::view_focus(app) {
+            tx.focus(view.to_owned(), true);
+        }
+    });
+    while host.turn() {}
+}
+
+fn assert_tenxer_chord_and_run_use_child(host: &mut Offscreen, child: &Path, selection_log: &Path) {
+    let nested = child.join("nested.md");
+    host.runtime().update(|app, _| {
+        let sel = super::numbered_actions(app, InvocationSource::Selection);
+        assert_eq!(sel.targets, vec![Location::local(&nested)]);
+        assert_eq!(sel.paths, vec![nested.clone()]);
+        assert_eq!(sel.parent, Some(child.to_path_buf()));
+        let names: Vec<&str> = sel.actions.iter().map(|a| a.name()).collect();
+        assert_eq!(names, vec!["Md only"]);
+    });
+
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text(";".to_owned()),
+            mods: Mods::default(),
+        },
+    );
+    while host.turn() {}
+    let labels: Vec<&str> = host
+        .app()
+        .tenxer
+        .chord
+        .armed()
+        .expect("action chord armed")
+        .options
+        .iter()
+        .map(|opt| opt.label.as_str())
+        .collect();
+    assert!(
+        labels.contains(&"Md only"),
+        "chord lists Md only: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"Folder only"),
+        "chord does not list hovered column 0 action: {labels:?}"
+    );
+
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text("1".to_owned()),
+            mods: Mods::default(),
+        },
+    );
+    assert!(
+        host.run_until(PATIENCE, |_| selection_log.exists()),
+        "; 1 executes depth 1 action"
+    );
+    let expected = format!(
+        "{}|{}|{}",
+        child.display(),
+        nested.display(),
+        child.display()
+    );
+    assert_eq!(
+        std::fs::read_to_string(selection_log).expect("selection log"),
+        expected
+    );
+}
+
+#[test]
+fn tenxer_columns_custom_actions_target_focused_column_over_hovered_column() {
+    hosted(
+        MODULE,
+        "tenxer_columns_custom_actions_target_focused_column_over_hovered_column",
+        |mut host| {
+            let log_dir = tempfile::tempdir().expect("log dir");
+            let selection_log = log_dir.path().join("selection.log");
+            let folder_log = log_dir.path().join("folder.log");
+            write_recording_action(
+                "md-only",
+                "Md only",
+                "extensions = [\"md\"]",
+                &selection_log,
+            );
+            write_recording_action(
+                "folder-only",
+                "Folder only",
+                "kinds = [\"folder\"]",
+                &folder_log,
+            );
+
+            let (root, child) = open_hovered_root_focused_child(&mut host, true);
+            assert!(host.run_until(PATIENCE, |h| catalog_len(h) == 2));
+
+            assert_tenxer_chord_and_run_use_child(&mut host, &child, &selection_log);
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            while host.turn() {}
+            refocus_view(&mut host);
+            host.runtime().update(|app, _| {
+                app.columns.hold_header(Some(0));
+            });
+            while host.turn() {}
+            assert_eq!(host.app().columns.targeted(), 0);
+            assert_eq!(host.app().columns.active_depth(), 1);
+
+            for key in [";", ".", "1"] {
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Text(key.to_owned()),
+                        mods: Mods::default(),
+                    },
+                );
+                while host.turn() {}
+            }
+            assert!(
+                host.run_until(PATIENCE, |_| folder_log.exists()),
+                "; . 1 executes folder action on focused depth 1"
+            );
+            let expected_folder = format!(
+                "{}|{}|{}",
+                child.display(),
+                child.display(),
+                child.display()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&folder_log).expect("folder log"),
+                expected_folder
+            );
+
+            // Context menu on column 0 still targets column 0's clicked entry.
+            let sub_id = entry_id(&host, root.path(), "sub");
+            open_entry_menu(&mut host, sub_id);
+            let model = host
+                .app()
+                .menu
+                .state
+                .model()
+                .expect("open menu model")
+                .clone();
+            let labels: Vec<String> = section_labels(&model).into_iter().flatten().collect();
+            assert!(labels.iter().any(|l| l == "Folder only"));
+            assert!(!labels.iter().any(|l| l == "Md only"));
+        },
+    );
+}
+
+#[test]
+fn default_mode_columns_slot_shortcut_targets_focused_column_over_hovered_column() {
+    hosted(
+        MODULE,
+        "default_mode_columns_slot_shortcut_targets_focused_column_over_hovered_column",
+        |mut host| {
+            let log_dir = tempfile::tempdir().expect("log dir");
+            let slot_log = log_dir.path().join("slot.log");
+            write_recording_action("md-only", "Md only", "extensions = [\"md\"]", &slot_log);
+            let keymap = Keymap::defaults().with(
+                Map::Default,
+                CUSTOM_ACTION_1,
+                vec![Binding::alt(CatalogKey::_1)],
+            );
+            let _keymap = use_keymap(keymap);
+
+            let (_root, child) = open_hovered_root_focused_child(&mut host, false);
+            assert!(host.run_until(PATIENCE, |h| catalog_len(h) == 1));
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("1".to_owned()),
+                    mods: Mods {
+                        alt: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            assert!(
+                host.run_until(PATIENCE, |_| slot_log.exists()),
+                "Alt+1 runs depth 1 action"
+            );
+            let expected = format!(
+                "{}|{}|{}",
+                child.display(),
+                child.join("nested.md").display(),
+                child.display()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&slot_log).expect("slot log"),
+                expected
+            );
+        },
+    );
+}
