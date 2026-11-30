@@ -360,10 +360,17 @@ impl Wiring {
         if self.0.windowed.get() {
             self.0.p1.borrow().set_mods(mods, tx);
         }
-        self.repick(tx);
+        self.repick_in_window(tx);
     }
 
     pub(crate) fn repick(&self, tx: &mut Tx) {
+        if self.0.windowed.get() {
+            self.0.p1.borrow().repick(tx);
+        }
+        self.repick_in_window(tx);
+    }
+
+    fn repick_in_window(&self, tx: &mut Tx) {
         let at = self.0.in_window.borrow().as_ref().map(|d| d.at);
         if let Some(at) = at {
             self.move_to(at, tx);
