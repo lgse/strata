@@ -307,22 +307,16 @@ impl Columns {
 
     /// Visible `(depth, EntryId)` pairs across open columns, for external file provider queries.
     pub(crate) fn visible_rows(&self) -> Vec<(usize, EntryId)> {
-        let cap = strata_fs::services::file_providers::PATH_LIMIT;
         let mut out = Vec::new();
         for depth in 0..self.open() {
             let Some(shown) = self.listings.shown(depth) else {
                 continue;
             };
-            let len = shown.len();
             let vis = self
                 .state
                 .column(depth)
                 .map_or(0..0, |col| col.collection.visible_range());
-            let range = if vis.is_empty() {
-                0..len.min(cap)
-            } else {
-                vis.start..vis.end.min(len)
-            };
+            let range = crate::file_providers::visible_row_range(shown.len(), vis);
             out.extend(range.map(|i| (depth, shown.id_at(i))));
         }
         out
