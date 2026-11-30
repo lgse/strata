@@ -328,13 +328,11 @@ pub(crate) fn confirm_file(app: &mut App, entry: &FileEntry, tx: &mut Tx) {
     let Some(kind) = pending_kind(app) else {
         return;
     };
-    if !app.browser.allows_entry(entry) {
-        return;
-    }
     match kind {
         ChooserKind::Open {
             directory: true, ..
         } => app.chooser.show_error(tr("Choose folders only")),
+        _ if !app.browser.allows_entry(entry) => {}
         ChooserKind::Open { multiple: true, .. } if has_fill(app) => accept(app, tx),
         _ => activate_file(app, &entry.location, tx),
     }

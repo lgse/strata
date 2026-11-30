@@ -250,10 +250,16 @@ pub(crate) fn confirms_focused(app: &mut App, tx: &mut Tx) -> bool {
     if !app.browser.is_chooser_mode() {
         return false;
     }
-    let Some((depth, position, _)) = app.browser.focused_item() else {
+    let entry = if filter::targets::selected(app).is_some() {
+        filter::targets::under_cursor(app).map(|(_, entry)| entry)
+    } else {
+        app.browser.focused_entry()
+    };
+    let Some(entry) = entry.filter(|entry| !entry.is_directory()) else {
         return false;
     };
-    confirm_key_activation(app, (depth, position), Activation::Key, tx)
+    accept::confirm_file(app, &entry, tx);
+    true
 }
 
 pub(crate) fn clicked_entry_in_chooser(app: &mut App) {

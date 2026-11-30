@@ -711,8 +711,8 @@ pub(crate) const fn rows<V: SinglePane>() -> Rows<App> {
     Rows {
         position: |app, (depth, id)| pane::<V>(app).position(depth, id),
         neighbour: |app, (depth, id), step| pane::<V>(app).neighbour(depth, id, step),
-        activate: |app, (depth, id)| match filter::targets::at(app, depth, id) {
-            Some(_) => filter::open_hit(app, depth, id),
+        activate: |app, (depth, id), tx| match filter::targets::at(app, depth, id) {
+            Some(_) => filter::open_hit(app, depth, id, tx),
             None => {
                 if let Some(position) = pane::<V>(app).position(depth, id) {
                     app.browser.activate_in_place(depth, position);
