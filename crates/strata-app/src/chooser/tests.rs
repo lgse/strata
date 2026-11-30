@@ -1066,3 +1066,298 @@ fn escape_in_tenxer_mode_leaves_name_and_cancels_download_before_closing() {
         },
     );
 }
+
+const CHANGED_TRY_AGAIN: &str = "The name or filter changed. Press Open to try again.";
+
+struct BlockedImageJob {
+    cancel_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    release: std::sync::mpsc::Sender<()>,
+    worker_saw_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    callback_ran: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn image_conversion_request(dir: &std::path::Path) -> (ChooserRequest, Option<PathBuf>) {
+    std::fs::write(dir.join("converted.png"), "png").expect("png fixture");
+    let png_filter = PortalFileFilter {
+        label: "PNG images".into(),
+        rules: vec![FilterRule::Pattern("*.png".into())],
+    };
+    let all_filter = PortalFileFilter {
+        label: "All files".into(),
+        rules: vec![FilterRule::Pattern("*".into())],
+    };
+    let kind = ChooserKind::Open {
+        directory: false,
+        multiple: false,
+    };
+    (
+        chooser_request(dir.to_path_buf(), kind, vec![png_filter, all_filter]),
+        None,
+    )
+}
+
+fn start_blocked_image_job(host: &mut Offscreen, output_path: PathBuf) -> BlockedImageJob {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (release, wait_rx) = std::sync::mpsc::channel();
+    let worker_saw_cancelled = Arc::new(AtomicBool::new(false));
+    let worker_done = Arc::new(AtomicBool::new(false));
+    let callback_ran = Arc::new(AtomicBool::new(false));
+
+    let saw = worker_saw_cancelled.clone();
+    let done_flag = worker_done.clone();
+    let ran = callback_ran.clone();
+    host.runtime().update(move |app: &mut App, _: &mut Tx| {
+        super::image_conversion::image_job(
+            app,
+            "Converting to PNG…",
+            move |cancelled| {
+                let _ = wait_rx.recv();
+                saw.store(cancelled.is_cancelled(), Ordering::SeqCst);
+                done_flag.store(true, Ordering::SeqCst);
+                Ok(output_path)
+            },
+            move |app, path, tx| {
+                ran.store(true, Ordering::SeqCst);
+                super::download::finish_remote(app, path, tx);
+            },
+        );
+    });
+    idle(host);
+
+    let cancel_flag = {
+        let active = host.app().chooser.active.as_ref().expect("active chooser");
+        assert!(active.download_in_progress(), "image job is in progress");
+        assert!(active.download_progress.is_some());
+        assert!(!active.accept_sensitive);
+        assert!(active.error.is_none());
+        active.download_cancel.clone().expect("cancel flag")
+    };
+    assert!(!cancel_flag.load(Ordering::SeqCst));
+
+    BlockedImageJob {
+        cancel_flag,
+        release,
+        worker_saw_cancelled,
+        worker_done,
+        callback_ran,
+    }
+}
+
+fn assert_image_job_cancelled_immediately(
+    host: &mut Offscreen,
+    chosen: &Chosen,
+    job: &BlockedImageJob,
+) {
+    use std::sync::atomic::Ordering;
+
+    assert!(
+        job.cancel_flag.load(Ordering::SeqCst),
+        "image job cancellation flag must flip immediately without unblocking the worker"
+    );
+    let active = host.app().chooser.active.as_ref().expect("active chooser");
+    assert!(!active.download_in_progress());
+    assert!(active.download_progress.is_none());
+    assert!(active.accept_sensitive);
+    assert_eq!(active.error.as_deref(), Some(CHANGED_TRY_AGAIN));
+    assert!(chosen.borrow().is_none());
+
+    let tree = host.tree();
+    assert!(
+        !crate::test_support::view::all(&tree, &|node| node["key"] == "chooser-error").is_empty(),
+        "footer error alert renders immediately"
+    );
+    assert!(
+        crate::test_support::view::all(&tree, &|node| node["key"] == "chooser-download").is_empty(),
+        "image progress widget clears immediately"
+    );
+}
+
+fn release_cancelled_worker_and_assert_ignored(
+    host: &mut Offscreen,
+    chosen: &Chosen,
+    job: BlockedImageJob,
+) {
+    use std::{sync::atomic::Ordering, time::Duration};
+
+    job.release.send(()).expect("unblock worker");
+    assert!(
+        host.run_until(PATIENCE, |_| job.worker_done.load(Ordering::SeqCst)),
+        "worker thread exited"
+    );
+    // Pump past multiple 40 ms poll ticks so any stale callback would have fired.
+    host.run_until(Duration::from_millis(120), |_| false);
+    idle(host);
+
+    assert!(
+        job.worker_saw_cancelled.load(Ordering::SeqCst),
+        "worker observed cancellation flag"
+    );
+    assert!(
+        !job.callback_ran.load(Ordering::SeqCst),
+        "cancelled worker completion must not invoke callback"
+    );
+    assert!(
+        chosen.borrow().is_none(),
+        "late cancelled worker must not accept chooser"
+    );
+    let active = host.app().chooser.active.as_ref().expect("active chooser");
+    assert_eq!(
+        active.error.as_deref(),
+        Some(CHANGED_TRY_AGAIN),
+        "late cancelled worker must not overwrite chooser error"
+    );
+    assert!(active.accept_sensitive);
+    assert!(!active.download_in_progress());
+}
+
+#[test]
+fn editing_name_during_image_job_cancels_immediately_and_ignores_late_worker() {
+    run_chooser(
+        "editing_name_during_image_job_cancels_immediately_and_ignores_late_worker",
+        "",
+        image_conversion_request,
+        |mut host, chosen, folder| {
+            focus_name_field(&mut host);
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                let active = app.chooser.active.as_mut().expect("active");
+                active.name.replace_text("https://example.com/photo.jpg");
+                active.filename_edited = true;
+            });
+            idle(&mut host);
+
+            let job = start_blocked_image_job(&mut host, folder.path().join("converted.png"));
+
+            // Edit Name while the worker is still blocked.
+            press(&mut host, Key::Backspace, Mods::default());
+            assert_image_job_cancelled_immediately(&mut host, &chosen, &job);
+
+            release_cancelled_worker_and_assert_ignored(&mut host, &chosen, job);
+        },
+    );
+}
+
+#[test]
+fn switching_filter_during_image_job_cancels_immediately_and_ignores_late_worker() {
+    run_chooser(
+        "switching_filter_during_image_job_cancels_immediately_and_ignores_late_worker",
+        "",
+        image_conversion_request,
+        |mut host, chosen, folder| {
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                let active = app.chooser.active.as_mut().expect("active");
+                active.name.replace_text("https://example.com/photo.jpg");
+                active.filename_edited = true;
+            });
+            idle(&mut host);
+
+            let job = start_blocked_image_job(&mut host, folder.path().join("converted.png"));
+
+            // Switch from filter 0 (*.png) to filter 1 (*) while the worker is still blocked.
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            click_node_by_key(&mut host, "option1");
+            assert_eq!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_selected,
+                Some(1)
+            );
+            assert_image_job_cancelled_immediately(&mut host, &chosen, &job);
+
+            release_cancelled_worker_and_assert_ignored(&mut host, &chosen, job);
+        },
+    );
+}
+
+#[test]
+fn unchanged_filter_or_name_keeps_running_image_job_and_url_download_intact() {
+    run_chooser(
+        "unchanged_filter_or_name_keeps_running_image_job_and_url_download_intact",
+        "",
+        image_conversion_request,
+        |mut host, chosen, folder| {
+            use std::sync::atomic::Ordering;
+
+            // 1. Editing Name or switching filter must not cancel a remote URL download.
+            let (url, stop_server) = stall_http_server();
+            let dl_cancel = start_url_download_from_name(&mut host, &url);
+            press(&mut host, Key::Backspace, Mods::default());
+            assert!(
+                !dl_cancel.load(Ordering::SeqCst),
+                "editing Name must not cancel a remote URL download"
+            );
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            click_node_by_key(&mut host, "option1");
+            assert!(
+                !dl_cancel.load(Ordering::SeqCst),
+                "switching filter must not cancel a remote URL download"
+            );
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(active.download_in_progress());
+            assert!(active.error.is_none());
+
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                if let Some(active) = app.chooser.active.as_mut() {
+                    active.cancel_download();
+                }
+            });
+            idle(&mut host);
+            drop(stop_server);
+
+            // Switch back to filter 0 (*.png) and start an image job.
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            click_node_by_key(&mut host, "option0");
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                let active = app.chooser.active.as_mut().expect("active");
+                active.name.replace_text("https://example.com/photo.jpg");
+                active.filename_edited = true;
+            });
+            idle(&mut host);
+
+            let output = folder.path().join("converted.png");
+            let job = start_blocked_image_job(&mut host, output.clone());
+
+            // 2. Re-selecting the already active filter must not cancel the image job.
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            click_node_by_key(&mut host, "option0");
+            assert!(
+                !job.cancel_flag.load(Ordering::SeqCst),
+                "re-selecting the already active filter must not cancel the image job"
+            );
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(active.download_in_progress());
+            assert!(active.download_progress.is_some());
+            assert!(!active.accept_sensitive);
+            assert!(active.error.is_none());
+
+            // 3. No-op Name notification with unchanged text must not cancel the image job.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                super::state::name_changed(app);
+            });
+            idle(&mut host);
+            assert!(
+                !job.cancel_flag.load(Ordering::SeqCst),
+                "no-op Name notification with unchanged text must not cancel the image job"
+            );
+            let active = host.app().chooser.active.as_ref().expect("active");
+            assert!(active.download_in_progress());
+            assert!(active.download_progress.is_some());
+            assert!(!active.accept_sensitive);
+            assert!(active.error.is_none());
+
+            // 4. Unblocking that still-active image job completes normally.
+            job.release.send(()).expect("unblock job");
+            let expected = local_uri(&output).expect("uri");
+            assert_eq!(finish_uris(&mut host, &chosen), vec![expected]);
+            assert!(job.callback_ran.load(Ordering::SeqCst));
+            assert!(!job.worker_saw_cancelled.load(Ordering::SeqCst));
+        },
+    );
+}

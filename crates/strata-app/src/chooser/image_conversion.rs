@@ -20,6 +20,7 @@ use strata_preview::{
 use super::{
     ChooserPrompt,
     download::{self, DownloadProgress},
+    state::ImageJobGuard,
 };
 use crate::{App, portal::PortalFileFilter, shell};
 
@@ -166,11 +167,15 @@ pub(crate) fn image_job<T: Send + 'static>(
     active.cancel_download();
     active.clear_error();
     let cancelled = Arc::new(AtomicBool::new(false));
-    active.download_cancel = Some(cancelled.clone());
-    active.download_progress = Some(DownloadProgress::for_image(activity));
-    active.accept_sensitive = false;
     let expected_filter = active.selected_filter();
     let expected_name = active.name_text();
+    active.download_cancel = Some(cancelled.clone());
+    active.download_progress = Some(DownloadProgress::for_image(activity));
+    active.image_job = Some(ImageJobGuard {
+        expected_filter: expected_filter.clone(),
+        expected_name: expected_name.clone(),
+    });
+    active.accept_sensitive = false;
     let (sender, receiver) = std::sync::mpsc::channel();
     let token = Cancellation::from(cancelled.clone());
     std::thread::spawn(move || {
@@ -178,6 +183,9 @@ pub(crate) fn image_job<T: Send + 'static>(
     });
     let mut done_opt = Some(done);
     glib::timeout_add_local(Duration::from_millis(40), move || {
+        if cancelled.load(Ordering::SeqCst) {
+            return glib::ControlFlow::Break;
+        }
         let outcome = match receiver.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -232,6 +240,7 @@ fn finish_image_job<T>(
     }
     active.download_cancel = None;
     active.download_progress = None;
+    active.image_job = None;
     active.accept_sensitive = true;
     match result {
         Ok(value) => callback(app, value, tx),
