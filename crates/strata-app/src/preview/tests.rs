@@ -700,10 +700,10 @@ fn tenxer_shift_j_and_k_scroll_the_open_preview_from_the_listing() {
 }
 
 #[test]
-fn columns_header_buttons_stay_non_focusable_across_tenxer_toggle() {
+fn columns_header_buttons_stay_unfocused_across_tenxer_toggle() {
     hosted(
         MODULE,
-        "columns_header_buttons_stay_non_focusable_across_tenxer_toggle",
+        "columns_header_buttons_stay_unfocused_across_tenxer_toggle",
         |mut host| {
             let folder = listed(&mut host);
             let archive = Location::local(folder.path().join("archive"));
@@ -716,17 +716,6 @@ fn columns_header_buttons_stay_non_focusable_across_tenxer_toggle() {
             }));
             while host.turn() {}
 
-            host.runtime().update(|app, tx| {
-                tx.focus(crate::columns::VIEW, true);
-                shell::saved(app).change(|settings| settings.tenxer_mode = true);
-            });
-            while host.turn() {}
-            host.runtime().update(|app, tx| {
-                shell::saved(app).change(|settings| settings.tenxer_mode = false);
-                tx.focus(crate::columns::VIEW, true);
-            });
-            while host.turn() {}
-
             let col1 = host.app().columns.list_keys()[1].clone();
             let close_key = strata_components::columns::keys::close(&col1);
             let button_keys = [
@@ -736,19 +725,53 @@ fn columns_header_buttons_stay_non_focusable_across_tenxer_toggle() {
                 "columns-filter-1",
                 close_key.as_str(),
             ];
+
+            host.runtime().update(|app, tx| {
+                tx.focus(crate::columns::VIEW, true);
+                shell::saved(app).change(|settings| settings.tenxer_mode = true);
+            });
+            while host.turn() {}
+            let tenxer_elements = host.runtime().elements();
+            for key in button_keys {
+                assert!(
+                    !tenxer_elements
+                        .iter()
+                        .any(|el| !el.exiting && el.key.as_deref() == Some(key)),
+                    "{key} must be hidden while 10xer mode is enabled"
+                );
+            }
+
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = false);
+                tx.focus(crate::columns::VIEW, true);
+            });
+            while host.turn() {}
+
             let elements = host.runtime().elements();
             for key in button_keys {
                 let button = elements
                     .iter()
                     .find(|el| !el.exiting && el.key.as_deref() == Some(key))
                     .unwrap_or_else(|| panic!("expected column header button {key}"));
-                assert!(!button.focusable, "{key} must not be focusable");
+                assert!(
+                    button.focusable,
+                    "{key} must remain focusable for keyboard header navigation"
+                );
                 assert!(!button.focused, "{key} must not be focused");
                 assert!(!button.focus_visible, "{key} must not show focus_visible");
             }
             assert_eq!(
                 focused_key(&mut host).as_deref(),
                 Some(crate::columns::VIEW)
+            );
+
+            press(&mut host, Key::Tab, Mods::default());
+            let after_tab = focused_key(&mut host);
+            assert!(
+                after_tab
+                    .as_deref()
+                    .is_some_and(|key| !button_keys.contains(&key)),
+                "Tab from columns must skip column header buttons after remount, got {after_tab:?}"
             );
         },
     );
