@@ -173,8 +173,16 @@ struct SubmenuMount<'a> {
     rows: &'a Rc<Vec<Row>>,
 }
 
-/// Horizontal slack added to the Stage 1 carrier so Rune's `1/64`-px paint snapping on the
-/// `{key}-edge` anchor at fractional HiDPI scales cannot push Stage 2's `Placement::RightStart`
+/// Geometry and key inputs for mounting a submenu's two-stage horizontal anchor.
+struct SubmenuAnchor<'a> {
+    prefix: &'a str,
+    row_key: &'a str,
+    width: f32,
+    row_height: f32,
+}
+
+/// Horizontal slack added to horizontal carriers so Rune's `1/64`-px paint snapping on the
+/// `{key}-edge` anchor at fractional HiDPI scales cannot push `Placement::RightStart`
 /// past `right_max` and trigger a spurious `Side::Right -> Side::Left` double-flip.
 const CARRIER_SLACK: f32 = 0.25;
 
@@ -209,6 +217,47 @@ fn push_point_anchors(layer: &mut Vec<El>, key: &str, at: Point, width: f32) -> 
                     .a11y_hidden(),
             )
             .anchored(&point_key, Side::Bottom, Align::Start, 0.0)
+            .instant_changes(),
+    );
+    edge_key
+}
+
+/// Mounts the two-stage anchor for a submenu beside its owning row and returns the key to anchor
+/// the submenu surface against with [`Placement::RightStart`].
+///
+/// Stage 1 anchors a zero-height probe of the submenu's width beside `row_key` with
+/// [`El::anchored`] (`Side::Right`) so Rune places it on the right when it fits, flips it to the
+/// left when only the left fits, and keeps its full width instead of shrinking when neither side
+/// has room. Stage 2 anchors a same-width carrier below that probe with [`Align::Center`],
+/// clamping `x` inside `[8, window_w - 8]` without align-flipping so the submenu overlaps the
+/// parent menu at full width when neither side fits. Its `0×row_height` edge child preserves
+/// vertical alignment with the owning row while letting `Placement::RightStart` slide vertically
+/// and clamp only to `window - 16` in ultra-narrow or short windows.
+fn push_submenu_anchors(layer: &mut Vec<El>, anchor: &SubmenuAnchor<'_>) -> String {
+    let side_key = format!("{}-side", anchor.prefix);
+    let carrier_key = format!("{}-x-anchor", anchor.prefix);
+    let edge_key = format!("{}-edge", anchor.prefix);
+    let carrier_w = anchor.width + CARRIER_SLACK;
+    layer.push(
+        el().key(side_key.clone())
+            .w(carrier_w)
+            .h(0.0)
+            .a11y_hidden()
+            .anchored(anchor.row_key, Side::Right, Align::Start, 0.0)
+            .instant_changes(),
+    );
+    layer.push(
+        el().key(carrier_key)
+            .w(carrier_w)
+            .h(0.0)
+            .a11y_hidden()
+            .child(
+                el().key(edge_key.clone())
+                    .absolute(0.0, 0.0)
+                    .size(0.0, anchor.row_height)
+                    .a11y_hidden(),
+            )
+            .anchored(&side_key, Side::Bottom, Align::Center, 0.0)
             .instant_changes(),
     );
     edge_key
@@ -418,10 +467,19 @@ impl<S: 'static> Render<'_, S> {
         };
         let mut deeper = Vec::new();
         let sub_surface = self.build_surface(&sub_spec, mount.rows, &mut deeper);
+        let edge_key = push_submenu_anchors(
+            subs,
+            &SubmenuAnchor {
+                prefix: &sub_prefix,
+                row_key: mount.row.key,
+                width: sub_spec.width,
+                row_height: item_height(self.look, mount.row.item),
+            },
+        );
         subs.push(popover::anchored(
             &self.look.kit,
             sub_surface,
-            mount.row.key,
+            &edge_key,
             Placement::RightStart,
             0.0,
         ));
@@ -862,9 +920,16 @@ pub(super) fn width_with_min(
     (w + 2.0 * LIST_PAD).clamp(floor, ceiling)
 }
 
+fn item_height(look: &Look, item: &Item) -> f32 {
+    if item.description.is_some() {
+        let ty = &look.kit.ty;
+        (12.0 + ty.ui_compact.line_px() + 2.0 + ty.small.line_px()).max(ROW)
+    } else {
+        ROW
+    }
+}
+
 pub(super) fn height(look: &Look, header: &[String], sections: &[Section]) -> f32 {
-    let ty = &look.kit.ty;
-    let described = (12.0 + ty.ui_compact.line_px() + 2.0 + ty.small.line_px()).max(ROW);
     let sections: Vec<&Section> = sections.iter().filter(|s| !s.items.is_empty()).collect();
     let separators =
         sections.len().saturating_sub(1) + usize::from(!header.is_empty() && !sections.is_empty());
@@ -872,13 +937,7 @@ pub(super) fn height(look: &Look, header: &[String], sections: &[Section]) -> f3
     let rows: f32 = sections
         .iter()
         .flat_map(|s| s.items.iter())
-        .map(|i| {
-            if i.description.is_some() {
-                described
-            } else {
-                ROW
-            }
-        })
+        .map(|i| item_height(look, i))
         .sum();
     2.0 * LIST_PAD + ROW * labels as f32 + rows + (1.0 + 2.0 * LIST_PAD) * separators as f32
 }
