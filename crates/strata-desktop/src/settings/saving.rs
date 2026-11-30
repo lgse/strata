@@ -15,7 +15,7 @@ use std::{
 
 use super::{
     InterfaceRenderer, Preferences, RETIRED_SETTINGS, SettingKey, TransparencyPreferences,
-    merged_settings, read_loaded_preferences, record_changes, settings_path,
+    persistence::merged_settings_observing, read_loaded_preferences, record_changes, settings_path,
     transparency::read_saved_transparency,
 };
 use crate::storage::{
@@ -40,6 +40,7 @@ pub enum ExternalReload {
 enum DiskState {
     Missing,
     Present {
+        dev: u64,
         ino: u64,
         mtime: i64,
         mtime_nsec: i64,
@@ -55,6 +56,7 @@ impl DiskState {
     fn of(path: &Path) -> Self {
         match std::fs::metadata(path) {
             Ok(meta) => Self::Present {
+                dev: meta.dev(),
                 ino: meta.ino(),
                 mtime: meta.mtime(),
                 mtime_nsec: meta.mtime_nsec(),
@@ -202,21 +204,36 @@ pub struct Commit {
     pub problem: Option<SaveProblem>,
 }
 
+struct SaveDone {
+    result: io::Result<Option<FileStamp>>,
+    saw_expected: bool,
+}
+
+type PendingSaveFuture = Pin<Box<dyn Future<Output = SaveDone>>>;
+
 /// A save on its way to the file.
 pub struct PendingSave {
     generation: u64,
     path: PathBuf,
-    done: Pin<Box<dyn Future<Output = (io::Result<()>, bool)>>>,
+    done: PendingSaveFuture,
 }
 
 impl PendingSave {
     /// Waits for the writer. A writer that went away counts as a cancelled write.
     pub async fn finished(self) -> FinishedSave {
-        let (result, saw_expected) = self.done.await;
+        let SaveDone {
+            result,
+            saw_expected,
+        } = self.done.await;
+        let (result, written_stamp) = match result {
+            Ok(stamp) => (Ok(()), stamp),
+            Err(error) => (Err(error), None),
+        };
         FinishedSave {
             generation: self.generation,
             path: self.path,
             result,
+            written_stamp,
             saw_expected,
         }
     }
@@ -227,6 +244,7 @@ pub struct FinishedSave {
     generation: u64,
     path: PathBuf,
     result: io::Result<()>,
+    written_stamp: Option<FileStamp>,
     saw_expected: bool,
 }
 
@@ -340,11 +358,12 @@ impl Saving {
         let saw_expected = Arc::new(AtomicBool::new(false));
         let saw_expected_writer = Arc::clone(&saw_expected);
         let saved = writer::save_locked(path.clone(), Policy::Config, move || {
-            saw_expected_writer.store(
-                DiskState::of(&target) == expected_disk_state,
-                Ordering::Relaxed,
-            );
-            merged_settings(&target, &snapshot, &keys)
+            merged_settings_observing(&target, &snapshot, &keys, |locked| {
+                saw_expected_writer.store(
+                    locked && DiskState::of(&target) == expected_disk_state,
+                    Ordering::Relaxed,
+                );
+            })
         });
         PendingSave {
             generation: self.generation,
@@ -353,7 +372,10 @@ impl Saving {
                 let result = saved
                     .await
                     .unwrap_or_else(|_| Err(io::Error::from(rustix::io::Errno::CANCELED)));
-                (result, saw_expected.load(Ordering::Relaxed))
+                SaveDone {
+                    result,
+                    saw_expected: saw_expected.load(Ordering::Relaxed),
+                }
             }),
         }
     }
@@ -367,9 +389,11 @@ impl Saving {
             Ok(()) => {
                 self.unsaved = false;
                 self.dirty_keys.clear();
-                if finished.saw_expected {
+                if finished.saw_expected
+                    && let Some(written_stamp) = finished.written_stamp
+                {
                     let current = DiskState::of(&finished.path);
-                    if current.file_stamp() == writer::known_stamp(&finished.path) {
+                    if current.file_stamp() == Some(written_stamp) {
                         self.disk_state = current;
                     }
                 }

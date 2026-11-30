@@ -85,7 +85,7 @@ fn a_waiting_save_takes_the_newest_contents_for_its_path() {
     assert_eq!(std::fs::read(&state).expect("state"), b"{}");
     assert!(!gone.exists());
     for mut answer in answers {
-        assert!(matches!(answer.try_recv(), Ok(Some(Ok(())))));
+        assert!(matches!(answer.try_recv(), Ok(Some(Ok(Some(_))))));
     }
 }
 
