@@ -24,6 +24,7 @@ use strata_preview::{
 
 mod camera;
 mod kind;
+mod persist;
 mod viewer;
 
 use kind::Kind;
@@ -416,19 +417,48 @@ async fn render_file(request: FileRender) -> Made {
         }
         #[cfg(test)]
         if let Some(hook) = test_render {
-            return hook(&path, &cancellation);
+            return match hook {
+                TestRender::Made(hook) => hook(&path, &cancellation),
+                TestRender::Rendered(hook) => {
+                    let rendered = hook(&path, &cancellation);
+                    if cancellation.is_cancelled() {
+                        return Outcome::Stopped.into();
+                    }
+                    finish_file_render(path, modified, edge, rendered)
+                }
+            };
         }
         let rendered = kind::render(&path, kind, &cancellation);
         if cancellation.is_cancelled() {
             return Outcome::Stopped.into();
         }
-        if let (Ok(rendered), Some(mtime)) = (&rendered, modified) {
-            thumbnail_cache::store(&path, mtime, &rendered.png);
-        }
-        made(rendered, edge)
+        finish_file_render(path, modified, edge, rendered)
     })
     .await
     .unwrap_or_else(|_| Outcome::Failed.into())
+}
+
+fn finish_file_render(
+    path: PathBuf,
+    modified: Option<i64>,
+    edge: u32,
+    rendered: Result<Thumbnail, String>,
+) -> Made {
+    match rendered {
+        Ok(rendered) => {
+            let outcome = decode(&rendered.png, edge);
+            if matches!(outcome, Outcome::Ready { .. })
+                && let Some(mtime) = modified
+            {
+                persist::enqueue(path, mtime, rendered.png);
+            }
+            Made {
+                outcome,
+                metadata: rendered.metadata,
+            }
+        }
+        Err(error) => made(Err(error), edge),
+    }
 }
 
 fn uri_is_gphoto2(uri: &str) -> bool {
@@ -526,7 +556,18 @@ fn decode(png: &[u8], edge: u32) -> Outcome {
 }
 
 #[cfg(test)]
-type TestRender = std::sync::Arc<dyn Fn(&Path, &Cancellation) -> Made + Send + Sync>;
+type MadeHook = std::sync::Arc<dyn Fn(&Path, &Cancellation) -> Made + Send + Sync>;
+
+#[cfg(test)]
+type RenderedHook =
+    std::sync::Arc<dyn Fn(&Path, &Cancellation) -> Result<Thumbnail, String> + Send + Sync>;
+
+#[cfg(test)]
+#[derive(Clone)]
+enum TestRender {
+    Made(MadeHook),
+    Rendered(RenderedHook),
+}
 
 #[cfg(test)]
 thread_local! {
@@ -548,7 +589,17 @@ impl Drop for TestRenderGuard {
 pub(crate) fn install_test_render(
     hook: impl Fn(&Path, &Cancellation) -> Made + Send + Sync + 'static,
 ) -> TestRenderGuard {
-    let previous = TEST_RENDER.with_borrow_mut(|slot| slot.replace(std::sync::Arc::new(hook)));
+    let previous = TEST_RENDER
+        .with_borrow_mut(|slot| slot.replace(TestRender::Made(std::sync::Arc::new(hook))));
+    TestRenderGuard(previous)
+}
+
+#[cfg(test)]
+pub(super) fn install_test_png_render(
+    hook: impl Fn(&Path, &Cancellation) -> Result<Thumbnail, String> + Send + Sync + 'static,
+) -> TestRenderGuard {
+    let previous = TEST_RENDER
+        .with_borrow_mut(|slot| slot.replace(TestRender::Rendered(std::sync::Arc::new(hook))));
     TestRenderGuard(previous)
 }
 

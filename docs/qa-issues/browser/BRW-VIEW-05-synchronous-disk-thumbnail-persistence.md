@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-05
 title: "Disk thumbnail persistence runs synchronously inside the render worker instead of an async bounded queue"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -47,3 +47,9 @@ In `main`, rendered thumbnails are delivered to the UI immediately and persisted
 - Port `main`'s bounded async persist queue (`MAX_PERSIST_QUEUE = 32`, drop-oldest on overflow) into `crates/strata-app/src/thumbnails/persist.rs`.
 - In `render_file()`, decode the PNG for UI display first and enqueue `(path, mtime, rendered.png)` onto the async persistence queue without blocking `render_file`'s return or holding the render pool slot.
 - Add a unit test verifying bounded queue backpressure (oldest entry dropped past 32) and confirming thumbnail delivery is decoupled from slow disk persistence.
+
+## Resolution
+
+- Added `crates/strata-app/src/thumbnails/persist.rs` with a process-wide bounded async persistence queue (`MAX_PERSIST_QUEUE = 32`, drop-oldest on overflow) drained off the render worker by a single background `gio::spawn_blocking` consumer.
+- Updated `render_file()` in `crates/strata-app/src/thumbnails/mod.rs` to decode the rendered PNG for UI display first and enqueue `(path, mtime, png)` onto `persist::enqueue` only when decoding succeeds, returning immediately so neither thumbnail delivery nor render pool slots wait on disk persistence.
+- Added behavioral unit tests in `crates/strata-app/src/thumbnails/persist/tests.rs` covering 32-entry drop-oldest backpressure, pump restart after idle, immediate delivery and render slot release while disk persistence is blocked, and asynchronous FreeDesktop disk cache writes (skipping corrupt PNG payloads).
