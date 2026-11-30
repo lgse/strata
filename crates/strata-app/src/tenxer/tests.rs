@@ -1079,3 +1079,228 @@ fn narrow_large_text_footer_keeps_10xer_modal_indicators_inside_bounds() {
         },
     );
 }
+
+fn click_key(host: &mut Offscreen, key: &str) {
+    let target = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element {key}"))
+        .target;
+    let (cx, cy) = (target[0] + target[2] * 0.5, target[1] + target[3] * 0.5);
+    host.runtime().pointer_down(cx, cy);
+    while host.turn() {}
+    host.runtime().pointer_up(cx, cy);
+    while host.turn() {}
+}
+
+fn save_bookmark(letter: char, path: &std::path::Path) {
+    glib::MainContext::default()
+        .block_on(strata_fs::services::letter_bookmarks::set(
+            letter,
+            path.to_path_buf(),
+        ))
+        .expect("save bookmark");
+}
+
+fn focus_listing(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        let view = shell::view_focus(app).expect("a view").to_owned();
+        tx.focus(view, true);
+    });
+    while host.turn() {}
+}
+
+fn wait_for_probe_completion(
+    host: &mut Offscreen,
+    target: &std::path::Path,
+    gate: &strata_test_support::Gate,
+) {
+    let done = Rc::new(std::cell::Cell::new(false));
+    let done_flag = Rc::clone(&done);
+    let later = host.app().later();
+    let probe_path = target.to_path_buf();
+    glib::MainContext::default().spawn_local(async move {
+        let _ = strata_fs::adapters::probes::folder(&probe_path).await;
+        later.then(move |_, _| {
+            done_flag.set(true);
+            false
+        });
+    });
+    gate.release();
+    assert!(
+        host.run_until(PATIENCE, |_| done.get()),
+        "bookmark probe did not resolve after releasing gate"
+    );
+    while host.turn() {}
+}
+
+#[test]
+fn pending_bookmark_jump_cancels_immediately_on_focus_loss_before_probe_resolves() {
+    use strata_fs::adapters::{FsOp, FsQuirks, Quirks};
+
+    #[derive(Clone, Copy, Debug)]
+    enum FocusLoss {
+        Sidebar,
+        LocationBar,
+        HeaderButton,
+        WindowBlur,
+    }
+
+    hosted(
+        MODULE,
+        "pending_bookmark_jump_cancels_immediately_on_focus_loss_before_probe_resolves",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let origin = open_and_focus(&mut host);
+            assert!(host.run_until(PATIENCE, |h| has_key(h, "sidebar-place-home")));
+
+            let tree = tempfile::tempdir().expect("target tree");
+            let target = tree.path().join("target");
+            std::fs::create_dir(&target).expect("target folder");
+            save_bookmark('a', &target);
+
+            for loss in [
+                FocusLoss::Sidebar,
+                FocusLoss::LocationBar,
+                FocusLoss::HeaderButton,
+                FocusLoss::WindowBlur,
+            ] {
+                focus_listing(&mut host);
+                let gate = strata_test_support::Gate::default();
+                let _quirks = FsQuirks::install(
+                    tree.path(),
+                    Quirks {
+                        before: vec![(FsOp::FolderStamp, "target", 0, gate.racer())],
+                        ..Quirks::default()
+                    },
+                );
+                let generation = host.app().browser().navigation_generation();
+
+                tap(&mut host, char_key("'"), Mods::default());
+                tap(&mut host, char_key("a"), Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |_| gate.reached()),
+                    "{loss:?}: probe should reach folder check"
+                );
+                assert!(host.app().tenxer.bookmark_pending);
+                assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("'-"));
+
+                // Move focus out of the listing with no keypress while the probe is in flight.
+                match loss {
+                    FocusLoss::Sidebar => {
+                        host.runtime().update(|_, tx| {
+                            tx.focus("sidebar-place-home", true);
+                        });
+                        while host.turn() {}
+                    }
+                    FocusLoss::LocationBar => click_key(&mut host, "location-crumbs-space"),
+                    FocusLoss::HeaderButton => {
+                        host.runtime().update(|_, tx| {
+                            tx.focus("header-settings", true);
+                        });
+                        while host.turn() {}
+                    }
+                    FocusLoss::WindowBlur => {
+                        host.runtime().update(|_, tx| tx.blur());
+                        while host.turn() {}
+                    }
+                }
+
+                let mut focused_away = None;
+                host.runtime().update(|_, tx| {
+                    focused_away = tx.focused().map(str::to_owned);
+                });
+                assert_ne!(
+                    focused_away.as_deref(),
+                    shell::view_focus(host.app()),
+                    "{loss:?}: focus should have left the listing"
+                );
+
+                assert!(
+                    !host.app().tenxer.bookmark_pending,
+                    "{loss:?}: pending jump must cancel immediately on focus loss"
+                );
+                assert!(
+                    !has_key(&host, "footer-chord-pill"),
+                    "{loss:?}: footer chord indicator must clear on focus loss"
+                );
+
+                // Refocus the listing before the probe completes and verify no stale jump runs.
+                focus_listing(&mut host);
+                let mut focused = None;
+                host.runtime().update(|_, tx| {
+                    focused = tx.focused().map(str::to_owned);
+                });
+                assert_eq!(
+                    focused.as_deref(),
+                    shell::view_focus(host.app()),
+                    "{loss:?}: listing should regain focus before probe resolves"
+                );
+
+                wait_for_probe_completion(&mut host, &target, &gate);
+                assert_eq!(
+                    host.app().browser().active_location(),
+                    Some(Location::local(origin.path())),
+                    "{loss:?}: refocusing before probe completion must not execute stale jump"
+                );
+                assert_eq!(
+                    host.app().browser().navigation_generation(),
+                    generation,
+                    "{loss:?}: navigation generation must not advance"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn pending_bookmark_jump_navigates_when_focus_stays_in_listing() {
+    use strata_fs::adapters::{FsOp, FsQuirks, Quirks};
+
+    hosted(
+        MODULE,
+        "pending_bookmark_jump_navigates_when_focus_stays_in_listing",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let _origin = open_and_focus(&mut host);
+
+            let tree = tempfile::tempdir().expect("target tree");
+            let target = tree.path().join("target");
+            std::fs::create_dir(&target).expect("target folder");
+            save_bookmark('a', &target);
+
+            let gate = strata_test_support::Gate::default();
+            let _quirks = FsQuirks::install(
+                tree.path(),
+                Quirks {
+                    before: vec![(FsOp::FolderStamp, "target", 0, gate.racer())],
+                    ..Quirks::default()
+                },
+            );
+
+            tap(&mut host, char_key("'"), Mods::default());
+            tap(&mut host, char_key("a"), Mods::default());
+            assert!(host.run_until(PATIENCE, |_| gate.reached()));
+            while host.turn() {}
+            assert!(host.app().tenxer.bookmark_pending);
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("'-"));
+
+            gate.release();
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location() == Some(Location::local(&target))
+                }),
+                "pending bookmark jump should navigate when focus remains in the listing"
+            );
+            while host.turn() {}
+            assert!(!host.app().tenxer.bookmark_pending);
+            assert!(!has_key(&host, "footer-chord-pill"));
+        },
+    );
+}

@@ -17,7 +17,7 @@ use strata_desktop::keys::{
 
 use crate::{
     App,
-    commands::{Action, Holds},
+    commands::{Action, Holds, Situation},
     filter, shell,
     slots::{Frame, Later, Listener, Part, Place, Setup},
 };
@@ -221,6 +221,9 @@ impl Part for Tenxer {
         let polled = app.tenxer.prompt.tick();
         changed |= polled.changed;
         prompts::prompt_builder(app).route(app, polled, tx);
+        if app.tenxer.bookmark_pending && !Situation::of(app, tx).in_view() {
+            changed |= cancel_chord(app);
+        }
         prompts::cancel_stale_filter_descent(app, tx);
         changed |= app.tenxer.flash.tick(clock, tx);
         changed
@@ -245,12 +248,13 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 
 /// Cancels any armed chord on `app`.
 pub(crate) fn cancel_chord(app: &mut App) -> bool {
-    if std::mem::replace(&mut app.tenxer.bookmark_pending, false) {
+    let pending = std::mem::replace(&mut app.tenxer.bookmark_pending, false);
+    if pending {
         app.tenxer.bookmark_revision = app.tenxer.bookmark_revision.wrapping_add(1);
     }
     crate::sidebar::show_keycaps(app, false);
     app.tenxer.armed = None;
-    app.tenxer.chord.clear()
+    app.tenxer.chord.clear() || pending
 }
 
 /// Arms `kind` with its default catalog options.
