@@ -33,8 +33,9 @@ use super::{
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
     probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
     release::{
-        DeviceIds, ReleaseKey, ReleaseKind, body_for_progress, clear_pending_for_test, decide_gio,
-        device_matches, push_pending_for_test, refresh_all_sidebars, release_error_is_quiet,
+        DeviceIds, ReleaseKey, ReleaseKind, body_for_progress, clear_pending_for_test,
+        collect_all_browsers, decide_gio, device_matches, leave_device_across_all,
+        push_pending_for_test, refresh_all_sidebars, release_error_is_quiet,
     },
     release_action, seed_for_test, seed_for_test_tx,
     unlock::{
@@ -2282,6 +2283,184 @@ fn parked_and_unstarted_tabs_sync_after_cross_tab_release_and_device_removal() {
             idle(&mut host);
             assert!(host.app().sidebar.is_started());
             assert_eq!(shown_summary(host.app()), vec![("backup".into(), false)]);
+        },
+    );
+}
+
+#[test]
+fn cross_window_release_moves_unvisited_restored_and_background_tabs_off_device() {
+    use strata_desktop::tabs_session::RestoredSession;
+
+    use crate::{
+        host::{offscreen::Offscreen, queues},
+        launch::{self, Initial},
+        startup::{self, UiThread},
+        test_support::in_own_process,
+    };
+
+    in_own_process(
+        &format!(
+            "{MODULE}::cross_window_release_moves_unvisited_restored_and_background_tabs_off_device"
+        ),
+        &[],
+        || {
+            let root = fixture();
+            let device_path = root.path().join("usb-mount");
+            let device_sub_path = device_path.join("photos");
+            let other_path = root.path().join("other");
+            std::fs::create_dir_all(&device_sub_path).expect("device subfolder");
+            std::fs::create_dir_all(&other_path).expect("other folder");
+
+            let device_root = Location::local(&device_path);
+            let device_sub = Location::local(&device_sub_path);
+            let other = Location::local(&other_path);
+            let home = Location::local(launch::home_directory());
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut settings = startup::load_settings();
+            settings.change(|prefs| prefs.restore_tabs = true);
+
+            // Window 1 restores [device_sub, home] with active = 1 so Tab 0 stays parked and unvisited.
+            let mut win1 = Offscreen::new(ui, settings);
+            win1.start(Initial::Plain(Some(RestoredSession {
+                tabs: vec![device_sub.clone(), home.clone()],
+                active: 1,
+            })));
+            assert!(
+                win1.run_until(PATIENCE, |host| {
+                    let keys = shell::tabs::tabs(host.app());
+                    keys.len() == 2
+                        && shell::tabs::shown_tab(host.app()) == keys[1]
+                        && shell::tabs::tab_browser(host.app(), keys[0])
+                            .and_then(|b| b.active_location())
+                            == Some(device_sub.clone())
+                        && host.app().browser.active_location() == Some(home.clone())
+                }),
+                "Window 1 must restore Tab 0 parked at device_sub while Tab 1 is active at home"
+            );
+            idle(&mut win1);
+
+            // Also open an unvisited background Tab 2 at the device root in Window 1.
+            let tab0 = shell::tabs::tabs(win1.app())[0];
+            let tab1 = shell::tabs::tabs(win1.app())[1];
+            let mut tab2 = tab1;
+            win1.runtime().update(|app, tx| {
+                tab2 = shell::tabs::open_background(app, device_root.clone(), 2, tx);
+            });
+            assert!(
+                win1.run_until(PATIENCE, |host| {
+                    shell::tabs::tab_browser(host.app(), tab2).and_then(|b| b.active_location())
+                        == Some(device_root.clone())
+                }),
+                "Window 1 background Tab 2 must navigate to device_root without being visited"
+            );
+            idle(&mut win1);
+            assert_eq!(shell::tabs::shown_tab(win1.app()), tab1);
+
+            let win1_tab0_browser =
+                Rc::clone(shell::tabs::tab_browser(win1.app(), tab0).expect("tab0 browser"));
+            let win1_tab1_browser = Rc::clone(&win1.app().browser);
+            let win1_tab2_browser =
+                Rc::clone(shell::tabs::tab_browser(win1.app(), tab2).expect("tab2 browser"));
+
+            let win1_wakes = Rc::new(Cell::new(0usize));
+            let win1_wakes_cb = Rc::clone(&win1_wakes);
+            let win1_id = shell::window_id(win1.app());
+            queues::follow_with(
+                win1_id,
+                shell::window_later(win1.app()).downgrade(),
+                move || win1_wakes_cb.set(win1_wakes_cb.get() + 1),
+            );
+
+            // Window 2 opens outside the device and initiates release.
+            let mut win2 = Offscreen::new(ui, shell::share_settings(win1.app()));
+            win2.app().open(other.clone());
+            assert!(
+                win2.run_until(PATIENCE, |host| {
+                    host.app().browser.active_location() == Some(other.clone())
+                }),
+                "Window 2 must open outside the device"
+            );
+            idle(&mut win2);
+            let win2_browser = Rc::clone(&win2.app().browser);
+
+            let collected = collect_all_browsers(win2.app());
+            assert_eq!(
+                collected.len(),
+                4,
+                "collect_all_browsers must include every live tab across both windows without duplicates"
+            );
+            for expected in [
+                &win1_tab0_browser,
+                &win1_tab1_browser,
+                &win1_tab2_browser,
+                &win2_browser,
+            ] {
+                assert_eq!(
+                    collected.iter().filter(|b| Rc::ptr_eq(b, expected)).count(),
+                    1,
+                    "each live browser must appear exactly once"
+                );
+            }
+            drop(collected);
+
+            // Releasing the device from Window 2 moves both unvisited Window 1 tabs to Home and wakes Window 1.
+            win1_wakes.set(0);
+            let mut way_back = None;
+            win2.runtime().update(|app, tx| {
+                way_back = Some(leave_device_across_all(app, &device_root, Some(tx)));
+            });
+            let way_back = way_back.expect("way_back returned");
+
+            assert_eq!(
+                win1_tab0_browser.active_location(),
+                Some(home.clone()),
+                "Window 1's unvisited restored Tab 0 must leave the device for Home"
+            );
+            assert_eq!(
+                win1_tab2_browser.active_location(),
+                Some(home.clone()),
+                "Window 1's unvisited background Tab 2 must leave the device for Home"
+            );
+            assert_eq!(win1_tab1_browser.active_location(), Some(home.clone()));
+            assert_eq!(win2_browser.active_location(), Some(other.clone()));
+            assert!(
+                win1_wakes.get() > 0,
+                "moving a sibling window's tab off the device must wake that window"
+            );
+
+            // A failed unmount restores Window 1's unvisited tabs back to their previous device folders.
+            win1_wakes.set(0);
+            way_back.restore();
+            assert_eq!(win1_tab0_browser.active_location(), Some(device_sub));
+            assert_eq!(win1_tab2_browser.active_location(), Some(device_root));
+            assert!(
+                win1_wakes.get() > 0,
+                "restoring a sibling window's tab must wake that window"
+            );
+
+            // Closing a parked tab prunes its dropped browser from collect_all_browsers.
+            let tab2_weak = Rc::downgrade(&win1_tab2_browser);
+            drop(win1_tab2_browser);
+            win1.runtime().update(|app, tx| {
+                assert!(shell::tabs::close(app, tab2, tx));
+            });
+            idle(&mut win1);
+            assert_eq!(tab2_weak.strong_count(), 0);
+            assert_eq!(
+                collect_all_browsers(win2.app()).len(),
+                3,
+                "closed tab browser must be pruned"
+            );
+
+            // Dropping Window 1 unregisters all of its browsers from collect_all_browsers.
+            queues::forget(win1_id);
+            drop(win1_tab0_browser);
+            drop(win1_tab1_browser);
+            drop(win1);
+            let remaining = collect_all_browsers(win2.app());
+            assert_eq!(remaining.len(), 1);
+            assert!(Rc::ptr_eq(&remaining[0], &win2_browser));
         },
     );
 }

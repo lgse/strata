@@ -55,7 +55,8 @@ pub(crate) use preferences::{
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{
-    live_update_preferences, register_formatting, share_settings, window_id, window_later,
+    all_browsers, live_update_preferences, register_formatting, share_settings, window_id,
+    window_later,
 };
 use tabs::{Here, Tabs};
 

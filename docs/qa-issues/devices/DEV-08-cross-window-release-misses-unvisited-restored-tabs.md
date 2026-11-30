@@ -1,7 +1,7 @@
 ---
 id: DEV-08
 title: "Cross-window Eject/Unmount/Disconnect misses unvisited restored background tabs in other windows"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -52,3 +52,9 @@ When releasing (Eject, Unmount, or Lock) a volume or disconnecting a network sha
 1. Expose `pub(crate) fn all_browsers() -> Vec<Rc<Browser>>` in `crates/strata-app/src/shell/siblings.rs`, upgrading all live `Weak<Browser>` entries across `OPEN` (and pruning dropped ones).
 2. In `crates/strata-app/src/sidebar/devices/release.rs:756-777` (`collect_all_browsers`), collect from `shell::siblings::all_browsers()` (in addition to `app.browser` and `shell::tabs::tabs(app)` for unit tests without registered windows), deduplicating by `Rc::ptr_eq`.
 3. Add a two-window multi-tab test in `crates/strata-app/src/sidebar/devices/tests.rs` verifying that an unvisited restored background tab in Window 1 is moved to Home when Window 2 invokes `leave_device_across_all`.
+
+## Resolution
+
+- Exposed `shell::siblings::all_browsers()` (re-exported as `shell::all_browsers`) to upgrade all live `Weak<Browser>` entries across open windows and tabs in `OPEN`, deduplicating by `Rc::ptr_eq` and pruning dropped tabs and closed windows.
+- Updated `sidebar::devices::release::collect_all_browsers` to collect browsers via `shell::all_browsers()` in addition to the initiating window's tabs (removing the redundant `WatchEntry::browser` field), and woke sibling window queues when cross-window release or `WayBack::restore` navigates another window's browser.
+- Added unit tests in `crates/strata-app/src/shell/siblings/tests.rs` and a two-window multi-tab regression test in `crates/strata-app/src/sidebar/devices/tests.rs`.
