@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-14
 title: "Pane filter never shows partial-search status or reason when indexing stops early"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -51,3 +51,7 @@ When a pane filter (`Ctrl+F`) search stops early due to an entry limit, time lim
 1. Store `coverage: SearchCoverage` on `Filter` in `crates/strata-app/src/filter/mod.rs` (updated in `delivered()`, reset in `stop()`/`closed()`).
 2. Render `coverage.message()` in the pane filter status banner/footer whenever `coverage.is_partial()`, both alongside non-empty hits and combined with `"No matching files"` when empty, across Columns, Icons, and List.
 3. Add a unit/hosted test in `crates/strata-app/src/filter/tests.rs` feeding a `Batch` with partial `SearchCoverage` and asserting the localized status text is exposed with `role="status"`.
+
+## Resolution
+
+Stored `SearchCoverage` on `Filter` (updated from each accepted search `Batch` and cleared on stop, close, in-place filtering, restart, or new worker generation), exposed `coverage.message()` as a semantic `role="status"` notice banner above non-empty filter hits across Columns, Icons, and List, and combined it with `"No matching files"` via `join_sentences` when a partial search yields zero matches. Added offscreen regression tests in `crates/strata-app/src/filter/tests.rs` covering non-empty hits, zero matches, complete/close/reopen cleanup, and a live low-`search_entry_limit` search.

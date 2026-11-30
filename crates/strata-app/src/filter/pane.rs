@@ -323,7 +323,7 @@ pub(crate) fn marks(app: &App, id: EntryId) -> RowMarks {
 
 pub(crate) fn status(app: &App) -> Option<El> {
     let said = super::status(app)?;
-    Some(status_line(&app.look, "filter-status", said))
+    Some(status_line(&app.look, super::status::STATUS_KEY, said))
 }
 
 pub(crate) fn heard(app: &mut App, intent: Intent, tx: &mut Tx) {

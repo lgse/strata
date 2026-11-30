@@ -141,6 +141,7 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
 
 fn header_band(app: &App, depth: usize) -> Option<El> {
     let filter = filter::column_band(app, depth);
+    let partial = filter::partial_notice(app, depth);
     let scope = format!("columns-{depth}");
     let notices = app.columns.listings.columns.get(depth).and_then(|listing| {
         surface::notices(
@@ -153,12 +154,14 @@ fn header_band(app: &App, depth: usize) -> Option<El> {
             },
         )
     });
-    match (filter, notices) {
-        (None, None) => None,
-        (Some(band), None) | (None, Some(band)) => Some(band),
-        (Some(filter), Some(notices)) => {
-            Some(col().w_full().min_w(0.0).child(filter).child(notices))
-        }
+    let mut bands = Vec::new();
+    bands.extend(filter);
+    bands.extend(partial);
+    bands.extend(notices);
+    match bands.len() {
+        0 => None,
+        1 => bands.pop(),
+        _ => Some(col().w_full().min_w(0.0).children(bands)),
     }
 }
 
