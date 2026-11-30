@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-08
 title: "Dependent sub-rows use a backwards left-pointing Return-key arrow (`↵`, `IconName::Enter`) instead of a right-pointing dependency arrow (`↳`)"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -56,3 +56,9 @@ Every indented dependent option row in Settings (such as `General → Include su
 1. Add a `CornerDownRight` (or `SubRow`) icon variant backed by Lucide `corner-down-right` (`↳`) in `crates/strata-kit/src/icons.rs`.
 2. Switch `crates/strata-app/src/settings_dialog/controls.rs:291` from `IconName::Enter` to the new right-pointing icon.
 3. Visually verify indented rows on Settings → General and Settings → Appearance in dark and light themes.
+
+## Resolution
+
+- Added `IconName::CornerDownRight` (`corner_down_right`) to `crates/strata-kit/src/icons.rs`, mapped to the bundled Lucide `strata-corner-down-right` (`STRATA_CORNER_DOWN_RIGHT`) asset in `crates/strata-kit/src/icons/lucide/semantic.rs` with a matching right-pointing placeholder SVG.
+- Switched `build_row_copy()` in `crates/strata-app/src/settings_dialog/controls.rs` from `IconName::Enter` to `IconName::CornerDownRight` so all indented dependent Settings sub-rows render the right-pointing dependency arrow (`↳`).
+- Added unit and offscreen rendering tests in `crates/strata-kit/src/icons/tests.rs` and `crates/strata-app/src/settings_dialog/controls/tests.rs`.
