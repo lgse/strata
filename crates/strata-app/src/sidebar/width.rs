@@ -7,7 +7,7 @@ use strata_desktop::{
     settings::Preferences,
 };
 
-use super::saved_step;
+use super::initial_step;
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Stage},
@@ -64,13 +64,12 @@ fn save(settings: &mut Preferences, step: Step) {
     }
 }
 
-/// What shows: before the sidebar's first poll, the step the settings saved.
+/// What shows: before the sidebar's first poll, the window's initial step.
 fn shown(app: &App) -> Step {
     if app.sidebar.started {
         return app.sidebar.state.width.shown();
     }
-    let saved = shell::preferences(app);
-    saved_step(saved.sidebar_expanded, saved.sidebar_compact)
+    initial_step(app)
 }
 
 pub(crate) fn toggle_face(app: &App) -> Face {

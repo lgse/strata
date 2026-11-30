@@ -327,12 +327,21 @@ fn saved_step(expanded: bool, compact: bool) -> Step {
     }
 }
 
+/// The step a sidebar starts on: full in chooser mode, otherwise the saved preference.
+fn initial_step(app: &App) -> Step {
+    if app.browser.is_chooser_mode() {
+        Step::Full
+    } else {
+        let saved = shell::preferences(app);
+        saved_step(saved.sidebar_expanded, saved.sidebar_compact)
+    }
+}
+
 fn start(app: &mut App, mut tx: Option<&mut Tx>) {
+    let initial = initial_step(app);
     let saved = shell::preferences(app);
     let mut state = SidebarState::new(&app.look);
-    state
-        .width
-        .choose(saved_step(saved.sidebar_expanded, saved.sidebar_compact));
+    state.width.choose(initial);
     state.pinned_collapsed = saved.sidebar_pinned_collapsed;
     state.devices_collapsed = saved.sidebar_devices_collapsed;
     let sidebar = &mut app.sidebar;

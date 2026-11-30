@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-15
 title: "Saved `sidebar_compact = true` (or `sidebar_expanded = false`) leaks into the file chooser's initial sidebar state"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -67,3 +67,9 @@ Opening a file chooser when the user has saved `sidebar_compact = true` (icon ra
   state.width.choose(initial_step);
   ```
 - Add a unit test in `crates/strata-app/src/chooser/tests.rs` (or `sidebar/tests.rs`) with `sidebar_compact = true` and separately `sidebar_expanded = false` in saved settings, opening a wide chooser and asserting `app.sidebar.state.width.shown() == Step::Full`.
+
+## Resolution
+
+- Added `initial_step(app)` in `crates/strata-app/src/sidebar.rs` so chooser windows (`app.browser.is_chooser_mode()`) always initialize their sidebar width step to `Step::Full` instead of reading the browser's saved `sidebar_expanded` / `sidebar_compact` preferences.
+- Updated `crates/strata-app/src/sidebar/width.rs::shown` to use `initial_step(app)` before the sidebar's first poll so the chooser's header toggle tooltip and checked state also reflect `Step::Full` immediately.
+- Added offscreen regression tests in `crates/strata-app/src/chooser/tests/sidebar.rs` covering saved compact-rail and hidden browser states, verifying wide choosers start in `Step::Full`, `Ctrl+B` steps only the chooser without overwriting saved browser settings, and normal browser windows still restore their saved step.
