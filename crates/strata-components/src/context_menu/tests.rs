@@ -2250,3 +2250,612 @@ fn extreme_corner_and_retargeted_opens_land_on_first_frame() {
         "retargeted menu must land immediately at (400, 111) on frame 1, got {retargeted:?}"
     );
 }
+
+// --- Submenu placement in narrow, wide, short, nested, and scaled windows ---
+
+fn narrow_submenu_model() -> MenuModel {
+    use strata_kit::icons::IconName;
+
+    MenuModel::new()
+        .header_line("alpha-folder")
+        .section(Section::new([
+            Item::new("open", "Open")
+                .icon(IconName::FolderOpen)
+                .shortcut("Enter"),
+            Item::submenu(
+                "open-in",
+                "Open in…",
+                [Section::new([
+                    Item::new("new-tab", "New Tab")
+                        .icon(IconName::Plus)
+                        .shortcut("Ctrl+Enter"),
+                    Item::new("new-window", "New Window")
+                        .icon(IconName::FolderOpen)
+                        .shortcut("Shift+Enter"),
+                ])],
+            )
+            .icon(IconName::FolderOpen),
+            Item::new("copy", "Copy")
+                .icon(IconName::Copy)
+                .shortcut("Ctrl+C"),
+            Item::new("rename", "Rename…")
+                .icon(IconName::Check)
+                .shortcut("F2"),
+            Item::new("trash", "Move to Trash")
+                .icon(IconName::Trash)
+                .shortcut("Delete"),
+        ]))
+}
+
+fn nested_submenu_model(leaf_label: &str) -> MenuModel {
+    use strata_kit::icons::IconName;
+
+    MenuModel::new().section(Section::new([
+        Item::new("open", "Open").icon(IconName::FolderOpen),
+        Item::submenu(
+            "open-in",
+            "Open in…",
+            [Section::new([
+                Item::new("new-tab", "New Tab")
+                    .icon(IconName::Plus)
+                    .shortcut("Ctrl+Enter"),
+                Item::submenu(
+                    "more",
+                    "More Targets…",
+                    [Section::new([
+                        Item::new("deep-first", leaf_label)
+                            .icon(IconName::FolderOpen)
+                            .shortcut("Ctrl+Shift+Enter"),
+                        Item::new("deep-second", "Secondary Target").icon(IconName::FolderOpen),
+                    ])],
+                )
+                .icon(IconName::FolderOpen),
+            ])],
+        )
+        .icon(IconName::FolderOpen),
+    ]))
+}
+
+fn assert_no_internal_anchor_keys_in_a11y(rt: &Runtime<Host>, disallowed: &[&str]) {
+    let mut stack = vec![rt.accessibility_json()];
+    while let Some(node) = stack.pop() {
+        let key = node["key"].as_str();
+        assert!(
+            key.is_none_or(|k| !disallowed.contains(&k)),
+            "internal anchor helper {key:?} leaked into accessibility tree"
+        );
+        if let Some(children) = node["children"].as_array() {
+            stack.extend(children.iter().cloned());
+        }
+    }
+}
+
+#[test]
+fn narrow_window_submenu_preserves_width_overlaps_parent_and_activates_items() {
+    const WIN_W: f32 = 420.0;
+    const WIN_H: f32 = 300.0;
+    const MARGIN: f32 = 8.0;
+    const PARENT_W: f32 = 310.0;
+
+    let mut rt = runtime_sized(WIN_W, WIN_H);
+    rt.update(|s, _| s.menu_min_width = Some(PARENT_W));
+    step(&mut rt);
+
+    // Open parent menu where neither right (~68 px) nor left (~42 px) fits the ~212 px submenu.
+    open_at(&mut rt, Point::new(320.0, 111.0), narrow_submenu_model());
+    let parent = live(&rt, "m-menu").expect("parent menu");
+    assert!(
+        parent.rect[2] >= PARENT_W - 0.5,
+        "parent menu width should stay >= {PARENT_W}, got {:?}",
+        parent.rect
+    );
+
+    // Open the submenu and verify immediate single-frame placement without horizontal crushing.
+    let expected_sub_w = {
+        let model = narrow_submenu_model();
+        let sub_sections = model.item_at(&[1]).unwrap().submenu.as_deref().unwrap();
+        view::width(&rt.state.look, &[], sub_sections)
+    };
+    assert!(
+        expected_sub_w >= 200.0,
+        "fixture submenu should match the ~212 px real submenu, got {expected_sub_w}"
+    );
+    rt.update(|s, _| {
+        assert!(s.menu.open_submenu(&[1]));
+    });
+    rt.frame(1.0 / 60.0);
+
+    let sub = live(&rt, "m-item-open-in-sub-menu").expect("submenu on frame 1");
+    assert!(
+        (sub.rect[2] - expected_sub_w).abs() < 0.5,
+        "narrow-window submenu must preserve full width ({expected_sub_w}), got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[0] >= MARGIN && sub.rect[0] + sub.rect[2] <= WIN_W - MARGIN + 0.5,
+        "submenu must stay within horizontal margins [8, 412], got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[1] >= MARGIN && sub.rect[1] + sub.rect[3] <= WIN_H - MARGIN + 0.5,
+        "submenu must stay within vertical margins [8, 292], got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[0] < parent.rect[0] + parent.rect[2],
+        "submenu must overlap parent menu when neither side has room (parent={:?}, sub={:?})",
+        parent.rect,
+        sub.rect
+    );
+
+    // Submenu labels must have positive readable width (not collapsed to 0 px).
+    for item_key in [
+        "m-item-open-in-sub-item-new-tab",
+        "m-item-open-in-sub-item-new-window",
+    ] {
+        let label = live_in(&rt, "label", item_key).expect("submenu row label");
+        assert!(
+            label.rect[2] > 30.0,
+            "{item_key} label must stay readable, got {:?}",
+            label.rect
+        );
+    }
+
+    assert_no_internal_anchor_keys_in_a11y(
+        &rt,
+        &[
+            "m-item-open-in-sub-side",
+            "m-item-open-in-sub-x-anchor",
+            "m-item-open-in-sub-edge",
+        ],
+    );
+
+    // Clicking inside the region where the submenu overlaps the parent menu activates the submenu item.
+    for (item_key, expected) in [
+        ("m-item-open-in-sub-item-new-tab", "new-tab Some(4)"),
+        ("m-item-open-in-sub-item-new-window", "new-window Some(4)"),
+    ] {
+        open_at(&mut rt, Point::new(320.0, 111.0), narrow_submenu_model());
+        tap(&mut rt, "m-item-open-in");
+        let row = live(&rt, item_key).expect("submenu item");
+        let parent_rect = live(&rt, "m-menu").expect("parent menu").rect;
+        // Pick an x coordinate strictly inside the horizontal overlap between parent and submenu.
+        let overlap_left = row.rect[0].max(parent_rect[0]);
+        let overlap_right = (row.rect[0] + row.rect[2]).min(parent_rect[0] + parent_rect[2]);
+        assert!(
+            overlap_right - overlap_left > 20.0,
+            "expected meaningful overlap between parent and submenu"
+        );
+        let click_x = (overlap_left + overlap_right) * 0.5;
+        let click_y = row.rect[1] + row.rect[3] * 0.5;
+        rt.pointer_down(click_x, click_y);
+        step(&mut rt);
+        rt.pointer_up(click_x, click_y);
+        step(&mut rt);
+        assert_eq!(rt.state.heard, [expected]);
+        assert!(!rt.state.menu.is_open());
+    }
+}
+
+#[test]
+fn wide_window_submenu_opens_right_and_flips_left_near_right_edge_without_overlap() {
+    const WIN_W: f32 = 1200.0;
+    const WIN_H: f32 = 760.0;
+    const MARGIN: f32 = 8.0;
+    const PARENT_W: f32 = 310.0;
+
+    let mut rt = runtime_sized(WIN_W, WIN_H);
+    rt.update(|s, _| s.menu_min_width = Some(PARENT_W));
+    step(&mut rt);
+
+    // Plenty of room on the right: submenu opens to the right of the parent without overlapping.
+    open_at(&mut rt, Point::new(200.0, 150.0), narrow_submenu_model());
+    tap(&mut rt, "m-item-open-in");
+    let parent_row = live(&rt, "m-item-open-in").expect("parent row");
+    let sub_right = live(&rt, "m-item-open-in-sub-menu").expect("right submenu");
+    assert!(
+        sub_right.rect[0] >= parent_row.rect[0] + parent_row.rect[2] - 0.5,
+        "submenu must open to the right without overlapping parent row (row={:?}, sub={:?})",
+        parent_row.rect,
+        sub_right.rect
+    );
+    assert!(sub_right.rect[2] >= 200.0);
+    assert!(sub_right.rect[0] + sub_right.rect[2] <= WIN_W - MARGIN + 0.5);
+    tap(&mut rt, "m-item-open-in-sub-item-new-tab");
+    assert_eq!(rt.state.heard, ["new-tab Some(4)"]);
+
+    // Near the right edge: right does not fit, left fits — submenu flips cleanly to the left.
+    open_at(&mut rt, Point::new(1150.0, 150.0), narrow_submenu_model());
+    tap(&mut rt, "m-item-open-in");
+    let parent_row = live(&rt, "m-item-open-in").expect("right-edge parent row");
+    let sub_left = live(&rt, "m-item-open-in-sub-menu").expect("left-flipped submenu");
+    assert!(
+        sub_left.rect[0] + sub_left.rect[2] <= parent_row.rect[0] + 0.5,
+        "right-edge submenu must flip cleanly to the left without overlapping (row={:?}, sub={:?})",
+        parent_row.rect,
+        sub_left.rect
+    );
+    assert!(sub_left.rect[0] >= MARGIN);
+    assert!(sub_left.rect[2] >= 200.0);
+    tap(&mut rt, "m-item-open-in-sub-item-new-window");
+    assert_eq!(rt.state.heard, ["new-window Some(4)"]);
+}
+
+#[test]
+fn ultra_narrow_and_short_windows_clamp_submenu_to_margins_and_scroll() {
+    const MARGIN: f32 = 8.0;
+
+    // Ultra-narrow window (200x300) where submenu width (~212) exceeds window_w - 16 (184).
+    let mut ultra = runtime_sized(200.0, 300.0);
+    ultra.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut ultra);
+
+    open_at(&mut ultra, Point::new(100.0, 80.0), narrow_submenu_model());
+    tap(&mut ultra, "m-item-open-in");
+    let sub = live(&ultra, "m-item-open-in-sub-menu").expect("ultra-narrow submenu");
+    assert!(
+        sub.rect[0] >= MARGIN && sub.rect[0] + sub.rect[2] <= 200.0 - MARGIN + 0.5,
+        "ultra-narrow submenu must clamp inside [8, 192], got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[2] >= 180.0,
+        "ultra-narrow submenu should use full inner span (~183 px), got {:?}",
+        sub.rect
+    );
+    let label = live_in(&ultra, "label", "m-item-open-in-sub-item-new-tab").expect("label");
+    assert!(
+        label.rect[2] > 20.0,
+        "label remains visible in 200 px window"
+    );
+    tap(&mut ultra, "m-item-open-in-sub-item-new-window");
+    assert_eq!(ultra.state.heard, ["new-window Some(4)"]);
+
+    // Short narrow window (420x120) where submenu height exceeds window_h - 16 (104):
+    // keeps full readable width while clamping height and scrolling to its last item.
+    let tall_sub_model = MenuModel::new().section(Section::new([Item::submenu(
+        "many",
+        "Many Actions…",
+        [Section::new((0..8).map(|i| {
+            Item::new(format!("sub-{i}"), format!("Submenu Action {i}")).shortcut("Ctrl+Enter")
+        }))],
+    )]));
+    let mut short = runtime_sized(420.0, 120.0);
+    short.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut short);
+
+    open_at(&mut short, Point::new(320.0, 40.0), tall_sub_model);
+    tap(&mut short, "m-item-many");
+    let sub = live(&short, "m-item-many-sub-menu").expect("short-window submenu");
+    let bar = live(&short, "m-item-many-sub-scrollbar").expect("submenu scrollbar");
+    assert!(
+        sub.rect[2] >= 200.0,
+        "short narrow submenu must keep readable width, got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[0] >= MARGIN && sub.rect[0] + sub.rect[2] <= 420.0 - MARGIN + 0.5,
+        "short narrow submenu must stay within horizontal margins, got {:?}",
+        sub.rect
+    );
+    assert!(
+        sub.rect[1] >= MARGIN && sub.rect[1] + sub.rect[3] <= 120.0 - MARGIN + 0.5,
+        "short narrow submenu must clamp within vertical margins [8, 112], got {:?}",
+        sub.rect
+    );
+    assert!(
+        bar.opacity > 0.5,
+        "overflowing submenu must show scrollbar, opacity={}",
+        bar.opacity
+    );
+
+    let [bx, by, bw, bh] = bar.rect;
+    let (cx, cy) = (bx + bw / 2.0, by + bh * 0.9);
+    short.pointer_move(cx, cy);
+    short.pointer_down(cx, cy);
+    step(&mut short);
+    short.pointer_up(cx, cy);
+    step(&mut short);
+    assert!(
+        scroll_y(&short, "m-item-many-sub-scroll") > 10.0,
+        "submenu scrollbar scrolls overflowing items"
+    );
+    tap(&mut short, "m-item-many-sub-item-sub-7");
+    assert_eq!(short.state.heard, ["sub-7 Some(4)"]);
+}
+
+#[test]
+fn narrow_window_nested_submenus_preserve_width_and_activate_deep_items() {
+    const WIN_W: f32 = 420.0;
+    const WIN_H: f32 = 300.0;
+    const MARGIN: f32 = 8.0;
+
+    // Test both a moderately wide level-2 submenu and a very wide one that fits on neither side of level 1.
+    for leaf_label in ["Target", "Open in Long Named Secondary Destination"] {
+        let mut rt = runtime_sized(WIN_W, WIN_H);
+        rt.update(|s, _| s.menu_min_width = Some(310.0));
+        step(&mut rt);
+
+        open_at(
+            &mut rt,
+            Point::new(320.0, 90.0),
+            nested_submenu_model(leaf_label),
+        );
+        let expected = {
+            let model = nested_submenu_model(leaf_label);
+            let s1 = model.item_at(&[1]).unwrap().submenu.as_deref().unwrap();
+            let s2 = model.item_at(&[1, 1]).unwrap().submenu.as_deref().unwrap();
+            (
+                view::width(&rt.state.look, &[], s1),
+                view::width(&rt.state.look, &[], s2),
+            )
+        };
+        tap(&mut rt, "m-item-open-in");
+        tap(&mut rt, "m-item-open-in-sub-item-more");
+
+        let sub1 = live(&rt, "m-item-open-in-sub-menu").expect("level 1 submenu");
+        let sub2 = live(&rt, "m-item-open-in-sub-item-more-sub-menu").expect("level 2 submenu");
+
+        for (name, rect, want_w) in [
+            ("level 1", sub1.rect, expected.0),
+            ("level 2", sub2.rect, expected.1),
+        ] {
+            assert!(
+                (rect[2] - want_w).abs() < 0.5,
+                "{leaf_label}: {name} submenu must preserve full width ({want_w}), got {rect:?}"
+            );
+            assert!(
+                rect[0] >= MARGIN && rect[0] + rect[2] <= WIN_W - MARGIN + 0.5,
+                "{leaf_label}: {name} submenu must stay inside horizontal margins, got {rect:?}"
+            );
+            assert!(
+                rect[1] >= MARGIN && rect[1] + rect[3] <= WIN_H - MARGIN + 0.5,
+                "{leaf_label}: {name} submenu must stay inside vertical margins, got {rect:?}"
+            );
+        }
+
+        assert_no_internal_anchor_keys_in_a11y(
+            &rt,
+            &[
+                "m-item-open-in-sub-side",
+                "m-item-open-in-sub-x-anchor",
+                "m-item-open-in-sub-edge",
+                "m-item-open-in-sub-item-more-sub-side",
+                "m-item-open-in-sub-item-more-sub-x-anchor",
+                "m-item-open-in-sub-item-more-sub-edge",
+            ],
+        );
+
+        tap(&mut rt, "m-item-open-in-sub-item-more-sub-item-deep-first");
+        assert_eq!(rt.state.heard, ["deep-first Some(4)"]);
+        assert!(!rt.state.menu.is_open());
+    }
+}
+
+#[test]
+fn fractional_scale_narrow_and_right_edge_submenus_stay_clamped_and_unflattened() {
+    const MARGIN: f32 = 8.0;
+    const PARENT_W: f32 = 310.0;
+
+    for scale in [1.25, 1.333, 1.5, 1.75] {
+        // Narrow window at fractional HiDPI scale: submenu keeps full width inside [8, 412].
+        let mut narrow = runtime_scaled(420.0, 300.0, scale);
+        narrow.update(|s, _| s.menu_min_width = Some(PARENT_W));
+        step(&mut narrow);
+
+        open_at(
+            &mut narrow,
+            Point::new(320.0, 111.0),
+            narrow_submenu_model(),
+        );
+        tap(&mut narrow, "m-item-open-in");
+        let sub = live(&narrow, "m-item-open-in-sub-menu").expect("scaled narrow submenu");
+        assert!(
+            sub.rect[2] >= 200.0,
+            "scale {scale}: narrow submenu width must stay >= 200 px, got {:?}",
+            sub.rect
+        );
+        assert!(
+            sub.rect[0] >= MARGIN && sub.rect[0] + sub.rect[2] <= 420.0 - MARGIN + 0.5,
+            "scale {scale}: narrow submenu must stay inside horizontal margins, got {:?}",
+            sub.rect
+        );
+        assert!(
+            sub.rect[1] >= MARGIN && sub.rect[1] + sub.rect[3] <= 300.0 - MARGIN + 0.5,
+            "scale {scale}: narrow submenu must stay inside vertical margins, got {:?}",
+            sub.rect
+        );
+        tap(&mut narrow, "m-item-open-in-sub-item-new-tab");
+        assert_eq!(narrow.state.heard, ["new-tab Some(4)"]);
+
+        // Wide window right edge at fractional HiDPI scale: submenu flips left cleanly without double-flip.
+        let win_w = 1600.0 / scale;
+        let mut wide = runtime_scaled(win_w, 760.0, scale);
+        wide.update(|s, _| s.menu_min_width = Some(PARENT_W));
+        step(&mut wide);
+
+        open_at(
+            &mut wide,
+            Point::new(win_w - 4.0, 200.0),
+            narrow_submenu_model(),
+        );
+        tap(&mut wide, "m-item-open-in");
+        let parent_row = live(&wide, "m-item-open-in").expect("scaled parent row");
+        let sub_left = live(&wide, "m-item-open-in-sub-menu").expect("scaled flipped submenu");
+        assert!(
+            sub_left.rect[2] >= 200.0,
+            "scale {scale}: right-edge submenu must keep full width, got {:?}",
+            sub_left.rect
+        );
+        assert!(
+            sub_left.rect[0] >= MARGIN
+                && sub_left.rect[0] + sub_left.rect[2] <= parent_row.rect[0] + 0.5,
+            "scale {scale}: right-edge submenu must flip cleanly left (row={:?}, sub={:?})",
+            parent_row.rect,
+            sub_left.rect
+        );
+        tap(&mut wide, "m-item-open-in-sub-item-new-window");
+        assert_eq!(wide.state.heard, ["new-window Some(4)"]);
+    }
+}
+
+#[test]
+fn overlapping_submenu_blocks_hover_and_click_passthrough_to_occluded_parent_rows() {
+    use strata_kit::icons::IconName;
+
+    let model = MenuModel::new().section(Section::new([
+        Item::new("open", "Open")
+            .icon(IconName::FolderOpen)
+            .shortcut("Enter"),
+        Item::submenu(
+            "open-in",
+            "Open in…",
+            [
+                Section::new([
+                    Item::new("new-tab", "New Tab")
+                        .icon(IconName::Plus)
+                        .shortcut("Ctrl+Enter"),
+                    Item::new("unavailable", "Open in Split")
+                        .icon(IconName::FolderOpen)
+                        .shortcut("Ctrl+Shift+Enter")
+                        .enabled(false),
+                ]),
+                Section::new([Item::new("new-window", "New Window")
+                    .icon(IconName::FolderOpen)
+                    .shortcut("Shift+Enter")]),
+            ],
+        )
+        .icon(IconName::FolderOpen),
+        Item::new("copy", "Copy")
+            .icon(IconName::Copy)
+            .shortcut("Ctrl+C"),
+        Item::new("rename", "Rename…")
+            .icon(IconName::Check)
+            .shortcut("F2"),
+        Item::new("trash", "Move to Trash")
+            .icon(IconName::Trash)
+            .shortcut("Delete"),
+    ]));
+
+    let mut rt = runtime_sized(420.0, 300.0);
+    rt.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut rt);
+
+    key(&mut rt, Key::Tab);
+    open_at(&mut rt, Point::new(320.0, 90.0), model);
+    // Open the submenu via keyboard so focus rests on its first enabled item.
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open"));
+    key(&mut rt, Key::Down);
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-open-in"));
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-open-in-sub-item-new-tab")
+    );
+
+    let parent_rows: Vec<[f32; 4]> = [
+        "m-item-open-in",
+        "m-item-copy",
+        "m-item-rename",
+        "m-item-trash",
+    ]
+    .into_iter()
+    .map(|k| {
+        live(&rt, k)
+            .unwrap_or_else(|| panic!("missing parent row {k}"))
+            .rect
+    })
+    .collect();
+    let sub_rect = live(&rt, "m-item-open-in-sub-menu").expect("submenu").rect;
+    let disabled_rect = live(&rt, "m-item-open-in-sub-item-unavailable")
+        .expect("disabled submenu item")
+        .rect;
+    let sep_rect = live(&rt, "m-item-open-in-sub-sep-section-new-window")
+        .expect("submenu separator")
+        .rect;
+
+    let overlap_point_in = |r: [f32; 4], label: &str| -> (f32, f32) {
+        let y = r[1] + r[3] * 0.5;
+        let occluded = parent_rows
+            .iter()
+            .find(|p| y >= p[1] && y <= p[1] + p[3])
+            .unwrap_or_else(|| panic!("{label} (rect={r:?}) must vertically overlap a parent row"));
+        let left = r[0].max(occluded[0]);
+        let right = (r[0] + r[2]).min(occluded[0] + occluded[2]);
+        assert!(
+            right - left > 10.0,
+            "{label} (rect={r:?}) must horizontally overlap occluded parent row {occluded:?}"
+        );
+        ((left + right) * 0.5, y)
+    };
+
+    let disabled_pt = overlap_point_in(disabled_rect, "disabled submenu item");
+    let sep_pt = overlap_point_in(sep_rect, "submenu separator");
+    // Left border / list padding of the submenu directly over an occluded parent row.
+    let pad_y = disabled_rect[1] + disabled_rect[3] * 0.5;
+    let pad_pt = (sub_rect[0] + 1.0, pad_y);
+    assert!(
+        parent_rows.iter().any(|p| {
+            pad_pt.0 >= p[0]
+                && pad_pt.0 <= p[0] + p[2]
+                && pad_pt.1 >= p[1]
+                && pad_pt.1 <= p[1] + p[3]
+        }),
+        "submenu padding point {pad_pt:?} must lie over an occluded parent row"
+    );
+
+    for (label, (x, y)) in [
+        ("disabled submenu item", disabled_pt),
+        ("submenu separator", sep_pt),
+        ("submenu frame padding", pad_pt),
+    ] {
+        rt.pointer_move(x, y);
+        step(&mut rt);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("m-item-open-in-sub-item-new-tab"),
+            "hovering {label} at ({x:.1}, {y:.1}) must not focus an occluded parent row"
+        );
+
+        rt.pointer_down(x, y);
+        step(&mut rt);
+        rt.pointer_up(x, y);
+        step(&mut rt);
+        assert!(
+            rt.state.heard.is_empty(),
+            "clicking {label} at ({x:.1}, {y:.1}) must not activate an occluded parent row, heard={:?}",
+            rt.state.heard
+        );
+        assert_eq!(rt.state.dismissed, 0, "clicking {label} must not dismiss");
+        assert!(rt.state.menu.is_open(), "clicking {label} keeps menu open");
+        assert_eq!(
+            rt.state.menu.submenu(),
+            [1],
+            "clicking {label} keeps submenu open"
+        );
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("m-item-open-in-sub-item-new-tab"),
+            "clicking {label} preserves submenu focus"
+        );
+    }
+
+    // Secondary click on the disabled submenu item also does not activate or dismiss.
+    rt.secondary_down(disabled_pt.0, disabled_pt.1);
+    step(&mut rt);
+    rt.secondary_up(disabled_pt.0, disabled_pt.1);
+    step(&mut rt);
+    assert!(rt.state.heard.is_empty());
+    assert_eq!(rt.state.dismissed, 0);
+    assert!(rt.state.menu.is_open());
+    assert_eq!(rt.state.menu.submenu(), [1]);
+
+    // Internal shield nodes must stay out of AccessKit.
+    assert_no_internal_anchor_keys_in_a11y(&rt, &["m-shield", "m-item-open-in-sub-shield"]);
+
+    // Enabled submenu items remain directly clickable after blocked interactions.
+    tap(&mut rt, "m-item-open-in-sub-item-new-window");
+    assert_eq!(rt.state.heard, ["new-window Some(4)"]);
+    assert!(!rt.state.menu.is_open());
+}

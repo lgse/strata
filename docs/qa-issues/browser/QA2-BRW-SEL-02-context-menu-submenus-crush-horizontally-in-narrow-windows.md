@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-02
 title: "Context menu submenus crush horizontally to ~61 px wide in narrow windows, collapsing labels to 0 px"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass2
@@ -66,3 +66,11 @@ When a context menu submenu (such as `Open in…`) is opened in a narrow window 
 
 1. In `crates/strata-components/src/context_menu/view.rs:386-392`, avoid `El::anchored_fit` width-crushing on submenus: either use `El::anchored` (which flips `Right` ↔ `Left` and clamps `x` into `[8, window_w - 8]` while preserving submenu width up to `window_w - 16`) paired with vertical `max_h(window_h - 16.0)`, or compute clamped submenu bounds explicitly so submenus overlap the parent menu cleanly when neither side has `sub_spec.width` free.
 2. Add a layout test in `crates/strata-components/src/context_menu/tests.rs` opening a 212 px submenu from a 310 px parent menu inside a `420×300` window and asserting the submenu width remains `>= MIN_WIDTH` (ideally `sub_spec.width.min(window_w - 16.0)`) and stays wholly within `[8, window_w - 8]`.
+
+## Resolution
+
+Fixed in `crates/strata-components/src/context_menu/view.rs` (`push_submenu_anchors` / `mount_submenu`) by anchoring submenus through a two-stage horizontal anchor chain instead of passing the owning row directly to `El::anchored_fit(..., Side::Right)`:
+
+- Stage 1 probes `Side::Right` against the owning row with `El::anchored`, placing the submenu on the right when it fits, flipping cleanly to the left when only the left fits, and preserving its full width when neither side has room.
+- Stage 2 clamps that horizontal carrier inside `[8, window_w - 8]` via `Side::Bottom` / `Align::Center` (without align-flipping) and exposes a `0 × row_height` edge anchor so `popover::anchored(..., Placement::RightStart, 0.0)` preserves vertical row alignment, slides whole inside `[8, window_h - 8]`, and only shrinks horizontally or scrolls vertically when exceeding `window - 16`.
+- Added offscreen Rune regression tests in `crates/strata-components/src/context_menu/tests.rs` covering `420×300` narrow windows (width preservation, readable labels, overlap hit-testing, single-frame placement, AccessKit hygiene), wide-window right/left-flip placement, `200×300` ultra-narrow and `420×120` short scrolling windows, multi-level nested submenus, and fractional HiDPI scales (`1.25×`–`1.75×`).
