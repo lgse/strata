@@ -120,12 +120,16 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
 
 fn header_band(app: &App, depth: usize) -> Option<El> {
     let filter = filter::column_band(app, depth);
+    let scope = format!("columns-{depth}");
     let notices = app.columns.listings.columns.get(depth).and_then(|listing| {
         surface::notices(
             &app.look,
             &app.columns.surface,
-            &format!("columns-{depth}"),
-            listing,
+            surface::NoticeSlot {
+                scope: &scope,
+                listing,
+                administrator: depth == 0,
+            },
         )
     });
     match (filter, notices) {

@@ -1557,6 +1557,7 @@
   "Tag": "Тег",
   "Published": "Дата публикации",
   "Not responding. This list may be out of date.": "Не отвечает. Этот список может быть устаревшим.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Просмотр от имени администратора. Новые элементы принадлежат root, а удалённые не попадают в корзину.",
   "Roll back or switch to another release your channel offers.": "Откатитесь или перейдите на другой выпуск, доступный в вашем канале.",
   "Loading releases…": "Загрузка выпусков…",
   "Couldn't load releases": "Не удалось загрузить выпуски",

@@ -1557,6 +1557,7 @@
   "Tag": "태그",
   "Published": "게시일",
   "Not responding. This list may be out of date.": "응답하지 않습니다. 이 목록은 최신 상태가 아닐 수 있습니다.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "관리자로 탐색 중입니다. 새 항목의 소유자는 root이며, 삭제한 항목은 휴지통을 거치지 않습니다.",
   "Roll back or switch to another release your channel offers.": "이전 릴리스로 되돌리거나 채널에서 제공하는 다른 릴리스로 전환합니다.",
   "Loading releases…": "릴리스 불러오는 중…",
   "Couldn't load releases": "릴리스를 불러올 수 없습니다",

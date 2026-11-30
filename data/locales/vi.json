@@ -1557,6 +1557,7 @@
   "Tag": "Thẻ",
   "Published": "Ngày phát hành",
   "Not responding. This list may be out of date.": "Không phản hồi. Danh sách này có thể đã lỗi thời.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Đang duyệt với quyền quản trị viên. Mục mới thuộc về root và mục bị xóa sẽ không vào Thùng rác.",
   "Roll back or switch to another release your channel offers.": "Quay lại hoặc chuyển sang một bản phát hành khác mà kênh của bạn cung cấp.",
   "Loading releases…": "Đang tải các bản phát hành…",
   "Couldn't load releases": "Không thể tải các bản phát hành",

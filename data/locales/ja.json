@@ -1557,6 +1557,7 @@
   "Tag": "タグ",
   "Published": "公開日",
   "Not responding. This list may be out of date.": "応答がありません。この一覧は最新ではない可能性があります。",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "管理者として表示しています。新しい項目の所有者は root になり、削除した項目はゴミ箱に移動しません。",
   "Roll back or switch to another release your channel offers.": "以前のリリースに戻すか、チャンネルで提供されている別のリリースに切り替えます。",
   "Loading releases…": "リリースを読み込み中…",
   "Couldn't load releases": "リリースを読み込めませんでした",

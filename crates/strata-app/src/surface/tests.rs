@@ -4,10 +4,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    ffi::OsString,
     rc::Rc,
 };
 
-use strata_core::{i18n::tr, model::Location};
+use strata_core::{
+    i18n::tr,
+    model::{EntryKind, FileEntry, Location, MetadataValue},
+};
 use strata_fs::{
     adapters::LocalFileSource,
     services::{
@@ -212,8 +216,50 @@ impl StallingMount {
     }
 }
 
+const ADMIN_ROOT: &str = "admin:///etc";
+const ADMIN_CHILD: &str = "admin:///etc/systemd";
+
+fn admin_entry(uri: &str, name: &str, kind: EntryKind) -> FileEntry {
+    FileEntry {
+        location: Location::uri(uri),
+        thumbnail_path: None,
+        native_name: OsString::from(name),
+        display_name: name.to_owned(),
+        kind,
+        size: MetadataValue::Unknown,
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        recent_uri: None,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Known(true),
+        is_hidden: false,
+    }
+}
+
+fn admin_entries(location: &Location) -> Vec<FileEntry> {
+    match location.uri_value() {
+        Some(ADMIN_ROOT) => vec![
+            admin_entry(ADMIN_CHILD, "systemd", EntryKind::Directory),
+            admin_entry("admin:///etc/hosts", "hosts", EntryKind::File),
+        ],
+        Some(ADMIN_CHILD) => vec![admin_entry(
+            "admin:///etc/systemd/system.conf",
+            "system.conf",
+            EntryKind::File,
+        )],
+        _ => Vec::new(),
+    }
+}
+
 impl FileSource for StallingMount {
     fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
+        if location.is_administrator() {
+            return Ok(());
+        }
         LocalFileSource.validate_location(location)
     }
 
@@ -222,6 +268,10 @@ impl FileSource for StallingMount {
         location: Location,
         emit: Rc<dyn Fn(Result<(), LocationValidationError>)>,
     ) -> LoadHandle {
+        if location.is_administrator() {
+            emit(Ok(()));
+            return LoadHandle::new(|| {});
+        }
         LocalFileSource.validate_location_async(location, emit)
     }
 
@@ -239,11 +289,25 @@ impl FileSource for StallingMount {
             *self.pending.borrow_mut() = Some(Pending { request, emit });
             return LoadHandle::new(|| {});
         }
+        if request.location.is_administrator() {
+            let entries = admin_entries(&request.location);
+            emit(DirectoryEvent::Batch {
+                request_id: request.id,
+                entries,
+            });
+            emit(DirectoryEvent::Finished {
+                request_id: request.id,
+                truncated: false,
+                can_trash: Some(false),
+                can_delete: Some(true),
+            });
+            return LoadHandle::new(|| {});
+        }
         LocalFileSource.enumerate(request, emit)
     }
 
     fn supports_metadata_fill(&self, location: &Location) -> bool {
-        LocalFileSource.supports_metadata_fill(location)
+        !location.is_administrator() && LocalFileSource.supports_metadata_fill(location)
     }
 
     fn fill_metadata(
@@ -260,10 +324,16 @@ impl FileSource for StallingMount {
         notify: Rc<dyn Fn(DirectoryChange)>,
         report: Rc<dyn Fn(Watching)>,
     ) -> LoadHandle {
+        if request.location.is_administrator() {
+            return LoadHandle::new(|| {});
+        }
         LocalFileSource.start_watch(request, notify, report)
     }
 
     fn probe_stamp(&self, location: Location, emit: Rc<dyn Fn(StampAnswer)>) -> LoadHandle {
+        if location.is_administrator() {
+            return LoadHandle::new(|| {});
+        }
         LocalFileSource.probe_stamp(location, emit)
     }
 
@@ -272,13 +342,53 @@ impl FileSource for StallingMount {
     }
 }
 
-fn notice_shown(host: &Offscreen) -> bool {
-    let expected = tr("Not responding. This list may be out of date.");
+fn not_responding_text() -> String {
+    tr("Not responding. This list may be out of date.")
+}
+
+fn admin_notice_text() -> String {
+    tr("Browsing as administrator. New items belong to root, and deleted items skip Trash.")
+}
+
+fn status_notices(host: &Offscreen) -> Vec<String> {
+    let stalled = not_responding_text();
+    let admin = admin_notice_text();
     let tree = host.tree();
-    !all(&tree, &|node| {
-        node["role"] == "status" && node["name"] == expected
+    all(&tree, &|node| {
+        node["role"] == "status"
+            && node["name"]
+                .as_str()
+                .is_some_and(|name| name == stalled || name == admin)
     })
-    .is_empty()
+    .into_iter()
+    .filter_map(|node| node["name"].as_str().map(str::to_owned))
+    .collect()
+}
+
+fn notice_shown(host: &Offscreen) -> bool {
+    let expected = not_responding_text();
+    status_notices(host).iter().any(|name| name == &expected)
+}
+
+fn admin_notice_count(host: &Offscreen) -> usize {
+    let expected = admin_notice_text();
+    status_notices(host)
+        .iter()
+        .filter(|name| *name == &expected)
+        .count()
+}
+
+fn wait_column_loaded(host: &mut Offscreen, depth: usize) {
+    assert!(
+        host.run_until(PATIENCE, |host| {
+            host.app()
+                .browser()
+                .column_snapshot(depth)
+                .is_some_and(|column| !column.loading)
+        }),
+        "column {depth} finished loading"
+    );
+    idle(host);
 }
 
 fn switch_mode(host: &mut Offscreen, mode: &'static str) {
@@ -440,6 +550,162 @@ fn not_responding_shows_over_stuck_first_load_and_hides_over_failed_load() {
                 "banner clears once the mount answers and finishes loading"
             );
             assert_eq!(seen(&host, ICONS_SHAPE).names(), ["note.txt"]);
+        },
+    );
+}
+
+#[test]
+fn administrator_notice_shows_in_every_mode_and_only_on_root_column_in_columns() {
+    let mount = StallingMount::new();
+    hosted_in_with_source(
+        (
+            MODULE,
+            "administrator_notice_shows_in_every_mode_and_only_on_root_column_in_columns",
+        ),
+        "columns",
+        move || Rc::new(mount),
+        move |mut host| {
+            let local = tempfile::tempdir().expect("folder");
+            std::fs::write(local.path().join("note.txt"), b"note").expect("entry");
+            host.app().open(Location::local(local.path()));
+            wait_column_loaded(&mut host, 0);
+
+            for mode in ["columns", "list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    admin_notice_count(&host),
+                    0,
+                    "{mode}: non-admin location must not show the administrator notice"
+                );
+            }
+
+            switch_mode(&mut host, "columns");
+            host.app().open(Location::uri(ADMIN_ROOT));
+            wait_column_loaded(&mut host, 0);
+            assert_eq!(
+                admin_notice_count(&host),
+                1,
+                "columns: depth 0 admin column shows one administrator notice"
+            );
+
+            // Opening a child admin folder in Columns must not duplicate the banner on depth > 0.
+            host.app().browser().activate(0, 0);
+            wait_column_loaded(&mut host, 1);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::uri(ADMIN_CHILD)),
+                "child admin column is active at depth 1"
+            );
+            assert_eq!(
+                admin_notice_count(&host),
+                1,
+                "columns: depth > 0 admin child columns must not duplicate the administrator notice"
+            );
+
+            // Switching to List and Icons from a deeper admin column still shows the banner.
+            for mode in ["list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    admin_notice_count(&host),
+                    1,
+                    "{mode}: active admin folder shows the administrator notice"
+                );
+                assert_eq!(
+                    seen(&host, shape_for(mode)).names(),
+                    ["system.conf"],
+                    "{mode}: entries stay visible beneath the administrator notice"
+                );
+            }
+
+            // Returning to Columns preserves the single root-column notice.
+            switch_mode(&mut host, "columns");
+            assert_eq!(
+                admin_notice_count(&host),
+                1,
+                "columns: returning from single-pane mode keeps a single administrator notice"
+            );
+
+            // Navigating away to a non-admin folder clears the notice in every mode.
+            host.app().open(Location::local(local.path()));
+            wait_column_loaded(&mut host, 0);
+            for mode in ["columns", "list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    admin_notice_count(&host),
+                    0,
+                    "{mode}: leaving admin:// clears the administrator notice"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn administrator_notice_coexists_with_not_responding_and_survives_failed_load() {
+    let mount = StallingMount::new();
+    let driver = mount.clone();
+    hosted_in_with_source(
+        (
+            MODULE,
+            "administrator_notice_coexists_with_not_responding_and_survives_failed_load",
+        ),
+        "columns",
+        move || Rc::new(mount),
+        move |mut host| {
+            let stalled = not_responding_text();
+            let admin = admin_notice_text();
+
+            host.app().open(Location::uri(ADMIN_ROOT));
+            wait_column_loaded(&mut host, 0);
+
+            // Both notices coexist with not-responding ordered above administrator.
+            driver.responsiveness.set(Responsiveness::NotResponding);
+            host.app().browser().follow_responsiveness();
+            idle(&mut host);
+            for mode in ["columns", "list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    status_notices(&host),
+                    vec![stalled.clone(), admin.clone()],
+                    "{mode}: not-responding and administrator notices must both render in order"
+                );
+            }
+
+            // Clearing not-responding leaves the administrator notice intact.
+            driver.responsiveness.set(Responsiveness::Answering);
+            host.app().browser().follow_responsiveness();
+            idle(&mut host);
+            for mode in ["columns", "list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    status_notices(&host),
+                    vec![admin.clone()],
+                    "{mode}: recovering mount clears not-responding but keeps administrator notice"
+                );
+            }
+
+            // A failed admin load hides not-responding (on error page) but keeps the admin notice.
+            driver.fail_loads.set(true);
+            driver.responsiveness.set(Responsiveness::NotResponding);
+            host.app().open(Location::uri("admin:///etc/unreadable"));
+            wait_column_loaded(&mut host, 0);
+            assert!(
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|column| column.error.is_some()),
+                "failed admin column reached Load::Failed"
+            );
+            host.app().browser().follow_responsiveness();
+            idle(&mut host);
+            for mode in ["columns", "list", "icons"] {
+                switch_mode(&mut host, mode);
+                assert_eq!(
+                    status_notices(&host),
+                    vec![admin.clone()],
+                    "{mode}: failed admin listing keeps administrator notice without not-responding"
+                );
+            }
         },
     );
 }

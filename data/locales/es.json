@@ -1557,6 +1557,7 @@
   "Tag": "Etiqueta",
   "Published": "Fecha de publicación",
   "Not responding. This list may be out of date.": "No responde. Es posible que esta lista no esté actualizada.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Navegando como administrador. Los elementos nuevos pertenecen a root y los eliminados no pasan por la papelera.",
   "Roll back or switch to another release your channel offers.": "Vuelve a una versión anterior o cambia a otra versión que ofrezca tu canal.",
   "Loading releases…": "Cargando versiones…",
   "Couldn't load releases": "No se pudieron cargar las versiones",
