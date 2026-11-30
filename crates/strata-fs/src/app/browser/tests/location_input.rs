@@ -425,12 +425,104 @@ fn location_input_rejects_unc_and_scp_shorthand_with_a_helpful_message() {
         "//host/share",
         "//192.168.1.220",
         "user@host:path",
+        "alice@host:path",
+        "alice@host:/srv/data",
+        "alice@host:/var/log",
+        "alice@host:",
+        "user.name@10.0.0.1:dir",
+        "user@192.168.1.10:share",
+        "'alice@host:path'",
     ] {
-        assert!(matches!(
-            browser.navigate_input(shorthand),
-            Err(LocationValidationError::UnsupportedShorthand(_))
-        ));
-        assert_eq!(browser.active_location(), Some(Location::local("/fixture")));
+        assert!(
+            matches!(
+                browser.navigate_input(shorthand),
+                Err(LocationValidationError::UnsupportedShorthand(_))
+            ),
+            "{shorthand}"
+        );
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::local("/fixture")),
+            "{shorthand}"
+        );
+    }
+}
+
+#[test]
+fn local_paths_with_at_and_colon_are_not_rejected_as_scp_shorthand() {
+    let browser = Browser::new(Rc::new(FakeFileSource));
+    let home = Path::new("/home/fixture");
+
+    for (input, expected) in [
+        ("/tmp/a@b:c", "/tmp/a@b:c"),
+        ("/home/a@b:c", "/home/a@b:c"),
+        (
+            "/home/user/Mail/cur/12345.host@domain:2,S",
+            "/home/user/Mail/cur/12345.host@domain:2,S",
+        ),
+        ("'/tmp/a@b:c'", "/tmp/a@b:c"),
+    ] {
+        browser.navigate(Location::local("/fixture"));
+        assert_eq!(browser.navigate_input(input), Ok(()), "{input}");
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::local(expected)),
+            "{input}"
+        );
+    }
+
+    let real_home = glib::home_dir();
+    for (input, relative) in [
+        ("~/a@b:c", "a@b:c"),
+        (
+            "~/Mail/cur/12345.host@domain:2,S",
+            "Mail/cur/12345.host@domain:2,S",
+        ),
+    ] {
+        assert_eq!(
+            location_from_input_with_home(input, None, home),
+            Ok(Location::local(home.join(relative))),
+            "{input}"
+        );
+        browser.navigate(Location::local("/fixture"));
+        assert_eq!(browser.navigate_input(input), Ok(()), "{input}");
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::local(real_home.join(relative))),
+            "{input}"
+        );
+    }
+
+    let base = Some(Path::new("/fixture/sub"));
+    for (input, expected) in [
+        ("./a@b:c", "/fixture/sub/a@b:c"),
+        ("../a@b:c", "/fixture/a@b:c"),
+        ("@host:path", "/fixture/sub/@host:path"),
+        ("'@host:path'", "/fixture/sub/@host:path"),
+        ("my folder@host:2,S", "/fixture/sub/my folder@host:2,S"),
+        ("alice@my host:2,S", "/fixture/sub/alice@my host:2,S"),
+        ("12:30@room:notes", "/fixture/sub/12:30@room:notes"),
+    ] {
+        browser.navigate(Location::local("/fixture"));
+        assert_eq!(
+            browser.navigate_input_located(input, base).map(|_| ()),
+            Ok(()),
+            "{input}"
+        );
+        assert_eq!(
+            browser.active_location(),
+            Some(Location::local(expected)),
+            "{input}"
+        );
+    }
+
+    browser.navigate(Location::local("/fixture"));
+    for relative in ["./a@b:c", "../a@b:c", "@host:path"] {
+        assert_eq!(
+            browser.navigate_input(relative),
+            Err(LocationValidationError::NotAbsolute),
+            "{relative}"
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-18
 title: "Absolute local paths containing `@` then `:` are falsely rejected as SCP shorthand"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -58,3 +58,7 @@ Any valid absolute local path containing `@` followed later by `:` without an in
 
 1. In `crates/strata-fs/src/app/browser/location_input/shorthand.rs:33-44`, reject SCP detection if `input.starts_with('/')`, `input.starts_with('~')`, or if `user` is empty or contains `/` or `\`.
 2. Add unit tests in `crates/strata-fs/src/app/browser/tests/location_input.rs` verifying `/home/a@b:c` and `/home/user/Mail/cur/12345.host@domain:2,S` parse as local paths while `alice@host:path` still triggers the SCP shorthand error.
+
+## Resolution
+
+Updated `looks_like_scp_shorthand` in `crates/strata-fs/src/app/browser/location_input/shorthand.rs` to ignore inputs starting with `/` or `~` and to validate both the `user` and `host` tokens (rejecting empty tokens, `/`, `\`, whitespace, and `:` or quotes in `user`), while continuing to reject real SCP shorthand (`alice@host:path`, `alice@host:/srv/data`, `alice@host:`, `user.name@10.0.0.1:dir`). Added regression tests in `crates/strata-fs/src/app/browser/tests/location_input.rs`.

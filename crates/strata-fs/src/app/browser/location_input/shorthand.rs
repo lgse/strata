@@ -31,14 +31,22 @@ pub(in crate::app::browser) fn unsupported_shorthand_message(input: &str) -> Opt
 }
 
 fn looks_like_scp_shorthand(input: &str) -> bool {
-    if is_uri_like(input) {
+    if is_uri_like(input) || input.starts_with(['/', '~']) {
         return false;
     }
-    let Some((_user, after_at)) = input.split_once('@') else {
+    let Some((user, after_at)) = input.split_once('@') else {
         return false;
     };
-    let Some(host) = after_at.split(':').next() else {
+    let Some((host, _path)) = after_at.split_once(':') else {
         return false;
     };
-    !host.is_empty() && after_at.contains(':') && !host.contains('/') && !host.contains('\\')
+    is_scp_user(user) && is_scp_token(host)
+}
+
+fn is_scp_user(user: &str) -> bool {
+    is_scp_token(user) && !user.contains([':', '\'', '"'])
+}
+
+fn is_scp_token(token: &str) -> bool {
+    !token.is_empty() && !token.contains(['/', '\\']) && !token.chars().any(char::is_whitespace)
 }
