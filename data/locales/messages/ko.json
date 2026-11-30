@@ -1110,5 +1110,7 @@
   "%{items} deleted": "%{items} 삭제됨",
   "Copied to %{device_name}": "%{device_name}에 복사됨",
   "%{items} copied to %{device_name}": "%{device_name}에 %{items} 복사됨",
-  "%{folder} (recent)": "%{folder} (최근)"
+  "%{folder} (recent)": "%{folder} (최근)",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}”에 중단된 작업이 따로 보관한 원본이 있습니다.",
+  "In “%{folder}”": "위치: “%{folder}”"
 }

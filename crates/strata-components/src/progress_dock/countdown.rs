@@ -53,6 +53,7 @@ pub struct Countdown {
     /// Fading since.
     leaving: Option<Since>,
     hovered: bool,
+    focused: bool,
     pinned: bool,
     fade: f64,
     /// The time left at the last tick, for the words.
@@ -68,6 +69,7 @@ impl Countdown {
             counting: Some(Since::Pending),
             leaving: None,
             hovered: false,
+            focused: false,
             pinned: false,
             fade: if animations { FADE } else { 0.0 },
             shown_left: duration,
@@ -83,6 +85,11 @@ impl Countdown {
         std::mem::replace(&mut self.hovered, hovered) != hovered
     }
 
+    /// A control inside the card holds keyboard focus. True when that changes anything.
+    pub fn set_focused(&mut self, focused: bool) -> bool {
+        std::mem::replace(&mut self.focused, focused) != focused
+    }
+
     pub fn pinned(&self) -> bool {
         self.pinned
     }
@@ -92,9 +99,9 @@ impl Countdown {
         self.pinned = !self.pinned;
     }
 
-    /// Paused by hover or the pin.
+    /// Paused by hover, focus, or the pin.
     pub fn paused(&self) -> bool {
-        self.hovered || self.pinned
+        self.hovered || self.focused || self.pinned
     }
 
     /// Fading out.

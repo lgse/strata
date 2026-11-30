@@ -719,3 +719,109 @@ fn running_cards_and_job_rows_mark_themselves_busy_until_they_finish() {
     assert_eq!((row3.0.as_str(), row3.2), ("Rename", false));
     assert!(row3.1.contains("Done in "), "{:?}", row3.1);
 }
+
+#[test]
+fn notice_card_pauses_on_focus_and_emits_action_or_dismissed() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+        intents: Vec<DockIntent>,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .on_intent(|s: &mut Host, intent, _| s.intents.push(intent))
+            .build(s, &s.look, &mut layer);
+        rune_kit::root(rune::col().w_full().h_full(), layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+        intents: Vec::new(),
+    };
+    let mut tx = Tx::default();
+    host.dock.notice_card(
+        7,
+        NoticeCard {
+            icon: IconName::Warning,
+            title: "Items left by an interrupted operation".into(),
+            text: "“music” holds originals.".into(),
+            action: "Review".into(),
+            shown_for: 15.0,
+        },
+        &mut tx,
+    );
+    host.dock.notice_card(
+        8,
+        NoticeCard {
+            icon: IconName::Warning,
+            title: "Items left by an interrupted operation".into(),
+            text: "“docs” holds originals.".into(),
+            action: "Review".into(),
+            shown_for: 15.0,
+        },
+        &mut tx,
+    );
+
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        s.dock.tick(0.0, tx);
+    });
+    rt.frame(1.0 / 60.0);
+
+    // Focusing the Review button pauses the 15s countdown.
+    rt.update(|_, tx| tx.focus("dock-card-7-complete", true));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        s.dock.tick(5.0, tx);
+    });
+    let ended = rt
+        .state
+        .dock
+        .op(7)
+        .expect("card 7 stays alive while focused")
+        .shown
+        .ended
+        .as_ref()
+        .expect("ended");
+    assert!(ended.paused, "focusing Review pauses the countdown");
+    assert_eq!(ended.words, "paused");
+
+    // Clicking Review dismisses the card and emits DockIntent::Action.
+    let review_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-card-7-complete"))
+        .expect("Review button")
+        .visible;
+    let cx = review_rect[0] + review_rect[2] / 2.0;
+    let cy = review_rect[1] + review_rect[3] / 2.0;
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.dock.op(7).is_none());
+    assert_eq!(rt.state.intents, vec![DockIntent::Action(7)]);
+
+    // Clicking the X button on card 8 emits DockIntent::Dismissed, not Action.
+    let close_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-card-8-cancel"))
+        .expect("Close button")
+        .visible;
+    let cx = close_rect[0] + close_rect[2] / 2.0;
+    let cy = close_rect[1] + close_rect[3] / 2.0;
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.dock.op(8).is_none());
+    assert_eq!(
+        rt.state.intents,
+        vec![DockIntent::Action(7), DockIntent::Dismissed(8)]
+    );
+}

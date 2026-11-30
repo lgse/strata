@@ -32,6 +32,7 @@ use crate::{
 };
 
 type BgKey = (TabKey, OperationRequestId);
+type NoticeAction = Box<dyn FnOnce(&mut App, &mut Tx)>;
 
 #[derive(Clone)]
 struct TrackedOp {
@@ -60,6 +61,7 @@ pub(super) struct Ops {
     finished_send_to: HashMap<TabKey, FinishedSendToCompletion>,
     pub(super) just_docked: HashMap<TabKey, OperationRequestId>,
     pub(super) queued_cancels: Vec<OpId>,
+    pub(super) notice_actions: HashMap<OpId, NoticeAction>,
 }
 
 impl Default for Ops {
@@ -78,6 +80,7 @@ impl Default for Ops {
             finished_send_to: HashMap::new(),
             just_docked: HashMap::new(),
             queued_cancels: Vec::new(),
+            notice_actions: HashMap::new(),
         }
     }
 }
@@ -164,7 +167,7 @@ impl Ops {
         }
     }
 
-    fn allocate_id(&mut self) -> OpId {
+    pub(super) fn allocate_id(&mut self) -> OpId {
         self.next_id += 1;
         self.next_id
     }
@@ -374,9 +377,17 @@ pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<El> 
     None
 }
 
-fn on_dock_intent(app: &mut App, intent: DockIntent, _: &mut Tx) {
-    if let DockIntent::Cancel(op_id) = intent {
-        cancel_op(app, op_id);
+fn on_dock_intent(app: &mut App, intent: DockIntent, tx: &mut Tx) {
+    match intent {
+        DockIntent::Cancel(op_id) => cancel_op(app, op_id),
+        DockIntent::Action(op_id) => {
+            if let Some(action) = app.progress_dock.ops.notice_actions.remove(&op_id) {
+                action(app, tx);
+            }
+        }
+        DockIntent::Dismissed(op_id) => {
+            app.progress_dock.ops.notice_actions.remove(&op_id);
+        }
     }
 }
 

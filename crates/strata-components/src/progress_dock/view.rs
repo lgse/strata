@@ -173,13 +173,23 @@ impl<S: 'static> DockView<S> {
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
                 .build(&accent_kit)
                 .key(format!("{key}-pin"))
-                .checked(end.pinned);
+                .checked(end.pinned)
+                .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
+                    if !get_mut(s).focus_control(id, 1, focused, tx) {
+                        tx.live_only();
+                    }
+                });
             header = header.child(pin);
         }
         header = header.child(
             self.card_close_button(op, dock, look)
                 .build(&accent_kit)
-                .key(format!("{key}-cancel")),
+                .key(format!("{key}-cancel"))
+                .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
+                    if !get_mut(s).focus_control(id, 2, focused, tx) {
+                        tx.live_only();
+                    }
+                }),
         );
 
         let mut details = row().w_full().gap(space.md).items_start().child(
@@ -251,23 +261,40 @@ impl<S: 'static> DockView<S> {
         let mut footer = row().w_full().gap(space.sm).items_start();
         if let Some(end) = ended {
             let intent = intent.clone();
-            let label = match end.kind {
-                EndKind::Complete => words.complete_label.clone(),
-                EndKind::Notice => words.dismiss.clone(),
+            let has_action = op.spec.action.is_some();
+            let (button_text, label) = match &op.spec.action {
+                Some(action) => (action.clone(), action.clone()),
+                None => (
+                    words.complete.clone(),
+                    match end.kind {
+                        EndKind::Complete => words.complete_label.clone(),
+                        EndKind::Notice => words.dismiss.clone(),
+                    },
+                ),
             };
             footer = footer
                 .child(
-                    Button::new(words.complete.clone())
+                    Button::new(button_text)
                         .variant(ButtonVariant::Ghost)
                         .control_size(ControlSize::Mini)
                         .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                             if get_mut(s).dismiss(id) {
-                                intent(s, DockIntent::Dismissed(id), tx);
+                                let sent = if has_action {
+                                    DockIntent::Action(id)
+                                } else {
+                                    DockIntent::Dismissed(id)
+                                };
+                                intent(s, sent, tx);
                             }
                         })
                         .build(k)
                         .key(format!("{key}-complete"))
-                        .label(label),
+                        .label(label)
+                        .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
+                            if !get_mut(s).focus_control(id, 4, focused, tx) {
+                                tx.live_only();
+                            }
+                        }),
                 )
                 .child(
                     text(format!("· {}", end.words))

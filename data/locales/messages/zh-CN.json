@@ -1110,5 +1110,7 @@
   "%{items} deleted": "已删除 %{items}",
   "Copied to %{device_name}": "已复制到 %{device_name}",
   "%{items} copied to %{device_name}": "已将 %{items} 复制到 %{device_name}",
-  "%{folder} (recent)": "%{folder}（最近）"
+  "%{folder} (recent)": "%{folder}（最近）",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}”中有中断的操作暂存的原件。",
+  "In “%{folder}”": "位于“%{folder}”"
 }

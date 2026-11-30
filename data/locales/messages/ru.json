@@ -1110,5 +1110,7 @@
   "%{items} deleted": "Удалено: %{items}",
   "Copied to %{device_name}": "Скопировано на %{device_name}",
   "%{items} copied to %{device_name}": "Скопировано на %{device_name}: %{items}",
-  "%{folder} (recent)": "%{folder} (недавняя)"
+  "%{folder} (recent)": "%{folder} (недавняя)",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "В «%{folder}» есть оригиналы, отложенные прерванной операцией.",
+  "In “%{folder}”": "В «%{folder}»"
 }

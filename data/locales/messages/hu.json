@@ -1110,5 +1110,7 @@
   "%{items} deleted": "%{items} törölve",
   "Copied to %{device_name}": "Másolva ide: %{device_name}",
   "%{items} copied to %{device_name}": "%{items} másolva ide: %{device_name}",
-  "%{folder} (recent)": "%{folder} (legutóbbi)"
+  "%{folder} (recent)": "%{folder} (legutóbbi)",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "A(z) „%{folder}” egy megszakított művelet által félretett eredetiket tartalmazza.",
+  "In “%{folder}”": "Ebben: „%{folder}”"
 }

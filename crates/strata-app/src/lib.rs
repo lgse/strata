@@ -55,6 +55,7 @@ mod file_providers;
 mod filter;
 mod footer;
 mod icons;
+mod leftovers;
 mod list;
 mod location;
 mod menus;
@@ -111,6 +112,7 @@ slots::parts! {
     undo: undo::Undo,
     new_item: new_item::NewItem,
     trash: trash::Trash,
+    leftovers: leftovers::Leftovers,
     appearance: appearance::Appearance,
     pointer: pointer::Pointer,
     filter: filter::Filter,

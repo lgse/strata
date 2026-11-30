@@ -230,7 +230,11 @@ impl Part for ProgressDock {
         if cancelled {
             shell::settle(app, tx);
         }
-        app.progress_dock.ops.dock.tick(clock, tx) || cancelled
+        let ticked = app.progress_dock.ops.dock.tick(clock, tx);
+        let ops = &mut app.progress_dock.ops;
+        ops.notice_actions
+            .retain(|id, _| ops.dock.op(*id).is_some());
+        ticked || cancelled
     }
 }
 
@@ -1056,4 +1060,18 @@ pub(crate) fn show_notice(
     tx: &mut Tx,
 ) {
     app.progress_dock.ops.dock.notice(notice, tx);
+}
+
+/// Shows a dock countdown card with an action button (such as Leftovers' "Review").
+pub(crate) fn show_notice_card(
+    app: &mut App,
+    card: strata_components::progress_dock::NoticeCard,
+    on_action: impl FnOnce(&mut App, &mut Tx) + 'static,
+    tx: &mut Tx,
+) -> OpId {
+    let ops = &mut app.progress_dock.ops;
+    let op_id = ops.allocate_id();
+    ops.notice_actions.insert(op_id, Box::new(on_action));
+    ops.dock.notice_card(op_id, card, tx);
+    op_id
 }

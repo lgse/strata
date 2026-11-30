@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-14
 title: "Entire Leftovers recovery UI (header button, 15 s dock card, context-menu Restore, review dialog) is missing"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -68,3 +68,10 @@ Although the `strata-fs` backend for interrupted-operation leftovers (`.strata-o
 - Post the once-per-session 15-second dock card with a `Review` callback via `transfer::show_notice` when opening a folder with recoverable originals.
 - Add `Restore` to `crates/strata-app/src/menus.rs` for eligible hidden leftover rows, and build the Leftovers Review `StrataDialog` with `Restore`, `Show`, and `Delete…` controls plus `"Recovered item"` inline-rename support.
 - Verify against all probes in `qa/sweeps/operations.md` (`operations/filesystem-compatibility/leftovers`) and add unit/offscreen tests in `crates/strata-app/src/leftovers/tests.rs`.
+
+## Resolution
+
+- Added `crates/strata-app/src/leftovers/` (`mod.rs`, `dialog.rs`, `text.rs`, `tests.rs`) handling `BrowserEvent::LeftoverReviewRequested`, `BrowserEvent::LeftoversChanged`, the Leftovers Review `StrataDialog` (kind, full modified date, contents/status, hidden disk name, `Restore`, `Show`, `Delete…`), and `"Recovered item"` inline rename for legacy flat hidden names.
+- Extended `strata-components::progress_dock` (`NoticeCard`, `DockIntent::Action`, and focus-pausing on ended cards) and `strata-app::transfer::show_notice_card` to post the once-per-session 15-second Progress Dock card with a working `Review` action button.
+- Added the `"Items left by an interrupted operation"` pane-header button in `crates/strata-app/src/pane_header/` for Columns, List, and Icons (hidden in chooser mode, Trash, Recent, and while an operation touches the folder).
+- Wired context-menu `Restore` in `crates/strata-app/src/menus.rs` and `crates/strata-app/src/trash/restore.rs` for eligible hidden leftover rows when hidden files are shown, and ported all 24 leftover UI strings across all 13 locales under `data/locales/`.

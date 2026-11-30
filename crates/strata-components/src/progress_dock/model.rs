@@ -125,6 +125,8 @@ pub struct OpSpec {
     pub placement: Placement,
     /// Seconds before it shows ([`reveal_after`]); it never shows if it ends first.
     pub reveal_after: f64,
+    /// Optional footer action button label for a notice card (e.g. "Review").
+    pub action: Option<String>,
 }
 
 impl OpSpec {
@@ -141,6 +143,7 @@ impl OpSpec {
             transfer: false,
             placement: Placement::Dock,
             reveal_after: 0.0,
+            action: None,
         }
     }
 }
@@ -261,6 +264,7 @@ pub struct Op {
     /// The fade before the card goes.
     pub(crate) fade: Option<Tween<f32>>,
     hovered: bool,
+    focused_controls: u8,
 }
 
 impl std::fmt::Debug for Op {
@@ -327,12 +331,24 @@ pub struct DockNotice {
     since: Since,
 }
 
+/// A countdown card in the dock with a primary action button (e.g. "Review").
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoticeCard {
+    pub icon: IconName,
+    pub title: String,
+    pub text: String,
+    pub action: String,
+    pub shown_for: f64,
+}
+
 /// What the dock asks the host to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockIntent {
     Cancel(OpId),
     /// The user dismissed this finished card (Complete or X). It is already gone.
     Dismissed(OpId),
+    /// The user pressed a notice card's action button (e.g. "Review"). It is already gone.
+    Action(OpId),
 }
 
 #[derive(Debug, Default)]
@@ -422,6 +438,7 @@ impl Dock {
             rate: RateMeter::new(),
             phase: Phase::Running,
             hovered: false,
+            focused_controls: 0,
             title,
             shown: Shown::default(),
             live: CardLive::default(),
@@ -536,6 +553,7 @@ impl Dock {
             countdown: {
                 let mut c = Countdown::new(shown_for, animations);
                 c.set_hovered(op.hovered);
+                c.set_focused(op.focused_controls != 0);
                 c
             },
         };
@@ -543,6 +561,42 @@ impl Dock {
         op.shown = op.derive(&words);
         tx.wake_after(Duration::ZERO);
         true
+    }
+
+    /// Shows an already-ended notice card with a countdown bar and an action button.
+    pub fn notice_card(&mut self, id: OpId, card: NoticeCard, tx: &mut Tx) {
+        self.ops.retain(|o| o.id != id);
+        let order = self.take_order();
+        let animations = !self.still;
+        let words = self.words.clone();
+        let mut spec = OpSpec::new(card.icon, card.title.clone(), card.text);
+        spec.action = Some(card.action);
+        let mut op = Op {
+            id,
+            order,
+            reveal: None,
+            revealed: true,
+            spec,
+            sample: None,
+            rate: RateMeter::new(),
+            phase: Phase::Ended {
+                kind: EndKind::Notice,
+                countdown: Countdown::new(card.shown_for, animations),
+            },
+            hovered: false,
+            focused_controls: 0,
+            title: card.title,
+            shown: Shown::default(),
+            live: CardLive::default(),
+            fraction: None,
+            track: None,
+            countdown_bar: None,
+            fade: None,
+        };
+        op.publish(&words);
+        op.shown = op.derive(&words);
+        self.ops.push(op);
+        tx.wake_after(Duration::ZERO);
     }
 
     pub fn remove(&mut self, id: OpId) {
@@ -624,6 +678,28 @@ impl Dock {
         };
         let changed = countdown.set_hovered(hovered);
         if changed {
+            tx.wake_after(Duration::ZERO);
+        }
+        changed
+    }
+
+    pub fn focus_control(&mut self, id: OpId, bit: u8, focused: bool, tx: &mut Tx) -> bool {
+        let words = self.words.clone();
+        let Some(op) = self.op_mut(id) else {
+            return false;
+        };
+        if focused {
+            op.focused_controls |= bit;
+        } else {
+            op.focused_controls &= !bit;
+        }
+        let any_focused = op.focused_controls != 0;
+        let Phase::Ended { countdown, .. } = &mut op.phase else {
+            return false;
+        };
+        let changed = countdown.set_focused(any_focused);
+        if changed {
+            op.shown = op.derive(&words);
             tx.wake_after(Duration::ZERO);
         }
         changed

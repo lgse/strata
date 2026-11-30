@@ -1110,5 +1110,7 @@
   "%{items} deleted": "Gelöscht: %{items}",
   "Copied to %{device_name}": "Nach %{device_name} kopiert",
   "%{items} copied to %{device_name}": "Nach %{device_name} kopiert: %{items}",
-  "%{folder} (recent)": "%{folder} (zuletzt verwendet)"
+  "%{folder} (recent)": "%{folder} (zuletzt verwendet)",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "„%{folder}“ enthält Originale, die ein unterbrochener Vorgang zur Seite gelegt hat.",
+  "In “%{folder}”": "In „%{folder}“"
 }

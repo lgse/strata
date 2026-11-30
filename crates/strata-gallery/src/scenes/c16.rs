@@ -182,6 +182,7 @@ impl Demo {
                 }
             }
             DockIntent::Dismissed(id) => self.heard = format!("Dismissed {id}"),
+            DockIntent::Action(id) => self.heard = format!("Action {id}"),
         }
     }
 
