@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-03
 title: "Folder peek popovers and Ctrl+K search palette never render thumbnails"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -52,3 +52,12 @@ In `main`, both folder peek popovers and the `Ctrl+K` search palette render imag
 - Allocate a `thumbnails::Viewer` on `Peek` and `Palette`, registering/unregistering visible rows when the popover or palette opens, scrolls, or closes.
 - Pass `.thumbnails(...)` (and `.on_visible(...)`) when building `FolderPeek` in `crates/strata-app/src/peek.rs` and `SearchPalette` in `crates/strata-app/src/palette/mod.rs`, and classify `ThumbKey` via `thumbnails::kind` on `PaletteItem` and peek rows while honoring `show_thumbnails` and `stl_thumbnails`.
 - Add offscreen tests in `crates/strata-app/src/peek/` and `crates/strata-app/src/palette/tests.rs` verifying that images show thumbnails when enabled and fall back to icons when `show_thumbnails = false`.
+
+## Resolution
+
+Wired window `ThumbnailStore` and `thumbnails::Viewer` support into both Folder Peek (`crates/strata-app/src/peek.rs`) and the `Ctrl+K` Search Palette (`crates/strata-app/src/palette/`):
+
+- Extended `thumbnails::Viewer` (`crates/strata-app/src/thumbnails/viewer.rs`) so shared-store cancellation dispatches across all active viewers, added `Viewer::clear` / `thumbnails::drop_viewer` for clean teardown on close/tab-hide, extended entry resolution to check open peek and search palette entries (as well as the active browser view), and continued pumping queued requests on completion.
+- Attached `.thumbnails(shell::thumbnails)`, `worn` preference propagation (`stl_thumbnails` and custom icons), HiDPI `Step::for_tile` sizing, and `Part::poll` syncing/teardown on `Peek`.
+- Added `crates/strata-app/src/palette/thumbs.rs` and wired `.thumbnails(shell::thumbnails, step)`, `.on_visible(...)`, `ThumbKey` classification on `PaletteItem`, live `show_thumbnails` / `stl_thumbnails` updates, `EntryId` GC tracking, and teardown on close/clear/tab-hide on `Palette`.
+- Added behavioral offscreen tests in `crates/strata-app/src/peek/tests.rs` and `crates/strata-app/src/palette/tests.rs`, plus viewer cleanup coverage in `crates/strata-app/src/thumbnails/tests.rs`.

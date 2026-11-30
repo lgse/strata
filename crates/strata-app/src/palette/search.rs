@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use rune::Tx;
-use strata_components::search_palette::{
-    Answer, Hint, IdleText, PaletteItem, PaletteMode, PaletteQuery,
+use strata_components::{
+    contract::ThumbKey,
+    search_palette::{Answer, Hint, IdleText, PaletteItem, PaletteMode, PaletteQuery},
 };
 use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{
@@ -108,6 +109,7 @@ pub(super) fn asked(app: &mut App, query: &PaletteQuery) {
     };
     let text = query.text.trim();
     if text.is_empty() {
+        super::thumbs::clear(app);
         app.palette.session.prepare(input, limits, deliver);
         app.palette.session.expect("");
         return;
@@ -125,9 +127,15 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     } else {
         (batch.items, false)
     };
+    let generation = app.palette.asked;
+    app.palette.found = found.iter().map(|item| (id(item), item.clone())).collect();
+    super::thumbs::replace(app, &found, generation);
     let palette = &mut app.palette;
-    palette.found = found.iter().map(|item| (id(item), item.clone())).collect();
-    let items = found.iter().map(item).collect();
+    let items = found
+        .iter()
+        .enumerate()
+        .map(|(index, found)| item_with_thumb(found, palette.thumbs.thumbnail_at(index)))
+        .collect();
     let mut answer = Answer::new(palette.asked, items);
     if !batch.indexing && !extended {
         answer = answer.done();
@@ -135,7 +143,11 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     if batch.coverage.is_partial() {
         answer = answer.partial(batch.coverage.message());
     }
-    palette.state.deliver(answer, tx).changed
+    let changed = palette.state.deliver(answer, tx).changed;
+    if changed {
+        tx.wake_after(Duration::ZERO);
+    }
+    changed
 }
 
 pub(super) fn id(item: &SearchItem) -> String {
@@ -144,6 +156,10 @@ pub(super) fn id(item: &SearchItem) -> String {
 
 /// `result_row`: the name over the full path, which names the row; no characters marked.
 pub(super) fn item(found: &SearchItem) -> PaletteItem {
+    item_with_thumb(found, None)
+}
+
+fn item_with_thumb(found: &SearchItem, thumb: Option<ThumbKey>) -> PaletteItem {
     let icon = match found.is_directory {
         true => IconName::Folder,
         false => IconName::File,
@@ -153,7 +169,11 @@ pub(super) fn item(found: &SearchItem) -> PaletteItem {
         false => crate::entry_icon::icon_for_name(&found.name),
     };
     let path = id(found);
-    PaletteItem::new(path.clone(), found.name.clone(), path)
+    let built = PaletteItem::new(path.clone(), found.name.clone(), path)
         .icon(icon)
-        .icon_key(icon_key)
+        .icon_key(icon_key);
+    match thumb {
+        Some(key) => built.thumb(key),
+        None => built,
+    }
 }
