@@ -63,12 +63,22 @@ pub(super) struct Environment {
 }
 
 impl Environment {
-    /// This process's: `$HOME`, GLib's user folders, and the `recent` scheme of GIO's VFS.
-    pub(super) fn current() -> Self {
+    /// This process's: `$HOME`, GLib's user folders, desktop recent-files tracking,
+    /// and the `recent` scheme of GIO's VFS.
+    pub(super) fn current(watch: Option<&RecentTrackingWatch>) -> Self {
+        Self::with_recent(RecentAvailability::from_runtime(watch).is_available())
+    }
+
+    /// This process's `$HOME` and GLib's user folders, without querying GSettings or GIO VFS.
+    pub(super) fn directories() -> Self {
+        Self::with_recent(false)
+    }
+
+    fn with_recent(recent: bool) -> Self {
         Self {
             home: home_directory(),
             special: glib::user_special_dir,
-            recent: recent_available(),
+            recent,
             local_only: false,
         }
     }
@@ -101,7 +111,78 @@ fn home_directory() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-fn recent_available() -> bool {
+const GNOME_PRIVACY_SCHEMA: &str = "org.gnome.desktop.privacy";
+const REMEMBER_RECENT_FILES_KEY: &str = "remember-recent-files";
+
+/// Watches `org.gnome.desktop.privacy`'s `remember-recent-files` key and disconnects on drop.
+pub(super) struct RecentTrackingWatch {
+    settings: gio::Settings,
+    handler: Option<glib::SignalHandlerId>,
+}
+
+impl RecentTrackingWatch {
+    /// Connects to the default schema source when the privacy schema and key exist.
+    pub(super) fn start(on_change: impl Fn() + 'static) -> Option<Self> {
+        Self::start_in(
+            gio::SettingsSchemaSource::default().as_ref(),
+            None,
+            on_change,
+        )
+    }
+
+    pub(super) fn start_in(
+        source: Option<&gio::SettingsSchemaSource>,
+        backend: Option<&gio::SettingsBackend>,
+        on_change: impl Fn() + 'static,
+    ) -> Option<Self> {
+        let schema = source
+            .and_then(|source| source.lookup(GNOME_PRIVACY_SCHEMA, true))
+            .filter(|schema| schema.has_key(REMEMBER_RECENT_FILES_KEY))?;
+        let settings = gio::Settings::new_full(&schema, backend, None);
+        let handler = settings.connect_changed(Some(REMEMBER_RECENT_FILES_KEY), move |_, _| {
+            on_change();
+        });
+        // Read the key once so GLib/dconf subscribes to changes on this key.
+        let _ = settings.boolean(REMEMBER_RECENT_FILES_KEY);
+        Some(Self {
+            settings,
+            handler: Some(handler),
+        })
+    }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.settings.boolean(REMEMBER_RECENT_FILES_KEY)
+    }
+}
+
+impl Drop for RecentTrackingWatch {
+    fn drop(&mut self) {
+        if let Some(handler) = self.handler.take() {
+            self.settings.disconnect(handler);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct RecentAvailability {
+    pub(super) platform_tracking_enabled: bool,
+    pub(super) runtime_backend_supported: bool,
+}
+
+impl RecentAvailability {
+    pub(super) fn from_runtime(watch: Option<&RecentTrackingWatch>) -> Self {
+        Self {
+            platform_tracking_enabled: watch.is_none_or(RecentTrackingWatch::is_enabled),
+            runtime_backend_supported: recent_backend_supported(),
+        }
+    }
+
+    pub(super) fn is_available(self) -> bool {
+        self.platform_tracking_enabled && self.runtime_backend_supported
+    }
+}
+
+fn recent_backend_supported() -> bool {
     gio::Vfs::default()
         .supported_uri_schemes()
         .iter()

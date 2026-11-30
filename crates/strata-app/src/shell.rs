@@ -9,7 +9,7 @@ use strata_components::thumbnails::{Settings, ThumbnailStore};
 use strata_core::model::Location;
 use strata_desktop::settings::{TrashedCustomizations, sort_preferences, trashed::TrashedValues};
 use strata_fs::{
-    adapters::{LocalFileSource, LocalOperationProvider},
+    adapters::{LocalFileSource, LocalOperationProvider, RecentRemovalState},
     app::{Browser, BrowserEvent, FreshnessInput},
 };
 
@@ -112,6 +112,8 @@ pub(crate) struct Window {
     /// System power-saver state (`gio::PowerProfileMonitor`).
     power_saver: bool,
     _power_monitor: Option<PowerMonitorGuard>,
+    /// In-flight deduplication state for `recent:///` registry removals.
+    recent_removal: RecentRemovalState,
     /// Whether a modal layer was open at the last poll ([`grab`]).
     grab: grab::Grab,
     size: (f32, f32),
@@ -712,6 +714,7 @@ impl Window {
             seen_text_scale: Cell::new(text_scale),
             power_saver: services.power_saver,
             _power_monitor: services.power_monitor,
+            recent_removal: RecentRemovalState::new(),
             grab: grab::Grab::default(),
             size: (0.0, 0.0),
         };
@@ -774,6 +777,11 @@ pub(crate) fn restore_memory(app: &App) -> &pane::Memory {
 /// The window's thumbnails, as a view's build reads them.
 pub(crate) fn thumbnails(app: &App) -> &ThumbnailStore {
     &app.window.thumbnails
+}
+
+/// The window's in-flight state for removing entries from `recent:///`.
+pub(crate) fn recent_removal(app: &App) -> &RecentRemovalState {
+    &app.window.recent_removal
 }
 
 pub(crate) fn shown_view(app: &App) -> Option<&'static View<App>> {

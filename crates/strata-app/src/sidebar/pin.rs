@@ -59,7 +59,7 @@ fn pin_entry(app: &App, entry: &FileEntry) {
 
 fn save_pin(later: Later<App>, location: Location, name: String) {
     let edit = move |contents: &[u8]| {
-        if Environment::current().is_standard(&location) {
+        if Environment::directories().is_standard(&location) {
             return None;
         }
         let mut places = bookmarks::parse_pinned_places(contents);

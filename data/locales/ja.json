@@ -727,6 +727,7 @@
   "Remote preview transfer failed": "リモートのプレビューの転送に失敗しました",
   "Remove": "削除",
   "Remove exclusion": "除外対象を削除",
+  "Remove from Recent": "最近使った項目から削除",
   "Remove writable metadata from photos in place, keeping each original in a new private backup folder.": "写真から書き込み可能なメタデータをその場で削除し、各元ファイルを新しい非公開のバックアップフォルダーに保持します。",
   "Removed before starting": "開始前に削除されました",
   "Removed the Strata encrypted-volume unlock integration.": "暗号化ボリュームのロック解除用の Strata 連携を削除しました。",

@@ -462,6 +462,7 @@ fn the_rows_with_a_command_act_and_the_rest_are_inert() {
                     "open-in-tab",
                     "open-in-window",
                     "restore",
+                    "remove-from-recent",
                     "extract",
                     "extract-to",
                     "cut",

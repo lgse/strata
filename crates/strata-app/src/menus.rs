@@ -671,6 +671,8 @@ pub(crate) const RESTORE: Row =
     row("restore", "Restore", IconName::Undo).tenxer_hint(key::RESTORE.shown());
 pub(crate) const RESTORE_ITEMS: Row =
     row("restore", "Restore items", IconName::Undo).tenxer_hint(key::RESTORE.shown());
+pub(crate) const REMOVE_FROM_RECENT: Row =
+    row("remove-from-recent", "Remove from Recent", IconName::Recent);
 pub(crate) const EXTRACT: Row = row("extract", "Extract here", IconName::Extract);
 pub(crate) const EXTRACT_TO: Row = row("extract-to", "Extract to…", IconName::FolderArchive);
 pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
@@ -744,6 +746,7 @@ const ROWS: &[Row] = &[
     NEW_WINDOW,
     RESTORE,
     RESTORE_ITEMS,
+    REMOVE_FROM_RECENT,
     EXTRACT,
     EXTRACT_TO,
     CUT,
@@ -799,6 +802,16 @@ impl EntryTarget<'_> {
 
     fn in_trash(&self) -> bool {
         self.folder.is_some_and(paths::is_trash) || paths::is_trash(&self.entry.location)
+    }
+
+    fn in_recent(&self) -> bool {
+        self.folder.is_some_and(Location::is_recent_location)
+    }
+
+    fn recent_removable(&self) -> bool {
+        self.in_recent()
+            && !self.entries.is_empty()
+            && self.entries.iter().all(|entry| entry.recent_uri.is_some())
     }
 
     fn removable(&self) -> bool {
@@ -999,6 +1012,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     if can_restore(target.entries) {
         open.items.push(RESTORE.item(typing));
     }
+    if target.recent_removable() {
+        open.items.push(REMOVE_FROM_RECENT.item(typing));
+    }
     open.items
         .extend(section(&[(EXTRACT, archive), (EXTRACT_TO, archive)], typing).items);
     MenuModel::new()
@@ -1037,6 +1053,9 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     }
     if can_restore(target.entries) {
         open.items.push(RESTORE_ITEMS.item(typing));
+    }
+    if target.recent_removable() {
+        open.items.push(REMOVE_FROM_RECENT.item(typing));
     }
     let archives = crate::archive::extractable(target.entries).is_ok();
     open.items

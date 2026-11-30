@@ -186,7 +186,7 @@ fn save_pinned_folders(
 ) {
     let later = app.sidebar.later.clone();
     let edit = move |contents: &[u8]| {
-        let env = Environment::current();
+        let env = Environment::directories();
         let mut places = bookmarks::parse_pinned_places(contents);
         let at = reorder::pin_gap_index(&places, (after.as_ref(), before.as_ref()))?;
         pin_locations_at(&mut places, &folders, at, &env)

@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-03
 title: "\"Remove from Recent\" context-menu action is missing"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -51,3 +51,11 @@ Inside `recent:///`, users have no way to remove entries from the desktop recent
 3. Add `"Remove from Recent"` to single- and multi-selection menus in `crates/strata-app/src/menus.rs` when the active location is `recent:///` and at least one selected entry carries `recent_uri` (coordinated with location-gating work in `BRW-SEL-01`).
 4. Check desktop recent-files tracking in `crates/strata-app/src/sidebar/places.rs:104-109` to match `main`.
 5. Add unit/offscreen tests verifying `"Remove from Recent"` appears only in `recent:///` and removes selected URIs from recent history.
+
+## Resolution
+
+- Stored `RecentRemovalState` on `shell::Window` (window-scoped so tab switches preserve in-flight deduplication state).
+- Added the `"remove-from-recent"` command in `crates/strata-app/src/commands/browser.rs` to gather `recent_uri` from the active `recent:///` selection and invoke `strata_fs::adapters::recent_remove_entries` asynchronously without confirmation or modifying target files on disk.
+- Added `"Remove from Recent"` (`IconName::Recent`, localized in all 13 `data/locales/*.json` catalogs) to single- and multi-selection context menus in `crates/strata-app/src/menus.rs` when inside `recent:///` and every selected entry carries `recent_uri` (hidden outside `recent:///` and in chooser mode).
+- Updated `crates/strata-app/src/sidebar/places.rs` (`RecentAvailability`) to check `org.gnome.desktop.privacy` `remember-recent-files` via `gio::SettingsSchemaSource` (defaulting to enabled when the schema or key is absent) alongside GIO `"recent"` VFS support.
+- Added unit and offscreen tests in `crates/strata-app/src/menus/tests/gating.rs` and `crates/strata-app/src/sidebar/places/tests.rs`.

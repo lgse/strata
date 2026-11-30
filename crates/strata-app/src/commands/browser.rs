@@ -91,6 +91,47 @@ fn open_file_location(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn remove_from_recent(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+    if app.browser.is_chooser_mode() {
+        return Outcome::Declined;
+    }
+    let (depth, entries) = match call.on {
+        On::Row((depth, id)) => {
+            let Some((_, entries)) = crate::menus::context_entries(app, depth, id) else {
+                return Outcome::Declined;
+            };
+            (depth, entries)
+        }
+        On::Focus => {
+            let Some(depth) = app.browser.active_depth() else {
+                return Outcome::Declined;
+            };
+            let entries = match crate::filter::targets::selected_with_depth(app) {
+                Some((hits, at)) if at == depth => hits,
+                _ => app.browser.selected_entries(),
+            };
+            (depth, entries)
+        }
+        On::Column(_) | On::Place(_) => return Outcome::Declined,
+    };
+    if !app
+        .browser
+        .location_at(depth)
+        .is_some_and(|location| location.is_recent_location())
+    {
+        return Outcome::Declined;
+    }
+    let uris: Vec<String> = entries
+        .into_iter()
+        .filter_map(|entry| entry.recent_uri)
+        .collect();
+    if uris.is_empty() {
+        return Outcome::Declined;
+    }
+    strata_fs::adapters::recent_remove_entries(shell::recent_removal(app), uris);
+    Outcome::Ran
+}
+
 /// The pane menu's Select All. Ctrl+A in a view is the view's own key.
 fn select_all(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let (Some(depth), Some(view)) = (depth(app, &call.on), shell::shown_view(app)) else {
@@ -207,6 +248,7 @@ pub(super) const ACTIONS: &[Action<App>] = &[
     ]),
     Action::new("open", open).command(ENTER),
     Action::new("open-file-location", open_file_location),
+    Action::new("remove-from-recent", remove_from_recent),
     Action::new("select-all", select_all).command(SELECT_ALL),
     Action::new("make-first-column", make_first_column)
         .command(MAKE_FIRST_COLUMN)
