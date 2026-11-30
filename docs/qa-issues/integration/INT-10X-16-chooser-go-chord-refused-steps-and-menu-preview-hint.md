@@ -1,7 +1,7 @@
 ---
 id: INT-10X-16
 title: "Chooser g chord panel lists refused steps (g t, g n, g +/g -) and chooser context menu shows i on Quick preview"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -50,3 +50,9 @@ In portal file chooser windows under 10xer mode, two UI surfaces still advertise
 - Pass `chooser: bool` (`app.browser.is_chooser_mode()`) into `ChordKind::options(self, chooser)` and omit `GO_TRASH`, `GO_NETWORK`, and `GO_PIN`/`GO_UNPIN` in `go_options` when `chooser` is true.
 - In `crates/strata-app/src/menus.rs:104-106`, use `PREVIEW.no_tenxer_hint()` (or a dedicated `CHOOSER_PREVIEW` `Row` constant with `.no_tenxer_hint()`) inside `chooser_entry_menu`.
 - Add chooser offscreen tests asserting that `g` chord options omit Trash/Network/Pin/unpin and that the chooser's Quick preview menu item has no shortcut hint when `tenxer_mode = true`.
+
+## Resolution
+
+- Updated `ChordKind::options(self, chooser)` and `go_options(first, chooser)` in `crates/strata-app/src/tenxer.rs` (called from `arm_default_chord` with `app.browser.is_chooser_mode()`) to omit `GO_TRASH`, `GO_NETWORK`, and `GO_PIN`/`GO_UNPIN` in chooser windows for both `ChordKind::Go` and `ChordKind::PreviewTop`.
+- Added `CHOOSER_PREVIEW` (`PREVIEW.no_tenxer_hint()`) in `crates/strata-app/src/menus.rs` and used it in `chooser_entry`, hiding the 10xer `i` hint in chooser menus while preserving the default-mode `Space` hint and browser 10xer `i` hint.
+- Added offscreen regression tests in `crates/strata-app/src/chooser/tests/tenxer_hints.rs`, `crates/strata-app/src/tenxer/tests.rs`, and `crates/strata-app/src/menus/tests.rs`.

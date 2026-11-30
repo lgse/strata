@@ -1304,3 +1304,37 @@ fn pending_bookmark_jump_navigates_when_focus_stays_in_listing() {
         },
     );
 }
+
+#[test]
+fn browser_go_chord_panel_lists_trash_network_and_pin_steps() {
+    hosted(
+        MODULE,
+        "browser_go_chord_panel_lists_trash_network_and_pin_steps",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let _folder = open_and_focus(&mut host);
+
+            tap(&mut host, char_key("g"), Mods::default());
+            assert_eq!(host.app().tenxer.armed, Some(super::ChordKind::Go));
+            assert!(has_key(&host, "footer-chord-panel"));
+            let labels: Vec<&str> = host
+                .app()
+                .tenxer
+                .chord
+                .armed()
+                .expect("g chord armed")
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect();
+            for expected in ["First item", "Trash", "Network", "Pin / unpin folder"] {
+                assert!(
+                    labels.contains(&expected),
+                    "browser g chord must list {expected:?}, got {labels:?}"
+                );
+            }
+        },
+    );
+}

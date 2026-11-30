@@ -872,6 +872,7 @@ fn tenxer_rows_hint_the_tenxer_verbs() {
             let on_file = entry(&tenxer(&todo));
             let on_folder = entry(&tenxer(&documents));
             for (label, expected) in [
+                ("Quick preview", shows(key::PREVIEW.shown())),
                 ("Cut", shows(key::YANK_CUT.shown())),
                 ("Copy", shows(key::YANK.shown())),
                 ("Rename", shows(key::RENAME.alternate(0).shown())),
