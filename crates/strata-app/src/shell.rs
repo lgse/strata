@@ -113,6 +113,10 @@ pub(crate) struct Window {
     themes: crate::theme::ThemeEngine,
     /// Whether the host allows motion (`Offscreen::without_animations` clears it).
     animations_allowed: bool,
+    /// Active desktop reduced-motion preference synced from `Cx::system_reduced_motion()`.
+    system_reduced_motion: bool,
+    /// Latest `Cx::system_reduced_motion()` observed during `shell::view`.
+    seen_system_reduced_motion: Cell<bool>,
     /// Active desktop text-scaling factor baked into `App::look` and `ResponsiveLayout`.
     text_scale: f32,
     /// Latest sanitized `Cx::system_text_scale()` observed during `shell::view`.
@@ -628,6 +632,21 @@ fn sync_text_scale_from_cx(app: &App, cx: &Cx<App>) {
     crate::host::queues::wake_pending();
 }
 
+fn sync_reduced_motion_from_cx(app: &App, cx: &Cx<App>) {
+    let reduced = cx.system_reduced_motion();
+    if app.window.seen_system_reduced_motion.get() == reduced {
+        return;
+    }
+    app.window.seen_system_reduced_motion.set(reduced);
+    app.window
+        .events
+        .later()
+        .then(move |app: &mut App, tx: &mut Tx| {
+            preferences::set_system_reduced_motion_tx(app, reduced, tx)
+        });
+    crate::host::queues::wake_pending();
+}
+
 fn thumbnail_store(saved: &strata_desktop::settings::Preferences) -> ThumbnailStore {
     strata_preview::sandbox::browser::set_worker_limit(saved.thumbnail_workers);
     let mut store = ThumbnailStore::new(Settings::default().budget(thumbnail_budget::share()));
@@ -718,6 +737,7 @@ impl Window {
             crate::theme::LookContext {
                 transparency: settings.transparency(),
                 animations_allowed: true,
+                system_reduced_motion: false,
                 window_active: true,
                 text_scale,
                 preview: preview.as_ref(),
@@ -757,6 +777,8 @@ impl Window {
             folder_views: first.folder_views,
             themes: services.themes,
             animations_allowed: true,
+            system_reduced_motion: false,
+            seen_system_reduced_motion: Cell::new(false),
             text_scale,
             seen_text_scale: Cell::new(text_scale),
             power_saver: services.power_saver,

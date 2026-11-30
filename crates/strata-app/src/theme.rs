@@ -148,6 +148,7 @@ pub(crate) fn initial_text_scale() -> f32 {
 pub(crate) struct LookContext<'a> {
     pub(crate) transparency: TransparencyPreferences,
     pub(crate) animations_allowed: bool,
+    pub(crate) system_reduced_motion: bool,
     pub(crate) window_active: bool,
     pub(crate) text_scale: f32,
     pub(crate) preview: Option<&'a Theme>,
@@ -351,7 +352,7 @@ impl ThemeEngine {
         self.system_dark_override = dark;
     }
 
-    /// Overrides the combined `animations_allowed && !saved.reduce_motion` look flag for QA `env`.
+    /// Overrides the combined host, desktop, and `saved.reduce_motion` animation gate for QA `env`.
     #[cfg(any(test, feature = "qa"))]
     pub(crate) fn override_animations(&mut self, animations: Option<bool>) {
         self.animations_override = animations;
@@ -435,6 +436,7 @@ impl ThemeEngine {
             unfocused_multiplier: t.unfocused_multiplier as f32,
             window_active: ctx.window_active,
         };
+        let desktop_animations = !ctx.system_reduced_motion && self.system.animations_enabled();
         let params = LookParams {
             roundness,
             frame_density: crate::appearance::density::FRAME.saved(saved),
@@ -445,7 +447,7 @@ impl ThemeEngine {
             element_glow: saved.element_glow,
             animations: self
                 .animations_override()
-                .unwrap_or(ctx.animations_allowed && !saved.reduce_motion),
+                .unwrap_or(ctx.animations_allowed && desktop_animations && !saved.reduce_motion),
             transparency,
             ..LookParams::default()
         };

@@ -1,7 +1,7 @@
 ---
 id: SET-05
 title: "Desktop animation preference (`enable-animations` / `reduced-motion`) is never read"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -54,3 +54,12 @@ In `main`, disabling desktop animations (`gtk-enable-animations = false` / `org.
 1. Wire Rune's `Cx::system_reduced_motion()` and/or `rune::desktop_setting` subscriptions for `org.gnome.desktop.interface` `enable-animations` and `org.freedesktop.appearance` `reduced-motion` into `WindowState` (updating `window.animations_allowed` and triggering `shell::follow_look_tx` on live changes).
 2. Keep QA overrides (`animations_override`) taking precedence when explicitly set in tests/QA.
 3. Add unit tests verifying that toggling desktop `enable-animations = false` or `reduced-motion = 1` disables `Look.animations` live while `saved.reduce_motion == false`, and re-enables it when restored.
+
+## Resolution
+
+Wired both desktop animation and reduced-motion preferences into `Look.animations` at startup and live across browser and chooser windows:
+
+- Extended `SystemAppearance` (`crates/strata-app/src/theme/system_appearance.rs`) to read and watch `org.gnome.desktop.interface` `enable-animations` on its existing `gio::Settings` handle without blocking or opening duplicate D-Bus subscriptions, propagating live changes to all registered windows via `shell::follow_look_tx` regardless of active theme mode.
+- Added `system_reduced_motion` tracking on `shell::Window` and `LookContext`, syncing Rune `81d3d067`'s `Cx::system_reduced_motion()` (which already reads and watches XDG Settings portal `org.freedesktop.appearance` `reduced-motion` and `org.gnome.desktop.interface` `enable-animations`) inside `shell::view` via `sync_reduced_motion_from_cx` and rebuilding `Look` live via `shell::follow_look_tx`.
+- Combined host motion gating (`animations_allowed`), desktop preferences (`!ctx.system_reduced_motion && self.system.animations_enabled()`), and Strata's `saved.reduce_motion` inside `ThemeEngine::build_look()` while preserving precedence for explicit QA/test `animations_override`.
+- Added behavioral and offscreen multi-window tests in `crates/strata-app/src/theme/tests.rs` covering `enable-animations`, portal `reduced-motion`, `saved.reduce_motion`, chooser windows, and QA/test overrides.

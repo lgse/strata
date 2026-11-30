@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 //! Follows the desktop light/dark preference through the XDG Settings portal
-//! (`org.freedesktop.portal.Settings`), with GNOME GSettings as a fallback.
+//! (`org.freedesktop.portal.Settings`), with GNOME GSettings as a fallback, and
+//! watches GNOME GSettings `enable-animations` live (alongside Rune's portal
+//! `reduced-motion` / `enable-animations` tracking via `Cx::system_reduced_motion`).
 
 #[cfg(not(test))]
 use std::time::{Duration, Instant};
@@ -19,6 +21,7 @@ use crate::{App, slots::WeakLater};
 
 const GNOME_INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const GNOME_COLOR_SCHEME_KEY: &str = "color-scheme";
+const GNOME_ENABLE_ANIMATIONS_KEY: &str = "enable-animations";
 
 #[cfg(not(test))]
 const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
@@ -101,7 +104,10 @@ pub(super) enum ReadStep {
 
 struct Inner {
     gnome_settings: Option<gio::Settings>,
+    gnome_has_color_scheme: bool,
+    gnome_has_enable_animations: bool,
     gnome_dark: bool,
+    gnome_enable_animations: bool,
     portal: PortalAvailability,
     portal_scheme: Option<ColorScheme>,
     #[cfg(not(test))]
@@ -114,7 +120,7 @@ struct Inner {
 
 impl Inner {
     fn is_available(&self) -> bool {
-        self.portal != PortalAvailability::Unavailable || self.gnome_settings.is_some()
+        self.portal != PortalAvailability::Unavailable || self.gnome_has_color_scheme
     }
 
     fn prefers_dark(&self) -> Option<bool> {
@@ -122,12 +128,20 @@ impl Inner {
             Some(ColorScheme::PreferDark) => Some(true),
             Some(ColorScheme::PreferLight) => Some(false),
             Some(ColorScheme::NoPreference) => Some(self.gnome_dark),
-            None => self.gnome_settings.is_some().then_some(self.gnome_dark),
+            None => self.gnome_has_color_scheme.then_some(self.gnome_dark),
         }
     }
 
-    fn snapshot(&self) -> (Option<bool>, bool) {
-        (self.prefers_dark(), self.is_available())
+    fn animations_enabled(&self) -> bool {
+        self.gnome_enable_animations
+    }
+
+    fn snapshot(&self) -> (Option<bool>, bool, bool) {
+        (
+            self.prefers_dark(),
+            self.is_available(),
+            self.animations_enabled(),
+        )
     }
 
     fn live_listeners(&mut self) -> Vec<crate::slots::Later<App>> {
@@ -183,13 +197,36 @@ impl SystemAppearance {
     }
 
     fn create_inner(startup: StartupMode) -> Rc<RefCell<Inner>> {
-        let gnome_settings = gnome_interface_settings();
-        let gnome_dark = gnome_settings.as_ref().is_some_and(gnome_prefers_dark);
+        let gnome = gnome_interface_settings();
+        let (
+            gnome_settings,
+            gnome_has_color_scheme,
+            gnome_has_enable_animations,
+            gnome_dark,
+            gnome_enable_animations,
+        ) = match gnome {
+            Some(gnome) => {
+                let dark = gnome.has_color_scheme && gnome_prefers_dark(&gnome.settings);
+                let animations =
+                    !gnome.has_enable_animations || gnome_enables_animations(&gnome.settings);
+                (
+                    Some(gnome.settings),
+                    gnome.has_color_scheme,
+                    gnome.has_enable_animations,
+                    dark,
+                    animations,
+                )
+            }
+            None => (None, false, false, false, true),
+        };
         #[cfg(not(test))]
         let _ = startup;
         Rc::new(RefCell::new(Inner {
             gnome_settings,
+            gnome_has_color_scheme,
+            gnome_has_enable_animations,
             gnome_dark,
+            gnome_enable_animations,
             portal: PortalAvailability::Probing,
             portal_scheme: None,
             #[cfg(not(test))]
@@ -224,6 +261,10 @@ impl SystemAppearance {
         self.inner.borrow().prefers_dark()
     }
 
+    pub(crate) fn animations_enabled(&self) -> bool {
+        self.inner.borrow().animations_enabled()
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(
         gnome_settings: Option<gio::Settings>,
@@ -231,9 +272,13 @@ impl SystemAppearance {
         portal: PortalAvailability,
         portal_scheme: Option<ColorScheme>,
     ) -> Self {
+        let gnome_has_color_scheme = gnome_settings.is_some();
         let inner = Rc::new(RefCell::new(Inner {
             gnome_settings,
+            gnome_has_color_scheme,
+            gnome_has_enable_animations: false,
             gnome_dark,
+            gnome_enable_animations: true,
             portal,
             portal_scheme,
             startup_mode: StartupMode::AsyncOnly,
@@ -275,6 +320,11 @@ impl SystemAppearance {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_gnome_animations(&self, enabled: bool) {
+        apply_gnome_animations(&self.inner, enabled);
+    }
+
+    #[cfg(test)]
     pub(crate) fn apply_probe_result(&self, result: Option<ColorScheme>) {
         apply_async_probe_result(&self.inner, result);
     }
@@ -290,53 +340,90 @@ impl SystemAppearance {
     }
 }
 
+struct GnomeInterface {
+    settings: gio::Settings,
+    has_color_scheme: bool,
+    has_enable_animations: bool,
+}
+
 fn install_gnome_watch(inner: &Rc<RefCell<Inner>>) {
-    let settings = inner.borrow().gnome_settings.clone();
+    let (settings, has_color_scheme, has_enable_animations) = {
+        let state = inner.borrow();
+        (
+            state.gnome_settings.clone(),
+            state.gnome_has_color_scheme,
+            state.gnome_has_enable_animations,
+        )
+    };
     let Some(settings) = settings else {
         return;
     };
-    let weak = Rc::downgrade(inner);
-    settings.connect_changed(Some(GNOME_COLOR_SCHEME_KEY), move |settings, _| {
-        let Some(inner) = weak.upgrade() else {
-            return;
-        };
-        apply_gnome_dark(&inner, gnome_prefers_dark(settings));
-    });
+    if has_color_scheme {
+        let weak = Rc::downgrade(inner);
+        settings.connect_changed(Some(GNOME_COLOR_SCHEME_KEY), move |settings, _| {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            apply_gnome_dark(&inner, gnome_prefers_dark(settings));
+        });
+    }
+    if has_enable_animations {
+        let weak = Rc::downgrade(inner);
+        settings.connect_changed(Some(GNOME_ENABLE_ANIMATIONS_KEY), move |settings, _| {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            apply_gnome_animations(&inner, gnome_enables_animations(settings));
+        });
+    }
 }
 
-fn gnome_interface_settings() -> Option<gio::Settings> {
+fn gnome_interface_settings() -> Option<GnomeInterface> {
     let source = gio::SettingsSchemaSource::default()?;
     let schema = source.lookup(GNOME_INTERFACE_SCHEMA, true)?;
-    if !schema.has_key(GNOME_COLOR_SCHEME_KEY) {
+    let has_color_scheme = schema.has_key(GNOME_COLOR_SCHEME_KEY);
+    let has_enable_animations = schema.has_key(GNOME_ENABLE_ANIMATIONS_KEY);
+    if !has_color_scheme && !has_enable_animations {
         return None;
     }
-    Some(gio::Settings::new_full(
-        &schema,
-        None::<&gio::SettingsBackend>,
-        None,
-    ))
+    Some(GnomeInterface {
+        settings: gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None),
+        has_color_scheme,
+        has_enable_animations,
+    })
 }
 
 fn gnome_prefers_dark(settings: &gio::Settings) -> bool {
     settings.string(GNOME_COLOR_SCHEME_KEY) == "prefer-dark"
 }
 
+fn gnome_enables_animations(settings: &gio::Settings) -> bool {
+    settings.boolean(GNOME_ENABLE_ANIMATIONS_KEY)
+}
+
 fn apply_change(inner: &Rc<RefCell<Inner>>, update: impl FnOnce(&mut Inner)) {
-    let (dark_changed, availability_changed, targets) = {
+    let (dark_changed, availability_changed, animations_changed, targets) = {
         let mut state = inner.borrow_mut();
-        let (before_dark, before_avail) = state.snapshot();
+        let (before_dark, before_avail, before_anim) = state.snapshot();
         update(&mut state);
-        let (after_dark, after_avail) = state.snapshot();
+        let (after_dark, after_avail, after_anim) = state.snapshot();
         let dark_changed = before_dark != after_dark;
         let availability_changed = before_avail != after_avail;
-        if !dark_changed && !availability_changed {
+        let animations_changed = before_anim != after_anim;
+        if !dark_changed && !availability_changed && !animations_changed {
             return;
         }
-        (dark_changed, availability_changed, state.live_listeners())
+        (
+            dark_changed,
+            availability_changed,
+            animations_changed,
+            state.live_listeners(),
+        )
     };
     for later in targets {
         later.then(move |app: &mut App, tx: &mut Tx| {
-            let follow_look = dark_changed && crate::shell::preferences(app).mode == "system";
+            let follow_look = animations_changed
+                || (dark_changed && crate::shell::preferences(app).mode == "system");
             if follow_look {
                 crate::shell::follow_look_tx(app, tx);
             }
@@ -349,6 +436,12 @@ fn apply_change(inner: &Rc<RefCell<Inner>>, update: impl FnOnce(&mut Inner)) {
 fn apply_gnome_dark(inner: &Rc<RefCell<Inner>>, dark: bool) {
     apply_change(inner, |state| {
         state.gnome_dark = dark;
+    });
+}
+
+fn apply_gnome_animations(inner: &Rc<RefCell<Inner>>, enabled: bool) {
+    apply_change(inner, |state| {
+        state.gnome_enable_animations = enabled;
     });
 }
 

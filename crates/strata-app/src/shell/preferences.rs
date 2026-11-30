@@ -87,6 +87,7 @@ fn look_context<'a>(
     LookContext {
         transparency: window.settings.transparency(),
         animations_allowed: window.animations_allowed,
+        system_reduced_motion: window.system_reduced_motion,
         window_active: window.active,
         text_scale: window.text_scale,
         preview,
@@ -100,6 +101,16 @@ pub(super) fn set_text_scale_tx(app: &mut App, scale: f32, tx: &mut Tx) -> bool 
         return false;
     }
     app.window.text_scale = scale;
+    follow_look_tx(app, tx);
+    true
+}
+
+pub(super) fn set_system_reduced_motion_tx(app: &mut App, reduced: bool, tx: &mut Tx) -> bool {
+    app.window.seen_system_reduced_motion.set(reduced);
+    if app.window.system_reduced_motion == reduced {
+        return false;
+    }
+    app.window.system_reduced_motion = reduced;
     follow_look_tx(app, tx);
     true
 }
