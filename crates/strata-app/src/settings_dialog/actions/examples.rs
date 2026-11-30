@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Placement, TextInput, popover};
+use rune_kit::{Placement, TextInput, popover};
 use strata_components::scroll::Bar;
 use strata_core::{
     i18n::tr,
@@ -15,7 +15,8 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     settings_dialog::controls::{
-        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, settings_bar_look,
+        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, finish_search_input,
+        search_clear_button, settings_bar_look,
     },
 };
 
@@ -158,11 +159,11 @@ fn popover_key(
 }
 
 fn search_bar(look: &Look, edit: &TextEdit, divider: Color) -> El {
-    let kit = &look.kit;
     let label = tr("Search templates");
-    let input = TextInput::new(edit)
+    let mut input = TextInput::new(edit)
         .label(label.clone())
         .placeholder(label)
+        .width(None)
         .on_edit(|app: &mut App| {
             &mut app
                 .settings_dialog
@@ -176,32 +177,26 @@ fn search_bar(look: &Look, edit: &TextEdit, divider: Color) -> El {
             if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
                 editor.pending_example = None;
             }
-        })
-        .build(kit)
-        .key(EXAMPLES_SEARCH_KEY)
-        .grow(1.0);
-    let mut bar = row()
+        });
+    if !edit.text.is_empty() {
+        input = input.trailing(search_clear_button(look, EXAMPLES_CLEAR_KEY, |app, tx| {
+            if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
+                editor.examples_query.replace_text("");
+                editor.pending_example = None;
+            }
+            tx.focus(EXAMPLES_SEARCH_KEY, true);
+        }));
+    }
+    row()
         .w_full()
         .padding(6.0)
-        .gap(look.space.xs)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], divider)
-        .child(input);
-    if !edit.text.is_empty() {
-        let clear = IconButton::new(look.icon(IconName::Close))
-            .variant(IconButtonVariant::Ghost)
-            .label(tr("Clear search"))
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
-                if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
-                    editor.examples_query.replace_text("");
-                    editor.pending_example = None;
-                }
-                tx.focus(EXAMPLES_SEARCH_KEY, true);
-            })
-            .build(kit);
-        bar = bar.child(buttons::on_return(EXAMPLES_CLEAR_KEY, clear));
-    }
-    bar
+        .child(
+            finish_search_input(look, edit, EXAMPLES_SEARCH_KEY, input)
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 fn category_bar(look: &Look, active: &'static str, divider: Color) -> El {

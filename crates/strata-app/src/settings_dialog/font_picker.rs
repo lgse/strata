@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rune::{
     Color, Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text,
 };
-use rune_kit::{IconButton, IconButtonVariant, Placement, TextInput, popover};
+use rune_kit::{Placement, TextInput, popover};
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_desktop::{
@@ -20,7 +20,7 @@ use strata_kit::{
 
 use super::controls::{
     PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, choice_colors,
-    settings_bar, settings_bar_look,
+    finish_search_input, search_clear_button, settings_bar, settings_bar_look,
 };
 use crate::{
     App, buttons,
@@ -350,6 +350,9 @@ fn handle_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if press.is(ENTER) {
+        if tx.focused() == Some(CLEAR_KEY) {
+            return false;
+        }
         activate_highlighted(app, tx);
         return true;
     }
@@ -480,7 +483,7 @@ fn search_bar(look: &Look, edit: &TextEdit, active_key: Option<String>) -> El {
     let c = &kit.c;
     let divider = kit.alpha(c.std_border, c.std_border.a * 0.35);
     let label = tr("Search fonts");
-    let input = TextInput::new(edit)
+    let mut input = TextInput::new(edit)
         .label(label.clone())
         .placeholder(label)
         .width(None)
@@ -488,31 +491,24 @@ fn search_bar(look: &Look, edit: &TextEdit, active_key: Option<String>) -> El {
         .active_descendant(active_key)
         .on_edit(|app: &mut App| &mut app.settings_dialog.font_picker.query)
         .on_change(on_query_changed)
-        .on_key(handle_key)
-        .build(kit)
-        .key(SEARCH_KEY)
-        .grow(1.0)
-        .min_w(0.0);
-    let mut bar = row()
+        .on_key(handle_key);
+    if !edit.text.is_empty() {
+        input = input.trailing(search_clear_button(look, CLEAR_KEY, |app, tx| {
+            app.settings_dialog.font_picker.query.replace_text("");
+            on_query_changed(app, tx);
+            tx.focus(SEARCH_KEY, true);
+        }));
+    }
+    row()
         .w_full()
         .padding(look.space.sm)
-        .gap(look.space.xs)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], divider)
-        .child(input);
-    if !edit.text.is_empty() {
-        let clear = IconButton::new(look.icon(IconName::Close))
-            .variant(IconButtonVariant::Ghost)
-            .label(tr("Clear search"))
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
-                app.settings_dialog.font_picker.query.replace_text("");
-                on_query_changed(app, tx);
-                tx.focus(SEARCH_KEY, true);
-            })
-            .build(kit);
-        bar = bar.child(buttons::on_return(CLEAR_KEY, clear));
-    }
-    bar
+        .child(
+            finish_search_input(look, edit, SEARCH_KEY, input)
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 fn empty_state(look: &Look) -> El {

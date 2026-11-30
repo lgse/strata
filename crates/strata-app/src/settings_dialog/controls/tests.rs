@@ -18,7 +18,7 @@ use crate::{
     launch,
     settings_dialog::{
         responsive::ResponsiveLayout,
-        tests::{click, has_state, press},
+        tests::{click, has_state, press, type_text},
     },
     shell,
     test_support::{
@@ -559,6 +559,235 @@ fn indented_dependent_rows_paint_corner_down_right_instead_of_enter() {
                 "Omarchy variant",
                 "Appearance compact",
             );
+        },
+    );
+}
+
+fn mounted_element(host: &Offscreen, key: &str) -> ElementInfo {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing mounted element {key:?}"))
+}
+
+fn has_mounted_element(host: &Offscreen, key: &str) -> bool {
+    host.elements()
+        .into_iter()
+        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+}
+
+struct EmbeddedSearchSpec {
+    field_key: &'static str,
+    clear_key: &'static str,
+    query: &'static str,
+}
+
+fn search_editor_state(host: &Offscreen, field_key: &str) -> (String, bool) {
+    let input_suffix = format!("{field_key}/value/input");
+    let text = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.path.ends_with(&input_suffix))
+        .unwrap_or_else(|| panic!("missing inner editor {input_suffix:?}"))
+        .text
+        .unwrap_or_default();
+    let tree = host.tree();
+    let container = view::all(&tree, &|node| node["key"] == field_key);
+    assert_eq!(
+        container.len(),
+        1,
+        "expected one mounted search field {field_key:?}"
+    );
+    let editors = view::all(container[0], &|node| node["role"] == "text-input");
+    assert_eq!(
+        editors.len(),
+        1,
+        "expected one text editor inside {field_key:?}"
+    );
+    (text, has_state(editors[0], "focused"))
+}
+
+fn assert_clear_inside_search_frame(
+    host: &Offscreen,
+    spec: &EmbeddedSearchSpec,
+    before: [f32; 4],
+    context: &str,
+) {
+    let after = mounted_element(host, spec.field_key).rect;
+    assert!(
+        (after[0] - before[0]).abs() < 0.5 && (after[2] - before[2]).abs() < 0.5,
+        "{context}: typing into {} must preserve outer bounds (before={before:?}, after={after:?})",
+        spec.field_key
+    );
+
+    let clear = mounted_element(host, spec.clear_key);
+    assert_eq!(clear.role, "button");
+    assert!(
+        clear.path.contains(&format!("{}/", spec.field_key)),
+        "{context}: {} must be mounted inside {} (path={:?})",
+        spec.clear_key,
+        spec.field_key,
+        clear.path
+    );
+    let container_right = after[0] + after[2];
+    let container_bottom = after[1] + after[3];
+    let clear_right = clear.rect[0] + clear.rect[2];
+    let clear_bottom = clear.rect[1] + clear.rect[3];
+    assert!(
+        clear.rect[0] >= after[0]
+            && clear_right <= container_right
+            && clear.rect[1] >= after[1]
+            && clear_bottom <= container_bottom,
+        "{context}: {} ({:?}) must sit strictly inside {} ({after:?})",
+        spec.clear_key,
+        clear.rect,
+        spec.field_key
+    );
+
+    let input_suffix = format!("{}/value/input", spec.field_key);
+    let input = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.path.ends_with(&input_suffix))
+        .unwrap_or_else(|| panic!("{context}: missing inner editor {input_suffix:?}"));
+    let input_right = input.rect[0] + input.rect[2];
+    assert!(
+        input_right <= clear.rect[0],
+        "{context}: inner editor right edge ({input_right}) must not overlap clear button ({})",
+        clear.rect[0]
+    );
+}
+
+fn assert_embedded_search_behavior(host: &mut Offscreen, spec: &EmbeddedSearchSpec, context: &str) {
+    assert!(
+        !has_mounted_element(host, spec.clear_key),
+        "{context}: {} must stay hidden while empty",
+        spec.clear_key
+    );
+    let before = mounted_element(host, spec.field_key).rect;
+    assert!(before[2] > 0.0, "{context}: search field must have width");
+
+    click(host, spec.field_key);
+    type_text(host, spec.query);
+    let (typed, _) = search_editor_state(host, spec.field_key);
+    assert_eq!(typed, spec.query);
+    assert_clear_inside_search_frame(host, spec, before, context);
+
+    // Clicking the embedded Clear button empties the query and returns focus to the field.
+    click(host, spec.clear_key);
+    let (cleared_text, focused_after_click) = search_editor_state(host, spec.field_key);
+    assert!(
+        cleared_text.is_empty(),
+        "{context}: clicking {} must clear the query",
+        spec.clear_key
+    );
+    assert!(
+        !has_mounted_element(host, spec.clear_key),
+        "{context}: {} must disappear after clearing",
+        spec.clear_key
+    );
+    assert!(
+        focused_after_click,
+        "{context}: clicking {} must keep focus in the search field",
+        spec.clear_key
+    );
+    let after_clear = mounted_element(host, spec.field_key).rect;
+    assert!(
+        (after_clear[0] - before[0]).abs() < 0.5 && (after_clear[2] - before[2]).abs() < 0.5,
+        "{context}: clearing must preserve outer bounds (before={before:?}, after={after_clear:?})"
+    );
+
+    // Keyboard activation (Return on the focused Clear button) also clears and refocuses the field.
+    type_text(host, spec.query);
+    assert!(has_mounted_element(host, spec.clear_key));
+    let clear_key = spec.clear_key;
+    host.runtime()
+        .update(move |_: &mut App, tx| tx.focus(clear_key, true));
+    idle(host);
+    press(host, Key::Enter, Mods::default());
+    let (cleared_text, focused_after_return) = search_editor_state(host, spec.field_key);
+    assert!(
+        cleared_text.is_empty(),
+        "{context}: pressing Return on {} must clear the query",
+        spec.clear_key
+    );
+    assert!(
+        focused_after_return,
+        "{context}: Return on {} must return focus to the search field",
+        spec.clear_key
+    );
+}
+
+#[test]
+fn settings_search_fields_embed_clear_button_inside_constant_width_frame() {
+    hosted(
+        MODULE,
+        "settings_search_fields_embed_clear_button_inside_constant_width_frame",
+        |mut host| {
+            click(&mut host, "header-settings");
+
+            // 1. Appearance -> Search themes (fixed desktop width + compact full-width).
+            click(&mut host, "settings-nav-theme");
+            let theme_spec = EmbeddedSearchSpec {
+                field_key: "settings-theme-search",
+                clear_key: "settings-theme-search-clear",
+                query: "azure",
+            };
+            assert_embedded_search_behavior(&mut host, &theme_spec, "Search themes desktop");
+
+            // Appearance -> Interface font picker -> Search fonts.
+            click(&mut host, "settings-choice-interface-font-toggle");
+            assert!(host.run_until(PATIENCE, |h| {
+                has_mounted_element(h, "settings-choice-interface-font-search")
+            }));
+            let font_spec = EmbeddedSearchSpec {
+                field_key: "settings-choice-interface-font-search",
+                clear_key: "settings-choice-interface-font-clear",
+                query: "mono",
+            };
+            assert_embedded_search_behavior(&mut host, &font_spec, "Search fonts");
+            press(&mut host, Key::Escape, Mods::default());
+
+            // 2. Keyboard -> Search keybinds stays full-width and aligned with Reset all.
+            click(&mut host, "settings-nav-keyboard");
+            let reset_rect = mounted_element(&host, "settings-keymap-reset-all").rect;
+            let keybind_spec = EmbeddedSearchSpec {
+                field_key: "settings-keymap-search",
+                clear_key: "settings-keymap-search-clear",
+                query: "rename",
+            };
+            let keybind_empty = mounted_element(&host, keybind_spec.field_key).rect;
+            assert!(
+                ((keybind_empty[0] + keybind_empty[2]) - (reset_rect[0] + reset_rect[2])).abs()
+                    < 1.0,
+                "Search keybinds right edge must align with Reset all when empty"
+            );
+            assert_embedded_search_behavior(&mut host, &keybind_spec, "Search keybinds");
+
+            // 3. Actions editor -> Library -> Search templates.
+            click(&mut host, "settings-nav-actions");
+            click(&mut host, "settings-actions-new");
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+            click(&mut host, "settings-action-editor-library");
+            assert!(host.run_until(PATIENCE, |h| {
+                has_mounted_element(h, "settings-action-library-search")
+            }));
+            let templates_spec = EmbeddedSearchSpec {
+                field_key: "settings-action-library-search",
+                clear_key: "settings-action-library-clear",
+                query: "webp",
+            };
+            assert_embedded_search_behavior(&mut host, &templates_spec, "Search templates");
+            press(&mut host, Key::Escape, Mods::default());
+            press(&mut host, Key::Escape, Mods::default());
+
+            // 4. Compact layout: Search themes switches to full-width and still embeds Clear.
+            click(&mut host, "settings-nav-theme");
+            host.runtime().set_system_text_scale(1.5);
+            assert!(host.run_until(PATIENCE, |h| {
+                ResponsiveLayout::for_app(h.app()).compact_content
+            }));
+            assert_embedded_search_behavior(&mut host, &theme_spec, "Search themes compact");
         },
     );
 }
