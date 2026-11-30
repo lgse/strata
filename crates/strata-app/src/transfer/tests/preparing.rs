@@ -187,7 +187,7 @@ fn click_button_named(host: &mut Offscreen, name: &str) {
 fn assert_preparing_revealed(host: &Offscreen, op_id: OpId, moving: bool, disk: &SlowDisk) {
     let op = host
         .app()
-        .transfer
+        .progress_dock
         .ops
         .dock
         .op(op_id)
@@ -259,7 +259,7 @@ fn slow_destination_shows_preparing_ui_and_cancels_or_completes() {
                 assert!(
                     !host
                         .app()
-                        .transfer
+                        .progress_dock
                         .ops
                         .dock
                         .op(op_id)
@@ -270,7 +270,7 @@ fn slow_destination_shows_preparing_ui_and_cancels_or_completes() {
                 assert!(
                     !host
                         .app()
-                        .transfer
+                        .progress_dock
                         .ops
                         .dock
                         .op(op_id)
@@ -292,7 +292,7 @@ fn slow_destination_shows_preparing_ui_and_cancels_or_completes() {
                     cancel_preparing_ui(&mut host, op_id, moving);
                     assert!(cancellable.is_cancelled(), "cancel triggers cancellable");
                     assert!(host.app().transfer.preparing.is_empty());
-                    assert!(host.app().transfer.ops.dock.op(op_id).is_none());
+                    assert!(host.app().progress_dock.ops.dock.op(op_id).is_none());
                     assert!(!dialog_open(host.app()));
                     assert!(!shell::tabs::is_busy(
                         host.app(),
@@ -371,7 +371,7 @@ fn slow_preparation_hands_off_immediately_to_active_transfer() {
 
                 let op = host
                     .app()
-                    .transfer
+                    .progress_dock
                     .ops
                     .dock
                     .op(op_id)
@@ -428,7 +428,7 @@ fn escape_cancels_slow_move_preparing_dialog() {
             host.step_virtual(0.0);
             assert!(cancellable.is_cancelled());
             assert!(host.app().transfer.preparing.is_empty());
-            assert!(host.app().transfer.ops.dock.op(op_id).is_none());
+            assert!(host.app().progress_dock.ops.dock.op(op_id).is_none());
             assert!(!dialog_open(host.app()));
 
             disk.release();
@@ -464,7 +464,7 @@ fn slow_destination_conflict_dismisses_preparing_ui_before_prompt() {
                 while host.turn() {}
 
                 assert!(
-                    host.app().transfer.ops.dock.op(op_id).is_none(),
+                    host.app().progress_dock.ops.dock.op(op_id).is_none(),
                     "preparing card/dialog is dismissed before conflict prompt"
                 );
                 assert!(!dialog_open(host.app()));
@@ -516,7 +516,7 @@ fn slow_destination_error_dismisses_preparing_ui_before_error_dialog() {
 
             if let Some(op_id) = op_id {
                 assert!(
-                    host.app().transfer.ops.dock.op(op_id).is_none(),
+                    host.app().progress_dock.ops.dock.op(op_id).is_none(),
                     "preparing card is dismissed before error dialog"
                 );
             }

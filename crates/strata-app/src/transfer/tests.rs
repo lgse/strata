@@ -31,6 +31,7 @@ const MODULE: &str = "transfer::tests";
 
 mod deletion_dock;
 mod preparing;
+mod window_dock;
 
 fn ctrl() -> Mods {
     Mods {
@@ -940,7 +941,7 @@ fn send_to_copies_without_navigating_canonicalizes_recent_and_posts_two_second_n
             assert!(
                 host.run_until(PATIENCE, |h| {
                     h.app()
-                        .transfer
+                        .progress_dock
                         .ops
                         .dock
                         .notices()
@@ -950,7 +951,7 @@ fn send_to_copies_without_navigating_canonicalizes_recent_and_posts_two_second_n
             );
             let single_notice = host
                 .app()
-                .transfer
+                .progress_dock
                 .ops
                 .dock
                 .notices()
@@ -992,7 +993,7 @@ fn send_to_copies_without_navigating_canonicalizes_recent_and_posts_two_second_n
             assert!(
                 host.run_until(PATIENCE, |h| {
                     h.app()
-                        .transfer
+                        .progress_dock
                         .ops
                         .dock
                         .notices()
@@ -1090,7 +1091,7 @@ fn send_to_revalidates_unavailable_device_and_escaping_recent_folder() {
                 "escaping recent symlink must not copy outside the drive"
             );
             assert!(
-                host.app().transfer.ops.dock.notices().next().is_none(),
+                host.app().progress_dock.ops.dock.notices().next().is_none(),
                 "failed re-validation posts no success notice"
             );
             send_key(&mut host, KeyEvent::from(Key::Escape));

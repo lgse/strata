@@ -16,6 +16,7 @@ use crate::{
     App,
     error_dialog::{self, Error, ErrorAction},
     filter, shell,
+    slots::TabKey,
 };
 
 /// An operation that finished with errors (`OperationCompletedWithErrors`).
@@ -58,14 +59,15 @@ pub(super) fn completed_with_errors(
 
 pub(crate) fn background_completed_with_errors(
     app: &mut App,
+    tab: TabKey,
     request_id: OperationRequestId,
     failed: Failed,
 ) -> bool {
-    let entries = app
-        .trash
-        .docked_trashing
-        .remove(&request_id)
-        .unwrap_or_default();
+    let entries = shell::tabs::with_tab_trash(app, tab, |_, trash| {
+        trash.docked_trashing.remove(&request_id)
+    })
+    .flatten()
+    .unwrap_or_default();
     let entries = retryable_delete_entries(entries, &failed.retryable);
     let require_choice = failed.others_failed || app.browser.has_foreground_operation();
     show_partial_operation_failure(
