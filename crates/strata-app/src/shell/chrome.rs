@@ -473,6 +473,17 @@ impl Placed {
     }
 }
 
+const BODY_FILES: &str = "body-files";
+
+/// The key of the files viewport above the footer and outside the sidebar and preview drawer.
+pub(crate) fn files_boundary(app: &App) -> &'static str {
+    if app.window.here.parts.drawer().is_some() {
+        strata_components::preview_drawer::FILES_KEY
+    } else {
+        BODY_FILES
+    }
+}
+
 /// Under the header: the sidebar, then the files.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
@@ -487,7 +498,7 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
             tx.live_only();
         });
     let mut files_col = col()
-        .key("body-files")
+        .key(BODY_FILES)
         .grow(1.0)
         .h_full()
         .min_w(0.0)

@@ -547,6 +547,186 @@ fn inline_rename_preserves_virtual_display_name_for_remote_entries() {
     );
 }
 
+fn element_rect(host: &mut Offscreen, key: &str) -> [f32; 4] {
+    host.runtime()
+        .elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element {key:?} to be mounted"))
+        .rect
+}
+
+fn idle(host: &mut Offscreen) {
+    while host.turn() {
+        host.runtime().settle_all();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CalloutSide {
+    Above,
+    Below,
+    AboveFooterOnly,
+}
+
+fn check_rename_callout(
+    host: &mut Offscreen,
+    context: &str,
+    expected_error: &str,
+    side: CalloutSide,
+    window_width: f32,
+) -> [f32; 4] {
+    use strata_components::preview_drawer::FILES_KEY;
+    use strata_components::rename::keys::{FIELD, MESSAGE};
+
+    assert_eq!(host.app().rename.state.error(), Some(expected_error));
+    let field = element_rect(host, FIELD);
+    let msg = element_rect(host, MESSAGE);
+    let footer = element_rect(host, "footer");
+    let files = element_rect(host, FILES_KEY);
+    match side {
+        CalloutSide::Above => assert!(
+            msg[1] + msg[3] <= field[1],
+            "{context}: expected message above field (field={field:?}, msg={msg:?}, footer={footer:?}, files={files:?})"
+        ),
+        CalloutSide::Below => assert!(
+            msg[1] >= field[1] + field[3],
+            "{context}: expected message below field (field={field:?}, msg={msg:?})"
+        ),
+        CalloutSide::AboveFooterOnly => {}
+    }
+    assert!(
+        msg[1] + msg[3] <= footer[1],
+        "{context}: message must not overlap footer (msg={msg:?}, footer={footer:?})"
+    );
+    assert!(
+        msg[0] >= files[0] && msg[0] + msg[2] <= files[0] + files[2],
+        "{context}: message must stay inside files pane (files={files:?}, msg={msg:?})"
+    );
+    assert!(
+        msg[0] >= 0.0 && msg[0] + msg[2] <= window_width,
+        "{context}: message must stay inside window width (msg={msg:?})"
+    );
+    msg
+}
+
+fn open_rename_with_error(host: &mut Offscreen, index: usize, typed: &str) {
+    host.app().browser().select(0, index);
+    idle(host);
+    press(host, Key::Function(2), Mods::default());
+    assert!(
+        host.app().rename.state.is_open(),
+        "F2 should open inline rename on row {index}"
+    );
+    replace_field(host, typed);
+    idle(host);
+}
+
+#[test]
+fn rename_message_flips_above_footer_for_bottom_rows_and_stays_below_for_top_rows() {
+    const FOLDER_ERROR: &str = "An existing file can’t become a folder";
+    const RESERVED_ERROR: &str = "That name is reserved";
+    const LAST_FILE: &str = "zzz_very_long_filename_that_exceeds_normal_column_widths_to_test_truncation_and_rename_field_overflow_1234567890.txt";
+
+    hosted(
+        MODULE,
+        "rename_message_flips_above_footer_for_bottom_rows_and_stays_below_for_top_rows",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            for i in 1..=18 {
+                std::fs::write(folder.path().join(format!("item_{i:02}.txt")), b"x")
+                    .expect("fixture file");
+            }
+            std::fs::write(folder.path().join(LAST_FILE), b"x").expect("last file");
+
+            host.runtime().set_viewport((520.0, 340.0), 1.0);
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 19)
+            });
+            assert!(listed, "expected 19 fixture entries to list");
+            idle(&mut host);
+
+            let mut single_line_h = 0.0f32;
+            for mode in ["columns", "list", "icons"] {
+                host.runtime().update(|app, tx| {
+                    let _ = crate::shell::show_view(app, mode, tx);
+                });
+                idle(&mut host);
+
+                open_rename_with_error(&mut host, 0, "foo/");
+                single_line_h = check_rename_callout(
+                    &mut host,
+                    &format!("{mode} top row"),
+                    FOLDER_ERROR,
+                    CalloutSide::Below,
+                    520.0,
+                )[3];
+                press(&mut host, Key::Escape, Mods::default());
+                idle(&mut host);
+
+                open_rename_with_error(&mut host, 18, "foo/");
+                let bottom_side = if mode == "icons" {
+                    CalloutSide::AboveFooterOnly
+                } else {
+                    CalloutSide::Above
+                };
+                check_rename_callout(
+                    &mut host,
+                    &format!("{mode} bottom row"),
+                    FOLDER_ERROR,
+                    bottom_side,
+                    520.0,
+                );
+                press(&mut host, Key::Escape, Mods::default());
+                idle(&mut host);
+            }
+
+            // Narrow window in Icons view: wrapping increases callout height past the remaining
+            // space above the footer, flipping it above the field inside the files pane.
+            host.runtime().set_viewport((260.0, 340.0), 1.0);
+            idle(&mut host);
+            open_rename_with_error(&mut host, 18, "foo/");
+            let wrapped = check_rename_callout(
+                &mut host,
+                "icons narrow bottom row",
+                FOLDER_ERROR,
+                CalloutSide::Above,
+                260.0,
+            );
+            assert!(
+                wrapped[3] > single_line_h,
+                "narrow pane should wrap validation message: single={single_line_h} msg={wrapped:?}"
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            // Inline new-item naming on the bottom row in Columns view shares the same placement.
+            host.runtime().set_viewport((520.0, 340.0), 1.0);
+            host.runtime().update(|app, tx| {
+                let _ = crate::shell::show_view(app, "columns", tx);
+            });
+            idle(&mut host);
+            let last_entry = host.app().browser().entry_at(0, 18).expect("bottom entry");
+            open_new_item_editor(&mut host, last_entry, Naming::NewItem);
+            replace_field(&mut host, "..");
+            idle(&mut host);
+            check_rename_callout(
+                &mut host,
+                "new-item bottom row",
+                RESERVED_ERROR,
+                CalloutSide::Above,
+                520.0,
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+        },
+    );
+}
+
 mod freshness;
 mod optimistic;
 mod reveal;

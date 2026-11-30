@@ -36,7 +36,9 @@ mod siblings;
 pub(crate) mod tabs;
 mod thumbnail_budget;
 
-pub(crate) use chrome::{Face, close_window, header_last, restart_application_async, view};
+pub(crate) use chrome::{
+    Face, close_window, files_boundary, header_last, restart_application_async, view,
+};
 use chrome::{Labels, close_window_for_restart};
 #[cfg(test)]
 pub(crate) use chrome::{header_commands, restart_application};

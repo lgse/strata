@@ -31,6 +31,7 @@ pub struct RenameEditor<S> {
     align: Align,
     label: Option<LabelFn<S>>,
     focus_return: Option<String>,
+    message_boundary: Option<String>,
     on_intent: Option<IntentFn<S>>,
     field_menu: bool,
 }
@@ -45,6 +46,7 @@ impl<S> Clone for RenameEditor<S> {
             align: self.align,
             label: self.label.clone(),
             focus_return: self.focus_return.clone(),
+            message_boundary: self.message_boundary.clone(),
             on_intent: self.on_intent.clone(),
             field_menu: self.field_menu,
         }
@@ -65,6 +67,7 @@ impl<S: 'static> RenameEditor<S> {
             align: Align::Start,
             label: None,
             focus_return: None,
+            message_boundary: None,
             on_intent: None,
             field_menu: true,
         }
@@ -100,6 +103,13 @@ impl<S: 'static> RenameEditor<S> {
         self
     }
 
+    /// Confines the validator's message overlay to flip, clamp, and fit inside the element
+    /// keyed `key` (intersected with the window) rather than the full window viewport.
+    pub fn message_boundary(mut self, key: impl Into<String>) -> Self {
+        self.message_boundary = Some(key.into());
+        self
+    }
+
     /// Hears the editor's intents from its own input (keys, its menu press).
     pub fn on_intent(mut self, f: impl Fn(&mut S, RenameIntent, &mut Tx) + 'static) -> Self {
         self.on_intent = Some(Rc::new(f));
@@ -123,7 +133,8 @@ impl<S: 'static> RenameEditor<S> {
     pub fn message(&self, s: &S, look: &Look) -> Option<El> {
         let st = (self.get)(s);
         st.renaming()?;
-        st.error().map(|m| message_el(look, m))
+        st.error()
+            .map(|m| message_el(look, m, self.message_boundary.as_deref()))
     }
 }
 
@@ -228,16 +239,18 @@ fn menu_press<S: 'static>(
     }
 }
 
-/// The validator's message: under the field, or over it at the window's edge.
-fn message_el(look: &Look, message: &str) -> El {
+/// The validator's message: under the field, or over it at the boundary's edge.
+fn message_el(look: &Look, message: &str, boundary: Option<&str>) -> El {
     let kit = &look.kit;
-    col()
+    let mut callout = col()
         .key(MESSAGE)
-        .anchored(FIELD, Side::Bottom, Align::Start, look.space.xxs)
+        .anchored_fit(FIELD, Side::Bottom, Align::Start, look.space.xxs)
+        .min_w(0.0)
         .radius(kit.radius.sm)
         .fill(kit.c.bg_base)
         .child(
             col()
+                .min_w(0.0)
                 .radius(kit.radius.sm)
                 .fill(kit.c.danger.bg)
                 .outline(1.0, -1.0, kit.c.danger.border)
@@ -247,9 +260,14 @@ fn message_el(look: &Look, message: &str) -> El {
                     text(message.to_owned())
                         .key(MESSAGE_TEXT)
                         .font(kit.ty.small)
-                        .color(kit.c.danger.fg),
+                        .color(kit.c.danger.fg)
+                        .wrap_anywhere(),
                 ),
         )
         .role("status")
-        .live_region(LiveRegion::Polite)
+        .live_region(LiveRegion::Polite);
+    if let Some(boundary) = boundary {
+        callout = callout.anchored_in(boundary);
+    }
+    callout
 }
