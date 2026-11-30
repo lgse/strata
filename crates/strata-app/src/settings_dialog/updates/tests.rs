@@ -22,11 +22,12 @@ use strata_desktop::{
 };
 
 use super::{
-    CurrentNotesState, UpdatePhase,
+    CurrentNotesState, UpdatePhase, coordinator,
     messages::{
         effective_update_channel, installed_version_status, offer_still_eligible,
         show_release_channel, split_anchor,
     },
+    on_action_press,
     release_notes::release_date,
     view::{
         ACTION_BUTTON_KEY, AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY,
@@ -1396,6 +1397,221 @@ fn release_channel_row_and_search_gate_on_markerless_package_managed_installs() 
                     .set_test_install(method, Some(managed.clone()));
                 assert_release_channel_shown(&mut host, true, label);
             }
+        },
+    );
+}
+
+type MethodCallbacks = Rc<RefCell<Vec<Box<dyn FnOnce(UpdateMethod)>>>>;
+type DetailedCheckCalls =
+    Rc<RefCell<Vec<(Channel, UpdateMethod, bool, mpsc::Sender<UpdateCheck>)>>>;
+
+fn install_deferred_method_hooks(host: &mut Offscreen) -> (MethodCallbacks, DetailedCheckCalls) {
+    let method_callbacks: MethodCallbacks = Rc::new(RefCell::new(Vec::new()));
+    let captured_callbacks = Rc::clone(&method_callbacks);
+    coordinator::set_test_method_resolve_hook(Some(Rc::new(move |callback| {
+        captured_callbacks.borrow_mut().push(callback);
+    })));
+
+    let check_calls: DetailedCheckCalls = Rc::new(RefCell::new(Vec::new()));
+    let captured_checks = Rc::clone(&check_calls);
+    host.app_mut().settings_dialog.updates.check_hook =
+        Some(Rc::new(move |channel, _, method, force| {
+            let (tx, rx) = mpsc::channel();
+            captured_checks
+                .borrow_mut()
+                .push((channel, method, force, tx));
+            rx
+        }));
+    (method_callbacks, check_calls)
+}
+
+#[test]
+fn check_now_before_method_detection_defers_until_resolved_method() {
+    hosted(
+        MODULE,
+        "check_now_before_method_detection_defers_until_resolved_method",
+        |mut host| {
+            let (method_callbacks, check_calls) = install_deferred_method_hooks(&mut host);
+            host.app_mut().settings_dialog.updates.managed_override = Some(None);
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| {
+                    let _ = s.set_release_channel(Channel::Nightly);
+                });
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+            assert!(host.app().settings_dialog.updates.method.is_none());
+            assert!(host.app().settings_dialog.updates.detecting_method);
+            assert_eq!(method_callbacks.borrow().len(), 1);
+            assert!(check_calls.borrow().is_empty());
+
+            // Clicking Check now while detection is still pending must not dispatch an InPlace check.
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(
+                check_calls.borrow().is_empty(),
+                "Check now must wait for UpdateMethod detection instead of guessing InPlace"
+            );
+            assert_eq!(
+                method_callbacks.borrow().len(),
+                1,
+                "Check now must reuse the in-flight method detection"
+            );
+            assert!(matches!(
+                host.app().settings_dialog.updates.phase,
+                UpdatePhase::ResolvingMethod { force: true, .. }
+            ));
+            let tree = host.tree();
+            assert_eq!(
+                view::text(find_by_key(&tree, STATUS_TITLE_KEY).expect("title"), "name"),
+                tr("Checking for updates…")
+            );
+            assert!(has_state(
+                find_by_key(&tree, ACTION_BUTTON_KEY).expect("btn"),
+                "disabled"
+            ));
+
+            // Duplicate action presses while waiting must not spawn duplicate detections or checks.
+            host.runtime().update(|app, tx| {
+                on_action_press(app, tx);
+            });
+            assert!(check_calls.borrow().is_empty());
+            assert_eq!(method_callbacks.borrow().len(), 1);
+
+            // Once detection resolves to Omarchy, the queued check runs with Omarchy on Stable.
+            let resolve = method_callbacks
+                .borrow_mut()
+                .pop()
+                .expect("pending callback");
+            resolve(UpdateMethod::Omarchy);
+            assert!(host.run_until(PATIENCE, |_| check_calls.borrow().len() == 1));
+            assert_eq!(check_calls.borrow()[0].0, Channel::Stable);
+            assert_eq!(check_calls.borrow()[0].1, UpdateMethod::Omarchy);
+            assert!(check_calls.borrow()[0].2);
+            assert_eq!(
+                host.app().settings_dialog.updates.method,
+                Some(UpdateMethod::Omarchy)
+            );
+
+            let (release, install) = sample_release("9.6.0", BuildKind::Stable, "");
+            check_calls.borrow()[0]
+                .3
+                .send(UpdateCheck::Available { release, install })
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available {
+                        method: UpdateMethod::Omarchy,
+                        ..
+                    }
+                )
+            }));
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("btn"),
+                    "name"
+                ),
+                tr("Open Omarchy Update")
+            );
+
+            // Once resolved, subsequent Check now clicks dispatch immediately with the resolved method.
+            host.app_mut().settings_dialog.updates.phase = UpdatePhase::UpToDate;
+            host.runtime().frame(0.05);
+            idle(&mut host);
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert_eq!(check_calls.borrow().len(), 2);
+            assert_eq!(check_calls.borrow()[1].1, UpdateMethod::Omarchy);
+            assert!(method_callbacks.borrow().is_empty());
+
+            // InPlace installs with resolved method also dispatch immediately.
+            host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::InPlace);
+            host.app_mut().settings_dialog.updates.phase = UpdatePhase::Idle;
+            host.runtime().frame(0.05);
+            idle(&mut host);
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert_eq!(check_calls.borrow().len(), 3);
+            assert_eq!(check_calls.borrow()[2].0, Channel::Nightly);
+            assert_eq!(check_calls.borrow()[2].1, UpdateMethod::InPlace);
+        },
+    );
+}
+
+#[test]
+fn deferred_check_cancels_on_close_and_defers_auto_update_toggle_for_pacman() {
+    hosted(
+        MODULE,
+        "deferred_check_cancels_on_close_and_defers_auto_update_toggle_for_pacman",
+        |mut host| {
+            let (method_callbacks, check_calls) = install_deferred_method_hooks(&mut host);
+            host.app_mut().settings_dialog.updates.managed_override = Some(None);
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.check_for_updates = false);
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
+            assert!(host.app().settings_dialog.updates.method.is_none());
+            assert_eq!(method_callbacks.borrow().len(), 1);
+
+            // Toggling automatic updates ON while method is None must defer instead of running InPlace.
+            click(&mut host, "settings-switch-auto-updates");
+            assert!(shell::preferences(host.app()).check_for_updates);
+            assert!(check_calls.borrow().is_empty());
+            assert!(matches!(
+                host.app().settings_dialog.updates.phase,
+                UpdatePhase::ResolvingMethod { force: false, .. }
+            ));
+            assert!(coordinator::is_check_in_flight());
+
+            // Closing Settings before detection finishes cancels the queued check and clears coordinator state.
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+            assert!(matches!(
+                host.app().settings_dialog.updates.phase,
+                UpdatePhase::Idle
+            ));
+            assert!(!coordinator::is_check_in_flight());
+
+            // Detection finishing with Pacman updates state.method without spawning the cancelled check.
+            let resolve = method_callbacks
+                .borrow_mut()
+                .pop()
+                .expect("pending callback");
+            resolve(UpdateMethod::Pacman);
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().settings_dialog.updates.method == Some(UpdateMethod::Pacman)
+            }));
+            assert!(check_calls.borrow().is_empty());
+
+            // Reopening Settings and clicking Check now runs immediately with Pacman and never offers InPlace install.
+            click(&mut host, "header-settings");
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert_eq!(check_calls.borrow().len(), 1);
+            assert_eq!(check_calls.borrow()[0].1, UpdateMethod::Pacman);
+            assert!(check_calls.borrow()[0].2);
+
+            let (release, install) = sample_release("9.7.0", BuildKind::Stable, "");
+            check_calls.borrow()[0]
+                .3
+                .send(UpdateCheck::Available { release, install })
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available {
+                        method: UpdateMethod::Pacman,
+                        ..
+                    }
+                )
+            }));
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), ACTION_BUTTON_KEY).expect("btn"),
+                    "name"
+                ),
+                tr("Check again")
+            );
         },
     );
 }

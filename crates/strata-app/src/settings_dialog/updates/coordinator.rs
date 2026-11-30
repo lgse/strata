@@ -53,6 +53,9 @@ pub(super) struct CompletedCheck {
     pub(super) result: UpdateCheck,
 }
 
+#[cfg(test)]
+pub(super) type MethodResolveHook = std::rc::Rc<dyn Fn(Box<dyn FnOnce(UpdateMethod)>)>;
+
 #[derive(Default)]
 struct Coordinator {
     last_succeeded: Option<Instant>,
@@ -69,6 +72,8 @@ struct Coordinator {
     test_check_hook: Option<super::CheckHook>,
     #[cfg(test)]
     test_method_override: Option<UpdateMethod>,
+    #[cfg(test)]
+    test_method_resolve_hook: Option<MethodResolveHook>,
     #[cfg(test)]
     test_daily_interval: Option<Duration>,
     #[cfg(test)]
@@ -193,6 +198,11 @@ pub(super) fn detect_update_method() -> UpdateMethod {
 pub(super) fn resolve_update_method_async(callback: impl FnOnce(UpdateMethod) + 'static) {
     if let Some(method) = cached_method() {
         callback(method);
+        return;
+    }
+    #[cfg(test)]
+    if let Some(hook) = COORDINATOR.with(|c| c.borrow().test_method_resolve_hook.clone()) {
+        hook(Box::new(callback));
         return;
     }
     glib::MainContext::default().spawn_local(async move {
@@ -797,6 +807,11 @@ pub(super) fn test_check_hook() -> Option<super::CheckHook> {
 #[cfg(test)]
 pub(super) fn set_test_method_override(method: Option<UpdateMethod>) {
     COORDINATOR.with(|c| c.borrow_mut().test_method_override = method);
+}
+
+#[cfg(test)]
+pub(super) fn set_test_method_resolve_hook(hook: Option<MethodResolveHook>) {
+    COORDINATOR.with(|c| c.borrow_mut().test_method_resolve_hook = hook);
 }
 
 #[cfg(test)]
