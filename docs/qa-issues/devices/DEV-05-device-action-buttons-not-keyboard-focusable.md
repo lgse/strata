@@ -1,7 +1,7 @@
 ---
 id: DEV-05
 title: "Device row Eject/Unmount and Lock/Unlock buttons are not keyboard-focusable"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -64,3 +64,7 @@ The inline Lock/Unlock and Eject/Unmount action buttons on sidebar device rows a
 1. In `crates/strata-components/src/sidebar/rows.rs:469`, change `.focusable(false)` to `.focusable(true)` while keeping `.preserve_focus_on_press(true)` so pointer clicks do not steal focus or show a focus ring, and add `.press_on_return()` (or standard button key activation) so `Return` and `Space` activate the button when keyboard-focused.
 2. Ensure the keyboard focus ring renders cleanly around the action icon (`focus_ring(...)`) and coordinates with sidebar arrow navigation (`Up`/`Down` in `sidebar/keys.rs` should continue stepping cleanly between rows even when focus is on a child action button).
 3. Add a keyboard navigation test in `crates/strata-components/src/sidebar/` verifying `Tab` / `Shift+Tab` traverses `row -> lock -> eject -> next control` and that `Return`/`Space` emits `SidebarIntent::Unlock`/`Lock`/`Eject`.
+
+## Resolution
+
+Made sidebar device row inline Lock/Unlock and Eject/Unmount buttons keyboard-focusable (`.focusable(true)` + `.keyboard_focus_only()` + `.preserve_focus_on_press(true)` + `.press_on_return()` + semantic inset `.focus_ring(2.0, -2.0, look.kit.c.border_focus)`) in `crates/strata-components/src/sidebar/rows.rs`, and wired row-level `Up`/`Down`/`Home`/`End`, `Shift+Tab` return-to-owning-row, and tenxer key handling via ordered focusable row keys computed in `crates/strata-components/src/sidebar/build.rs`. Added behavioral regression tests in `crates/strata-components/src/sidebar/tests.rs`.

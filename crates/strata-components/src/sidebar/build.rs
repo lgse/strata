@@ -12,7 +12,7 @@ use super::data::{ItemId, SidebarData};
 use super::drag::{Block, Landing};
 use super::heading::heading;
 use super::intent::{DropSite, Gap, Section, SidebarIntent};
-use super::rows::{Ctx, Spec, device_row, folder_row, row_icon, trash_full, trash_icon};
+use super::rows::{Ctx, RowNav, Spec, device_row, folder_row, row_icon, trash_full, trash_icon};
 use super::state::{SidebarState, Step};
 use super::{ActionFn, Emit, drops};
 use crate::contract::dnd::{Dnd, DropAction, DropHover, DropOffer};
@@ -493,13 +493,73 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
     if collapsed {
         return Some(section);
     }
+    let row_keys = focusable_row_keys(ctx, data);
     for (index, d) in data.devices.iter().enumerate() {
         if index > 0 && d.divider_before {
             section = section.child(drive_divider(ctx, &d.id));
         }
-        section = section.child(device_row(ctx, d, data.current == Some(&d.item())));
+        let nav = row_nav(&row_keys, d.item().key(ctx.key));
+        section = section.child(device_row(ctx, d, data.current == Some(&d.item()), &nav));
     }
     Some(section)
+}
+
+/// Ordered keys of every focusable row in `PlacesSidebar`'s roving `focus_group`.
+fn focusable_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Vec<String> {
+    let mut keys: Vec<String> = data.places.iter().map(|p| p.item().key(ctx.key)).collect();
+    push_pinned_row_keys(ctx, data, &mut keys);
+    push_device_row_keys(ctx, data, &mut keys);
+    keys
+}
+
+fn push_pinned_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, keys: &mut Vec<String>) {
+    let pins = data.pins;
+    if pins.is_empty() && !ctx.state.dragging() {
+        return;
+    }
+    keys.push(format!("{}-heading-{}", ctx.key, Section::Pinned.id()));
+    let collapsed = ctx.state.pinned_collapsed && !pins.is_empty();
+    if collapsed {
+        if let Some(i) = data.current_pin() {
+            keys.push(pins[i].item().key(ctx.key));
+        }
+        return;
+    }
+    keys.extend(pins.iter().map(|p| p.item().key(ctx.key)));
+}
+
+fn push_device_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, keys: &mut Vec<String>) {
+    if data.devices.is_empty() {
+        return;
+    }
+    keys.push(format!("{}-heading-{}", ctx.key, Section::Devices.id()));
+    if ctx.state.devices_collapsed {
+        return;
+    }
+    keys.extend(
+        data.devices
+            .iter()
+            .filter(|d| !d.pending)
+            .map(|d| d.item().key(ctx.key)),
+    );
+}
+
+fn row_nav(row_keys: &[String], row: String) -> RowNav {
+    let pos = row_keys.iter().position(|k| k == &row);
+    let prev = pos
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| row_keys.get(i))
+        .cloned();
+    let next = pos.and_then(|i| row_keys.get(i + 1)).cloned();
+    let first = row_keys.first().cloned().unwrap_or_else(|| row.clone());
+    let last = row_keys.last().cloned().unwrap_or_else(|| row.clone());
+    RowNav {
+        row,
+        prev,
+        next,
+        first,
+        last,
+    }
 }
 
 /// Subtle inset hairline separating consecutive drive groups in DEVICES.

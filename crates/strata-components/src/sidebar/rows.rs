@@ -428,7 +428,122 @@ fn attach<S: 'static>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
     }
 }
 
-pub(crate) fn device_row<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, selected: bool) -> El {
+/// Row-level keyboard navigation targets for a device row's inline action buttons.
+#[derive(Clone)]
+pub(crate) struct RowNav {
+    pub row: String,
+    pub prev: Option<String>,
+    pub next: Option<String>,
+    pub first: String,
+    pub last: String,
+}
+
+struct ActionButton<'a> {
+    key: String,
+    glyph: IconName,
+    label: &'a str,
+    intent: SidebarIntent,
+    first_action: bool,
+}
+
+struct ActionKey<S> {
+    nav: RowNav,
+    first_action: bool,
+    tenxer: bool,
+    emit: Emit<S>,
+    intent: SidebarIntent,
+}
+
+fn focus_row(tx: &mut Tx, key: &str) {
+    tx.focus(key, true);
+    tx.scroll_into_view(key);
+}
+
+fn tenxer_action_key<S: 'static>(
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    spec: &ActionKey<S>,
+) -> bool {
+    match &ev.key {
+        Key::Text(t) if t == "j" => {
+            if let Some(next) = &spec.nav.next {
+                focus_row(tx, next);
+            }
+            true
+        }
+        Key::Text(t) if t == "k" => {
+            if let Some(prev) = &spec.nav.prev {
+                focus_row(tx, prev);
+            }
+            true
+        }
+        Key::Text(t) if t == "l" => {
+            if !tx.key_repeat() {
+                (spec.emit)(s, spec.intent.clone(), tx);
+            }
+            true
+        }
+        Key::Text(t) if t == "h" => {
+            (spec.emit)(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        Key::Left | Key::Backspace => {
+            (spec.emit)(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn device_action_key<S: 'static>(
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    spec: &ActionKey<S>,
+) -> bool {
+    if ev.mods.ctrl || ev.mods.alt || ev.mods.cmd || ev.mods.logo {
+        return false;
+    }
+    if ev.key == Key::Tab && ev.mods.shift && spec.first_action {
+        focus_row(tx, &spec.nav.row);
+        return true;
+    }
+    if ev.mods.shift {
+        return false;
+    }
+    match &ev.key {
+        Key::Up => {
+            if let Some(prev) = &spec.nav.prev {
+                focus_row(tx, prev);
+            }
+            true
+        }
+        Key::Down => {
+            if let Some(next) = &spec.nav.next {
+                focus_row(tx, next);
+            }
+            true
+        }
+        Key::Home => {
+            focus_row(tx, &spec.nav.first);
+            true
+        }
+        Key::End => {
+            focus_row(tx, &spec.nav.last);
+            true
+        }
+        _ if spec.tenxer => tenxer_action_key(s, ev, tx, spec),
+        _ => false,
+    }
+}
+
+pub(crate) fn device_row<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    d: &Device,
+    selected: bool,
+    nav: &RowNav,
+) -> El {
     let look = ctx.look;
     let item = d.item();
     let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
@@ -449,7 +564,7 @@ pub(crate) fn device_row<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, selected: boo
         let trailing = if d.pending {
             Some(busy_slot(look))
         } else if d.lock.is_some() || d.release.is_some() {
-            Some(device_actions(ctx, d))
+            Some(device_actions(ctx, d, nav))
         } else {
             None
         };
@@ -465,37 +580,58 @@ pub(crate) fn device_row<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, selected: boo
     attach(ctx, el, &spec)
 }
 
-fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device) -> El {
+fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: ActionButton<'_>) -> El {
     let look = ctx.look;
     let slot_size = action_slot(look);
     let icon_size = action_icon_size(look);
-    let mut actions = row().gap(look.space.xxs).center_y();
-    let button = |key: String, glyph: IconName, label: &str, intent: SidebarIntent| {
-        let emit = ctx.emit.clone();
-        let glyph = icon(look.icon(glyph), icon_size)
-            .key("icon")
-            .color(look.kit.c.icon_accent)
-            .group_opacity(0.75, 1.0)
-            .opacity_motion(rune::Anim::INSTANT)
-            .a11y_hidden();
-        let btn = row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .help(label)
-            .size(slot_size, slot_size)
-            .center()
-            .radius(look.kit.radius.sm)
-            .hover_group()
-            .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-            .focusable(false)
-            .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| emit(s, intent.clone(), tx))
-            .child(glyph);
-        look.kit.interactive(btn)
+    let press_emit = ctx.emit.clone();
+    let press_intent = spec.intent.clone();
+    let action_key = ActionKey {
+        nav: nav.clone(),
+        first_action: spec.first_action,
+        tenxer: ctx.tenxer,
+        emit: ctx.emit.clone(),
+        intent: spec.intent,
     };
+    let glyph = icon(look.icon(spec.glyph), icon_size)
+        .key("icon")
+        .color(look.kit.c.icon_accent)
+        .group_opacity(0.75, 1.0)
+        .opacity_motion(rune::Anim::INSTANT)
+        .a11y_hidden();
+    let btn = row()
+        .key(spec.key)
+        .role("button")
+        .label(spec.label)
+        .help(spec.label)
+        .size(slot_size, slot_size)
+        .center()
+        .radius(look.kit.radius.sm)
+        .hover_group()
+        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+        .focusable(true)
+        .keyboard_focus_only()
+        .preserve_focus_on_press(true)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
+        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            device_action_key(s, ev, tx, &action_key)
+        })
+        .child(glyph);
+    let btn = if ctx.state.dragging() {
+        btn.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT)
+    } else {
+        btn.focus_ring(2.0, -2.0, look.kit.c.border_focus)
+    };
+    look.kit.interactive(btn)
+}
+
+fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El {
+    let look = ctx.look;
+    let mut actions = row().gap(look.space.xxs).center_y();
     let base = d.item().key(ctx.key);
     let words = ctx.labels.device;
+    let has_lock = d.lock.is_some();
     if let Some(lock) = d.lock {
         let (glyph, label, intent) = match lock {
             LockState::Locked => (
@@ -509,14 +645,29 @@ fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device) -> El {
                 SidebarIntent::Lock(d.id.clone()),
             ),
         };
-        actions = actions.child(button(format!("{base}-lock"), glyph, label, intent));
+        actions = actions.child(device_action_button(
+            ctx,
+            nav,
+            ActionButton {
+                key: format!("{base}-lock"),
+                glyph,
+                label,
+                intent,
+                first_action: true,
+            },
+        ));
     }
     if let Some(release) = d.release {
-        actions = actions.child(button(
-            format!("{base}-eject"),
-            IconName::Eject,
-            words.release(release),
-            SidebarIntent::Eject(d.id.clone()),
+        actions = actions.child(device_action_button(
+            ctx,
+            nav,
+            ActionButton {
+                key: format!("{base}-eject"),
+                glyph: IconName::Eject,
+                label: words.release(release),
+                intent: SidebarIntent::Eject(d.id.clone()),
+                first_action: !has_lock,
+            },
         ));
     }
     actions
