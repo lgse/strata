@@ -38,37 +38,60 @@ pub(crate) fn action_icon_size(look: &Look) -> f32 {
     action_icon_size_for(look, action_slot(look))
 }
 
-fn row_shell(look: &Look, icon: El, selected: bool) -> El {
+/// Opacity applied to a disabled (pending-release) row's icon and label, matching `rune-kit`
+/// controls while keeping the trailing status spinner at full contrast.
+const DISABLED_CONTENT_OPACITY: f32 = 0.5;
+
+fn icon_slot(look: &Look, icon: El, dimmed: bool) -> El {
     let size = slot::icon_box(look);
-    let r = row()
+    let slot = row()
+        .key("icon")
+        .size(size, size)
+        .center()
+        .child(icon)
+        .a11y_hidden();
+    if dimmed {
+        slot.layer_opacity(DISABLED_CONTENT_OPACITY)
+    } else {
+        slot
+    }
+}
+
+fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El {
+    let mut r = row()
         .w_full()
         .h(slot::row_height(look))
         .pl(slot::ROW_INSET)
         .center_y()
         .radius(look.kit.radius.md)
         .motion(look.kit.motion.control)
-        .hover_group()
-        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-        .focusable(true)
-        .focus_selected(selected)
-        .child(
-            row()
-                .key("icon")
-                .size(size, size)
-                .center()
-                .child(icon)
-                .a11y_hidden(),
+        .child(leading);
+    if interactive {
+        r = look.kit.interactive(
+            r.hover_group()
+                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                .focusable(true)
+                .focus_selected(selected),
         );
-    look.kit.interactive(r)
+    }
+    r
 }
 
 /// A rail row: the icon alone, where the full row has it, so a step moves no icon.
 fn rail_row(look: &Look, icon: El, selected: bool) -> El {
-    row_shell(look, icon, selected)
+    row_shell(look, icon_slot(look, icon, false), selected, true)
 }
 
-fn full_row(look: &Look, icon: El, label: &str, selected: bool, trailing: Option<El>) -> El {
-    let label = text(label)
+struct FullRow<'a> {
+    icon: El,
+    label: &'a str,
+    selected: bool,
+    dimmed: bool,
+    trailing: Option<El>,
+}
+
+fn full_row(look: &Look, spec: FullRow<'_>) -> El {
+    let mut label = text(spec.label)
         .key("label")
         .font(look.kit.ty.ui_compact)
         .color(look.kit.c.text_base)
@@ -76,30 +99,46 @@ fn full_row(look: &Look, icon: El, label: &str, selected: bool, trailing: Option
         .grow(1.0)
         .shrink()
         .a11y_hidden();
-    let mut r = row_shell(look, icon, selected)
-        .pr(super::build::full_row_trailing_pad(look))
-        .gap(look.space.md)
-        .child(label);
-    if let Some(t) = trailing {
+    if spec.dimmed {
+        label = label.layer_opacity(DISABLED_CONTENT_OPACITY);
+    }
+    let mut r = row_shell(
+        look,
+        icon_slot(look, spec.icon, spec.dimmed),
+        spec.selected,
+        !spec.dimmed,
+    )
+    .pr(super::build::full_row_trailing_pad(look))
+    .gap(look.space.md)
+    .child(label);
+    if let Some(t) = spec.trailing {
         r = r.child(t);
     }
     r
 }
 
-/// The busy spinner shown in the release column while a device is being ejected/unmounted.
-fn busy_slot(look: &Look) -> El {
-    let slot_size = action_slot(look);
-    row()
+/// The busy spinner shown while a device release is running (trailing in full mode, or in
+/// place of the drive icon in collapsed rail mode).
+fn busy_slot(look: &Look, box_size: f32, spinner_size: f32, label: &str) -> El {
+    let slot = row()
         .key("status")
-        .size(slot_size, slot_size)
+        .role("progressbar")
+        .size(box_size, box_size)
         .center()
+        // The wrapper carries the localized progress label; hide the inner spinner's
+        // default "Loading" label so assistive tech never reads duplicates.
         .child(
             Spinner::new()
-                .size(action_icon_size(look))
+                .size(spinner_size)
                 .color(look.kit.c.icon_accent)
-                .build(&look.kit),
-        )
-        .a11y_hidden()
+                .build(&look.kit)
+                .a11y_hidden(),
+        );
+    if label.is_empty() {
+        slot
+    } else {
+        slot.label(label)
+    }
 }
 
 /// What every row builder shares.
@@ -137,6 +176,7 @@ pub(crate) struct Spec<'a> {
     pub item: ItemId,
     pub label: &'a str,
     pub selected: bool,
+    pub disabled: bool,
     pub accepts_drops: bool,
     /// A middle click opens a new tab.
     pub new_tab: bool,
@@ -363,8 +403,8 @@ pub(crate) fn tenxer_key<S: 'static>(
 fn named(el: El, spec: &Spec<'_>) -> El {
     let el = el.role("button").label(spec.label);
     match spec.description {
-        Some(description) => el.description(description),
-        None => el,
+        Some(description) if !description.is_empty() => el.description(description),
+        _ => el,
     }
 }
 
@@ -388,17 +428,25 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
     if hovered {
         el = el.border(1.0, c.border_focus);
     }
-    el = el.hover(if dragging {
-        rune::Color::TRANSPARENT
-    } else {
-        slot::hover_fill(look)
-    });
+    if !spec.disabled {
+        el = el.hover(if dragging {
+            rune::Color::TRANSPARENT
+        } else {
+            slot::hover_fill(look)
+        });
+    }
     if dragging {
         // No focus ring while a drag is over the sidebar.
         el = el.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT);
     }
     if ctx.rail {
-        el = el.help(spec.label).help_side(Side::Right);
+        let help = match spec.description {
+            Some(desc) if spec.disabled && !desc.is_empty() => {
+                format!("{} — {desc}", spec.label)
+            }
+            _ => spec.label.to_owned(),
+        };
+        el = el.help(help).help_side(Side::Right);
     }
     el
 }
@@ -430,7 +478,16 @@ pub(crate) fn folder_row<S: 'static>(
             ),
             _ => None,
         };
-        full_row(look, icon, spec.label, focus_selected, trailing)
+        full_row(
+            look,
+            FullRow {
+                icon,
+                label: spec.label,
+                selected: focus_selected,
+                dimmed: false,
+                trailing,
+            },
+        )
     };
     let built = match (spec.reorder, reorder) {
         (Some((index, count)), Some((state, block, intent))) => drag::attach(
@@ -608,6 +665,32 @@ fn first_device_action_key<S>(ctx: &Ctx<'_, S>, d: &Device, item: &ItemId) -> Op
     }
 }
 
+fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_selected: bool) -> El {
+    let look = ctx.look;
+    if ctx.rail {
+        let size = slot::icon_box(look);
+        let spinner = busy_slot(look, size, size, ctx.labels.device.releasing);
+        return row_shell(look, spinner, focus_selected, false);
+    }
+    let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
+    let trailing = Some(busy_slot(
+        look,
+        action_slot(look),
+        action_icon_size(look),
+        ctx.labels.device.releasing,
+    ));
+    full_row(
+        look,
+        FullRow {
+            icon,
+            label: d.label.as_str(),
+            selected: focus_selected,
+            dimmed: true,
+            trailing,
+        },
+    )
+}
+
 pub(crate) fn device_row<S: 'static>(
     ctx: &Ctx<'_, S>,
     d: &Device,
@@ -616,36 +699,44 @@ pub(crate) fn device_row<S: 'static>(
 ) -> El {
     let look = ctx.look;
     let item = d.item();
-    let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
     let spec = Spec {
         item: item.clone(),
         label: &d.label,
         selected,
+        disabled: d.pending,
         accepts_drops: d.accepts_drops && d.mounted && !d.pending,
         new_tab: ctx.new_tabs && d.mounted,
         keycap: None,
-        description: None,
+        description: Some(if d.pending {
+            ctx.labels.device.releasing
+        } else {
+            &d.description
+        }),
         reorder: None,
         lifted: false,
     };
     let focus_selected = ctx.focus_selected(&item, selected);
+    if d.pending {
+        let el = pending_device_el(ctx, d, selected, focus_selected);
+        return dress(ctx, el, &spec).disabled(true);
+    }
+    let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
     let el = if ctx.rail {
         rail_row(look, icon, focus_selected)
     } else {
-        let trailing = if d.pending {
-            Some(busy_slot(look))
-        } else if d.lock.is_some() || d.release.is_some() {
-            Some(device_actions(ctx, d, nav))
-        } else {
-            None
-        };
-        full_row(look, icon, d.label.as_str(), focus_selected, trailing)
+        let trailing =
+            (d.lock.is_some() || d.release.is_some()).then(|| device_actions(ctx, d, nav));
+        full_row(
+            look,
+            FullRow {
+                icon,
+                label: d.label.as_str(),
+                selected: focus_selected,
+                dimmed: false,
+                trailing,
+            },
+        )
     };
-    if d.pending {
-        return dress(ctx, el, &spec)
-            .description(ctx.labels.device.releasing)
-            .disabled(true);
-    }
     let first_action = first_device_action_key(ctx, d, &item);
     let el = activate(
         ctx,
@@ -656,7 +747,7 @@ pub(crate) fn device_row<S: 'static>(
             first_action,
         },
     );
-    let el = dress(ctx, el, &spec).description(d.description.clone());
+    let el = dress(ctx, el, &spec);
     attach(ctx, el, &spec)
 }
 
