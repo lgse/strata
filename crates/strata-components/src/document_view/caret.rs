@@ -86,10 +86,8 @@ pub(crate) fn doc_bounds(content: &Content) -> Option<(DocPos, DocPos)> {
     let n = content.doc.units.len();
     let first = (0..n).find(|&i| unit_len(content, i) > 0)?;
     let last = (0..n).rev().find(|&i| unit_len(content, i) > 0)?;
-    Some((
-        DocPos::new(first, 0),
-        DocPos::new(last, unit_len(content, last)),
-    ))
+    let last_end = skip_hidden_backward(content, last, unit_len(content, last));
+    Some((DocPos::new(first, 0), DocPos::new(last, last_end)))
 }
 
 pub(crate) fn clamp_pos(content: &Content, pos: DocPos) -> Option<DocPos> {
@@ -295,7 +293,8 @@ fn step_grapheme_backward(content: &Content, pos: DocPos) -> DocPos {
         let text = content.shown(pos.unit).0;
         let at = skip_hidden_backward(content, pos.unit, pos.offset);
         if at > 0 {
-            return DocPos::new(pos.unit, prev_grapheme(text, at));
+            let prev = skip_hidden_backward(content, pos.unit, prev_grapheme(text, at));
+            return DocPos::new(pos.unit, prev);
         }
     }
     enter_prev_unit_backward(content, pos)
@@ -310,7 +309,8 @@ fn enter_prev_unit_backward(content: &Content, pos: DocPos) -> DocPos {
     }
     let text = content.shown(prev_u).0;
     let at = skip_hidden_backward(content, prev_u, text.len());
-    DocPos::new(prev_u, prev_grapheme(text, at))
+    let prev = skip_hidden_backward(content, prev_u, prev_grapheme(text, at));
+    DocPos::new(prev_u, prev)
 }
 
 fn step_word(content: &Content, pos: DocPos, forward: bool) -> DocPos {
@@ -330,7 +330,8 @@ fn step_word_forward(content: &Content, pos: DocPos) -> DocPos {
         let text = content.shown(pos.unit).0;
         let at = skip_hidden_forward(content, pos.unit, pos.offset);
         if at < text.len() {
-            return DocPos::new(pos.unit, next_word_in_text(text, at));
+            let next = skip_hidden_backward(content, pos.unit, next_word_in_text(text, at));
+            return DocPos::new(pos.unit, next);
         }
     }
     let Some(next_u) = next_selectable_unit(content, pos.unit) else {
@@ -348,7 +349,8 @@ fn step_word_backward(content: &Content, pos: DocPos) -> DocPos {
         let text = content.shown(pos.unit).0;
         let at = skip_hidden_backward(content, pos.unit, pos.offset);
         if at > 0 {
-            return DocPos::new(pos.unit, prev_word_in_text(text, at));
+            let prev = skip_hidden_backward(content, pos.unit, prev_word_in_text(text, at));
+            return DocPos::new(pos.unit, prev);
         }
     }
     let Some(prev_u) = prev_selectable_unit(content, pos.unit) else {

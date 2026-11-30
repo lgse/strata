@@ -672,6 +672,33 @@ fn vertical_navigation_skips_code_button_room_and_stale_utf8_offsets_never_panic
     send_cmd(&mut rt, 'c');
     assert_eq!(copied().as_deref(), Some("fn end() {}"));
 
+    // Ctrl+End followed by Shift+Down or Shift+End on a trailing single-line code block must not
+    // create a phantom BUTTON_ROOM-only selection.
+    send(&mut rt, Key::End, mods_ctrl());
+    send(&mut rt, Key::Down, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+    send(&mut rt, Key::End, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+
+    // Ctrl+Shift+Right to the end of a single-line code block lands before BUTTON_ROOM.
+    send(&mut rt, Key::Home, Mods::default());
+    for _ in 0..3 {
+        send(&mut rt, Key::Right, mods_ctrl_shift());
+    }
+    assert_eq!(
+        rt.state.doc.keyboard_selection(),
+        Some((DocPos::new(2, 0), DocPos::new(2, "fn end() {}".len())))
+    );
+
+    // On a multi-line code block, End on line 1 -> Shift+Right -> Shift+Left collapses back cleanly.
+    send(&mut rt, Key::Home, mods_ctrl());
+    send(&mut rt, Key::Down, mods_shift());
+    send(&mut rt, Key::End, Mods::default());
+    send(&mut rt, Key::Right, mods_shift());
+    assert!(rt.state.doc.keyboard_selection().is_some());
+    send(&mut rt, Key::Left, mods_shift());
+    assert_eq!(rt.state.doc.keyboard_selection(), None);
+
     // Mid-character UTF-8 offsets (byte 2 inside 'é' bytes 1..3) must clamp without panicking.
     let mut utf8_doc = DocumentState::new(Arc::new(Document::new(vec![Unit::new(
         UnitKind::Paragraph,
