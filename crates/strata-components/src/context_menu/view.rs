@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{El, Key, KeyEvent, Mods, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Align, El, Key, KeyEvent, Mods, Side, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Palette, Placement, popover};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -173,6 +173,47 @@ struct SubmenuMount<'a> {
     rows: &'a Rc<Vec<Row>>,
 }
 
+/// Horizontal slack added to the Stage 1 carrier so Rune's `1/64`-px paint snapping on the
+/// `{key}-edge` anchor at fractional HiDPI scales cannot push Stage 2's `Placement::RightStart`
+/// past `right_max` and trigger a spurious `Side::Right -> Side::Left` double-flip.
+const CARRIER_SLACK: f32 = 0.25;
+
+/// Mounts the two-stage point anchor for a top-level context menu and returns the key to anchor
+/// the menu surface against with [`Placement::RightStart`].
+///
+/// Stage 1 anchors a zero-height horizontal carrier of the menu's width below `at` so Rune
+/// flips or slides `x` inside `[8, window_w - 8]` without half-viewport width clamping. Stage 2
+/// places a `0×0` edge anchor at the carrier's left edge so `Placement::RightStart` treats the
+/// vertical axis as the cross axis: the menu flips above/below or slides whole inside
+/// `[8, window_h - 8]` and only scrolls when taller than `window_h - 16`.
+fn push_point_anchors(layer: &mut Vec<El>, key: &str, at: Point, width: f32) -> String {
+    let point_key = format!("{key}-point");
+    let carrier_key = format!("{key}-x-anchor");
+    let edge_key = format!("{key}-edge");
+    layer.push(
+        el().key(point_key.clone())
+            .absolute(at.x, at.y)
+            .size(0.0, 0.0)
+            .a11y_hidden()
+            .instant_changes(),
+    );
+    layer.push(
+        el().key(carrier_key)
+            .w(width + CARRIER_SLACK)
+            .h(0.0)
+            .a11y_hidden()
+            .child(
+                el().key(edge_key.clone())
+                    .absolute(0.0, 0.0)
+                    .size(0.0, 0.0)
+                    .a11y_hidden(),
+            )
+            .anchored(&point_key, Side::Bottom, Align::Start, 0.0)
+            .instant_changes(),
+    );
+    edge_key
+}
+
 impl<S: 'static> Render<'_, S> {
     pub fn build(self, layer: &mut Vec<El>) -> El {
         let kit = &self.look.kit;
@@ -182,13 +223,7 @@ impl<S: 'static> Render<'_, S> {
             .child(el().size(0.0, 0.0))
             .absolute(0.0, 0.0);
 
-        let point_key = format!("{}-point", self.key);
-        layer.push(
-            el().key(point_key.clone())
-                .absolute(self.at.x, self.at.y)
-                .size(0.0, 0.0)
-                .a11y_hidden(),
-        );
+        let edge_key = push_point_anchors(layer, self.key, self.at, self.top_width);
         let scrim_dismiss = self.on_dismiss.clone();
         let mut scrim = el()
             .key(format!("{}-scrim", self.key))
@@ -237,8 +272,8 @@ impl<S: 'static> Render<'_, S> {
         layer.push(popover::anchored(
             kit,
             top,
-            &point_key,
-            Placement::BottomStart,
+            &edge_key,
+            Placement::RightStart,
             0.0,
         ));
         layer.extend(subs);

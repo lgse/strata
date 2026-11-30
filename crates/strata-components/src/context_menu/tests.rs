@@ -31,6 +31,8 @@ struct Host {
     read_only: bool,
     /// The field menu pastes through the host's own paste: what it got.
     own_paste: Option<Vec<String>>,
+    /// Optional minimum width floor passed to `ContextMenu::min_width`.
+    menu_min_width: Option<f32>,
 }
 
 impl Host {
@@ -50,19 +52,24 @@ impl Host {
             selected_all: false,
             read_only: false,
             own_paste: None,
+            menu_min_width: None,
         }
     }
 }
 
-fn menu() -> ContextMenu<Host> {
-    ContextMenu::new("m", |s: &Host| &s.menu, |s: &mut Host| &mut s.menu)
+fn menu(s: &Host) -> ContextMenu<Host> {
+    let mut m = ContextMenu::new("m", |s: &Host| &s.menu, |s: &mut Host| &mut s.menu)
         .name("Notes.md")
         .on_intent(|s: &mut Host, intent, _| match intent {
             MenuIntent::Activate { target, action } => s
                 .heard
                 .push(format!("{action} {:?}", target.entry().map(EntryId::get))),
         })
-        .on_dismiss(|s: &mut Host, _| s.dismissed += 1)
+        .on_dismiss(|s: &mut Host, _| s.dismissed += 1);
+    if let Some(min_w) = s.menu_min_width {
+        m = m.min_width(min_w);
+    }
+    m
 }
 
 fn edit_mut(s: &mut Host, f: u8) -> Option<&mut TextEdit> {
@@ -131,7 +138,7 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
         .h(24.0)
         .on_edit(|s: &mut Host| &mut s.secret)
         .on_secondary_press(fields(s).hook(1));
-    let a = menu().build(s, &s.look, &mut layer);
+    let a = menu(s).build(s, &s.look, &mut layer);
     let b = fields(s).build(s, &s.look, &mut layer);
     rune_kit::root(
         col()
@@ -159,13 +166,17 @@ fn app_key(s: &mut Host, ev: &KeyEvent, _: &mut rune::Tx) -> bool {
     false
 }
 
-fn runtime_sized(w: f32, h: f32) -> Runtime<Host> {
-    let mut rt = Runtime::new(Host::new(), view, (w, h), Env::new(false, 1.0));
+fn runtime_scaled(w: f32, h: f32, scale: f32) -> Runtime<Host> {
+    let mut rt = Runtime::new(Host::new(), view, (w, h), Env::new(false, scale));
     rt.poll = Some(poll);
     rt.on_key = Some(app_key);
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
     rt
+}
+
+fn runtime_sized(w: f32, h: f32) -> Runtime<Host> {
+    runtime_scaled(w, h, 1.0)
 }
 
 fn runtime() -> Runtime<Host> {
@@ -1851,4 +1862,391 @@ fn context_menu_without_explicit_name_emits_no_hardcoded_english() {
         .find(|e| e.key.as_deref() == Some("plain-menu") && !e.exiting)
         .expect("menu surface");
     assert_eq!(surface.label.as_deref(), Some(""));
+}
+
+// --- Window-clamped vertical and horizontal placement ---
+
+fn tall_model() -> MenuModel {
+    let items = |prefix: &str, count: usize| {
+        (0..count)
+            .map(|i| Item::new(format!("{prefix}-{i}"), format!("Action {prefix} {i}")))
+            .collect::<Vec<_>>()
+    };
+    MenuModel::new()
+        .header_line("alpha-folder")
+        .header_line("~/Documents")
+        .section(Section::new([
+            Item::new("new-folder", "New Folder").shortcut("Ctrl+Shift+N"),
+            Item::new("new-file", "New File"),
+        ]))
+        .section(Section::new([
+            Item::new("open", "Open").shortcut("Enter"),
+            Item::new("open-with", "Open With…"),
+            Item::submenu(
+                "open-in",
+                "Open in…",
+                [Section::new([
+                    Item::new("new-tab", "New Tab").shortcut("Ctrl+Enter"),
+                    Item::new("new-window", "New Window").shortcut("Shift+Enter"),
+                ])],
+            ),
+            Item::new("terminal", "Open in Terminal"),
+        ]))
+        .section(Section::new(items("edit", 5)))
+        .section(Section::new(items("transfer", 4)))
+        .section(Section::new(items("inspect", 4)))
+        .section(Section::new([
+            Item::new("trash", "Move to Trash").shortcut("Delete"),
+            Item::new("delete", "Permanently delete")
+                .shortcut("Shift+Delete")
+                .danger(true),
+        ]))
+}
+
+fn open_at(rt: &mut Runtime<Host>, at: Point, model: MenuModel) {
+    rt.update(|s, _| {
+        s.heard.clear();
+        s.menu.open(MenuTarget::Entry(EntryId::new(4)), at, model);
+    });
+    step(rt);
+}
+
+fn live_in(rt: &Runtime<Host>, key: &str, ancestor: &str) -> Option<ElementInfo> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key) && e.path.contains(ancestor))
+}
+
+#[test]
+fn tall_menu_slides_vertically_whole_inside_window_without_scrolling() {
+    const WIN_W: f32 = 1200.0;
+    const WIN_H: f32 = 760.0;
+    const MARGIN: f32 = 8.0;
+
+    let mut rt = runtime_sized(WIN_W, WIN_H);
+    rt.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut rt);
+
+    // Tall ~686 px menu fits inside 760 - 16 = 744 px, but fits neither below nor above
+    // at y = 111, 371, or 579: it must slide vertically and show whole with zero scrolling.
+    for at in [
+        Point::new(700.0, 111.0),
+        Point::new(500.0, 371.0),
+        Point::new(500.0, 579.0),
+    ] {
+        open_at(&mut rt, at, tall_model());
+        let menu = live(&rt, "m-menu").expect("menu surface");
+        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let bar = live(&rt, "m-scrollbar").expect("scrollbar");
+
+        assert!(
+            rows.rect[3] > 640.0 && rows.rect[3] <= WIN_H - 2.0 * MARGIN,
+            "fixture height should be in the 641..=744 range, got {}",
+            rows.rect[3]
+        );
+        assert!(
+            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
+            "at {at:?}: menu must show whole (menu_h={} vs rows_h={})",
+            menu.rect[3],
+            rows.rect[3]
+        );
+        assert!(
+            menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
+            "at {at:?}: menu must stay within vertical margins, got rect={:?}",
+            menu.rect
+        );
+        assert!(
+            menu.rect[0] >= MARGIN && menu.rect[0] + menu.rect[2] <= WIN_W - MARGIN + 0.5,
+            "at {at:?}: menu must stay within horizontal margins, got rect={:?}",
+            menu.rect
+        );
+        assert_eq!(
+            bar.opacity, 0.0,
+            "at {at:?}: unclipped menu must keep scrollbar hidden"
+        );
+
+        // The last row (previously hidden behind a scrollbar) is directly clickable.
+        tap(&mut rt, "m-item-delete");
+        assert_eq!(rt.state.heard, ["delete Some(4)"]);
+        assert!(!rt.state.menu.is_open());
+    }
+
+    // A shorter menu still opens below when it fits below and flips above when only above fits.
+    let medium = || {
+        MenuModel::new().section(Section::new(
+            (0..10).map(|i| Item::new(format!("row-{i}"), format!("Row {i}"))),
+        ))
+    };
+    open_at(&mut rt, Point::new(400.0, 111.0), medium());
+    let below = live(&rt, "m-menu").expect("below menu").rect;
+    assert!(
+        (below[1] - 111.0).abs() < 0.5,
+        "menu that fits below opens at click y=111, got {below:?}"
+    );
+    open_at(&mut rt, Point::new(400.0, 620.0), medium());
+    let above = live(&rt, "m-menu").expect("above menu").rect;
+    assert!(
+        (above[1] + above[3] - 620.0).abs() < 0.5 && above[1] >= MARGIN,
+        "menu that fits only above flips above click y=620, got {above:?}"
+    );
+}
+
+#[test]
+fn menu_near_right_edge_and_narrow_window_slides_horizontally_without_crushing_width() {
+    const MARGIN: f32 = 8.0;
+    const MIN_W: f32 = 310.0;
+
+    for (win_w, win_h, at) in [
+        (1200.0, 760.0, Point::new(1150.0, 371.0)),
+        (500.0, 760.0, Point::new(250.0, 371.0)),
+    ] {
+        let mut rt = runtime_sized(win_w, win_h);
+        rt.update(|s, _| s.menu_min_width = Some(MIN_W));
+        step(&mut rt);
+
+        open_at(&mut rt, at, tall_model());
+        let menu = live(&rt, "m-menu").expect("menu surface");
+        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let bar = live(&rt, "m-scrollbar").expect("scrollbar");
+
+        assert!(
+            menu.rect[2] >= MIN_W - 0.5,
+            "in {win_w}x{win_h} at {at:?}: menu width must not be crushed below {MIN_W}, got {}",
+            menu.rect[2]
+        );
+        assert!(
+            menu.rect[0] >= MARGIN && menu.rect[0] + menu.rect[2] <= win_w - MARGIN + 0.5,
+            "in {win_w}x{win_h} at {at:?}: menu must stay within horizontal margins, got {:?}",
+            menu.rect
+        );
+        assert!(
+            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
+            "in {win_w}x{win_h} at {at:?}: menu must show whole vertically ({} vs {})",
+            menu.rect[3],
+            rows.rect[3]
+        );
+        assert!(
+            menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= win_h - MARGIN + 0.5,
+            "in {win_w}x{win_h} at {at:?}: menu must stay within vertical margins, got {:?}",
+            menu.rect
+        );
+        assert_eq!(bar.opacity, 0.0);
+
+        tap(&mut rt, "m-item-delete");
+        assert_eq!(rt.state.heard, ["delete Some(4)"]);
+    }
+
+    // Window narrower than the menu itself clamps width cleanly inside the 8 px margins.
+    let mut narrow = runtime_sized(250.0, 760.0);
+    narrow.update(|s, _| s.menu_min_width = Some(MIN_W));
+    step(&mut narrow);
+    open_at(&mut narrow, Point::new(125.0, 371.0), tall_model());
+    let clamped = live(&narrow, "m-menu").expect("clamped menu").rect;
+    assert!(
+        clamped[0] >= MARGIN && clamped[0] + clamped[2] <= 250.0 - MARGIN + 0.5,
+        "ultra-narrow window clamps menu inside margins, got {clamped:?}"
+    );
+}
+
+#[test]
+fn menu_taller_than_window_clamps_to_margins_scrolls_and_activates_last_item() {
+    const WIN_W: f32 = 1200.0;
+    const WIN_H: f32 = 400.0;
+    const MARGIN: f32 = 8.0;
+
+    let mut rt = runtime_sized(WIN_W, WIN_H);
+    rt.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut rt);
+
+    open_at(&mut rt, Point::new(500.0, 200.0), tall_model());
+    let menu = live(&rt, "m-menu").expect("menu surface");
+    let bar = live(&rt, "m-scrollbar").expect("scrollbar");
+
+    assert!(
+        (menu.rect[3] - (WIN_H - 2.0 * MARGIN)).abs() < 1.0,
+        "overflowing menu clamps to window_h - 16 ({}), got {}",
+        WIN_H - 2.0 * MARGIN,
+        menu.rect[3]
+    );
+    assert!(
+        menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
+        "overflowing menu stays within vertical margins, got {:?}",
+        menu.rect
+    );
+    assert!(
+        bar.opacity > 0.5,
+        "overflowing menu shows scrollbar, opacity={}",
+        bar.opacity
+    );
+
+    let [bx, by, bw, bh] = bar.rect;
+    let (cx, cy) = (bx + bw / 2.0, by + bh * 0.9);
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    step(&mut rt);
+    rt.pointer_up(cx, cy);
+    step(&mut rt);
+
+    assert!(
+        scroll_y(&rt, "m-scroll") > 10.0,
+        "scrollbar scrolls tall menu"
+    );
+    tap(&mut rt, "m-item-delete");
+    assert_eq!(rt.state.heard, ["delete Some(4)"]);
+    assert!(!rt.state.menu.is_open());
+}
+
+#[test]
+fn vertically_slid_menu_keeps_submenu_interaction_and_hides_anchor_nodes_from_a11y() {
+    let mut rt = runtime_sized(1200.0, 760.0);
+    rt.update(|s, _| s.menu_min_width = Some(310.0));
+    step(&mut rt);
+
+    open_at(&mut rt, Point::new(400.0, 371.0), tall_model());
+
+    // Internal point-anchor helper nodes must stay out of the AccessKit tree.
+    let mut stack = vec![rt.accessibility_json()];
+    while let Some(node) = stack.pop() {
+        let key = node["key"].as_str();
+        assert!(
+            !matches!(key, Some("m-point" | "m-x-anchor" | "m-edge")),
+            "internal anchor helper {key:?} leaked into accessibility tree"
+        );
+        if let Some(children) = node["children"].as_array() {
+            stack.extend(children.iter().cloned());
+        }
+    }
+
+    tap(&mut rt, "m-item-open-in");
+    let sub = live(&rt, "m-item-open-in-sub-menu").expect("submenu opens beside slid menu");
+    assert!(
+        sub.rect[0] >= 8.0 && sub.rect[1] >= 8.0 && sub.rect[1] + sub.rect[3] <= 752.5,
+        "submenu stays inside window margins, got {:?}",
+        sub.rect
+    );
+    tap(&mut rt, "m-item-open-in-sub-item-new-window");
+    assert_eq!(rt.state.heard, ["new-window Some(4)"]);
+    assert!(!rt.state.menu.is_open());
+}
+
+#[test]
+fn fractional_scale_right_edge_menu_does_not_double_flip_left() {
+    const MARGIN: f32 = 8.0;
+    const MIN_W: f32 = 310.0;
+    const WIN_H: f32 = 760.0;
+
+    for (scale, win_w, at_x) in [
+        (1.5, 1600.0 / 1.5, 1062.0),
+        (1.25, 1500.0 / 1.25, 1196.0),
+        (1.333, 1600.0 / 1.333, 1196.0),
+        (1.75, 1600.0 / 1.75, 910.0),
+    ] {
+        let mut rt = runtime_scaled(win_w, WIN_H, scale);
+        rt.update(|s, _| s.menu_min_width = Some(MIN_W));
+        step(&mut rt);
+
+        open_at(&mut rt, Point::new(at_x, 371.0), tall_model());
+        let menu = live(&rt, "m-menu").expect("menu surface");
+        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let bar = live(&rt, "m-scrollbar").expect("scrollbar");
+
+        let expected_right_anchor_min_x = win_w - MARGIN - MIN_W - 2.0;
+        assert!(
+            menu.rect[0] >= expected_right_anchor_min_x,
+            "scale {scale} ({win_w:.2}x{WIN_H}): right-edge menu double-flipped left to x={} (expected >= {expected_right_anchor_min_x:.2}, rect={:?})",
+            menu.rect[0],
+            menu.rect
+        );
+        assert!(
+            menu.rect[2] >= MIN_W - 0.5,
+            "scale {scale}: menu width must stay at least {MIN_W}, got {}",
+            menu.rect[2]
+        );
+        assert!(
+            menu.rect[0] >= MARGIN && menu.rect[0] + menu.rect[2] <= win_w - MARGIN + 0.5,
+            "scale {scale}: menu must stay inside horizontal margins, got {:?}",
+            menu.rect
+        );
+        assert!(
+            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
+            "scale {scale}: menu must show whole vertically ({} vs {})",
+            menu.rect[3],
+            rows.rect[3]
+        );
+        assert!(
+            menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
+            "scale {scale}: menu must stay inside vertical margins, got {:?}",
+            menu.rect
+        );
+        assert_eq!(bar.opacity, 0.0);
+
+        tap(&mut rt, "m-item-delete");
+        assert_eq!(rt.state.heard, ["delete Some(4)"]);
+    }
+}
+
+#[test]
+fn extreme_corner_and_retargeted_opens_land_on_first_frame() {
+    const WIN_W: f32 = 1200.0;
+    const WIN_H: f32 = 760.0;
+    const MARGIN: f32 = 8.0;
+    const MIN_W: f32 = 310.0;
+
+    let mut rt = runtime_sized(WIN_W, WIN_H);
+    rt.update(|s, _| s.menu_min_width = Some(MIN_W));
+    rt.frame(1.0 / 60.0);
+
+    for at in [Point::new(2.0, 2.0), Point::new(WIN_W - 2.0, WIN_H - 2.0)] {
+        rt.update(|s, _| {
+            s.menu
+                .open(MenuTarget::Entry(EntryId::new(4)), at, tall_model());
+        });
+        // Assert immediate single-frame placement without waiting multiple frames.
+        rt.frame(1.0 / 60.0);
+
+        let menu = live(&rt, "m-menu").expect("menu surface on frame 1");
+        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows on frame 1");
+        assert!(
+            menu.rect[2] >= MIN_W - 0.5,
+            "at {at:?} frame 1: full width preserved, got {:?}",
+            menu.rect
+        );
+        assert!(
+            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
+            "at {at:?} frame 1: full height shown ({} vs {})",
+            menu.rect[3],
+            rows.rect[3]
+        );
+        assert!(
+            menu.rect[0] >= MARGIN && menu.rect[0] + menu.rect[2] <= WIN_W - MARGIN + 0.5,
+            "at {at:?} frame 1: stays inside horizontal margins, got {:?}",
+            menu.rect
+        );
+        assert!(
+            menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
+            "at {at:?} frame 1: stays inside vertical margins, got {:?}",
+            menu.rect
+        );
+    }
+
+    // Immediate retarget from bottom-right corner to mid-window lands at the new point on frame 1.
+    let medium = MenuModel::new().section(Section::new(
+        (0..10).map(|i| Item::new(format!("row-{i}"), format!("Row {i}"))),
+    ));
+    rt.update(|s, _| {
+        s.menu.open(
+            MenuTarget::Entry(EntryId::new(4)),
+            Point::new(400.0, 111.0),
+            medium,
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let retargeted = live(&rt, "m-menu")
+        .expect("retargeted menu on frame 1")
+        .rect;
+    assert!(
+        (retargeted[0] - 400.0).abs() < 0.5 && (retargeted[1] - 111.0).abs() < 0.5,
+        "retargeted menu must land immediately at (400, 111) on frame 1, got {retargeted:?}"
+    );
 }
