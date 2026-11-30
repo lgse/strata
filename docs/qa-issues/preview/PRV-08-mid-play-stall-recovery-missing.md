@@ -1,7 +1,7 @@
 ---
 id: PRV-08
 title: "Mid-play stall and frozen audio-clock recovery (up to 3 restarts) is missing"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -50,3 +50,14 @@ In `main`, if an actively playing media stream stalls mid-playback (either due t
 3. On mid-play `Event::Failed` (when `self.first_frame && self.playing` and `stall_recoveries < MAX_STALL_RECOVERIES`), increment `stall_recoveries`, capture `self.position_us`, and call `self.restart_at(self.position_us)` instead of `self.fail(error)`.
 4. Add a stall watchdog check in `advance()` when `self.playing` and playhead has not advanced for the stall threshold, triggering the same capped restart-from-playhead path.
 5. Add unit tests injecting mid-play `Event::Failed` and frozen-clock ticks, asserting automatic recovery on attempts 1–3 and `StreamError::Fatal` on attempt 4.
+
+## Resolution
+
+Implemented mid-play stall and frozen-clock recovery in `crates/strata-app/src/preview/media/stream.rs`:
+
+- Added `MAX_STALL_RECOVERIES = 3`, `AUDIO_STUCK_TIMEOUT = 3.0` s, and `PROGRESS_TIMEOUT = media::FRAME_TIMEOUT` (8 s), along with audio-anchor, stuck-clock, last-progress, and per-generation decoded-frame tracking on `Stream`.
+- Routed mid-play `Event::Failed` (while actively playing after `first_frame` or during an active recovery, excluding `HELD_FOR_OPERATION`) through `Stream::recover`, capturing the playhead without resetting the strike counter, dropping any wedged `AudioOutput`, and restarting the decoder from `position_us` up to 3 consecutive times before failing fatally on the 4th failure. Initial startup failures before `first_frame` still fail immediately with zero retries.
+- Added `Stream::check_stall_watchdog` in `advance()` to detect a frozen audio clock (>3 s after the audio sink has anchored) or stalled playback progress (>8 s, bounding slow sink startup without false positives) and trigger the same capped recovery path.
+- Reset `stall_recoveries` only once healthy forward progress resumes (advancing audio clock or post-first-frame decoded video progress), and cleared recovery/watchdog state on user pause, seek, suspend, or stream completion.
+- Preserved `PlaybackState::Playing` while a mid-play recovery is restarting so Play/Pause can pause and cancel recovery cleanly.
+- Added deterministic unit tests in `crates/strata-app/src/preview/media/stream/tests.rs` (with `fixtures::failing_after` in `crates/strata-preview/src/sandbox/media/fixtures.rs`) covering initial startup failure, mid-play `Event::Failed` retries 1–3 and attempt-4 fatal failure, counter reset on healthy forward progress, slow-start tolerance and frozen-audio-clock retries 1–3 + attempt-4 fatal failure, and pause/seek state clearing during recovery.
