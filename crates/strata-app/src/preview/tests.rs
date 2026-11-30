@@ -22,6 +22,7 @@ mod document_media_colors;
 mod follow;
 mod held_operation;
 mod media;
+mod media_handoff;
 mod model;
 mod pdf;
 mod pdf_find;

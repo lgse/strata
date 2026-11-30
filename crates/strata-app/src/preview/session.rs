@@ -131,6 +131,9 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
     }
     app.preview.reload_on_tab_shown = false;
     cancel_focus_timer(app);
+    if app.preview.handed_off.as_ref() != Some(&entry.location) {
+        app.preview.handed_off = None;
+    }
     app.preview.click_opening = None;
     let was_open = app.preview.drawer.is_open();
     let already_showing = app
