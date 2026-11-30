@@ -14,7 +14,10 @@ use crate::{
     host::offscreen::Offscreen,
     listing::{Edit, Load},
     single,
-    test_support::{PATIENCE, send_key, view::hosted_in},
+    test_support::{
+        PATIENCE, send_key,
+        view::{field, hosted_in},
+    },
 };
 
 const MODULE: &str = "pointer::tests";
@@ -396,5 +399,198 @@ fn folder_navigation_and_listing_loss_stop_autoscroll_in_list() {
     navigation_stops_autoscroll_in(
         SingleMode::List,
         "folder_navigation_and_listing_loss_stop_autoscroll_in_list",
+    );
+}
+
+fn start_gliding(host: &mut Offscreen, mode: SingleMode) {
+    start_autoscroll(host, mode);
+    let vp = mode.pane(host.app()).collection().viewport();
+    host.runtime()
+        .pointer_move(vp.x + 2.0, vp.y + vp.h / 2.0 + 120.0);
+    for _ in 0..4 {
+        host.turn();
+        host.runtime().frame(1.0 / 60.0);
+    }
+    assert!(
+        mode.pane(host.app()).collection().scroll_offset() > 0.0,
+        "autoscroll moved the viewport before command in {}",
+        mode.mode()
+    );
+}
+
+fn assert_no_background_glide(host: &mut Offscreen, mode: SingleMode, context: &str) {
+    let before = mode.pane(host.app()).collection().scroll_offset();
+    for _ in 0..6 {
+        host.turn();
+        host.runtime().frame(1.0 / 60.0);
+    }
+    let after = mode.pane(host.app()).collection().scroll_offset();
+    assert!(
+        (after - before).abs() < 0.5,
+        "viewport kept gliding in {} after {context} ({before} -> {after})",
+        mode.mode()
+    );
+}
+
+fn has_key_prefix(tree: &Value, prefix: &str) -> bool {
+    if tree["key"].as_str().is_some_and(|k| k.starts_with(prefix)) {
+        return true;
+    }
+    let children = tree["children"].as_array().map_or(&[][..], Vec::as_slice);
+    children.iter().any(|child| has_key_prefix(child, prefix))
+}
+
+fn select_file(host: &mut Offscreen, path: &std::path::Path) {
+    let location = Location::local(path);
+    host.runtime().update(move |app: &mut App, tx| {
+        let id = crate::shell::id_of(app, &location);
+        let view = crate::shell::shown_view(app).expect("shown view");
+        (view.rows.select_only)(app, (0, id), tx);
+        crate::shell::publish(app);
+    });
+    idle(host);
+}
+
+fn commands_stop_autoscroll_cleanly_in(mode: SingleMode, name: &str) {
+    hosted_in(MODULE, mode.mode(), name, |mut host| {
+        let dir = make_many_files(80);
+        let first_file = dir.path().join("000.txt");
+        open_location_and_wait(&mut host, mode, dir.path(), 80);
+
+        // Ctrl+L stops gliding, unmounts autoscroll-shield, and focuses the location field.
+        start_gliding(&mut host, mode);
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Command('l'),
+                mods: Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            },
+        );
+        idle(&mut host);
+        assert_autoscroll_stopped(&host, mode, "Ctrl+L");
+        assert!(
+            field(&host).is_some_and(|(_, focused)| focused),
+            "location field took focus instead of trapping behind autoscroll-shield"
+        );
+        assert_no_background_glide(&mut host, mode, "Ctrl+L");
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert!(field(&host).is_none(), "Escape closed location field");
+
+        // F2 stops gliding, unmounts autoscroll-shield, and focuses the inline rename input.
+        select_file(&mut host, &first_file);
+        start_gliding(&mut host, mode);
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Function(2),
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert_autoscroll_stopped(&host, mode, "F2");
+        let renamed = host.run_until(PATIENCE, |host| {
+            field(host) == Some(("000.txt".to_owned(), true))
+        });
+        assert!(
+            renamed,
+            "rename editor took focus without trapping behind autoscroll-shield: {:?}",
+            field(&host)
+        );
+        idle(&mut host);
+        assert_no_background_glide(&mut host, mode, "F2");
+        send_key(
+            &mut host,
+            KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+        );
+        idle(&mut host);
+        assert!(field(&host).is_none(), "Escape cancelled rename editor");
+
+        assert_delete_shortcuts_stop_autoscroll(&mut host, mode, &first_file);
+    });
+}
+
+fn assert_delete_shortcuts_stop_autoscroll(
+    host: &mut Offscreen,
+    mode: SingleMode,
+    target: &std::path::Path,
+) {
+    // Shift+Delete opens the confirmation dialog (registered before Pointer) with shield gone.
+    select_file(host, target);
+    start_gliding(host, mode);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        },
+    );
+    idle(host);
+    assert_autoscroll_stopped(host, mode, "Shift+Delete");
+    assert!(
+        has_key_prefix(&host.tree(), "delete-confirm-"),
+        "delete confirmation modal opened cleanly without autoscroll-shield on top"
+    );
+    assert_no_background_glide(host, mode, "Shift+Delete");
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    assert!(
+        !has_key_prefix(&host.tree(), "delete-confirm-"),
+        "Escape dismissed delete confirmation dialog"
+    );
+    assert!(target.exists(), "cancelled Shift+Delete kept file intact");
+
+    // Plain Delete stops autoscroll immediately so nothing glides while trashing.
+    select_file(host, target);
+    start_gliding(host, mode);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    assert_autoscroll_stopped(host, mode, "Delete");
+    assert_no_background_glide(host, mode, "Delete");
+    let trashed = host.run_until(PATIENCE, |_| !target.exists());
+    assert!(trashed, "Delete moved selected file to Trash cleanly");
+}
+
+#[test]
+fn command_shortcuts_stop_autoscroll_without_focus_trap_in_icons() {
+    commands_stop_autoscroll_cleanly_in(
+        SingleMode::Icons,
+        "command_shortcuts_stop_autoscroll_without_focus_trap_in_icons",
+    );
+}
+
+#[test]
+fn command_shortcuts_stop_autoscroll_without_focus_trap_in_list() {
+    commands_stop_autoscroll_cleanly_in(
+        SingleMode::List,
+        "command_shortcuts_stop_autoscroll_without_focus_trap_in_list",
     );
 }

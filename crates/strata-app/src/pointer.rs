@@ -18,6 +18,8 @@ pub(crate) use marquee::leading_origin_drag;
 pub(crate) struct Pointer {
     origin: marquee::OriginState,
     label: String,
+    /// Frame clock where `poll` deferred autoscroll until this frame's queued input finishes.
+    deferred_drive: Option<u64>,
 }
 
 fn active_autoscroll(app: &App) -> &Autoscroll {
@@ -34,11 +36,12 @@ fn active_autoscroll(app: &App) -> &Autoscroll {
     app.columns.autoscroll()
 }
 
-fn stop_all_autoscroll(app: &mut App) {
-    app.columns.autoscroll().stop_gone(None);
-    app.icons.autoscroll().stop_gone(None);
-    app.list.autoscroll().stop_gone(None);
-    app.filter.pane.autoscroll().stop_gone(None);
+/// Stops any active autoscroll immediately and halts any running scroll glides.
+pub(crate) fn stop_autoscroll(app: &mut App, tx: &mut Tx) -> bool {
+    app.columns.autoscroll().stop_now(tx)
+        | app.icons.autoscroll().stop_now(tx)
+        | app.list.autoscroll().stop_now(tx)
+        | app.filter.pane.autoscroll().stop_now(tx)
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
@@ -63,21 +66,31 @@ impl Part for Pointer {
         Self {
             origin: marquee::OriginState::default(),
             label: tr("Autoscroll"),
+            deferred_drive: None,
         }
     }
 
     fn switched(app: &mut App, tx: &mut Tx) {
-        stop_all_autoscroll(app);
+        stop_autoscroll(app, tx);
         marquee::cancel(app, tx);
     }
 
     fn tab_hidden(app: &mut App, tx: &mut Tx) {
-        stop_all_autoscroll(app);
+        stop_autoscroll(app, tx);
         marquee::cancel(app, tx);
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let autoscroll = active_autoscroll(app).clone();
+        let stamp = clock.to_bits();
+        if tx.input_waiting() && app.pointer.deferred_drive != Some(stamp) {
+            if autoscroll.active() {
+                app.pointer.deferred_drive = Some(stamp);
+                tx.request_poll();
+            }
+            return false;
+        }
+        app.pointer.deferred_drive = None;
         autoscroll.drive(clock, app.look.animations, tx)
     }
 }
