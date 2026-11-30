@@ -117,6 +117,28 @@ pub(crate) fn classify(entry: &FileEntry) -> (Option<ThumbKey>, bool) {
     classify_with(entry, remote_mirror_path)
 }
 
+/// Already-cached in-memory thumbnail for `entry` and its pixel dimensions, without queueing work.
+pub(crate) fn cached(app: &crate::App, entry: &FileEntry) -> Option<(rune::Pixels, [u32; 2])> {
+    let store = crate::shell::thumbnails(app);
+    // Listings keep a row's initial `ThumbKey` across metadata refills (`Row::keep_key_of`),
+    // so check active views' rows before falling back to recomputing the key from `entry`.
+    if let Some(id) = crate::shell::known_id(app, &entry.location) {
+        let view_keys = [
+            app.filter.pane.thumbnail_of(id),
+            app.columns.thumbnail_of(id),
+            app.list.single.pane.thumbnail_of(id),
+            app.icons.single.pane.thumbnail_of(id),
+        ];
+        for key in view_keys.into_iter().flatten() {
+            if let Some(ready) = store.ready_pixels(key) {
+                return Some(ready);
+            }
+        }
+    }
+    let (key, _) = classify(entry);
+    store.ready_pixels(key?)
+}
+
 fn classify_with(
     entry: &FileEntry,
     mirror: impl FnOnce(&str) -> Option<PathBuf>,

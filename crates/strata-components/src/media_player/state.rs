@@ -90,6 +90,7 @@ pub(crate) struct Shown {
     playback: PlaybackState,
     seekable: bool,
     stand_in: bool,
+    poster: bool,
     ambient: bool,
     cover: Option<u32>,
     bubble: Option<(Option<u32>, u64, Option<usize>)>,
@@ -319,6 +320,7 @@ impl MediaState {
     pub fn set_error(&mut self, error: Option<MediaError>) {
         if error.is_some() {
             self.clear_ambient();
+            self.poster = None;
         }
         self.error = error;
     }
@@ -534,6 +536,7 @@ impl MediaState {
                 self.stand_in = if motion {
                     StandIn::Fading(now)
                 } else {
+                    self.poster = None;
                     StandIn::Gone
                 };
                 if self.clip.kind == MediaKind::Video && !self.asked_storyboard {
@@ -545,6 +548,7 @@ impl MediaState {
                 let t = (now - since) / STAND_IN_FADE;
                 if t >= 1.0 || !motion {
                     self.stand_in = StandIn::Gone;
+                    self.poster = None;
                 }
                 self.live.stand_in.set((1.0 - t).clamp(0.0, 1.0) as f32);
             }
@@ -954,15 +958,15 @@ impl MediaState {
 
     // What the view reads.
 
-    pub(crate) fn poster(&self) -> Option<&Pixels> {
+    pub fn poster(&self) -> Option<&Pixels> {
         self.poster.as_ref()
     }
 
-    pub(crate) fn aspect(&self) -> Option<f32> {
+    pub fn aspect(&self) -> Option<f32> {
         self.aspect
     }
 
-    pub(crate) fn stand_in_shown(&self) -> bool {
+    pub fn stand_in_shown(&self) -> bool {
         self.stand_in != StandIn::Gone
     }
 
@@ -1015,6 +1019,7 @@ impl MediaState {
             playback: self.playback,
             seekable: self.seekable(),
             stand_in: self.stand_in_shown(),
+            poster: self.poster.is_some(),
             ambient: self.ambient_shown(),
             cover: self.cover().map(|(i, _)| i),
             bubble: self.bubble().map(|(c, t, ch)| {

@@ -117,6 +117,21 @@ impl Listings {
         (0..self.columns.len()).any(|depth| self.shown(depth).is_some_and(|c| !c.is_empty()))
     }
 
+    pub(super) fn thumbnail_of(
+        &self,
+        id: EntryId,
+    ) -> Option<strata_components::contract::ThumbKey> {
+        self.hits
+            .as_ref()
+            .and_then(|(_, col)| col.thumbnail_of(id))
+            .or_else(|| {
+                self.columns
+                    .iter()
+                    .rev()
+                    .find_map(|col| col.thumbnail_of(id))
+            })
+    }
+
     pub(super) fn watch_spinners(&mut self, clock: f64, tx: &mut Tx) -> bool {
         self.spinners
             .resize_with(self.columns.len(), SpinnerDelay::default);

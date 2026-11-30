@@ -153,6 +153,20 @@ impl Pane {
         self.columns.get(self.shown?)
     }
 
+    pub(crate) fn thumbnail_of(
+        &self,
+        id: EntryId,
+    ) -> Option<strata_components::contract::ThumbKey> {
+        self.listing()
+            .and_then(|col| col.thumbnail_of(id))
+            .or_else(|| {
+                self.columns
+                    .iter()
+                    .rev()
+                    .find_map(|col| col.thumbnail_of(id))
+            })
+    }
+
     #[cfg(feature = "qa")]
     pub(crate) fn presented(&self) -> handover::Presented<'_> {
         let shown = self.shown.and_then(|depth| {

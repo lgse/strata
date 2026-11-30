@@ -375,6 +375,17 @@ impl ThumbnailStore {
         }
     }
 
+    /// The ready image for `key` and its pixel dimensions, without allocating an entry or queueing work.
+    pub fn ready_pixels(&self, key: ThumbKey) -> Option<(Pixels, [u32; 2])> {
+        let inner = self.inner.borrow();
+        if !inner.enabled {
+            return None;
+        }
+        let entry = inner.entries.get(&key)?;
+        let held = entry.held?;
+        Some((entry.thumb.pixels.clone(), [held.width, held.height]))
+    }
+
     /// A memo version for a part that draws `key`'s handles.
     pub fn version(&self, key: ThumbKey) -> u64 {
         let mut inner = self.inner.borrow_mut();

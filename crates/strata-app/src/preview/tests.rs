@@ -30,6 +30,7 @@ mod media_drag;
 mod media_failure;
 mod media_handoff;
 mod media_keys;
+mod media_poster;
 mod media_promotion;
 mod media_tenxer;
 mod model;

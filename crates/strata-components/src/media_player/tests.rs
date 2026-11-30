@@ -1430,3 +1430,102 @@ fn animation_frame_drags_out_and_audio_surface_does_not() {
         "dragging audio view must not initiate a file drag"
     );
 }
+
+#[test]
+fn stand_in_poster_clears_when_first_frame_settles_or_decode_fails() {
+    let mut rt = host::mount();
+    rt.state.look.animations = true;
+    let poster = rune::Pixels::new();
+    poster.set(32, 18, vec![90; 32 * 18 * 4]);
+    rt.state
+        .media
+        .set_poster(Some(poster.clone()), Some(32.0 / 18.0));
+    rt.invalidate();
+    rt.frame(host::DT);
+
+    assert!(rt.state.media.stand_in_shown());
+    assert_eq!(
+        rt.state.media.poster().map(rune::Pixels::signature),
+        Some(poster.signature())
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("media-stand-in")),
+        "stand-in element is mounted before first frame"
+    );
+
+    // First decoded frame begins the 150 ms fade; poster stays intact during the fade.
+    rt.state.media.set_frame(Some([64, 36]));
+    rt.frame(host::DT);
+    assert!(
+        rt.state.media.stand_in_shown(),
+        "motion keeps stand-in mounted while fading"
+    );
+    assert!(
+        rt.state.media.poster().is_some(),
+        "poster remains mounted during fade-out"
+    );
+
+    // Advancing past STAND_IN_FADE retires the stand-in and clears the poster.
+    for _ in 0..15 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.stand_in_shown());
+    assert!(
+        rt.state.media.poster().is_none(),
+        "poster is cleared once stand-in finishes fading"
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("media-stand-in")),
+        "stand-in unmounts once fade settles"
+    );
+
+    // Under reduced motion, first frame clears the poster immediately without fading.
+    rt.state.look.animations = false;
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "reduced.mp4".into(),
+        ..Clip::default()
+    });
+    rt.state
+        .media
+        .set_poster(Some(poster.clone()), Some(32.0 / 18.0));
+    rt.invalidate();
+    rt.frame(host::DT);
+    assert!(rt.state.media.poster().is_some());
+
+    rt.state.media.set_frame(Some([64, 36]));
+    rt.frame(host::DT);
+    assert!(
+        !rt.state.media.stand_in_shown(),
+        "reduced motion retires stand-in on the first frame"
+    );
+    assert!(
+        rt.state.media.poster().is_none(),
+        "reduced motion clears poster immediately"
+    );
+
+    // Setting an error before frame 1 arrives clears any stand-in poster.
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "broken.mp4".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_poster(Some(poster), Some(32.0 / 18.0));
+    rt.invalidate();
+    rt.frame(host::DT);
+    assert!(rt.state.media.poster().is_some());
+
+    rt.state.media.set_error(Some(MediaError {
+        title: "Preview unavailable".into(),
+        detail: "Decode failed".into(),
+    }));
+    rt.frame(host::DT);
+    assert!(
+        rt.state.media.poster().is_none(),
+        "error clears stand-in poster so broken videos do not hold a stale thumbnail"
+    );
+}

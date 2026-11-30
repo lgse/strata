@@ -757,6 +757,10 @@ impl Column {
             .and_then(|position| self.rows.get(position))
     }
 
+    pub(crate) fn thumbnail_of(&self, id: EntryId) -> Option<ThumbKey> {
+        self.row_of(id).and_then(|row| row.thumbnail)
+    }
+
     /// The name rendered for entry `id`, honouring any optimistic pending rename.
     pub(crate) fn displayed_name_of(&self, id: EntryId) -> Option<&str> {
         let row = self.row_of(id)?;

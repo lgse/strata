@@ -73,6 +73,55 @@ fn sine_pcm(byte_len: usize, frequency_hz: f32, sample_index: &mut u64) -> Vec<u
     out
 }
 
+/// Holds `Prepared` and all frames until `release` signals (or drops), allowing tests to
+/// observe the pre-first-frame stand-in state deterministically before releasing frame 1.
+pub fn gated_stream(header: Header, release: mpsc::Receiver<()>) -> Result<Session, String> {
+    let slot = WorkerSlot::acquire().ok_or("Media previews are busy (four active players)")?;
+    let slot = Arc::new(slot);
+    let worker_slot = slot.clone();
+    let cancellation = Cancellation::default();
+    let cancelled = cancellation.clone();
+    let (sender, receiver) = mpsc::sync_channel(QUEUED_PACKETS);
+    let worker = thread::spawn(move || {
+        let _slot = worker_slot;
+        loop {
+            if cancelled.is_cancelled() {
+                return;
+            }
+            match release.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(()) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        if send(&sender, Event::Prepared(header), &cancelled).is_err() {
+            return;
+        }
+        let end_tick = header.ticks();
+        for tick in header.start_tick..end_tick {
+            let frame = Frame {
+                tick,
+                pixels: vec![(tick % 255) as u8; header.video_bytes()],
+                samples: vec![0; crate::media::audio_bytes(header, tick)],
+            };
+            if send(&sender, Event::Packet(Packet::Frame(frame)), &cancelled).is_err() {
+                return;
+            }
+        }
+        let _sent = send(
+            &sender,
+            Event::Packet(Packet::End(header.duration_us)),
+            &cancelled,
+        );
+    });
+    Ok(Session {
+        cancellation,
+        receiver,
+        worker,
+        _slot: slot,
+    })
+}
+
 pub fn failing_stream() -> Result<Session, String> {
     let slot = WorkerSlot::acquire().ok_or("Media previews are busy (four active players)")?;
     let slot = Arc::new(slot);

@@ -51,6 +51,8 @@ pub(in crate::preview) use peaks::{
     MockPeaks, START as START_PEAKS, clear_cache as clear_peaks_cache,
 };
 #[cfg(test)]
+pub(in crate::preview) use positions::{forget as forget_position, remember as remember_position};
+#[cfg(test)]
 pub(in crate::preview) use storyboard::{
     MockStoryboard, START as START_STORYBOARD, clear_cache as clear_storyboard_cache,
 };
@@ -246,6 +248,7 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         resume_on_unsuspend,
     };
     viewer.restore_cached_background(tx);
+    viewer.populate_poster(app);
     viewer.load_audio_details(later, app.window.image_cache().cloned(), tx);
     let (position, previous, next) = place(app, family, &viewer.entry.location);
     viewer.state.set_listing(position, previous, next);
@@ -525,6 +528,21 @@ fn apply_levels(state: &mut MediaState, start: u32, levels: &[u8]) {
     );
 }
 
+fn aspect_of(width: u32, height: u32) -> Option<f32> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let aspect = width as f32 / height as f32;
+    aspect.is_finite().then_some(aspect)
+}
+
+fn entry_aspect(entry: &FileEntry) -> Option<f32> {
+    match entry.image_dimensions {
+        strata_core::model::MetadataValue::Known((width, height)) => aspect_of(width, height),
+        _ => None,
+    }
+}
+
 fn shown(app: &mut App, viewer: u64) -> Option<&mut MediaViewer> {
     match &mut app.preview.viewer {
         Viewer::Media(media) if media.id == viewer => Some(media),
@@ -546,6 +564,38 @@ impl MediaViewer {
         {
             self.state.set_storyboard(Some(board));
             self.storyboard_done = complete;
+        }
+    }
+
+    fn populate_poster(&mut self, app: &App) {
+        if self.family != Some(Family::Video) {
+            return;
+        }
+        let resume_cell = self
+            .stream
+            .as_ref()
+            .and_then(|stream| positions::resume(&stream.source().path))
+            .and_then(|position_us| {
+                let board = self.state.storyboard()?;
+                let (_, cell) = board.nearest(Duration::from_micros(position_us))?;
+                let [width, height] = board.sheet().cell;
+                let (pw, ph) = cell.size();
+                let aspect = aspect_of(pw, ph)
+                    .or_else(|| aspect_of(width, height))
+                    .or_else(|| entry_aspect(&self.entry));
+                Some((cell.clone(), aspect))
+            });
+        if let Some((poster, aspect)) = resume_cell {
+            self.state.set_poster(Some(poster), aspect);
+            return;
+        }
+        if let Some((poster, [width, height])) = crate::thumbnails::cached(app, &self.entry) {
+            let aspect = aspect_of(width, height).or_else(|| entry_aspect(&self.entry));
+            self.state.set_poster(Some(poster), aspect);
+            return;
+        }
+        if let Some(aspect) = entry_aspect(&self.entry) {
+            self.state.set_poster(None, Some(aspect));
         }
     }
 

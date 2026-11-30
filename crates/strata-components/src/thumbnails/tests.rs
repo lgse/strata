@@ -1501,3 +1501,47 @@ fn emoji_glyph_qualifies_only_text_default_emoji() {
         }
     }
 }
+
+#[test]
+fn ready_pixels_reads_only_ready_images_without_allocating_or_skipping() {
+    let mut store = ThumbnailStore::new(Settings::default());
+    let src = source(1, &[]);
+    let k = key(0);
+
+    assert!(store.ready_pixels(k).is_none());
+    assert_eq!(store.stats().entries, 0, "unseen key must not allocate");
+    assert!(
+        !store.take_skipped(),
+        "ready_pixels must not mark virtualized skipped state"
+    );
+
+    let viewer = store.viewer();
+    store.sync(viewer, &src, Viewport::new(0..1, Step::new(16)));
+    let req = store.pop(0.0).expect("requested ticket");
+    assert!(
+        store.ready_pixels(k).is_none(),
+        "in-flight request has no ready pixels yet"
+    );
+
+    assert_eq!(
+        store.complete(
+            req.ticket,
+            Outcome::Ready {
+                width: 16,
+                height: 9,
+                rgba: vec![200; 16 * 9 * 4],
+            },
+            0.0,
+        ),
+        Landed::Visible
+    );
+    let (pixels, dims) = store.ready_pixels(k).expect("ready thumbnail pixels");
+    assert_eq!(dims, [16, 9]);
+    assert_eq!(pixels.size(), (16, 9));
+
+    store.set_enabled(false);
+    assert!(
+        store.ready_pixels(k).is_none(),
+        "disabled thumbnails must not return cached pixels"
+    );
+}

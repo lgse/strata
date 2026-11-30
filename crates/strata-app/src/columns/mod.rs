@@ -240,6 +240,13 @@ impl Columns {
         None
     }
 
+    pub(crate) fn thumbnail_of(
+        &self,
+        id: EntryId,
+    ) -> Option<strata_components::contract::ThumbKey> {
+        self.listings.thumbnail_of(id)
+    }
+
     /// The scroll viewport path of each open column's listing, leading column first.
     pub(crate) fn listing_viewports(&self) -> Vec<String> {
         (0..self.state.len())

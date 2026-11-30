@@ -996,7 +996,6 @@ pub(crate) fn id_of(app: &App, location: &Location) -> EntryId {
 }
 
 /// The id the entry at `location` has been given, if any, without issuing one.
-#[cfg(feature = "qa")]
 pub(crate) fn known_id(app: &App, location: &Location) -> Option<EntryId> {
     app.window.ids.known(location)
 }
