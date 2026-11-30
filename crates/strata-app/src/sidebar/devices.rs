@@ -122,15 +122,20 @@ impl Devices {
 
     pub(super) fn dress(&mut self, labels: &Labels) {
         let mut live_ids = Vec::new();
-        let mut shown: Vec<Device> = self
-            .seen
-            .iter()
-            .flatten()
-            .map(|seen| {
+        let mut shown = Vec::new();
+        let mut has_live_group = false;
+        for group in &self.seen {
+            if group.is_empty() {
+                continue;
+            }
+            for (index, seen) in group.iter().enumerate() {
                 live_ids.push(seen.ids.clone());
-                device(seen, labels, release::is_pending(&seen.ids))
-            })
-            .collect();
+                let row = device(seen, labels, release::is_pending(&seen.ids))
+                    .divider_before(has_live_group && index == 0);
+                shown.push(row);
+            }
+            has_live_group = true;
+        }
         shown.extend(
             unmatched_pending(&live_ids)
                 .into_iter()
