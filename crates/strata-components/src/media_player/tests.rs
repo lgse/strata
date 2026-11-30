@@ -1054,3 +1054,97 @@ fn animation_clips_use_scale_down_while_videos_keep_fit() {
         "small video fits the pane above 100%, got {small_video_level}"
     );
 }
+
+#[test]
+fn video_chapters_sort_mount_ticks_after_zero_and_omit_empty_bubble_titles() {
+    let mut rt = host::mount();
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "clip.mp4".into(),
+        ..Clip::default()
+    });
+    rt.state.media.set_frame(Some([640, 360]));
+    rt.invalidate();
+    for _ in 0..10 {
+        rt.frame(host::DT);
+    }
+    let has_ticks = |rt: &rune::Runtime<host::Host>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("media-chapters"))
+    };
+    let bubble_text = |rt: &rune::Runtime<host::Host>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("media-bubble-time"))
+            .and_then(|e| e.text)
+    };
+
+    assert!(!has_ticks(&rt), "no chapter ticks before chapters arrive");
+
+    // A chapter at 0s titles the start segment without drawing a tick at the left edge.
+    rt.state.media.set_chapters(vec![Chapter {
+        start: Duration::ZERO,
+        title: "Opening".into(),
+    }]);
+    rt.frame(host::DT);
+    assert!(
+        !has_ticks(&rt),
+        "a chapter starting at zero draws no timeline tick"
+    );
+
+    // Out-of-order chapters with an untitled middle segment sort and mount ticks.
+    rt.state.media.set_chapters(vec![
+        Chapter {
+            start: secs(75),
+            title: "Finale".into(),
+        },
+        Chapter {
+            start: Duration::ZERO,
+            title: "Opening".into(),
+        },
+        Chapter {
+            start: secs(30),
+            title: String::new(),
+        },
+    ]);
+    assert!(
+        rt.state.media.stale(),
+        "set_chapters marks state stale for rebuild"
+    );
+    rt.frame(host::DT);
+    assert!(has_ticks(&rt), "chapters after 0s mount timeline ticks");
+
+    let timeline = host::rect(&rt, "media-timeline");
+    let y = timeline[1] + timeline[3] / 2.0;
+
+    // Hover in Opening (10s).
+    rt.pointer_move(timeline[0] + timeline[2] * 0.10, y);
+    rt.frame(host::DT);
+    assert_eq!(bubble_text(&rt).as_deref(), Some("0:10 · Opening"));
+
+    // Hover in the untitled middle chapter (50s): plain timestamp, no trailing separator.
+    rt.pointer_move(timeline[0] + timeline[2] * 0.50, y);
+    rt.frame(host::DT);
+    assert_eq!(bubble_text(&rt).as_deref(), Some("0:50"));
+
+    // Hover in Finale (80s).
+    rt.pointer_move(timeline[0] + timeline[2] * 0.80, y);
+    rt.frame(host::DT);
+    assert_eq!(bubble_text(&rt).as_deref(), Some("1:20 · Finale"));
+
+    // Switching clips clears chapters and removes the ticks element.
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "next.mp4".into(),
+        ..Clip::default()
+    });
+    assert!(
+        rt.state.media.stale(),
+        "set_clip marks state stale when clearing chapters"
+    );
+    rt.invalidate();
+    rt.frame(host::DT);
+    assert!(rt.state.media.chapters().is_empty());
+    assert!(!has_ticks(&rt));
+}

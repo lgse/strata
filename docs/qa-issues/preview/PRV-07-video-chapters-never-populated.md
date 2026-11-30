@@ -1,7 +1,7 @@
 ---
 id: PRV-07
 title: "Video chapters are never populated in the timeline or hover bubble"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -49,3 +49,10 @@ Multi-chapter video files (such as `.mkv` or `.mp4` with chapter metadata) displ
 1. Extend the details payload returned by `crates/strata-app/src/preview/media/details.rs` to carry `chapters: Vec<Chapter>` mapped from `metadata.chapters` (converting start times and titles into `strata_components::media_player::Chapter`).
 2. In `crates/strata-app/src/preview/media/mod.rs` (when details arrive in `detailed`), call `media.state.set_chapters(chapters)`.
 3. Add a unit/offscreen test feeding a multi-chapter `MediaMetadata` JSON payload into `details` and asserting `media.state` populates chapters and renders ticks/titles in the timeline hover bubble.
+
+## Resolution
+
+- Extended `crates/strata-app/src/preview/media/details.rs` so the video metadata probe maps `MediaMetadata.chapters` into sorted `strata_components::media_player::Chapter` entries (safely converting timestamps with `Duration::try_from_secs_f64`) and returns them alongside `Details`.
+- Wired `crates/strata-app/src/preview/media/mod.rs` (`detailed`) to call `media.state.set_chapters(probed.chapters)` when probe results arrive.
+- Aligned `strata-components` (`media_player`) chapter rendering with `main`: sorted chapters on `MediaState::set_chapters` with generation tracking for rebuild detection, skipped tick marks at `start == 0` in the timeline so ticks mark chapter boundaries after the beginning, and omitted the `· ` separator in the hover bubble for untitled chapters.
+- Added unit tests in `crates/strata-app/src/preview/media/details/tests.rs`, component tests in `crates/strata-components/src/media_player/tests.rs`, and an end-to-end offscreen preview test in `crates/strata-app/src/preview/tests/media.rs`.

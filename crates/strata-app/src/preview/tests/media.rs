@@ -37,9 +37,9 @@ use crate::{
     host::offscreen::Offscreen,
     preview::{
         media::{
-            MEDIA_KEY, MockPeaks, MockStoryboard, PARSE_AUDIO_DETAILS, START_DECODER, START_PEAKS,
-            START_STORYBOARD, clear_audio_details_cache, clear_peaks_cache, clear_storyboard_cache,
-            deliver_peaks,
+            MEDIA_KEY, MockPeaks, MockStoryboard, PARSE_AUDIO_DETAILS, PARSE_VIDEO_DETAILS,
+            START_DECODER, START_PEAKS, START_STORYBOARD, clear_audio_details_cache,
+            clear_peaks_cache, clear_storyboard_cache, deliver_peaks,
         },
         session,
     },
@@ -1689,6 +1689,171 @@ fn busy_error_defers_while_suspended_and_updates_when_retry_turns_fatal() {
                         .is_some_and(|e| e.detail.contains("Unsupported video codec"))
                 },
                 "fatal error replaces stale busy error on retry",
+            );
+        },
+    );
+}
+
+struct VideoDetailsHook;
+
+impl VideoDetailsHook {
+    fn install(
+        hook: impl Fn(
+            &Path,
+            strata_preview::sandbox::ParseOperation,
+            &strata_preview::sandbox::Cancellation,
+        ) -> Option<Vec<u8>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        PARSE_VIDEO_DETAILS.replace(Some(Arc::new(hook)));
+        Self
+    }
+}
+
+impl Drop for VideoDetailsHook {
+    fn drop(&mut self) {
+        PARSE_VIDEO_DETAILS.replace(None);
+    }
+}
+
+#[test]
+fn video_details_populates_timeline_chapters_hover_bubble_and_resets_on_switch() {
+    use strata_components::media_player::{Chapter, Details};
+    use strata_preview::sandbox::ParseOperation;
+
+    hosted(
+        MODULE,
+        "media::video_details_populates_timeline_chapters_hover_bubble_and_resets_on_switch",
+        |mut host| {
+            decode_with(ten_seconds);
+            let _hook = VideoDetailsHook::install(|path, op, _| {
+                if op != ParseOperation::MediaMetadata {
+                    return None;
+                }
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name == "alpha.mp4" {
+                    Some(
+                        br#"{
+                            "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1280, "height": 720}],
+                            "chapters": [
+                                {"start_time": "7", "end_time": "10", "tags": {"title": "Finale"}},
+                                {"start_time": "0", "end_time": "4", "tags": {"title": "Intro"}},
+                                {"start_time": "4", "end_time": "7"}
+                            ],
+                            "format": {"duration": "10"}
+                        }"#
+                        .to_vec(),
+                    )
+                } else {
+                    Some(
+                        br#"{
+                            "streams": [{"codec_type": "video", "codec_name": "h264", "width": 1280, "height": 720}],
+                            "chapters": [],
+                            "format": {"duration": "10"}
+                        }"#
+                        .to_vec(),
+                    )
+                }
+            });
+
+            let files = [("alpha.mp4", MP4), ("beta.mp4", MP4)];
+            let (provider, folder) = open(&mut host, &files, "alpha.mp4", "video/mp4");
+            shows(
+                &mut host,
+                |s| {
+                    s.has_frame()
+                        && s.duration() == Some(Duration::from_secs(10))
+                        && matches!(s.details(), Details::Ready(_))
+                },
+                "alpha frame, duration, and video details ready",
+            );
+            assert_eq!(
+                state(&host).map(MediaState::chapters),
+                Some(
+                    [
+                        Chapter {
+                            start: Duration::ZERO,
+                            title: "Intro".into(),
+                        },
+                        Chapter {
+                            start: Duration::from_secs(4),
+                            title: String::new(),
+                        },
+                        Chapter {
+                            start: Duration::from_secs(7),
+                            title: "Finale".into(),
+                        },
+                    ]
+                    .as_slice()
+                )
+            );
+            while host.turn() {}
+
+            let has_chapters = |host: &mut Offscreen| {
+                host.runtime()
+                    .elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("preview-media-chapters"))
+            };
+            let bubble_text = |host: &mut Offscreen| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("preview-media-bubble-time"))
+                    .and_then(|e| e.text)
+            };
+            assert!(
+                has_chapters(&mut host),
+                "chapter ticks mount on the video timeline"
+            );
+
+            let timeline = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("preview-media-timeline"))
+                .expect("timeline element")
+                .rect;
+            let y = timeline[1] + timeline[3] / 2.0;
+
+            host.runtime()
+                .pointer_move(timeline[0] + timeline[2] * 0.2, y);
+            while host.turn() {}
+            assert_eq!(bubble_text(&mut host).as_deref(), Some("0:02 · Intro"));
+
+            host.runtime()
+                .pointer_move(timeline[0] + timeline[2] * 0.5, y);
+            while host.turn() {}
+            assert_eq!(bubble_text(&mut host).as_deref(), Some("0:05"));
+
+            host.runtime()
+                .pointer_move(timeline[0] + timeline[2] * 0.8, y);
+            while host.turn() {}
+            assert_eq!(bubble_text(&mut host).as_deref(), Some("0:08 · Finale"));
+
+            // Stepping to a chapterless video clears chapters and removes timeline ticks.
+            let next = Mods {
+                shift: true,
+                ..ctrl_alt()
+            };
+            press(&mut host, Key::Text(">".to_owned()), next);
+            provider.wait_for(&mut host, 1);
+            provider.answer_as(1, "video/mp4", sandboxed(folder.path().join("beta.mp4")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "beta.mp4" && matches!(s.details(), Details::Ready(_)),
+                "beta video details ready",
+            );
+            while host.turn() {}
+            assert!(
+                state(&host).is_some_and(|s| s.chapters().is_empty()),
+                "chapters reset when switching to a video without chapters"
+            );
+            assert!(
+                !has_chapters(&mut host),
+                "timeline chapter ticks clear on chapterless video"
             );
         },
     );
