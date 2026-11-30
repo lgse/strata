@@ -40,6 +40,21 @@ fn overlay_mounted(host: &Offscreen) -> bool {
         .any(|el| !el.exiting && el.key.as_deref() == Some(OVERLAY_KEY))
 }
 
+fn splash_card(host: &Offscreen) -> Option<rune::ElementInfo> {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(plasma_splash::SPLASH_CARD_KEY))
+}
+
+fn assert_full_opacity(card: &rune::ElementInfo, context: &str) {
+    assert!(
+        (card.opacity - 1.0).abs() < 1e-4 && (card.layer_opacity - 1.0).abs() < 1e-4,
+        "{context}: static splash card must render at full opacity (opacity={}, layer_opacity={})",
+        card.opacity,
+        card.layer_opacity,
+    );
+}
+
 fn open_and_focus(host: &mut Offscreen) -> tempfile::TempDir {
     let folder = folder_of(&["alpha.txt", "beta.txt", "gamma.txt"]);
     host.app().open(Location::local(folder.path()));
@@ -129,40 +144,188 @@ fn starting_already_in_tenxer_mode_does_not_trigger_activation_fx() {
     );
 }
 
+#[derive(Clone, Copy, Debug)]
+enum StaticMotionMode {
+    AnimationsDisabled,
+    SystemReducedMotion,
+}
+
+fn assert_static_splash_lifecycle(test_name: &str, mode: StaticMotionMode) {
+    hosted(MODULE, test_name, |mut host| {
+        let _folder = open_and_focus(&mut host);
+
+        match mode {
+            StaticMotionMode::AnimationsDisabled => {
+                host.runtime().update(|app, _| {
+                    shell::disable_animations(app);
+                });
+                idle(&mut host);
+            }
+            StaticMotionMode::SystemReducedMotion => {
+                host.runtime().set_system_reduced_motion(true);
+                idle(&mut host);
+            }
+        }
+        assert!(!host.app().look.animations);
+
+        // Toggling 10xer mode ON mounts the static splash card at full opacity with zero shader
+        // layers and schedules a single wake for the 1.5 s static duration (no 60 fps spin).
+        toggle_tenxer(&mut host);
+        assert!(shell::preferences(host.app()).tenxer_mode);
+        assert!(is_active(host.app()));
+        assert!(overlay_mounted(&host));
+        let overlay = host
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some(OVERLAY_KEY))
+            .expect("static overlay element");
+        assert!(overlay.inert, "static splash overlay must be inert");
+        let card = splash_card(&host).expect("static splash card must mount on enable");
+        assert_full_opacity(&card, "on enable");
+        assert!(
+            active_fx_slots(&mut host).is_empty(),
+            "static splash must emit zero plasma/electric shader slots"
+        );
+        let wake = host
+            .runtime_ref()
+            .wake_deadline()
+            .expect("static splash must schedule a dismissal wake");
+        let remaining = wake - host.runtime_ref().clock;
+        assert!(
+            remaining > FRAME_STEP_SECS * 10.0 && remaining <= STATIC_DURATION_SECS + 0.05,
+            "static splash must schedule a single ~1.5 s wake instead of 60 fps ticks (got {remaining:.4}s)"
+        );
+
+        // Stepping 0.5 s mid-display does not spin animations, keeps the card at full opacity
+        // with zero shader slots, and keeps targeting the exact same 1.5 s dismissal deadline.
+        let step = (remaining * 0.4).min(0.5);
+        let animating = host.runtime().frame(step);
+        assert!(!animating, "static splash must not spin animation frames");
+        assert!(is_active(host.app()));
+        let mid_card = splash_card(&host).expect("static splash card stays mounted mid-display");
+        assert_full_opacity(&mid_card, "mid-display");
+        assert!(active_fx_slots(&mut host).is_empty());
+        let mid_wake = host
+            .runtime_ref()
+            .wake_deadline()
+            .expect("remaining dismissal wake");
+        assert!(
+            (mid_wake - wake).abs() < 1e-4,
+            "static splash must keep targeting the original 1.5 s deadline (initial={wake:.4}, mid={mid_wake:.4})"
+        );
+
+        // Still mounted just before 1.5 s, then unmounts cleanly and releases Pixels after 1.5 s.
+        let before_end = (mid_wake - host.runtime_ref().clock - 0.05).max(0.0);
+        if before_end > 0.0 {
+            assert!(!host.runtime().frame(before_end));
+            assert!(is_active(host.app()));
+            let late_card = splash_card(&host).expect("static splash still mounted before 1.5 s");
+            assert_full_opacity(&late_card, "just before dismissal");
+        }
+        host.runtime().frame(0.10);
+        assert!(
+            !is_active(host.app()),
+            "static splash must finish after {STATIC_DURATION_SECS} s"
+        );
+        assert!(!overlay_mounted(&host));
+        assert!(splash_card(&host).is_none());
+        assert!(
+            host.app().tenxer_fx.splash_pixels.is_none(),
+            "completed static splash must release its Pixels handle"
+        );
+        assert!(active_fx_slots(&mut host).is_empty());
+
+        // Toggling 10xer mode OFF mid-display cancels and unmounts the static splash immediately.
+        toggle_tenxer(&mut host);
+        assert!(!shell::preferences(host.app()).tenxer_mode);
+        toggle_tenxer(&mut host);
+        assert!(is_active(host.app()));
+        assert!(splash_card(&host).is_some());
+        host.runtime().frame(0.2);
+        assert!(is_active(host.app()));
+        toggle_tenxer(&mut host);
+        assert!(!shell::preferences(host.app()).tenxer_mode);
+        assert!(!is_active(host.app()));
+        assert!(!overlay_mounted(&host));
+        assert!(splash_card(&host).is_none());
+        assert!(host.app().tenxer_fx.splash_pixels.is_none());
+
+        // Even if look.animations is overridden on, Cx reduced motion still holds the static path.
+        if matches!(mode, StaticMotionMode::SystemReducedMotion) {
+            shell::set_animations_allowed(host.app_mut(), true);
+            idle(&mut host);
+            assert!(host.app().look.animations);
+            toggle_tenxer(&mut host);
+            assert!(is_active(host.app()));
+            let card = splash_card(&host).expect("reduced motion mounts static card");
+            assert_full_opacity(&card, "reduced motion with look.animations override");
+            assert!(active_fx_slots(&mut host).is_empty());
+            let wake = host
+                .runtime_ref()
+                .wake_deadline()
+                .expect("reduced motion static wake");
+            let rem = wake - host.runtime_ref().clock;
+            assert!(
+                rem > FRAME_STEP_SECS * 10.0 && rem <= STATIC_DURATION_SECS + 0.05,
+                "reduced motion static splash must not spin 60 fps ticks (got {rem:.4}s)"
+            );
+            toggle_tenxer(&mut host);
+            assert!(!is_active(host.app()));
+            assert!(splash_card(&host).is_none());
+        }
+    });
+}
+
 #[test]
-fn disabled_animations_mount_no_fx_overlay_and_cancel_active_splash() {
+fn disabled_animations_show_static_splash_without_spinning() {
+    assert_static_splash_lifecycle(
+        "disabled_animations_show_static_splash_without_spinning",
+        StaticMotionMode::AnimationsDisabled,
+    );
+}
+
+#[test]
+fn system_reduced_motion_shows_static_splash_without_spinning() {
+    assert_static_splash_lifecycle(
+        "system_reduced_motion_shows_static_splash_without_spinning",
+        StaticMotionMode::SystemReducedMotion,
+    );
+}
+
+#[test]
+fn disabling_animations_mid_flight_switches_active_splash_to_static_card() {
     hosted(
         MODULE,
-        "disabled_animations_mount_no_fx_overlay_and_cancel_active_splash",
+        "disabling_animations_mid_flight_switches_active_splash_to_static_card",
         |mut host| {
             let _folder = open_and_focus(&mut host);
 
-            // Disabling animations mid-flight cancels an active splash cleanly.
             toggle_tenxer(&mut host);
+            for _ in 0..12 {
+                host.runtime().frame(0.02);
+            }
             assert!(is_active(host.app()));
-            assert!(overlay_mounted(&host));
+            assert!(!active_fx_slots(&mut host).is_empty());
+
+            // Disabling animations mid-flight strips shader slots and holds the static card
+            // until the 1.5 s mark without 60 fps ticks.
             host.runtime().update(|app, _| {
                 shell::disable_animations(app);
             });
             idle(&mut host);
-            assert!(!is_active(host.app()));
-            assert!(!overlay_mounted(&host));
-            assert!(host.app().tenxer_fx.splash_pixels.is_none());
+            assert!(is_active(host.app()));
+            assert!(overlay_mounted(&host));
+            let card = splash_card(&host).expect("static card remains mounted after motion off");
+            assert_full_opacity(&card, "after disabling animations mid-flight");
+            assert!(
+                active_fx_slots(&mut host).is_empty(),
+                "disabling animations mid-flight must drop all shader slots"
+            );
 
-            // Exiting and re-entering 10xer mode while animations are disabled mounts no overlay.
-            toggle_tenxer(&mut host);
-            toggle_tenxer(&mut host);
-            assert!(shell::preferences(host.app()).tenxer_mode);
+            host.runtime().frame(1.3);
             assert!(!is_active(host.app()));
             assert!(!overlay_mounted(&host));
-
-            // Direct trigger is also suppressed while animations are disabled.
-            host.runtime().update(|app, tx| {
-                trigger(app, tx);
-            });
-            idle(&mut host);
-            assert!(!is_active(host.app()));
-            assert!(!overlay_mounted(&host));
+            assert!(splash_card(&host).is_none());
             assert!(host.app().tenxer_fx.splash_pixels.is_none());
         },
     );
@@ -388,15 +551,21 @@ fn plasma_splash_mounts_artwork_and_effect_slots_then_unmounts_to_zero() {
                 "completed plasma splash must release its Pixels handle"
             );
 
-            // Disabled animations emits zero effect slots and allocates no Pixels.
+            // Disabled animations mounts the static card with zero shader slots and cleans up at 1.5 s.
             host.runtime().update(|app, tx| {
                 shell::disable_animations(app);
                 trigger(app, tx);
             });
             idle(&mut host);
+            assert!(is_active(host.app()));
+            assert!(overlay_mounted(&host));
+            let static_card = splash_card(&host).expect("static splash card must mount");
+            assert_full_opacity(&static_card, "direct trigger with animations disabled");
+            assert!(active_fx_slots(&mut host).is_empty());
+            assert!(host.app().tenxer_fx.splash_pixels.is_some());
+            host.runtime().frame(STATIC_DURATION_SECS + 0.05);
             assert!(!is_active(host.app()));
             assert!(!overlay_mounted(&host));
-            assert!(active_fx_slots(&mut host).is_empty());
             assert!(host.app().tenxer_fx.splash_pixels.is_none());
         },
     );
