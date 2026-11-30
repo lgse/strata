@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
 
+use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
 use strata_fs::{
-    adapters::TransferTargetCollision,
+    adapters::{FsOp, FsQuirks, Quirks, TransferTargetCollision},
     services::{MoveRecord, PasteItem, TransferConflict, TypedPath},
 };
 
@@ -15,9 +25,12 @@ use super::replay::{
 use crate::{
     App,
     commands::{On, Outcome, run},
-    conflict_dialog,
+    conflict_dialog, error_dialog,
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, fixture, hosted, send_key},
+    shell,
+    startup::{self, UiThread},
+    test_support::{PATIENCE, fixture, hosted, in_own_process, send_key},
+    transfer,
 };
 
 const MODULE: &str = "undo::tests";
@@ -476,4 +489,529 @@ fn replay_prompt_options_distinguish_discardable_partial_and_replaceable_cases()
     assert!(undo_discard_text.contains("undo history"));
     assert!(redo_discard_text.contains("redo history"));
     assert!(!non_discard_text.contains("Discard"));
+}
+
+/// Blocks the first `Stat` on `name` inside `dir` until `release` is called.
+struct SlowProbe {
+    _quirks: FsQuirks,
+    release: Option<mpsc::Sender<()>>,
+    answered: Arc<AtomicBool>,
+}
+
+impl SlowProbe {
+    fn on(dir: &Path, name: &'static str) -> Self {
+        let (release, held) = mpsc::channel::<()>();
+        let answered = Arc::new(AtomicBool::new(false));
+        let looked_up = answered.clone();
+        let quirks = FsQuirks::install(
+            dir,
+            Quirks {
+                before: vec![(
+                    FsOp::Stat,
+                    name,
+                    0,
+                    Box::new(move || {
+                        let _ = held.recv();
+                        looked_up.store(true, Ordering::SeqCst);
+                    }),
+                )],
+                ..Quirks::ext4()
+            },
+        );
+        Self {
+            _quirks: quirks,
+            release: Some(release),
+            answered,
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(tx) = self.release.take() {
+            let _ = tx.send(());
+        }
+    }
+
+    fn wait_answered(&self, host: &mut Offscreen, what: &str) {
+        let ok = host.run_until(PATIENCE, |_| self.answered.load(Ordering::SeqCst));
+        assert!(ok, "timed out waiting for {what}");
+        while host.turn() {}
+    }
+
+    fn wait_answered_glib(&self, what: &str) {
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + PATIENCE;
+        while !self.answered.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..20 {
+            context.iteration(false);
+        }
+    }
+}
+
+impl Drop for SlowProbe {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn tree_contains_text(node: &serde_json::Value, needle: &str) -> bool {
+    if node["text"].as_str() == Some(needle) || node["name"].as_str() == Some(needle) {
+        return true;
+    }
+    node["children"].as_array().is_some_and(|children| {
+        children
+            .iter()
+            .any(|child| tree_contains_text(child, needle))
+    })
+}
+
+fn collect_buttons<'a>(node: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+    if matches!(node["role"].as_str(), Some("button" | "default-button")) {
+        out.push(node);
+    }
+    if let Some(children) = node["children"].as_array() {
+        for child in children {
+            collect_buttons(child, out);
+        }
+    }
+}
+
+fn click_button_named(host: &mut Offscreen, name: &str) {
+    let tree = host.tree();
+    let mut buttons = Vec::new();
+    collect_buttons(&tree, &mut buttons);
+    let key = buttons
+        .iter()
+        .find(|node| node["name"] == name)
+        .unwrap_or_else(|| panic!("no button named {name:?} in {buttons:?}"))["key"]
+        .as_str()
+        .expect("button has key")
+        .to_owned();
+    let elements = host.runtime().elements();
+    let drawn = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key.as_str()))
+        .unwrap_or_else(|| panic!("button {key} is drawn"));
+    let [x, y, w, h] = drawn.visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.step_virtual(0.0);
+    host.runtime().pointer_up(cx, cy);
+    host.step_virtual(0.0);
+}
+
+fn assert_listing_focused(host: &mut Offscreen, context: &str) {
+    let expected = shell::view_focus(host.app()).expect("active view focus key");
+    let focused: Vec<String> = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .filter(|el| !el.exiting && el.focused)
+        .filter_map(|el| el.key)
+        .collect();
+    assert!(
+        focused.iter().any(|key| key == expected),
+        "{context}: expected listing focus {expected:?}, got {focused:?}"
+    );
+}
+
+fn assert_preparing_dialog_open(host: &mut Offscreen, context: &str) {
+    assert!(
+        transfer::dialog_open(host.app()),
+        "{context}: preparing dialog must be open"
+    );
+    let tree = host.tree();
+    assert!(
+        tree_contains_text(&tree, "Preparing items…"),
+        "{context}: dialog must show \"Preparing items…\""
+    );
+    let mut buttons = Vec::new();
+    collect_buttons(&tree, &mut buttons);
+    assert!(
+        buttons.iter().any(|node| node["name"] == "Cancel"),
+        "{context}: dialog must offer a Cancel button"
+    );
+}
+
+fn setup_slow_move_history(host: &mut Offscreen, redo: bool) -> (tempfile::TempDir, PathBuf) {
+    let folder = listed(host);
+    move_into_archive(host, folder.path(), "todo.txt");
+    if redo {
+        chord(host, 'z', false);
+        wait_on_disk(host, folder.path(), "todo.txt", true);
+        wait_on_disk(host, folder.path(), "archive/todo.txt", false);
+    }
+    let watched_dir = if redo {
+        folder.path().to_path_buf()
+    } else {
+        folder.path().join("archive")
+    };
+    (folder, watched_dir)
+}
+
+#[test]
+fn slow_undo_and_redo_show_preparing_dialog_and_cancel_via_button_or_escape() {
+    hosted(
+        MODULE,
+        "slow_undo_and_redo_show_preparing_dialog_and_cancel_via_button_or_escape",
+        |mut host| {
+            for (redo, use_escape) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (folder, watched_dir) = setup_slow_move_history(&mut host, redo);
+                let mut probe = SlowProbe::on(&watched_dir, "todo.txt");
+                let tab = shell::tabs::shown_tab(host.app());
+                let label = format!("redo={redo} escape={use_escape}");
+
+                // Trigger Undo (Ctrl+Z) or Redo (Ctrl+Shift+Z) without advancing virtual time.
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Command('z'),
+                        mods: Mods {
+                            ctrl: true,
+                            cmd: true,
+                            shift: redo,
+                            ..Mods::default()
+                        },
+                    },
+                );
+                host.step_virtual(0.0);
+
+                assert_eq!(
+                    host.app().undo.checking.len(),
+                    1,
+                    "{label}: checking task registered"
+                );
+                let cancellable = host.app().undo.checking[0].cancellable.clone();
+                assert!(
+                    shell::tabs::is_busy(host.app(), tab),
+                    "{label}: tab is busy while checking"
+                );
+                assert!(
+                    !transfer::dialog_open(host.app()),
+                    "{label}: dialog stays hidden before reveal delay"
+                );
+
+                // Still hidden at 200 ms; revealed past the 350 ms threshold.
+                host.step_virtual(0.2);
+                assert!(
+                    !transfer::dialog_open(host.app()),
+                    "{label}: dialog still hidden at 200 ms"
+                );
+                host.step_virtual(0.2);
+                assert_preparing_dialog_open(&mut host, &label);
+
+                // Duplicate replay while checking does not register a second task.
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Command('z'),
+                        mods: Mods {
+                            ctrl: true,
+                            cmd: true,
+                            shift: redo,
+                            ..Mods::default()
+                        },
+                    },
+                );
+                host.step_virtual(0.0);
+                assert_eq!(host.app().undo.checking.len(), 1);
+
+                // Cancel via Escape or clicking the Cancel button.
+                if use_escape {
+                    send_key(
+                        &mut host,
+                        KeyEvent {
+                            key: Key::Escape,
+                            mods: Mods::default(),
+                        },
+                    );
+                    host.step_virtual(0.0);
+                } else {
+                    click_button_named(&mut host, "Cancel");
+                }
+
+                assert!(
+                    cancellable.is_cancelled(),
+                    "{label}: cancel triggers gio::Cancellable"
+                );
+                assert!(
+                    host.app().undo.checking.is_empty(),
+                    "{label}: cancelled entry removed from checking"
+                );
+                assert!(
+                    !transfer::dialog_open(host.app()),
+                    "{label}: preparing dialog dismissed"
+                );
+                assert!(
+                    !shell::tabs::is_busy(host.app(), tab),
+                    "{label}: tab no longer busy after cancel"
+                );
+                assert_listing_focused(&mut host, &label);
+
+                // Unblocking the cancelled probe must skip resume and leave files untouched.
+                probe.release();
+                probe.wait_answered(&mut host, "cancelled presence probe");
+                if redo {
+                    assert!(
+                        folder.path().join("todo.txt").exists()
+                            && !folder.path().join("archive/todo.txt").exists(),
+                        "{label}: cancelled redo probe leaves files untouched"
+                    );
+                    assert!(host.app().browser().pending_redo_move().is_some());
+                } else {
+                    assert!(
+                        folder.path().join("archive/todo.txt").exists()
+                            && !folder.path().join("todo.txt").exists(),
+                        "{label}: cancelled undo probe leaves files untouched"
+                    );
+                    assert!(host.app().browser().pending_undo_move().is_some());
+                }
+                assert!(!conflict_dialog::is_open(host.app()));
+                assert!(error_dialog::shown_details(host.app()).is_none());
+
+                // Retrying Ctrl+Z / Ctrl+Shift+Z succeeds cleanly after cancellation.
+                chord(&mut host, 'z', redo);
+                if redo {
+                    wait_on_disk(&mut host, folder.path(), "archive/todo.txt", true);
+                    wait_on_disk(&mut host, folder.path(), "todo.txt", false);
+                } else {
+                    wait_on_disk(&mut host, folder.path(), "todo.txt", true);
+                    wait_on_disk(&mut host, folder.path(), "archive/todo.txt", false);
+                }
+                let settled = host.run_until(PATIENCE, |h| {
+                    !shell::tabs::is_busy(h.app(), tab) && !transfer::dialog_open(h.app())
+                });
+                assert!(settled, "{label}: tab settles after retry");
+                while host.turn() {}
+            }
+        },
+    );
+}
+
+#[test]
+fn fast_local_undo_completes_without_flashing_preparing_dialog() {
+    hosted(
+        MODULE,
+        "fast_local_undo_completes_without_flashing_preparing_dialog",
+        |mut host| {
+            let folder = listed(&mut host);
+            move_into_archive(&mut host, folder.path(), "todo.txt");
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            let mut ever_opened = false;
+            let deadline = Instant::now() + PATIENCE;
+            while !folder.path().join("todo.txt").exists() {
+                assert!(Instant::now() < deadline, "fast undo timed out");
+                host.turn_virtual_zero();
+                if transfer::dialog_open(host.app()) {
+                    ever_opened = true;
+                }
+                host.wait_glib(Duration::from_millis(5));
+            }
+            while host.turn_virtual_zero() {
+                if transfer::dialog_open(host.app()) {
+                    ever_opened = true;
+                }
+            }
+            assert!(
+                !ever_opened,
+                "fast local undo completing before reveal delay must never flash the dialog"
+            );
+            assert!(host.app().undo.checking.is_empty());
+            assert!(!folder.path().join("archive/todo.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn slow_undo_conflict_dismisses_preparing_dialog_before_prompt() {
+    hosted(
+        MODULE,
+        "slow_undo_conflict_dismisses_preparing_dialog_before_prompt",
+        |mut host| {
+            let (folder, watched_dir) = setup_slow_move_history(&mut host, false);
+            std::fs::write(folder.path().join("todo.txt"), "blocker").expect("blocker file");
+            let mut probe = SlowProbe::on(&watched_dir, "todo.txt");
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            host.step_virtual(0.0);
+            host.step_virtual(0.4);
+            assert_preparing_dialog_open(&mut host, "slow undo conflict");
+
+            probe.release();
+            let prompted = host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app()));
+            assert!(prompted, "conflict dialog opens once slow probe answers");
+            while host.turn() {}
+
+            assert!(
+                !transfer::dialog_open(host.app()),
+                "preparing dialog is dismissed before conflict prompt"
+            );
+            assert!(host.app().undo.checking.is_empty());
+        },
+    );
+}
+
+#[test]
+fn slow_undo_completes_and_restores_item_once_probe_answers() {
+    hosted(
+        MODULE,
+        "slow_undo_completes_and_restores_item_once_probe_answers",
+        |mut host| {
+            let (folder, watched_dir) = setup_slow_move_history(&mut host, false);
+            let tab = shell::tabs::shown_tab(host.app());
+            let mut probe = SlowProbe::on(&watched_dir, "todo.txt");
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            host.step_virtual(0.0);
+            host.step_virtual(0.4);
+            assert_preparing_dialog_open(&mut host, "slow undo completion");
+
+            probe.release();
+            wait_on_disk(&mut host, folder.path(), "todo.txt", true);
+            wait_on_disk(&mut host, folder.path(), "archive/todo.txt", false);
+            let settled = host.run_until(PATIENCE, |h| {
+                !shell::tabs::is_busy(h.app(), tab) && !transfer::dialog_open(h.app())
+            });
+            assert!(settled, "slow undo settles and dismisses progress dialog");
+            assert!(host.app().undo.checking.is_empty());
+        },
+    );
+}
+
+#[test]
+fn closing_tab_while_checking_undo_cancels_probe_and_skips_resume() {
+    hosted(
+        MODULE,
+        "closing_tab_while_checking_undo_cancels_probe_and_skips_resume",
+        |mut host| {
+            let (folder, watched_dir) = setup_slow_move_history(&mut host, false);
+            let tab1 = shell::tabs::shown_tab(host.app());
+            let other = tempfile::tempdir().expect("other tab");
+            let other_loc = Location::local(other.path());
+            host.runtime().update(move |app, tx| {
+                let tab2 = shell::tabs::open(app, Some(other_loc), 1, tx);
+                assert_ne!(tab2, tab1);
+                shell::tabs::show(app, tab1, tx);
+            });
+            host.step_virtual(0.0);
+
+            let mut probe = SlowProbe::on(&watched_dir, "todo.txt");
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            host.step_virtual(0.0);
+            let cancellable = host.app().undo.checking[0].cancellable.clone();
+            host.step_virtual(0.4);
+            assert_preparing_dialog_open(&mut host, "closing tab");
+
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::close(app, tab1, tx));
+            });
+            host.step_virtual(0.0);
+
+            assert!(
+                cancellable.is_cancelled(),
+                "closing the tab cancels the in-flight undo presence probe"
+            );
+            assert!(!transfer::dialog_open(host.app()));
+            assert!(host.app().undo.checking.is_empty());
+
+            probe.release();
+            probe.wait_answered(&mut host, "tab-closed undo probe");
+            assert!(
+                folder.path().join("archive/todo.txt").exists()
+                    && !folder.path().join("todo.txt").exists(),
+                "closing tab skips undo resume"
+            );
+            assert!(!conflict_dialog::is_open(host.app()));
+            assert!(error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn dropping_window_while_checking_undo_cancels_probe_and_skips_resume() {
+    in_own_process(
+        &format!("{MODULE}::dropping_window_while_checking_undo_cancels_probe_and_skips_resume"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let (folder, watched_dir) = setup_slow_move_history(&mut host, false);
+            let mut probe = SlowProbe::on(&watched_dir, "todo.txt");
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            host.step_virtual(0.0);
+            let cancellable = host.app().undo.checking[0].cancellable.clone();
+            host.step_virtual(0.4);
+            assert_preparing_dialog_open(&mut host, "dropping window");
+
+            drop(host);
+            assert!(
+                cancellable.is_cancelled(),
+                "dropping the window cancels the in-flight undo presence probe"
+            );
+
+            probe.release();
+            probe.wait_answered_glib("window-closed undo probe");
+            assert!(
+                folder.path().join("archive/todo.txt").exists()
+                    && !folder.path().join("todo.txt").exists(),
+                "dropping window skips undo resume"
+            );
+        },
+    );
 }

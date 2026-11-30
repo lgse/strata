@@ -309,15 +309,25 @@ pub(crate) fn is_busy(app: &App, key: TabKey) -> bool {
 
 fn is_preparing(app: &App, key: TabKey) -> bool {
     if key == app.window.here.key {
-        return app.transfer.has_preparing();
+        return app.transfer.has_preparing() || app.undo.has_checking();
     }
     app.window
         .tabs
         .parked
         .iter()
         .find(|(parked, _)| *parked == key)
-        .and_then(|(_, parked)| parked.parts.transfer.as_ref())
-        .is_some_and(crate::transfer::Transfer::has_preparing)
+        .is_some_and(|(_, parked)| {
+            parked
+                .parts
+                .transfer
+                .as_ref()
+                .is_some_and(crate::transfer::Transfer::has_preparing)
+                || parked
+                    .parts
+                    .undo
+                    .as_ref()
+                    .is_some_and(crate::undo::Undo::has_checking)
+        })
 }
 
 fn is_emptying_trash(app: &App, key: TabKey) -> bool {
@@ -346,6 +356,21 @@ pub(crate) fn with_tab_transfer<R>(
     let parked = app.window.tabs.parked_mut(key)?;
     let transfer = parked.parts.transfer.as_mut()?;
     Some(f(&parked.browser, transfer))
+}
+
+/// Runs `f` on tab `key`'s `Browser` and `Undo`, whether `key` is shown or parked.
+/// Returns `None` if `key` has been closed.
+pub(crate) fn with_tab_undo<R>(
+    app: &mut App,
+    key: TabKey,
+    f: impl FnOnce(&Rc<Browser>, &mut crate::undo::Undo) -> R,
+) -> Option<R> {
+    if key == app.window.here.key {
+        return Some(f(&app.browser, &mut app.undo));
+    }
+    let parked = app.window.tabs.parked_mut(key)?;
+    let undo = parked.parts.undo.as_mut()?;
+    Some(f(&parked.browser, undo))
 }
 
 /// Runs `f` on tab `key`'s `Browser` and `Trash`, whether `key` is shown or parked.
@@ -456,6 +481,9 @@ fn create_parked(app: &mut App, at: usize) -> TabKey {
     let tab_parts = TabParts::new(&setup);
     if let Some(transfer) = tab_parts.transfer.as_ref() {
         super::siblings::register_tab_activity(app.window.id, transfer.preparing_count());
+    }
+    if let Some(undo) = tab_parts.undo.as_ref() {
+        super::siblings::register_tab_activity(app.window.id, undo.checking_count());
     }
     if let Some(trash) = tab_parts.trash.as_ref() {
         super::siblings::register_tab_activity(app.window.id, trash.emptying_count());
