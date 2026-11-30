@@ -252,17 +252,20 @@ fn complete_mount_success(
         MountGoal::Navigate {
             connect_attempt, ..
         } => {
+            let already_active = app
+                .browser
+                .active_location()
+                .as_ref()
+                .is_some_and(|active| super::same_location(active, &target));
             if let Some((id, _)) = connect_attempt {
-                let already_active = app
-                    .browser
-                    .active_location()
-                    .as_ref()
-                    .is_some_and(|active| super::same_location(active, &target));
                 if already_active {
                     connect_server::complete_active_attempt(app, id, target.clone(), tx);
                 } else {
                     connect_server::retarget_attempt(app, id, target.clone());
                 }
+            }
+            if already_active {
+                crate::location::clear_typed(app);
             }
             shell::publish(app);
             app.browser.navigate_location(target.clone(), true);
@@ -291,6 +294,7 @@ fn complete_mount_success(
 fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {
     if matches!(mount.goal, MountGoal::Navigate { .. }) {
         app.browser.cancel_deferred_reveal();
+        crate::location::clear_typed(app);
     }
     let message = mount_failure_message(&mount.location, error);
     let reported = mount
@@ -358,6 +362,7 @@ fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
         return;
     }
     app.browser.cancel_deferred_reveal();
+    crate::location::clear_typed(app);
     let handled = mount
         .connect_attempt_id()
         .is_some_and(|id| connect_server::fail_attempt(app, id, None, tx));

@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-10
 title: "`app.location.typed` is not cleared on rejected navigation, remote mount failure/cancel, or in-place file reveal"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -63,3 +63,9 @@ After submitting a syntactically valid location in the location bar, `app.locati
 1. Expand `renames` in `crates/strata-app/src/location/mod.rs:101-108` (or add a dedicated clearing listener) to clear `app.location.typed = None` on `BrowserEvent::LocationNavigationRejected`, `BrowserEvent::LocationRevealFailed`, and in-place reveal completion (`BrowserEvent::PreviewRequested` / `SelectionSetChanged` / `FocusChanged` when triggered by reveal).
 2. Clear `app.location.typed = None` in `report_mount_failure` and `abandon_mount_retry` (`crates/strata-app/src/open_failed/mounting.rs:291-365`) so failed or cancelled remote mounts do not leave stale URIs in `Ctrl+L`.
 3. Add tests in `crates/strata-app/src/location/tests.rs` verifying `Ctrl+L` prefills the active folder after: (a) a rejected local path, (b) revealing a file in the already-open folder, and (c) a failed or cancelled remote mount.
+
+## Resolution
+
+- Cleared `app.location.typed` via `location::clear_typed` when by-path navigation fails (`open_failed::fail_by_path_rejection`), when a navigation remote mount fails (`open_failed::mounting::report_mount_failure`), when an auth-retry prompt is abandoned (`open_failed::mounting::abandon_mount_retry`), when a mounted navigation target resolves to the already-active folder (`open_failed::mounting::complete_mount_success`), and when an active mount is cancelled externally (`open_failed::cancel_active_mount`) while preserving `typed` when a newer mount replaces an in-flight one or while a slow mount is still running.
+- Extended `location::Bar::listen` to clear `app.location.typed` when an in-place file reveal selects `browser.preview_revealed_location()` (`reveals_typed`), without clearing on unrelated selection changes during an in-flight mount.
+- Added offscreen regression tests in `crates/strata-app/src/location/tests.rs` covering rejected local paths, in-place and reload-assisted file reveals, slow in-flight mounts across unrelated selections and replacements, external cancellation, transport failure, GVfs password prompt cancellation, and auth-retry cancellation.

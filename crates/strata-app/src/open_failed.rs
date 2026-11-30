@@ -129,7 +129,7 @@ fn take_pending_credentials(app: &mut App, target: &Location) -> Option<MountCre
     same_location(&stored, target).then_some(credentials)
 }
 
-pub(crate) fn cancel_active_mount(app: &mut App) -> bool {
+fn cancel_active_mount_inner(app: &mut App) -> bool {
     let Some(active) = app.open_failed.active_mount.take() else {
         return false;
     };
@@ -139,6 +139,15 @@ pub(crate) fn cancel_active_mount(app: &mut App) -> bool {
         return true;
     }
     false
+}
+
+pub(crate) fn cancel_active_mount(app: &mut App) -> bool {
+    let had_active = app.open_failed.active_mount.is_some();
+    let withdrew = cancel_active_mount_inner(app);
+    if had_active {
+        crate::location::clear_typed(app);
+    }
+    withdrew
 }
 
 pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
@@ -153,7 +162,7 @@ pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Canc
 }
 
 pub(crate) fn track_active_mount(app: &mut App, cancellable: gio::Cancellable) {
-    cancel_active_mount(app);
+    cancel_active_mount_inner(app);
     app.open_failed.active_mount = Some(ActiveMount {
         cancellable,
         retry_prompt: None,
@@ -315,6 +324,7 @@ fn try_mount_rejection(app: &mut App, rejection: &Rejection) -> Option<Option<Lo
 fn fail_by_path_rejection(app: &mut App, error: &LocationValidationError) -> bool {
     clear_pending_credentials(app);
     app.browser.cancel_deferred_reveal();
+    crate::location::clear_typed(app);
     crate::connect_server::fail_pending(app, error)
 }
 

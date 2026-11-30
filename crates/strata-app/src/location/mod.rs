@@ -4,7 +4,7 @@ use rune::{El, Tx};
 use strata_components::location_bar::{LocationBar, LocationBarState, Trail};
 use strata_core::model::Location;
 use strata_desktop::keys::{Modifiers, bindings::LOCATION};
-use strata_fs::app::BrowserEvent;
+use strata_fs::app::{Browser, BrowserEvent};
 
 use crate::{
     App,
@@ -117,10 +117,32 @@ fn renames(event: &BrowserEvent) -> bool {
     )
 }
 
+pub(crate) fn clear_typed(app: &mut App) {
+    app.location.typed = None;
+}
+
 /// False: nothing drawn changes, the entry being closed.
 fn forget_typed(app: &mut App, _: &mut Tx) -> bool {
-    app.location.typed = None;
+    clear_typed(app);
     false
+}
+
+fn reveals_typed(event: &BrowserEvent, browser: &Browser) -> bool {
+    let BrowserEvent::SelectionSetChanged {
+        depth,
+        focused,
+        take_focus: true,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    let Some(target) = browser.preview_revealed_location() else {
+        return false;
+    };
+    browser
+        .entry_at(*depth, *focused)
+        .is_some_and(|entry| entry.location == target)
 }
 
 fn displayed(app: &App) -> Option<Location> {
@@ -177,8 +199,11 @@ impl Part for Bar {
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
-        Some(Box::new(|event, _, heard| {
-            if renames(event) || matches!(event, BrowserEvent::LocationRevealFailed { .. }) {
+        Some(Box::new(|event, browser, heard| {
+            if renames(event)
+                || matches!(event, BrowserEvent::LocationRevealFailed { .. })
+                || reveals_typed(event, browser)
+            {
                 heard.then(forget_typed);
             }
             if moves(event) {
