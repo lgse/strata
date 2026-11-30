@@ -994,6 +994,11 @@ pub(crate) fn window_active(app: &App) -> bool {
     app.window.active
 }
 
+/// Whether this window is currently on screen.
+pub(crate) fn window_on_screen(app: &App) -> bool {
+    app.window.on_screen
+}
+
 fn first_window_reports() -> Option<std::path::PathBuf> {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let first = !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed);

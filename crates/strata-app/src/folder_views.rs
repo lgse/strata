@@ -227,7 +227,8 @@ impl Kept {
                         NoticeProblem::UnreadableAtStartup,
                         &path,
                         &error,
-                    )
+                    );
+                    false
                 });
                 return;
             }
@@ -387,7 +388,8 @@ fn saved(app: &mut App, written: Written, tx: &mut Tx) -> bool {
                 NoticeProblem::WriteFailed,
                 &path,
                 &error,
-            )
+            );
+            false
         }
         Written::Saved { merged, write } => {
             crate::shell::saved(app).folder_views_saved();

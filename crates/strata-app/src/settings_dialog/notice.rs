@@ -25,15 +25,23 @@ impl NoticeState {
     }
 }
 
-pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(pending) = shell::saved(app).take_notice() else {
+pub(crate) fn deliver(
+    app: &mut App,
+    pending: PendingSaveNotice,
+    complete: impl FnOnce(bool) -> bool,
+    tx: &mut Tx,
+) -> bool {
+    let can_show =
+        !app.browser.is_chooser_mode() && shell::window_active(app) && shell::window_on_screen(app);
+    if !complete(can_show) {
         return false;
-    };
-    let opener = tx.focused().map(str::to_owned);
+    }
     let notice = &mut app.settings_dialog.notice;
+    if !notice.open {
+        notice.opener = tx.focused().map(str::to_owned);
+    }
     notice.shown = Some(pending);
     notice.open = true;
-    notice.opener = opener;
     if app.settings_dialog.is_open() {
         tx.focus_when_shown(PRIMARY_KEY, tx.focus_visible() || tx.by_keys());
     }

@@ -474,6 +474,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_window_focus(|app: &mut App, focused, tx: &mut Tx| {
             let focus_changed = app.window.active != focused;
             app.window.active = focused;
+            app.window.settings.set_window_active(focused);
             if focused {
                 live_keys(app);
             }

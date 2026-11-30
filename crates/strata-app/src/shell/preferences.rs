@@ -36,9 +36,9 @@ pub(super) struct WindowServices {
 }
 
 impl WindowServices {
-    pub(super) fn load(settings: &mut Saved, later: &Later<App>, async_only: bool) -> Self {
-        settings.report_to(later.clone());
-        let themes = ThemeEngine::load(settings, later.clone(), async_only);
+    pub(super) fn load(settings: &mut Saved, later: &Later<App>, is_chooser: bool) -> Self {
+        settings.report_to(later.clone(), is_chooser);
+        let themes = ThemeEngine::load(settings, later.clone(), is_chooser);
         let (power_saver, power_monitor) = follow_power_saver(later.clone());
         Self {
             themes,

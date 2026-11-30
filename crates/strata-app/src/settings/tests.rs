@@ -654,3 +654,358 @@ fn sidebar_state_propagates_across_browser_windows_while_chooser_keeps_its_width
         },
     );
 }
+
+fn open_chooser(
+    ui: UiThread,
+    shared: crate::settings::Saved,
+    folder: &std::path::Path,
+) -> Offscreen {
+    use crate::{
+        App,
+        chooser::source::ChooserFileSource,
+        portal::{ChooserKind, ChooserRequest},
+    };
+    let request = ChooserRequest {
+        token: "save-notice-chooser-test".into(),
+        kind: ChooserKind::Open {
+            directory: false,
+            multiple: false,
+        },
+        title: "Open".into(),
+        accept_label: "Open".into(),
+        modal: false,
+        parent: None,
+        initial_directory: folder.to_path_buf(),
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+        parent_size_hint: None,
+    };
+    let chooser_app = App::new_chooser(
+        &ui,
+        shared,
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(|_| {}),
+        ),
+    );
+    Offscreen::from_app(ui, chooser_app, (1200.0, 800.0))
+}
+
+fn has_dialog(host: &Offscreen, name: &str) -> bool {
+    let tree = host.tree();
+    !crate::test_support::view::all(&tree, &|node| {
+        node["role"] == "dialog" && node["name"] == name
+    })
+    .is_empty()
+}
+
+fn settle_hosts(hosts: &mut [&mut Offscreen]) {
+    strata_core::storage::writer::settle();
+    for _ in 0..4 {
+        let mut any = false;
+        for host in hosts.iter_mut() {
+            while host.turn() {
+                any = true;
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+}
+
+fn dismiss_dialog(host: &mut Offscreen) {
+    use rune::{Key, KeyEvent, Mods};
+    crate::test_support::send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    while host.turn() {}
+}
+
+#[test]
+fn unreadable_settings_notice_shows_once_across_browser_windows_and_skips_chooser_and_inactive() {
+    const TITLE: &str = "Settings file can't be read";
+    in_own_process(
+        &format!(
+            "{MODULE}::unreadable_settings_notice_shows_once_across_browser_windows_and_skips_chooser_and_inactive"
+        ),
+        &[],
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            std::fs::write(&path, "show_hidden = [unclosed\n").expect("write unreadable settings");
+
+            let folder = crate::test_support::fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            // Failing commits in chooser and inactive browser windows log only and keep the streak armed.
+            change(&mut chooser, |saved| saved.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            for host in [&first, &second, &chooser] {
+                assert!(
+                    !has_dialog(host, TITLE),
+                    "chooser must not trigger a modal dialog"
+                );
+            }
+
+            change(&mut first, |saved| saved.type_to_search = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            for host in [&first, &second, &chooser] {
+                assert!(
+                    !has_dialog(host, TITLE),
+                    "inactive browser window must not trigger a modal dialog"
+                );
+            }
+
+            // Focusing a browser window later must not surface a stale notice from earlier background failures.
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                !has_dialog(&first, TITLE),
+                "focusing a browser window must not pop up a stale notice"
+            );
+
+            // A subsequent change in the active browser window warns once because the streak stayed armed.
+            change(&mut first, |saved| saved.show_hidden = true);
+            assert!(
+                first.run_until(PATIENCE, |h| has_dialog(h, TITLE)),
+                "active browser window shows the unreadable-settings notice"
+            );
+            assert!(!has_dialog(&second, TITLE));
+            assert!(!has_dialog(&chooser, TITLE));
+
+            // A later change in a sibling browser window does not open a duplicate notice.
+            dismiss_dialog(&mut first);
+            assert!(!has_dialog(&first, TITLE));
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            change(&mut second, |saved| saved.show_hidden = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                !has_dialog(&second, TITLE),
+                "sibling browser window must not show a duplicate notice in the same session"
+            );
+            assert!(!has_dialog(&first, TITLE));
+        },
+    );
+}
+
+#[test]
+fn write_failure_notice_deduplicates_rearms_across_windows_and_routes_to_active_browser() {
+    const TITLE: &str = "Settings can't be saved";
+    in_own_process(
+        &format!(
+            "{MODULE}::write_failure_notice_deduplicates_rearms_across_windows_and_routes_to_active_browser"
+        ),
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+
+            let path = settings_path();
+            std::fs::create_dir_all(&path).expect("block settings.toml with a directory");
+
+            // With only a chooser or unfocused browser windows, failed saves show no dialog and keep the streak armed.
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            change(&mut chooser, |saved| saved.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            for host in [&first, &second, &chooser] {
+                assert!(
+                    !has_dialog(host, TITLE),
+                    "chooser failure must not open a dialog"
+                );
+            }
+
+            change(&mut first, |saved| saved.type_to_search = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            for host in [&first, &second, &chooser] {
+                assert!(
+                    !has_dialog(host, TITLE),
+                    "inactive failure must not open a dialog"
+                );
+            }
+
+            // Focusing first does not pop a stale notice; a background failure in inactive second routes to active first.
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&first, TITLE));
+
+            change(&mut second, |saved| saved.folder_peeking = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                has_dialog(&first, TITLE),
+                "active browser window shows the write-failure notice"
+            );
+            assert!(!has_dialog(&second, TITLE));
+            assert!(!has_dialog(&chooser, TITLE));
+
+            // Dismissing in first and failing again in newly-active second stays suppressed within the streak.
+            dismiss_dialog(&mut first);
+            assert!(!has_dialog(&first, TITLE));
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            change(&mut second, |saved| saved.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                !has_dialog(&second, TITLE),
+                "sibling window must not duplicate the active failure streak notice"
+            );
+
+            // Restoring writeability and saving in first re-arms the shared streak for second.
+            std::fs::remove_dir(&path).expect("unblock settings.toml");
+            change(&mut first, |saved| saved.folder_peeking = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            let saved_text = std::fs::read_to_string(&path).expect("settings saved after recovery");
+            let persisted: Preferences = toml::from_str(&saved_text).expect("valid saved settings");
+            assert!(!persisted.folder_peeking);
+
+            std::fs::remove_file(&path).expect("remove recovered settings file");
+            std::fs::create_dir(&path).expect("block settings.toml again");
+            change(&mut second, |saved| saved.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                has_dialog(&second, TITLE),
+                "successful save in window 1 re-armed window 2 for a new failure streak"
+            );
+            assert!(!has_dialog(&first, TITLE));
+        },
+    );
+}
+
+#[test]
+fn hidden_window_cancels_pending_save_notice_and_leaves_streak_armed() {
+    const TITLE: &str = "Settings file can't be read";
+    in_own_process(
+        &format!("{MODULE}::hidden_window_cancels_pending_save_notice_and_leaves_streak_armed"),
+        &[],
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+            std::fs::write(&path, "show_hidden = [unclosed\n").expect("write unreadable settings");
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            while host.turn() {}
+
+            // Queue a notice while active, then hide the window before the queued delivery runs.
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|saved| saved.folder_peeking = true);
+                shell::window_shown(app, false, tx);
+            });
+            while host.turn() {}
+            assert!(
+                !has_dialog(&host, TITLE),
+                "a window hidden before delivery must not show the notice"
+            );
+
+            // Showing the window again does not surface a stale notice, and the next change still warns.
+            host.runtime()
+                .update(|app, tx| shell::window_shown(app, true, tx));
+            while host.turn() {}
+            assert!(!has_dialog(&host, TITLE));
+
+            change(&mut host, |saved| saved.folder_peeking = false);
+            assert!(
+                host.run_until(PATIENCE, |h| has_dialog(h, TITLE)),
+                "cancelling delivery on a hidden window keeps the streak armed"
+            );
+        },
+    );
+}
+
+#[test]
+fn folder_views_notice_streaks_coordinate_across_windows_and_skip_chooser_and_inactive() {
+    use strata_desktop::settings::{folder_views_path, save_notice::NoticeProblem};
+
+    const TITLE: &str = "Folder settings can't be saved";
+    in_own_process(
+        &format!(
+            "{MODULE}::folder_views_notice_streaks_coordinate_across_windows_and_skip_chooser_and_inactive"
+        ),
+        &[],
+        || {
+            let folder = crate::test_support::fixture();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+
+            let report = |host: &mut Offscreen| {
+                host.runtime().update(|app, _| {
+                    let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+                    shell::saved(app).report_folder_views_problem(
+                        NoticeProblem::WriteFailed,
+                        &folder_views_path(),
+                        &error,
+                    );
+                });
+            };
+
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            report(&mut chooser);
+            report(&mut first);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            for host in [&first, &second, &chooser] {
+                assert!(!has_dialog(host, TITLE));
+            }
+
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&first, TITLE));
+
+            report(&mut first);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(has_dialog(&first, TITLE));
+            assert!(!has_dialog(&second, TITLE));
+
+            dismiss_dialog(&mut first);
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            report(&mut second);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                !has_dialog(&second, TITLE),
+                "folder-views notice streak is shared across windows"
+            );
+
+            first
+                .runtime()
+                .update(|app, _| shell::saved(app).folder_views_saved());
+            report(&mut second);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                has_dialog(&second, TITLE),
+                "folder_views_saved in window 1 re-arms window 2"
+            );
+        },
+    );
+}
