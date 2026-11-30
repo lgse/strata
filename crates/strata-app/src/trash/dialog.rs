@@ -116,19 +116,22 @@ impl Confirm {
     }
 }
 
-/// One listed item: its icon, middle-truncated name described by its path, and its size or kind.
-fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
-    let look = &app.look;
-    let kit = &look.kit;
+/// Resolves the catalog icon for a confirmation row, falling back to generic folder/file glyphs.
+pub(super) fn entry_art(look: &strata_kit::look::Look, entry: &FileEntry) -> &'static rune::Icon {
     let fallback = if entry.is_directory() {
         IconName::Folder
     } else {
         IconName::File
     };
-    let art = look
-        .icon_named(crate::entry_icon::entry_icon(entry))
-        .unwrap_or_else(|| look.icon(fallback));
-    let icon = rune::icon(art, look.icon_size.md)
+    look.icon_named(crate::entry_icon::entry_icon(entry))
+        .unwrap_or_else(|| look.icon(fallback))
+}
+
+/// One listed item: its icon, middle-truncated name described by its path, and its size or kind.
+fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
+    let look = &app.look;
+    let kit = &look.kit;
+    let icon = rune::icon(entry_art(look, entry), look.icon_size.md)
         .key("icon")
         .color(kit.c.icon_accent)
         .a11y_hidden();

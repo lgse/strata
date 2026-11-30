@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-15
 title: "Deletion confirmation file list omits per-row icons, middle-ellipsizing, and 256 px rounded scrollable container"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -52,3 +52,8 @@ The item list inside deletion confirmation dialogs (`Shift+Delete`, no-Trash fal
 1. In `crates/strata-app/src/trash/dialog.rs:116-134` (`item_row`), prepend a 16 px entry icon (`crate::entry_icon::entry_icon`) and replace `.single_line()` with `.truncate_middle()` (with `.grow(1.0).min_w(0.0)` and non-shrinking size text) so filenames never collide with the size label (also resolving `QA2-OPS-DND-02`).
 2. In `crates/strata-app/src/trash/dialog.rs:137-152` (`item_list`), wrap the rows in a tinted rounded scrollable container (`max_h(256.0)`, `radius(look.round(3.0))`, subtle surface fill, border, and padding) so long lists scroll independently and warning paragraphs remain visible above the footer buttons.
 3. Add layout/visual regression tests in `crates/strata-app/src/trash/tests.rs` at corner roundness `0`, `60`, and `200` with 1 item, long filenames, and 27 items.
+
+## Resolution
+
+- Confirmed full parity with `main` (`src/ui/browser/trash/delete_dialog.rs` and `src/style.css:937-958`) across all three deletion confirmation variants (`Shift+Delete`, no-Trash fallback, and 10xer `"Move N items to Trash?"`) in `crates/strata-app/src/trash/dialog.rs` (building on the `QA2-OPS-DND-02` truncation and bounded-scroll fix): per-row 16 px `a11y_hidden` entry icons via `entry_art` (`crate::entry_icon::entry_icon`), `.truncate_middle()` on filenames beside non-shrinking right-aligned metadata, and a tinted (`alpha(look.fill.highlight, 0.42)`), rounded (`look.round(3.0)` scaling `0` / `1.8` / `6` px across `corner_roundness` `0` / `60` / `200`), clipped `256` px vertical scroll container with a `Kit` scrollbar keeping warning paragraphs visible below.
+- Added offscreen behavioral and invariant regression tests in `crates/strata-app/src/trash/dialog/tests.rs` verifying single-item and multi-item folder/file icon rendering and accessibility hiding, live `corner_roundness` (`0`, `60`, `200`) radius scaling and semantic highlight tint on the 27-item scrollable list, and 10xer `"Move N items to Trash?"` confirmation list parity.
