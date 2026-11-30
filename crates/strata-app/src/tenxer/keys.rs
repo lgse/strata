@@ -6,7 +6,7 @@ use strata_components::{
     context_menu::menu_chord,
     contract::Direction,
 };
-use strata_core::i18n::tr;
+use strata_core::{i18n::tr, model::FileEntry};
 use strata_desktop::keys::{self as key_catalog, KeyPress, Map, Modifiers, bindings::*};
 
 use super::{
@@ -338,7 +338,8 @@ fn end_results_range(app: &App) -> bool {
 }
 
 pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
-    if press.is(PREVIEW) && crate::peek::toggle_at_cursor(app) {
+    if press.is(PREVIEW) {
+        preview_at_cursor(app, tx);
         return Some(Outcome::Ran);
     }
     let outcome = preview_keys::scroll(app, press, tx)
@@ -430,6 +431,35 @@ fn rows_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         return Some(Outcome::Ran);
     }
     run_collection(app, press, false, tx)
+}
+
+fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
+    let depth = super::focused_listing_depth(app)?;
+    if filter::targets::selected_with_depth(app).is_some_and(|(_, hits_depth)| hits_depth == depth)
+    {
+        return filter::targets::under_cursor(app);
+    }
+    app.browser.cursor_entry(depth).map(|entry| (depth, entry))
+}
+
+fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
+    shell::publish(app);
+    if let Some((depth, entry)) = cursor_for_preview(app) {
+        if !entry.is_directory() {
+            if !preview::toggle_file_without_focus(app, entry, Some(depth), tx) {
+                app.tenxer.flash.show(tr("Nothing to preview"), tx);
+            }
+            return;
+        }
+        if shows(app, "columns") {
+            app.browser.show_child(depth, entry.location);
+            shell::settle(app, tx);
+            return;
+        }
+    }
+    if !shows(app, "columns") {
+        let _ = crate::peek::toggle_at_cursor(app);
+    }
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {

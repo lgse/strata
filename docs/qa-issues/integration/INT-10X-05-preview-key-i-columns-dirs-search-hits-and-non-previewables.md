@@ -1,7 +1,7 @@
 ---
 id: INT-10X-05
 title: "i (PREVIEW) fails on Columns directories, directory search hits, and non-previewable files"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -62,3 +62,12 @@ Pressing `i` (`PREVIEW`) in 10xer mode diverges from `main` in three common case
   - On a directory: in Columns open the next column (`app.browser.activate_focused()`, or `app.browser.navigate(entry.location)` on a search hit); in Icons/List call `peek::toggle_at_cursor(app)` after teaching `peek::cursor_spot` (`crates/strata-app/src/peek.rs:393-407`) to resolve item rects from `app.filter.pane` when `app.filter.pane.shows()` is true.
   - On a file: check `preview::preview_target(Some(entry))`; if `None` and the preview is closed, flash `tr("Nothing to preview")` without opening the drawer.
 - Add offscreen tests covering `i` on directories in Columns, directory `f`/`s` hits in Icons/List, and `application/octet-stream` files.
+
+## Resolution
+
+- Handled `PREVIEW` (`i`) explicitly in `crates/strata-app/src/tenxer/keys.rs` (`preview_at_cursor`, resolving the active listing or filter/search hit cursor via `cursor_for_preview`) and removed the superseded `Map::Tenxer` fallback route in `crates/strata-app/src/preview/keys.rs`:
+  - On directories (including directory symlinks) in Columns, `i` calls `app.browser.show_child(depth, entry.location)` so the child Miller column opens without moving focus and while keeping active `f`/`s` filter/search hits visible.
+  - On directories in Icons and List, `i` toggles the folder peek via `crate::peek::toggle_at_cursor(app)`.
+  - On files, `i` calls `crate::preview::toggle_file_without_focus`, which closes an already-enabled preview, opens a previewable file without moving focus from the listing, or flashes `tr("Nothing to preview")` without opening the drawer when `preview::preview_target` is `None`.
+- Updated `crates/strata-app/src/peek.rs`, `crates/strata-app/src/icons/view.rs`, `crates/strata-app/src/list/view.rs`, and `crates/strata-app/src/single/mod.rs` so folder peeks resolve cursor entries, row rects, anchors, marks, and cursor-movement dismissal against `app.filter.pane` when filter/search results replace the listing in Icons and List.
+- Added offscreen tests in `crates/strata-app/src/tenxer/keys/tests.rs` and `crates/strata-app/src/peek/tests.rs` covering Columns directories and `f`/`s` hits, Icons/List `f`/`s` directory peeks, non-previewable files (`package.deb`, broken symlink), closing an already-open preview from a non-previewable file, and `Space` in 10xer mode.

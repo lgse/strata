@@ -759,3 +759,114 @@ fn switching_peek_target_cancels_queued_thumbnails_without_marking_failed() {
         },
     );
 }
+
+fn commit_tenxer_query(host: &mut Offscreen, trigger: &str, query: &str, expected_cursor: &str) {
+    letter(host, trigger);
+    for ch in query.chars() {
+        letter(host, &ch.to_string());
+    }
+    press(host, Key::Enter);
+    let expected = expected_cursor.to_owned();
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().filter.pane.shows()
+                && crate::filter::targets::under_cursor(h.app())
+                    .is_some_and(|(_, entry)| entry.display_name == expected)
+        }),
+        "expected {trigger:?} query {query:?} to place cursor on {expected_cursor:?}"
+    );
+    while host.turn() {}
+}
+
+fn i_peeks_directory_filter_and_search_hits(mode: &'static str, name: &str) {
+    in_mode(mode, name, |mut host| {
+        let root = on_folder(&mut host, "documents");
+        let nested = root.path().join("pictures").join("nested_dir");
+        std::fs::create_dir(&nested).expect("nested_dir");
+        std::fs::write(nested.join("c.txt"), "c").expect("nested file");
+
+        // `f` filter hit on a directory opens/toggles peek, and Escape closes peek before filter.
+        commit_tenxer_query(&mut host, "f", "doc", "documents");
+        letter(&mut host, "i");
+        assert!(
+            open(&host) && peek_shown(&host),
+            "{mode}: i opens folder peek on f directory hit"
+        );
+        assert!(
+            host.run_until(PATIENCE, |h| h.app().peek.entries.len() == 2),
+            "{mode}: peek lists the filtered directory hit"
+        );
+        letter(&mut host, "i");
+        assert!(
+            !open(&host) && !peek_shown(&host),
+            "{mode}: second i closes folder peek on f hit"
+        );
+        assert!(
+            host.app().filter.pane.shows(),
+            "{mode}: closing peek keeps f results open"
+        );
+
+        letter(&mut host, "i");
+        assert!(open(&host), "{mode}: i reopens peek on f hit");
+        press(&mut host, Key::Escape);
+        assert!(!open(&host), "{mode}: Escape closes peek first");
+        assert!(
+            host.app().filter.pane.shows(),
+            "{mode}: first Escape keeps f results open"
+        );
+        press(&mut host, Key::Escape);
+        assert!(
+            !host.app().filter.pane.shows(),
+            "{mode}: second Escape dismisses f filter"
+        );
+
+        // `s` recursive search hit on a nested directory opens peek and lists its contents.
+        commit_tenxer_query(&mut host, "s", "nested_dir", "nested_dir");
+        letter(&mut host, "i");
+        assert!(
+            open(&host) && peek_shown(&host),
+            "{mode}: i opens folder peek on s recursive directory hit"
+        );
+        assert!(
+            host.run_until(PATIENCE, |h| peeked_names(h) == vec!["c.txt".to_owned()]),
+            "{mode}: peek lists the nested s directory hit"
+        );
+        press(&mut host, Key::Escape);
+        assert!(!open(&host), "{mode}: Escape closes s-hit peek");
+        assert!(
+            crate::filter::search_active(host.app()),
+            "{mode}: Escape from peek keeps s search open"
+        );
+        press(&mut host, Key::Escape);
+        assert!(
+            !crate::filter::search_active(host.app()),
+            "{mode}: second Escape dismisses s search"
+        );
+
+        // Moving the cursor across filter hits closes an open folder peek.
+        commit_tenxer_query(&mut host, "f", "s", "documents");
+        letter(&mut host, "i");
+        assert!(open(&host), "{mode}: i opens peek on first matching hit");
+        letter(&mut host, step(mode));
+        assert!(
+            !open(&host) && !peek_shown(&host),
+            "{mode}: moving cursor across filter hits closes folder peek"
+        );
+    });
+}
+
+#[test]
+fn list_i_peeks_directory_filter_and_search_hits() {
+    i_peeks_directory_filter_and_search_hits(
+        "list",
+        "list_i_peeks_directory_filter_and_search_hits",
+    );
+}
+
+#[test]
+fn icons_i_peeks_directory_filter_and_search_hits() {
+    i_peeks_directory_filter_and_search_hits(
+        "icons",
+        "icons_i_peeks_directory_filter_and_search_hits",
+    );
+}

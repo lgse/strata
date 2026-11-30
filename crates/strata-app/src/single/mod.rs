@@ -339,7 +339,7 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
         },
     ))
     .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
-    .marks(result_marks)
+    .marks(|app: &App, id| crate::peek::with_marks(app, V::KEY, id, result_marks(app, id)))
     .empty(filter::pane::status)
     .on_intent(filter::pane::heard)
     .on_cursor(|app: &mut App, _, _| filter::picked(app))

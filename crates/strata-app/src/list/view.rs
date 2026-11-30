@@ -57,7 +57,7 @@ pub(crate) fn ticked(app: &App) -> Collection<App> {
 pub(crate) fn results(app: &App) -> Collection<App> {
     let paths = app.filter.pane.recursive;
     let feed = app.filter.pane.list_feed().clone();
-    single::results::<List>(app)
+    crate::peek::rows(single::results::<List>(app))
         .roles(Roles::LIST)
         .icon(app.list.thumbs.icon(&app.look))
         .on_visible(|app: &mut App, range| {

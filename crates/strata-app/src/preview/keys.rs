@@ -62,8 +62,6 @@ pub(super) const COMMANDS: &[Action<App>] = &[
                 &[PREVIEW.in_map(Map::Default)],
             )
             .when(on_filtered_result),
-            Keys::at(Stage::DirectCommands, &[PREVIEW.in_map(Map::Tenxer)])
-                .when(in_tenxer_listing_for_preview),
             Keys::at(
                 Stage::ItemNavigation,
                 &[PREVIEW.in_map(Map::Default).ignoring(PREVIEW_IGNORED)],
@@ -216,10 +214,6 @@ fn in_preview_body_outside_find(app: &App, at: &Situation) -> bool {
     in_preview_outside_find(app, at)
         && !at.within("preview-grip")
         && app.preview.viewer.leaves_on_left()
-}
-
-fn in_tenxer_listing_for_preview(app: &App, at: &Situation) -> bool {
-    shell::preferences(app).tenxer_mode && at.in_view()
 }
 
 fn in_listing_for_preview(_: &App, at: &Situation) -> bool {
