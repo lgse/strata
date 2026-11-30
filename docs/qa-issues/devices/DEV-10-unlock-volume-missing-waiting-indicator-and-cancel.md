@@ -1,7 +1,7 @@
 ---
 id: DEV-10
 title: "`--unlock-volume` lacks the `\"Waiting for encrypted volume…\"` status indicator and Cancel button"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -52,3 +52,10 @@ When `strata --unlock-volume DEVICE` is invoked before GIO's `VolumeMonitor` see
    - Cancelling sets a cancellation flag, disconnects the monitor handlers, cancels both timers, and dismisses the waiting UI cleanly without showing `"The encrypted volume was not found"`.
    - When the device resolves before 8 seconds, dismiss the waiting UI and proceed to `apply(app, found)`.
 2. Add hosted tests in `crates/strata-app/src/sidebar/devices/unlock_argument/tests.rs` covering: appearance before 1 s (no waiting UI), appearance after 1 s (waiting UI shown then dismissed), Cancel during wait (no error), and 8 s timeout (`"The encrypted volume was not found"`).
+
+## Resolution
+
+- Replaced the 200 ms polling loop in `crates/strata-app/src/sidebar/devices/unlock_argument.rs` with event-driven `gio::VolumeMonitor` subscriptions (`volume-added`, `volume-changed`, `drive-connected`, `drive-changed`) and window-scoped `UnlockArgument` state that disconnects monitor handlers and cancels timers on resolution, cancellation, timeout, or window drop.
+- Added the non-modal top-center status overlay in `crates/strata-app/src/sidebar/devices/unlock_argument/view.rs` rendered over the files viewport: after `CONNECTING_DELAY` (1 s) it shows `"Waiting for encrypted volume…"` with a **Cancel** button (also cancellable with Escape), dismisses cleanly on Cancel or delayed device appearance, and transitions in place to a dismissible `"The encrypted volume was not found"` card after `APPEARANCE_WAIT` (8 s).
+- Restored `"Waiting for encrypted volume…"` translations across all 13 `data/locales/messages/*.json` catalogs.
+- Added behavioral regression tests in `crates/strata-app/src/sidebar/devices/unlock_argument/tests.rs`.

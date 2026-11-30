@@ -911,6 +911,7 @@
   "Visual select / visual unset": "Visual select / visual unset",
   "Volume up / down": "Volume up / down",
   "Waiting for device…": "Waiting for device…",
+  "Waiting for encrypted volume…": "Waiting for encrypted volume…",
   "Waiting for the active write to stop. The device may still be writing.": "Waiting for the active write to stop. The device may still be writing.",
   "Write the chosen folder into the prompt": "Write the chosen folder into the prompt",
   "Writing to device…": "Writing to device…",

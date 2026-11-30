@@ -911,6 +911,7 @@
   "Visual select / visual unset": "可视选择 / 可视取消选择",
   "Volume up / down": "调高 / 调低音量",
   "Waiting for device…": "正在等待设备…",
+  "Waiting for encrypted volume…": "正在等待加密卷…",
   "Waiting for the active write to stop. The device may still be writing.": "正在等待当前写入停止。设备可能仍在写入数据。",
   "Write the chosen folder into the prompt": "将所选文件夹填入输入栏",
   "Writing to device…": "正在写入设备…",

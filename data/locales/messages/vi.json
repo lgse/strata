@@ -911,6 +911,7 @@
   "Visual select / visual unset": "Chọn trực quan / bỏ chọn trực quan",
   "Volume up / down": "Tăng / giảm âm lượng",
   "Waiting for device…": "Đang chờ thiết bị…",
+  "Waiting for encrypted volume…": "Đang chờ phân vùng được mã hóa…",
   "Waiting for the active write to stop. The device may still be writing.": "Đang chờ quá trình ghi hiện tại dừng. Thiết bị có thể vẫn đang ghi.",
   "Write the chosen folder into the prompt": "Điền thư mục đã chọn vào lời nhắc",
   "Writing to device…": "Đang ghi vào thiết bị…",

@@ -878,6 +878,7 @@
   "Visual select / visual unset": "視覺選取 / 視覺取消選取",
   "Volume up / down": "音量調高 / 調低",
   "Waiting for device…": "正在等待裝置…",
+  "Waiting for encrypted volume…": "正在等待加密磁碟區…",
   "Waiting for the active write to stop. The device may still be writing.": "正在等待進行中的寫入停止。裝置可能仍在寫入。",
   "Write the chosen folder into the prompt": "將選定的資料夾寫入提示",
   "Writing to device…": "正在寫入裝置…",
