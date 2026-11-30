@@ -40,6 +40,7 @@ mod menu_key;
 mod navigate_up;
 mod places;
 mod refresh_anchor;
+mod refresh_scope;
 mod routing;
 mod structural_aliases;
 mod views;
