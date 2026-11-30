@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-05
 title: "Starting a drag with Ctrl or Shift held permanently locks offered actions, causing silent cross-device moves"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -65,3 +65,11 @@ Both `main` and `strata-next` restrict a drag source's offered `DropActions` mas
 2. Add unit tests in `crates/strata-app/src/dnd/tests.rs` and an E2E QA scenario covering:
    - `Ctrl`-down at drag start, released before same-FS drop → **moves**.
    - `Shift`-down at drag start, released before cross-FS drop under `Always ask` → opens `"Copy or move?"` dialog; under `Always copy` → **copies**.
+
+## Resolution
+
+Removed start-time modifier narrowing of offered drag actions across both `strata-app` and `strata-platform`:
+
+- Replaced `actions_for_mods` in `crates/strata-app/src/dnd/adapter.rs` with `allowed_actions(can_move)` and updated `build_entries_payload` and its callers in `crates/strata-app/src/dnd/mod.rs` so entry drags always offer `DropActions::COPY | DropActions::MOVE` when all sources are removable and `DropActions::COPY` otherwise.
+- Updated `hub::start_drag` in `crates/strata-platform/src/dnd/hub.rs` to offer `item.actions` directly without narrowing through start-time modifiers and removed `negotiate::source_actions` from `crates/strata-platform/src/dnd/negotiate.rs`, preventing Wayland/X11 session negotiation (`session::land_at`, X11 `proposed_action`, and outgoing offers) from locking out the opposite action for the rest of the drag.
+- Added behavioral and unit regression tests in `crates/strata-app/src/dnd/tests.rs` and `crates/strata-platform/src/dnd/{hub,negotiate,session}/tests.rs` (and updated `crates/strata-platform/tests/session/p1.rs`). Live mid-drag Wayland modifier propagation (`hub.out.mods` / `Wiring::repick`) is tracked separately in `OPS-DND-04` and `OPS-DND-11`.

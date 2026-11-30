@@ -602,8 +602,14 @@ fn actions_follow_modifiers_on_drag_out(display: Display) {
                 plain, "moved",
                 "copy and move offered: the target's preference"
             );
-            assert_eq!(ctrl, "copied", "Ctrl offers copy only");
-            assert_eq!(shift, "moved", "Shift offers move only");
+            assert_eq!(
+                ctrl, "moved",
+                "start-time Ctrl keeps offering COPY|MOVE so move is not locked out"
+            );
+            assert_eq!(
+                shift, "moved",
+                "start-time Shift keeps offering COPY|MOVE so copy is not locked out"
+            );
         }
         _ => {
             assert_eq!(
@@ -635,7 +641,7 @@ fn actions_follow_modifiers_on_drag_out(display: Display) {
 
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
-fn wayland_drag_out_actions_follow_the_modifiers_at_the_start() {
+fn wayland_drag_out_offers_all_source_actions_regardless_of_start_modifiers() {
     actions_follow_modifiers_on_drag_out(Display::Wayland);
 }
 

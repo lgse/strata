@@ -6,16 +6,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::dnd::api::Error;
+use crate::dnd::api::{Actions, DragItem, Error};
 use crate::transfer::{Status, Transfer, windows};
 
 use super::{
     Attach, Hub, Job, Poster, Posters, Release, Routed, Sink, TestRoute, detach_window,
-    finish_or_rollback, register_window,
+    finish_or_rollback, register_window, start_drag,
 };
 
 thread_local! {
     pub(crate) static FAKE_START: Cell<Option<Release>> = const { Cell::new(None) };
+    pub(crate) static LAST_START_ACTIONS: Cell<Option<Actions>> = const { Cell::new(None) };
     static NEXT: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -240,4 +241,54 @@ fn reattaching_handle_to_new_key_detaches_old_window_resources() {
     hub.posters.wake_all();
     assert_eq!(wakes_a.load(Ordering::Relaxed), 0);
     assert_eq!(wakes_b.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn start_drag_preserves_item_actions_regardless_of_start_modifiers() {
+    FAKE_START.set(Some(Release::CancelPointer));
+    let both = Actions::COPY | Actions::MOVE;
+    let modifiers = [
+        rune::Mods::default(),
+        rune::Mods {
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+        rune::Mods {
+            shift: true,
+            ..rune::Mods::default()
+        },
+        rune::Mods {
+            ctrl: true,
+            shift: true,
+            ..rune::Mods::default()
+        },
+    ];
+    for mods in modifiers {
+        LAST_START_ACTIONS.set(None);
+        start_drag(1, DragItem::new().text("a").actions(both), mods).expect("fake start");
+        assert_eq!(
+            LAST_START_ACTIONS.get(),
+            Some(both),
+            "start_drag must preserve COPY|MOVE when started with {mods:?}"
+        );
+    }
+
+    LAST_START_ACTIONS.set(None);
+    start_drag(
+        1,
+        DragItem::new().text("ro").actions(Actions::COPY),
+        rune::Mods {
+            shift: true,
+            ..rune::Mods::default()
+        },
+    )
+    .expect("fake start");
+    assert_eq!(
+        LAST_START_ACTIONS.get(),
+        Some(Actions::COPY),
+        "copy-only items stay COPY even when Shift is held at start"
+    );
+
+    FAKE_START.set(None);
+    LAST_START_ACTIONS.set(None);
 }

@@ -22,18 +22,11 @@ pub(crate) const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
 /// KDE's cut flag beside `text/uri-list`: `0` for a copy.
 pub(crate) const KDE_CUT_SELECTION: &str = "application/x-kde-cutselection";
 
-pub(crate) fn actions_for_mods(mods: Mods, can_move: bool) -> DropActions {
-    let allowed = if can_move {
+pub(crate) fn allowed_actions(can_move: bool) -> DropActions {
+    if can_move {
         DropActions::COPY | DropActions::MOVE
     } else {
         DropActions::COPY
-    };
-    if mods.ctrl {
-        DropActions::COPY
-    } else if mods.shift && can_move {
-        DropActions::MOVE
-    } else {
-        allowed
     }
 }
 

@@ -6,16 +6,23 @@ use rune::{ElementInfo, Key, KeyEvent, Mods};
 use strata_components::{
     contract::{
         EntryId,
-        dnd::{DragPayload, DropActions, DropData, DropOffer, Dropped, URI_LIST, file_uri},
+        dnd::{
+            DragPayload, DropAction, DropActions, DropData, DropOffer, Dropped, URI_LIST, file_uri,
+        },
     },
     tabs::{TabId, tab_key},
 };
-use strata_core::model::Location;
+use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_fs::services::{CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation};
 
 use crate::{
     commands::{On, Outcome, run},
+    drop_dialog,
     host::offscreen::Offscreen,
-    shell::tabs::{shown_tab, tab_browser, tabs},
+    shell::{
+        self,
+        tabs::{shown_tab, tab_browser, tabs},
+    },
     slots::TabKey,
     test_support::{PATIENCE, fixture, hosted, send_key, view::idle},
 };
@@ -404,6 +411,247 @@ fn in_app_same_volume_drop_keeps_move_when_offer_is_narrowed_to_copy() {
             );
             wait_path(&mut host, &documents.join("todo.txt"), true);
             assert!(external.exists());
+        },
+    );
+}
+
+fn ctrl_mods() -> Mods {
+    Mods {
+        ctrl: true,
+        ..Mods::default()
+    }
+}
+
+fn shift_mods() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+fn set_cross_volume_strategy(host: &mut Offscreen, strategy: CrossVolumeDropStrategy) {
+    let value = strategy.as_str();
+    host.runtime().update(move |app, _| {
+        shell::saved(app).change(move |saved| {
+            saved.cross_volume_drop_strategy = value.to_owned();
+        });
+    });
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            shell::preferences(h.app()).cross_volume_drop_strategy == value
+        }),
+        "cross_volume_drop_strategy updated to {value}"
+    );
+    idle(host);
+}
+
+fn release_drop(host: &mut Offscreen, at: (f32, f32)) {
+    host.runtime().pointer_up(at.0, at.1);
+    host.turn();
+    idle(host);
+}
+
+fn test_file_entry(name: &str, location: Location) -> FileEntry {
+    FileEntry {
+        location,
+        thumbnail_path: None,
+        display_name: name.to_owned(),
+        native_name: name.into(),
+        kind: EntryKind::File,
+        is_hidden: false,
+        listable: MetadataValue::Known(false),
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        recent_uri: None,
+        size: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        mode: MetadataValue::Unknown,
+    }
+}
+
+fn drag_with_mods(host: &mut Offscreen, labels: (&str, &str), start: Mods, drop: Mods) {
+    host.modifiers(start);
+    let from = label_centre(host, labels.0);
+    let dest = label_centre(host, labels.1);
+    drag_steps(host, from, dest, false);
+    assert!(super::is_dragging(host.app()));
+    if drop != start {
+        host.modifiers(drop);
+        host.turn();
+    }
+    release_drop(host, dest);
+    host.modifiers(Mods::default());
+}
+
+#[test]
+fn ctrl_held_at_drag_start_moves_when_released_and_copies_when_kept() {
+    hosted(
+        MODULE,
+        "ctrl_held_at_drag_start_moves_when_released_and_copies_when_kept",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            open_listed(&mut host, root);
+
+            // Ctrl held at drag start, released before same-volume drop -> moves.
+            drag_with_mods(
+                &mut host,
+                ("todo.txt", "archive"),
+                ctrl_mods(),
+                Mods::default(),
+            );
+            wait_path(&mut host, &root.join("archive/todo.txt"), true);
+            wait_path(&mut host, &root.join("todo.txt"), false);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .with_column_entries(0, |entries| {
+                            !entries.iter().any(|entry| entry.display_name == "todo.txt")
+                        })
+                        .unwrap_or(false)
+                }),
+                "column 0 refreshed after moving todo.txt"
+            );
+            idle(&mut host);
+
+            // Ctrl held at drag start and kept through drop -> copies.
+            drag_with_mods(
+                &mut host,
+                ("readme.md", "archive"),
+                ctrl_mods(),
+                ctrl_mods(),
+            );
+            wait_path(&mut host, &root.join("archive/readme.md"), true);
+            assert!(root.join("readme.md").exists());
+        },
+    );
+}
+
+#[test]
+fn shift_held_at_drag_start_follows_cross_volume_policy_when_released() {
+    hosted(
+        MODULE,
+        "shift_held_at_drag_start_follows_cross_volume_policy_when_released",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            open_listed(&mut host, root);
+            host.runtime().update(|app, _| {
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Different));
+            });
+
+            // Shift held at drag start, released before cross-volume drop under Ask -> prompts.
+            set_cross_volume_strategy(&mut host, CrossVolumeDropStrategy::Ask);
+            drag_with_mods(
+                &mut host,
+                ("todo.txt", "archive"),
+                shift_mods(),
+                Mods::default(),
+            );
+            assert!(
+                drop_dialog::is_open(host.app()),
+                "releasing Shift before a cross-volume drop under Ask must open Copy or move?"
+            );
+            assert!(root.join("todo.txt").exists());
+            assert!(!root.join("archive/todo.txt").exists());
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            host.turn();
+            idle(&mut host);
+            assert!(!drop_dialog::is_open(host.app()));
+
+            // Shift held at drag start, released before cross-volume drop under Copy -> copies.
+            set_cross_volume_strategy(&mut host, CrossVolumeDropStrategy::Copy);
+            drag_with_mods(
+                &mut host,
+                ("todo.txt", "archive"),
+                shift_mods(),
+                Mods::default(),
+            );
+            assert!(!drop_dialog::is_open(host.app()));
+            wait_path(&mut host, &root.join("archive/todo.txt"), true);
+            assert!(
+                root.join("todo.txt").exists(),
+                "releasing Shift before a cross-volume drop under Copy must preserve the source"
+            );
+
+            // Keeping Shift held through a cross-volume drop moves even under Ask.
+            set_cross_volume_strategy(&mut host, CrossVolumeDropStrategy::Ask);
+            drag_with_mods(
+                &mut host,
+                ("readme.md", "documents"),
+                shift_mods(),
+                shift_mods(),
+            );
+            assert!(!drop_dialog::is_open(host.app()));
+            wait_path(&mut host, &root.join("documents/readme.md"), true);
+            wait_path(&mut host, &root.join("readme.md"), false);
+        },
+    );
+}
+
+#[test]
+fn non_movable_source_offers_copy_only_while_movable_source_offers_copy_and_move() {
+    hosted(
+        MODULE,
+        "non_movable_source_offers_copy_only_while_movable_source_offers_copy_and_move",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            open_listed(&mut host, root);
+
+            let movable = test_file_entry("todo.txt", Location::local(root.join("todo.txt")));
+            let non_movable =
+                test_file_entry("nested.txt", Location::uri("trash:///folder/nested.txt"));
+            let archive = Location::local(root.join("archive"));
+
+            let (movable_payload, _) =
+                super::build_entries_payload(host.app(), std::slice::from_ref(&movable))
+                    .expect("movable payload");
+            assert_eq!(
+                movable_payload.actions,
+                DropActions::COPY | DropActions::MOVE,
+                "movable entries must offer COPY|MOVE"
+            );
+
+            let (readonly_payload, _) =
+                super::build_entries_payload(host.app(), std::slice::from_ref(&non_movable))
+                    .expect("non-movable payload");
+            assert_eq!(
+                readonly_payload.actions,
+                DropActions::COPY,
+                "non-movable entries must offer COPY only"
+            );
+
+            // A mixed selection containing any non-movable entry also offers COPY only.
+            let (mixed_payload, _) =
+                super::build_entries_payload(host.app(), &[movable.clone(), non_movable.clone()])
+                    .expect("mixed payload");
+            assert_eq!(
+                mixed_payload.actions,
+                DropActions::COPY,
+                "mixed selections with a non-movable entry must offer COPY only"
+            );
+
+            // Even with Shift held, a non-movable payload resolves to Copy, never Move.
+            let offer = DropOffer::new(vec![URI_LIST.into()], readonly_payload.actions)
+                .local(true)
+                .uris(readonly_payload.uris);
+            assert_eq!(
+                super::drop_action(host.app(), &archive, &offer, shift_mods()),
+                Some(DropAction::Copy)
+            );
         },
     );
 }

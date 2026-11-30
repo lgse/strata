@@ -3,7 +3,7 @@
 use std::{cell::Cell, collections::HashSet};
 
 use gio::prelude::*;
-use rune::{AppHandle, Drag, El, Mods, Tx, WindowHandle};
+use rune::{AppHandle, Drag, El, Tx, WindowHandle};
 use strata_components::{
     collection::element::RowMarks,
     contract::{
@@ -193,11 +193,7 @@ pub(crate) fn can_pin_location(location: &Location) -> bool {
         && !location.uri_value().is_some_and(has_web_scheme)
 }
 
-fn build_entries_payload(
-    app: &App,
-    entries: &[FileEntry],
-    mods: Mods,
-) -> Option<(DragPayload, ActiveDrag)> {
+fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayload, ActiveDrag)> {
     if entries.is_empty() {
         return None;
     }
@@ -210,7 +206,7 @@ fn build_entries_payload(
     let can_move = entries
         .iter()
         .all(|entry| clipboard::paths::can_remove(&entry.location));
-    let actions = adapter::actions_for_mods(mods, can_move);
+    let actions = adapter::allowed_actions(can_move);
     let payload = DragPayload::new(ids.clone(), uris).actions(actions);
     let all_folders = entries.iter().all(FileEntry::is_directory);
     let folders = (all_folders
@@ -234,8 +230,7 @@ fn build_entries_payload(
 }
 
 pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, tx: &mut Tx) {
-    let mods = shell::held_modifiers(app);
-    let Some((payload, active)) = build_entries_payload(app, &entries, mods) else {
+    let Some((payload, active)) = build_entries_payload(app, &entries) else {
         return;
     };
     let all_folders = entries.iter().all(FileEntry::is_directory);
@@ -251,8 +246,7 @@ pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, 
 pub(crate) fn preview_drag_source() -> DragSource<App> {
     DragSource::new(|app: &App| {
         let entry = crate::preview::current_entry(app)?;
-        let mods = shell::held_modifiers(app);
-        let (payload, _) = build_entries_payload(app, std::slice::from_ref(entry), mods)?;
+        let (payload, _) = build_entries_payload(app, std::slice::from_ref(entry))?;
         Some(payload)
     })
 }
@@ -261,8 +255,7 @@ pub(super) fn on_preview_drag_start(app: &mut App, _tx: &mut Tx) {
     let Some(entry) = crate::preview::current_entry(app).cloned() else {
         return;
     };
-    let mods = shell::held_modifiers(app);
-    if let Some((_, active)) = build_entries_payload(app, std::slice::from_ref(&entry), mods) {
+    if let Some((_, active)) = build_entries_payload(app, std::slice::from_ref(&entry)) {
         let open = entry.is_directory().then_some(TabOpen::AtEnd);
         install_active_drag(app, active, open);
     }

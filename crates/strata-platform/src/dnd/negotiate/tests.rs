@@ -88,27 +88,25 @@ fn the_targets_pick_wins_over_the_modifiers() {
 }
 
 #[test]
-fn modifiers_at_the_start_narrow_what_a_drag_offers() {
+fn an_x11_source_proposes_live_modifier_actions_across_transitions() {
     let m = |c, s| mods(c, s).expect("mods");
+    // Unnarrowed COPY|MOVE lets X11 re-propose Copy, Move, and plain actions as modifiers change.
     assert_eq!(
-        source_actions(ALL, m(true, false)),
-        Actions::COPY | Actions::ASK
+        proposed_action(COPY_MOVE, m(true, false)),
+        Some(DragAction::Copy)
     );
-    assert_eq!(source_actions(COPY_MOVE, m(false, true)), Actions::MOVE);
-    assert_eq!(source_actions(COPY_MOVE, m(false, false)), COPY_MOVE);
-    // A link the item doesn't allow: everything it allows stays.
-    assert_eq!(source_actions(COPY_MOVE, m(true, true)), COPY_MOVE);
-}
-
-#[test]
-fn an_x11_source_proposes_the_modifiers_action() {
-    let m = |c, s| mods(c, s).expect("mods");
+    assert_eq!(
+        proposed_action(COPY_MOVE, m(false, false)),
+        Some(DragAction::Copy)
+    );
     assert_eq!(
         proposed_action(COPY_MOVE, m(false, true)),
         Some(DragAction::Move)
     );
+    assert_eq!(proposed_action(ALL, m(true, true)), Some(DragAction::Link));
+    // A copy-only source never proposes Move even when Shift is held.
     assert_eq!(
-        proposed_action(COPY_MOVE, m(false, false)),
+        proposed_action(Actions::COPY, m(false, true)),
         Some(DragAction::Copy)
     );
     assert_eq!(
