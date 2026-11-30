@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-15
 title: "Toggling Include subfolders in Settings does not refresh active pane filters live"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -50,3 +50,7 @@ Changing **Settings → General → Include subfolders** (`filter_include_subfol
 
 1. Track the last-applied `filter_include_subfolders: bool` on `Filter` (or subscribe via `shell::preferences` change notification / `Filter::poll` across both local edits and cross-window preference reloads) and call `filter::refresh_source_filter(app)` whenever `preferences.filter_include_subfolders` changes while a non-forced-recursive, non-10xer filter is open.
 2. Add a hosted test in `crates/strata-app/src/filter/tests.rs` opening a pane filter, toggling `filter_include_subfolders` on/off, and asserting nested results immediately disappear and reappear without editing the query text.
+
+## Resolution
+
+Tracked the last-observed `filter_include_subfolders` value on `Filter` and extended `sync_tenxer` into `filter::sync_preferences` (called from `Filter::poll`, `Filter::tab_shown`, and `shell::preferences::follow_another_window`). When `filter_include_subfolders` changes while a non-empty, non-10xer, non-forced-recursive `Shows::Replace` pane filter is open, `rerun_open_filter` restarts `FilterState` and flushes the search immediately so nested hits disappear or reappear live across local Settings toggles, parked tabs, and sibling windows without editing the query. Added offscreen regression tests in `crates/strata-app/src/filter/tests.rs` covering Columns, List, and Icons views via the Settings switch, cross-window preference sync, 10xer `f`/`s` scope preservation, and closed/empty filter no-ops.

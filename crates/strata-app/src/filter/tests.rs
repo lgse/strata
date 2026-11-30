@@ -551,6 +551,331 @@ mod hosted {
             },
         );
     }
+
+    fn nested_note_fixture() -> tempfile::TempDir {
+        let folder = tempfile::tempdir().expect("tempdir");
+        std::fs::write(folder.path().join("note-a.md"), "root note").expect("note-a");
+        let sub = folder.path().join("alpha-folder");
+        std::fs::create_dir(&sub).expect("alpha-folder");
+        std::fs::write(sub.join("note-b.md"), "nested note").expect("note-b");
+        folder
+    }
+
+    fn toggle_subfolders_in_settings(host: &mut Offscreen, expected: bool) {
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        press(host, Key::Text(",".to_owned()), ctrl);
+        assert!(
+            host.app().settings_dialog.is_open(),
+            "Settings did not open"
+        );
+        host.runtime().update(|_, tx| {
+            tx.focus("settings-switch-subfolders", true);
+        });
+        host.runtime().frame(0.0);
+        press(host, Key::Text(" ".to_owned()), Mods::default());
+        assert_eq!(
+            shell::preferences(host.app()).filter_include_subfolders,
+            expected,
+            "Include subfolders switch did not flip"
+        );
+        press(host, Key::Escape, Mods::default());
+        assert!(
+            !host.app().settings_dialog.is_open(),
+            "Settings did not close"
+        );
+    }
+
+    fn ctrl_f_refreshes_on_include_subfolders_toggle(mode: &'static str, place: Where, name: &str) {
+        hosted_with(
+            MODULE,
+            mode,
+            "tenxer_mode = false\nfilter_include_subfolders = true\n".to_owned(),
+            name,
+            |mut host| {
+                let folder = nested_note_fixture();
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| place.listed(h.app(), 0)),
+                    "{mode}: folder was not listed"
+                );
+                idle(&mut host);
+
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut host, Key::Text("f".to_owned()), ctrl);
+                for ch in "note-b".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                let nested_hit = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["note-b.md"]
+                });
+                assert!(
+                    nested_hit,
+                    "{mode}: recursive filter should find alpha-folder/note-b.md; got {:?}",
+                    shown_names(&host, place)
+                );
+                assert_eq!(status(host.app()), None);
+
+                toggle_subfolders_in_settings(&mut host, false);
+                assert!(is_open(host.app()), "{mode}: Ctrl+F filter stays open");
+                assert_eq!(host.app().filter.state.text(), "note-b");
+                let flat_empty = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place).is_empty()
+                        && status(h.app()).as_deref() == Some("No matching files")
+                });
+                assert!(
+                    flat_empty,
+                    "{mode}: disabling Include subfolders should drop nested hit; got {:?}, status={:?}",
+                    shown_names(&host, place),
+                    status(host.app())
+                );
+
+                toggle_subfolders_in_settings(&mut host, true);
+                assert!(is_open(host.app()), "{mode}: Ctrl+F filter stays open");
+                assert_eq!(host.app().filter.state.text(), "note-b");
+                let restored = host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["note-b.md"]
+                });
+                assert!(
+                    restored,
+                    "{mode}: re-enabling Include subfolders should restore nested hit; got {:?}",
+                    shown_names(&host, place)
+                );
+                assert_eq!(status(host.app()), None);
+            },
+        );
+    }
+
+    #[test]
+    fn toggling_include_subfolders_refreshes_open_ctrl_f_in_columns() {
+        ctrl_f_refreshes_on_include_subfolders_toggle(
+            "columns",
+            Where::Columns,
+            "hosted::toggling_include_subfolders_refreshes_open_ctrl_f_in_columns",
+        );
+    }
+
+    #[test]
+    fn toggling_include_subfolders_refreshes_open_ctrl_f_in_list() {
+        ctrl_f_refreshes_on_include_subfolders_toggle(
+            "list",
+            Where::List,
+            "hosted::toggling_include_subfolders_refreshes_open_ctrl_f_in_list",
+        );
+    }
+
+    #[test]
+    fn toggling_include_subfolders_refreshes_open_ctrl_f_in_icons() {
+        ctrl_f_refreshes_on_include_subfolders_toggle(
+            "icons",
+            Where::Icons,
+            "hosted::toggling_include_subfolders_refreshes_open_ctrl_f_in_icons",
+        );
+    }
+
+    #[test]
+    fn cross_window_include_subfolders_toggle_refreshes_sibling_open_filter() {
+        crate::test_support::in_own_process(
+            &format!(
+                "{MODULE}::hosted::cross_window_include_subfolders_toggle_refreshes_sibling_open_filter"
+            ),
+            &[],
+            || {
+                let path = strata_desktop::settings::settings_path();
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).expect("settings dir");
+                }
+                std::fs::write(
+                    &path,
+                    "browser_mode = \"columns\"\ntenxer_mode = false\nfilter_include_subfolders = true\n",
+                )
+                .expect("write settings");
+
+                let folder = nested_note_fixture();
+                let ui = crate::startup::UiThread::claim().expect("the UI thread");
+                let mut first = Offscreen::new(ui, crate::startup::load_settings());
+                let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+                second.app().open(Location::local(folder.path()));
+                assert!(
+                    second.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 0)),
+                    "sibling folder was not listed"
+                );
+                idle(&mut second);
+
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut second, Key::Text("f".to_owned()), ctrl);
+                for ch in "note-b".chars() {
+                    press(&mut second, Key::Text(ch.to_string()), Mods::default());
+                }
+                assert!(
+                    second.run_until(PATIENCE, |h| {
+                        Where::Columns.shows_hits(h.app(), 0)
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns) == vec!["note-b.md"]
+                    }),
+                    "sibling recursive filter should match alpha-folder/note-b.md"
+                );
+
+                first.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.filter_include_subfolders = false);
+                });
+                second.runtime().update(|app, tx| {
+                    assert!(shell::settle(app, tx));
+                    assert!(has_pending_search(app));
+                });
+                assert!(
+                    second.run_until(PATIENCE, |h| {
+                        !shell::preferences(h.app()).filter_include_subfolders
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns).is_empty()
+                    }),
+                    "sibling filter should drop nested hit after cross-window toggle OFF"
+                );
+
+                first.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.filter_include_subfolders = true);
+                });
+                second.runtime().update(|app, tx| {
+                    assert!(shell::settle(app, tx));
+                    assert!(has_pending_search(app));
+                });
+                assert!(
+                    second.run_until(PATIENCE, |h| {
+                        shell::preferences(h.app()).filter_include_subfolders
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns) == vec!["note-b.md"]
+                    }),
+                    "sibling filter should restore nested hit after cross-window toggle ON"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn toggling_include_subfolders_with_closed_or_empty_filter_starts_no_search() {
+        hosted_with(
+            MODULE,
+            "columns",
+            "tenxer_mode = false\nfilter_include_subfolders = true\n".to_owned(),
+            "hosted::toggling_include_subfolders_with_closed_or_empty_filter_starts_no_search",
+            |mut host| {
+                let folder = nested_note_fixture();
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 0)),
+                    "folder was not listed"
+                );
+                idle(&mut host);
+
+                // Closed filter: toggling Include subfolders starts no search.
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.filter_include_subfolders = false);
+                });
+                idle(&mut host);
+                assert!(!is_open(host.app()));
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+
+                // Open Ctrl+F with an empty query: toggling starts no search.
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut host, Key::Text("f".to_owned()), ctrl);
+                assert!(is_open(host.app()));
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.filter_include_subfolders = true);
+                });
+                idle(&mut host);
+                assert!(is_open(host.app()));
+                assert!(!host.app().filter.session.is_active());
+                assert!(!has_pending_search(host.app()));
+                assert!(!Where::Columns.shows_hits(host.app(), 0));
+            },
+        );
+    }
+
+    #[test]
+    fn toggling_include_subfolders_keeps_tenxer_filter_and_search_scope() {
+        hosted_with(
+            MODULE,
+            "columns",
+            "tenxer_mode = true\nfilter_include_subfolders = true\n".to_owned(),
+            "hosted::toggling_include_subfolders_keeps_tenxer_filter_and_search_scope",
+            |mut host| {
+                let folder = nested_note_fixture();
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 0)),
+                    "folder was not listed"
+                );
+                host.runtime().update(|_, tx| {
+                    tx.focus(Where::Columns.view_key(), true);
+                });
+                idle(&mut host);
+
+                // 10xer `f` stays flat and ignores Include subfolders toggles.
+                press(&mut host, Key::Text("f".to_owned()), Mods::default());
+                for ch in "note".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                press(&mut host, Key::Enter, Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        Where::Columns.shows_hits(h.app(), 0)
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns) == vec!["note-a.md"]
+                    }),
+                    "10xer `f` filter should stay flat and match only note-a.md"
+                );
+                let flat_gen = host.app().filter.session.generation();
+                for enabled in [false, true] {
+                    host.runtime().update(|app, _| {
+                        shell::saved(app).change(|s| s.filter_include_subfolders = enabled);
+                    });
+                    idle(&mut host);
+                    assert_eq!(host.app().filter.session.generation(), flat_gen);
+                    assert_eq!(shown_names(&host, Where::Columns), vec!["note-a.md"]);
+                }
+
+                // 10xer `s` stays recursive even when Include subfolders turns OFF.
+                press(&mut host, Key::Text("s".to_owned()), Mods::default());
+                for ch in "note-b".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                press(&mut host, Key::Enter, Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        Where::Columns.shows_hits(h.app(), 0)
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns) == vec!["note-b.md"]
+                    }),
+                    "10xer `s` search should match alpha-folder/note-b.md"
+                );
+                let search_gen = host.app().filter.session.generation();
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.filter_include_subfolders = false);
+                });
+                idle(&mut host);
+                assert_eq!(host.app().filter.session.generation(), search_gen);
+                assert_eq!(shown_names(&host, Where::Columns), vec!["note-b.md"]);
+            },
+        );
+    }
 }
 
 mod descent;

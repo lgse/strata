@@ -139,6 +139,8 @@ pub(crate) struct Filter {
     back_to_field: bool,
     /// Focus has entered the filtered column since it opened in Columns (`blur`).
     seen_in_column: bool,
+    /// Last observed `filter_include_subfolders` preference.
+    include_subfolders: bool,
     /// 10xer `s` forced recursive path search (`SearchScope::Paths`).
     forced_recursive: bool,
     /// The `f` query `s` borrowed (`listing_search.rs`).
@@ -985,12 +987,26 @@ pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
     }
 }
 
-fn sync_tenxer(app: &mut App, tx: &mut Tx) -> bool {
-    let tenxer = shell::preferences(app).tenxer_mode;
-    let changed = app.filter.state.tenxer() != tenxer;
+pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) -> bool {
+    let (tenxer, include_subfolders) = {
+        let prefs = shell::preferences(app);
+        (prefs.tenxer_mode, prefs.filter_include_subfolders)
+    };
+    let tenxer_changed = app.filter.state.tenxer() != tenxer;
     app.filter.state.set_tenxer(tenxer);
+    let subfolders_changed = app.filter.include_subfolders != include_subfolders;
+    app.filter.include_subfolders = include_subfolders;
+    if !app.filter.state.is_open() {
+        return false;
+    }
     let closing_tenxer = !tenxer && (app.filter.tenxer_owned || app.filter.forced_recursive);
-    if !changed || !app.filter.state.is_open() || closing_tenxer {
+    let rerun_tenxer = tenxer_changed && !closing_tenxer;
+    let rerun_subfolders = subfolders_changed
+        && !tenxer
+        && !app.filter.tenxer_owned
+        && !app.filter.forced_recursive
+        && app.filter.state.shows() == Shows::Replace;
+    if !rerun_tenxer && !rerun_subfolders {
         return false;
     }
     let text = app.filter.state.text().to_owned();
@@ -1365,6 +1381,7 @@ impl Part for Filter {
             refocus_field: false,
             back_to_field: false,
             seen_in_column: false,
+            include_subfolders: setup.settings.filter_include_subfolders,
             forced_recursive: false,
             saved_filter: None,
             tenxer_owned: false,
@@ -1415,7 +1432,7 @@ impl Part for Filter {
     }
 
     fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
-        let refiltered = sync_tenxer(app, tx);
+        let refiltered = sync_preferences(app, tx);
         let blurred = blur::follow(app, tx);
         let refocused = refocus(app, tx);
         let polled = app.filter.state.tick();
@@ -1469,7 +1486,7 @@ impl Part for Filter {
     }
 
     fn tab_shown(app: &mut App, tx: &mut Tx) {
-        let _ = sync_tenxer(app, tx);
+        let _ = sync_preferences(app, tx);
         let worn = shell::worn(app).clone();
         app.filter.pane.set_worn(&worn);
         switch::tab_shown(app);
