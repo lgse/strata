@@ -1035,6 +1035,7 @@ fn loading_view(look: &Look) -> El {
 }
 
 fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) -> El {
+    let can_open = can_open && !app.browser.is_chooser_mode();
     let look = &app.look;
     let mut card = col()
         .key(MESSAGE_KEY)
