@@ -12,6 +12,7 @@ use strata_components::{
     },
     columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView},
     contract::EntryId,
+    skeleton::ColumnsSkeleton,
 };
 use strata_core::i18n::tr;
 
@@ -37,15 +38,7 @@ impl Labels {
     }
 }
 
-fn status(app: &App, depth: usize) -> Option<(Cow<'_, str>, bool)> {
-    if app.columns.listings.hits_at(depth) || filter::shows_in_place(app, depth) {
-        if let Some(said) = filter::status(app) {
-            return Some((Cow::Owned(said), true));
-        }
-        if app.columns.listings.hits_at(depth) {
-            return None;
-        }
-    }
+fn surface_status(app: &App, depth: usize) -> Option<surface::Status<'_>> {
     let listing = app.columns.listings.columns.get(depth)?;
     if strata_components::contract::EntrySource::is_empty(listing)
         && !listing.is_loading()
@@ -57,6 +50,18 @@ fn status(app: &App, depth: usize) -> Option<(Cow<'_, str>, bool)> {
     app.columns.surface.status(depth, listing)
 }
 
+fn status_description(app: &App, depth: usize) -> Option<Cow<'_, str>> {
+    if app.columns.listings.hits_at(depth) || filter::shows_in_place(app, depth) {
+        if let Some(said) = filter::status(app) {
+            return Some(Cow::Owned(said));
+        }
+        if app.columns.listings.hits_at(depth) {
+            return None;
+        }
+    }
+    surface_status(app, depth).map(|status| status.description())
+}
+
 fn shown_status(app: &App, depth: usize) -> Option<El> {
     if app.columns.listings.hits_at(depth) || filter::shows_in_place(app, depth) {
         if let Some(el) = filter::status_element(app) {
@@ -66,10 +71,26 @@ fn shown_status(app: &App, depth: usize) -> Option<El> {
             return None;
         }
     }
-    let (said, _) = status(app, depth).filter(|(_, drawn)| *drawn)?;
-    let listing = app.columns.listings.columns.get(depth)?;
-    let failed = surface::failed(listing, depth);
-    Some(surface::drawn(app, &app.columns.surface, &said, failed))
+    match surface_status(app, depth)? {
+        surface::Status::Pending => None,
+        surface::Status::Loading(label) => {
+            let key = format!("columns-{depth}-skeleton");
+            let show_sizes = shell::preferences(app).columns_show_sizes;
+            Some(
+                ColumnsSkeleton::new(&key)
+                    .label(label)
+                    .show_sizes(show_sizes)
+                    .build(&app.look),
+            )
+        }
+        surface::Status::Empty(said) => Some(surface::drawn(app, &app.columns.surface, said, None)),
+        surface::Status::Failed(said) => Some(surface::drawn(
+            app,
+            &app.columns.surface,
+            &said,
+            Some(depth),
+        )),
+    }
 }
 
 pub(crate) fn view(app: &App) -> ColumnsView<App> {
@@ -174,8 +195,8 @@ fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Co
             app.columns.fills.see(depth, range);
             false
         });
-    let collection = match status(app, depth) {
-        Some((said, _)) => collection.description(said.into_owned()),
+    let collection = match status_description(app, depth) {
+        Some(said) => collection.description(said.into_owned()),
         None => collection,
     };
     let keys = super::live_keys(shell::preferences(app), app.chooser.allows_multiple());

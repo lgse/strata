@@ -20,37 +20,48 @@ use strata_fs::{
     },
 };
 
-use super::{GRACE, Surface, reading};
+use super::{GRACE, Status, Surface, reading};
 use crate::{
     host::offscreen::Offscreen,
     listing::{Column, Edit, Load},
     shell,
     test_support::{
         PATIENCE,
-        view::{Shape, all, hosted_in_with_source, idle, seen},
+        view::{Shape, all, hosted_in_with_source, hosted_on_with_source_and_settings, idle, seen},
     },
 };
 
-fn read(surface: &Surface, place: usize, listing: &Column) -> Option<(String, bool)> {
-    surface
-        .status(place, listing)
-        .map(|(said, drawn)| (said.into_owned(), drawn))
+#[derive(Debug, PartialEq, Eq)]
+enum SeenStatus {
+    Pending,
+    Loading(String),
+    Empty(String),
+    Failed(String),
+}
+
+fn read(surface: &Surface, place: usize, listing: &Column) -> Option<SeenStatus> {
+    surface.status(place, listing).map(|status| match status {
+        Status::Pending => SeenStatus::Pending,
+        Status::Loading(said) => SeenStatus::Loading(said.to_owned()),
+        Status::Empty(said) => SeenStatus::Empty(said.to_owned()),
+        Status::Failed(said) => SeenStatus::Failed(said),
+    })
 }
 
 fn folder(path: &str) -> Column {
     Column::new(Location::local(path), false, None)
 }
 
-fn silent() -> Option<(String, bool)> {
-    Some((String::new(), false))
+fn silent() -> Option<SeenStatus> {
+    Some(SeenStatus::Pending)
 }
 
 fn one(listing: &Column) -> impl ExactSizeIterator<Item = Option<&Column>> {
     [Some(listing)].into_iter()
 }
 
-fn loading() -> Option<(String, bool)> {
-    Some(("Loading".to_owned(), false))
+fn loading() -> Option<SeenStatus> {
+    Some(SeenStatus::Loading("Loading".to_owned()))
 }
 
 #[test]
@@ -73,7 +84,7 @@ fn a_read_is_announced_only_once_it_outlasts_the_grace_period() {
     listing.apply(Edit::Replace(Vec::new()));
     // The change that ended the read runs the view; the poll asks for nothing more.
     assert!(!surface.watch(one(&listing), 11.0, &mut tx));
-    let empty = ("This directory is empty".to_owned(), true);
+    let empty = SeenStatus::Empty("This directory is empty".to_owned());
     assert_eq!(read(&surface, 0, &listing), Some(empty));
 }
 
@@ -135,10 +146,7 @@ fn an_unreadable_folder_says_so_over_the_browsers_reason() {
     let surface = Surface::translated();
     let mut listing = folder("/locked");
     listing.set_load(Load::Failed("Permission denied".to_owned()));
-    let said = (
-        "Unable to read this directory\nPermission denied".to_owned(),
-        true,
-    );
+    let said = SeenStatus::Failed("Unable to read this directory\nPermission denied".to_owned());
     assert_eq!(read(&surface, 0, &listing), Some(said));
 }
 
@@ -705,6 +713,322 @@ fn administrator_notice_coexists_with_not_responding_and_survives_failed_load() 
                     vec![admin.clone()],
                     "{mode}: failed admin listing keeps administrator notice without not-responding"
                 );
+            }
+        },
+    );
+}
+
+fn skeleton_key(mode: &str) -> &'static str {
+    match mode {
+        "columns" => "columns-0-skeleton",
+        "icons" => "icons-skeleton",
+        "list" => "list-skeleton",
+        other => panic!("unexpected mode {other}"),
+    }
+}
+
+fn has_element(host: &Offscreen, key: &str) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+fn loading_status_count(host: &Offscreen) -> usize {
+    let expected = tr("Loading");
+    let tree = host.tree();
+    all(&tree, &|node| {
+        node["role"] == "status" && node["name"].as_str() == Some(expected.as_str())
+    })
+    .len()
+}
+
+fn wait_pending_load(host: &mut Offscreen, driver: &StallingMount) {
+    assert!(
+        host.run_until(PATIENCE, |_| driver.pending.borrow().is_some()),
+        "directory load was held in flight"
+    );
+    host.step_virtual(0.0);
+    host.step_virtual(0.0);
+}
+
+#[test]
+fn fast_loads_under_grace_render_no_skeleton_in_any_mode() {
+    let mount = StallingMount::new();
+    let driver = mount.clone();
+    hosted_in_with_source(
+        (
+            MODULE,
+            "fast_loads_under_grace_render_no_skeleton_in_any_mode",
+        ),
+        "columns",
+        move || Rc::new(mount),
+        move |mut host| {
+            for mode in ["columns", "icons", "list"] {
+                switch_mode(&mut host, mode);
+                let root = tempfile::tempdir().expect("folder");
+                std::fs::write(root.path().join("fast.txt"), b"ok").expect("entry");
+                driver.hold_loads.set(true);
+                host.app().open(Location::local(root.path()));
+                wait_pending_load(&mut host, &driver);
+
+                // Stay inside the 150 ms grace period: no skeleton and no Loading status appear.
+                host.step_virtual(GRACE.as_secs_f64() * 0.5);
+                host.step_virtual(0.0);
+                assert!(
+                    !has_element(&host, skeleton_key(mode)),
+                    "{mode}: fast load under grace must not mount a loading skeleton"
+                );
+                assert_eq!(
+                    loading_status_count(&host),
+                    0,
+                    "{mode}: fast load under grace must not announce a Loading status"
+                );
+
+                // Complete within the grace window: entries appear directly with no skeleton.
+                driver.hold_loads.set(false);
+                let _handle = driver.finish_pending_from_disk();
+                wait_column_loaded(&mut host, 0);
+                assert!(
+                    !has_element(&host, skeleton_key(mode)),
+                    "{mode}: skeleton must stay absent after fast load finishes"
+                );
+                assert_eq!(seen(&host, shape_for(mode)).names(), ["fast.txt"]);
+            }
+        },
+    );
+}
+
+#[test]
+fn slow_loads_past_grace_render_view_shaped_skeletons_and_clear_on_entries_or_error() {
+    let mount = StallingMount::new();
+    let driver = mount.clone();
+    hosted_in_with_source(
+        (
+            MODULE,
+            "slow_loads_past_grace_render_view_shaped_skeletons_and_clear_on_entries_or_error",
+        ),
+        "columns",
+        move || Rc::new(mount),
+        move |mut host| {
+            for mode in ["columns", "icons", "list"] {
+                switch_mode(&mut host, mode);
+                let root = tempfile::tempdir().expect("folder");
+                std::fs::write(root.path().join("slow.txt"), b"ok").expect("entry");
+                let key = skeleton_key(mode);
+                let child_key = match mode {
+                    "columns" => "columns-0-skeleton-row-0",
+                    "icons" => "icons-skeleton-tile-0",
+                    "list" => "list-skeleton-row-0",
+                    _ => unreachable!(),
+                };
+
+                driver.hold_loads.set(true);
+                host.app().open(Location::local(root.path()));
+                wait_pending_load(&mut host, &driver);
+
+                // Advance past the 150 ms grace period: view-shaped skeleton mounts.
+                host.step_virtual(GRACE.as_secs_f64() + 0.02);
+                host.step_virtual(0.0);
+                assert!(
+                    has_element(&host, key) && has_element(&host, child_key),
+                    "{mode}: slow load past grace must render view-shaped loading skeleton ({key}/{child_key})"
+                );
+                assert_eq!(
+                    loading_status_count(&host),
+                    1,
+                    "{mode}: slow load must expose one Loading status node"
+                );
+                assert_eq!(
+                    seen(&host, shape_for(mode))
+                        .list
+                        .as_ref()
+                        .map(|[_, d]| d.as_str()),
+                    Some("Loading"),
+                    "{mode}: collection accessible description must report Loading"
+                );
+
+                // When entries arrive, the skeleton clears immediately.
+                let _handle = driver.finish_pending_from_disk();
+                wait_column_loaded(&mut host, 0);
+                assert!(
+                    !has_element(&host, key),
+                    "{mode}: skeleton must clear immediately once entries arrive"
+                );
+                assert_eq!(loading_status_count(&host), 0);
+                assert_eq!(seen(&host, shape_for(mode)).names(), ["slow.txt"]);
+
+                // Opening another slow directory that fails clears the skeleton into the error page.
+                let second = tempfile::tempdir().expect("second folder");
+                host.app().open(Location::local(second.path()));
+                wait_pending_load(&mut host, &driver);
+                host.step_virtual(GRACE.as_secs_f64() + 0.02);
+                host.step_virtual(0.0);
+                assert!(
+                    has_element(&host, key),
+                    "{mode}: second slow load shows skeleton past grace"
+                );
+
+                driver.fail_pending("Network unreachable");
+                wait_column_loaded(&mut host, 0);
+                assert!(
+                    !has_element(&host, key),
+                    "{mode}: skeleton must clear immediately when load fails"
+                );
+                assert_eq!(loading_status_count(&host), 0);
+                assert!(
+                    seen(&host, shape_for(mode))
+                        .texts
+                        .iter()
+                        .any(|t| t.contains("Network unreachable")),
+                    "{mode}: error message must replace the loading skeleton on failure"
+                );
+                driver.hold_loads.set(false);
+            }
+        },
+    );
+}
+
+#[test]
+fn list_loading_skeleton_follows_saved_column_order_and_visibility() {
+    let mount = StallingMount::new();
+    let driver = mount.clone();
+    let settings = concat!(
+        "list_column_order = [\"size\", \"name\", \"modified\", \"type\"]\n",
+        "list_hidden_columns = [\"type\"]\n",
+        "list_shown_columns = [\"created\"]\n",
+    )
+    .to_owned();
+    hosted_on_with_source_and_settings(
+        (
+            MODULE,
+            "list_loading_skeleton_follows_saved_column_order_and_visibility",
+        ),
+        "list",
+        settings,
+        move || Rc::new(mount),
+        move |mut host| {
+            let root = tempfile::tempdir().expect("folder");
+            driver.hold_loads.set(true);
+            host.app().open(Location::local(root.path()));
+            wait_pending_load(&mut host, &driver);
+
+            host.step_virtual(GRACE.as_secs_f64() + 0.02);
+            host.step_virtual(0.0);
+
+            let elements = host.runtime_ref().elements();
+            let cell_x = |col: &str| {
+                let key = format!("list-skeleton-row-0-cell-{col}");
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+                    .map(|e| e.rect[0])
+            };
+
+            assert!(
+                cell_x("type").is_none(),
+                "hidden List column must not appear in the loading skeleton"
+            );
+            let size_x = cell_x("size").expect("visible size skeleton cell");
+            let name_x = cell_x("name").expect("visible name skeleton cell");
+            let modified_x = cell_x("modified").expect("visible modified skeleton cell");
+            let created_x = cell_x("created").expect("shown optional created skeleton cell");
+            assert!(
+                size_x < name_x && name_x < modified_x && modified_x < created_x,
+                "List loading skeleton cells must follow saved ColumnLayout order (size={size_x}, name={name_x}, modified={modified_x}, created={created_x})"
+            );
+        },
+    );
+}
+
+#[test]
+fn kept_listing_refresh_shows_no_skeleton_and_skeletons_are_inert() {
+    let mount = StallingMount::new();
+    let driver = mount.clone();
+    hosted_in_with_source(
+        (
+            MODULE,
+            "kept_listing_refresh_shows_no_skeleton_and_skeletons_are_inert",
+        ),
+        "columns",
+        move || Rc::new(mount),
+        move |mut host| {
+            for mode in ["columns", "icons", "list"] {
+                switch_mode(&mut host, mode);
+                let root = tempfile::tempdir().expect("folder");
+                std::fs::write(root.path().join("kept.txt"), b"ok").expect("entry");
+                let key = skeleton_key(mode);
+                let shape = shape_for(mode);
+
+                // First load finishes normally so the listing holds existing entries.
+                driver.hold_loads.set(false);
+                host.app().open(Location::local(root.path()));
+                wait_column_loaded(&mut host, 0);
+                assert_eq!(seen(&host, shape).names(), ["kept.txt"]);
+
+                // Trigger a kept-listing refresh over the existing listing and wait well past GRACE.
+                driver.hold_loads.set(true);
+                host.app().browser().refresh_operation_columns(&[0]);
+                wait_pending_load(&mut host, &driver);
+                host.step_virtual(GRACE.as_secs_f64() + 0.15);
+                host.step_virtual(0.0);
+
+                assert!(
+                    !has_element(&host, key),
+                    "{mode}: kept-listing refresh must not blank existing entries to a skeleton"
+                );
+                assert_eq!(
+                    seen(&host, shape).names(),
+                    ["kept.txt"],
+                    "{mode}: existing entries must stay visible during a held refresh"
+                );
+
+                // Complete refresh, then open a fresh slow folder to verify skeleton inertness.
+                let _handle = driver.finish_pending_from_disk();
+                wait_column_loaded(&mut host, 0);
+
+                let fresh = tempfile::tempdir().expect("fresh folder");
+                host.app().open(Location::local(fresh.path()));
+                wait_pending_load(&mut host, &driver);
+                host.step_virtual(GRACE.as_secs_f64() + 0.02);
+                host.step_virtual(0.0);
+                let rect = host
+                    .runtime_ref()
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .expect("visible loading skeleton")
+                    .rect;
+
+                // Clicking inside the skeleton must not select or focus any fake item.
+                let (cx, cy) = (rect[0] + rect[2].min(120.0) * 0.5, rect[1] + 40.0);
+                host.runtime().pointer_down(cx, cy);
+                host.runtime().pointer_up(cx, cy);
+                host.step_virtual(0.0);
+                let after_click = seen(&host, shape);
+                assert!(
+                    after_click.selected.is_empty() && after_click.focused.is_none(),
+                    "{mode}: clicking a loading skeleton must not select or focus any entry"
+                );
+
+                // Tabbing must never focus any element inside the skeleton.
+                host.runtime().key(rune::KeyEvent {
+                    key: rune::Key::Tab,
+                    mods: rune::Mods::default(),
+                });
+                host.step_virtual(0.0);
+                assert!(
+                    host.runtime_ref()
+                        .elements()
+                        .iter()
+                        .filter(|e| e.focused)
+                        .all(|e| !e.path.contains(key)),
+                    "{mode}: keyboard focus must never enter a loading skeleton"
+                );
+
+                driver.hold_loads.set(false);
+                let _handle = driver.finish_pending_from_disk();
+                wait_column_loaded(&mut host, 0);
             }
         },
     );

@@ -93,6 +93,20 @@ impl SinglePane for List {
             .hash(&mut hasher);
         hasher.finish()
     }
+
+    fn loading_skeleton(app: &App, label: &str) -> rune::El {
+        let columns: Vec<_> = view::table(app)
+            .resolved_columns(app)
+            .into_iter()
+            .map(|col| {
+                let bar_width = super::columns::skeleton_bar_width(col.id.as_str());
+                strata_components::skeleton::ListSkeletonColumn::from_resolved(&col, bar_width)
+            })
+            .collect();
+        strata_components::skeleton::ListSkeleton::new("list-skeleton", &columns)
+            .label(label)
+            .build(&app.look)
+    }
 }
 
 impl Part for List {
