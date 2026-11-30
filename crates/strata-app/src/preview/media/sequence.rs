@@ -125,7 +125,7 @@ fn probed_media(entry: &FileEntry, family: Family) -> bool {
         || (family == Family::Video && matches!(entry.image_dimensions, MetadataValue::Known(_)))
 }
 
-pub(super) fn family_of_type(content_type: &str) -> Option<Family> {
+pub(in crate::preview) fn family_of_type(content_type: &str) -> Option<Family> {
     if is_audio_type(content_type) {
         Some(Family::Audio)
     } else if content_type.starts_with("video/") {
@@ -148,7 +148,8 @@ fn is_audio_type(content_type: &str) -> bool {
         )
 }
 
-fn entry_family(entry: &FileEntry) -> Option<Family> {
+/// The media family implied by `entry`'s filename extension, ignoring metadata probe state.
+pub(in crate::preview) fn named_family(entry: &FileEntry) -> Option<Family> {
     if entry.is_directory() {
         return None;
     }
@@ -156,7 +157,11 @@ fn entry_family(entry: &FileEntry) -> Option<Family> {
         .extension()?
         .to_str()?
         .to_ascii_lowercase();
-    let family = family_of_type(&guess_content_type(Path::new(&format!("a.{extension}"))).0)?;
+    family_of_type(&guess_content_type(Path::new(&format!("a.{extension}"))).0)
+}
+
+fn entry_family(entry: &FileEntry) -> Option<Family> {
+    let family = named_family(entry)?;
     let probed = entry.duration_seconds != MetadataValue::Unavailable
         || (family == Family::Video && matches!(entry.image_dimensions, MetadataValue::Known(_)));
     probed.then_some(family)
@@ -171,7 +176,10 @@ pub(super) fn listing(
     let (entries, results) = super::super::labels::active_listing(app)?;
     let named: Vec<FileEntry> = entries
         .into_iter()
-        .filter(|file| entry_family(file) == Some(family))
+        .filter(|file| {
+            entry_family(file) == Some(family)
+                || (file.location == *current && named_family(file) == Some(family))
+        })
         .collect();
     let checks = &mut app.preview.media_checks;
     checks.keep_only(&named);

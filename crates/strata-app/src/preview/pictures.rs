@@ -33,8 +33,14 @@ pub(super) fn viewer(app: &mut App, loaded: Preview, tx: &mut Tx) -> Viewer {
             pages,
             text_layer,
         } => pdf::viewer(entry, (&png, page, pages), text_layer),
-        PreviewContent::Image | PreviewContent::Media => {
-            unavailable(Some("The sandboxed renderer returned no preview"))
+        PreviewContent::Image => unavailable(Some("The sandboxed renderer returned no preview")),
+        PreviewContent::Media => {
+            let reason = "The sandboxed renderer returned no preview";
+            if let Some(family) = media::sequence::family_of_type(&content_type) {
+                media::failed(app, entry, family, reason, tx)
+            } else {
+                unavailable(Some(reason))
+            }
         }
         PreviewContent::Unsupported => Viewer::Message {
             title: tr("No visual preview"),

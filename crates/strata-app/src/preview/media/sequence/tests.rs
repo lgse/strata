@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 
-use super::{Checks, Family, Fingerprint, counted, entry_family};
+use super::{Checks, Family, Fingerprint, counted, entry_family, named_family};
 
 fn file(name: &str) -> FileEntry {
     FileEntry {
@@ -92,6 +92,35 @@ fn a_name_counts_unless_its_probe_found_no_media() {
     ];
     for (entry, family, why) in cases {
         assert_eq!(entry_family(&entry), family, "{why}");
+    }
+}
+
+#[test]
+fn named_family_keeps_audio_and_video_regardless_of_probe_state() {
+    use MetadataValue::{Unavailable, Unknown};
+    let folder = FileEntry {
+        kind: EntryKind::Directory,
+        ..file("clips.mp4")
+    };
+    let cases = [
+        (
+            with("unreadable.mp4", Unavailable, Unknown),
+            Some(Family::Video),
+            "video whose metadata probe failed",
+        ),
+        (
+            with("unreadable.mp3", Unavailable, Unknown),
+            Some(Family::Audio),
+            "audio whose metadata probe failed",
+        ),
+        (file("anim.gif"), None, "animated gif is not audio/video"),
+        (file("anim.webp"), None, "webp is not audio/video"),
+        (file("playlist.m3u"), None, "playlist excluded from audio"),
+        (file("tune.mid"), None, "midi excluded from audio"),
+        (folder, None, "directory excluded"),
+    ];
+    for (entry, family, why) in cases {
+        assert_eq!(named_family(&entry), family, "{why}");
     }
 }
 

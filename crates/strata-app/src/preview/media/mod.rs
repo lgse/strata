@@ -6,7 +6,8 @@ use rune::{Cx, El, Pixels, Tx};
 use strata_components::{
     media_player::{
         Clip, Details, Labels, MediaCommand, MediaError, MediaIntent, MediaKind, MediaPlayer,
-        MediaState, PlaybackClock, audio::spectrum as spectrum_bars, time as media_time,
+        MediaState, PlaybackClock, PlaybackState, audio::spectrum as spectrum_bars,
+        time as media_time,
     },
     viewers::{layout::Position, viewport::ViewportState},
 };
@@ -78,11 +79,28 @@ pub(super) enum Family {
     Video,
 }
 
+/// Static clock for a media player whose load failed before streaming started.
+struct FailedClock;
+
+impl PlaybackClock for FailedClock {
+    fn position(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn duration(&self) -> Option<Duration> {
+        None
+    }
+
+    fn state(&self) -> PlaybackState {
+        PlaybackState::Paused
+    }
+}
+
 pub(super) struct MediaViewer {
     pub(super) state: MediaState,
     keys: keys::Source,
     pixels: Pixels,
-    stream: Stream,
+    stream: Option<Stream>,
     entry: FileEntry,
     family: Option<Family>,
     id: u64,
@@ -213,7 +231,7 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         state: player(&entry, family, &opening),
         keys: opening.keys,
         pixels: Pixels::new(),
-        stream,
+        stream: Some(stream),
         entry,
         family,
         id,
@@ -231,6 +249,69 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     viewer.load_audio_details(later, app.window.image_cache().cloned(), tx);
     let (position, previous, next) = place(app, family, &viewer.entry.location);
     viewer.state.set_listing(position, previous, next);
+    Viewer::Media(Box::new(viewer))
+}
+
+/// A pre-stream audio/video load failure: shows the error inside the player shell
+/// without spawning a decoder, keeping listing position and Previous/Next intact.
+pub(super) fn failed(
+    app: &mut App,
+    entry: FileEntry,
+    family: Family,
+    message: &str,
+    tx: &mut Tx,
+) -> Viewer {
+    let id = NEXT_VIEWER.with(|next| next.replace(next.get().wrapping_add(1)));
+    let keys = keys::Source::current(app);
+    let (volume, muted) = {
+        let prefs = shell::preferences(app);
+        (prefs.preview_volume as f32, prefs.preview_muted)
+    };
+    let stepped = app
+        .preview
+        .stepped
+        .take()
+        .filter(|stepped| stepped.to == entry.location);
+    if stepped.is_some_and(|stepped| stepped.keys) {
+        super::arm_focus_handoff(app, tx);
+        app.preview.drawer.focus_content_when_shown(tx);
+    }
+    let mut state = MediaState::new(Clip {
+        kind: match family {
+            Family::Video => MediaKind::Video,
+            Family::Audio => MediaKind::Audio,
+        },
+        name: entry.display_name.clone(),
+        ..Clip::default()
+    });
+    state.set_labels(media_labels());
+    state.set_keys(keys.build());
+    state.set_volume(volume, muted);
+    state.set_details(Details::Failed);
+    state.set_error(Some(MediaError {
+        title: tr("Preview unavailable"),
+        detail: tr(message),
+    }));
+    let (position, previous, next) = place(app, Some(family), &entry.location);
+    state.set_listing(position, previous, next);
+    let viewer = MediaViewer {
+        state,
+        keys,
+        pixels: Pixels::new(),
+        stream: None,
+        entry,
+        family: Some(family),
+        id,
+        details: None,
+        audio_details: None,
+        spectrum: None,
+        peaks: None,
+        peaks_started: false,
+        storyboard: None,
+        storyboard_started: false,
+        storyboard_done: false,
+        resume_on_unsuspend: false,
+    };
     Viewer::Media(Box::new(viewer))
 }
 
@@ -319,13 +400,17 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
         return false;
     };
     let now = tx.clock();
-    let frame = media.stream.receive(session, events, now);
-    let promoted = media.family == Some(Family::Audio) && media.stream.has_video();
+    let Some(stream) = &mut media.stream else {
+        return false;
+    };
+    let frame = stream.receive(session, events, now);
+    let promoted = media.family == Some(Family::Audio) && stream.has_video();
+    let held = stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION);
     if promoted {
         media.promote_to_video(later.clone(), tx);
     }
     media.show(frame, now);
-    if media.stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION) {
+    if held {
         let entry = media.entry.clone();
         if super::load::handle_held_for_operation(app, &entry, tx) {
             return true;
@@ -337,9 +422,15 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let Some(media) = shown(app, viewer) else {
         return true;
     };
-    let received_ok = media.stream.error().is_none() && media.stream.has_received_media();
+    let (received_ok, audio_only) = match &media.stream {
+        Some(stream) => (
+            stream.error().is_none() && stream.has_received_media(),
+            !stream.has_video(),
+        ),
+        None => (false, false),
+    };
     let _ = media.sync_error();
-    if media.family.is_some() && !media.stream.has_video() {
+    if media.family.is_some() && audio_only {
         media.maybe_start_peaks(later, tx);
     }
     if received_ok {
@@ -467,6 +558,9 @@ impl MediaViewer {
         if self.family != Some(Family::Audio) {
             return;
         }
+        let Some(stream) = &self.stream else {
+            return;
+        };
         if let Some(cached) = audio_details::cached(&self.entry) {
             self.state.set_tags(cached.tags);
             self.state.set_art(cached.art);
@@ -479,18 +573,14 @@ impl MediaViewer {
             viewer: self.id,
             deliver: audio_detailed,
         };
-        self.audio_details = Some(audio_details::load(
-            &self.entry,
-            self.stream.source(),
-            inlet,
-        ));
+        self.audio_details = Some(audio_details::load(&self.entry, stream.source(), inlet));
     }
 
     fn feed_spectrum(&mut self) {
-        let Some(feed) = &mut self.spectrum else {
+        let (Some(feed), Some(stream)) = (&mut self.spectrum, &self.stream) else {
             return;
         };
-        if !self.stream.played_samples(feed.window_mut()) {
+        if !stream.played_samples(feed.window_mut()) {
             return;
         }
         let bands = self
@@ -503,10 +593,14 @@ impl MediaViewer {
     }
 
     fn promote_to_video(&mut self, later: Later<App>, tx: &mut Tx) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
         self.family = Some(Family::Video);
         self.audio_details = None;
         self.spectrum = None;
-        self.stream.promote_to_video();
+        stream.promote_to_video();
+        let source = stream.source().clone();
         self.state.promote_to_video();
         if let Some((board, complete)) = storyboard::cached(&self.entry) {
             self.state.set_storyboard(Some(board));
@@ -514,7 +608,7 @@ impl MediaViewer {
         }
         self.details = Some(details::load(
             &self.entry,
-            self.stream.source(),
+            &source,
             details::Inlet {
                 later,
                 viewer: self.id,
@@ -536,7 +630,10 @@ impl MediaViewer {
     }
 
     fn sync_error(&mut self) -> bool {
-        let next = self.stream.error().map(error_feedback);
+        let Some(stream) = &self.stream else {
+            return false;
+        };
+        let next = stream.error().map(error_feedback);
         if self.state.error() == next.as_ref() {
             return false;
         }
@@ -548,9 +645,11 @@ impl MediaViewer {
         if self.storyboard_started || self.family != Some(Family::Video) {
             return;
         }
+        let Some(stream) = &self.stream else {
+            return;
+        };
         self.storyboard_started = true;
-        let long_enough = self
-            .stream
+        let long_enough = stream
             .duration_us()
             .is_some_and(|duration| duration >= storyboard::MIN_DURATION_US);
         if self.storyboard_done || !long_enough {
@@ -565,13 +664,16 @@ impl MediaViewer {
         };
         self.storyboard = Some(storyboard::load(
             &self.entry,
-            self.stream.source().clone(),
+            stream.source().clone(),
             inlet,
         ));
     }
 
     fn maybe_start_peaks(&mut self, later: Later<App>, tx: &mut Tx) {
-        if self.peaks_started || !self.stream.can_decode_peaks() {
+        let Some(stream) = &self.stream else {
+            return;
+        };
+        if self.peaks_started || !stream.can_decode_peaks() {
             return;
         }
         self.peaks_started = true;
@@ -585,26 +687,28 @@ impl MediaViewer {
             viewer: self.id,
             deliver: peaks_received,
         };
-        self.peaks = Some(peaks::load(
-            &self.entry,
-            self.stream.source().clone(),
-            inlet,
-        ));
+        self.peaks = Some(peaks::load(&self.entry, stream.source().clone(), inlet));
     }
 
     pub(super) fn suspend(&mut self, now: f64) -> bool {
-        let was_playing = self.stream.playing();
+        let Some(stream) = &mut self.stream else {
+            return false;
+        };
+        let was_playing = stream.playing();
         if was_playing {
             self.resume_on_unsuspend = true;
         }
-        self.stream.suspend(now);
+        stream.suspend(now);
         was_playing
     }
 
     pub(super) fn resume(&mut self, now: f64) -> bool {
-        let retry_armed = self.stream.resume(now);
+        let Some(stream) = &mut self.stream else {
+            return false;
+        };
+        let retry_armed = stream.resume(now);
         if std::mem::take(&mut self.resume_on_unsuspend) {
-            self.stream.play(now);
+            stream.play(now);
             return true;
         }
         retry_armed
@@ -618,14 +722,19 @@ impl MediaViewer {
         };
         let state_changed = self.state.volume() != volume || self.state.muted() != muted;
         self.state.set_volume(volume, muted);
-        let stream_changed = self.stream.set_audio(volume, muted);
+        let stream_changed = self
+            .stream
+            .as_mut()
+            .is_some_and(|stream| stream.set_audio(volume, muted));
         state_changed || stream_changed
     }
 
     pub(super) fn stop(&mut self) {
         self.resume_on_unsuspend = false;
-        if self.stream.playing() {
-            self.stream.pause(self.stream.now());
+        if let Some(stream) = &mut self.stream
+            && stream.playing()
+        {
+            stream.pause(stream.now());
         }
         self.state.clear_ambient();
         self.details = None;
@@ -635,21 +744,27 @@ impl MediaViewer {
     }
 
     fn handoff_position(&self) -> Option<Duration> {
-        if self.family != Some(Family::Video) || !self.stream.has_video() {
+        let stream = self.stream.as_ref()?;
+        if self.family != Some(Family::Video) || !stream.has_video() {
             return None;
         }
-        let duration = self.stream.duration_us().map(Duration::from_micros);
-        media_time::hand_off_at(self.stream.position(), duration)
+        let duration = stream.duration_us().map(Duration::from_micros);
+        media_time::hand_off_at(stream.position(), duration)
     }
 
     #[cfg(test)]
     pub(super) fn audio_levels(&self) -> Option<(f32, bool)> {
-        self.stream.audio_levels()
+        self.stream.as_ref().and_then(Stream::audio_levels)
     }
 
     #[cfg(test)]
     pub(super) fn is_easing_in(&self) -> bool {
-        self.stream.is_easing_in()
+        self.stream.as_ref().is_some_and(Stream::is_easing_in)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_stream(&self) -> bool {
+        self.stream.is_some()
     }
 
     #[cfg(test)]
@@ -667,12 +782,15 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let Viewer::Media(media) = &mut app.preview.viewer else {
         return false;
     };
-    let frame = media.stream.advance(clock, tx);
-    media.show(frame, clock);
-    if media.stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION) {
-        let entry = media.entry.clone();
-        if super::load::handle_held_for_operation(app, &entry, tx) {
-            return true;
+    if let Some(stream) = &mut media.stream {
+        let frame = stream.advance(clock, tx);
+        let held = stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION);
+        media.show(frame, clock);
+        if held {
+            let entry = media.entry.clone();
+            if super::load::handle_held_for_operation(app, &entry, tx) {
+                return true;
+            }
         }
     }
     let Viewer::Media(media) = &mut app.preview.viewer else {
@@ -680,7 +798,11 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     };
     let error_changed = media.sync_error();
     media.feed_spectrum();
-    let changed = media.state.tick(&media.stream, clock, tx) | error_changed | keys_changed;
+    let playback_clock: &dyn PlaybackClock = match &media.stream {
+        Some(stream) => stream,
+        None => &FailedClock,
+    };
+    let changed = media.state.tick(playback_clock, clock, tx) | error_changed | keys_changed;
     let intents = media.state.drain_intents();
     intents
         .into_iter()
@@ -706,8 +828,10 @@ pub(super) fn prepare_handoff(app: &mut App, tx: &mut Tx) -> Option<Duration> {
         return None;
     };
     media.resume_on_unsuspend = false;
-    if media.stream.playing() {
-        media.stream.pause(tx.clock());
+    if let Some(stream) = &mut media.stream
+        && stream.playing()
+    {
+        stream.pause(tx.clock());
         tx.wake_after(Duration::ZERO);
     }
     media.handoff_position()
@@ -734,30 +858,55 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
     let Viewer::Media(media) = &mut app.preview.viewer else {
         return false;
     };
+    apply_viewer_intent(media, intent, suspended, later, tx);
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
+fn apply_viewer_intent(
+    media: &mut MediaViewer,
+    intent: MediaIntent,
+    suspended: bool,
+    later: Later<App>,
+    tx: &mut Tx,
+) {
+    match intent {
+        MediaIntent::SetVolume { volume, muted } => {
+            let _ = media.sync_audio(volume, muted);
+            if let Some(stream) = &mut media.stream {
+                stream.end_ease_in();
+            }
+            return;
+        }
+        MediaIntent::StoryboardWanted => {
+            media.start_storyboard(later, tx);
+            return;
+        }
+        _ => {}
+    }
+    let Some(stream) = &mut media.stream else {
+        return;
+    };
     match intent {
         MediaIntent::Play if suspended => {
-            media.stream.end_ease_in();
+            stream.end_ease_in();
             media.resume_on_unsuspend = true;
         }
         MediaIntent::Play => {
-            media.stream.end_ease_in();
-            media.stream.play(tx.clock());
+            stream.end_ease_in();
+            stream.play(tx.clock());
         }
         MediaIntent::Pause => {
             media.resume_on_unsuspend = false;
-            media.stream.pause(tx.clock());
+            stream.pause(tx.clock());
         }
-        MediaIntent::Seek(to) => media.stream.seek(to, tx.clock()),
-        MediaIntent::SetVolume { volume, muted } => {
-            let _ = media.sync_audio(volume, muted);
-            media.stream.end_ease_in();
-        }
-        MediaIntent::DecodeSize(size) => media.stream.resize(size, tx.clock()),
-        MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),
-        MediaIntent::Step(_) | MediaIntent::HandOff { .. } => {}
+        MediaIntent::Seek(to) => stream.seek(to, tx.clock()),
+        MediaIntent::DecodeSize(size) => stream.resize(size, tx.clock()),
+        MediaIntent::SetVolume { .. }
+        | MediaIntent::StoryboardWanted
+        | MediaIntent::Step(_)
+        | MediaIntent::HandOff { .. } => {}
     }
-    tx.wake_after(Duration::ZERO);
-    true
 }
 
 fn hand_off(app: &mut App, at: Option<Duration>, tx: &mut Tx) -> bool {
@@ -768,7 +917,8 @@ fn hand_off(app: &mut App, at: Option<Duration>, tx: &mut Tx) -> bool {
         return false;
     };
     let location = media.entry.location.clone();
-    let has_video = media.family == Some(Family::Video) && media.stream.has_video();
+    let has_video =
+        media.family == Some(Family::Video) && media.stream.as_ref().is_some_and(Stream::has_video);
     let prepared = super::prepare_handoff(app, &location, tx);
     let position = at.filter(|_| has_video).or(prepared);
     crate::open_with::open_location_at(app, &location, position);
@@ -783,7 +933,10 @@ fn step(app: &mut App, by: i8, tx: &mut Tx) -> bool {
     let Some(family) = media.family else {
         return false;
     };
-    let (current, playing) = (media.entry.location.clone(), media.stream.playing());
+    let (current, playing) = (
+        media.entry.location.clone(),
+        media.stream.as_ref().is_some_and(Stream::playing),
+    );
     let keys = tx.focused().is_some_and(|key| key.starts_with(MEDIA_KEY));
     let Some(to) = sequence::step(app, (family, &current), by, tx) else {
         return false;
