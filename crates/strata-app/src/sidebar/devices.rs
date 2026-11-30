@@ -205,9 +205,7 @@ pub(super) fn start(app: &mut App) {
 
 /// Reads the monitor again. None in this crate's tests: they never list the machine's drives.
 pub(super) fn refresh(app: &mut App) {
-    let local_only = places::Environment::current()
-        .local_only(app.browser.is_chooser_mode())
-        .local_only;
+    let local_only = app.browser.is_chooser_mode();
     if !cfg!(test) {
         app.sidebar.devices.seen = listing::read(local_only);
     }

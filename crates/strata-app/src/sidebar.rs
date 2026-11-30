@@ -85,6 +85,10 @@ pub(crate) struct Sidebar {
     later: Later<App>,
     /// Held while the sidebar shows: the store calls only the watches still held.
     watch: Option<BookmarkWatch>,
+    /// Live watcher for desktop recent-files tracking (`org.gnome.desktop.privacy`).
+    recent_watch: Option<places::RecentTrackingWatch>,
+    #[cfg(test)]
+    recent_backend_override: Option<bool>,
     /// The element Up left for the header's toggle, which Down from the header comes back to.
     header_entry: Option<String>,
     /// The element focused before entering the sidebar via `SIDEBAR_FOCUS`.
@@ -142,6 +146,9 @@ impl Part for Sidebar {
             current: None,
             later: setup.later.clone(),
             watch: None,
+            recent_watch: None,
+            #[cfg(test)]
+            recent_backend_override: None,
             header_entry: None,
             previous_focus: None,
             awaiting_reveal_until: None,
@@ -306,10 +313,22 @@ fn start(app: &mut App) {
         heard_pins(&later, pins);
         true
     }));
+    let later = sidebar.later.clone();
+    sidebar.recent_watch = places::RecentTrackingWatch::start(move || {
+        heard_recent_tracking(&later);
+    });
     sidebar.pins = bookmarks::current();
     relist(app);
     devices::start(app);
     trash::start(app);
+}
+
+fn heard_recent_tracking(later: &Later<App>) {
+    later.then(|app: &mut App, _: &mut Tx| {
+        relist_if_started(app);
+        true
+    });
+    crate::host::queues::wake_pending();
 }
 
 /// The store read the bookmarks file again, or could not.
@@ -330,12 +349,27 @@ fn heard_pins(later: &Later<App>, pins: Result<&Vec<(Location, String)>, &io::Er
     }
 }
 
+fn relist_environment(app: &App) -> Environment {
+    let env = Environment::current(app.sidebar.recent_watch.as_ref())
+        .local_only(app.browser.is_chooser_mode());
+    #[cfg(test)]
+    if let Some(backend) = app.sidebar.recent_backend_override {
+        let tracking = app
+            .sidebar
+            .recent_watch
+            .as_ref()
+            .is_none_or(places::RecentTrackingWatch::is_enabled);
+        return Environment {
+            recent: tracking && backend,
+            ..env
+        };
+    }
+    env
+}
+
 fn relist(app: &mut App) {
-    let listed = places::listed(
-        shell::preferences(app),
-        &app.sidebar.pins,
-        &Environment::current().local_only(app.browser.is_chooser_mode()),
-    );
+    let env = relist_environment(app);
+    let listed = places::listed(shell::preferences(app), &app.sidebar.pins, &env);
     app.sidebar.listed = listed;
     // A drag held across the change would carry a row that may no longer be where it was.
     app.sidebar.state.places_reorder.cancel();
@@ -374,7 +408,7 @@ impl Sidebar {
     }
 
     pub(crate) fn pin_state(&self, location: &Location) -> PinState {
-        if Environment::current().is_standard(location) {
+        if Environment::directories().is_standard(location) {
             return PinState::Unavailable;
         }
         let pins = if self.started {
@@ -439,12 +473,27 @@ impl Sidebar {
                 .map(|row| row.location.clone())
                 .collect();
         }
-        let env = Environment::current();
+        let env = Environment::directories();
         bookmarks::current()
             .into_iter()
             .map(|(location, _)| location)
             .filter(|location| !env.is_standard(location))
             .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn watch_recent_tracking_in(
+        &mut self,
+        source: &gio::SettingsSchemaSource,
+        backend: &gio::SettingsBackend,
+        backend_supported: bool,
+    ) {
+        let later = self.later.clone();
+        self.recent_watch =
+            places::RecentTrackingWatch::start_in(Some(source), Some(backend), move || {
+                heard_recent_tracking(&later)
+            });
+        self.recent_backend_override = Some(backend_supported);
     }
 
     pub(crate) fn drop_over(&self) -> Option<&(DropSite, DropHover)> {

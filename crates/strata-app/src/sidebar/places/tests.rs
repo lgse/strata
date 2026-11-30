@@ -9,10 +9,7 @@ use strata_core::model::{FolderColor, FolderColorValue, Location};
 use strata_desktop::settings::Preferences;
 use strata_kit::icons::IconName;
 
-use super::{
-    Environment, Navigation, RecentAvailability, listed, recent_tracking_enabled_in,
-    resolve_place_order,
-};
+use super::{Environment, Navigation, RecentTrackingWatch, listed, resolve_place_order};
 use crate::slots::color_of;
 
 fn order(ids: &[&str]) -> Vec<String> {
@@ -313,28 +310,13 @@ fn compiled_schema_source(xml: &str) -> (tempfile::TempDir, gio::SettingsSchemaS
 }
 
 #[test]
-fn recent_availability_checks_platform_tracking_and_backend_support() {
-    for (tracking, backend, expected) in [
-        (true, true, true),
-        (false, true, false),
-        (true, false, false),
-        (false, false, false),
-    ] {
-        let availability = RecentAvailability {
-            platform_tracking_enabled: tracking,
-            runtime_backend_supported: backend,
-        };
-        assert_eq!(
-            availability.is_available(),
-            expected,
-            "tracking={tracking}, backend={backend}"
-        );
-    }
+fn recent_tracking_watch_handles_missing_schema_key_reads_and_disconnects_on_drop() {
+    use std::{cell::Cell, rc::Rc};
 
-    // Missing schema source defaults to enabled without panicking.
-    assert!(recent_tracking_enabled_in(None, None));
+    // Missing schema source returns None cleanly without panicking.
+    assert!(RecentTrackingWatch::start_in(None, None, || {}).is_none());
 
-    // Schema present without the remember-recent-files key defaults to enabled.
+    // Schema present without the remember-recent-files key returns None cleanly.
     let (_empty_dir, empty_source) = compiled_schema_source(
         r#"<schemalist>
              <schema id="org.gnome.desktop.privacy" path="/org/gnome/desktop/privacy/">
@@ -343,12 +325,9 @@ fn recent_availability_checks_platform_tracking_and_backend_support() {
            </schemalist>"#,
     );
     let backend = gio::memory_settings_backend_new();
-    assert!(recent_tracking_enabled_in(
-        Some(&empty_source),
-        Some(&backend)
-    ));
+    assert!(RecentTrackingWatch::start_in(Some(&empty_source), Some(&backend), || {}).is_none());
 
-    // Schema with remember-recent-files follows the boolean value on an isolated memory backend.
+    // Schema with remember-recent-files tracks live updates and stops firing after Drop.
     let (_privacy_dir, privacy_source) = compiled_schema_source(
         r#"<schemalist>
              <schema id="org.gnome.desktop.privacy" path="/org/gnome/desktop/privacy/">
@@ -360,23 +339,94 @@ fn recent_availability_checks_platform_tracking_and_backend_support() {
     let schema = privacy_source
         .lookup("org.gnome.desktop.privacy", true)
         .expect("privacy schema");
-    let settings = gio::Settings::new_full(&schema, Some(&memory), None);
-    assert!(recent_tracking_enabled_in(
-        Some(&privacy_source),
-        Some(&memory)
-    ));
-    settings
+    let writer = gio::Settings::new_full(&schema, Some(&memory), None);
+    let notifications = Rc::new(Cell::new(0usize));
+    let seen = Rc::clone(&notifications);
+    let watch = RecentTrackingWatch::start_in(Some(&privacy_source), Some(&memory), move || {
+        seen.set(seen.get() + 1);
+    })
+    .expect("privacy watch started");
+
+    assert!(watch.is_enabled());
+    writer
         .set_boolean("remember-recent-files", false)
         .expect("disable remember-recent-files");
-    assert!(!recent_tracking_enabled_in(
-        Some(&privacy_source),
-        Some(&memory)
-    ));
-    settings
+    assert!(!watch.is_enabled());
+    assert_eq!(notifications.get(), 1);
+
+    drop(watch);
+    writer
         .set_boolean("remember-recent-files", true)
-        .expect("re-enable remember-recent-files");
-    assert!(recent_tracking_enabled_in(
-        Some(&privacy_source),
-        Some(&memory)
-    ));
+        .expect("re-enable remember-recent-files after drop");
+    assert_eq!(
+        notifications.get(),
+        1,
+        "dropping RecentTrackingWatch must disconnect its signal handler"
+    );
+}
+
+#[test]
+fn toggling_remember_recent_files_live_hides_and_restores_recent_in_sidebar() {
+    use crate::test_support::{PATIENCE, hosted};
+
+    hosted(
+        "sidebar::places::tests",
+        "toggling_remember_recent_files_live_hides_and_restores_recent_in_sidebar",
+        |mut host| {
+            let (_privacy_dir, privacy_source) = compiled_schema_source(
+                r#"<schemalist>
+                     <schema id="org.gnome.desktop.privacy" path="/org/gnome/desktop/privacy/">
+                       <key name="remember-recent-files" type="b"><default>true</default></key>
+                     </schema>
+                   </schemalist>"#,
+            );
+            let memory = gio::memory_settings_backend_new();
+            let schema = privacy_source
+                .lookup("org.gnome.desktop.privacy", true)
+                .expect("privacy schema");
+            let writer = gio::Settings::new_full(&schema, Some(&memory), None);
+
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().sidebar.is_started()),
+                "sidebar starts"
+            );
+            let has_recent = |h: &crate::host::offscreen::Offscreen| {
+                h.app()
+                    .sidebar
+                    .listed
+                    .places
+                    .iter()
+                    .any(|place| place.id == "recent")
+            };
+
+            host.runtime().update(|app, _| {
+                app.sidebar
+                    .watch_recent_tracking_in(&privacy_source, &memory, true);
+                crate::sidebar::relist_if_started(app);
+            });
+            while host.turn() {}
+            assert!(
+                has_recent(&host),
+                "Recent place is shown while tracking and backend are enabled"
+            );
+
+            // Disabling remember-recent-files fires the live watcher and hides Recent.
+            writer
+                .set_boolean("remember-recent-files", false)
+                .expect("disable remember-recent-files");
+            assert!(
+                host.run_until(PATIENCE, |h| !has_recent(h)),
+                "disabling remember-recent-files hides Recent live"
+            );
+
+            // Re-enabling remember-recent-files fires the live watcher and restores Recent.
+            writer
+                .set_boolean("remember-recent-files", true)
+                .expect("re-enable remember-recent-files");
+            assert!(
+                host.run_until(PATIENCE, |h| has_recent(h)),
+                "re-enabling remember-recent-files restores Recent live"
+            );
+        },
+    );
 }
