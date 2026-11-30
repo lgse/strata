@@ -1,7 +1,7 @@
 ---
 id: DEV-12
 title: "Background selection updates during a camera scan scroll List, Icons, and Columns views to the selected photo"
-status: open
+status: fixed
 severity: P1
 area: devices
 source_pass: pass1
@@ -73,3 +73,7 @@ While a `gphoto2://` camera photo root is progressively scanning, `strata-fs` re
    }
    ```
 2. Add regression tests covering List, Icons, and Columns verifying that `BrowserEvent::SelectionSetChanged { take_focus: false, .. }` on a loading `gphoto2://` root produces `reveal == false` (no `scroll_into_view`), while `take_focus == true` or non-loading camera roots still reveal the cursor normally.
+
+## Resolution
+
+Guarded `BrowserEvent::SelectionSetChanged` in `crates/strata-app/src/events.rs` (`Reader::read_selection`) so active-depth background updates (`take_focus == false`) set `reveal = false` while `snapshot.loading && snapshot.location.is_camera_photo_root()`, preserving explicit `take_focus == true` reveals and post-load/non-camera behavior. Added unit and hosted offscreen regression tests in `crates/strata-app/src/events/tests.rs` covering List, Icons, and Columns views.

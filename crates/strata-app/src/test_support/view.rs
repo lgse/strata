@@ -50,6 +50,21 @@ pub(crate) fn hosted_over_in(
     hosted_on((module, name, &[]), move || save_mode(mode, ""), host, run);
 }
 
+/// Runs the test `name` of `module` in `mode` with a custom [`strata_fs::services::FileSource`].
+pub(crate) fn hosted_in_with_source(
+    (module, name): (&str, &str),
+    mode: &'static str,
+    source: impl FnOnce() -> std::rc::Rc<dyn strata_fs::services::FileSource>,
+    run: impl FnOnce(Offscreen),
+) {
+    hosted_on(
+        (module, name, &[]),
+        move || save_mode(mode, ""),
+        |ui, settings| Offscreen::with_source(source(), ui, settings),
+        run,
+    );
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shape {
     pub(crate) described: &'static str,
