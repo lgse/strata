@@ -443,7 +443,7 @@ struct PopupSpec<'a> {
     options: Vec<ChoiceOption>,
 }
 
-fn choice_colors(look: &Look, disabled: bool, is_open: bool) -> (Color, Color, Color) {
+pub(super) fn choice_colors(look: &Look, disabled: bool, is_open: bool) -> (Color, Color, Color) {
     let c = &look.kit.c;
     if disabled {
         (c.surface_disabled, c.border_disabled, c.text_muted)
@@ -569,6 +569,7 @@ fn close_choice(app: &mut App) {
 
 fn toggle_choice_popup(app: &mut App, id: &'static str, first_opt_key: &str, tx: &mut Tx) {
     app.settings_dialog.search_popover_open = false;
+    app.settings_dialog.font_picker.close();
     if app.settings_dialog.open_choice == Some(id) {
         close_choice(app);
     } else {
