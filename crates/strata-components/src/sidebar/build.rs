@@ -552,9 +552,8 @@ fn row_nav(row_keys: &[String], row: String) -> RowNav {
         .cloned();
     let next = pos.and_then(|i| row_keys.get(i + 1)).cloned();
     let first = row_keys.first().cloned().unwrap_or_else(|| row.clone());
-    let last = row_keys.last().cloned().unwrap_or_else(|| row.clone());
+    let last = row_keys.last().cloned().unwrap_or(row);
     RowNav {
-        row,
         prev,
         next,
         first,

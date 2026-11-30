@@ -1419,11 +1419,24 @@ fn device_action_buttons_are_keyboard_focusable_and_activate_on_return_and_space
                 .mounted(false)
                 .lock(LockState::Locked)
                 .release(Release::Eject),
+            dev("usb").mounted(true).release(Release::Unmount),
+            dev("plain").mounted(true),
         ],
         false,
     );
 
-    // Tab traverses device row -> Unlock -> Eject -> next control, with keyboard-only focus ring.
+    // Non-device rows and 0-action devices leave the sidebar directly on Tab without leaking into device actions.
+    for start in ["places-place-home", "places-device-plain"] {
+        focus_and_frame(&mut rt, start);
+        send_key(&mut rt, Key::Tab, false);
+        assert_eq!(
+            current_focus(&rt).as_deref(),
+            Some("after-control"),
+            "Tab from {start}"
+        );
+    }
+
+    // Tab from vault visits Unlock -> Eject -> after-control (skipping usb's action button).
     focus_and_frame(&mut rt, "places-device-vault");
     assert_eq!(current_focus(&rt).as_deref(), Some("places-device-vault"));
     for expected in [
@@ -1436,9 +1449,9 @@ fn device_action_buttons_are_keyboard_focusable_and_activate_on_return_and_space
         assert_eq!(focus_state(&rt, expected), (true, true));
     }
 
-    // Shift+Tab walks back: next control -> Eject -> Unlock -> device row -> previous control.
+    // Shift+Tab from vault-eject walks back through vault-lock -> vault -> before-control.
+    focus_and_frame(&mut rt, "places-device-vault-eject");
     for expected in [
-        "places-device-vault-eject",
         "places-device-vault-lock",
         "places-device-vault",
         "before-control",
@@ -1446,6 +1459,25 @@ fn device_action_buttons_are_keyboard_focusable_and_activate_on_return_and_space
         send_key(&mut rt, Key::Tab, true);
         assert_eq!(current_focus(&rt).as_deref(), Some(expected), "Shift+Tab");
         assert_eq!(focus_state(&rt, expected), (true, true));
+    }
+
+    // Shift+Tab from places-device-usb leaves directly to before-control (not vault-eject).
+    focus_and_frame(&mut rt, "places-device-usb");
+    send_key(&mut rt, Key::Tab, true);
+    assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
+
+    // Shift+Tab from after-control enters the sidebar at the selected row, then leaves to before-control.
+    for (selected, expected) in [
+        (ItemId::Place("home".into()), "places-place-home"),
+        (ItemId::Device("vault".into()), "places-device-vault"),
+    ] {
+        rt.update(move |h, _| h.current = Some(selected));
+        settle_frames(&mut rt, 2);
+        focus_and_frame(&mut rt, "after-control");
+        send_key(&mut rt, Key::Tab, true);
+        assert_eq!(current_focus(&rt).as_deref(), Some(expected));
+        send_key(&mut rt, Key::Tab, true);
+        assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
     }
 
     // Return and Space activate Unlock, Eject, and Lock without opening the device row.
@@ -1561,9 +1593,31 @@ fn arrows_home_end_and_tenxer_step_rows_from_device_action_buttons() {
         );
     }
 
-    // Tenxer keys (j/k/l/h) step rows, activate the focused action button, and leave to files.
+    // Tenxer keys (j/k/l/h) work on the device row itself (combined with Tab) and on inline action buttons.
     let mut tenxer_rt = mount_device_nav(devices, true);
-    focus_and_frame(&mut tenxer_rt, "places-device-vault-lock");
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("l".into()), false);
+    send_key(&mut tenxer_rt, Key::Text("j".into()), false);
+    tenxer_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-usb")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("k".into()), false);
+    tenxer_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-heading-devices")
+    );
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Text("h".into()), false);
+    focus_and_frame(&mut tenxer_rt, "places-device-vault");
+    send_key(&mut tenxer_rt, Key::Tab, false);
+    assert_eq!(
+        current_focus(&tenxer_rt).as_deref(),
+        Some("places-device-vault-lock")
+    );
     send_key(&mut tenxer_rt, Key::Text("l".into()), false);
     send_key(&mut tenxer_rt, Key::Text("j".into()), false);
     assert_eq!(
@@ -1581,8 +1635,13 @@ fn arrows_home_end_and_tenxer_step_rows_from_device_action_buttons() {
     assert_eq!(
         tenxer_rt.state.intents,
         [
+            SidebarIntent::Open {
+                item: ItemId::Device("vault".into()),
+                via: Via::Keyboard,
+            },
+            SidebarIntent::LeaveToFiles,
             SidebarIntent::Unlock("vault".into()),
-            SidebarIntent::LeaveToFiles
+            SidebarIntent::LeaveToFiles,
         ]
     );
 }

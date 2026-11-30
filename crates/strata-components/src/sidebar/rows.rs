@@ -211,13 +211,19 @@ pub(crate) fn trash_icon(
     }
 }
 
-fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, item: ItemId, new_tab: bool) -> El {
+struct RowHandlers {
+    item: ItemId,
+    new_tab: bool,
+    first_action: Option<String>,
+}
+
+fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, handlers: RowHandlers) -> El {
     let access = ctx.access;
     let press_emit = ctx.emit.clone();
     let menu_emit = ctx.emit.clone();
-    let press_item = item.clone();
-    let menu_item = item.clone();
-    let laid_out = item.clone();
+    let press_item = handlers.item.clone();
+    let menu_item = handlers.item.clone();
+    let laid_out = handlers.item.clone();
     let el = el
         .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
             access(s).boxes.insert(laid_out.clone(), rect);
@@ -252,18 +258,13 @@ fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, item: ItemId, new_tab: bool) -
                 tx,
             );
         });
-    optional_row_handlers(ctx, el, item, new_tab)
+    optional_row_handlers(ctx, el, handlers)
 }
 
-fn optional_row_handlers<S: 'static>(
-    ctx: &Ctx<'_, S>,
-    mut el: El,
-    item: ItemId,
-    new_tab: bool,
-) -> El {
-    if new_tab {
+fn optional_row_handlers<S: 'static>(ctx: &Ctx<'_, S>, mut el: El, handlers: RowHandlers) -> El {
+    if handlers.new_tab {
         let middle_emit = ctx.emit.clone();
-        let middle_item = item.clone();
+        let middle_item = handlers.item.clone();
         el = el.on_middle_press(move |s: &mut S, tx: &mut Tx| {
             middle_emit(
                 s,
@@ -274,9 +275,23 @@ fn optional_row_handlers<S: 'static>(
             );
         });
     }
-    if ctx.tenxer {
+    if ctx.tenxer || handlers.first_action.is_some() {
         let key_emit = ctx.emit.clone();
+        let tenxer = ctx.tenxer;
+        let row_key = handlers.item.key(ctx.key);
+        let first_action = handlers.first_action;
+        let item = handlers.item;
         el = el.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if let Some(target) = &first_action
+                && plain_tab(ev)
+                && tx.focused() == Some(row_key.as_str())
+            {
+                focus_row(tx, target);
+                return true;
+            }
+            if !tenxer {
+                return false;
+            }
             let open = |s: &mut S, tx: &mut Tx| {
                 key_emit(
                     s,
@@ -292,6 +307,15 @@ fn optional_row_handlers<S: 'static>(
         });
     }
     el
+}
+
+fn plain_tab(ev: &KeyEvent) -> bool {
+    ev.key == Key::Tab
+        && !ev.mods.shift
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && !ev.mods.cmd
+        && !ev.mods.logo
 }
 
 pub(crate) fn tenxer_key<S: 'static>(
@@ -409,7 +433,15 @@ pub(crate) fn folder_row<S: 'static>(
         ),
         _ => built,
     };
-    let el = activate(ctx, built, spec.item.clone(), spec.new_tab);
+    let el = activate(
+        ctx,
+        built,
+        RowHandlers {
+            item: spec.item.clone(),
+            new_tab: spec.new_tab,
+            first_action: None,
+        },
+    );
     let el = dress(ctx, el, &spec);
     let el = match spec.reorder {
         Some((index, count)) => el.position_in_set(index + 1, count),
@@ -431,7 +463,6 @@ fn attach<S: 'static>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
 /// Row-level keyboard navigation targets for a device row's inline action buttons.
 #[derive(Clone)]
 pub(crate) struct RowNav {
-    pub row: String,
     pub prev: Option<String>,
     pub next: Option<String>,
     pub first: String,
@@ -443,12 +474,14 @@ struct ActionButton<'a> {
     glyph: IconName,
     label: &'a str,
     intent: SidebarIntent,
-    first_action: bool,
+    prev_tab: String,
+    next_tab: Option<String>,
 }
 
 struct ActionKey<S> {
     nav: RowNav,
-    first_action: bool,
+    prev_tab: String,
+    next_tab: Option<String>,
     tenxer: bool,
     emit: Emit<S>,
     intent: SidebarIntent,
@@ -505,9 +538,16 @@ fn device_action_key<S: 'static>(
     if ev.mods.ctrl || ev.mods.alt || ev.mods.cmd || ev.mods.logo {
         return false;
     }
-    if ev.key == Key::Tab && ev.mods.shift && spec.first_action {
-        focus_row(tx, &spec.nav.row);
-        return true;
+    if ev.key == Key::Tab {
+        if ev.mods.shift {
+            focus_row(tx, &spec.prev_tab);
+            return true;
+        }
+        if let Some(next) = &spec.next_tab {
+            focus_row(tx, next);
+            return true;
+        }
+        return false;
     }
     if ev.mods.shift {
         return false;
@@ -535,6 +575,20 @@ fn device_action_key<S: 'static>(
         }
         _ if spec.tenxer => tenxer_action_key(s, ev, tx, spec),
         _ => false,
+    }
+}
+
+fn first_device_action_key<S>(ctx: &Ctx<'_, S>, d: &Device, item: &ItemId) -> Option<String> {
+    if ctx.rail || d.pending {
+        return None;
+    }
+    let base = item.key(ctx.key);
+    if d.lock.is_some() {
+        Some(format!("{base}-lock"))
+    } else if d.release.is_some() {
+        Some(format!("{base}-eject"))
+    } else {
+        None
     }
 }
 
@@ -575,7 +629,16 @@ pub(crate) fn device_row<S: 'static>(
             .description(ctx.labels.device.releasing)
             .disabled(true);
     }
-    let el = activate(ctx, el, item, spec.new_tab);
+    let first_action = first_device_action_key(ctx, d, &item);
+    let el = activate(
+        ctx,
+        el,
+        RowHandlers {
+            item,
+            new_tab: spec.new_tab,
+            first_action,
+        },
+    );
     let el = dress(ctx, el, &spec).description(d.description.clone());
     attach(ctx, el, &spec)
 }
@@ -588,7 +651,8 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
     let press_intent = spec.intent.clone();
     let action_key = ActionKey {
         nav: nav.clone(),
-        first_action: spec.first_action,
+        prev_tab: spec.prev_tab,
+        next_tab: spec.next_tab,
         tenxer: ctx.tenxer,
         emit: ctx.emit.clone(),
         intent: spec.intent,
@@ -610,6 +674,7 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
         .hover_group()
         .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .focusable(true)
+        .tab_index(-1)
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
         .press_on_return()
@@ -631,8 +696,10 @@ fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El 
     let mut actions = row().gap(look.space.xxs).center_y();
     let base = d.item().key(ctx.key);
     let words = ctx.labels.device;
-    let has_lock = d.lock.is_some();
+    let eject_key = d.release.map(|_| format!("{base}-eject"));
+    let mut prev_tab = base.clone();
     if let Some(lock) = d.lock {
+        let key = format!("{base}-lock");
         let (glyph, label, intent) = match lock {
             LockState::Locked => (
                 IconName::Lock,
@@ -649,24 +716,27 @@ fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El 
             ctx,
             nav,
             ActionButton {
-                key: format!("{base}-lock"),
+                key: key.clone(),
                 glyph,
                 label,
                 intent,
-                first_action: true,
+                prev_tab: base,
+                next_tab: eject_key.clone(),
             },
         ));
+        prev_tab = key;
     }
-    if let Some(release) = d.release {
+    if let (Some(release), Some(key)) = (d.release, eject_key) {
         actions = actions.child(device_action_button(
             ctx,
             nav,
             ActionButton {
-                key: format!("{base}-eject"),
+                key,
                 glyph: IconName::Eject,
                 label: words.release(release),
                 intent: SidebarIntent::Eject(d.id.clone()),
-                first_action: !has_lock,
+                prev_tab,
+                next_tab: None,
             },
         ));
     }
