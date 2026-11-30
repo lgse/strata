@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use rune::Tx;
+use strata_components::filter_bar::filter::Shows;
 
-use super::{OpenIn, place::Where, results, route};
+use super::{OpenIn, place::Where, result_entry, results, route};
 use crate::{App, shell};
 
 pub(crate) fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
@@ -32,8 +33,11 @@ pub(super) fn finish(app: &mut App, tx: &mut Tx) {
     let Some(query) = app.filter.descent.clone() else {
         return;
     };
-    let settled = app.filter.debounce.borrow().is_none() && !app.filter.session.awaiting();
-    let shown = app.filter.session.is_active() && app.filter.state.text().trim() == query.trim();
+    let in_place = app.filter.state.shows() == Shows::InPlace;
+    let settled =
+        in_place || (app.filter.debounce.borrow().is_none() && !app.filter.session.awaiting());
+    let active = in_place || app.filter.session.is_active();
+    let shown = active && app.filter.state.text().trim() == query.trim();
     if !(settled && shown) {
         return;
     }
@@ -41,15 +45,12 @@ pub(super) fn finish(app: &mut App, tx: &mut Tx) {
     let Some(id) = app.filter.state.target(results(app)) else {
         return;
     };
-    let Some(folder) = app
-        .filter
-        .found
-        .get(&id)
+    let Some(folder) = result_entry(app, id)
         .filter(|entry| entry.is_directory())
+        .map(|entry| entry.location)
     else {
         return;
     };
-    let folder = folder.location.clone();
     app.filter.state.edit.replace_text("");
     let polled = app.filter.state.text_edited(Default::default());
     route(app, polled, tx);

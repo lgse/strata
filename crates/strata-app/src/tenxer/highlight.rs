@@ -25,10 +25,22 @@ pub(crate) fn has_find(app: &App) -> bool {
     find(app).is_some()
 }
 
-/// `marks` with listing row `name`'s highlight (`highlight_listing_name`).
-pub(crate) fn listing_marks(app: &App, name: Option<&str>, mut marks: RowMarks) -> RowMarks {
-    if let (Some(query), Some(name)) = (find(app), name) {
-        marks.name_matches = within_reach(name, match_ranges(name, query));
+/// `marks` with listing row `name`'s highlight (`highlight_listing_name`): find, else in-place `f`.
+pub(crate) fn listing_marks(
+    app: &App,
+    name: Option<&str>,
+    filter: Option<&crate::listing::RowFilter>,
+    mut marks: RowMarks,
+) -> RowMarks {
+    let Some(name) = name else {
+        return marks;
+    };
+    let ranges = match find(app) {
+        Some(query) => Some(match_ranges(name, query)),
+        None => filter.and_then(|filter| filter.highlight_ranges(name)),
+    };
+    if let Some(ranges) = ranges {
+        marks.name_matches = within_reach(name, ranges);
     }
     marks
 }

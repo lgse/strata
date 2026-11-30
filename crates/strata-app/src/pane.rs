@@ -5,7 +5,7 @@ use std::rc::Rc;
 use strata_components::{
     collection::{
         element::{CollectionState, Group, Groups},
-        selection::{Listing, SyncRule},
+        selection::{AnchorRule, Listing, SyncRule},
     },
     contract::{Entry, EntryId, EntrySource, ThumbKey},
 };
@@ -15,7 +15,7 @@ use strata_fs::app::Browser;
 use crate::{
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving, Shown},
-    listing::{Column, Edit, Load},
+    listing::{Column, Edit, Load, RowFilter},
     slots::Worn,
 };
 
@@ -555,6 +555,73 @@ impl Pane {
         };
         let _ = self.collection.selection.select_only(column, index);
         self.collection.note_selection(column);
+    }
+
+    /// Narrows column `depth`'s loaded rows in place, syncing selection and grouping when shown.
+    pub(crate) fn set_in_place_filter(
+        &mut self,
+        depth: usize,
+        filter: Option<RowFilter>,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        let Some(column) = self.columns.get_mut(depth) else {
+            return false;
+        };
+        if !column.set_filter(filter) {
+            return false;
+        }
+        if self.shown == Some(depth) {
+            self.sync(tx);
+            if let Some(column) = self.columns.get(depth) {
+                self.collection.note_selection(column);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn reveal_index(&self, depth: usize, index: usize, tx: &mut rune::Tx) {
+        if let Some(column) = self.shown_column(depth) {
+            self.collection.reveal(self.scope, column, index, tx);
+        }
+    }
+
+    /// Selects entry `id` alone, moves the cursor onto it, and reveals it in view.
+    pub(crate) fn land(&mut self, depth: usize, id: EntryId, tx: &mut rune::Tx) {
+        let Some(column) = self
+            .columns
+            .get(depth)
+            .filter(|_| self.shown == Some(depth))
+        else {
+            return;
+        };
+        let Some(index) = column.index_of(id) else {
+            return;
+        };
+        let _ = self.collection.selection.select_only(column, index);
+        self.collection.note_selection(column);
+        self.collection.reveal(self.scope, column, index, tx);
+    }
+
+    /// Moves the cursor to `index` without replacing any committed selection.
+    pub(crate) fn move_cursor_to(&mut self, depth: usize, index: usize, tx: &mut rune::Tx) {
+        let Some(column) = self
+            .columns
+            .get(depth)
+            .filter(|_| self.shown == Some(depth))
+        else {
+            return;
+        };
+        let _ = self
+            .collection
+            .selection
+            .move_cursor(column, index, AnchorRule::Keep);
+        self.collection.note_selection(column);
+        self.collection.keyboard_moved();
+        self.collection.reveal(self.scope, column, index, tx);
+    }
+
+    pub(crate) fn keyboard_moved(&mut self) {
+        self.collection.keyboard_moved();
     }
 }
 

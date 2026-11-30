@@ -167,7 +167,18 @@ pub(crate) fn title<V: SinglePane>(app: &App) -> String {
         .to_owned()
 }
 
+fn in_place_filtered<V: SinglePane>(app: &App) -> bool {
+    pane::<V>(app)
+        .depth()
+        .is_some_and(|depth| filter::shows_in_place(app, depth))
+}
+
 fn status<V: SinglePane>(app: &App) -> Option<(Cow<'_, str>, bool)> {
+    if in_place_filtered::<V>(app)
+        && let Some(said) = filter::status(app)
+    {
+        return Some((Cow::Owned(said), true));
+    }
     let single = V::single(app);
     single.surface.status(0, single.pane.listing()?)
 }
@@ -180,6 +191,11 @@ fn described<V: SinglePane>(app: &App) -> String {
 }
 
 fn shown_status<V: SinglePane>(app: &App) -> Option<El> {
+    if in_place_filtered::<V>(app)
+        && let Some(el) = filter::pane::status(app)
+    {
+        return Some(el);
+    }
     let (said, _) = status::<V>(app).filter(|(_, shown)| *shown)?;
     let single = V::single(app);
     let (listing, depth) = (single.pane.listing()?, single.pane.depth()?);
@@ -561,6 +577,9 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         }
         Intent::OpenInNew { id, window } => open_in_new::<V>(app, (depth, id), window, tx),
         Intent::Reveal { id } => reveal::<V>(app, (depth, id), tx),
+        Intent::Edge(Direction::Up) => {
+            let _ = filter::edge_up(app, depth, tx);
+        }
         Intent::Edge(Direction::Left) => {
             shell::leave_view_at_start(app, tx);
         }
@@ -654,16 +673,28 @@ fn clicked<V: SinglePane>(app: &App, depth: usize, id: EntryId) {
 pub(crate) fn moved(app: &mut App, tx: &mut Tx) {
     // The user's own move: the cursor is no first visit's any more.
     shell::restore_memory(app).set_visit_cursor(None);
+    if filter::shows_in_place_pane(app) {
+        filter::picked(app);
+    }
     shell::settle(app, tx);
 }
 
 pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
-    let marks = crate::dnd::with_marks(app, id, crate::clipboard::marks(app, id));
-    let marks = if highlight::has_find(app) {
-        let row = pane::<V>(app)
-            .listing()
-            .and_then(|column| column.row_of(id));
-        highlight::listing_marks(app, row.map(crate::listing::Row::name), marks)
+    let marks = match pane::<V>(app).depth() {
+        Some(depth) => filter::marks(app, depth, id),
+        None => RowMarks::default(),
+    };
+    let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = if let Some(column) = pane::<V>(app).listing()
+        && (highlight::has_find(app) || column.has_filter())
+    {
+        let row = column.row_of(id);
+        highlight::listing_marks(
+            app,
+            row.map(crate::listing::Row::name),
+            column.filter(),
+            marks,
+        )
     } else {
         marks
     };

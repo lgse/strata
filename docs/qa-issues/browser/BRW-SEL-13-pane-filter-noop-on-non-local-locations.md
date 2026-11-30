@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-13
 title: "Pane filter (Ctrl+F) is a complete no-op on non-local locations (trash:///, recent:///, sftp://, smb://, admin://, mtp://)"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -53,3 +53,11 @@ Opening the pane filter (`Ctrl+F` or type-to-search) inside Trash, Recent, or an
 1. In `crates/strata-app/src/filter/mod.rs`, when `open.folder.native_path().is_none()`, apply `strata_fs::services::FilterPattern` directly over the active column's loaded rows in Columns, Icons, and List (preserving sort order and selection, showing `"No matching files"` when 0 rows match, and re-applying when the underlying column updates).
 2. Update `on_results()` (`filter/mod.rs:965-970`) and `marks()` (`filter/mod.rs:748-758`) so `Shows::InPlace` active filters support `Enter`-target outlining and `Escape` dismissal from focused listing rows.
 3. Add hosted tests in `crates/strata-app/src/filter/tests.rs` covering `trash:///`, `recent:///`, and a non-native mock `FileSource` across Columns, Icons, and List.
+
+## Resolution
+
+Implemented in-place filtering (`Shows::InPlace`) on non-local locations (`trash:///`, `recent:///`, `sftp://`, `smb://`, `admin://`, `mtp://`, and any `FileSource` where `native_path().is_none()`):
+
+- Added `RowFilter` on `listing::Column` using `strata_fs::services::{filter_name_matches, fold_for_search}` (substring, multi-word, `*` wildcards, 4+-char typo tolerance) in normal mode and `PathMatcher` in 10xer mode, automatically re-applied across column edits, refreshes, refills, hidden-file toggles, grouping, and sorting while preserving listing sort order and matching selection.
+- Wired `Filter` (`filter/mod.rs`, `place.rs`, `switch.rs`, `descent.rs`, `tenxer.rs`), `Columns`, `Pane`, and `Single` so non-local `Ctrl+F` and 10xer `f` narrow the targeted column/pane in place without walking subfolders, display `"No matching files"` when 0 rows match, draw the `Enter`-target outline on the top matching row, activate the `Enter` target on Enter, support `Down` into the narrowed rows and `Up` back to the field, allow `Escape` dismissal from focused filtered rows, and restore all rows on close/clear.
+- Added hosted behavioral tests in `crates/strata-app/src/filter/tests/in_place.rs` covering `trash:///`, `recent:///`, and `sftp://` across Columns, Icons, and List.

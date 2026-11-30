@@ -10,8 +10,11 @@ use std::{
 
 use rune::{El, Tx};
 use strata_components::{
-    collection::{element::RowMarks, selection::Selection},
-    contract::{EntryId, ListSource},
+    collection::{
+        element::{Activation, RowMarks},
+        selection::Selection,
+    },
+    contract::{EntryId, EntrySource, ListSource},
     filter_bar::filter::{
         FilterBar, FilterIntent, FilterLabels, FilterState, Polled, Results, Shows,
     },
@@ -30,7 +33,7 @@ use strata_fs::services::{SEARCH_RESULT_LIMIT, SearchItem, SearchLimits};
 use crate::{
     App,
     commands::{Action, Call, Holds, Keys, Outcome, Reads, Situation, Stage},
-    listing::{Column, Edit, Load, Row},
+    listing::{Column, Edit, Load, Row, RowFilter},
     shell,
     slots::{Ids, Later, Listener, Part, Place, Setup},
 };
@@ -210,7 +213,7 @@ fn bar(app: &App) -> FilterBar<App> {
         placeholder: placeholder(items),
     })
     .results(results)
-    .previews(|app: &App| targets::preview_result(app).is_some())
+    .previews(|app: &App| field_preview_entry(app).is_some())
     .tab_to_results(false)
     .on_intent(heard)
 }
@@ -293,7 +296,7 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
             stop(app);
             app.filter.typed.clear();
             if let Some(open) = app.filter.open_in.clone() {
-                open.place.drop_hits(app, restore.as_ref(), tx);
+                open.place.drop_hits(app, open.depth, restore.as_ref(), tx);
             }
         }
         FilterIntent::Closed => {
@@ -304,7 +307,7 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
         FilterIntent::Open { id } => {
             if let Some(open) = app.filter.open_in.clone() {
                 shell::publish(app);
-                open_hit(app, open.depth, id);
+                open_target(app, &open, id, tx);
                 shell::settle(app, tx);
             }
         }
@@ -319,7 +322,7 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
 }
 
 fn preview_from_field(app: &mut App, tx: &mut Tx) {
-    let Some((depth, entry)) = targets::preview_result(app) else {
+    let Some((depth, entry)) = field_preview_entry(app) else {
         return;
     };
     if entry.is_directory() {
@@ -328,6 +331,27 @@ fn preview_from_field(app: &mut App, tx: &mut Tx) {
     } else {
         crate::preview::toggle_entry(app, Some(entry), Some(depth), tx);
     }
+}
+
+fn field_preview_entry(app: &App) -> Option<(usize, FileEntry)> {
+    if let Some(found) = targets::preview_result(app) {
+        return Some(found);
+    }
+    let open = app.filter.open_in.as_ref()?;
+    if !shows_in_place(app, open.depth) || app.filter.state.outlined(results(app)).is_some() {
+        return None;
+    }
+    let (source, selection) = open.place.shown_with_selection(app, open.depth)?;
+    let id = selection
+        .cursor()
+        .filter(|id| selection.contains(source, *id))
+        .or_else(|| {
+            (0..source.len())
+                .find(|index| selection.is_selected_at(source, *index))
+                .map(|index| source.id_at(index))
+        })?;
+    let entry = result_entry(app, id)?;
+    Some((open.depth, entry))
 }
 
 fn refocus_on_close(app: &App, tx: &mut Tx) {
@@ -356,8 +380,38 @@ fn queried(app: &mut App, text: String, tx: &mut Tx) {
         return;
     }
     app.filter.descent = None;
+    if app.filter.state.shows() == Shows::InPlace {
+        if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
+            earlier.remove();
+        }
+        app.filter.edits += 1;
+        apply_in_place(app, &text, tx);
+        return;
+    }
     searching(app, tx);
     schedule(app, text);
+}
+
+fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
+    let (Some(open), true) = (app.filter.open_in.clone(), app.filter.state.is_open()) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    let filter = RowFilter::new(trimmed, app.filter.state.tenxer());
+    if filter.is_none() {
+        return open.place.set_in_place_filter(app, open.depth, None, tx);
+    }
+    let _ = app.filter.state.shown(trimmed);
+    open.place.set_in_place_filter(app, open.depth, filter, tx);
+    tenxer::results_arrived(app, tx);
+    if let Some(index) = take_reveal(app) {
+        open.place.reveal_index(app, open.depth, index, tx);
+    }
+    if app.filter.descent.as_deref() == Some(trimmed) {
+        descent::finish(app, tx);
+    }
+    crate::tenxer::finish_filter_descent(app, tx);
+    true
 }
 
 fn searching(app: &mut App, tx: &mut Tx) {
@@ -395,11 +449,15 @@ fn schedule(app: &mut App, text: String) {
 }
 
 /// Runs `text` at once without waiting for `DEBOUNCE` (`FilterQueryBinding::flush`).
-fn flush_search(app: &mut App, text: &str) {
+fn flush_search(app: &mut App, text: &str, tx: &mut Tx) {
     if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
         earlier.remove();
     }
     app.filter.edits += 1;
+    if app.filter.state.shows() == Shows::InPlace {
+        apply_in_place(app, text, tx);
+        return;
+    }
     app.filter.session.expect(text);
     search(app, text);
 }
@@ -558,7 +616,22 @@ fn take_reveal(app: &mut App) -> Option<usize> {
     let place = filter.open_in.as_ref().map(|open| (open.place, open.depth));
     let shown = match place {
         Some((Where::Columns, depth)) => app.columns.shown_with_selection(depth),
-        Some(_) => filter.pane.shown_with_selection(),
+        Some((Where::Icons, depth)) => {
+            if filter.pane.shows() {
+                filter.pane.shown_with_selection()
+            } else {
+                let pane = &app.icons.single.pane;
+                (pane.depth() == Some(depth)).then(|| (pane.source(), &pane.collection().selection))
+            }
+        }
+        Some((Where::List, depth)) => {
+            if filter.pane.shows() {
+                filter.pane.shown_with_selection()
+            } else {
+                let pane = &app.list.single.pane;
+                (pane.depth() == Some(depth)).then(|| (pane.source(), &pane.collection().selection))
+            }
+        }
         None => None,
     };
     let (source, selection) = shown.unwrap_or((&filter.nothing.0, &filter.nothing.1));
@@ -708,6 +781,28 @@ fn closed(app: &mut App) {
     app.columns.hold_header(None);
 }
 
+/// Whether column `depth` currently narrows its loaded listing in place.
+pub(crate) fn shows_in_place(app: &App, depth: usize) -> bool {
+    let Some(open) = app.filter.open_in.as_ref() else {
+        return false;
+    };
+    open.depth == depth
+        && app.filter.state.is_open()
+        && app.filter.state.shows() == Shows::InPlace
+        && open
+            .place
+            .listing(app, depth)
+            .is_some_and(Column::has_filter)
+}
+
+/// Whether the active single-pane view (Icons or List) currently narrows its listing in place.
+pub(crate) fn shows_in_place_pane(app: &App) -> bool {
+    app.filter
+        .open_in
+        .as_ref()
+        .is_some_and(|open| open.place != Where::Columns && shows_in_place(app, open.depth))
+}
+
 pub(crate) fn status(app: &App) -> Option<String> {
     let open = app.filter.open_in.as_ref()?;
     if open.place.shows_hits(app, open.depth) && results(app).source.is_empty() {
@@ -715,6 +810,14 @@ pub(crate) fn status(app: &App) -> Option<String> {
             true => tr("Searching…"),
             false => tr("No matching files"),
         });
+    }
+    if shows_in_place(app, open.depth)
+        && open
+            .place
+            .listing(app, open.depth)
+            .is_some_and(|column| *column.load() == Load::Listed && column.is_empty())
+    {
+        return Some(tr("No matching files"));
     }
     None
 }
@@ -763,6 +866,49 @@ pub(crate) fn picked(app: &mut App) {
     crate::preview::follow_filter_pick(app);
 }
 
+pub(super) fn result_entry(app: &App, id: EntryId) -> Option<FileEntry> {
+    if let Some(entry) = app.filter.found.get(&id) {
+        return Some(entry.clone());
+    }
+    let open = app.filter.open_in.as_ref()?;
+    let position = open.place.listing(app, open.depth)?.position_of(id)?;
+    app.browser.entry_at(open.depth, position)
+}
+
+fn open_target(app: &mut App, open: &OpenIn, id: EntryId, tx: &mut Tx) {
+    if open.place.shows_hits(app, open.depth) {
+        open_hit(app, open.depth, id);
+        return;
+    }
+    open_in_place(app, open, id, tx);
+}
+
+fn open_in_place(app: &mut App, open: &OpenIn, id: EntryId, tx: &mut Tx) {
+    let Some(position) = open
+        .place
+        .listing(app, open.depth)
+        .and_then(|column| column.position_of(id))
+    else {
+        return;
+    };
+    if crate::chooser::confirm_key_activation(app, (open.depth, position), Activation::Key, tx) {
+        return;
+    }
+    let is_dir = app
+        .browser
+        .entry_at(open.depth, position)
+        .is_some_and(|entry| entry.is_directory());
+    match open.place {
+        Where::Columns => {
+            app.browser.activate(open.depth, position);
+            if is_dir {
+                tx.focus_when_shown(Where::Columns.view_key(), false);
+            }
+        }
+        Where::Icons | Where::List => app.browser.activate_in_place(open.depth, position),
+    }
+}
+
 pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId) {
     let open = app.filter.open_in.as_ref();
     if open.is_none_or(|open| open.depth != depth) {
@@ -778,8 +924,38 @@ pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId) {
     }
 }
 
+fn sync_tenxer(app: &mut App, tx: &mut Tx) -> bool {
+    let tenxer = shell::preferences(app).tenxer_mode;
+    let changed = app.filter.state.tenxer() != tenxer;
+    app.filter.state.set_tenxer(tenxer);
+    if changed
+        && app.filter.state.is_open()
+        && app.filter.state.shows() == Shows::InPlace
+        && !app.filter.state.text().trim().is_empty()
+    {
+        let text = app.filter.state.text().to_owned();
+        return apply_in_place(app, &text, tx);
+    }
+    false
+}
+
 fn up_returns_to_field(app: &App) -> bool {
     app.filter.state.is_open() && !app.filter.state.tenxer()
+}
+
+/// Up from the top row of a column with an open filter returns focus to the field.
+pub(crate) fn edge_up(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
+    let here = app
+        .filter
+        .open_in
+        .as_ref()
+        .is_some_and(|open| open.depth == depth);
+    if !(here && up_returns_to_field(app)) {
+        return false;
+    }
+    app.filter.state.focus_field();
+    tx.focus_when_shown(bar(app).field_key(), false);
+    true
 }
 
 /// What a result asks of the view, where it is not a listing's: true when the filter took it.
@@ -940,12 +1116,23 @@ fn follow_columns(app: &mut App, tx: &mut Tx) -> bool {
     let Some(open) = app.filter.open_in.clone() else {
         return false;
     };
-    if app.browser.location_at(open.depth).as_ref() == Some(&open.folder) {
-        return false;
+    if app.browser.location_at(open.depth).as_ref() != Some(&open.folder) {
+        let polled = app.filter.state.close();
+        route(app, polled, tx);
+        return true;
     }
-    let polled = app.filter.state.close();
-    route(app, polled, tx);
-    true
+    if app.filter.state.is_open()
+        && app.filter.state.shows() == Shows::InPlace
+        && !app.filter.state.text().trim().is_empty()
+        && open
+            .place
+            .listing(app, open.depth)
+            .is_some_and(|column| !column.has_filter())
+    {
+        let text = app.filter.state.text().to_owned();
+        return apply_in_place(app, &text, tx);
+    }
+    false
 }
 
 fn refocus(app: &mut App, tx: &mut Tx) -> bool {
@@ -990,7 +1177,12 @@ fn on_results(app: &App, at: &Situation) -> bool {
     let Some(open) = app.filter.open_in.as_ref() else {
         return false;
     };
-    at.in_view() && open.place.shows_hits(app, open.depth) && !app.filter.state.text().is_empty()
+    let focused_here = match open.place {
+        Where::Columns => app.columns.active() == open.depth,
+        _ => open.place.depth_shown(app, open.depth),
+    };
+    let filtered = open.place.shows_hits(app, open.depth) || shows_in_place(app, open.depth);
+    at.in_view() && focused_here && filtered && !app.filter.state.text().is_empty()
 }
 
 fn search_rows_own_key(press: &KeyPress) -> bool {
@@ -1078,14 +1270,13 @@ impl Part for Filter {
     }
 
     fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
-        let tenxer = shell::preferences(app).tenxer_mode;
-        app.filter.state.set_tenxer(tenxer);
+        let refiltered = sync_tenxer(app, tx);
         let blurred = blur::follow(app, tx);
         let refocused = refocus(app, tx);
         let polled = app.filter.state.tick();
         let changed = polled.changed;
         route(app, polled, tx);
-        blurred | changed | refocused
+        blurred | changed | refocused | refiltered
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -1129,9 +1320,8 @@ impl Part for Filter {
         switch::tab_hidden(app, tx);
     }
 
-    fn tab_shown(app: &mut App, _: &mut Tx) {
-        let tenxer = shell::preferences(app).tenxer_mode;
-        app.filter.state.set_tenxer(tenxer);
+    fn tab_shown(app: &mut App, tx: &mut Tx) {
+        let _ = sync_tenxer(app, tx);
         let worn = shell::worn(app).clone();
         app.filter.pane.set_worn(&worn);
         switch::tab_shown(app);

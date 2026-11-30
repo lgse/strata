@@ -11,7 +11,10 @@ use strata_fs::app::Browser;
 use strata_kit::look::Look;
 
 use super::Columns;
-use crate::{filter::HitsUpdate, listing::Column};
+use crate::{
+    filter::HitsUpdate,
+    listing::{Column, RowFilter},
+};
 
 impl Columns {
     /// The column that holds the keyboard cursor in the strip.
@@ -123,6 +126,28 @@ impl Columns {
         let marks = crate::events::marks(browser, depth, &self.ids);
         self.adopt(depth, &marks);
         self.caught_up();
+    }
+
+    /// Narrows column `depth`'s loaded rows in place, keeping selection on rows that still match.
+    pub(crate) fn set_in_place_filter(
+        &mut self,
+        depth: usize,
+        filter: Option<RowFilter>,
+        tx: &mut Tx,
+    ) -> bool {
+        let Some(column) = self.listings.columns.get_mut(depth) else {
+            return false;
+        };
+        if !column.set_filter(filter) {
+            return false;
+        }
+        let cleared = !self.listings.columns[depth].has_filter();
+        self.sync(depth, tx);
+        self.note(depth);
+        if cleared {
+            self.caught_up();
+        }
+        true
     }
 
     pub(crate) fn take_hits(&mut self, depth: usize) -> Option<(Column, Position)> {

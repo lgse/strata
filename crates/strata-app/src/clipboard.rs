@@ -510,6 +510,7 @@ pub(crate) fn may_paste(app: &App, location: &Location) -> bool {
 }
 
 /// Copy and cut marks for entry `id`.
+#[cfg(test)]
 pub(crate) fn marks(app: &App, id: EntryId) -> RowMarks {
     with_marks(app, id, RowMarks::default())
 }
