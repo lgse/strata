@@ -1547,5 +1547,13 @@
   "Programs using the volume": "Programmes utilisant le volume",
   "PID": "PID",
   "End process": "Terminer le processus",
-  "Unknown process": "Processus inconnu"
+  "Unknown process": "Processus inconnu",
+  "Download update": "Télécharger la mise à jour",
+  "Install release": "Installer la version",
+  "What's new": "Nouveautés",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Cette installation est gérée par Omarchy. Exécutez « omarchy update » pour l’installer.",
+  "This installation is managed by pacman. Install it through a full system update.": "Cette installation est gérée par pacman. Installez-la via une mise à jour complète du système.",
+  "Channel": "Canal",
+  "Tag": "Étiquette",
+  "Published": "Publiée le"
 }

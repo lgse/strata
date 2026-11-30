@@ -1547,5 +1547,13 @@
   "Programs using the volume": "볼륨을 사용 중인 프로그램",
   "PID": "PID",
   "End process": "프로세스 종료",
-  "Unknown process": "알 수 없는 프로세스"
+  "Unknown process": "알 수 없는 프로세스",
+  "Download update": "업데이트 다운로드",
+  "Install release": "릴리스 설치",
+  "What's new": "새로운 기능",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "이 설치는 Omarchy가 관리합니다. 설치하려면 “omarchy update”를 실행하세요.",
+  "This installation is managed by pacman. Install it through a full system update.": "이 설치는 pacman이 관리합니다. 전체 시스템 업데이트로 설치하세요.",
+  "Channel": "채널",
+  "Tag": "태그",
+  "Published": "게시일"
 }

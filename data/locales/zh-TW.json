@@ -1547,5 +1547,13 @@
   "Programs using the volume": "正在使用此磁碟區的程式",
   "PID": "PID",
   "End process": "結束程序",
-  "Unknown process": "未知程序"
+  "Unknown process": "未知程序",
+  "Download update": "下載更新",
+  "Install release": "安裝版本",
+  "What's new": "新功能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "此安裝由 Omarchy 管理。請執行 “omarchy update” 以安裝。",
+  "This installation is managed by pacman. Install it through a full system update.": "此安裝由 pacman 管理。請透過完整系統更新安裝。",
+  "Channel": "頻道",
+  "Tag": "標籤",
+  "Published": "已發布"
 }

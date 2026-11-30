@@ -1547,5 +1547,13 @@
   "Programs using the volume": "正在使用此卷的程序",
   "PID": "PID",
   "End process": "结束进程",
-  "Unknown process": "未知进程"
+  "Unknown process": "未知进程",
+  "Download update": "下载更新",
+  "Install release": "安装版本",
+  "What's new": "新功能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "已安装的 Strata 由 Omarchy 管理。请运行“omarchy update”安装此更新。",
+  "This installation is managed by pacman. Install it through a full system update.": "已安装的 Strata 由 pacman 管理。请通过完整系统更新安装此更新。",
+  "Channel": "渠道",
+  "Tag": "标签",
+  "Published": "发布时间"
 }

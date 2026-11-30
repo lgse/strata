@@ -1547,5 +1547,13 @@
   "Programs using the volume": "Các chương trình đang dùng phân vùng",
   "PID": "PID",
   "End process": "Kết thúc tiến trình",
-  "Unknown process": "Tiến trình không xác định"
+  "Unknown process": "Tiến trình không xác định",
+  "Download update": "Tải bản cập nhật",
+  "Install release": "Cài đặt bản phát hành",
+  "What's new": "Có gì mới",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Bản cài đặt này do Omarchy quản lý. Hãy chạy “omarchy update” để cài đặt.",
+  "This installation is managed by pacman. Install it through a full system update.": "Bản cài đặt này do pacman quản lý. Hãy cài đặt thông qua cập nhật toàn bộ hệ thống.",
+  "Channel": "Kênh",
+  "Tag": "Thẻ",
+  "Published": "Ngày phát hành"
 }

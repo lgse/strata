@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · 發佈於 %{date}",
   "Release notes unavailable for this build": "此版本沒有可用的版本資訊",
   "Couldn't load release notes": "無法載入發行說明",
-  "Couldn't load release notes: %{message}": "無法載入發行說明：%{message}"
+  "Couldn't load release notes: %{message}": "無法載入發行說明：%{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} 已可取得",
+  "Installed v%{value1}  →  Available v%{value2}": "已安裝 v%{value1}  →  可用 v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "已安裝 v%{value1}  →  已選取 v%{value2}",
+  "View release on GitHub": "在 GitHub 檢視版本發佈",
+  "Review the release notes before downloading the update.": "下載更新前請先檢閱版本資訊。",
+  "Review the release notes before installing this release.": "安裝此版本前請先檢閱版本資訊。",
+  "This build is no longer offered on your update channel — check for updates again.": "此組建已不再於您的更新頻道提供 — 請再次檢查更新。",
+  "Starting download…": "開始下載…",
+  "Release installed — restart to apply": "已安裝版本 — 請重新啟動以套用",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "正在下載… %{value1}%  （%{value2} / %{value3} MB）",
+  "Downloading… %{value1} MB": "正在下載… %{value1} MB"
 }

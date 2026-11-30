@@ -169,8 +169,24 @@ fn startup_check_runs_before_settings_opens_and_surfaces_sidebar_notice() {
             assert!(shell::preferences(host.app()).sidebar_compact);
             assert!(find_by_key(&host.tree(), update_notice::KEY).is_some());
 
-            // Clicking the sidebar notice opens Settings directly to Updates without re-checking.
+            // Clicking the sidebar notice opens the standalone Update Dialog without opening Settings.
             click(&mut host, update_notice::KEY);
+            assert!(!host.app().settings_dialog.is_open());
+            assert!(host.app().settings_dialog.updates.dialog_open());
+            let tree = host.tree();
+            assert_eq!(
+                view::text(
+                    find_by_key(&tree, super::super::dialog::PRIMARY_KEY).expect("primary"),
+                    "name"
+                ),
+                tr("Download update")
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.updates.dialog_open());
+
+            // Opening Settings -> Updates within 24h still reuses the completed startup check.
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-updates");
             assert!(host.app().settings_dialog.is_open());
             assert_eq!(host.app().settings_dialog.page, PageId::Updates);
             assert!(matches!(
@@ -354,7 +370,8 @@ fn multiple_windows_share_ttl_and_sync_notices_live() {
             assert_eq!(calls.borrow().len(), 1);
 
             // Disabling auto-updates in window 1 hides the notice across all open windows.
-            click(&mut first, update_notice::KEY);
+            click(&mut first, "header-settings");
+            click(&mut first, "settings-nav-updates");
             click(&mut first, "settings-switch-auto-updates");
             assert!(!shell::preferences(first.app()).check_for_updates);
             assert!(first.run_until(PATIENCE, |h| {
@@ -681,7 +698,8 @@ fn cross_window_sync_does_not_cancel_manual_check_after_disabling_auto_updates()
             }
 
             // Window 1 disables auto-updates and immediately starts a manual check before siblings poll.
-            click(&mut first, update_notice::KEY);
+            click(&mut first, "header-settings");
+            click(&mut first, "settings-nav-updates");
             click(&mut first, "settings-switch-auto-updates");
             assert!(!shell::preferences(first.app()).check_for_updates);
             click(&mut first, ACTION_BUTTON_KEY);
@@ -757,7 +775,8 @@ fn sync_from_coordinator_applies_deferred_snapshot_after_install_ends() {
                 captured_installs.borrow_mut().push(tx);
                 rx
             }));
-            click(&mut first, update_notice::KEY);
+            click(&mut first, "header-settings");
+            click(&mut first, "settings-nav-updates");
             click(&mut first, ACTION_BUTTON_KEY);
             assert!(matches!(
                 first.app().settings_dialog.updates.phase,
@@ -765,7 +784,8 @@ fn sync_from_coordinator_applies_deferred_snapshot_after_install_ends() {
             ));
 
             // While Window 1 is installing, Window 2 triggers a newer check resolving to v9.2.0.
-            click(&mut second, update_notice::KEY);
+            click(&mut second, "header-settings");
+            click(&mut second, "settings-nav-updates");
             click(&mut second, "settings-switch-auto-updates");
             click(&mut second, ACTION_BUTTON_KEY);
             assert_eq!(calls.borrow().len(), 2);

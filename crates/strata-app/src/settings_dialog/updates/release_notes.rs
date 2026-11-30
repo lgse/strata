@@ -354,7 +354,7 @@ fn muted_notice(look: &Look, message: String) -> El {
         .min_w(0.0)
 }
 
-fn prerelease_badge(look: &Look, kind: BuildKind) -> Option<El> {
+pub(super) fn prerelease_badge(look: &Look, kind: BuildKind) -> Option<El> {
     if kind == BuildKind::Stable {
         return None;
     }
@@ -373,7 +373,7 @@ fn prerelease_badge(look: &Look, kind: BuildKind) -> Option<El> {
     )
 }
 
-fn release_body(look: &Look, key_prefix: &str, release: &ReleaseMetadata) -> El {
+pub(super) fn release_body(look: &Look, key_prefix: &str, release: &ReleaseMetadata) -> El {
     let mut rendered = Vec::new();
     for (idx, block) in release.note_blocks.iter().enumerate() {
         let block_key = format!("{key_prefix}-{idx}");

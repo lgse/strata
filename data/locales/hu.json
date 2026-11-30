@@ -1547,5 +1547,13 @@
   "Programs using the volume": "A kötetet használó programok",
   "PID": "PID",
   "End process": "Folyamat leállítása",
-  "Unknown process": "Ismeretlen folyamat"
+  "Unknown process": "Ismeretlen folyamat",
+  "Download update": "Frissítés letöltése",
+  "Install release": "Kiadás telepítése",
+  "What's new": "Újdonságok",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Ezt a telepítést az Omarchy kezeli. Futtassa az „omarchy update” parancsot a telepítéshez.",
+  "This installation is managed by pacman. Install it through a full system update.": "Ezt a telepítést a pacman kezeli. Teljes rendszerfrissítésen keresztül telepítse.",
+  "Channel": "Csatorna",
+  "Tag": "Címke",
+  "Published": "Közzétéve"
 }

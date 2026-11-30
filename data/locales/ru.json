@@ -1547,5 +1547,13 @@
   "Programs using the volume": "Программы, использующие том",
   "PID": "PID",
   "End process": "Завершить процесс",
-  "Unknown process": "Неизвестный процесс"
+  "Unknown process": "Неизвестный процесс",
+  "Download update": "Загрузить обновление",
+  "Install release": "Установить выпуск",
+  "What's new": "Что нового",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Эта установка управляется Omarchy. Чтобы установить обновление, выполните «omarchy update».",
+  "This installation is managed by pacman. Install it through a full system update.": "Эта установка управляется pacman. Установите обновление через полное обновление системы.",
+  "Channel": "Канал",
+  "Tag": "Тег",
+  "Published": "Дата публикации"
 }

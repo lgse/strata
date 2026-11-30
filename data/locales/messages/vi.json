@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · phát hành ngày %{date}",
   "Release notes unavailable for this build": "Không có ghi chú phát hành cho bản dựng này",
   "Couldn't load release notes": "Không thể tải ghi chú phát hành",
-  "Couldn't load release notes: %{message}": "Không thể tải ghi chú phát hành: %{message}"
+  "Couldn't load release notes: %{message}": "Không thể tải ghi chú phát hành: %{message}",
+  "Strata v%{value1} is available": "Đã có Strata v%{value1}",
+  "Installed v%{value1}  →  Available v%{value2}": "Đã cài v%{value1}  →  Hiện có v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Đã cài v%{value1}  →  Đã chọn v%{value2}",
+  "View release on GitHub": "Xem bản phát hành trên GitHub",
+  "Review the release notes before downloading the update.": "Xem lại ghi chú phát hành trước khi tải bản cập nhật.",
+  "Review the release notes before installing this release.": "Xem lại ghi chú phát hành trước khi cài đặt bản phát hành này.",
+  "This build is no longer offered on your update channel — check for updates again.": "Bản dựng này không còn được cung cấp trên kênh cập nhật của bạn — hãy kiểm tra lại bản cập nhật.",
+  "Starting download…": "Đang bắt đầu tải xuống…",
+  "Release installed — restart to apply": "Đã cài đặt bản phát hành — khởi động lại để áp dụng",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Đang tải xuống… %{value1}%  (%{value2} trên %{value3} MB)",
+  "Downloading… %{value1} MB": "Đang tải xuống… %{value1} MB"
 }

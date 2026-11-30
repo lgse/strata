@@ -130,6 +130,7 @@ pub(super) fn spawn_reaped(
             return;
         };
         later.then(move |app, _| on_done(app, outcome));
+        crate::host::queues::wake_pending();
     });
 }
 

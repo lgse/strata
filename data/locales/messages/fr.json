@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · publiée le %{date}",
   "Release notes unavailable for this build": "Notes de version indisponibles pour cette compilation",
   "Couldn't load release notes": "Impossible de charger les notes de version",
-  "Couldn't load release notes: %{message}": "Impossible de charger les notes de version : %{message}"
+  "Couldn't load release notes: %{message}": "Impossible de charger les notes de version : %{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} est disponible",
+  "Installed v%{value1}  →  Available v%{value2}": "Version installée %{value1}  →  Version disponible %{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Version installée %{value1}  →  Version choisie %{value2}",
+  "View release on GitHub": "Voir la version sur GitHub",
+  "Review the release notes before downloading the update.": "Consultez les notes de version avant de télécharger la mise à jour.",
+  "Review the release notes before installing this release.": "Consultez les notes de version avant d’installer cette version.",
+  "This build is no longer offered on your update channel — check for updates again.": "Cette compilation n’est plus proposée sur votre canal de mise à jour — recherchez à nouveau les mises à jour.",
+  "Starting download…": "Démarrage du téléchargement…",
+  "Release installed — restart to apply": "Version installée — redémarrez pour l’appliquer",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Téléchargement… %{value1} %  (%{value2} sur %{value3} Mo)",
+  "Downloading… %{value1} MB": "Téléchargement… %{value1} Mo"
 }

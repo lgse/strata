@@ -1547,5 +1547,13 @@
   "Programs using the volume": "ボリュームを使用中のプログラム",
   "PID": "PID",
   "End process": "プロセスを終了",
-  "Unknown process": "不明なプロセス"
+  "Unknown process": "不明なプロセス",
+  "Download update": "更新をダウンロード",
+  "Install release": "リリースをインストール",
+  "What's new": "新機能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "このインストールは Omarchy によって管理されています。インストールするには「omarchy update」を実行してください。",
+  "This installation is managed by pacman. Install it through a full system update.": "このインストールは pacman によって管理されています。システム全体の更新でインストールしてください。",
+  "Channel": "チャンネル",
+  "Tag": "タグ",
+  "Published": "公開日"
 }
