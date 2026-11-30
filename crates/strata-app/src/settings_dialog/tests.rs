@@ -30,7 +30,7 @@ pub(crate) fn press(host: &mut Offscreen, key: Key, mods: Mods) {
     idle(host);
 }
 
-fn click_at(host: &mut Offscreen, x: f32, y: f32) {
+pub(super) fn click_at(host: &mut Offscreen, x: f32, y: f32) {
     host.runtime().pointer_move(x, y);
     host.runtime().pointer_down(x, y);
     host.turn();
@@ -38,7 +38,7 @@ fn click_at(host: &mut Offscreen, x: f32, y: f32) {
     idle(host);
 }
 
-fn node_bounds(tree: &Value, key: &str) -> Option<[f32; 4]> {
+pub(super) fn node_bounds(tree: &Value, key: &str) -> Option<[f32; 4]> {
     let nodes = view::all(tree, &|n| n["key"] == key);
     let b = &nodes.first()?["bounds"];
     #[expect(clippy::cast_possible_truncation, reason = "window points")]
@@ -904,7 +904,7 @@ fn element_help(host: &Offscreen, key: &str) -> Option<String> {
         .and_then(|el| el.help)
 }
 
-fn resize_window(host: &mut Offscreen, size: (f32, f32)) {
+pub(super) fn resize_window(host: &mut Offscreen, size: (f32, f32)) {
     host.runtime().set_viewport(size, 1.0);
     host.runtime().frame(0.016);
     host.runtime().frame(0.016);

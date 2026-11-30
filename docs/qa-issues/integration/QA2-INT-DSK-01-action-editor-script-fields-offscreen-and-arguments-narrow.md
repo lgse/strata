@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-01
 title: "Custom Action Editor `Script` tab pushes `Script file`/`Program` off-screen and leaves `Arguments` stuck at 280 px"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass2
@@ -73,3 +73,9 @@ On the **Script** tab of the Custom Action Editor (`New action…` / `Edit actio
   1. Give the **Runtime** `field_block` an intrinsic or fixed/shrinkable width (do not apply `.w_full()` to the first child of `top_row` — e.g., add a `field_block_intrinsic` / non-`w_full` variant or wrap in a flex-basis / explicit width container while giving `secondary_field` `.min_w(0.0).grow(1.0)`), and ensure both blocks stay inside dialog bounds on narrow viewports (stacking vertically if needed).
   2. Chain `.w_full()` onto the `Arguments` `text_area` element at lines `393-400`.
 - Add a headless layout test asserting that on the **Script** tab in both Python and Command runtimes (at `1200×760` and narrow `640×520`), `settings-action-editor-runtime`, `settings-action-editor-entrypoint` / `settings-action-editor-program`, and `settings-action-editor-arguments` all lie strictly within `settings-action-editor-1-dialog`'s horizontal bounds and `settings-action-editor-arguments` fills the content width.
+
+## Resolution
+
+- Sized the **Runtime** field block in `crates/strata-app/src/settings_dialog/actions/editor_view.rs` with `.w_fit()` inside a wrapping `top_row` (`row().w_full().flex_wrap().gap(18.0)`), giving the companion **Script file** / **Program** field `.grow(1.0).min_w(260.0)` so both controls share the row cleanly and wrap cleanly on narrower viewports.
+- Added `.width(None)` to the Command runtime **Arguments** `text_area` so it spans the full panel width instead of falling back to `rune_kit::TextArea`'s 280 px default width.
+- Added behavioral regression test `settings_dialog::actions::tests::script_tab_fields_accept_pointer_focus_and_typing_across_runtimes_and_widths` verifying pointer focus and typing into **Script file**, **Program**, and the right side of **Arguments** at both `1200×760` and `640×520`.
