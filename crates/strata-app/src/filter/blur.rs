@@ -21,7 +21,9 @@ fn filter_holds_itself_open(app: &App) -> bool {
 }
 
 fn overlay_holds_focus(app: &App, tx: &Tx) -> bool {
-    app.sort.holds_focus() || app.menu.holds_focus(tx.clock())
+    app.sort.holds_focus()
+        || app.menu.holds_focus(tx.clock())
+        || app.settings_dialog.holds_focus_until_unmount()
 }
 
 fn situation_holds_focus(app: &App, tx: &Tx) -> bool {

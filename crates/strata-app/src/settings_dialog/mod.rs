@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::cell::Cell;
+
 use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover};
 use strata_components::{
@@ -210,6 +212,10 @@ fn entry_shown(entry: &NavEntry) -> bool {
 
 pub(crate) struct SettingsDialog {
     open: bool,
+    /// True while the Settings layer is mounted in Rune's last built tree, so
+    /// focus-blur observers wait for the unmount commit's `focus_return` pass.
+    in_tree: Cell<bool>,
+    return_focus: Option<String>,
     page: PageId,
     open_choice: Option<&'static str>,
     search_popover_open: bool,
@@ -308,6 +314,8 @@ impl SettingsDialog {
         let fields = InitialFields::from_preferences(prefs);
         Self {
             open: false,
+            in_tree: Cell::new(false),
+            return_focus: None,
             page: PageId::General,
             open_choice: None,
             search_popover_open: false,
@@ -350,6 +358,11 @@ impl SettingsDialog {
 
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Whether Settings is open or still mounted in Rune's last built tree awaiting unmount.
+    pub(crate) fn holds_focus_until_unmount(&self) -> bool {
+        self.open || self.in_tree.get()
     }
 
     /// Whether Settings, its save-failure notice, or the standalone update dialog is open.
@@ -487,6 +500,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     if app.settings_dialog.open {
         return;
     }
+    let return_focus = crate::filter::focused_field_key(app, tx.focused());
     actions::ensure_observing(app);
     if updater_enabled() {
         updates::ensure_method_detected(app);
@@ -502,6 +516,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     appearance_page::sync_appearance_fields(state, &prefs);
     state.transparency.sync(transparency);
     state.open = true;
+    state.return_focus = return_focus;
     state.open_choice = None;
     state.font_picker.close();
     state.updates.close_release_picker();
@@ -532,6 +547,7 @@ pub(super) fn close_settings(app: &mut App) {
     theme_editor::closed(app);
     let state = &mut app.settings_dialog;
     state.open = false;
+    state.return_focus = None;
     state.open_choice = None;
     state.font_picker.closed();
     state.search_popover_open = false;
@@ -740,10 +756,12 @@ fn sync_open_settings(app: &mut App) -> bool {
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if !app.settings_dialog.open {
+        app.settings_dialog.in_tree.set(false);
         notice::build_dialog(app, frame);
         updates::dialog::build(app, frame);
         return None;
     }
+    app.settings_dialog.in_tree.set(true);
     let layout = ResponsiveLayout::for_app(app);
     let search = controls::search_handle();
     let mut menu_layer = Vec::new();
@@ -773,8 +791,8 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .fill(app.look.transparency.overlay_color(app.look.kit.c.bg_base))
         .panel_radius(app.look.kit.radius.xl)
         .child(body);
-    if let Some(view) = shell::view_focus(app) {
-        shell = shell.return_focus(view);
+    if let Some(target) = return_focus_target(app) {
+        shell = shell.return_focus(target);
     }
     shell.build(&app.look, frame.layer);
     frame.layer.extend(menu_layer);
@@ -784,6 +802,18 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     notice::build_dialog(app, frame);
     updates::dialog::build(app, frame);
     None
+}
+
+/// Closing Settings returns focus to the active file view, never header or sidebar chrome;
+/// the one exception is a pane-filter field that held focus when Settings opened and is still
+/// mounted (filter results share the file view's focus key).
+fn return_focus_target(app: &App) -> Option<String> {
+    app.settings_dialog
+        .return_focus
+        .as_deref()
+        .filter(|key| crate::filter::shown_field_key(app).as_deref() == Some(*key))
+        .map(str::to_owned)
+        .or_else(|| shell::view_focus(app).map(str::to_owned))
 }
 
 fn build_rail(
