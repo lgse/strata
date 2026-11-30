@@ -320,7 +320,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
 
 pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     let single = V::single(app);
-    commands::in_view(Collection::new(
+    let collection = commands::in_view(Collection::new(
         V::KEY,
         |app: &App| {
             let hits = &app.filter.pane;
@@ -359,7 +359,11 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     .rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
         rename::editor(app).slot(),
-    )
+    );
+    match filter::status(app) {
+        Some(said) => collection.description(said),
+        None => collection,
+    }
 }
 
 pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>) -> El {
@@ -387,6 +391,9 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
                 },
             ))
             .children(filter_band);
+    }
+    if let Some(partial) = filter::pane_partial_notice(app) {
+        group = group.child(col().w_full().fill(app.look.kit.c.bg_base).child(partial));
     }
     if let Some(notices) = pane::<V>(app).listing().and_then(|listing| {
         surface::notices(

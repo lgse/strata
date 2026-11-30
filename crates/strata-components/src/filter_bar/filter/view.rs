@@ -195,11 +195,16 @@ pub fn status(look: &Look, key: impl Into<String>, words: impl Into<String>) -> 
         .live_region(LiveRegion::Polite)
         .w_full()
         .h_full()
+        .px(look.space.lg)
         .center()
         .child(
             text(words)
                 .font(look.kit.ty.ui_compact)
                 .color(look.kit.c.text_muted)
+                .wrap()
+                .align(rune::Align::Center)
+                .shrink()
+                .min_w(0.0)
                 .a11y_hidden(),
         )
 }

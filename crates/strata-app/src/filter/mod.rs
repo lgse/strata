@@ -14,7 +14,7 @@ use strata_components::{
         element::{Activation, RowMarks},
         selection::Selection,
     },
-    contract::{EntryId, EntrySource, ListSource},
+    contract::{EntryId, ListSource},
     filter_bar::filter::{
         FilterBar, FilterIntent, FilterLabels, FilterState, Polled, Results, Shows,
     },
@@ -28,7 +28,7 @@ use strata_desktop::keys::{
     bindings::{COPY, CUT, ESCAPE, ESCAPE_ANY, FILTER, MOVE_TO_TRASH, PASTE, REDO, UNDO},
     label_in_map,
 };
-use strata_fs::services::{SEARCH_RESULT_LIMIT, SearchItem, SearchLimits};
+use strata_fs::services::{SEARCH_RESULT_LIMIT, SearchCoverage, SearchItem, SearchLimits};
 
 use crate::{
     App,
@@ -45,6 +45,7 @@ pub(crate) mod pane;
 mod place;
 mod renamed;
 pub(crate) mod session;
+mod status;
 mod switch;
 pub(crate) mod targets;
 pub(crate) mod tenxer;
@@ -55,6 +56,7 @@ use pane::PaneHits;
 use place::Where;
 use renamed::RenamedResult;
 use session::{Batch, Input, Scope, Session};
+pub(crate) use status::{pane_partial_notice, partial_notice, status, status_element};
 pub(crate) use tenxer::{
     begin_listing_search, clear_listing_filter, commit_listing_filter, commit_listing_search,
     current_hit_path, dismiss_filter_only, dismiss_search_only, end_tenxer_filters,
@@ -126,6 +128,8 @@ pub(crate) struct Filter {
     items: Vec<SearchItem>,
     /// Each result's entry, by its id: what a command acts on ([`targets`]).
     found: HashMap<EntryId, FileEntry>,
+    /// Coverage reported by the latest accepted search batch for the active query.
+    coverage: SearchCoverage,
     /// A rename of a shown result that the next batch follows to its new path.
     renamed: RenamedResult,
     /// The results in a pane of Icons or List.
@@ -420,6 +424,7 @@ fn queried(app: &mut App, text: String, tx: &mut Tx) {
 
 fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
     app.filter.scheduled_edit = None;
+    app.filter.coverage = SearchCoverage::default();
     let (Some(open), true) = (app.filter.open_in.clone(), app.filter.state.is_open()) else {
         return false;
     };
@@ -455,6 +460,7 @@ fn searching(app: &mut App, tx: &mut Tx) {
     if open.place.shows_hits(app, open.depth) || open.folder.native_path().is_none() {
         return;
     }
+    app.filter.coverage = SearchCoverage::default();
     let mut hits = Column::new(open.folder.clone(), true, None);
     hits.set_load(Load::Listed);
     open.show_hits(app, HitsUpdate::plain(hits, true), tx);
@@ -552,11 +558,15 @@ fn search(app: &mut App, text: &str) {
     let limits = limits(preferences);
     app.filter.pane.recursive = recursive;
     let later = app.filter.later.clone();
+    let before = app.filter.session.generation();
     app.filter
         .session
         .update(input, text, limits, move |batch| {
             later.then(move |app: &mut App, tx: &mut Tx| delivered(app, batch, tx));
         });
+    if app.filter.session.generation() != before {
+        app.filter.coverage = SearchCoverage::default();
+    }
 }
 
 fn hidden_toggled(app: &mut App, _: &mut Tx) -> bool {
@@ -615,6 +625,7 @@ fn hits_for_batch(
 ) -> HitsUpdate {
     filter.items = items.to_vec();
     filter.found = found;
+    filter.coverage = batch.coverage;
     let mut hits = Column::new(folder, true, None);
     hits.apply(Edit::Replace(rows));
     hits.set_load(Load::Listed);
@@ -733,6 +744,7 @@ fn stop(app: &mut App) {
     app.filter.session.cancel();
     app.filter.items.clear();
     app.filter.found.clear();
+    app.filter.coverage = SearchCoverage::default();
     app.filter.renamed.clear();
     app.filter.descent = None;
 }
@@ -864,45 +876,6 @@ pub(crate) fn shows_in_place_pane(app: &App) -> bool {
         .is_some_and(|open| open.place != Where::Columns && shows_in_place(app, open.depth))
 }
 
-pub(crate) fn status(app: &App) -> Option<String> {
-    let open = app.filter.open_in.as_ref()?;
-    if open.place.shows_hits(app, open.depth) && results(app).source.is_empty() {
-        return Some(match app.filter.session.awaiting() {
-            true => tr("Searching…"),
-            false => tr("No matching files"),
-        });
-    }
-    if shows_in_place(app, open.depth)
-        && open
-            .place
-            .listing(app, open.depth)
-            .is_some_and(|column| *column.load() == Load::Listed && column.is_empty())
-    {
-        return Some(tr("No matching files"));
-    }
-    None
-}
-
-pub(crate) fn status_element(app: &App) -> Option<El> {
-    let said = status(app)?;
-    let look = &app.look;
-    let line = rune::text(said.clone())
-        .font(look.kit.ty.ui)
-        .color(look.kit.c.text_muted)
-        .a11y_hidden();
-    Some(
-        rune::col()
-            .key("filter-status")
-            .role("status")
-            .label(said)
-            .live_region(rune::LiveRegion::Polite)
-            .w_full()
-            .px(look.space.lg)
-            .py(look.space.lg)
-            .child(line),
-    )
-}
-
 #[cfg(feature = "qa")]
 pub(crate) fn outlined(app: &App) -> Option<EntryId> {
     app.filter.open_in.as_ref()?;
@@ -1018,6 +991,7 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) -> bool {
 
 fn rerun_open_filter(app: &mut App, text: &str, tx: &mut Tx) -> bool {
     app.filter.state.restart();
+    app.filter.coverage = SearchCoverage::default();
     if app.filter.state.shows() == Shows::InPlace {
         return apply_in_place(app, text, tx);
     }
@@ -1396,6 +1370,7 @@ impl Part for Filter {
             session: Session::default(),
             items: Vec::new(),
             found: HashMap::new(),
+            coverage: SearchCoverage::default(),
             renamed: RenamedResult::default(),
             pane: PaneHits::new(),
             typed: String::new(),

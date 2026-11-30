@@ -50,7 +50,8 @@ fn a_lone_slash_over_a_query_enters_and_any_other_edit_types() {
 mod hosted {
     use rune::{Key, Mods};
     use strata_components::collection::selection::Extend;
-    use strata_core::model::Location;
+    use strata_core::{i18n::join_sentences, model::Location};
+    use strata_fs::services::{SearchCoverage, SearchItem};
 
     use super::super::{
         DEBOUNCE, Where, delivered, has_pending_search, is_open, open, picked, queried,
@@ -64,7 +65,7 @@ mod hosted {
         slots::Part,
         test_support::{
             PATIENCE, fixture,
-            view::{field, hosted_in, hosted_with, idle, press},
+            view::{all, field, hosted_in, hosted_with, idle, press, text},
         },
     };
 
@@ -873,6 +874,262 @@ mod hosted {
                 idle(&mut host);
                 assert_eq!(host.app().filter.session.generation(), search_gen);
                 assert_eq!(shown_names(&host, Where::Columns), vec!["note-b.md"]);
+            },
+        );
+    }
+
+    fn filter_status_nodes(host: &Offscreen) -> Vec<(String, String)> {
+        let tree = host.tree();
+        all(&tree, &|node| node["key"] == "filter-status")
+            .into_iter()
+            .map(|node| (text(node, "role"), text(node, "name")))
+            .collect()
+    }
+
+    fn deliver_batch(
+        host: &mut Offscreen,
+        query: &str,
+        items: Vec<SearchItem>,
+        coverage: SearchCoverage,
+    ) {
+        host.runtime().update(|app, tx| {
+            let batch = Batch {
+                generation: app.filter.session.generation(),
+                query: query.to_owned(),
+                has_more: false,
+                candidates: items.len(),
+                items,
+                indexing: false,
+                coverage,
+            };
+            assert!(
+                delivered(app, batch, tx),
+                "expected active query batch to be accepted"
+            );
+        });
+        host.runtime().frame(0.0);
+    }
+
+    fn assert_partial_coverage_status_lifecycle(mode: &'static str, place: Where, name: &str) {
+        hosted_in(MODULE, mode, name, |mut host| {
+            let folder = fixture();
+            host.app().open(Location::local(folder.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| place.listed(h.app(), 0)),
+                "{mode}: folder was not listed"
+            );
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Text("f".to_owned()), ctrl);
+            for ch in "photo".chars() {
+                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+            }
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["photo.txt"]
+                }),
+                "{mode}: expected initial complete match"
+            );
+            assert_eq!(status(host.app()), None);
+            assert!(filter_status_nodes(&host).is_empty());
+
+            // Partial coverage with non-empty matches exposes role="status" with Settings hint.
+            let hit = host.app().filter.items[0].clone();
+            let entry_limit = SearchCoverage {
+                entry_limit: true,
+                ..SearchCoverage::default()
+            };
+            let limit_message = entry_limit.message();
+            assert!(
+                limit_message.contains("Settings → General → Search & filtering."),
+                "expected limit hint in coverage message: {limit_message}"
+            );
+            deliver_batch(&mut host, "photo", vec![hit.clone()], entry_limit);
+            assert_eq!(status(host.app()).as_deref(), Some(limit_message.as_str()));
+            assert_eq!(
+                filter_status_nodes(&host),
+                vec![("status".to_owned(), limit_message.clone())],
+                "{mode}: partial hits should expose a single role=status banner"
+            );
+
+            // Keyboard navigation from the field still lands on the hit without banner interference.
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(
+                shown_names(&host, place),
+                vec!["photo.txt"],
+                "{mode}: partial banner must keep result rows navigable"
+            );
+            let (_, selection) = place
+                .shown_with_selection(host.app(), 0)
+                .expect("results selection");
+            assert_eq!(
+                selection.len(),
+                1,
+                "{mode}: Down should select the match even with partial banner shown"
+            );
+
+            // Partial coverage with zero matches combines "No matching files" and the reason.
+            let unreadable = SearchCoverage {
+                unreadable: true,
+                ..SearchCoverage::default()
+            };
+            let unreadable_message = unreadable.message();
+            let combined = join_sentences("No matching files", &unreadable_message);
+            deliver_batch(&mut host, "photo", Vec::new(), unreadable);
+            assert_eq!(status(host.app()).as_deref(), Some(combined.as_str()));
+            assert_eq!(
+                filter_status_nodes(&host),
+                vec![("status".to_owned(), combined.clone())],
+                "{mode}: empty partial search should combine No matching files and reason"
+            );
+
+            // A subsequent complete batch clears the partial coverage status.
+            deliver_batch(
+                &mut host,
+                "photo",
+                vec![hit.clone()],
+                SearchCoverage::default(),
+            );
+            assert_eq!(status(host.app()), None);
+            assert!(
+                filter_status_nodes(&host).is_empty(),
+                "{mode}: complete batch with hits should clear partial status"
+            );
+            deliver_batch(&mut host, "photo", Vec::new(), SearchCoverage::default());
+            assert_eq!(status(host.app()).as_deref(), Some("No matching files"));
+            assert_eq!(
+                filter_status_nodes(&host),
+                vec![("status".to_owned(), "No matching files".to_owned())],
+                "{mode}: complete empty batch should show only No matching files"
+            );
+
+            // Closing the filter drops partial coverage so reopening a fresh search never leaks it.
+            deliver_batch(&mut host, "photo", vec![hit], entry_limit);
+            assert_eq!(status(host.app()).as_deref(), Some(limit_message.as_str()));
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!is_open(host.app()));
+            assert_eq!(status(host.app()), None);
+            assert!(filter_status_nodes(&host).is_empty());
+
+            press(&mut host, Key::Text("f".to_owned()), ctrl);
+            for ch in "photo".chars() {
+                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+            }
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    place.shows_hits(h.app(), 0)
+                        && !has_pending_search(h.app())
+                        && shown_names(h, place) == vec!["photo.txt"]
+                }),
+                "{mode}: reopened search did not finish"
+            );
+            assert_eq!(
+                status(host.app()),
+                None,
+                "{mode}: stale partial coverage leaked into reopened search"
+            );
+            assert!(filter_status_nodes(&host).is_empty());
+        });
+    }
+
+    #[test]
+    fn partial_coverage_exposes_status_with_hits_and_when_empty_in_columns() {
+        assert_partial_coverage_status_lifecycle(
+            "columns",
+            Where::Columns,
+            "hosted::partial_coverage_exposes_status_with_hits_and_when_empty_in_columns",
+        );
+    }
+
+    #[test]
+    fn partial_coverage_exposes_status_with_hits_and_when_empty_in_icons() {
+        assert_partial_coverage_status_lifecycle(
+            "icons",
+            Where::Icons,
+            "hosted::partial_coverage_exposes_status_with_hits_and_when_empty_in_icons",
+        );
+    }
+
+    #[test]
+    fn partial_coverage_exposes_status_with_hits_and_when_empty_in_list() {
+        assert_partial_coverage_status_lifecycle(
+            "list",
+            Where::List,
+            "hosted::partial_coverage_exposes_status_with_hits_and_when_empty_in_list",
+        );
+    }
+
+    #[test]
+    fn low_search_entry_limit_shows_partial_coverage_status_end_to_end() {
+        hosted_in(
+            MODULE,
+            "columns",
+            "hosted::low_search_entry_limit_shows_partial_coverage_status_end_to_end",
+            |mut host| {
+                let folder = tempfile::tempdir().expect("tempdir");
+                for i in 0..6 {
+                    std::fs::write(folder.path().join(format!("item-{i}.txt")), "x")
+                        .expect("write file");
+                }
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| {
+                        s.tenxer_mode = false;
+                        s.search_entry_limit = 2;
+                    });
+                });
+                host.app().open(Location::local(folder.path()));
+                assert!(
+                    host.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 0)),
+                    "folder was not listed"
+                );
+                let ctrl = Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                };
+                press(&mut host, Key::Text("f".to_owned()), ctrl);
+                for ch in "item".chars() {
+                    press(&mut host, Key::Text(ch.to_string()), Mods::default());
+                }
+                let expected = SearchCoverage {
+                    entry_limit: true,
+                    ..SearchCoverage::default()
+                }
+                .message();
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        Where::Columns.shows_hits(h.app(), 0)
+                            && !has_pending_search(h.app())
+                            && status(h.app()).as_deref() == Some(expected.as_str())
+                    }),
+                    "expected live partial coverage status {expected:?}, got {:?}",
+                    status(host.app())
+                );
+                assert_eq!(
+                    filter_status_nodes(&host),
+                    vec![("status".to_owned(), expected)],
+                    "live entry-limited search should render role=status banner"
+                );
+
+                // Raising the limit and querying again restarts the worker and clears partial status.
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|s| s.search_entry_limit = 0);
+                });
+                press(&mut host, Key::Text("-".to_owned()), Mods::default());
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        Where::Columns.shows_hits(h.app(), 0)
+                            && !has_pending_search(h.app())
+                            && shown_names(h, Where::Columns).len() == 6
+                            && status(h.app()).is_none()
+                    }),
+                    "raising entry limit should clear partial status, got {:?}",
+                    status(host.app())
+                );
+                assert!(filter_status_nodes(&host).is_empty());
             },
         );
     }
