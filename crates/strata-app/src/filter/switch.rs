@@ -12,6 +12,7 @@ use crate::{
 
 /// The view shown changed: the filter follows it into the folder it shows, or closes.
 pub(super) fn follow(app: &mut App, tx: &mut Tx) {
+    app.filter.descent = None;
     let Some(open) = app.filter.open_in.clone() else {
         app.filter.state.edit.focused = false;
         return;
@@ -86,6 +87,7 @@ fn refocus(app: &mut App, place: Where, field: bool, tx: &mut Tx) {
 }
 
 pub(super) fn tab_hidden(app: &mut App, tx: &mut Tx) {
+    app.filter.descent = None;
     let Some(open) = app.filter.open_in.as_ref() else {
         return;
     };
