@@ -629,3 +629,242 @@ fn external_edit_under_save_lock_before_merge_still_reloads() {
         },
     );
 }
+
+/// Runs `first` then `second` in separate child processes sharing one `XDG_CONFIG_HOME`,
+/// each under its own `XDG_CURRENT_DESKTOP`.
+fn across_desktops(
+    name: &str,
+    desktops: (&str, &str),
+    first: impl FnOnce(),
+    second: impl FnOnce(),
+) {
+    const STEP: &str = "STRATA_TEST_DESKTOP_STEP";
+    let test_path = format!("settings::saving::tests::{name}");
+    match std::env::var(STEP).as_deref() {
+        Ok("first") => crate::test_support::in_own_process(&test_path, first),
+        Ok("second") => crate::test_support::in_own_process(&test_path, second),
+        _ => {
+            let config = tempfile::tempdir().expect("shared config directory");
+            let config_home = config.path().as_os_str().to_owned();
+            for (step, desktop) in [("first", desktops.0), ("second", desktops.1)] {
+                crate::test_support::in_own_process_with(
+                    &test_path,
+                    [
+                        ("XDG_CONFIG_HOME", config_home.clone()),
+                        ("XDG_CURRENT_DESKTOP", desktop.into()),
+                        (STEP, step.into()),
+                    ],
+                    || unreachable!("parent dispatches {step} in a child process"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn first_save_omits_untouched_window_button_defaults_across_desktops() {
+    across_desktops(
+        "first_save_omits_untouched_window_button_defaults_across_desktops",
+        ("GNOME", "Hyprland"),
+        || {
+            let (mut preferences, mut saving) = load();
+            assert!(preferences.window_show_close);
+            assert!(preferences.window_show_minimize);
+            assert!(preferences.window_show_maximize);
+
+            preferences.unit_system = crate::settings::UnitSystem::Imperial;
+            let commit = saving.commit(&preferences);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("initial save"))),
+                SaveOutcome::Saved
+            ));
+
+            let table = saved_table();
+            assert_eq!(
+                table.get("unit_system").and_then(toml::Value::as_str),
+                Some("imperial")
+            );
+            for key in [
+                "window_show_close",
+                "window_show_minimize",
+                "window_show_maximize",
+            ] {
+                assert_eq!(
+                    table.get(key),
+                    None,
+                    "first save must not pin untouched desktop-default {key}"
+                );
+            }
+        },
+        || {
+            let (mut preferences, mut saving) = load();
+            assert_eq!(
+                preferences.unit_system,
+                crate::settings::UnitSystem::Imperial
+            );
+            assert!(!preferences.window_show_close);
+            assert!(!preferences.window_show_minimize);
+            assert!(!preferences.window_show_maximize);
+
+            // Subsequent unrelated saves on the existing file keep omitting untouched window buttons.
+            preferences.show_hidden = true;
+            let commit = saving.commit(&preferences);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("second save"))),
+                SaveOutcome::Saved
+            ));
+
+            let table = saved_table();
+            assert_eq!(table.get("show_hidden"), Some(&toml::Value::Boolean(true)));
+            for key in [
+                "window_show_close",
+                "window_show_minimize",
+                "window_show_maximize",
+            ] {
+                assert_eq!(table.get(key), None, "subsequent save must not pin {key}");
+            }
+        },
+    );
+}
+
+#[test]
+fn first_save_persists_only_explicitly_toggled_window_button_key() {
+    across_desktops(
+        "first_save_persists_only_explicitly_toggled_window_button_key",
+        ("Hyprland", "GNOME"),
+        || {
+            let (mut preferences, mut saving) = load();
+            assert!(!preferences.window_show_close);
+            assert!(!preferences.window_show_minimize);
+            assert!(!preferences.window_show_maximize);
+
+            preferences.window_show_close = true;
+            let commit = saving.commit(&preferences);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("initial save"))),
+                SaveOutcome::Saved
+            ));
+
+            let table = saved_table();
+            assert_eq!(
+                table.get("window_show_close"),
+                Some(&toml::Value::Boolean(true))
+            );
+            assert_eq!(table.get("window_show_minimize"), None);
+            assert_eq!(table.get("window_show_maximize"), None);
+        },
+        || {
+            let (preferences, _) = load();
+            assert!(preferences.window_show_close);
+            assert!(
+                preferences.window_show_minimize,
+                "untouched minimize must follow GNOME default instead of being pinned to Hyprland"
+            );
+            assert!(
+                preferences.window_show_maximize,
+                "untouched maximize must follow GNOME default instead of being pinned to Hyprland"
+            );
+        },
+    );
+}
+
+#[test]
+fn first_save_persists_window_button_toggled_back_to_default_before_write() {
+    across_desktops(
+        "first_save_persists_window_button_toggled_back_to_default_before_write",
+        ("GNOME", "Hyprland"),
+        || {
+            let (mut preferences, mut saving) = load();
+            assert!(preferences.window_show_close);
+
+            let held = writer::hold();
+            preferences.window_show_close = false;
+            let first = saving.commit(&preferences).save.expect("first save");
+            preferences.window_show_close = true;
+            let second = saving.commit(&preferences).save.expect("second save");
+            drop(held);
+
+            assert!(matches!(
+                saving.saved(finished(first)),
+                SaveOutcome::Superseded
+            ));
+            assert!(matches!(saving.saved(finished(second)), SaveOutcome::Saved));
+
+            let table = saved_table();
+            assert_eq!(
+                table.get("window_show_close"),
+                Some(&toml::Value::Boolean(true))
+            );
+            assert_eq!(table.get("window_show_minimize"), None);
+            assert_eq!(table.get("window_show_maximize"), None);
+        },
+        || {
+            let (preferences, _) = load();
+            assert!(
+                preferences.window_show_close,
+                "explicitly toggled close choice must survive switching to Hyprland"
+            );
+            assert!(!preferences.window_show_minimize);
+            assert!(!preferences.window_show_maximize);
+        },
+    );
+}
+
+#[test]
+fn existing_explicit_window_button_keys_survive_unrelated_saves() {
+    across_desktops(
+        "existing_explicit_window_button_keys_survive_unrelated_saves",
+        ("GNOME", "Hyprland"),
+        || {
+            let path = settings_path();
+            fs::create_dir_all(path.parent().expect("config folder")).expect("config folder");
+            fs::write(
+                path,
+                format!(
+                    "{COMPLETE}window_show_close = false\nwindow_show_minimize = true\nwindow_show_maximize = false\n"
+                ),
+            )
+            .expect("write existing settings");
+
+            let (mut preferences, mut saving) = load();
+            assert!(!preferences.window_show_close);
+            assert!(preferences.window_show_minimize);
+            assert!(!preferences.window_show_maximize);
+
+            preferences.unit_system = crate::settings::UnitSystem::Imperial;
+            let commit = saving.commit(&preferences);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("save"))),
+                SaveOutcome::Saved
+            ));
+
+            let table = saved_table();
+            assert_eq!(
+                table.get("unit_system").and_then(toml::Value::as_str),
+                Some("imperial")
+            );
+            assert_eq!(
+                table.get("window_show_close"),
+                Some(&toml::Value::Boolean(false))
+            );
+            assert_eq!(
+                table.get("window_show_minimize"),
+                Some(&toml::Value::Boolean(true))
+            );
+            assert_eq!(
+                table.get("window_show_maximize"),
+                Some(&toml::Value::Boolean(false))
+            );
+        },
+        || {
+            let (preferences, _) = load();
+            assert_eq!(
+                preferences.unit_system,
+                crate::settings::UnitSystem::Imperial
+            );
+            assert!(!preferences.window_show_close);
+            assert!(preferences.window_show_minimize);
+            assert!(!preferences.window_show_maximize);
+        },
+    );
+}
