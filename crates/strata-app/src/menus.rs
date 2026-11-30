@@ -124,7 +124,7 @@ pub(crate) fn chooser_entry(target: &ChooserEntryTarget<'_>) -> MenuModel {
         items.push(RENAME.item(typing).enabled(single));
     }
     if single && crate::preview::entry_supports_quick_preview(entry) {
-        items.push(PREVIEW.item(typing));
+        items.push(CHOOSER_PREVIEW.item(typing));
     }
     items.push(PROPERTIES.item(typing));
     if selected
@@ -726,6 +726,8 @@ pub(crate) const OPEN: Row = row("open", "Open", IconName::Open).hint(key::ENTER
 pub(crate) const OPEN_WITH: Row = row("open-with", "Open With…", IconName::AppWindow);
 pub(crate) const PREVIEW: Row =
     row("preview", "Quick preview", IconName::Eye).hint(key::PREVIEW.shown());
+/// Chooser menus hide Quick preview's 10xer hint because `i` is refused in choosers.
+pub(crate) const CHOOSER_PREVIEW: Row = PREVIEW.no_tenxer_hint();
 pub(crate) const OPEN_FILE_LOCATION: Row = row(
     "open-file-location",
     "Open file location",
@@ -812,6 +814,7 @@ const ROWS: &[Row] = &[
     OPEN,
     OPEN_WITH,
     PREVIEW,
+    CHOOSER_PREVIEW,
     OPEN_FILE_LOCATION,
     RUN,
     TERMINAL,

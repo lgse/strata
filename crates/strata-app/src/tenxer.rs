@@ -68,13 +68,13 @@ impl ChordKind {
         format!("{}-", key_catalog::label(&prefix))
     }
 
-    pub(crate) fn options(self) -> Vec<(String, String)> {
+    pub(crate) fn options(self, chooser: bool) -> Vec<(String, String)> {
         let step = |cmd: KeyCommand, action: &str| {
             (key_catalog::label(&Keys::One(cmd.shown())), tr(action))
         };
         match self {
-            Self::Go => go_options("First item"),
-            Self::PreviewTop => go_options("Top"),
+            Self::Go => go_options("First item", chooser),
+            Self::PreviewTop => go_options("Top", chooser),
             Self::Copy => vec![
                 step(bindings::COPY_AS_PATH, "Copy path"),
                 step(bindings::COPY_AS_NAME, "Copy name"),
@@ -98,8 +98,16 @@ impl ChordKind {
     }
 }
 
-fn go_options(first: &str) -> Vec<(String, String)> {
-    let one = |cmd: KeyCommand| Keys::One(cmd.shown());
+fn go_options(first: &str, chooser: bool) -> Vec<(String, String)> {
+    const fn one(cmd: KeyCommand) -> Keys {
+        Keys::One(cmd.shown())
+    }
+    // Choosers open only local folders and Recent, and keep pins as they are.
+    const CHOOSER_REFUSES: [Keys; 3] = [
+        one(bindings::GO_TRASH),
+        one(bindings::GO_NETWORK),
+        Keys::Any(shown![bindings::GO_PIN, bindings::GO_UNPIN]),
+    ];
     let rows = [
         (one(bindings::GO_FIRST), first),
         (one(bindings::GO_FOLLOW), "Follow search result"),
@@ -121,6 +129,7 @@ fn go_options(first: &str) -> Vec<(String, String)> {
         (one(bindings::GO_PROMPT), "Type a path"),
     ];
     rows.into_iter()
+        .filter(|(keys, _)| !(chooser && CHOOSER_REFUSES.contains(keys)))
         .map(|(keys, action)| (key_catalog::label(&keys), tr(action)))
         .collect()
 }
@@ -259,7 +268,7 @@ pub(crate) fn cancel_chord(app: &mut App) -> bool {
 
 /// Arms `kind` with its default catalog options.
 pub(crate) fn arm_default_chord(app: &mut App, kind: ChordKind) {
-    let options = kind.options();
+    let options = kind.options(app.browser.is_chooser_mode());
     arm_chord(app, kind, options);
 }
 

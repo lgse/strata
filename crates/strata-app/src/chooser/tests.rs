@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod filter_confirm;
+mod tenxer_hints;
 mod tenxer_tab;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
