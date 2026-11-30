@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-19
 title: "Ctrl+double-click and Shift+double-click never activate or open entries"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -63,3 +63,7 @@ Double-clicking a folder or file while `Ctrl` or `Shift` is held never activates
 
 1. In `crates/strata-components/src/collection/pointer/machine.rs:558-575`, suppress single-click activation (`g.count == 1`), `kept_group` collapse, `Outcome::Clicked`, and slow-click rename when `mods.ctrl || mods.shift`, while allowing `g.count == 2` to emit `Outcome::Activate { id, how: ActivateBy::DoubleClick }` matching `main`'s `double_press.rs` rules.
 2. Add unit tests in `crates/strata-components/src/collection/pointer/tests.rs` asserting both `Ctrl+double-click` and `Shift+double-click` emit `Outcome::Activate` while `Ctrl+single-click` and `Shift+single-click` never activate or arm slow rename.
+
+## Resolution
+
+Updated `PointerMachine::primary_release` in `crates/strata-components/src/collection/pointer/machine.rs` so modified clicks (`mods.ctrl || mods.shift`) emit `Outcome::Activate { id, how: ActivateBy::DoubleClick }` when `g.count == 2`, while continuing to suppress single-click activation, `Outcome::Clicked`, `kept_group` collapse, and slow-click rename for `g.count != 2`. Added regression tests in `crates/strata-components/src/collection/pointer/tests.rs` and `crates/strata-components/src/collection/pointer/tests/element.rs` covering Ctrl/Shift single-clicks, double-clicks, triple-clicks, slow click pairs, and dragged second presses across both `ClickCount::Two` and `ClickCount::One` modes.
