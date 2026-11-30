@@ -104,7 +104,9 @@ fn current_crumb(location: &Location, label: &str, state: Weak<ViewState>) -> gt
     current_label.set_cursor_from_name(Some("pointer"));
     let edit = gtk::GestureClick::new();
     edit.connect_released(move |_, count, _, _| {
-        if count == 1 && let Some(state) = state.upgrade() {
+        if count == 1
+            && let Some(state) = state.upgrade()
+        {
             state.begin_location_edit();
         }
     });
