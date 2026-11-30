@@ -1159,5 +1159,13 @@
   "Edit %{name}": "Editar %{name}",
   "Export %{name}": "Exportar %{name}",
   "Discard removes this step from undo history without changing any files.": "Descartar remove esta etapa do histórico de desfazer sem alterar nenhum arquivo.",
-  "Discard removes this step from redo history without changing any files.": "Descartar remove esta etapa do histórico de refazer sem alterar nenhum arquivo."
+  "Discard removes this step from redo history without changing any files.": "Descartar remove esta etapa do histórico de refazer sem alterar nenhum arquivo.",
+  "Replaced original is still in Trash": "O original substituído ainda está na Lixeira",
+  "Replaced originals are still in Trash": "Os originais substituídos ainda estão na Lixeira",
+  "The moved item could not be found": "O item movido não foi encontrado",
+  "The moved items could not be found": "Os itens movidos não foram encontrados",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” não está mais lá, então a movimentação não pôde ser desfeita. O original substituído ainda está na Lixeira.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” não está mais lá, então a movimentação não pôde ser refeita. O original substituído ainda está na Lixeira.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser desfeita. Os originais substituídos ainda estão na Lixeira.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser refeita. Os originais substituídos ainda estão na Lixeira."
 }

@@ -4,7 +4,7 @@ use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{TransferTargetCollision, probes::Presence},
     app::Browser,
-    services::{MoveRecord, TransferConflict, UndoMoveItem},
+    services::{ItemIdentity, MoveRecord, TransferConflict, UndoMoveItem},
 };
 
 use crate::conflict_dialog::{
@@ -91,6 +91,8 @@ pub(super) struct Sorted {
     pub(super) collisions: Vec<ReplayCollision>,
     /// The item is gone.
     pub(super) missing: usize,
+    /// Missing records that staged a replaced original in Trash.
+    pub(super) missing_replaced: Vec<MoveRecord>,
 }
 
 impl Sorted {
@@ -99,7 +101,12 @@ impl Sorted {
         let mut sorted = Self::default();
         for (record, ends) in records.into_iter().zip(presence.as_chunks::<2>().0) {
             match ends {
-                [Presence::Absent, _] => sorted.missing += 1,
+                [Presence::Absent, _] => {
+                    sorted.missing += 1;
+                    if record.replaced.is_some() {
+                        sorted.missing_replaced.push(record);
+                    }
+                }
                 [item, Presence::Present { folder }] => sorted
                     .collisions
                     .push(ReplayCollision::between(record, item, *folder)),
@@ -110,6 +117,20 @@ impl Sorted {
             }
         }
         sorted
+    }
+
+    pub(super) fn missing_replaced_originals(
+        &self,
+        replay: Replay,
+    ) -> Vec<(Location, ItemIdentity)> {
+        self.missing_replaced
+            .iter()
+            .filter_map(|record| {
+                let identity = record.replaced?;
+                let (source, _) = replay.ends(record);
+                Some((source, identity))
+            })
+            .collect()
     }
 }
 

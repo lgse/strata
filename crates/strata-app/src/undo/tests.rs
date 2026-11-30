@@ -1015,3 +1015,167 @@ fn dropping_window_while_checking_undo_cancels_probe_and_skips_resume() {
         },
     );
 }
+
+fn replacing_move_into_archive(
+    host: &mut Offscreen,
+    folder: &Path,
+    name: &str,
+    incoming: &str,
+    original: &str,
+) {
+    let source_path = folder.join(name);
+    let target_path = folder.join("archive").join(name);
+    std::fs::write(&source_path, incoming).expect("seed incoming file");
+    std::fs::write(&target_path, original).expect("seed replaced file");
+    let destination = Location::local(folder.join("archive"));
+    let source = Location::local(&source_path);
+    act(host, |app| {
+        app.browser.transfer(
+            destination,
+            vec![PasteItem {
+                source,
+                conflict: TransferConflict::ReplaceExisting,
+                target_name: None,
+            }],
+            true,
+            false,
+        );
+    });
+    wait_on_disk(host, folder, name, false);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app()
+                .browser()
+                .pending_undo_move()
+                .is_some_and(|(_, records)| {
+                    records.iter().any(|record| {
+                        record.current == Location::local(&target_path) && record.replaced.is_some()
+                    })
+                })
+        }),
+        "replacing move recorded with staged Trash identity"
+    );
+    while host.turn() {}
+}
+
+#[test]
+fn undoing_a_replacing_move_with_gone_item_notifies_and_can_restore_or_dismiss() {
+    hosted(
+        MODULE,
+        "undoing_a_replacing_move_with_gone_item_notifies_and_can_restore_or_dismiss",
+        |mut host| {
+            let folder = listed(&mut host);
+            // Older undo entry beneath the replacing moves to verify dismissal unblocks history.
+            act(&mut host, |app| {
+                let todo = entry(app, "todo.txt");
+                app.browser.rename(todo, "older-rename.txt".to_owned());
+            });
+            wait_on_disk(&mut host, folder.path(), "older-rename.txt", true);
+
+            // First replacing move: user dismisses the notice (Escape) -> original stays in Trash.
+            replacing_move_into_archive(
+                &mut host,
+                folder.path(),
+                "dismissed.txt",
+                "incoming-1",
+                "original-1",
+            );
+            let dismissed_target = folder.path().join("archive/dismissed.txt");
+            std::fs::remove_file(&dismissed_target).expect("delete moved item");
+
+            // Second replacing move on top: user chooses Restore from Trash (Enter) -> original returns.
+            replacing_move_into_archive(
+                &mut host,
+                folder.path(),
+                "restored.txt",
+                "incoming-2",
+                "original-2",
+            );
+            let restored_target = folder.path().join("archive/restored.txt");
+            std::fs::remove_file(&restored_target).expect("delete moved item");
+
+            // Ctrl+Z on the top replacing move shows the notice instead of silently discarding.
+            assert_eq!(undo_now(&mut host), Some(Outcome::Ran));
+            assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()));
+            while host.turn() {}
+            let (_, _, title, summary, message) =
+                error_dialog::shown_details(host.app()).expect("stranded original notice");
+            assert_eq!(title, "Replaced original is still in Trash");
+            assert_eq!(summary, Some("The moved item could not be found"));
+            assert!(message.contains("restored.txt"), "{message}");
+            assert!(message.contains("Trash"), "{message}");
+
+            // Confirming Restore from Trash brings the replaced original back from Trash.
+            press_key(&mut host, Key::Enter);
+            wait_on_disk(&mut host, folder.path(), "archive/restored.txt", true);
+            assert_eq!(
+                std::fs::read_to_string(&restored_target).ok().as_deref(),
+                Some("original-2")
+            );
+            assert!(error_dialog::shown_details(host.app()).is_none());
+
+            // Undo the restore we just performed so the dismissed replacing move is back on top.
+            chord(&mut host, 'z', false);
+            wait_on_disk(&mut host, folder.path(), "archive/restored.txt", false);
+
+            // Ctrl+Z on the dismissed replacing move notifies; pressing Escape leaves original in Trash
+            // and discards the unreplayable move entry, unblocking the older rename entry.
+            assert_eq!(undo_now(&mut host), Some(Outcome::Ran));
+            assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()));
+            while host.turn() {}
+            let (_, _, title, _, message) =
+                error_dialog::shown_details(host.app()).expect("second stranded notice");
+            assert_eq!(title, "Replaced original is still in Trash");
+            assert!(message.contains("dismissed.txt"), "{message}");
+
+            press_key(&mut host, Key::Escape);
+            assert!(error_dialog::shown_details(host.app()).is_none());
+            assert!(!dismissed_target.exists());
+            assert!(host.app().browser().pending_undo_rename().is_some());
+
+            // Next Ctrl+Z reaches the older rename undo cleanly.
+            chord(&mut host, 'z', false);
+            wait_on_disk(&mut host, folder.path(), "todo.txt", true);
+            wait_on_disk(&mut host, folder.path(), "older-rename.txt", false);
+        },
+    );
+}
+
+#[test]
+fn undoing_a_replacing_move_with_gone_item_and_emptied_trash_discards_without_notice() {
+    hosted(
+        MODULE,
+        "undoing_a_replacing_move_with_gone_item_and_emptied_trash_discards_without_notice",
+        |mut host| {
+            let folder = listed(&mut host);
+            replacing_move_into_archive(
+                &mut host,
+                folder.path(),
+                "emptied.txt",
+                "incoming",
+                "original",
+            );
+            let target = folder.path().join("archive/emptied.txt");
+            std::fs::remove_file(&target).expect("delete moved item");
+
+            // Empty the isolated Trash before pressing Ctrl+Z.
+            let xdg_data = std::env::var_os("XDG_DATA_HOME").expect("isolated XDG_DATA_HOME");
+            let trash = PathBuf::from(xdg_data).join("Trash");
+            if trash.exists() {
+                std::fs::remove_dir_all(&trash).expect("empty isolated Trash");
+            }
+
+            assert_eq!(undo_now(&mut host), Some(Outcome::Ran));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().undo.checking.is_empty()
+                        && h.app().browser().pending_undo_move().is_none()
+                }),
+                "unreplayable move entry discarded once check finishes"
+            );
+            while host.turn() {}
+            assert!(error_dialog::shown_details(host.app()).is_none());
+            assert!(!target.exists());
+        },
+    );
+}

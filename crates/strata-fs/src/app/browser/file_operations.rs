@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use crate::{
     model::{FileEntry, Location},
     services::{
         ArchiveFormat, CompressRequest, CreateDirectoryRequest, CreateFileRequest, DeleteRequest,
-        ExtractRequest, MoveRecord, OperationEvent, OperationProvider, OperationRequestId,
-        PasteItem, PasteRequest, PlaceEntryRequest, RenameRecord, RenameRequest, RestoreRequest,
-        RestoreSource, RestoreTrashItem, TransferConflict, TransferReport, TypedPath,
-        validate_basename,
+        ExtractRequest, ItemIdentity, MoveRecord, OperationEvent, OperationProvider,
+        OperationRequestId, PasteItem, PasteRequest, PlaceEntryRequest, RenameRecord,
+        RenameRequest, RestoreRequest, RestoreSource, RestoreTrashItem, TransferConflict,
+        TransferReport, TypedPath, validate_basename,
     },
 };
 
@@ -441,6 +444,39 @@ impl Browser {
                 source: RestoreSource::TrashEntries(items),
             },
             self.operation_callback(request_id, false, HashSet::new()),
+        );
+        self.install_operation_load(request_id, load);
+    }
+
+    pub fn restore_originals(
+        self: &Rc<Self>,
+        locations: Vec<Location>,
+        originals: HashMap<Location, ItemIdentity>,
+    ) {
+        if locations.is_empty() {
+            return;
+        }
+        let Some(provider) = self.available_operation_provider() else {
+            return;
+        };
+        let total = locations.len();
+        let Some(request_id) = self.try_begin_operation() else {
+            return;
+        };
+        let mut refresh_locations: HashSet<_> =
+            locations.iter().filter_map(Location::parent).collect();
+        refresh_locations.insert(Location::uri("trash:///"));
+        self.restoration_operation.set(true);
+        self.emit(BrowserEvent::RestorationStarted { total });
+        let load = provider.restore(
+            RestoreRequest {
+                id: request_id,
+                source: RestoreSource::OriginalLocations {
+                    locations,
+                    originals,
+                },
+            },
+            self.operation_callback(request_id, false, refresh_locations),
         );
         self.install_operation_load(request_id, load);
     }

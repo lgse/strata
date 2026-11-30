@@ -1159,5 +1159,13 @@
   "Edit %{name}": "Modifier %{name}",
   "Export %{name}": "Exporter %{name}",
   "Discard removes this step from undo history without changing any files.": "Abandonner retire cette étape de l’historique d’annulation sans modifier aucun fichier.",
-  "Discard removes this step from redo history without changing any files.": "Abandonner retire cette étape de l’historique de rétablissement sans modifier aucun fichier."
+  "Discard removes this step from redo history without changing any files.": "Abandonner retire cette étape de l’historique de rétablissement sans modifier aucun fichier.",
+  "Replaced original is still in Trash": "L’original remplacé est toujours dans la corbeille",
+  "Replaced originals are still in Trash": "Les originaux remplacés sont toujours dans la corbeille",
+  "The moved item could not be found": "L’élément déplacé est introuvable",
+  "The moved items could not be found": "Les éléments déplacés sont introuvables",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être annulé. L’original remplacé est toujours dans la corbeille.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être rétabli. L’original remplacé est toujours dans la corbeille.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être annulé. Leurs originaux remplacés sont toujours dans la corbeille.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille."
 }

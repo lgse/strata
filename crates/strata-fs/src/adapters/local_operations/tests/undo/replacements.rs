@@ -13,16 +13,44 @@ struct ReplacingMove {
 
 impl ReplacingMove {
     fn new(directory: bool) -> Result<Self, Box<dyn Error>> {
+        if directory {
+            Self::with_folders(
+                &[("contents.txt", b"incoming")],
+                &[("contents.txt", b"original")],
+            )
+        } else {
+            Self::create(|source, target| {
+                fs::write(source, b"incoming")?;
+                fs::write(target, b"original")?;
+                Ok(())
+            })
+        }
+    }
+
+    fn with_folders(
+        incoming: &[(&str, &[u8])],
+        original: &[(&str, &[u8])],
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::create(|source, target| {
+            fs::create_dir(source)?;
+            for (name, bytes) in incoming {
+                fs::write(source.join(name), bytes)?;
+            }
+            fs::create_dir(target)?;
+            for (name, bytes) in original {
+                fs::write(target.join(name), bytes)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn create(seed: impl FnOnce(&Path, &Path) -> io::Result<()>) -> Result<Self, Box<dyn Error>> {
         let root = tempfile::tempdir()?;
         let source = root.path().join("b/note");
         let target = root.path().join("a/note");
-        for (path, contents) in [(&source, b"incoming"), (&target, b"original")] {
-            fs::create_dir_all(path.parent().ok_or("parent")?)?;
-            if directory {
-                fs::create_dir(path)?;
-            }
-            fs::write(contents_path(path, directory), contents)?;
-        }
+        fs::create_dir_all(source.parent().ok_or("parent")?)?;
+        fs::create_dir_all(target.parent().ok_or("parent")?)?;
+        seed(&source, &target)?;
         let events = run_paste(PasteRequest {
             id: OperationRequestId(2077),
             destination: Location::local(target.parent().ok_or("parent")?),

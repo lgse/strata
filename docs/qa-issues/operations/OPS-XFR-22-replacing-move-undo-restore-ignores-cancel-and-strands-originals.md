@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-22
 title: "Restoring replaced originals during replacing-move undo ignores Cancel, reports no progress, and strands originals when moved item is gone"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -59,3 +59,9 @@ Two defects from `main` (`lgse/strata#2080`) remain identical in `strata-next` f
 - Wire `restore_replaced()` in `crates/strata-fs/src/adapters/local_operations/undo_move/replaced.rs:82-124` to report restore progress through the operation's progress channel and honor a cancellation signal (with safe cleanup of any partially copied target).
 - In `crates/strata-app/src/undo.rs:211-225` (and `crates/strata-fs` replay metadata), detect when a missing `MoveRecord` has a trashed replaced original and either still offer to restore the original or display a clear notice pointing the user to Trash instead of silently discarding the record.
 - Add regression tests in `crates/strata-fs/src/adapters/local_operations/tests/undo/replacements.rs` and `crates/strata-app/src/undo/tests.rs`.
+
+## Resolution
+
+- Wired `UndoMove::restore_replaced()` to the operation's `gio::Cancellable` and `TransferProgressTracker`, sizing staged Trash originals in `ReplacedMoves::prepare()` and streaming live copy progress through `copy_engine::copy_in_place()`. Cancelling during the restore phase aborts in-flight copies cleanly without leaving partial targets, keeps un-restored originals intact in Trash, and emits `OperationEvent::Cancelled` instead of claiming full success (while still allowing fast atomic renames for already-committed moves when cancel arrived during the move phase).
+- Updated move replay preflight (`crates/strata-app/src/undo.rs`, `crates/strata-app/src/undo/replay.rs`, and `crates/strata-fs/src/adapters/local_operations/probes.rs`) to track missing records that staged replaced originals and verify whether those originals still exist in Trash. When no items can be moved back and replaced originals remain in Trash, Strata discards the unreplayable move record and displays an informational dialog offering **Restore from Trash** (via `Browser::restore_originals`) or **Close**, localized across all 13 catalogs.
+- Added regression tests in `crates/strata-fs/src/adapters/local_operations/tests/undo/replacements/partial.rs` and `crates/strata-app/src/undo/tests.rs`.

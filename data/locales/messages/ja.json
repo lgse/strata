@@ -1159,5 +1159,13 @@
   "Edit %{name}": "%{name} を編集",
   "Export %{name}": "%{name} をエクスポート",
   "Discard removes this step from undo history without changing any files.": "「破棄」を選ぶと、ファイルを変更せずにこの操作を元に戻す履歴から取り除きます。",
-  "Discard removes this step from redo history without changing any files.": "「破棄」を選ぶと、ファイルを変更せずにこの操作をやり直す履歴から取り除きます。"
+  "Discard removes this step from redo history without changing any files.": "「破棄」を選ぶと、ファイルを変更せずにこの操作をやり直す履歴から取り除きます。",
+  "Replaced original is still in Trash": "置き換えられた元の項目はゴミ箱に残っています",
+  "Replaced originals are still in Trash": "置き換えられた元の項目はゴミ箱に残っています",
+  "The moved item could not be found": "移動した項目が見つかりませんでした",
+  "The moved items could not be found": "移動した項目が見つかりませんでした",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。"
 }

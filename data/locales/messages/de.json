@@ -1159,5 +1159,13 @@
   "Edit %{name}": "%{name} bearbeiten",
   "Export %{name}": "%{name} exportieren",
   "Discard removes this step from undo history without changing any files.": "Verwerfen entfernt diesen Schritt aus dem Rückgängig-Verlauf, ohne Dateien zu ändern.",
-  "Discard removes this step from redo history without changing any files.": "Verwerfen entfernt diesen Schritt aus dem Wiederholen-Verlauf, ohne Dateien zu ändern."
+  "Discard removes this step from redo history without changing any files.": "Verwerfen entfernt diesen Schritt aus dem Wiederholen-Verlauf, ohne Dateien zu ändern.",
+  "Replaced original is still in Trash": "Ersetztes Original ist noch im Papierkorb",
+  "Replaced originals are still in Trash": "Ersetzte Originale sind noch im Papierkorb",
+  "The moved item could not be found": "Das verschobene Element wurde nicht gefunden",
+  "The moved items could not be found": "Die verschobenen Elemente wurden nicht gefunden",
+  "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "„%{name}“ ist nicht mehr dort, daher konnte das Verschieben nicht rückgängig gemacht werden. Das ersetzte Original ist noch im Papierkorb.",
+  "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "„%{name}“ ist nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Das ersetzte Original ist noch im Papierkorb.",
+  "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht rückgängig gemacht werden. Ihre ersetzten Originale sind noch im Papierkorb.",
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Ihre ersetzten Originale sind noch im Papierkorb."
 }

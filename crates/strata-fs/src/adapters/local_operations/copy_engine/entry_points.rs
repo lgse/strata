@@ -112,6 +112,7 @@ pub(in crate::adapters::local_operations) async fn copy_in_place(
     (source, name, expected): (Arc<OwnedFd>, OsString, LocalFileIdentity),
     (parent, target): (Arc<OwnedFd>, PathBuf),
     options: Options,
+    progress: Option<Rc<TransferProgressTracker>>,
     cancellable: &gio::Cancellable,
 ) -> Result<(Manifest, TransferReport), glib::Error> {
     let Some(target_name) = target.file_name().map(OsStr::to_os_string) else {
@@ -126,7 +127,7 @@ pub(in crate::adapters::local_operations) async fn copy_in_place(
     let followed = following(
         Item::Pinned(source, name),
         options,
-        None,
+        progress,
         cancellable,
         move |copy, source| {
             let new = NewItem::InPlace(expected);
