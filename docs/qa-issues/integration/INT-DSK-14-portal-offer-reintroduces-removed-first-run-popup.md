@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-14
 title: "`portal_offer.rs` re-introduces the removed first-run portal offer popup (and only configures the portal)"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -49,3 +49,7 @@ consolidated_ids: []
 - Confirm product intent with maintainers; to restore `main` (`lgse/strata#947`) parity, remove the first-run popup in `crates/strata-app/src/portal_offer.rs` (keeping only the shared `SetupLock` concurrency primitive used by Settings desktop integration) and remove the `offer_portal` / `portal_offer::arm` wiring from `crates/strata-app/src/host/windowed.rs`.
 - If a first-run prompt is intentionally retained instead, update `portal_offer.rs:235` to run the full combined setup (`portal_setup::install_outcome()?` + `portal_setup::install_file_manager()?`) and document the behavior change explicitly.
 - Add a startup test confirming fresh normal launches do not pop a modal dialog after 2 seconds (or, if retained, configure all three desktop integration indicators).
+
+## Resolution
+
+Restored `upstream/main` (`lgse/strata#947`) parity by removing the first-run portal offer popup and timer (`crates/strata-app/src/portal_offer.rs`, `PortalOffer` part registration in `crates/strata-app/src/lib.rs`, `offer_portal` / `portal_offer::arm` wiring in `crates/strata-app/src/host/windowed.rs`, and the 5 popup-only locale strings across all 13 `data/locales/*.json` catalogs). Moved the shared `SetupLock` concurrency primitive into `crates/strata-app/src/settings_dialog/desktop_integration/mod.rs`, removed `take_prompt_offer()` and restored `#[cfg(test)]` on `take_prompt_offer_at` in `crates/strata-desktop/src/portal_setup.rs`, and added a startup regression test in `crates/strata-app/src/host/windowed/tests.rs` verifying fresh normal launches do not open a modal dialog or write `portal-opt-in-v1`.

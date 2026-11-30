@@ -33,6 +33,9 @@ use crate::{
     startup::{APPLICATION_ID, UiThread},
 };
 
+#[cfg(test)]
+mod tests;
+
 const SIZE: (f32, f32) = (1200.0, 760.0);
 
 thread_local! {
@@ -148,7 +151,6 @@ struct WindowLaunch {
     ui: UiThread,
     settings: Saved,
     initial: launch::Initial,
-    offer_portal: bool,
     rune_args: Vec<String>,
     #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
     wait_ready: Option<Duration>,
@@ -157,17 +159,11 @@ struct WindowLaunch {
 }
 
 impl WindowLaunch {
-    fn browser(
-        ui: UiThread,
-        settings: Saved,
-        initial: launch::Initial,
-        offer_portal: bool,
-    ) -> Self {
+    fn browser(ui: UiThread, settings: Saved, initial: launch::Initial) -> Self {
         Self {
             ui,
             settings,
             initial,
-            offer_portal,
             rune_args: Vec::new(),
             #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
             wait_ready: None,
@@ -198,7 +194,7 @@ fn open_asked(app: &App) {
     for application::Asked { opening, token } in asked {
         let settings = shell::share_settings(app);
         let initial = launch::initial_for(opening, &settings);
-        let window = window(WindowLaunch::browser(ui, settings, initial, false));
+        let window = window(WindowLaunch::browser(ui, settings, initial));
         // A window whose app's handle has the token is created with it.
         if let Some(token) = token {
             window.handle().activate(token);
@@ -214,11 +210,7 @@ fn next_key() -> String {
 }
 
 pub(crate) fn run(ui: UiThread, settings: Saved, initial: launch::Initial) -> Result<(), String> {
-    let offer_portal = crate::portal_offer::eligible_initial(&initial);
-    run_initial(
-        WindowLaunch::browser(ui, settings, initial, offer_portal),
-        |app| app,
-    )
+    run_initial(WindowLaunch::browser(ui, settings, initial), |app| app)
 }
 
 #[cfg_attr(
@@ -234,7 +226,7 @@ pub(crate) fn run_with(
     initial: launch::Initial,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
-    run_initial(WindowLaunch::browser(ui, settings, initial, false), extend)
+    run_initial(WindowLaunch::browser(ui, settings, initial), extend)
 }
 
 /// Runs Strata through Rune's native headless/tooling CLI without single-instance or portal setup.
@@ -244,7 +236,6 @@ pub(crate) fn run_rune_tool(launch: RuneToolLaunch) -> Result<(), String> {
         ui: launch.ui,
         settings: launch.settings,
         initial: launch.initial,
-        offer_portal: false,
         rune_args: launch.rune_args,
         wait_ready: launch.wait_ready,
         system_dark: launch.system_dark,
@@ -306,9 +297,6 @@ fn init_window(
     super::queues::follow(&app, registered.clone());
     opened(shell::window_id(&app), registered);
     app.start(launch.initial);
-    if launch.offer_portal {
-        crate::portal_offer::arm(&mut app);
-    }
     #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
     if let Some(budget) = launch.wait_ready {
         wait_for_initial_listing(&mut app, budget);

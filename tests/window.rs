@@ -42,7 +42,6 @@ mod window {
     fn suppress_startup_prompts(s: &Session) {
         let strata = s.runtime_dir().join("home").join(".config").join("strata");
         std::fs::create_dir_all(&strata).expect("strata config dir");
-        std::fs::write(strata.join("portal-opt-in-v1"), "1\n").expect("portal offer marker");
         let settings = strata.join("settings.toml");
         let existing = std::fs::read_to_string(&settings).unwrap_or_default();
         if !existing.contains("check_for_updates") {

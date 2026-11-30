@@ -701,13 +701,7 @@ pub fn dismiss_prompt() -> Result<String, String> {
     Ok("File chooser offer dismissed. You can enable it later in Settings → General → System file manager.".into())
 }
 
-pub fn take_prompt_offer() -> Result<bool, String> {
-    if !crate::build_info::runtime_integrations_enabled() {
-        return Ok(false);
-    }
-    take_prompt_offer_at(&SetupContext::from_environment()?)
-}
-
+#[cfg(test)]
 fn take_prompt_offer_at(context: &SetupContext) -> Result<bool, String> {
     if prompt_path(context).exists() {
         return Ok(false);
