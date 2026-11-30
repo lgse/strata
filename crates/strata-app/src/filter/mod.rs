@@ -133,7 +133,7 @@ pub(crate) struct Filter {
     /// The field's text after its last edit: what tells a `/` typed into it.
     typed: String,
     /// The query a `/` was typed over, until its results settle and its first match opens.
-    descent: Option<String>,
+    descent: Option<descent::PendingDescent>,
     refocus_field: bool,
     /// The field had the keyboard when the tab was hidden.
     back_to_field: bool,
@@ -149,6 +149,8 @@ pub(crate) struct Filter {
     /// Counts the columns the filter opened in, for the bar's key.
     serial: u64,
     edits: u64,
+    /// The `edits` generation of a debounced search queued before `search()` has run.
+    scheduled_edit: Option<u64>,
     debounce: Rc<RefCell<Option<glib::SourceId>>>,
     later: Later<App>,
     ids: Ids,
@@ -273,6 +275,7 @@ fn open(app: &mut App, query: Option<&str>, tx: &mut Tx) -> bool {
     app.filter.forced_recursive = false;
     app.filter.saved_filter = None;
     app.filter.tenxer_owned = false;
+    app.filter.descent = None;
     let (place, depth) = (opening.place, opening.depth);
     prepare_open(app, opening, tx);
     let polled = match query {
@@ -294,7 +297,7 @@ fn heard(app: &mut App, intent: FilterIntent, tx: &mut Tx) {
         FilterIntent::Query { text } => queried(app, text, tx),
         FilterIntent::ShowListing { restore } => {
             stop(app);
-            app.filter.typed.clear();
+            app.filter.typed = app.filter.state.text().to_owned();
             if let Some(open) = app.filter.open_in.clone() {
                 open.place.drop_hits(app, open.depth, restore.as_ref(), tx);
                 shell::publish(app);
@@ -373,14 +376,23 @@ fn refocus_on_close(app: &App, tx: &mut Tx) {
 fn queried(app: &mut App, text: String, tx: &mut Tx) {
     let before = std::mem::replace(&mut app.filter.typed, text.clone());
     if !app.filter.state.tenxer()
-        && let Some(query) = descent::slash_over(&before, &text).map(str::to_owned)
+        && let Some(slash) = descent::slash_over(&before, &text)
     {
         // The `/` goes no further than the key: the field keeps the query it was typed over.
+        let query = slash.descends().then(|| slash.before.to_owned());
+        let caret = slash.caret;
         app.filter.state.edit.replace_text(before.clone());
-        app.filter.state.edit.set_caret(before.len());
+        app.filter.state.edit.set_caret(caret);
         app.filter.typed = before;
-        app.filter.descent = Some(query);
-        descent::finish(app, tx);
+        if let Some(query) = query {
+            app.filter.descent = Some(descent::PendingDescent {
+                navigation: app.browser.navigation_generation(),
+                query,
+            });
+            descent::finish(app, tx);
+        } else {
+            app.filter.descent = None;
+        }
         return;
     }
     app.filter.descent = None;
@@ -397,6 +409,7 @@ fn queried(app: &mut App, text: String, tx: &mut Tx) {
 }
 
 fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
+    app.filter.scheduled_edit = None;
     let (Some(open), true) = (app.filter.open_in.clone(), app.filter.state.is_open()) else {
         return false;
     };
@@ -416,7 +429,7 @@ fn apply_in_place(app: &mut App, text: &str, tx: &mut Tx) -> bool {
     if let Some(index) = take_reveal(app) {
         open.place.reveal_index(app, open.depth, index, tx);
     }
-    if app.filter.descent.as_deref() == Some(trimmed) {
+    if app.filter.descent.is_some() {
         descent::finish(app, tx);
     }
     crate::tenxer::finish_filter_descent(app, tx);
@@ -435,6 +448,13 @@ fn searching(app: &mut App, tx: &mut Tx) {
     open.show_hits(app, HitsUpdate::plain(hits, true), tx);
 }
 
+/// Whether a local search is debouncing, queued to start, or still awaiting/indexing batches.
+pub(super) fn has_pending_search(app: &App) -> bool {
+    app.filter.scheduled_edit.is_some()
+        || app.filter.debounce.borrow().is_some()
+        || app.filter.session.has_pending()
+}
+
 fn schedule(app: &mut App, text: String) {
     if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
         earlier.remove();
@@ -442,6 +462,7 @@ fn schedule(app: &mut App, text: String) {
     app.filter.session.expect(&text);
     app.filter.edits += 1;
     let edit = app.filter.edits;
+    app.filter.scheduled_edit = Some(edit);
     let later = app.filter.later.clone();
     let waiting = app.filter.debounce.clone();
     let source = glib::timeout_add_local_once(DEBOUNCE, move || {
@@ -449,6 +470,7 @@ fn schedule(app: &mut App, text: String) {
         later.then(move |app: &mut App, _: &mut Tx| {
             // Queued before a later edit, or before the filter stopped: not this text's turn.
             if app.filter.edits == edit {
+                app.filter.scheduled_edit = None;
                 search(app, &text);
             }
             false
@@ -462,6 +484,7 @@ fn flush_search(app: &mut App, text: &str, tx: &mut Tx) {
     if let Some(earlier) = app.filter.debounce.borrow_mut().take() {
         earlier.remove();
     }
+    app.filter.scheduled_edit = None;
     app.filter.edits += 1;
     if app.filter.state.shows() == Shows::InPlace {
         apply_in_place(app, text, tx);
@@ -603,7 +626,7 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     if batch.generation != app.filter.session.generation() || !current {
         return false;
     }
-    let items = eligible(app, &batch);
+    let (items, extended) = eligible_results(&app.browser, &app.filter.session, &batch);
     let built = build_hits(open.place.listing(app, open.depth), &app.filter.ids, &items);
     let update = hits_for_batch(&mut app.filter, open.folder.clone(), &items, built, &batch);
     open.show_hits(app, update, tx);
@@ -611,10 +634,8 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     if let Some(index) = take_reveal(app) {
         open.place.reveal_index(app, open.depth, index, tx);
     }
-    if !batch.incomplete {
-        if app.filter.descent.as_deref() == Some(batch.query.as_str()) {
-            descent::finish(app, tx);
-        }
+    if !batch.indexing && !extended {
+        descent::finish(app, tx);
         crate::tenxer::finish_filter_descent(app, tx);
     }
     true
@@ -669,15 +690,12 @@ pub(crate) fn eligible_results(
     (items, extended)
 }
 
-fn eligible(app: &App, batch: &Batch) -> Vec<SearchItem> {
-    eligible_results(&app.browser, &app.filter.session, batch).0
-}
-
 /// Stops the search and forgets its results.
 fn stop(app: &mut App) {
     if let Some(waiting) = app.filter.debounce.borrow_mut().take() {
         waiting.remove();
     }
+    app.filter.scheduled_edit = None;
     app.filter.edits += 1;
     app.filter.session.cancel();
     app.filter.items.clear();
@@ -1106,6 +1124,7 @@ pub(crate) fn pane_field_has_focus(app: &App, view_key: &str, focused: Option<&s
 
 pub(crate) fn blur_field(app: &mut App) {
     app.filter.state.edit.focused = false;
+    app.filter.descent = None;
 }
 
 pub(crate) fn focus_field(app: &mut App) {
@@ -1231,6 +1250,21 @@ fn types_to_search(app: &App, at: &Situation) -> bool {
     at.in_view() && shell::live_keys(app).type_to_search_active()
 }
 
+fn retry_pending_descent(app: &mut App, tx: &mut Tx) -> bool {
+    let had_ctrl_f = app.filter.descent.is_some();
+    let had_tenxer = crate::tenxer::has_pending_filter_descent(app);
+    if !had_ctrl_f && !had_tenxer {
+        return false;
+    }
+    if had_ctrl_f {
+        descent::finish(app, tx);
+    }
+    if had_tenxer {
+        crate::tenxer::finish_filter_descent(app, tx);
+    }
+    true
+}
+
 impl Part for Filter {
     const PLACE: Place<App> = Place::Overlays(|_, _| None);
 
@@ -1256,6 +1290,7 @@ impl Part for Filter {
             focus_on_arrival: false,
             serial: 0,
             edits: 0,
+            scheduled_edit: None,
             debounce: Rc::default(),
             later: setup.later.clone(),
             ids: setup.ids.clone(),
@@ -1282,6 +1317,19 @@ impl Part for Filter {
             if matches!(event, BrowserEvent::HiddenToggled { .. }) {
                 heard.then(hidden_toggled);
             }
+            let settles_listing = matches!(
+                event,
+                BrowserEvent::LoadFinished { .. }
+                    | BrowserEvent::LoadFailed { .. }
+                    | BrowserEvent::SortingFinished { .. }
+                    | BrowserEvent::EntriesInserted { .. }
+                    | BrowserEvent::EntriesReplaced { .. }
+                    | BrowserEvent::EntriesPublished { .. }
+                    | BrowserEvent::EntriesSpliced { .. }
+            );
+            if settles_listing {
+                heard.then(retry_pending_descent);
+            }
         }))
     }
 
@@ -1292,6 +1340,7 @@ impl Part for Filter {
         let polled = app.filter.state.tick();
         let changed = polled.changed;
         route(app, polled, tx);
+        descent::cancel_stale(app, tx);
         blurred | changed | refocused | refiltered
     }
 

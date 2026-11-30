@@ -33,7 +33,7 @@ mod prompts;
 mod tests;
 mod verbs;
 
-pub(crate) use prompts::{PromptKind, finish_filter_descent};
+pub(crate) use prompts::{PromptKind, finish_filter_descent, has_pending_filter_descent};
 
 const FLASH_KEY: &str = "footer-flash";
 const CHORD_KEY: &str = "footer-chord";
@@ -198,6 +198,7 @@ impl Part for Tenxer {
 
     fn tab_hidden(app: &mut App, _: &mut Tx) {
         cancel_chord(app);
+        app.tenxer.prompt_state.clear_filter_descent();
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -219,6 +220,7 @@ impl Part for Tenxer {
         let polled = app.tenxer.prompt.tick();
         changed |= polled.changed;
         prompts::prompt_builder(app).route(app, polled, tx);
+        prompts::cancel_stale_filter_descent(app, tx);
         changed |= app.tenxer.flash.tick(clock, tx);
         changed
     }

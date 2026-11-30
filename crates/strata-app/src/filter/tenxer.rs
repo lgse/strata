@@ -9,7 +9,7 @@ use strata_components::{
         selection::{AnchorRule, Position},
     },
     contract::{Direction, EntryId, EntrySource},
-    filter_bar::filter::Polled,
+    filter_bar::filter::{Polled, Shows},
     footer::{FilterCounts, FilterMark},
 };
 use strata_core::model::Location;
@@ -20,12 +20,13 @@ use strata_desktop::keys::{
 use strata_fs::services::{PathMatcher, PathQuery};
 
 use super::{
-    OpenIn, flush_search, place::Where, prepare_open, result_entry, results, route, shows_in_place,
-    targets,
+    OpenIn, flush_search, has_pending_search, place::Where, prepare_open, result_entry, results,
+    route, shows_in_place, targets,
 };
 use crate::{
     App,
     commands::{Call, Outcome},
+    listing::Column,
     shell,
 };
 
@@ -431,13 +432,22 @@ pub(crate) fn settled_descent_folder(app: &App, at_cursor: bool) -> Option<Optio
             return Some(entry.is_directory().then_some(entry.location));
         }
         if shows_in_place(app, open.depth)
-            && let Some((_, selection)) = open.place.shown_with_selection(app, open.depth)
-            && let Some(entry) = selection.cursor().and_then(|id| result_entry(app, id))
+            && let Some((source, selection)) = open.place.shown_with_selection(app, open.depth)
+            && let Some(index) = selection.cursor_index(source)
+            && let Some(entry) = result_entry(app, source.id_at(index))
         {
             return Some(entry.is_directory().then_some(entry.location));
         }
     }
-    if app.filter.debounce.borrow().is_some() || app.filter.session.awaiting() {
+    if open
+        .place
+        .listing(app, open.depth)
+        .is_some_and(Column::is_loading)
+    {
+        return None;
+    }
+    let in_place = app.filter.state.shows() == Shows::InPlace;
+    if !in_place && has_pending_search(app) {
         return None;
     }
     let shown = results(app).source;

@@ -88,8 +88,6 @@ pub(crate) struct Batch {
     pub(crate) generation: u64,
     pub(crate) query: String,
     pub(crate) items: Vec<SearchItem>,
-    /// The index is still being read, or the worker holds more candidates than it sent.
-    pub(crate) incomplete: bool,
     pub(crate) has_more: bool,
     pub(crate) candidates: usize,
     /// The index is still being read.
@@ -114,6 +112,8 @@ struct State {
     pruning: RefCell<Option<gio::Cancellable>>,
     /// A query was asked and no batch for it has come.
     awaiting: Cell<bool>,
+    /// The latest batch reported that the worker is still indexing its folder.
+    indexing: Cell<bool>,
 }
 
 impl Drop for State {
@@ -142,6 +142,11 @@ impl Session {
         self.0.awaiting.get()
     }
 
+    /// Whether a query is waiting on a batch or the worker is still indexing.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.0.awaiting.get() || self.0.indexing.get()
+    }
+
     /// The generation a batch must carry to be current.
     pub(crate) fn generation(&self) -> u64 {
         self.0.generation.get()
@@ -159,6 +164,7 @@ impl Session {
         }
         state.worker.take();
         state.awaiting.set(false);
+        state.indexing.set(false);
         state.query.borrow_mut().clear();
     }
 
@@ -248,6 +254,7 @@ impl Session {
             return false;
         }
         if let Some(worker) = self.0.worker.borrow().as_ref() {
+            self.0.awaiting.set(true);
             worker.handle.query_candidates(query, count);
             return true;
         }
@@ -258,6 +265,7 @@ impl Session {
         self.0.query.replace(query.to_owned());
         if let Some(worker) = self.0.worker.borrow().as_ref() {
             self.0.awaiting.set(true);
+            self.0.indexing.set(false);
             worker.handle.query(query);
         }
     }
@@ -281,10 +289,13 @@ impl Session {
                 drain(&receiver, &state.query.borrow(), lists_without_query);
             if let Some(mut batch) = latest {
                 state.awaiting.set(false);
+                state.indexing.set(batch.indexing);
                 batch.generation = generation;
                 deliver(batch);
             }
             if disconnected {
+                state.awaiting.set(false);
+                state.indexing.set(false);
                 state.source.take();
                 return glib::ControlFlow::Break;
             }
@@ -328,7 +339,6 @@ fn batch_for(event: SearchEvent, current: &str, lists_without_query: bool) -> Op
         generation: 0,
         query,
         items,
-        incomplete: indexing || has_more,
         has_more,
         candidates,
         indexing,

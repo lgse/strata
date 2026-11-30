@@ -1,7 +1,7 @@
 ---
 id: INT-10X-11
 title: "Slash filter descent (/) has four parity regressions (empty query, non-local locations, blur-then-refocus, and loading wait)"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -65,3 +65,13 @@ Slash folder descent (`/`) in both 10xer `f` and default `Ctrl+F` filter prompts
 - Clear `app.tenxer.prompt_state.filter_descent` and `app.filter.descent` inside `Tenxer::poll` / `Filter::poll` as soon as the prompt/filter field loses focus.
 - Gate `settled_descent_folder` and `descent::finish` on the active column not being in `Load::Listing`, retrying when `LoadFinished` arrives.
 - Add unit/offscreen tests covering all four scenarios (`/` on empty & spaces-only query, non-local folder descent, blur-then-refocus cancellation, and descent while `Load::Listing`).
+
+## Resolution
+
+Fixed all four slash filter descent parity regressions and mid-query caret restoration across both 10xer `f` and default `Ctrl+F` filter prompts:
+
+- `filter::descent::slash_over` now returns `SlashEdit { before, caret }` even for empty/whitespace-only queries (and ignores pure deletions before an existing `/` as well as multi-character pasted text), so both `Ctrl+F` (`filter/mod.rs`) and 10xer `f` (`tenxer/prompts.rs`) swallow `/` and restore the exact caret position while only scheduling a descent when `!before.trim().is_empty()`. Preserved whitespace-only text in `app.filter.typed` on `FilterIntent::ShowListing`.
+- Completed non-local (`Shows::InPlace`) slash descent parity: updates `FilterState::shows` to match the descended destination, ensures `at_cursor` in `settled_descent_folder` reads only visible filtered rows (`selection.cursor_index`), and resolves non-local directory entries across Columns, List, Icons, SFTP, and Trash.
+- Added focus-loss cancellation (`descent::cancel_stale` in `Filter::poll` and `prompts::cancel_stale_filter_descent` in `Tenxer::poll`, plus clearing on view switch / tab hide / blur) checking navigation generation, prompt/field focus, and `tx.focused()`, so blurring and refocusing before results settle never fires a stale descent.
+- Gated both `descent::finish` and `settled_descent_folder` while the active column is loading (`Column::is_loading()`) or the local search worker is still indexing (`Session::has_pending()`), retrying via `Filter::listen` when listing entries, `LoadFinished`, `LoadFailed`, or `SortingFinished` arrive, and clearing pending descent cleanly on empty completion or load failure.
+- Added unit and hosted offscreen regression tests in `crates/strata-app/src/filter/tests.rs` and `crates/strata-app/src/filter/tests/descent.rs`.

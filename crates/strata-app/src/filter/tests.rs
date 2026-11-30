@@ -1,36 +1,47 @@
 // SPDX-License-Identifier: MIT
 
-use super::descent::slash_over;
+use super::descent::{SlashEdit, slash_over};
 
 #[test]
 fn a_lone_slash_over_a_query_enters_and_any_other_edit_types() {
+    let slash = |before, caret| Some(SlashEdit { before, caret });
     let cases = [
-        // Typed after the query, over the whole of it (Ctrl+A), and inside it.
-        ("doc", "doc/", Some("doc")),
-        ("doc", "/", Some("doc")),
-        ("ab", "a/b", Some("ab")),
-        ("a/", "a//", Some("a/")),
-        // A pasted path holds more than the `/`; a deletion holds no `/`.
-        ("doc", "doc/x", None),
-        ("doc", "do", None),
-        ("doc", "doc", None),
-        // No query to enter by.
-        ("", "/", None),
-        ("  ", "  /", None),
-        // Text before the edit that is not ASCII.
-        ("été", "été/", Some("été")),
+        // Typed after the query, over the whole of it (Ctrl+A), over a partial selection,
+        // inside it, and at the start of it.
+        ("doc", "doc/", slash("doc", 3), true),
+        ("doc", "/", slash("doc", 3), true),
+        ("hello", "h/o", slash("hello", 4), true),
+        ("ab", "a/b", slash("ab", 1), true),
+        ("ab", "/ab", slash("ab", 0), true),
+        ("a/", "a//", slash("a/", 2), true),
+        // Empty and whitespace-only queries swallow `/` without scheduling descent.
+        ("", "/", slash("", 0), false),
+        ("  ", "  /", slash("  ", 2), false),
+        ("  ", " / ", slash("  ", 1), false),
+        // A pasted path holds more than the `/`; deletions hold no inserted `/`.
+        ("", "foo/bar", None, false),
+        ("doc", "doc/x", None, false),
+        ("doc", "do", None, false),
+        ("doc", "doc", None, false),
+        ("foo/bar", "/bar", None, false),
+        ("doc/", "/", None, false),
+        // Text before the edit that is not ASCII, end and mid-query.
+        ("été", "été/", slash("été", 5), true),
+        ("café", "ca/fé", slash("café", 2), true),
         // A deletion just before a character of more than one byte.
-        ("café", "caé", None),
-        ("日本語", "本語", None),
+        ("café", "caé", None, false),
+        ("日本語", "本語", None, false),
         // More than the `/` went in.
-        ("doc", "doc//", None),
-        ("doc", "docs", None),
+        ("doc", "doc//", None, false),
+        ("doc", "docs", None, false),
     ];
-    for (before, after, entered) in cases {
+    for (before, after, entered, descends) in cases {
+        let got = slash_over(before, after);
+        assert_eq!(got, entered, "{before:?} to {after:?}");
         assert_eq!(
-            slash_over(before, after),
-            entered,
-            "{before:?} to {after:?}"
+            got.is_some_and(|edit| edit.descends()),
+            descends,
+            "descends for {before:?} to {after:?}"
         );
     }
 }
@@ -110,7 +121,6 @@ mod hosted {
                         generation: app.filter.session.generation(),
                         query: "readme".to_owned(),
                         items: Vec::new(),
-                        incomplete: false,
                         has_more: false,
                         candidates: 0,
                         indexing: false,
@@ -297,6 +307,7 @@ mod hosted {
     }
 }
 
+mod descent;
 mod in_place;
 mod tenxer_focus;
 mod thumbs;

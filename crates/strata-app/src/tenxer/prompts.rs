@@ -43,6 +43,10 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(super) fn clear_filter_descent(&mut self) {
+        self.filter_descent = None;
+    }
+
     pub(crate) fn reset_all(&mut self) {
         self.rename_target = None;
         self.destination_targets.clear();
@@ -284,16 +288,23 @@ fn on_edited(app: &mut App, kind: PromptKind, text: String, tx: &mut Tx) {
     match kind {
         PromptKind::Filter => {
             let before = std::mem::replace(&mut app.tenxer.prompt_state.filter_typed, text.clone());
-            if let Some(query) = filter::descent::slash_over(&before, &text).map(str::to_owned) {
+            if let Some(slash) = filter::descent::slash_over(&before, &text) {
+                let query = slash.descends().then(|| slash.before.to_owned());
+                let caret = slash.caret;
                 app.tenxer.prompt.edit.replace_text(before.clone());
-                app.tenxer.prompt.edit.set_caret(before.len());
+                app.tenxer.prompt.edit.set_caret(caret);
                 app.tenxer.prompt_state.filter_typed = before;
-                app.tenxer.prompt_state.filter_descent = Some(FilterDescent {
-                    navigation: app.browser.navigation_generation(),
-                    query,
-                    at_cursor: was_moved,
-                });
-                finish_filter_descent(app, tx);
+                app.tenxer.prompt_state.filter_cursor_moved = was_moved;
+                if let Some(query) = query {
+                    app.tenxer.prompt_state.filter_descent = Some(FilterDescent {
+                        navigation: app.browser.navigation_generation(),
+                        query,
+                        at_cursor: was_moved,
+                    });
+                    finish_filter_descent(app, tx);
+                } else {
+                    app.tenxer.prompt_state.filter_descent = None;
+                }
                 return;
             }
             app.tenxer.prompt_state.filter_descent = None;
@@ -304,18 +315,33 @@ fn on_edited(app: &mut App, kind: PromptKind, text: String, tx: &mut Tx) {
     }
 }
 
+fn descent_is_current(app: &App, pending: &FilterDescent, tx: &Tx) -> bool {
+    app.browser.navigation_generation() == pending.navigation
+        && app.tenxer.prompt.kind() == Some(PromptKind::Filter)
+        && app.tenxer.prompt.focused()
+        && app.tenxer.prompt.text() == pending.query
+        && tx
+            .focused()
+            .is_none_or(|key| key == prompt_builder(app).field_key())
+}
+
+pub(super) fn cancel_stale_filter_descent(app: &mut App, tx: &Tx) {
+    if let Some(pending) = app.tenxer.prompt_state.filter_descent.as_ref()
+        && !descent_is_current(app, pending, tx)
+    {
+        app.tenxer.prompt_state.filter_descent = None;
+    }
+}
+
+pub(crate) fn has_pending_filter_descent(app: &App) -> bool {
+    app.tenxer.prompt_state.filter_descent.is_some()
+}
+
 pub(crate) fn finish_filter_descent(app: &mut App, tx: &mut Tx) {
+    cancel_stale_filter_descent(app, tx);
     let Some(pending) = app.tenxer.prompt_state.filter_descent.clone() else {
         return;
     };
-    let current = app.browser.navigation_generation() == pending.navigation
-        && app.tenxer.prompt.kind() == Some(PromptKind::Filter)
-        && app.tenxer.prompt.focused()
-        && app.tenxer.prompt.text() == pending.query;
-    if !current {
-        app.tenxer.prompt_state.filter_descent = None;
-        return;
-    }
     let Some(settled) = filter::settled_descent_folder(app, pending.at_cursor) else {
         return;
     };
