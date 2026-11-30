@@ -1064,3 +1064,68 @@ fn preview_header_keeps_metadata_inside_handle_and_grows_height_with_text_size()
         );
     }
 }
+
+#[test]
+fn focus_within_intent_tracks_pane_entry_internal_moves_and_exits() {
+    struct FocusHost {
+        drawer: DrawerState,
+        events: Vec<bool>,
+    }
+
+    fn view(host: &FocusHost, cx: &mut rune::Cx<FocusHost>) -> El {
+        let look = Look::fallback(false);
+        PreviewDrawer::new(&host.drawer, |h: &mut FocusHost| &mut h.drawer)
+            .content(el().key("preview-viewer").focusable(true).w_full().h_full())
+            .on_intent(|h, intent, _| {
+                if let DrawerIntent::FocusWithin(on) = intent {
+                    h.events.push(on);
+                }
+            })
+            .build(
+                el().key("files").focusable(true).w_full().h_full(),
+                &look,
+                cx,
+            )
+    }
+
+    let mut drawer = DrawerState::new();
+    drawer.open_at_once();
+    let mut rt = Runtime::new(
+        FocusHost {
+            drawer,
+            events: Vec::new(),
+        },
+        view,
+        (900.0, 400.0),
+        Env::default(),
+    );
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    rt.update(|_, tx| tx.focus("files", true));
+    rt.frame(0.0);
+    assert!(rt.state.events.is_empty());
+
+    // Entering the drawer emits FocusWithin(true).
+    rt.update(|_, tx| tx.focus("preview-viewer", true));
+    rt.frame(0.0);
+    assert_eq!(rt.state.events, vec![true]);
+
+    // Moving between controls inside the drawer does not emit spurious leave/enter.
+    rt.update(|_, tx| tx.focus("preview-close", true));
+    rt.frame(0.0);
+    assert_eq!(rt.state.events, vec![true]);
+
+    // Leaving to the resize divider grip (outside preview-drawer) emits FocusWithin(false).
+    rt.update(|_, tx| tx.focus(divider::GRIP_KEY, true));
+    rt.frame(0.0);
+    assert_eq!(rt.state.events, vec![true, false]);
+
+    // Re-entering and leaving back to the files pane emits true then false.
+    rt.update(|_, tx| tx.focus("preview-close", true));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("files", true));
+    rt.frame(0.0);
+    assert_eq!(rt.state.events, vec![true, false, true, false]);
+}

@@ -696,7 +696,14 @@ fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
             app.columns.clear_selection();
             tx.focus(crate::columns::VIEW, false);
         }
+        DrawerIntent::FocusWithin(_) => sync_drawer_focus(app, tx),
         _ => {}
+    }
+}
+
+fn sync_drawer_focus(app: &mut App, tx: &mut Tx) {
+    if !sync_preview_focus(app, tx) {
+        tx.live_only();
     }
 }
 

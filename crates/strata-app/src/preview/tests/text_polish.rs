@@ -869,7 +869,10 @@ fn enter_preview_and_record_focus(
 }
 
 fn assert_monotonic_entry(host: &mut Offscreen, key: Key, expected: &str, label: &str) {
-    assert!(!super::super::owns_focus(host.app()));
+    assert!(
+        !super::super::owns_focus(host.app()),
+        "{label}: preview should not own focus before entry"
+    );
     let samples = enter_preview_and_record_focus(host, key, expected);
     assert_no_focus_bounce(&samples, label);
 }
@@ -1203,6 +1206,65 @@ fn rendered_document_keyboard_selection_works_in_default_and_tenxer_modes() {
             assert!(
                 host.run_until(PATIENCE, |h| viewer_scroll_offset(h) == 0.0),
                 "plain Home in 10xer mode must scroll document back to top"
+            );
+        },
+    );
+}
+
+#[test]
+fn programmatic_focus_change_syncs_preview_owns_focus_and_header_indicator_in_same_frame() {
+    let has_indicator = |host: &mut Offscreen| {
+        host.runtime()
+            .elements()
+            .into_iter()
+            .any(|el| el.key.as_deref() == Some("preview-header-indicator") && !el.exiting)
+    };
+
+    hosted(
+        MODULE,
+        "text_polish::programmatic_focus_change_syncs_preview_owns_focus_and_header_indicator_in_same_frame",
+        |mut host| {
+            let folder = open_folder_with_files(&mut host, &[("code.rs", "fn main() {}\n")]);
+            switch_to_list_view(&mut host);
+            select(&mut host, &Location::local(folder.path().join("code.rs")));
+            focus_view(&mut host);
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            wait_for_code_preview(&mut host);
+
+            // Entering a drawer control via Tx::focus updates owns_focus and header indicator immediately.
+            host.runtime()
+                .update(|_, tx| tx.focus("preview-close", true));
+            while host.turn() {}
+            assert_eq!(focused_key(&mut host).as_deref(), Some("preview-close"));
+            assert!(super::super::owns_focus(host.app()));
+            assert!(
+                has_indicator(&mut host),
+                "preview header focus indicator must appear immediately when focus enters drawer"
+            );
+
+            // Leaving to the listing via Tx::focus clears owns_focus and header indicator immediately.
+            focus_view(&mut host);
+            assert_eq!(focused_key(&mut host).as_deref(), Some(crate::list::VIEW));
+            assert!(!super::super::owns_focus(host.app()));
+            assert!(
+                !has_indicator(&mut host),
+                "preview header focus indicator must clear immediately when focus leaves to listing"
+            );
+
+            // Leaving to the resize divider grip also clears owns_focus immediately.
+            host.runtime().update(|_, tx| tx.focus(CODE_KEY, true));
+            while host.turn() {}
+            assert!(super::super::owns_focus(host.app()));
+            assert!(has_indicator(&mut host));
+
+            host.runtime()
+                .update(|_, tx| tx.focus("preview-grip", true));
+            while host.turn() {}
+            assert_eq!(focused_key(&mut host).as_deref(), Some("preview-grip"));
+            assert!(!super::super::owns_focus(host.app()));
+            assert!(
+                !has_indicator(&mut host),
+                "preview header focus indicator must clear immediately when focus moves to grip"
             );
         },
     );
