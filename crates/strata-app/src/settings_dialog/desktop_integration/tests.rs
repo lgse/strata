@@ -22,7 +22,6 @@ use super::{
 };
 use crate::{
     host::offscreen::Offscreen,
-    portal_offer,
     settings_dialog::tests::{click, has_state, type_text},
     test_support::{PATIENCE, hosted, view},
 };
@@ -378,7 +377,7 @@ fn shared_setup_lock_disables_controls_and_survives_window_drop() {
             open_settings_ready(&mut host);
 
             {
-                let _lock = portal_offer::try_acquire_setup_lock().expect("hold lock");
+                let _lock = super::try_acquire_setup_lock().expect("hold lock");
                 host.runtime().frame(0.05);
                 assert!(has_state(
                     find_by_key(&host.tree(), "settings-desktop-complete").expect("complete"),
@@ -410,14 +409,15 @@ fn shared_setup_lock_disables_controls_and_survives_window_drop() {
                 host.run_until(PATIENCE, |_| entered_rx.try_recv().is_ok()),
                 "portal apply entered worker"
             );
-            assert!(portal_offer::setup_running());
+            assert!(super::setup_running());
 
             drop(host);
-            assert!(portal_offer::setup_running());
-            assert!(portal_offer::try_acquire_setup_lock().is_none());
+            assert!(super::setup_running());
+            assert!(super::try_acquire_setup_lock().is_none());
 
             let _ = release_tx.send(());
-            assert!(wait_until(PATIENCE, || !portal_offer::setup_running()));
+            assert!(wait_until(PATIENCE, || !super::setup_running()));
+            assert!(super::try_acquire_setup_lock().is_some());
         },
     );
 }

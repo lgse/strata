@@ -7,7 +7,10 @@
 mod tests;
 mod view;
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use rune::Tx;
 use strata_core::i18n::tr;
@@ -21,14 +24,31 @@ use strata_desktop::{
 
 pub(in crate::settings_dialog) use view::section;
 
-use crate::{
-    App,
-    portal_offer::{self, SetupLock},
-    settings_dialog::PageId,
-    slots::Later,
-};
+use crate::{App, settings_dialog::PageId, slots::Later};
 
 const POLL_INTERVAL_SECS: f64 = 2.0;
+
+static SETUP_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide mutual exclusion for desktop integration changes across windows and dialogs.
+struct SetupLock;
+
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        SETUP_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn try_acquire_setup_lock() -> Option<SetupLock> {
+    SETUP_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .ok()
+        .map(|_| SetupLock)
+}
+
+pub(super) fn setup_running() -> bool {
+    SETUP_RUNNING.load(Ordering::Acquire)
+}
 
 pub(super) const PORTAL_PACKAGE_NOTE: &str = "The package that installed this build provides the file chooser portal and the file manager service. Enable them in your system configuration as the package documentation describes.";
 pub(super) const UDISKIE_PACKAGE_NOTE: &str = "The package that installed this build provides the udiskie unlock hook. Configure udiskie in your system configuration as the package documentation describes.";
@@ -189,7 +209,7 @@ impl<T> RowState<T> {
         if !self.can_apply(runtime_enabled) {
             return None;
         }
-        let Some(lock) = portal_offer::try_acquire_setup_lock() else {
+        let Some(lock) = try_acquire_setup_lock() else {
             self.set_message(
                 tr("Another integration change is running. Try again when it finishes."),
                 MessageKind::ApplyError,
@@ -367,7 +387,7 @@ pub(in crate::settings_dialog) fn on_open(app: &mut App) {
     }
     let state = &mut app.settings_dialog.desktop_integration;
     state.next_poll_at = None;
-    state.last_setup_running = portal_offer::setup_running();
+    state.last_setup_running = setup_running();
     reload::<UdiskieStatus>(app, None);
     if app.settings_dialog.page == PageId::General {
         reload::<PortalPair>(app, None);
@@ -380,7 +400,7 @@ pub(in crate::settings_dialog) fn on_page_selected(app: &mut App, page: PageId) 
     }
     let state = &mut app.settings_dialog.desktop_integration;
     state.next_poll_at = None;
-    state.last_setup_running = portal_offer::setup_running();
+    state.last_setup_running = setup_running();
     reload::<PortalPair>(app, None);
     reload::<UdiskieStatus>(app, None);
 }
@@ -394,7 +414,7 @@ pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -
         state.next_poll_at = None;
         return false;
     }
-    let setup_running = portal_offer::setup_running();
+    let setup_running = setup_running();
     let changed = state.last_setup_running != setup_running;
     state.last_setup_running = setup_running;
     if !advance_poll_timer(state, clock, tx) {

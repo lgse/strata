@@ -9,10 +9,10 @@ use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     Applying, DesktopIntegrationState, InlineMessage, PORTAL_PACKAGE_NOTE, PortalPair, RowState,
-    UDISKIE_PACKAGE_NOTE, apply_portal, apply_udiskie,
+    UDISKIE_PACKAGE_NOTE, apply_portal, apply_udiskie, setup_running,
 };
 use crate::{
-    App, buttons, portal_offer,
+    App, buttons,
     settings_dialog::controls::{PageCtx, group_card},
 };
 
@@ -241,7 +241,7 @@ fn restore_button_label<T>(state: &RowState<T>) -> String {
 }
 
 fn row_disabled<T>(state: &RowState<T>) -> bool {
-    !state.known || state.busy() || portal_offer::setup_running()
+    !state.known || state.busy() || setup_running()
 }
 
 fn row_actions<T>(look: &Look, state: &RowState<T>, flags: RowFlags, config: &ActionConfig) -> El {
