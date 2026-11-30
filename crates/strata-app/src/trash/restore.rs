@@ -90,10 +90,23 @@ impl Drop for Restore {
     }
 }
 
-pub(super) fn run(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+pub(super) fn run(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let Some((entries, _)) = super::targets(app, &call.on) else {
         return Outcome::Declined;
     };
+    if let [entry] = entries.as_slice() {
+        let depth = match call.on {
+            crate::commands::On::Row((depth, _)) => Some(depth),
+            crate::commands::On::Focus => app.browser.active_depth(),
+            crate::commands::On::Column(_) | crate::commands::On::Place(_) => None,
+        };
+        if let Some(depth) = depth
+            && let Some(kind) = crate::leftovers::leftover_kind(app, depth, entry)
+        {
+            crate::leftovers::restore_leftover(app, depth, entry.clone(), kind, tx);
+            return Outcome::Ran;
+        }
+    }
     if !entries
         .iter()
         .all(|entry| paths::is_trash_item(&entry.location))

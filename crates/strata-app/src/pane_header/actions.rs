@@ -6,7 +6,7 @@ use strata_core::i18n::tr;
 use strata_desktop::keys::{Keys, bindings::NEW_FOLDER};
 use strata_kit::icons::IconName;
 
-use super::{empty_trash, refresh};
+use super::{empty_trash, leftovers, refresh};
 use crate::{
     App, buttons,
     commands::{self, On},
@@ -55,6 +55,9 @@ pub(super) fn pane(app: &App, view: &str) -> Vec<El> {
     if list {
         actions.extend(crate::sort::list_menu(app, view));
     }
+    if let Some(button) = leftovers::built(app, depth) {
+        actions.push(buttons::on_return(format!("{view}-leftovers"), button));
+    }
     if let Some(button) = empty_trash::built(app, depth) {
         actions.push(buttons::on_return(format!("{view}-empty-trash"), button));
     }
@@ -75,6 +78,11 @@ pub(crate) fn column(app: &App, cx: &HeaderCx) -> Option<El> {
     let tenxer = shell::preferences(app).tenxer_mode;
     let mut actions = row().gap(app.look.frame.inset).items_center();
     let mut any = false;
+    if let Some(button) = leftovers::built(app, depth) {
+        let key = format!("columns-leftovers-{depth}");
+        actions = actions.child(button.key(key).focusable(false).no_focus_ring());
+        any = true;
+    }
     if let Some(button) = empty_trash::built(app, depth) {
         let key = format!("columns-empty-trash-{depth}");
         actions = actions.child(button.key(key).focusable(false).no_focus_ring());

@@ -82,6 +82,7 @@ fn of(entry: &FileEntry, entries: &[FileEntry], typing: bool) -> EntryTarget<'st
         can_create: true,
         can_trash: None,
         can_delete: None,
+        restorable_leftover: false,
         pin_state: PinState::Available,
         typing: Hints::default_map(typing),
     }

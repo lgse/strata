@@ -24,6 +24,7 @@ use crate::{
 pub(crate) mod actions;
 mod empty_trash;
 mod history;
+mod leftovers;
 mod refresh;
 mod thumbnail_size;
 
@@ -47,6 +48,7 @@ pub(crate) struct PaneHeader {
 /// The header's own words.
 struct Labels {
     empty_trash: String,
+    leftovers: String,
     truncated: String,
 }
 
@@ -294,6 +296,7 @@ impl Part for PaneHeader {
             menu: ContextMenuState::default(),
             labels: Labels {
                 empty_trash: tr("Empty Trash"),
+                leftovers: tr("Items left by an interrupted operation"),
                 truncated: tr(
                     "This directory has more entries than could be loaded; showing a partial listing.",
                 ),

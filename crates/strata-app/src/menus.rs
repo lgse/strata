@@ -194,6 +194,8 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     let (entry, entries) = context_entries(app, depth, id)?;
     let folder = app.browser.location_at(depth);
     let can_create = can_create_in_pane(app, depth, id);
+    let restorable_leftover =
+        entries.len() == 1 && crate::leftovers::leftover_kind(app, depth, &entry).is_some();
     let model = self::entry(&EntryTarget {
         entry: &entry,
         entries: &entries,
@@ -202,6 +204,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
+        restorable_leftover,
         pin_state: app.sidebar.pin_state(&entry.location),
         typing: Hints::of(shell::preferences(app)),
     });
@@ -861,6 +864,8 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
+    /// Whether this single entry is a restorable interrupted-operation leftover.
+    pub(crate) restorable_leftover: bool,
     /// Whether the target folder can be pinned to the sidebar.
     pub(crate) pin_state: PinState,
     /// "Type to search" takes plain keys, so their hints are hidden; 10xer mode has its own.
@@ -1081,7 +1086,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     if folder {
         open.items.push(open_in(typing));
     }
-    if can_restore(target.entries) {
+    if can_restore(target.entries) || target.restorable_leftover {
         open.items.push(RESTORE.item(typing));
     }
     if target.recent_removable() {

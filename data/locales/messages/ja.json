@@ -1110,5 +1110,7 @@
   "%{items} deleted": "%{items}を削除済み",
   "Copied to %{device_name}": "%{device_name}にコピーしました",
   "%{items} copied to %{device_name}": "%{device_name}に%{items}をコピーしました",
-  "%{folder} (recent)": "%{folder}（最近）"
+  "%{folder} (recent)": "%{folder}（最近）",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "「%{folder}」には、中断された操作が退避した元の項目があります。",
+  "In “%{folder}”": "「%{folder}」内"
 }

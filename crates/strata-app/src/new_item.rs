@@ -282,6 +282,28 @@ fn start_pending(app: &mut App, depth: usize, entry: NewEntry, tx: &mut Tx) {
     }
 }
 
+/// Expects a recovered leftover renamed into `parent` so the inline rename editor opens on it.
+pub(crate) fn expect_recovered(app: &mut App, depth: usize, parent: Location, tx: &mut Tx) {
+    cancel(app);
+    rename::cancel(app, tx);
+    filter::clear_for_new_item(app, depth, tx);
+    app.new_item.pending = Some(Pending {
+        depth,
+        parent,
+        // A recovered leftover may hold data, so it is not new.
+        naming: Naming::Path,
+        move_sources: Vec::new(),
+        group_sources: Vec::new(),
+        created: None,
+        selected: false,
+    });
+}
+
+/// Signals that the expected recovered leftover finished renaming to `location`.
+pub(crate) fn notify_recovered(app: &mut App, location: Location) {
+    created(app, location);
+}
+
 /// `rename_created_entry`: the browser made the item, in the folder a naming waits in.
 fn created(app: &mut App, location: Location) {
     let Some(pending) = app.new_item.pending.as_mut() else {

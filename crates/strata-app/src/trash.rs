@@ -470,6 +470,10 @@ fn empty_active_column_falls_back(app: &App) -> bool {
         })
 }
 
+pub(crate) fn request_confirmed_delete(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
+    request_confirmed(app, entries, permanent);
+}
+
 fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
     if entries.iter().any(|entry| !can_remove(&entry.location)) {
         return;

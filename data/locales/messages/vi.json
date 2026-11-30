@@ -1110,5 +1110,7 @@
   "%{items} deleted": "Đã xóa %{items}",
   "Copied to %{device_name}": "Đã sao chép vào %{device_name}",
   "%{items} copied to %{device_name}": "Đã sao chép %{items} vào %{device_name}",
-  "%{folder} (recent)": "%{folder} (gần đây)"
+  "%{folder} (recent)": "%{folder} (gần đây)",
+  "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}” chứa các bản gốc mà một thao tác bị gián đoạn đã tạm cất.",
+  "In “%{folder}”": "Trong “%{folder}”"
 }
