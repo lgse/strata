@@ -1,7 +1,7 @@
 ---
 id: PRV-06
 title: "Paused media players never wake at 30 s to release their FFmpeg decoder and worker slot"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -52,3 +52,7 @@ Strata caps concurrent sandboxed FFmpeg media decoders to 4 global worker slots 
    - If `self.now - at >= PAUSED_IDLE`, release the pump/audio worker as today.
    - Otherwise, compute `remaining = PAUSED_IDLE - (self.now - at)` and call `tx.wake_after(Duration::from_secs_f64(remaining))` (taking care to only schedule once per pause epoch or letting Rune coalesce the wake deadline).
 3. Add a unit/offscreen test in `crates/strata-app/src/preview/media/` pausing a prepared player, verifying a 30 s wake is scheduled, advancing the clock by 30 s with no UI events, and asserting `dormant == true` while the last frame remains intact.
+
+## Resolution
+
+Updated `Stream::release_idle` in `crates/strata-app/src/preview/media/stream.rs` to accept `tx: &mut Tx`, arm a single `tx.wake_after(Duration::from_secs_f64(remaining))` per pause timestamp while a paused player holds a live worker (`!playing && first_frame && !dormant && !ended`), and release the worker when `remaining <= 1e-6` while preserving the last video frame. Added offscreen regression tests in `crates/strata-app/src/preview/media/stream/tests.rs` covering paused video release and resume, paused audio worker/sink release, and ended playback not arming a spurious idle timer.

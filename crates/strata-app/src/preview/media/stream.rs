@@ -215,6 +215,7 @@ pub(super) struct Stream {
     playing: bool,
     ended: bool,
     paused_at: Option<f64>,
+    idle_wake_at: Option<f64>,
     suspended: bool,
     dormant: bool,
     resized_at: Option<f64>,
@@ -260,6 +261,7 @@ impl Stream {
             playing: false,
             ended: false,
             paused_at: Some(now),
+            idle_wake_at: None,
             suspended: false,
             dormant: false,
             resized_at: None,
@@ -503,7 +505,7 @@ impl Stream {
             return None;
         }
         self.settle_resize(tx);
-        self.release_idle();
+        self.release_idle(tx);
         self.start_waiting(tx);
         self.poll_audio_events();
         self.drain_pending_audio();
@@ -541,29 +543,37 @@ impl Stream {
         }
     }
 
-    /// Paused long enough, with a worker that has shown its frame.
-    fn idle(&self) -> bool {
-        let paused_long = self
-            .paused_at
-            .is_some_and(|at| self.now - at >= PAUSED_IDLE);
-        let holds_worker = self.first_frame && !self.dormant;
-        paused_long && holds_worker && !self.playing
+    /// Paused with a live worker that has shown its frame and has not finished.
+    fn holds_paused_worker(&self) -> bool {
+        !self.playing && self.first_frame && !self.dormant && !self.ended
     }
 
-    fn release_idle(&mut self) {
-        if self.idle() {
-            self.pump = None;
-            self.stopping = None;
-            self.audio = None;
-            self.restart = None;
-            self.frames.clear();
-            self.pending_audio.clear();
-            self.clear_history();
-            self.audio_eos_pending = false;
-            self.held_room = 0;
-            self.dormant = true;
-            tracing::debug!("sandboxed media paused worker released");
+    fn release_idle(&mut self, tx: &mut Tx) {
+        let Some(at) = self.paused_at.filter(|_| self.holds_paused_worker()) else {
+            self.idle_wake_at = None;
+            return;
+        };
+        let remaining = PAUSED_IDLE - (self.now - at);
+        // A wake lands on its deadline give or take the clock's rounding.
+        if remaining > 1e-6 {
+            if self.idle_wake_at != Some(at) {
+                self.idle_wake_at = Some(at);
+                tx.wake_after(Duration::from_secs_f64(remaining));
+            }
+            return;
         }
+        self.idle_wake_at = None;
+        self.pump = None;
+        self.stopping = None;
+        self.audio = None;
+        self.restart = None;
+        self.frames.clear();
+        self.pending_audio.clear();
+        self.clear_history();
+        self.audio_eos_pending = false;
+        self.held_room = 0;
+        self.dormant = true;
+        tracing::debug!("sandboxed media paused worker released");
     }
 
     fn start_waiting(&mut self, tx: &mut Tx) {
@@ -1045,3 +1055,6 @@ impl PlaybackClock for Stream {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
