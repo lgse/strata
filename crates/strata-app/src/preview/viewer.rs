@@ -483,6 +483,13 @@ impl Viewer {
         }
     }
 
+    pub(super) fn sync_audio(&mut self, volume: f32, muted: bool) -> bool {
+        match self {
+            Self::Media(media) => media.sync_audio(volume, muted),
+            _ => false,
+        }
+    }
+
     fn active_hosted_mut(&mut self) -> Option<&mut dyn HostedPreview> {
         match self {
             Self::Code(code) => Some(&mut **code),

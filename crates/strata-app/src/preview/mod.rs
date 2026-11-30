@@ -337,15 +337,18 @@ pub(crate) fn sync_media_keys(app: &mut App) {
     media::sync_keys(app);
 }
 
-pub(crate) fn sync_preferences(app: &mut App) {
+pub(crate) fn sync_preferences(app: &mut App) -> bool {
     let prefs = shell::preferences(app);
     let wrap = prefs.preview_text_wrap;
     let backend = load::effective_media_backend(prefs);
+    let volume = prefs.preview_volume as f32;
+    let muted = prefs.preview_muted;
     app.preview.viewer.set_wrap(wrap);
+    let audio = app.preview.viewer.sync_audio(volume, muted);
     app.preview.loader.set_media_backend(backend);
     media::sync_keys(app);
     refresh_header(app);
-    sync_theme(app);
+    audio | sync_theme_inner(app)
 }
 
 /// Steps a visible media preview to the previous or next sibling media file.
@@ -501,7 +504,7 @@ impl Part for Preview {
         app.preview.tab_shown = true;
         clear_focus_handoff(app);
         ensure_operations_watch(app);
-        sync_preferences(app);
+        let _ = sync_preferences(app);
         let prefs = shell::preferences(app);
         app.columns.refresh_mirror_preferences(prefs);
         session::sync_reservation(app);

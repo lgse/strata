@@ -169,7 +169,9 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     if app.list.is_relative_dates() {
         tx.wake_after(Duration::ZERO);
     }
-    crate::preview::sync_preferences(app);
+    if crate::preview::sync_preferences(app) {
+        tx.wake_after(Duration::ZERO);
+    }
 }
 
 pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {

@@ -23,6 +23,7 @@ mod find;
 mod follow;
 mod held_operation;
 mod media;
+mod media_audio_sync;
 mod media_handoff;
 mod media_tenxer;
 mod model;

@@ -1,7 +1,7 @@
 ---
 id: PRV-17
 title: "Live cross-window synchronization of preview volume and mute is missing"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -47,3 +47,9 @@ Preview volume and mute preferences are read only when constructing a new `Media
 1. Add a `sync_audio(&mut self, volume: f32, muted: bool)` method on `MediaViewer` (and `Viewer`) that updates `media.state.set_volume(volume, muted)` and `media.stream.set_audio(volume, muted)` without emitting `MediaIntent::SetVolume` (avoiding preference write-back loops).
 2. Call `app.preview.viewer.sync_audio(prefs.preview_volume as f32, prefs.preview_muted)` inside `crates/strata-app/src/preview/mod.rs::sync_preferences` (lines `168-176`).
 3. Add a two-window unit/integration test changing volume and mute in window 1 and asserting window 2's `MediaState` and `MediaStream` update immediately without re-writing preferences.
+
+## Resolution
+
+- Added `MediaViewer::sync_audio(volume, muted) -> bool` and `Viewer::sync_audio(volume, muted) -> bool` (backed by `Stream::set_audio(volume, muted) -> bool`) to update `MediaState` and live or opening `Stream` audio levels without emitting `MediaIntent::SetVolume`.
+- Wired `preview::sync_preferences` to call `app.preview.viewer.sync_audio(prefs.preview_volume as f32, prefs.preview_muted)` and return whether preview audio or theme state changed, waking Rune in `shell::sync_live_preferences` so sibling windows immediately redraw the volume slider and mute icon.
+- Added two-window regression tests in `crates/strata-app/src/preview/tests/media_audio_sync.rs` covering live volume/mute sync without preference write-back, mid-open stream inheritance before `AudioOutput` opens, and parked tab reloads.
