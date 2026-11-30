@@ -7,7 +7,7 @@ use strata_kit::look::{Look, LookParams};
 use strata_kit::typography;
 
 use super::keys::{Route, route};
-use super::text::korean_word_ranges;
+use super::text::{attach_leading_bullets, korean_word_ranges};
 use super::{
     Measure, fit, keep_words_whole, limit_on_change, remaining, text_area, trim_insertion,
     trim_to_fit,
@@ -1053,4 +1053,151 @@ fn flex_body_shrinks_inner_scroll_list_and_clips_overflow_at_large_text_sizes() 
             "text_size={text_size} vp={viewport:?}: Cancel button must remain clickable"
         );
     }
+}
+
+#[test]
+fn message_paragraphs_wrap_long_bulleted_paths_without_orphaning_bullets_or_overflowing() {
+    let message = "2 items could not be deleted. The remaining items were processed.\n\n\
+• blk1/sub1/very_long_blocker_name_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_end.txt: Permission denied\n\n\
+• very_long_slashless_blocker_name_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_end.txt: Permission denied\n\n\
+• blk2/sub2/second_blocker.txt: Permission denied";
+
+    struct MsgState {
+        look: Look,
+        message: String,
+    }
+
+    let view = |s: &MsgState, _cx: &mut Cx<MsgState>| {
+        let mut layer = Vec::new();
+        super::StrataDialog::new("d", "Completed with errors", |_: &mut MsgState| {})
+            .open(true)
+            .close_label("Close")
+            .width(super::MESSAGE_WIDTH)
+            .tone(super::Tone::Danger)
+            .subtitle("Some items could not be processed")
+            .message(s.message.clone())
+            .secondary(
+                "Show “very_long_blocker…qrstuvwxyz_end.txt” in Folder",
+                |_: &mut MsgState| {},
+            )
+            .primary("Close", |_: &mut MsgState| {})
+            .build(&s.look, &mut layer);
+        rune_kit::root(col(), layer)
+    };
+
+    let look = Look::fallback(false).with_params(&LookParams {
+        animations: false,
+        ..LookParams::default()
+    });
+    let mut text_sys =
+        rune::text::TextSystem::new(strata_kit::fonts::FONTS, strata_kit::fonts::FAMILIES);
+
+    for viewport in [(1200.0, 760.0), (460.0, 420.0)] {
+        let mut rt = Runtime::new(
+            MsgState {
+                look: look.clone(),
+                message: message.to_owned(),
+            },
+            view,
+            viewport,
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let elements = rt.elements();
+        let dialog = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("d-dialog"))
+            .expect("dialog");
+        let body = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("d-body"))
+            .expect("body");
+        let para = elements
+            .iter()
+            .find(|el| el.label.as_deref() == Some(message))
+            .expect("message paragraph");
+        let [text_w, _] = para.text_size.expect("laid-out text size");
+
+        assert!(
+            para.rect[0] >= body.rect[0] - 0.5
+                && para.rect[0] + para.rect[2] <= body.rect[0] + body.rect[2] + 0.5
+                && para.rect[0] + para.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5,
+            "vp={viewport:?}: paragraph {:?} overflows body {:?} or dialog {:?}",
+            para.rect,
+            body.rect,
+            dialog.rect
+        );
+        assert!(
+            text_w <= para.rect[2] + 0.5,
+            "vp={viewport:?}: laid-out text width {text_w:.1} overflows paragraph width {:.1}",
+            para.rect[2]
+        );
+        assert!(
+            para.visible[2] >= para.rect[2] - 1.0,
+            "vp={viewport:?}: paragraph horizontally clipped: visible {:?} vs rect {:?}",
+            para.visible,
+            para.rect
+        );
+
+        let displayed = para.text.as_deref().expect("paragraph displayed text");
+        let layout = text_sys.layout_rich_with(
+            displayed,
+            &[],
+            look.kit.ty.ui,
+            1.0,
+            Some(para.rect[2]),
+            rune::text::RichLayoutOptions::new().wrap_anywhere(),
+        );
+        let visual_lines: Vec<&str> = layout
+            .lines()
+            .map(|line| displayed[line.text_range()].trim_end_matches(['\r', '\n']))
+            .collect();
+        let bullet_lines: Vec<&&str> = visual_lines
+            .iter()
+            .filter(|line| line.starts_with('•'))
+            .collect();
+        assert_eq!(
+            bullet_lines.len(),
+            3,
+            "vp={viewport:?}: expected 3 bullet items in {visual_lines:?}"
+        );
+        for line in &bullet_lines {
+            let after_bullet = line
+                .strip_prefix('•')
+                .unwrap_or("")
+                .trim_matches(|c: char| c.is_whitespace());
+            assert!(
+                !after_bullet.is_empty(),
+                "vp={viewport:?}: bullet orphaned on its own line in {visual_lines:?}"
+            );
+        }
+    }
+
+    // Normal prose without bullets is untouched by attach_leading_bullets and breaks at spaces.
+    let prose = "These items will be permanently deleted. This action cannot be undone.";
+    assert_eq!(attach_leading_bullets(prose.to_owned()), prose);
+    let plain = text_sys.layout_rich_with(
+        prose,
+        &[],
+        look.kit.ty.ui,
+        1.0,
+        Some(240.0),
+        rune::text::RichLayoutOptions::default(),
+    );
+    let anywhere = text_sys.layout_rich_with(
+        prose,
+        &[],
+        look.kit.ty.ui,
+        1.0,
+        Some(240.0),
+        rune::text::RichLayoutOptions::new().wrap_anywhere(),
+    );
+    let plain_ranges: Vec<_> = plain.lines().map(|line| line.text_range()).collect();
+    let anywhere_ranges: Vec<_> = anywhere.lines().map(|line| line.text_range()).collect();
+    assert_eq!(
+        plain_ranges, anywhere_ranges,
+        "wrap_anywhere must preserve normal word-boundary wrapping"
+    );
 }

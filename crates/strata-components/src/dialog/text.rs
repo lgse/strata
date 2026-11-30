@@ -5,6 +5,29 @@ use std::ops::Range;
 use super::KOREAN_WORD_MAX;
 
 const WORD_JOINER: char = '\u{2060}';
+const NBSP: char = '\u{00A0}';
+
+/// Keeps a leading bullet (`• `) attached to its item so `wrap_anywhere` breaks inside a
+/// long unspaced path rather than stranding `•` alone on its own line.
+pub(super) fn attach_leading_bullets(text: String) -> String {
+    if !text.starts_with("• ") && !text.contains("\n• ") {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if let Some(rest) = line.strip_prefix("• ") {
+            out.push('•');
+            out.push(NBSP);
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
 
 /// The longest trailing particle, such as "을(를)" or "에서:", kept with the word before it.
 const MAX_PARTICLE_CHARS: usize = 6;
