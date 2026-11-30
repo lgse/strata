@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-27
 title: "Refreshing (F5 / Refresh / network relist / rescan) in Icons and List loses the exact scroll offset"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -56,3 +56,10 @@ In `main`, `BrowserEvent::ColumnReloading` captures the exact scroll offset, sel
 - Handle `BrowserEvent::ColumnReloading { depth }` in `crates/strata-app/src/events.rs` (emitting e.g. `Change::Reloading { depth }`) and in `crates/strata-app/src/pane.rs` capture `self.collection.position(column)` (plus focus owner) and call `self.collection.enter(scope, column, Some(&position), Listing::Loading, tx)` before `ColumnReloaded` empties the listing.
 - Restore the exact scroll offset, selection, cursor, anchor, and focus owner once `Load::Listed` arrives.
 - Add offscreen regression tests in `crates/strata-app/src/list/` and `icons/` covering mid-scroll `F5`, `End` → `F5`, and `F5` with `Ctrl+F` focused.
+
+## Resolution
+
+- Handled `BrowserEvent::ColumnReloading { depth }` in `crates/strata-app/src/events.rs` by emitting `Change::Reloading { depth }`, and tagged `Change::Selection` with `explicit` (`SelectionSetChanged { take_focus }`) so background mid-reload selection updates do not cancel a pending position restore.
+- Captured the active listing's `Position` (exact scroll offset, selection, cursor, anchor, and keyboard mode) on `Change::Reloading` in `crates/strata-app/src/pane.rs` (Icons and List) and `crates/strata-app/src/columns/mod.rs` (Columns), arming `CollectionState` restore state before `ColumnReloaded` empties rows while keeping burst reloads on the first capture.
+- Guarded `CollectionState::sync` in `crates/strata-components/src/collection/element/state.rs` against emitting `keep_on_screen` while a restore is pending so multi-batch reloads do not scroll away before `Load::Listed` applies the saved viewport offset.
+- Added unit and offscreen regression tests in `crates/strata-app/src/events/tests.rs`, `pane/tests.rs`, `list/tests/refresh.rs`, `icons/tests.rs`, and `columns/tests/refresh.rs`.

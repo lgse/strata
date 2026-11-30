@@ -317,6 +317,7 @@ impl Pane {
                 }
                 self.settle_at(depth, &marks, tx);
             }
+            Change::Reloading { depth } => self.reload(depth, tx),
             Change::Busy { depth, busy } => {
                 if let Some(column) = self.columns.get_mut(depth) {
                     column.set_busy(busy);
@@ -437,11 +438,34 @@ impl Pane {
         }
     }
 
+    fn reload(&mut self, depth: usize, tx: &mut rune::Tx) {
+        if self.shown != Some(depth) || self.collection.restore_pending() {
+            return;
+        }
+        let Some(column) = self
+            .columns
+            .get(depth)
+            .filter(|column| restore::listed(column))
+        else {
+            return;
+        };
+        let position = self.collection.position(column);
+        let keyboard = self.collection.keyboard_mode();
+        let _ = self
+            .collection
+            .enter(self.scope, column, Some(&position), Listing::Loading, tx);
+        if keyboard {
+            self.collection.keyboard_moved();
+        }
+        self.held = Held::of(&self.collection);
+    }
+
     fn selected(&mut self, selection: Change, tx: &mut rune::Tx) {
         let Change::Selection {
             depth,
             marks,
             reveal,
+            explicit,
             ..
         } = selection
         else {
@@ -449,6 +473,12 @@ impl Pane {
         };
         if self.shown != Some(depth) {
             return;
+        }
+        if self.collection.restore_pending() {
+            if !explicit {
+                return;
+            }
+            self.collection.cancel_restore();
         }
         self.adopt(&marks);
         if reveal {
@@ -510,7 +540,8 @@ impl Pane {
                 restore::keep_provisional(column, &mut self.collection, marks);
             }
             self.restored = Some(Held::of(&self.collection));
-        } else if !handover::placed(before, &self.collection) {
+        } else if !self.collection.restore_pending() && !handover::placed(before, &self.collection)
+        {
             let kept = self
                 .shown
                 .and_then(|depth| self.columns.get(depth))
@@ -678,6 +709,10 @@ impl Pane {
 
     pub(crate) fn keyboard_moved(&mut self) {
         self.collection.keyboard_moved();
+    }
+
+    pub(crate) fn cancel_restore(&mut self) {
+        self.collection.cancel_restore();
     }
 }
 
