@@ -557,6 +557,12 @@ fn primary_release(
     apply_deferred(g, index, settings, s);
     let mods = g.press.mods;
     if mods.ctrl || mods.shift {
+        if g.count == 2 {
+            s.emit(Outcome::Activate {
+                id,
+                how: ActivateBy::DoubleClick,
+            });
+        }
         return None;
     }
     if g.kept_group {

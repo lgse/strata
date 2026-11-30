@@ -595,6 +595,110 @@ fn ctrl_and_shift_clicks_change_the_selection_without_opening() {
 }
 
 #[test]
+fn ctrl_and_shift_double_clicks_activate_in_both_click_modes() {
+    // browser/selection/pointer-intent: A Ctrl or Shift double-click on an entry still opens a folder or launches a file.
+    for count in [ClickCount::Two, ClickCount::One] {
+        for mods in [CTRL, SHIFT] {
+            for index in [1, 4] {
+                let mut r = Rig::new(modes(count, count));
+                r.click(6, Spot::Content, PLAIN);
+                r.take();
+                r.wait(1.0).click(index, Spot::Name, mods);
+                assert!(
+                    r.take().is_empty(),
+                    "{count:?} {mods:?} on {index}: single click must not activate or click"
+                );
+                assert!(!r.m.rename_pending());
+                let expected_selection: Vec<u64> = if mods.ctrl {
+                    vec![index as u64, 6]
+                } else {
+                    (index as u64..=6).collect()
+                };
+                assert_eq!(r.selected(), expected_selection, "{count:?} {mods:?}");
+
+                r.wait(0.1).click(index, Spot::Name, mods);
+                assert_eq!(
+                    r.take(),
+                    [Outcome::Activate {
+                        id: id(index as u64),
+                        how: ActivateBy::DoubleClick
+                    }],
+                    "{count:?} {mods:?} on {index}: double click activates"
+                );
+                assert!(!r.m.rename_pending());
+
+                r.wait(0.1).click(index, Spot::Name, mods);
+                r.settle();
+                assert!(
+                    r.take().is_empty(),
+                    "{count:?} {mods:?} on {index}: third click neither re-activates nor renames"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_and_shift_single_clicks_never_activate_or_arm_slow_rename() {
+    for count in [ClickCount::Two, ClickCount::One] {
+        for mods in [CTRL, SHIFT] {
+            for index in [1, 4] {
+                let mut r = Rig::new(modes(count, count));
+                r.select(&[index]);
+                r.wait(1.0).click(index, Spot::Name, mods);
+                assert!(
+                    !r.m.rename_pending(),
+                    "{count:?} {mods:?} on {index}: must not arm slow rename"
+                );
+                r.settle();
+                assert!(
+                    r.take().is_empty(),
+                    "{count:?} {mods:?} on {index}: must not activate, click, or rename"
+                );
+                let expected_selection: Vec<u64> = if mods.ctrl {
+                    vec![]
+                } else {
+                    vec![index as u64]
+                };
+                assert_eq!(r.selected(), expected_selection, "{count:?} {mods:?}");
+
+                // Two modified clicks slower than the double-click interval stay single clicks.
+                r.wait(1.0).click(index, Spot::Name, mods);
+                r.wait(INTERVAL).click(index, Spot::Name, mods);
+                r.settle();
+                assert!(
+                    r.take().is_empty(),
+                    "{count:?} {mods:?} on {index}: slow pair must not activate or rename"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_and_shift_dragged_second_press_does_not_activate() {
+    for mods in [CTRL, SHIFT] {
+        let mut r = Rig::double();
+        r.click(6, Spot::Content, PLAIN);
+        r.take();
+        r.wait(1.0).click(4, Spot::Content, mods);
+        assert!(r.take().is_empty());
+        r.wait(0.1).down(4, Spot::Content, mods);
+        r.to(0.0, 20.0);
+        r.up_at(Point::new(0.0, 20.0), mods, false);
+        let out = r.take();
+        assert!(
+            out.iter().any(|o| matches!(o, Outcome::BeginDrag { .. })),
+            "{mods:?}: dragging the second press starts a drag"
+        );
+        assert!(
+            !out.iter().any(|o| matches!(o, Outcome::Activate { .. })),
+            "{mods:?}: dragging the second press must not activate"
+        );
+    }
+}
+
+#[test]
 fn an_alt_click_opens_with_single_set() {
     let mut r = Rig::columns();
     r.click(1, Spot::Content, ALT);

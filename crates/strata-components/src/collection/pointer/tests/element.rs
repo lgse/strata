@@ -243,6 +243,30 @@ fn ctrl_and_shift_clicks_with_single_set_change_the_selection_without_opening() 
 }
 
 #[test]
+fn ctrl_and_shift_double_clicks_activate_through_the_element() {
+    // browser/selection/pointer-intent: A Ctrl or Shift double-click on an entry still opens a folder or launches a file.
+    for count in [ClickCount::Two, ClickCount::One] {
+        for mods in [CTRL, SHIFT] {
+            let mut rt = runtime(PointerSettings::default().modes(ClickModes::new(count, count)));
+            click(&mut rt, 6, "label");
+            heard(&mut rt);
+            wait(&mut rt, 1.0);
+            hold(&mut rt, mods);
+            click(&mut rt, 2, "label");
+            assert!(heard(&mut rt).is_empty(), "{count:?} {mods:?} first click");
+            wait(&mut rt, 0.1);
+            click(&mut rt, 2, "label");
+            hold(&mut rt, Mods::default());
+            assert_eq!(
+                heard(&mut rt),
+                ["activate 2 DoubleClick"],
+                "{count:?} {mods:?} double click"
+            );
+        }
+    }
+}
+
+#[test]
 fn releasing_shift_before_the_button_keeps_the_range() {
     // browser/selection: Releasing Shift before the mouse button keeps the pressed range, including a press on blank row space in Columns and List.
     for part in ["label", ""] {
