@@ -10,7 +10,7 @@ mod switch;
 pub mod syntax;
 
 pub use catalog::{DEFAULT_ID, UNKNOWN_ID_FALLBACK, bundled, bundled_theme};
-pub use color::Rgba8;
+pub use color::{Rgba8, contrast};
 pub use colors::{
     Colors, DEFAULT_DANGER, ErrorKind, Key, Location, Source, SourceColors, Theme, ThemeError,
 };

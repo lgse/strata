@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune_kit::{ButtonMetrics, BySize, Kit, PopupRowMetrics, Radius};
+use rune_kit::{ButtonMetrics, BySize, IconButtonMetrics, Kit, PopupRowMetrics, Radius};
 
 use crate::look::{Families, Look};
 use crate::transparency::{self, TransparencyParams};
@@ -119,6 +119,34 @@ fn scaled_button_metrics(kit: &Kit, text_factor: f32) -> Option<BySize<ButtonMet
         radius: m.radius,
         icon: (m.icon * text_factor).round().max(1.0),
     };
+    let ui_line = typography::line_of(kit.ty.ui_medium);
+    // Built-in Regular buttons only have 4 px of vertical breathing room at 13 px (24 vs 20 line);
+    // ramp extra vertical padding smoothly above base text size so large text (24 px+) never crowds
+    // button edges while keeping 13-14 px compact.
+    let extra_vpad = ((text_factor - 1.0).max(0.0) * 6.0).floor().min(6.0);
+    let mut regular = scale(base.regular);
+    if text_factor > 1.0 {
+        regular.height = (regular.height + extra_vpad).max(ui_line + 4.0);
+    }
+    Some(BySize {
+        mini: scale(base.mini),
+        small: scale(base.small),
+        regular,
+        large: scale(base.large),
+        extra_large: scale(base.extra_large),
+    })
+}
+
+fn scaled_icon_button_metrics(kit: &Kit, text_factor: f32) -> Option<BySize<IconButtonMetrics>> {
+    if (text_factor - 1.0).abs() < f32::EPSILON {
+        return None;
+    }
+    let base = IconButtonMetrics::kit(kit);
+    let scale = |m: IconButtonMetrics| IconButtonMetrics {
+        size: (m.size * text_factor).round().max(1.0),
+        radius: m.radius,
+        icon: (m.icon * text_factor).round().max(1.0),
+    };
     Some(BySize {
         mini: scale(base.mini),
         small: scale(base.small),
@@ -152,6 +180,13 @@ pub(crate) fn sync_metric_radii(look: &mut Look) {
         button.large.radius = r.lg;
         button.extra_large.radius = r.xl;
     }
+    if let Some(icon_button) = &mut look.kit.metrics.icon_button {
+        icon_button.mini.radius = r.sm;
+        icon_button.small.radius = r.sm;
+        icon_button.regular.radius = r.md;
+        icon_button.large.radius = r.md;
+        icon_button.extra_large.radius = r.lg;
+    }
     if let Some(popup_row) = &mut look.kit.metrics.popup_row {
         popup_row.radius = r.sm;
     }
@@ -173,6 +208,7 @@ impl Look {
         self.roundness = factor;
         self.kit.radius = scale_radii(BASE_RADIUS, factor);
         self.kit.metrics.button = scaled_button_metrics(&self.kit, text_factor);
+        self.kit.metrics.icon_button = scaled_icon_button_metrics(&self.kit, text_factor);
         self.kit.metrics.popup_row = scaled_popup_row_metrics(&self.kit, text_factor);
         self.glow.on = params.element_glow;
         self.animations = params.animations;

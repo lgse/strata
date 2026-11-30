@@ -15,6 +15,7 @@ struct K2Tokens {
     content: crate::look::Content,
     row: RowHeights,
     button_metrics: Option<BySize<ButtonMetrics>>,
+    icon_button_metrics: Option<BySize<IconButtonMetrics>>,
     popup_row_metrics: Option<PopupRowMetrics>,
     font: Option<Families>,
     glow_on: bool,
@@ -49,6 +50,7 @@ fn tokens(look: &Look) -> K2Tokens {
         content: look.content,
         row: look.row,
         button_metrics: look.kit.metrics.button,
+        icon_button_metrics: look.kit.metrics.icon_button,
         popup_row_metrics: look.kit.metrics.popup_row,
         font: look.font.clone(),
         glow_on: look.glow.on,
@@ -163,8 +165,13 @@ fn button_metrics_scale_with_text_size_and_follow_radius_overrides() {
         base.kit.metrics.button.is_none(),
         "default base text size keeps built-in button metrics"
     );
+    assert!(
+        base.kit.metrics.icon_button.is_none(),
+        "default base text size keeps built-in icon button metrics"
+    );
 
     let mut prev_h = 24.0;
+    let mut prev_icon_side = 24.0;
     for text_size in [14u16, 24, 32, 48] {
         let mut look = Look::fallback(false).with_params(&LookParams {
             text_size,
@@ -175,13 +182,39 @@ fn button_metrics_scale_with_text_size_and_follow_radius_overrides() {
             .metrics
             .button
             .expect("non-base text_size populates scaled button metrics");
+        let ib = look
+            .kit
+            .metrics
+            .icon_button
+            .expect("non-base text_size populates scaled icon button metrics");
         let line = typography::line_of(look.kit.ty.ui_medium);
         assert!(
             m.regular.height >= line && m.regular.height > prev_h,
             "text_size={text_size}: regular height {} must exceed {prev_h} and cover line {line}",
             m.regular.height
         );
+        if text_size >= 24 {
+            assert!(
+                m.regular.height > line + 8.0,
+                "text_size={text_size}: regular height {} must exceed line {line} + 8.0",
+                m.regular.height
+            );
+        }
+        assert!(
+            m.mini.height < m.small.height
+                && m.small.height < m.regular.height
+                && m.regular.height < m.large.height
+                && m.large.height < m.extra_large.height,
+            "text_size={text_size}: button size ladder must stay strictly ordered: {m:?}"
+        );
         assert_eq!(m.regular.radius, look.kit.radius.md);
+        assert!(
+            ib.regular.size > prev_icon_side && ib.regular.size == look.frame.control,
+            "text_size={text_size}: icon button size {} must exceed {prev_icon_side} and track frame.control {}",
+            ib.regular.size,
+            look.frame.control
+        );
+        assert_eq!(ib.regular.radius, look.kit.radius.md);
 
         crate::tokens::set(&mut look, "radius.md", crate::tokens::Value::Length(4.0))
             .expect("radius.md override");
@@ -190,7 +223,13 @@ fn button_metrics_scale_with_text_size_and_follow_radius_overrides() {
             4.0,
             "radius token overrides propagate into scaled button metrics"
         );
+        assert_eq!(
+            look.kit.metrics.icon_button.expect("scaled").regular.radius,
+            4.0,
+            "radius token overrides propagate into scaled icon button metrics"
+        );
         prev_h = m.regular.height;
+        prev_icon_side = ib.regular.size;
     }
 }
 

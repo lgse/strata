@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::shape::LookParams;
-use crate::theme::color::{Rgba8, blend};
+use crate::theme::color::{Rgba8, blend, contrast};
 use crate::theme::colors::Key;
 use crate::theme::{bundled, bundled_theme};
 use crate::tokens::{self, Kind, Value};
@@ -60,6 +60,7 @@ fn each_role_reaches_the_tokens_the_map_lists() {
             Key::Surface,
             &[
                 "color.bg_deep",
+                "color.border_weak",
                 "color.layer_01",
                 "color.layer_02",
                 "color.layer_03",
@@ -250,4 +251,59 @@ dim_text = "#6f8da3"
     assert_eq!(kit.c.border_base, kit.alpha(border, border.a * 0.60));
     assert_ne!(kit.c.border_base, kit.alpha(border, 0.60));
     assert_eq!(kit.c.std_border, border, "the border itself is as written");
+}
+
+#[test]
+fn unchecked_checkbox_border_meets_ui_contrast_across_all_bundled_themes() {
+    let mut dark_count = 0usize;
+    let mut light_count = 0usize;
+    let mut kept_authored = 0usize;
+    let mut lifted = 0usize;
+
+    for theme in bundled() {
+        let kit = theme.kit();
+        if kit.dark {
+            dark_count += 1;
+        } else {
+            light_count += 1;
+        }
+        let border = Rgba8::from_color(kit.c.border_weak);
+        let layer_01 = Rgba8::from_color(kit.c.layer_01);
+        let bg_base = Rgba8::from_color(kit.c.bg_base);
+        assert_eq!(
+            border.a, 255,
+            "{}: border_weak must stay opaque so contrast holds over layer_01",
+            theme.id
+        );
+        let over_surface = contrast(border, layer_01);
+        let over_bg = contrast(border, bg_base);
+        assert!(
+            over_surface >= 3.0,
+            "{} ({}): border_weak {} over layer_01 {} contrast {over_surface:.2} < 3.0",
+            theme.id,
+            if kit.dark { "dark" } else { "light" },
+            border,
+            layer_01
+        );
+        assert!(
+            over_bg >= 3.0,
+            "{} ({}): border_weak {} over bg_base {} contrast {over_bg:.2} < 3.0",
+            theme.id,
+            if kit.dark { "dark" } else { "light" },
+            border,
+            bg_base
+        );
+        let authored = theme.colors.border.opaque();
+        if border == authored {
+            kept_authored += 1;
+        } else {
+            lifted += 1;
+        }
+    }
+
+    assert!(dark_count > 0 && light_count > 0);
+    assert!(
+        lifted > 0 && kept_authored > 0,
+        "expected both lifted low-contrast borders ({lifted}) and preserved high-contrast borders ({kept_authored})"
+    );
 }
