@@ -186,7 +186,7 @@ fn place_row(seen: &Seen) -> Option<places::Row> {
         Source::Volume(_) | Source::PasswordDrive(_) => Navigation::Direct,
         Source::Mount(_) => Navigation::Validate,
         #[cfg(test)]
-        Source::Synthetic => Navigation::Direct,
+        Source::Synthetic | Source::SyntheticObserved { .. } => Navigation::Direct,
     };
     Some(places::Row {
         item: ItemId::Device(seen.id.clone()),
@@ -309,6 +309,8 @@ pub(super) fn mount(app: &mut App, id: &str) {
         Source::Mount(_) => {}
         #[cfg(test)]
         Source::Synthetic => {}
+        #[cfg(test)]
+        Source::SyntheticObserved { tag, events } => events.borrow_mut().push((tag, "mount")),
     }
 }
 
@@ -337,6 +339,8 @@ pub(super) fn lock(app: &mut App, id: &str) {
         Source::PasswordDrive(_) => {}
         #[cfg(test)]
         Source::Synthetic => {}
+        #[cfg(test)]
+        Source::SyntheticObserved { tag, events } => events.borrow_mut().push((tag, "lock")),
     }
 }
 
@@ -354,6 +358,8 @@ pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
         Source::Mount(mount) => release_mount(app, mount, &seen, tx),
         #[cfg(test)]
         Source::Synthetic => {}
+        #[cfg(test)]
+        Source::SyntheticObserved { tag, events } => events.borrow_mut().push((tag, "release")),
     }
 }
 

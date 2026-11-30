@@ -15,7 +15,7 @@ use super::{
         crypto_password_uuid_for_volume, gio_volume_is_encrypted, normalize_luks_uuid,
         orphaned_password_drives,
     },
-    listing::{drive_identity, unix_device, volume_identity},
+    listing::{drive_identity, row_id_for_volume, unix_device},
     unlock,
 };
 use crate::{
@@ -164,8 +164,7 @@ fn tell(app: &mut App, message: String) {
 fn apply(app: &mut App, found: Option<Found>) {
     match found {
         Some(Found::Volume(volume)) => {
-            let id =
-                volume_identity(&volume).unwrap_or_else(|| format!("volume:{}", volume.name()));
+            let id = row_id_for_volume(&volume);
             unlock::mount_volume(app, id, volume);
         }
         Some(Found::PasswordDrive(drive)) => {

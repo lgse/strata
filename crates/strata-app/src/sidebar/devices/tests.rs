@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
 use rune::{Key, Mods};
@@ -16,7 +16,10 @@ use super::{
         password_drive_is_orphaned,
     },
     display_name, leaves,
-    listing::{Seen, Source, device_identity, is_network_share, is_system_loop, label_identity},
+    listing::{
+        Seen, Source, VolumeRowKey, device_identity, disambiguate_ids, finalize_rows,
+        is_network_share, is_system_loop, label_identity, volume_row_id,
+    },
     lock::{
         ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
         forget_failure_from_search, lock_encrypted_device, luks_password_lookups,
@@ -1020,4 +1023,409 @@ fn volumes_sharing_a_name_keep_a_stable_natural_device_order() {
     ]];
     assert_eq!(group_by_drive(in_order), expected);
     assert_eq!(group_by_drive(reversed), expected);
+}
+
+type SyntheticEvents = Rc<RefCell<Vec<(String, &'static str)>>>;
+
+fn cloned_volume_row(
+    tag: &str,
+    uuid: &str,
+    name: &str,
+    root: Option<Location>,
+    events: &SyntheticEvents,
+) -> (DevicePlacement, Seen) {
+    let uri = root.as_ref().map(|location| {
+        location
+            .uri_value()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("file://{}", location.display_path()))
+    });
+    let id = volume_row_id(VolumeRowKey {
+        unix_device: None,
+        uuid: Some(uuid),
+        drive_identifier: None,
+        root_uri: uri.as_deref(),
+        name,
+    });
+    let placement = DevicePlacement {
+        home: DeviceHome::NoDrive,
+        name: name.to_owned(),
+        identity: Some(id.clone()),
+    };
+    let seen = Seen {
+        id,
+        name: name.to_owned(),
+        label_id: label_identity(Some(uuid), uri.as_deref()),
+        description: root
+            .as_ref()
+            .map(Location::display_path)
+            .unwrap_or_default(),
+        ids: DeviceIds {
+            unix_device: None,
+            uuid: Some(uuid.to_owned()),
+            mount_root: root
+                .as_ref()
+                .and_then(Location::native_path)
+                .map(ToOwned::to_owned),
+        },
+        can_mount: root.is_none(),
+        root,
+        release: Some(MediaRelease::EjectVolume),
+        lock: None,
+        network: false,
+        source: Source::SyntheticObserved {
+            tag: tag.to_owned(),
+            events: Rc::clone(events),
+        },
+    };
+    (placement, seen)
+}
+
+fn click_key(host: &mut crate::host::offscreen::Offscreen, key: &str, secondary: bool) {
+    let target = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element key {key}"));
+    let [x, y, w, h] = target.visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    if secondary {
+        host.runtime().secondary_down(cx, cy);
+        host.turn();
+        host.runtime().secondary_up(cx, cy);
+    } else {
+        host.runtime().pointer_down(cx, cy);
+        host.turn();
+        host.runtime().pointer_up(cx, cy);
+    }
+    idle(host);
+}
+
+#[test]
+fn volume_row_id_keeps_unix_device_bare_and_disambiguates_clones_by_root_uri() {
+    // Volumes with a block device path keep it bare so mount/unmount never shifts their key.
+    assert_eq!(
+        volume_row_id(VolumeRowKey {
+            unix_device: Some("/dev/sdb1"),
+            uuid: Some("SAME-UUID-1234"),
+            drive_identifier: Some("/dev/sdb"),
+            root_uri: Some("file:///media/usb1"),
+            name: "Clone Stick",
+        }),
+        "/dev/sdb1"
+    );
+
+    // Without unix_device, distinct mount or activation roots differentiate colliding UUIDs,
+    // shared drive identifiers, and identical volume names.
+    let first = volume_row_id(VolumeRowKey {
+        uuid: Some("SAME-UUID-1234"),
+        root_uri: Some("file:///tmp/qa-drive/media/usb1"),
+        name: "Clone Stick",
+        ..VolumeRowKey::default()
+    });
+    let second = volume_row_id(VolumeRowKey {
+        uuid: Some("SAME-UUID-1234"),
+        root_uri: Some("file:///tmp/qa-drive/media/usb2"),
+        name: "Clone Stick",
+        ..VolumeRowKey::default()
+    });
+    assert_ne!(first, second);
+    assert_eq!(first, "SAME-UUID-1234@file:///tmp/qa-drive/media/usb1");
+    assert_eq!(second, "SAME-UUID-1234@file:///tmp/qa-drive/media/usb2");
+
+    // Multi-partition drive fallback and unlabeled volumes without unix_device stay distinct too.
+    assert_ne!(
+        volume_row_id(VolumeRowKey {
+            drive_identifier: Some("/dev/sdb"),
+            root_uri: Some("file:///media/part1"),
+            name: "Data",
+            ..VolumeRowKey::default()
+        }),
+        volume_row_id(VolumeRowKey {
+            drive_identifier: Some("/dev/sdb"),
+            root_uri: Some("file:///media/part2"),
+            name: "Data",
+            ..VolumeRowKey::default()
+        }),
+    );
+    assert_ne!(
+        volume_row_id(VolumeRowKey {
+            root_uri: Some("file:///media/a"),
+            name: "Backup",
+            ..VolumeRowKey::default()
+        }),
+        volume_row_id(VolumeRowKey {
+            root_uri: Some("file:///media/b"),
+            name: "Backup",
+            ..VolumeRowKey::default()
+        }),
+    );
+}
+
+#[test]
+fn finalize_rows_and_disambiguate_ids_keep_ids_unique_and_stable_across_reordering() {
+    let events: SyntheticEvents = Rc::new(RefCell::new(Vec::new()));
+    let usb1 = Location::local("/tmp/qa-drive/media/usb1");
+    let usb2 = Location::local("/tmp/qa-drive/media/usb2");
+
+    let forward = finalize_rows(vec![
+        cloned_volume_row(
+            "clone1",
+            "SAME-UUID-1234",
+            "Clone Stick",
+            Some(usb1.clone()),
+            &events,
+        ),
+        cloned_volume_row(
+            "clone2",
+            "SAME-UUID-1234",
+            "Clone Stick",
+            Some(usb2.clone()),
+            &events,
+        ),
+    ]);
+    let reversed = finalize_rows(vec![
+        cloned_volume_row(
+            "clone2",
+            "SAME-UUID-1234",
+            "Clone Stick",
+            Some(usb2.clone()),
+            &events,
+        ),
+        cloned_volume_row(
+            "clone1",
+            "SAME-UUID-1234",
+            "Clone Stick",
+            Some(usb1),
+            &events,
+        ),
+    ]);
+    let forward_ids: Vec<&str> = forward
+        .iter()
+        .flatten()
+        .map(|seen| seen.id.as_str())
+        .collect();
+    let reversed_ids: Vec<&str> = reversed
+        .iter()
+        .flatten()
+        .map(|seen| seen.id.as_str())
+        .collect();
+    assert_eq!(forward_ids, reversed_ids);
+    assert_eq!(forward_ids.len(), 2);
+    assert_ne!(forward_ids[0], forward_ids[1]);
+
+    // Removing Row 1 leaves Row 2 with the exact same ID on refresh.
+    let remaining = finalize_rows(vec![cloned_volume_row(
+        "clone2",
+        "SAME-UUID-1234",
+        "Clone Stick",
+        Some(usb2),
+        &events,
+    )]);
+    assert_eq!(remaining[0][0].id, forward_ids[1]);
+
+    // Unmounted clones without root URIs (and collisions with a literal `#2`) still get unique IDs.
+    let mut groups = vec![vec![
+        synthetic_device("SAME-UUID", "Clone", None, None, None, true, false),
+        synthetic_device("SAME-UUID#2", "Clone", None, None, None, true, false),
+        synthetic_device("SAME-UUID", "Clone", None, None, None, true, false),
+        synthetic_device("SAME-UUID", "Clone", None, None, None, true, false),
+    ]];
+    disambiguate_ids(&mut groups);
+    let ids: Vec<&str> = groups
+        .iter()
+        .flatten()
+        .map(|seen| seen.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["SAME-UUID", "SAME-UUID#2", "SAME-UUID#3", "SAME-UUID#4"]
+    );
+}
+
+#[test]
+fn pending_release_matching_does_not_bleed_across_cloned_uuids() {
+    // Two mounted clones without unix_device sharing a UUID must not share pending state.
+    let releasing_usb2 = ReleaseKey {
+        unix_device: None,
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: Some(PathBuf::from("/tmp/qa-drive/media/usb2")),
+        display_name: "Clone Stick".into(),
+    };
+    let usb1 = DeviceIds {
+        unix_device: None,
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: Some(PathBuf::from("/tmp/qa-drive/media/usb1")),
+    };
+    let usb2_mounted = DeviceIds {
+        unix_device: None,
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: Some(PathBuf::from("/tmp/qa-drive/media/usb2")),
+    };
+    let usb2_unmounted_mid_eject = DeviceIds {
+        unix_device: None,
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: None,
+    };
+    assert!(!device_matches(&releasing_usb2, &usb1));
+    assert!(device_matches(&releasing_usb2, &usb2_mounted));
+    assert!(device_matches(&releasing_usb2, &usb2_unmounted_mid_eject));
+
+    // Distinct unix_device paths sharing a cloned UUID also must not cross-match.
+    let releasing_sdc1 = ReleaseKey {
+        unix_device: Some("/dev/sdc1".into()),
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: Some(PathBuf::from("/media/usb2")),
+        display_name: "Clone Stick".into(),
+    };
+    let sdb1 = DeviceIds {
+        unix_device: Some("/dev/sdb1".into()),
+        uuid: Some("SAME-UUID-1234".into()),
+        mount_root: Some(PathBuf::from("/media/usb1")),
+    };
+    assert!(!device_matches(&releasing_sdc1, &sdb1));
+}
+
+#[test]
+fn duplicate_uuid_devices_route_clicks_eject_menus_and_pending_state_independently() {
+    hosted(
+        MODULE,
+        "duplicate_uuid_devices_route_clicks_eject_menus_and_pending_state_independently",
+        |mut host| {
+            let root = fixture();
+            let dir1 = root.path().join("usb1");
+            let dir2 = root.path().join("usb2");
+            std::fs::create_dir_all(&dir1).expect("usb1 dir");
+            std::fs::create_dir_all(&dir2).expect("usb2 dir");
+            let usb1 = Location::local(&dir1);
+            let usb2 = Location::local(&dir2);
+            let events: SyntheticEvents = Rc::new(RefCell::new(Vec::new()));
+            clear_pending_for_test();
+
+            let (id1, id2, unmounted_id2) = {
+                let groups = finalize_rows(vec![
+                    cloned_volume_row(
+                        "clone1",
+                        "SAME-UUID-1234",
+                        "Clone Stick",
+                        Some(usb1.clone()),
+                        &events,
+                    ),
+                    cloned_volume_row(
+                        "clone2",
+                        "SAME-UUID-1234",
+                        "Clone Stick",
+                        Some(usb2.clone()),
+                        &events,
+                    ),
+                    cloned_volume_row("unmounted1", "UNMOUNTED-UUID", "Unmounted", None, &events),
+                    cloned_volume_row("unmounted2", "UNMOUNTED-UUID", "Unmounted", None, &events),
+                ]);
+                let id1 = groups[0][0].id.clone();
+                let id2 = groups[0][1].id.clone();
+                let unmounted_id2 = groups[0][3].id.clone();
+                host.runtime().update(|app, _| {
+                    shell::saved(app).change(|settings| {
+                        settings
+                            .device_labels
+                            .insert("volume:SAME-UUID-1234".into(), "Labeled Stick".into());
+                    });
+                    seed_for_test(app, groups);
+                });
+                (id1, id2, unmounted_id2)
+            };
+            idle(&mut host);
+
+            // No duplicate Rune sibling keys (#dup) and custom device_labels still apply via label_id.
+            let tree = host.tree();
+            assert!(
+                all(&tree, &|node| text(node, "key").contains("#dup")).is_empty(),
+                "device rows must not emit duplicate Rune keys"
+            );
+            assert_eq!(
+                text(
+                    keyed(&tree, &format!("sidebar-device-{id2}")).expect("row 2"),
+                    "name"
+                ),
+                "Labeled Stick"
+            );
+
+            // Clicking Row 2 opens usb2, not usb1.
+            click_key(&mut host, &format!("sidebar-device-{id2}"), false);
+            assert_eq!(host.app().browser.active_location(), Some(usb2.clone()));
+
+            // Clicking Eject on Row 2 targets clone2, not clone1.
+            click_key(&mut host, &format!("sidebar-device-{id2}-eject"), false);
+            assert_eq!(*events.borrow(), vec![("clone2".to_owned(), "release")]);
+
+            // Right-clicking Row 2 -> Properties inspects usb2, not usb1.
+            right_click_and_pick_properties(&mut host, &format!("sidebar-device-{id2}"));
+            assert_eq!(properties::shown_location(host.app()), Some(&usb2));
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            // Clicking and ejecting the second unmounted duplicate-UUID row routes to unmounted2.
+            events.borrow_mut().clear();
+            click_key(&mut host, &format!("sidebar-device-{unmounted_id2}"), false);
+            click_key(
+                &mut host,
+                &format!("sidebar-device-{unmounted_id2}-eject"),
+                false,
+            );
+            assert_eq!(
+                *events.borrow(),
+                vec![
+                    ("unmounted2".to_owned(), "mount"),
+                    ("unmounted2".to_owned(), "release"),
+                ]
+            );
+
+            // A pending release for clone2 marks only Row 2 pending, leaving Row 1 untouched.
+            push_pending_for_test(
+                ReleaseKey {
+                    unix_device: None,
+                    uuid: Some("SAME-UUID-1234".into()),
+                    mount_root: Some(dir2),
+                    display_name: "Labeled Stick".into(),
+                },
+                ReleaseKind::Eject,
+            );
+            host.runtime().update(|app, _| super::redress(app));
+            idle(&mut host);
+            let shown = host.app().sidebar.devices.shown();
+            assert!(
+                !shown
+                    .iter()
+                    .find(|d| d.id == id1)
+                    .expect("shown row 1")
+                    .pending
+            );
+            assert!(
+                shown
+                    .iter()
+                    .find(|d| d.id == id2)
+                    .expect("shown row 2")
+                    .pending
+            );
+
+            clear_pending_for_test();
+        },
+    );
+}
+
+fn right_click_and_pick_properties(host: &mut crate::host::offscreen::Offscreen, row_key: &str) {
+    click_key(host, row_key, true);
+    assert!(host.run_until(PATIENCE, |h| {
+        keyed(&h.tree(), "sidebar-menu-menu").is_some()
+    }));
+    let props_key = all(&host.tree(), &|node| {
+        text(node, "key").starts_with("sidebar-menu-item") && text(node, "name") == "Properties"
+    })
+    .into_iter()
+    .next()
+    .map(|node| text(node, "key"))
+    .expect("Properties menu item key");
+    click_key(host, &props_key, false);
 }
