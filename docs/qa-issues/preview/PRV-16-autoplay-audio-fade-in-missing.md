@@ -1,7 +1,7 @@
 ---
 id: PRV-16
 title: "Autoplay audio fade-in (1 s video / 0.5 s audio) is missing"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -48,3 +48,13 @@ In `main`, autoplaying an unmuted video or audio clip of at least 10 seconds smo
 2. Arm the ramp (1.0 s for video, 0.5 s for audio) only when autoplay starts an unmuted clip whose known duration is `>= 10 s`, updating `AudioOutput` effective gain smoothly during `advance()` while keeping the UI volume slider displaying the target volume.
 3. Cancel the ramp immediately (snapping to target gain) on manual seek, manual pause/play, or explicit volume/mute edits.
 4. Add unit tests verifying effective output gain across `[0.0, 1.0]` s for video and `[0.0, 0.5]` s for audio, plus bypass on `< 10 s` clips, manual Play, and manual seek/volume change.
+
+## Resolution
+
+Ported `main`'s autoplay audio ease-in envelope (`crates/strata-app/src/preview/media/ease_in.rs`) and integrated it into `Stream` and `MediaViewer` (`crates/strata-app/src/preview/media/{stream.rs,mod.rs}`):
+
+- Arms a squared-smoothstep gain ramp (`1.0 s` for video, `0.5 s` for audio) only when autoplay starts an unmuted clip (skipping manual Play, muted playback, animations, handoffs, and continuous next/previous stepping).
+- Settles the armed ramp on `Event::Prepared` before opening `AudioOutput`, bypassing clips with known duration `< 10 s` or no audio track while keeping `>= 10 s` and unknown-duration clips silent until playback begins.
+- Drives effective `AudioOutput` gain smoothly during `Stream::advance()` without altering `MediaState` slider volume or saved preferences.
+- Immediately cancels the ramp and snaps output gain to target volume on manual seek, manual pause/play, local or cross-window volume/mute edits, and stalled-playback recovery restarts.
+- Added unit and integration tests in `ease_in/tests.rs`, `stream/tests.rs`, and `preview/tests/media_audio_sync.rs`.

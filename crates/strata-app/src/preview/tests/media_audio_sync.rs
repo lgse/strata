@@ -44,6 +44,23 @@ fn audio_levels(host: &Offscreen) -> Option<(f32, bool)> {
     }
 }
 
+fn is_easing_in(host: &Offscreen) -> bool {
+    match &host.app().preview.viewer {
+        Viewer::Media(media) => media.is_easing_in(),
+        _ => false,
+    }
+}
+
+fn long_video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: true,
+        duration_us: 15_000_000,
+        start_tick,
+    })
+}
+
 fn video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
     fixtures::stream(Header {
         width: 16,
@@ -329,6 +346,76 @@ fn opening_media_viewer_and_parked_tab_inherit_sibling_audio_changes() {
             assert_audio_state(&second, 0.7, false, "window 2 parked tab synced audio");
             assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("70%"));
             assert_no_writeback(&mut first, expected_commits, "after parked tab reload");
+        },
+    );
+}
+
+#[test]
+fn sibling_window_audio_sync_cancels_active_autoplay_ease_in() {
+    in_own_process(
+        &format!(
+            "{MODULE}::media_audio_sync::sibling_window_audio_sync_cancels_active_autoplay_ease_in"
+        ),
+        &[],
+        || {
+            START_DECODER.set(Some(long_video_with_sound));
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+
+            first.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|prefs| {
+                    prefs.preview_autoplay = true;
+                    prefs.preview_volume = 0.8;
+                    prefs.preview_muted = false;
+                });
+            });
+            while second.turn() {}
+
+            let (_p1, _f1) = open_media(&mut first, "lead.mp4", "video/mp4");
+            let (_p2, _f2) = open_media(&mut second, "follow.mp4", "video/mp4");
+            assert!(
+                second.run_until(PATIENCE, |host| {
+                    state(host).is_some_and(|s| s.playing()) && audio_levels(host).is_some()
+                }),
+                "window 2 autoplays long video"
+            );
+            assert!(is_easing_in(&second), "window 2 starts easing in");
+            assert!(
+                audio_levels(&second).expect("window 2 audio").0 < 0.2,
+                "window 2 output gain starts below target"
+            );
+            assert!(
+                (state(&second).expect("window 2 state").volume() - 0.8).abs() < 1e-4,
+                "window 2 slider stays at target volume"
+            );
+
+            // An unrelated preference change from Window 1 preserves Window 2's active ramp.
+            first.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app)
+                    .change(|prefs| prefs.preview_text_wrap = !prefs.preview_text_wrap);
+            });
+            second.step_virtual(0.05);
+            assert!(
+                is_easing_in(&second),
+                "non-audio preference sync must not cancel active ease-in"
+            );
+
+            // A cross-window volume edit from Window 1 cancels Window 2's ramp and snaps immediately.
+            let commits_before = commit_count(&mut first);
+            press(&mut first, Key::Down, ctrl_alt());
+            let expected_commits = commits_before + 1;
+            second.turn();
+            assert!(
+                !is_easing_in(&second),
+                "cross-window volume edit cancels ease-in"
+            );
+            assert_audio_state(&second, 0.7, false, "window 2 snapped to synced volume");
+            assert_no_writeback(
+                &mut first,
+                expected_commits,
+                "after cross-window ease-in cancel",
+            );
         },
     );
 }

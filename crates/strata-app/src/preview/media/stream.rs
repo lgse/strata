@@ -18,7 +18,11 @@ use strata_preview::{
     sandbox::media::{Event, Session, is_busy_error},
 };
 
-use super::{history::PcmHistory, positions};
+use super::{
+    ease_in::{self, EaseIn},
+    history::PcmHistory,
+    positions,
+};
 use crate::{App, slots::Later};
 
 pub(super) const PRESENTATION_QUEUE: usize = 3;
@@ -219,6 +223,7 @@ pub(super) struct Stream {
     held_room: usize,
     volume: f32,
     muted: bool,
+    ease_in: EaseIn,
     first_frame: bool,
     /// Decoded frames received in the current session generation.
     decoded_frames: u32,
@@ -276,6 +281,7 @@ impl Stream {
             held_room: 0,
             volume: 1.0,
             muted: false,
+            ease_in: EaseIn::default(),
             first_frame: false,
             decoded_frames: 0,
             seeking: false,
@@ -337,6 +343,45 @@ impl Stream {
         }
     }
 
+    fn effective_volume(&self) -> f32 {
+        (self.volume * self.ease_in.fade()).clamp(0.0, 1.0)
+    }
+
+    fn apply_audio_volume(&self) {
+        if let Some(audio) = &self.audio {
+            audio.set_volume(self.effective_volume());
+        }
+    }
+
+    /// Arms a silent autoplay ramp for unmuted playback; settled once the header arrives.
+    pub(super) fn arm_ease_in(&mut self, ramp: Duration) {
+        if self.muted {
+            return;
+        }
+        self.ease_in.arm(ramp);
+        self.apply_audio_volume();
+    }
+
+    /// Cancels any active autoplay ramp and snaps audio output immediately to target gain.
+    pub(super) fn end_ease_in(&mut self) {
+        if self.ease_in.cancel() {
+            self.apply_audio_volume();
+        }
+    }
+
+    fn start_ease_in(&mut self) {
+        self.ease_in.start(self.now);
+    }
+
+    fn advance_ease_in(&mut self, tx: &mut Tx) {
+        if self.ease_in.advance(self.now) {
+            self.apply_audio_volume();
+        }
+        if self.ease_in.is_rising() {
+            tx.wake_after(ease_in::STEP);
+        }
+    }
+
     /// Applies linear output volume (`0.0..=1.0`) and mute immediately to live audio.
     /// Returns `true` when the target volume or mute state changed.
     pub(super) fn set_audio(&mut self, volume: f32, muted: bool) -> bool {
@@ -348,9 +393,12 @@ impl Stream {
         let changed = self.volume != volume || self.muted != muted;
         self.volume = volume;
         self.muted = muted;
-        if changed && let Some(audio) = &self.audio {
-            audio.set_volume(volume);
-            audio.set_muted(muted);
+        if changed {
+            self.ease_in.cancel();
+            if let Some(audio) = &self.audio {
+                audio.set_volume(self.effective_volume());
+                audio.set_muted(muted);
+            }
         }
         changed
     }
@@ -360,6 +408,11 @@ impl Stream {
         self.audio
             .as_ref()
             .map(|audio| (audio.volume(), audio.muted()))
+    }
+
+    #[cfg(test)]
+    pub(in crate::preview) fn is_easing_in(&self) -> bool {
+        self.ease_in.is_active()
     }
 
     pub(super) fn error(&self) -> Option<&str> {
@@ -444,6 +497,7 @@ impl Stream {
         }
         if let Some(audio) = &self.audio {
             audio.play();
+            self.start_ease_in();
         } else {
             self.anchor = Some((self.now, self.position_us));
         }
@@ -451,6 +505,7 @@ impl Stream {
 
     pub(super) fn pause(&mut self, now: f64) {
         self.now = now;
+        self.end_ease_in();
         self.capture_progress(true);
         self.playing = false;
         self.anchor = None;
@@ -488,6 +543,7 @@ impl Stream {
         if self.has_fatal_error() {
             return;
         }
+        self.end_ease_in();
         self.error = None;
         self.ended = false;
         self.dormant = false;
@@ -577,6 +633,8 @@ impl Stream {
         self.flush_room();
         if ended {
             self.finish();
+        } else {
+            self.advance_ease_in(tx);
         }
         shown
     }
@@ -770,6 +828,8 @@ impl Stream {
             position_us = position,
             "restarting stalled media playback"
         );
+        // Stalled-playback recovery resumes mid-clip and must never re-arm or linger on ease-in.
+        self.end_ease_in();
         // Drop the audio output so a wedged sink is reopened cleanly on recovery.
         if let Some(audio) = self.audio.take() {
             audio.pause();
@@ -801,6 +861,7 @@ impl Stream {
             self.restart_at(position);
             return;
         }
+        let _ = self.ease_in.settle(header.audio, self.duration_us());
         self.ensure_audio(header);
     }
 
@@ -817,17 +878,18 @@ impl Stream {
             self.audio = None;
             return;
         }
+        let volume = self.effective_volume();
         if let Some(audio) = &self.audio {
             if !matches!(audio.state(), AudioOutputState::DeviceLost(_)) {
                 audio.pause();
                 audio.flush();
-                audio.set_volume(self.volume);
+                audio.set_volume(volume);
                 audio.set_muted(self.muted);
                 return;
             }
             self.audio = None;
         }
-        match open_audio_output(self.volume, self.muted) {
+        match open_audio_output(volume, self.muted) {
             Ok(output) => self.audio = Some(output),
             Err(error) => {
                 tracing::warn!(%error, "unable to open PCM audio output; using silent clock");
@@ -852,6 +914,7 @@ impl Stream {
     }
 
     fn degrade_to_silent_clock(&mut self) {
+        self.ease_in.cancel();
         self.capture_progress(false);
         self.audio = None;
         self.audio_heard_us = 0;
@@ -898,6 +961,7 @@ impl Stream {
         if self.playing {
             if let Some(audio) = &self.audio {
                 audio.play();
+                self.start_ease_in();
             } else {
                 self.anchor = Some((self.now, self.position_us));
             }
@@ -1116,6 +1180,7 @@ impl Stream {
             self.restart_at(0);
             return;
         }
+        self.ease_in.cancel();
         self.pump = None;
         self.stopping = None;
         self.audio = None;
@@ -1137,6 +1202,7 @@ impl Stream {
 
     fn fail(&mut self, error: String) {
         tracing::debug!(error, "sandboxed media preview failed");
+        self.ease_in.cancel();
         self.pump = None;
         self.stopping = None;
         self.audio = None;
