@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-32
 title: "Thumbnail-size shortcuts (Ctrl+Alt+±/0, Ctrl+Shift+wheel, 10xer ±) never show the 'Thumbnail size: Npx' dock notice"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -58,3 +58,9 @@ In `main` (`lgse/strata#1721`), every thumbnail-size step or reset triggered via
   ```
   (Note: popover slider drags go through `pane_header::thumbnail_size::slid`, not `icons/size.rs::resized`, so popover drags naturally stay silent.)
 - Add assertions in `crates/strata-app/src/icons/size/tests.rs` verifying stepping, clamping at 32/256, and resetting emit `"Thumbnail size: Npx"` while popover slider changes do not.
+
+## Resolution
+
+- Emitted `Notice::new(rust_i18n::t!("Thumbnail size: %{size}px", size = stored(size)).into_owned()).status().shown_for(1.2)` via `crate::transfer::show_notice` from `crates/strata-app/src/icons/size.rs::resized`, covering `Ctrl+Alt+±/0`, 10xer `±`/`=`, and `Ctrl+Shift+wheel` (including clamping at 32 px and 256 px) while leaving popover slider drags, popover actions, and preference updates silent.
+- Restored the `"Thumbnail size: %{size}px"` catalog entry across all 13 `data/locales/messages/*.json` files from `main`.
+- Added behavioral offscreen regression tests in `crates/strata-app/src/icons/size/tests.rs` covering shortcuts, clamping, `Ctrl+Shift+wheel`, 10xer keys, 1.2 s auto-dismiss, and popover slider silence.

@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "将对 %{value2} 运行“%{value1}”。",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "已保存此卷的密码。锁定后将清除该密码，下次解锁时需要重新输入。",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "凭据未通过验证。请检查以下信息后重试：%{value1}。",
+  "Thumbnail size: %{size}px": "缩略图大小：%{size}px",
   "Timed out looking up the original location": "查找原位置超时",
   "Toggle 10xer mode": "开启/关闭 10xer 模式",
   "Toggle folder peek for the focused directory": "显示/隐藏光标所在文件夹的速览",

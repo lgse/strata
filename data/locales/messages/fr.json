@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Cette commande exécute « %{value1} » sur %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "Le mot de passe de ce volume est enregistré. Le verrouillage l’oubliera et vous devrez le saisir à nouveau pour déverrouiller.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "Ces identifiants n’ont pas été acceptés. Vérifiez %{value1} et réessayez.",
+  "Thumbnail size: %{size}px": "Taille des miniatures : %{size} px",
   "Timed out looking up the original location": "Le délai de recherche de l’emplacement d’origine a expiré",
   "Toggle 10xer mode": "Activer ou désactiver le mode 10xer",
   "Toggle folder peek for the focused directory": "Activer ou désactiver l’aperçu du dossier actif",

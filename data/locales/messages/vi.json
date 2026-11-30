@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Thao tác này chạy “%{value1}” trên %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "Mật khẩu của phân vùng này đã được lưu. Khi khóa, mật khẩu sẽ bị quên và bạn cần nhập lại để mở khóa.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "Thông tin xác thực đó không được chấp nhận. Hãy kiểm tra %{value1} và thử lại.",
+  "Thumbnail size: %{size}px": "Kích thước ảnh thu nhỏ: %{size} px",
   "Timed out looking up the original location": "Hết thời gian khi tìm vị trí ban đầu",
   "Toggle 10xer mode": "Bật/tắt chế độ 10xer",
   "Toggle folder peek for the focused directory": "Bật/tắt xem nhanh thư mục cho thư mục đang được chọn",

@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "%{value2}에서 “%{value1}”을(를) 실행합니다.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "이 볼륨의 비밀번호가 저장되어 있습니다. 잠그면 저장된 비밀번호가 지워지며, 잠금을 해제하려면 다시 입력해야 합니다.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "인증 정보가 승인되지 않았습니다. %{value1}을(를) 확인하고 다시 시도하세요.",
+  "Thumbnail size: %{size}px": "썸네일 크기: %{size}px",
   "Timed out looking up the original location": "원래 위치를 찾는 중 시간이 초과되었습니다",
   "Toggle 10xer mode": "10xer 모드 전환",
   "Toggle folder peek for the focused directory": "포커스된 디렉터리의 폴더 엿보기 전환",

@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "Действие «%{value1}» будет выполнено для %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "Пароль этого тома сохранён. При блокировке он будет забыт, и для разблокировки его нужно будет ввести снова.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "Эти учётные данные не приняты. Проверьте %{value1} и повторите попытку.",
+  "Thumbnail size: %{size}px": "Размер миниатюр: %{size} пикс.",
   "Timed out looking up the original location": "Истекло время поиска исходного расположения",
   "Toggle 10xer mode": "Переключить режим 10xer",
   "Toggle folder peek for the focused directory": "Переключить быстрый просмотр папки для каталога в фокусе",

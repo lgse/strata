@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "%{value2}で「%{value1}」を実行します。",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "このボリュームのパスワードは保存されています。ロックすると破棄され、ロック解除するには再入力が必要になります。",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "認証情報が受け入れられませんでした。%{value1}を確認して再試行してください。",
+  "Thumbnail size: %{size}px": "サムネイルサイズ: %{size}px",
   "Timed out looking up the original location": "元の場所の検索がタイムアウトしました",
   "Toggle 10xer mode": "10xer モードを切り替え",
   "Toggle folder peek for the focused directory": "フォーカス中のディレクトリのフォルダープレビューを切り替え",

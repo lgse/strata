@@ -847,6 +847,7 @@
   "This runs “%{value1}” on %{value2}.": "This runs “%{value1}” on %{value2}.",
   "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.": "This volume’s password is saved. Locking will forget it, and you’ll need to enter it again to unlock.",
   "Those credentials weren’t accepted. Check %{value1} and try again.": "Those credentials weren’t accepted. Check %{value1} and try again.",
+  "Thumbnail size: %{size}px": "Thumbnail size: %{size}px",
   "Timed out looking up the original location": "Timed out looking up the original location",
   "Toggle 10xer mode": "Toggle 10xer mode",
   "Toggle folder peek for the focused directory": "Toggle folder peek for the focused directory",
