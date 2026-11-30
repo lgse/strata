@@ -11,7 +11,8 @@ use super::{
     SYSTEM_THEME_PAIRS, SystemAppearance, paired_theme_id,
     system_appearance::{
         ColorScheme, PortalAvailability, PortalReadError, ReadStep, StartupMode,
-        classify_legacy_read, classify_read_one, parse_read_reply, parse_setting_changed,
+        classify_legacy_read, classify_read_one, decode_reply_message, parse_read_reply,
+        parse_setting_changed,
     },
 };
 use crate::{
@@ -515,6 +516,83 @@ fn portal_read_classification_short_circuits_timeouts_and_unavailable_services()
             "missing key",
         ))),
         Err(PortalReadError::Unavailable)
+    );
+}
+
+fn portal_settings_call(method: &str, serial: u32) -> gio::DBusMessage {
+    let call = gio::DBusMessage::new_method_call(
+        Some("org.freedesktop.portal.Desktop"),
+        "/org/freedesktop/portal/desktop",
+        Some("org.freedesktop.portal.Settings"),
+        method,
+    );
+    call.set_serial(serial);
+    call
+}
+
+#[test]
+fn decode_reply_message_decodes_method_returns_and_dbus_errors_without_panicking() {
+    let read_one_call = portal_settings_call("ReadOne", 1);
+
+    let read_one_reply = read_one_call.new_method_reply();
+    read_one_reply.set_body(&(1_u32.to_variant(),).to_variant());
+    assert_eq!(
+        classify_read_one(decode_reply_message(Ok(read_one_reply))),
+        ReadStep::Done(Ok(ColorScheme::PreferDark))
+    );
+
+    let service_unknown = read_one_call.new_method_error_literal(
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "The name org.freedesktop.portal.Desktop was not provided by any .service files",
+    );
+    let err = decode_reply_message(Ok(service_unknown)).expect_err("ServiceUnknown is an error");
+    assert_eq!(
+        gio::DBusError::remote_error(&err).as_deref(),
+        Some("org.freedesktop.DBus.Error.ServiceUnknown")
+    );
+    assert_eq!(
+        classify_read_one(Err(err)),
+        ReadStep::Done(Err(PortalReadError::Unavailable))
+    );
+
+    let unknown_method = read_one_call.new_method_error_literal(
+        "org.freedesktop.DBus.Error.UnknownMethod",
+        "No such method 'ReadOne'",
+    );
+    assert_eq!(
+        classify_read_one(decode_reply_message(Ok(unknown_method))),
+        ReadStep::TryLegacyRead
+    );
+
+    let legacy_reply = portal_settings_call("Read", 2).new_method_reply();
+    legacy_reply.set_body(&(2_u32.to_variant().to_variant(),).to_variant());
+    assert_eq!(
+        classify_legacy_read(decode_reply_message(Ok(legacy_reply))),
+        Ok(ColorScheme::PreferLight)
+    );
+
+    let no_reply = read_one_call.new_method_error_literal(
+        "org.freedesktop.DBus.Error.NoReply",
+        "Did not receive a reply",
+    );
+    assert_eq!(
+        classify_read_one(decode_reply_message(Ok(no_reply))),
+        ReadStep::Done(Err(PortalReadError::TimedOut))
+    );
+
+    let malformed_error = gio::DBusMessage::new();
+    malformed_error.set_message_type(gio::DBusMessageType::Error);
+    let malformed =
+        decode_reply_message(Ok(malformed_error)).expect_err("unnamed error must decode as Err");
+    assert_eq!(
+        classify_legacy_read(Err(malformed)),
+        Err(PortalReadError::Unavailable)
+    );
+
+    let io_timeout = glib::Error::new(gio::IOErrorEnum::TimedOut, "timed out");
+    assert_eq!(
+        classify_read_one(decode_reply_message(Err(io_timeout))),
+        ReadStep::Done(Err(PortalReadError::TimedOut))
     );
 }
 
