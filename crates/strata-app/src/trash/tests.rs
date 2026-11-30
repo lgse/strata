@@ -686,3 +686,282 @@ fn a_trash_that_cannot_be_read_says_so() {
         },
     );
 }
+
+struct DirectoryWalkGuard;
+
+impl DirectoryWalkGuard {
+    fn hold() -> Self {
+        super::sizes::reset_test_directory_walks();
+        super::sizes::hold_test_directory_walks(true);
+        Self
+    }
+}
+
+impl Drop for DirectoryWalkGuard {
+    fn drop(&mut self) {
+        super::sizes::hold_test_directory_walks(false);
+        super::sizes::reset_test_directory_walks();
+    }
+}
+
+fn open_dir_and_wait(host: &mut Offscreen, path: &std::path::Path, expected_count: usize) {
+    host.app().open(Location::local(path));
+    let listed = host.run_until(PATIENCE, |host| {
+        host.app()
+            .browser()
+            .column_entry_counts(0)
+            .is_some_and(|counts| counts.total == expected_count)
+    });
+    assert!(listed, "folder listing reached {expected_count} entries");
+    while host.turn() {}
+}
+
+fn listed_entry(host: &Offscreen, name: &str) -> strata_core::model::FileEntry {
+    host.app()
+        .browser()
+        .entries_named(&std::collections::HashSet::from([name.to_owned()]))
+        .pop()
+        .unwrap_or_else(|| panic!("expected listed entry {name:?}"))
+}
+
+fn symlink_size_label(path: &std::path::Path) -> String {
+    let len = std::fs::symlink_metadata(path)
+        .expect("symlink metadata")
+        .len();
+    super::sizes::size_text(&strata_core::model::MetadataValue::Known(len))
+}
+
+#[test]
+fn trash_confirmation_sizes_visible_file_symlinks_without_walking_directories() {
+    hosted(
+        MODULE,
+        "trash_confirmation_sizes_visible_file_symlinks_without_walking_directories",
+        |mut host| {
+            let _guard = DirectoryWalkGuard::hold();
+            let folder = tempfile::tempdir().expect("tempdir");
+            let target = folder.path().join("target.txt");
+            let link = folder.path().join("link.txt");
+            let sub_dir = folder.path().join("sub_dir");
+            std::fs::write(&target, vec![b'a'; 4096]).expect("target");
+            std::os::unix::fs::symlink("target.txt", &link).expect("symlink");
+            std::fs::create_dir(&sub_dir).expect("sub_dir");
+            std::fs::write(sub_dir.join("nested.bin"), vec![b'b'; 2048]).expect("nested");
+
+            open_dir_and_wait(&mut host, folder.path(), 3);
+            let dir_entry = listed_entry(&host, "sub_dir");
+            let link_entry = listed_entry(&host, "link.txt");
+            let target_entry = listed_entry(&host, "target.txt");
+            assert_eq!(dir_entry.kind, strata_core::model::EntryKind::Directory);
+            assert_eq!(
+                link_entry.kind,
+                strata_core::model::EntryKind::FileSymbolicLink
+            );
+
+            let expected_link_size = symlink_size_label(&link);
+            // Put the directory before the symlink so any directory walk would both
+            // increment the counter and block on the hold gate before reaching the link.
+            let selection = vec![dir_entry, link_entry.clone()];
+            host.runtime().update(move |app: &mut App, _| {
+                super::show(app, selection, super::Kind::Trash);
+                let confirm = app.trash.confirm.as_ref().expect("confirm");
+                assert!(!confirm.sizing);
+                assert_eq!(confirm.subtitle, "2 items");
+                assert_eq!(confirm.metadata, vec!["Folder", "—"]);
+            });
+
+            let resolved = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .trash
+                    .confirm
+                    .as_ref()
+                    .is_some_and(|confirm| confirm.metadata.get(1) == Some(&expected_link_size))
+            });
+            assert!(
+                resolved,
+                "Kind::Trash should resolve visible file symlink size without walking directories"
+            );
+            assert_eq!(
+                super::sizes::test_directory_walks(),
+                0,
+                "Kind::Trash must never walk selected directories"
+            );
+            let confirm = host.app().trash.confirm.as_ref().expect("confirm");
+            assert_eq!(confirm.subtitle, "2 items");
+            assert!(!confirm.sizing);
+
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_no_dialog(&mut host);
+
+            // A file symlink past MAX_ROWS does not start a background size task for Kind::Trash.
+            let mut hidden_link_selection = vec![target_entry; super::dialog::MAX_ROWS];
+            hidden_link_selection.push(link_entry);
+            host.runtime().update(move |app: &mut App, _| {
+                super::show(app, hidden_link_selection, super::Kind::Trash);
+                assert!(
+                    app.trash.sizing.is_none(),
+                    "Kind::Trash with only hidden symlinks past MAX_ROWS should not spawn sizing"
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn permanent_delete_streams_symlink_size_before_directory_walk_finishes() {
+    hosted(
+        MODULE,
+        "permanent_delete_streams_symlink_size_before_directory_walk_finishes",
+        |mut host| {
+            let _guard = DirectoryWalkGuard::hold();
+            let folder = tempfile::tempdir().expect("tempdir");
+            let target = folder.path().join("target.txt");
+            let link = folder.path().join("link.txt");
+            let sub_dir = folder.path().join("sub_dir");
+            std::fs::write(&target, vec![b'a'; 4096]).expect("target");
+            std::os::unix::fs::symlink("target.txt", &link).expect("symlink");
+            std::fs::create_dir(&sub_dir).expect("sub_dir");
+            std::fs::write(sub_dir.join("nested.bin"), vec![b'b'; 2048]).expect("nested");
+
+            open_dir_and_wait(&mut host, folder.path(), 3);
+            let link_entry = listed_entry(&host, "link.txt");
+            let dir_entry = listed_entry(&host, "sub_dir");
+            let expected_link_size = symlink_size_label(&link);
+            let link_len = std::fs::symlink_metadata(&link).expect("symlink").len();
+            let expected_total_size = strata_core::i18n::file_size(link_len.saturating_add(2048));
+
+            for kind in [super::Kind::Permanent, super::Kind::TrashUnavailable] {
+                super::sizes::reset_test_directory_walks();
+                super::sizes::hold_test_directory_walks(true);
+                let selection = vec![link_entry.clone(), dir_entry.clone()];
+                host.runtime().update(move |app: &mut App, _| {
+                    super::show(app, selection, kind);
+                });
+
+                // Symlink metadata must publish while the directory walk is still paused.
+                let streamed = host.run_until(PATIENCE, |host| {
+                    super::sizes::test_directory_walks() == 1
+                        && host.app().trash.confirm.as_ref().is_some_and(|confirm| {
+                            confirm.metadata.first() == Some(&expected_link_size)
+                        })
+                });
+                assert!(
+                    streamed,
+                    "{kind:?}: symlink size must publish before directory walk finishes"
+                );
+                {
+                    let confirm = host.app().trash.confirm.as_ref().expect("confirm");
+                    assert!(
+                        confirm.sizing,
+                        "{kind:?}: sizing must still be in progress while directory walk is held"
+                    );
+                    assert_eq!(confirm.subtitle, "2 items");
+                }
+
+                super::sizes::hold_test_directory_walks(false);
+                let finished = host.run_until(PATIENCE, |host| {
+                    host.app()
+                        .trash
+                        .confirm
+                        .as_ref()
+                        .is_some_and(|confirm| !confirm.sizing)
+                });
+                assert!(finished, "{kind:?}: permanent delete sizing should finish");
+                let confirm = host.app().trash.confirm.as_ref().expect("confirm");
+                assert_eq!(confirm.metadata.first(), Some(&expected_link_size));
+                assert!(
+                    confirm.subtitle.contains("2 items")
+                        && confirm.subtitle.contains(&expected_total_size)
+                        && confirm.subtitle.contains("will be permanently deleted"),
+                    "{kind:?}: unexpected permanent delete subtitle {:?}",
+                    confirm.subtitle
+                );
+                assert_eq!(super::sizes::test_directory_walks(), 1);
+
+                key(&mut host, Key::Escape, Mods::default());
+                wait_for_no_dialog(&mut host);
+            }
+        },
+    );
+}
+
+#[test]
+fn stale_confirmation_size_updates_are_discarded_after_close_and_reopen() {
+    hosted(
+        MODULE,
+        "stale_confirmation_size_updates_are_discarded_after_close_and_reopen",
+        |mut host| {
+            let _guard = DirectoryWalkGuard::hold();
+            let folder = tempfile::tempdir().expect("tempdir");
+            let target_a = folder.path().join("target_a.txt");
+            let link_a = folder.path().join("link_a.txt");
+            let dir_a = folder.path().join("dir_a");
+            let target_b = folder.path().join("longer_target_b.txt");
+            let link_b = folder.path().join("link_b.txt");
+            std::fs::write(&target_a, vec![b'a'; 1024]).expect("target_a");
+            std::os::unix::fs::symlink("target_a.txt", &link_a).expect("link_a");
+            std::fs::create_dir(&dir_a).expect("dir_a");
+            std::fs::write(dir_a.join("nested.bin"), vec![b'b'; 2048]).expect("nested");
+            std::fs::write(&target_b, vec![b'c'; 512]).expect("target_b");
+            std::os::unix::fs::symlink("longer_target_b.txt", &link_b).expect("link_b");
+
+            open_dir_and_wait(&mut host, folder.path(), 5);
+            let link_a_entry = listed_entry(&host, "link_a.txt");
+            let dir_a_entry = listed_entry(&host, "dir_a");
+            let link_b_entry = listed_entry(&host, "link_b.txt");
+            let expected_link_b_size = symlink_size_label(&link_b);
+
+            let first = vec![link_a_entry, dir_a_entry];
+            host.runtime().update(move |app: &mut App, _| {
+                super::show(app, first, super::Kind::Permanent);
+            });
+            let walking = host.run_until(PATIENCE, |_| super::sizes::test_directory_walks() == 1);
+            assert!(walking, "generation 1 directory walk started");
+
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_no_dialog(&mut host);
+
+            let second = vec![link_b_entry];
+            host.runtime().update(move |app: &mut App, _| {
+                super::show(app, second, super::Kind::Trash);
+                super::publish_link_size(
+                    &app.trash.later,
+                    1,
+                    0,
+                    &strata_core::model::MetadataValue::Known(999_999),
+                );
+            });
+            super::sizes::hold_test_directory_walks(false);
+
+            let resolved =
+                host.run_until(PATIENCE, |host| {
+                    host.app().trash.confirm.as_ref().is_some_and(|confirm| {
+                        confirm.metadata.first() == Some(&expected_link_b_size)
+                    })
+                });
+            assert!(resolved, "generation 2 link size resolved");
+            while host.turn() {}
+            {
+                let confirm = host.app().trash.confirm.as_ref().expect("confirm");
+                assert_eq!(confirm.generation, 2);
+                assert_eq!(confirm.metadata, vec![expected_link_b_size.clone()]);
+                assert_eq!(confirm.subtitle, "1 file");
+                assert!(!confirm.sizing);
+            }
+
+            // An update queued after the dialog closes is also ignored.
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_no_dialog(&mut host);
+            host.runtime().update(|app: &mut App, _| {
+                super::publish_link_size(
+                    &app.trash.later,
+                    2,
+                    0,
+                    &strata_core::model::MetadataValue::Known(888_888),
+                );
+            });
+            while host.turn() {}
+            let confirm = host.app().trash.confirm.as_ref().expect("closed confirm");
+            assert_eq!(confirm.metadata, vec![expected_link_b_size]);
+        },
+    );
+}

@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-12
 title: "size_in_background recursively walks directories for Kind::Trash confirmations and delays symlink sizing"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -49,3 +49,7 @@ When 10xer's `d` opens a `"Move N items to Trash?"` (`Kind::Trash`) confirmation
 2. When `kind == Kind::Trash`, stat only `entries.iter().take(MAX_ROWS)` entries where `entry.kind == EntryKind::FileSymbolicLink` without walking any directories (mirroring `main`'s `size_visible_file_links`).
 3. Publish each resolved file-symlink size incrementally via `later.then(...)` (checked against `confirm.generation`) in both `Kind::Trash` and permanent-delete paths so rows update immediately rather than waiting for directory walks to complete.
 4. Add a unit test in `crates/strata-app/src/trash/tests.rs` selecting a file symlink + directory under `Kind::Trash` confirming symlink size resolves without walking the directory.
+
+## Resolution
+
+Passed `Kind` into `size_in_background` (via `SizeRequest`) in `crates/strata-app/src/trash.rs` and added `sizes::size_visible_file_links` in `crates/strata-app/src/trash/sizes.rs`. `Kind::Trash` confirmations now stat only visible `FileSymbolicLink` entries up to `MAX_ROWS` without walking directories, and both `Kind::Trash` and permanent-delete paths publish each resolved symlink size incrementally via `later.then(...)` guarded by the active confirmation's open state and generation. Added behavioral regression tests in `crates/strata-app/src/trash/tests.rs`.
