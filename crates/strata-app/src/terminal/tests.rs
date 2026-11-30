@@ -514,3 +514,86 @@ fn after_yield_opens_under_location_and_skips_under_menu_tenxer_or_modal() {
         },
     );
 }
+
+fn set_tenxer_mode(host: &mut Offscreen, enabled: bool) {
+    host.runtime().update(|app: &mut App, _: &mut Tx| {
+        shell::saved(app).change(|settings| settings.tenxer_mode = enabled);
+        shell::live_keys(app).follow(shell::preferences(app));
+    });
+    while host.turn() {}
+}
+
+#[test]
+fn ctrl_alt_t_is_suppressed_in_tenxer_mode_while_actions_chord_and_default_mode_launch() {
+    let launcher_dir = tempfile::tempdir().expect("launcher dir");
+    let parent_log = launcher_dir.path().join("launches.log");
+    write_stub_launcher(launcher_dir.path(), &parent_log);
+    hosted_with_env(
+        "ctrl_alt_t_is_suppressed_in_tenxer_mode_while_actions_chord_and_default_mode_launch",
+        &[
+            ("PATH", launcher_dir.path().as_os_str()),
+            ("TERMINAL", OsStr::new("")),
+        ],
+        |mut host| {
+            let log = PathBuf::from(std::env::var_os("PATH").expect("PATH")).join("launches.log");
+            let folder = fixture();
+            open_and_list(&mut host, folder.path(), 5);
+            host.runtime().update(|_: &mut App, tx: &mut Tx| {
+                tx.focus(crate::columns::VIEW, true);
+            });
+            while host.turn() {}
+
+            set_tenxer_mode(&mut host, true);
+            press_ctrl_alt_t(&mut host);
+
+            // `; t` in 10xer mode opens the focused folder, proving the stub launcher runs while
+            // the earlier `Ctrl+Alt+T` did not launch the selected `archive` folder.
+            for ch in [";", "t"] {
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Text(ch.into()),
+                        mods: Mods::default(),
+                    },
+                );
+                while host.turn() {}
+            }
+            assert!(
+                host.run_until(PATIENCE, |_| !launches(&log).is_empty()),
+                "10xer `; t` chord launches terminal"
+            );
+            assert_eq!(
+                launches(&log)
+                    .iter()
+                    .map(|(dir, _)| dir.clone())
+                    .collect::<Vec<_>>(),
+                vec![folder.path().to_path_buf()],
+                "Ctrl+Alt+T must not launch in 10xer mode"
+            );
+
+            // Context-menu / explicit command launch still works in 10xer mode.
+            let pictures = folder.path().join("pictures");
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let dir_id = shell::id_of(app, &Location::local(&pictures));
+                assert_eq!(
+                    commands::run(app, "terminal", On::Row((0, dir_id)), tx),
+                    Outcome::Ran
+                );
+            });
+            assert!(
+                host.run_until(PATIENCE, |_| launches(&log).len() == 2),
+                "context-menu terminal command still launches in 10xer mode"
+            );
+            assert_eq!(launches(&log)[1].0, pictures);
+
+            // Leaving 10xer mode restores `Ctrl+Alt+T` for the selected folder.
+            set_tenxer_mode(&mut host, false);
+            press_ctrl_alt_t(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |_| launches(&log).len() == 3),
+                "Default mode Ctrl+Alt+T launches selected folder"
+            );
+            assert_eq!(launches(&log)[2].0, folder.path().join("archive"));
+        },
+    );
+}

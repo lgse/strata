@@ -1,7 +1,7 @@
 ---
 id: INT-10X-22
 title: "Ctrl+Alt+T (TERMINAL) still opens a terminal in 10xer mode (lgse/strata#1317); Ctrl+Shift+K popover leak (#1245) is fixed in Rune"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -55,3 +55,9 @@ Of the two known `main` 10xer key-isolation gaps tracked under this ID, live and
   - If `Ctrl+Alt+T` should be suppressed in 10xer mode: remove `, live in both` from `TERMINAL` in `crates/strata-desktop/src/keys/bindings/window.rs:92` and guard `Stage::FileCommands` in `crates/strata-app/src/terminal.rs:49-52` with `TERMINAL.in_map(Map::Default)` / `!shell::preferences(app).tenxer_mode`.
   - If `Ctrl+Alt+T` is intentionally live in both maps: remove the contradictory `!tenxer_mode` guard in `reaches_window_actions` (`terminal.rs:67`) and document it in F1 Shortcuts.
 - Add a unit test covering `Ctrl+Alt+T` in 10xer mode once the `#1317` policy is confirmed.
+
+## Resolution
+
+- Removed `, live in both` from `TERMINAL` (`default_only`) in `crates/strata-desktop/src/keys/bindings/window.rs` and dropped `TERMINAL` from `TENXER_PASSES` in `crates/strata-desktop/src/keys/conflicts.rs`, matching `docs/10xer-mode.md` (which replaces `Ctrl+Alt+T` with `; t`), `.no_tenxer_hint()` in `menus.rs`, and the F1 shortcut reference. Note: the original `main` known gap for both `Ctrl+Alt+T` and `Ctrl+Shift+K` over non-menu popovers was recorded in `lgse/strata#1576` (the earlier `#1317` / `#1245` citations in this ticket's header pointed to unrelated upstream issues).
+- Guarded `Stage::FileCommands` (alongside `Stage::AfterYield`) in `crates/strata-app/src/terminal.rs` with `TERMINAL.in_map(Map::Default)` and `!shell::preferences(app).tenxer_mode`, so `Ctrl+Alt+T` does not launch a terminal in 10xer mode while Default mode, 10xer `; t`, and context-menu terminal launches continue to work.
+- Updated `docs/keyboard-shortcuts.md` and added headless regression tests covering `Ctrl+Alt+T` suppression in 10xer mode (`terminal::tests`), `Ctrl+Shift+K` remaining blocked over `Holds::Popover` (`tenxer::keys::tests`, confirming the `#1245`/`#1576` popover isolation fix), Settings Keyboard map filtering (`settings_dialog::keyboard::tests`), and `conflicts::no_path(TERMINAL, Map::Tenxer)` (`settings::keymap_edits::tests`).

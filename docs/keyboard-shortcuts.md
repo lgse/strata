@@ -474,8 +474,7 @@ Search (**Ctrl+K**), jump to folder (**Ctrl+Shift+K**), open terminal
 (**Ctrl+Alt+T**), refresh (**F5**), and arrow scope (**Ctrl+\\**) are dispatched
 through `crates/strata-app/src/commands/` (and `crates/strata-app/src/window_keys.rs`)
 after modal and inline-edit guards.
-Each runs wherever the active map binds it (open terminal stays out of text
-fields in 10xer mode).
+Each runs wherever the active map binds it.
 
 ### Text fields
 

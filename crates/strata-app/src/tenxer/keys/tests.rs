@@ -1228,3 +1228,68 @@ fn tab_with_open_preview_focuses_header_from_listing_and_stays_inside_focused_pr
         },
     );
 }
+
+#[test]
+fn ctrl_shift_k_is_blocked_while_non_menu_popover_is_open() {
+    hosted(
+        MODULE,
+        "ctrl_shift_k_is_blocked_while_non_menu_popover_is_open",
+        |mut host| {
+            enable_tenxer(&mut host);
+            let (_root, _sub) = open_nested_folder(&mut host);
+            assert!(host.run_until(PATIENCE, |h| has_key(h, "header-appearance")));
+
+            let ctrl_shift = Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Mods::default()
+            };
+
+            // Open the non-menu Appearance popover (`Holds::Popover`).
+            focus_key(&mut host, "header-appearance");
+            tap(&mut host, Key::Enter, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| has_key(h, "appearance-columns")),
+                "appearance popover opened"
+            );
+            let mut holds = None;
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                holds = crate::commands::Situation::of(app, tx).holds();
+            });
+            assert_eq!(holds, Some(crate::commands::Holds::Popover));
+
+            // Ctrl+Shift+K over a non-menu popover must not open Jump to Folder in 10xer mode.
+            tap(&mut host, Key::Command('k'), ctrl_shift);
+            assert!(
+                !host.app().palette.state().is_open(),
+                "Ctrl+Shift+K must stay blocked over a popover in 10xer mode"
+            );
+            assert!(has_key(&host, "appearance-columns"));
+
+            // Also blocked over a popover in Default mode.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = false);
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            while host.turn() {}
+            tap(&mut host, Key::Command('k'), ctrl_shift);
+            assert!(
+                !host.app().palette.state().is_open(),
+                "Ctrl+Shift+K must stay blocked over a popover in Default mode"
+            );
+
+            // Closing the popover restores Ctrl+Shift+K in Default mode.
+            tap(&mut host, Key::Escape, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| !has_key(h, "appearance-columns")),
+                "Escape closed appearance popover"
+            );
+            tap(&mut host, Key::Command('k'), ctrl_shift);
+            assert!(
+                host.app().palette.state().is_open(),
+                "Ctrl+Shift+K opens Jump to Folder once the popover closes"
+            );
+        },
+    );
+}
