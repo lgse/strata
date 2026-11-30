@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-01
 title: "Preview Find bar collapses text input to 0 px width and pushes buttons off-screen at text_size=24 in a 300 px drawer"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass2
@@ -72,3 +72,7 @@ At `text_size=24` inside a 300 px minimum-width preview drawer (and severely deg
 1. In `crates/strata-components/src/preview_drawer/find.rs:97-122`, detect tight drawer widths (or make `preview-find-bar` a responsive two-row layout when available width cannot fit `min_field_width + status + 3 * button_width`): place `field` + `Close find` on row 1, and `status` + `Previous`/`Next` on row 2 (or compact the status label to `1/94,466` when tight), guaranteeing a usable minimum width for `text-input#input` and keeping every button inside the drawer bounds.
 2. Optionally scale minimum preview drawer width modestly with `look` text scale (coordinated with `QA2-PRV-03`).
 3. Add a component / `--qa` regression test at `text_size=24` and `300 px` drawer width asserting `text-input#input` width >= `80 px` and every Find bar child lies strictly inside `preview-find-bar`'s bounding box.
+
+## Resolution
+
+Updated `crates/strata-components/src/preview_drawer/find.rs` (receiving `solved.pane` from `crates/strata-components/src/preview_drawer/mod.rs`) to measure the required single-row width (scaled minimum field width, measured match status/partial indicator, and action buttons) against the drawer pane width. When the single row would cramp the query field or overflow the drawer, `preview-find-bar` switches to a two-row layout with the query input and `Close find` on row 1 and the truncating match status/partial indicator plus `Previous match`/`Next match` on row 2 while preserving `preview-find-field`'s element path so typing keeps focus across layout transitions. Added offscreen Rune regression tests in `crates/strata-components/src/preview_drawer/tests.rs`.
