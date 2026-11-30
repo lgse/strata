@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use rune::{El, Tx};
 use strata_components::{
@@ -34,6 +34,18 @@ mod tests;
 /// The palette's key: its dialog is `palette-dialog`, its field `palette-field`.
 const KEY: &str = "palette";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CloseFocus {
+    #[default]
+    Idle,
+    Open,
+    /// Closed before the commit ran `sync_modals`; restore the view if focus landed on `None`.
+    AwaitingReturn {
+        after_build: u64,
+        ring: bool,
+    },
+}
+
 pub(crate) struct Palette {
     state: PaletteState,
     session: Session,
@@ -50,6 +62,11 @@ pub(crate) struct Palette {
     history: Rc<NavigationHistory>,
     /// This tab's columns whose folders have not finished listing ([`visits`]).
     visits: visits::Visits,
+    /// Commit counter incremented in [`build`], so close focus checks wait until `sync_modals` runs.
+    builds: Cell<u64>,
+    last_open_build: Cell<u64>,
+    /// Tracks dismissal so closing after an unmounted opener restores the active file view.
+    close_focus: CloseFocus,
 }
 
 #[cfg(test)]
@@ -73,6 +90,9 @@ impl Part for Palette {
             later: setup.later.clone(),
             history: NavigationHistory::shared(),
             visits: visits::Visits::default(),
+            builds: Cell::new(0),
+            last_open_build: Cell::new(0),
+            close_focus: CloseFocus::Idle,
         }
     }
 
@@ -87,11 +107,12 @@ impl Part for Palette {
         }))
     }
 
-    fn poll(app: &mut App, _clock: f64, _tx: &mut Tx) -> bool {
-        if app.palette.state.is_open() {
+    fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
+        let open = app.palette.state.is_open();
+        if open {
             app.palette.state.tick();
         }
-        false
+        restore_after_close(app, open, tx)
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -141,6 +162,11 @@ fn outside_menu(_: &App, at: &Situation) -> bool {
 
 /// The palette, while open, over every other dialog.
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+    let build_id = app.palette.builds.get().wrapping_add(1);
+    app.palette.builds.set(build_id);
+    if app.palette.state.is_open() {
+        app.palette.last_open_build.set(build_id);
+    }
     let mut palette = SearchPalette::new(
         KEY,
         |app: &App| &app.palette.state,
@@ -165,6 +191,7 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         if app.chooser.is_confined() {
             return Outcome::Declined;
         }
+        leave_location_edit(app, tx);
         app.palette.roots = roots::global_search_roots();
     }
     let mode = search::mode(&app.palette.roots);
@@ -177,9 +204,62 @@ fn toggle_jump(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     if app.palette.menu.is_open() {
         return Outcome::Ran;
     }
+    if !app.palette.state.is_open() {
+        leave_location_edit(app, tx);
+    }
     let polled = app.palette.state.toggle(jump::mode());
     route(app, polled, tx);
     Outcome::Ran
+}
+
+fn leave_location_edit(app: &mut App, tx: &mut Tx) {
+    if !app.location.is_editing() {
+        return;
+    }
+    crate::location::end_edit(app, tx);
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn restore_after_close(app: &mut App, open: bool, tx: &mut Tx) -> bool {
+    if open {
+        app.palette.close_focus = CloseFocus::Open;
+        return false;
+    }
+    let current_build = app.palette.builds.get();
+    match app.palette.close_focus {
+        CloseFocus::Idle => false,
+        CloseFocus::Open => {
+            let ring = tx.focus_visible() || tx.by_keys();
+            if current_build != app.palette.last_open_build.get() {
+                app.palette.close_focus = CloseFocus::Idle;
+                return tx.focused().is_none() && focus_view(app, ring, tx);
+            }
+            app.palette.close_focus = CloseFocus::AwaitingReturn {
+                after_build: current_build,
+                ring,
+            };
+            tx.wake_after(std::time::Duration::ZERO);
+            false
+        }
+        CloseFocus::AwaitingReturn { after_build, ring } => {
+            if current_build == after_build {
+                tx.wake_after(std::time::Duration::ZERO);
+                return false;
+            }
+            app.palette.close_focus = CloseFocus::Idle;
+            tx.focused().is_none() && focus_view(app, ring, tx)
+        }
+    }
+}
+
+fn focus_view(app: &App, ring: bool, tx: &mut Tx) -> bool {
+    let Some(view) = shell::view_focus(app) else {
+        return false;
+    };
+    tx.focus(view, ring);
+    true
 }
 
 fn route(app: &mut App, polled: Polled, tx: &mut Tx) {
@@ -202,8 +282,11 @@ fn heard(app: &mut App, intent: PaletteIntent, tx: &mut Tx) {
 }
 
 /// The palette closed: its search stops, and its menu goes with it.
-fn closed(app: &mut App, _by: By) {
+fn closed(app: &mut App, by: By) {
     app.palette.session.cancel();
     app.palette.found.clear();
     app.palette.menu.close();
+    if matches!(by, By::Open | By::Reveal) {
+        app.palette.close_focus = CloseFocus::Idle;
+    }
 }
