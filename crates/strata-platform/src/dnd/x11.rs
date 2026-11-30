@@ -222,6 +222,10 @@ pub(crate) struct XIn {
 }
 
 impl InPort for XIn {
+    fn tracks_mods(&self) -> bool {
+        true
+    }
+
     fn status(&self, accept: Option<&str>, action: Option<DragAction>) {
         self.handle.post(Cmd::Target(TargetCmd::Status {
             serial: self.serial,

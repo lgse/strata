@@ -238,6 +238,19 @@ impl DropOffer {
             .find(|(m, _)| m == mime)
             .map(|(_, b)| b.as_slice())
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn for_test(mimes: Vec<String>, actions: Actions, mods: Option<Mods>) -> Self {
+        DropOffer {
+            mimes,
+            actions,
+            local: false,
+            mods,
+            serial: 1,
+            peeked: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -281,6 +294,19 @@ impl DropData {
     /// The in-process payload, if the drag came from this process with one of type `T`.
     pub fn local<T: Any>(&self) -> Option<&T> {
         self.local.as_deref()?.downcast_ref::<T>()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn for_test(offer: DropOffer, items: Vec<(String, Vec<u8>)>, action: DragAction) -> Self {
+        DropData {
+            offer,
+            items,
+            failed: Vec::new(),
+            action,
+            point: None,
+            local: None,
+        }
     }
 }
 
@@ -531,6 +557,38 @@ impl<S: 'static> DropTarget<S> {
     pub fn on_ask(mut self, f: impl Fn(&mut S, DropData, AskReply, &mut Tx) + 'static) -> Self {
         self.on_ask = Some(Rc::new(f));
         self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn choose_action_for_test(
+        &self,
+        state: &S,
+        offer: &DropOffer,
+        mods: Option<Mods>,
+        point: Option<DropPoint>,
+    ) -> Option<DragAction> {
+        match (&self.action_at, &self.action) {
+            (Some(f), _) => f(
+                state,
+                offer,
+                mods,
+                point.unwrap_or(DropPoint {
+                    x: 0.0,
+                    y: 0.0,
+                    window_x: 0.0,
+                    window_y: 0.0,
+                }),
+            ),
+            (None, Some(f)) => f(state, offer, mods),
+            (None, None) => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn deliver_for_test(&self, state: &mut S, data: DropData, tx: &mut Tx) {
+        (self.on_drop)(state, data, tx);
     }
 
     /// Whether the target takes a drag offering `offer` (its `action` may still refuse).

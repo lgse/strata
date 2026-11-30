@@ -50,6 +50,8 @@ pub(crate) enum InEvent {
         y: f64,
         mods: Option<Mods>,
     },
+    /// Live keyboard modifiers changed while a Wayland drag hovers over this window.
+    Modifiers(Mods),
     Leave,
     Drop,
     /// The platform connection failed: the drag is gone.
@@ -68,6 +70,10 @@ pub(crate) enum Routed {
 
 /// The platform side of one drag over a window.
 pub(crate) trait InPort {
+    /// Whether the platform port reports authoritative live modifiers (X11 `query_pointer`).
+    fn tracks_mods(&self) -> bool {
+        false
+    }
     /// What the target takes at the current point: a type and an action, or nothing.
     fn status(&self, accept: Option<&str>, action: Option<DragAction>);
     /// Reads a type, during the drag or after the drop. `done` runs once, on any thread.
@@ -489,6 +495,10 @@ fn local_mods(hub: &Hub, local: bool) -> Option<Mods> {
     hub.out.as_ref().filter(|o| local && !o.x11).map(|o| o.mods)
 }
 
+fn wayland_mods(hub: &Hub, local: bool) -> Option<Mods> {
+    local_mods(hub, local).or_else(|| hub.transfer.wayland_mods())
+}
+
 fn local_actions(hub: &Hub, local: bool) -> Actions {
     hub.out
         .as_ref()
@@ -530,7 +540,7 @@ fn route_substrate(hub: &mut Hub, to: &mut To<'_>) {
             } => {
                 let mimes = offer.mimes().to_vec();
                 let local = local_of(hub, &mimes);
-                let mods = local_mods(hub, local);
+                let mods = wayland_mods(hub, local);
                 let actions = local_actions(hub, local);
                 hub.wl_in = Some((window.clone(), local));
                 let port: Rc<dyn InPort> = Rc::new(wayland::WlIn::new(offer));
@@ -564,6 +574,18 @@ fn route_substrate(hub: &mut Hub, to: &mut To<'_>) {
                         hub,
                         Recipient::Key(&w),
                         Routed::In(InEvent::Motion { x, y, mods }),
+                    );
+                }
+            }
+            transfer::Event::DragModifiers { mods } => {
+                if let Some(out) = hub.out.as_mut().filter(|o| !o.x11) {
+                    out.mods = mods;
+                }
+                if let Some((w, _)) = hub.wl_in.clone() {
+                    to(
+                        hub,
+                        Recipient::Key(&w),
+                        Routed::In(InEvent::Modifiers(mods)),
                     );
                 }
             }
@@ -753,6 +775,26 @@ pub(crate) fn icon_ready(id: u64, image: Option<DragImage>) {
             wayland::set_icon(conn, id, &image);
         }
     });
+}
+
+fn update_mods(hub: &mut Hub, caller_id: u64, mods: Mods) -> Option<Rc<dyn Sink>> {
+    if let Some(out) = hub.out.as_mut().filter(|o| !o.x11) {
+        out.mods = mods;
+    }
+    let (key, _) = hub.wl_in.as_ref()?;
+    let win = hub
+        .wins
+        .iter()
+        .find(|w| w.key == *key && w.id != caller_id)?;
+    let sink = win.sink.upgrade()?;
+    sink.queue(Routed::In(InEvent::Modifiers(mods)));
+    Some(sink)
+}
+
+pub(crate) fn set_mods(caller_id: u64, mods: Mods) {
+    if let Some(sink) = with(|hub| update_mods(hub, caller_id, mods)).flatten() {
+        sink.post(Job::Pump);
+    }
 }
 
 pub(crate) fn released() {

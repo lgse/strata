@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rune::raw_window_handle::RawWindowHandle;
-use rune::{DisplayQueueWatch, WindowHandle};
+use rune::{DisplayQueueWatch, Mods, WindowHandle};
 use wayland_backend::client::ObjectId;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
@@ -60,6 +60,23 @@ pub enum Prefer {
 }
 
 const BTN_LEFT: u32 = 0x110;
+
+/// XKB real-modifier bits carried in `wl_keyboard::Event::Modifiers`.
+const XKB_MOD_SHIFT: u32 = 1 << 0;
+const XKB_MOD_CTRL: u32 = 1 << 2;
+const XKB_MOD_ALT: u32 = 1 << 3;
+const XKB_MOD_LOGO: u32 = 1 << 6;
+
+fn mods_from_xkb(mask: u32) -> Mods {
+    let ctrl = mask & XKB_MOD_CTRL != 0;
+    Mods {
+        shift: mask & XKB_MOD_SHIFT != 0,
+        ctrl,
+        cmd: ctrl,
+        alt: mask & XKB_MOD_ALT != 0,
+        logo: mask & XKB_MOD_LOGO != 0,
+    }
+}
 
 const ON_UI: &str = "winit's display: call on the UI thread";
 
@@ -121,6 +138,8 @@ pub(crate) struct State {
     press_serial: Option<u32>,
     /// This client has keyboard focus (our own `wl_keyboard` is entered).
     focused: bool,
+    /// Live seat keyboard modifiers reported by `wl_keyboard::Event::Modifiers`, while known.
+    mods: Option<Mods>,
     /// Data-device writes waiting to learn whether they took.
     echoes: Echoes,
     /// Offers being announced: their MIME types arrive before the event that uses them.
@@ -153,6 +172,7 @@ impl State {
             latest_serial: None,
             press_serial: None,
             focused: false,
+            mods: None,
             echoes: Echoes::default(),
             announced: HashMap::new(),
             source_actions: HashMap::new(),
@@ -241,7 +261,18 @@ impl State {
         })
     }
 
+    fn on_modifiers(&mut self, mods: Mods) {
+        if self.mods == Some(mods) {
+            return;
+        }
+        self.mods = Some(mods);
+        if self.drag.as_ref().is_some_and(|d| d.window.is_some()) {
+            self.events.push(Event::DragModifiers { mods });
+        }
+    }
+
     fn forget_all(&mut self) {
+        self.mods = None;
         self.sources.clear();
         for (_, current) in self.selections.drain() {
             current.offer.close();
@@ -696,6 +727,13 @@ impl State {
     }
 }
 
+#[cfg(feature = "dnd")]
+impl Conn {
+    pub(crate) fn mods(&self) -> Option<Mods> {
+        lock(&self.state).mods
+    }
+}
+
 #[cfg(any(feature = "dnd", feature = "foreign-parent"))]
 impl Conn {
     pub(crate) fn flush(&self) {
@@ -953,7 +991,15 @@ impl Dispatch<WlKeyboard, ()> for State {
             wl_keyboard::Event::Keymap { fd, .. } => drop(fd),
             wl_keyboard::Event::Key { serial, .. } => st.latest_serial = Some(serial),
             wl_keyboard::Event::Enter { .. } => st.focused = true,
-            wl_keyboard::Event::Leave { .. } => st.focused = false,
+            wl_keyboard::Event::Leave { .. } => {
+                st.focused = false;
+                st.mods = None;
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                ..
+            } => st.on_modifiers(mods_from_xkb(mods_depressed | mods_latched)),
             _ => {}
         }
     }

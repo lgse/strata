@@ -16,6 +16,7 @@ use strata_platform::{
 };
 
 use super::content::{self, Got, Reads};
+use crate::{App, shell};
 
 /// GNOME's file-list type (`copy\nfile:///...`).
 pub(crate) const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
@@ -141,7 +142,7 @@ pub(crate) fn point_of_p1(point: DropPoint) -> PointerEvent {
     event
 }
 
-pub(crate) fn dropped_of_p1(data: &P1Data) -> Dropped {
+pub(crate) fn dropped_of_p1(data: &P1Data, held_mods: Mods) -> Dropped {
     let mut offer = offer_of_p1(&data.offer);
     // Keep the platform's drop actions distinct from `body.local.actions` for drop classification logs.
     offer.actions = actions_of_p1(data.offer.actions);
@@ -160,7 +161,7 @@ pub(crate) fn dropped_of_p1(data: &P1Data) -> Dropped {
             offer = offer.uris(uris);
         }
     }
-    Dropped::new(offer, body, data.offer.mods.unwrap_or_default())
+    Dropped::new(offer, body, data.offer.mods.unwrap_or(held_mods))
         .point(data.point.map(point_of_p1))
 }
 
@@ -206,10 +207,11 @@ impl Reads for Reading<'_> {
     }
 }
 
-pub(crate) fn target_of<S: 'static>(zone: DropZone<S>) -> DropTarget<S> {
+pub(crate) fn target_of(zone: DropZone<App>) -> DropTarget<App> {
     let dropped_zone = zone.clone();
-    let target = DropTarget::new(move |state: &mut S, data: P1Data, tx: &mut Tx| {
-        dropped_zone.deliver(state, dropped_of_p1(&data), tx);
+    let target = DropTarget::new(move |app: &mut App, data: P1Data, tx: &mut Tx| {
+        let held = shell::held_modifiers(app);
+        dropped_zone.deliver(app, dropped_of_p1(&data, held), tx);
     })
     .mime_types(zone.preferred_mime_types());
     let mut target = if content::zone_takes(&zone) {
@@ -230,24 +232,25 @@ pub(crate) fn target_of<S: 'static>(zone: DropZone<S>) -> DropTarget<S> {
             target = target.peek(&[URI_LIST]);
         }
         let hover_zone = zone.clone();
-        target = target.on_hover(move |state: &mut S, hover, offer: &P1Offer, tx: &mut Tx| {
-            hover_zone.hover(state, hover_of_p1(hover), &offer_of_p1(offer), tx);
+        target = target.on_hover(move |app: &mut App, hover, offer: &P1Offer, tx: &mut Tx| {
+            hover_zone.hover(app, hover_of_p1(hover), &offer_of_p1(offer), tx);
         });
     }
     if zone.follows_moves() {
         let move_zone = zone.clone();
-        target = target.on_move(move |state: &mut S, point, tx: &mut Tx| {
-            move_zone.moved(state, point_of_p1(point), tx);
+        target = target.on_move(move |app: &mut App, point, tx: &mut Tx| {
+            move_zone.moved(app, point_of_p1(point), tx);
         });
     }
     if zone.rejects() {
         let reject_zone = zone.clone();
-        target = target.on_reject(move |state: &mut S, offer: &P1Offer, tx: &mut Tx| {
-            reject_zone.reject(state, offer_of_p1(offer), tx);
+        target = target.on_reject(move |app: &mut App, offer: &P1Offer, tx: &mut Tx| {
+            reject_zone.reject(app, offer_of_p1(offer), tx);
         });
     }
-    target.action(move |state: &S, offer: &P1Offer, mods: Option<Mods>| {
-        zone.choose(state, &offer_of_p1(offer), mods.unwrap_or_default())
+    target.action(move |app: &App, offer: &P1Offer, mods: Option<Mods>| {
+        let mods = mods.unwrap_or_else(|| shell::held_modifiers(app));
+        zone.choose(app, &offer_of_p1(offer), mods)
             .map(action_to_p1)
     })
 }

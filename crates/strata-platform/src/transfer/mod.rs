@@ -275,6 +275,11 @@ impl Transfer {
         self.0.windows.has_owner(key, owner)
     }
 
+    #[cfg(all(test, feature = "dnd"))]
+    pub(crate) fn emit_for_test(&self, events: Vec<Event>) {
+        self.0.subs.emit(events);
+    }
+
     /// The newest key or button serial on winit's display.
     pub fn latest_serial(&self) -> Option<u32> {
         self.shared().and_then(|c| c.serials().0)
@@ -441,6 +446,11 @@ impl Transfer {
             Backend::X11(x) => Some(x),
             Backend::Wayland { .. } => None,
         }
+    }
+
+    /// Live seat keyboard modifiers on winit's Wayland display, when known.
+    pub(crate) fn wayland_mods(&self) -> Option<rune::Mods> {
+        self.shared().and_then(|c| c.mods())
     }
 }
 

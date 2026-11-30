@@ -148,7 +148,7 @@ pub(crate) fn shutdown() {
 
 pub(crate) fn modifiers_changed(app: &mut App, tx: &mut Tx) {
     let wiring = app.dnd.wiring.clone();
-    wiring.repick(tx);
+    wiring.modifiers_changed(shell::held_modifiers(app), tx);
 }
 
 pub(crate) fn repick(app: &mut App, tx: &mut Tx) {

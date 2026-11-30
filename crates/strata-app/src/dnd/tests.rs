@@ -7,13 +7,17 @@ use strata_components::{
     contract::{
         EntryId,
         dnd::{
-            DragPayload, DropAction, DropActions, DropData, DropOffer, Dropped, URI_LIST, file_uri,
+            DragPayload, DropAction, DropActions, DropData, DropOffer, DropZone, Dropped, URI_LIST,
+            file_uri,
         },
     },
     tabs::{TabId, tab_key},
 };
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_fs::services::{CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation};
+use strata_platform::dnd::{
+    Actions as P1Actions, DragAction as P1Action, DropData as P1Data, DropOffer as P1Offer,
+};
 
 use crate::{
     commands::{On, Outcome, run},
@@ -652,6 +656,150 @@ fn non_movable_source_offers_copy_only_while_movable_source_offers_copy_and_move
                 super::drop_action(host.app(), &archive, &offer, shift_mods()),
                 Some(DropAction::Copy)
             );
+        },
+    );
+}
+
+#[test]
+fn external_offer_without_mods_honors_live_held_modifiers_on_hover_and_drop() {
+    hosted(
+        MODULE,
+        "external_offer_without_mods_honors_live_held_modifiers_on_hover_and_drop",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let archive = root.join("archive");
+            let documents = root.join("documents");
+            open_listed(&mut host, root);
+
+            // Direct adapter check: None falls back to held modifiers; Some overrides held.
+            let todo_uri = file_uri(&root.join("todo.txt"));
+            let uri_bytes = super::adapter::encode_uri_list(std::slice::from_ref(&todo_uri));
+            let mut offer_none = P1Offer::for_test(
+                vec![URI_LIST.to_owned()],
+                P1Actions::COPY | P1Actions::MOVE,
+                None,
+            );
+            offer_none
+                .peeked
+                .push((URI_LIST.to_owned(), uri_bytes.clone()));
+            let data_none = P1Data::for_test(
+                offer_none.clone(),
+                vec![(URI_LIST.to_owned(), uri_bytes.clone())],
+                P1Action::Copy,
+            );
+            assert_eq!(
+                super::adapter::dropped_of_p1(&data_none, ctrl_mods()).mods,
+                ctrl_mods(),
+                "None offer.mods must fall back to live held modifiers"
+            );
+            let offer_explicit = P1Offer::for_test(
+                vec![URI_LIST.to_owned()],
+                P1Actions::COPY | P1Actions::MOVE,
+                Some(shift_mods()),
+            );
+            let data_explicit = P1Data::for_test(
+                offer_explicit,
+                vec![(URI_LIST.to_owned(), uri_bytes.clone())],
+                P1Action::Move,
+            );
+            assert_eq!(
+                super::adapter::dropped_of_p1(&data_explicit, ctrl_mods()).mods,
+                shift_mods(),
+                "explicit offer.mods must take precedence over held fallback"
+            );
+
+            // End-to-end target_of check: same-volume external drop with Ctrl held copies.
+            host.runtime().update(|app, _| {
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Same));
+            });
+            let archive_loc = Location::local(&archive);
+            let choose_dest = archive_loc.clone();
+            let commit_dest = archive_loc;
+            let zone = DropZone::new(move |app: &mut crate::App, dropped, tx| {
+                super::commit_file_drop(app, commit_dest.clone(), &dropped, tx);
+            })
+            .mime_types(&[URI_LIST])
+            .action(move |app: &crate::App, offer, mods| {
+                super::drop_action(app, &choose_dest, offer, mods)
+            });
+            let target = super::adapter::target_of(zone);
+
+            host.modifiers(Mods::default());
+            assert_eq!(
+                target.choose_action_for_test(host.app(), &offer_none, None, None),
+                Some(P1Action::Move),
+                "without held modifiers, same-volume external offer chooses Move"
+            );
+
+            host.modifiers(ctrl_mods());
+            assert_eq!(
+                target.choose_action_for_test(host.app(), &offer_none, None, None),
+                Some(P1Action::Copy),
+                "with Ctrl held, None offer.mods must choose Copy"
+            );
+            let drop_copy = P1Data::for_test(
+                offer_none.clone(),
+                vec![(URI_LIST.to_owned(), uri_bytes)],
+                P1Action::Copy,
+            );
+            let target_copy = target.clone();
+            host.runtime().update(move |app, tx| {
+                target_copy.deliver_for_test(app, drop_copy, tx);
+            });
+            host.turn();
+            wait_path(&mut host, &archive.join("todo.txt"), true);
+            assert!(
+                root.join("todo.txt").exists(),
+                "Ctrl held on external drop with offer.mods=None must copy, not move"
+            );
+
+            // Cross-volume external drop under Copy strategy with Shift held moves.
+            host.runtime().update(|app, _| {
+                app.dnd
+                    .volumes
+                    .set_test_relation(Some(FsVolumeRelation::Different));
+            });
+            set_cross_volume_strategy(&mut host, CrossVolumeDropStrategy::Copy);
+            let docs_loc = Location::local(&documents);
+            let choose_docs = docs_loc.clone();
+            let commit_docs = docs_loc;
+            let docs_zone = DropZone::new(move |app: &mut crate::App, dropped, tx| {
+                super::commit_file_drop(app, commit_docs.clone(), &dropped, tx);
+            })
+            .mime_types(&[URI_LIST])
+            .action(move |app: &crate::App, offer, mods| {
+                super::drop_action(app, &choose_docs, offer, mods)
+            });
+            let docs_target = super::adapter::target_of(docs_zone);
+
+            host.modifiers(Mods::default());
+            assert_eq!(
+                docs_target.choose_action_for_test(host.app(), &offer_none, None, None),
+                Some(P1Action::Copy)
+            );
+            host.modifiers(shift_mods());
+            assert_eq!(
+                docs_target.choose_action_for_test(host.app(), &offer_none, None, None),
+                Some(P1Action::Move),
+                "with Shift held, cross-volume external offer with mods=None must choose Move"
+            );
+            let readme_uri = file_uri(&root.join("readme.md"));
+            let readme_bytes = super::adapter::encode_uri_list(std::slice::from_ref(&readme_uri));
+            let drop_move = P1Data::for_test(
+                offer_none,
+                vec![(URI_LIST.to_owned(), readme_bytes)],
+                P1Action::Move,
+            );
+            host.runtime().update(move |app, tx| {
+                docs_target.deliver_for_test(app, drop_move, tx);
+            });
+            host.turn();
+            host.modifiers(Mods::default());
+            wait_path(&mut host, &documents.join("readme.md"), true);
+            wait_path(&mut host, &root.join("readme.md"), false);
         },
     );
 }
