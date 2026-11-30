@@ -647,6 +647,25 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     true
 }
 
+#[cfg(test)]
+pub(crate) fn show_test_hits(app: &mut App, query: &str, items: Vec<SearchItem>, tx: &mut Tx) {
+    let Some(open) = app.filter.open_in.clone() else {
+        panic!("filter must be open before showing test hits");
+    };
+    let built = build_hits(open.place.listing(app, open.depth), &app.filter.ids, &items);
+    let batch = Batch {
+        generation: app.filter.session.generation(),
+        query: query.to_owned(),
+        items: items.clone(),
+        has_more: false,
+        candidates: items.len(),
+        indexing: false,
+        coverage: Default::default(),
+    };
+    let update = hits_for_batch(&mut app.filter, open.folder.clone(), &items, built, &batch);
+    open.show_hits(app, update, tx);
+}
+
 fn take_reveal(app: &mut App) -> Option<usize> {
     let filter = &mut app.filter;
     let place = filter.open_in.as_ref().map(|open| (open.place, open.depth));

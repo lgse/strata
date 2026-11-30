@@ -402,26 +402,30 @@ fn visible_native_entries(app: &App) -> Vec<(EntryId, String)> {
     out
 }
 
+pub(crate) fn visible_row_range(len: usize, vis: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let start = vis.start.min(len);
+    let end = vis.end.min(len);
+    if start >= end {
+        0..len.min(protocol::PATH_LIMIT)
+    } else {
+        start..end
+    }
+}
+
 fn pane_visible_rows(pane: &Pane, app: &App) -> Vec<(usize, EntryId)> {
     if app.filter.pane.shows() {
-        let Some((_, depth)) = crate::filter::targets::selected_with_depth(app) else {
+        let Some(depth) = pane.depth().or_else(|| app.browser.active_depth()) else {
             return Vec::new();
         };
         let source = app.filter.pane.source();
-        let len = source.len().min(protocol::PATH_LIMIT);
-        return (0..len).map(|i| (depth, source.id_at(i))).collect();
+        let range = visible_row_range(source.len(), app.filter.pane.collection().visible_range());
+        return range.map(|i| (depth, source.id_at(i))).collect();
     }
     let (Some(depth), Some(listing)) = (pane.depth(), pane.listing()) else {
         return Vec::new();
     };
     use strata_components::contract::EntrySource as _;
-    let len = listing.len();
-    let vis = pane.collection().visible_range();
-    let range = if vis.is_empty() {
-        0..len.min(protocol::PATH_LIMIT)
-    } else {
-        vis.start..vis.end.min(len)
-    };
+    let range = visible_row_range(listing.len(), pane.collection().visible_range());
     range.map(|i| (depth, listing.id_at(i))).collect()
 }
 

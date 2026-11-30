@@ -1505,3 +1505,236 @@ fn offscreen_context_menu_renders_provider_heading_and_action_png_icons() {
         },
     );
 }
+
+const PYTHON_BADGE_PROVIDER_SCRIPT: &str = r#"import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    if method == "query":
+        decs = [
+            {"path": p, "badge": "ok", "description": "Synced offline", "priority": 1}
+            for p in req.get("paths", [])
+        ]
+        reply = {"version": 1, "id": req["id"], "decorations": decs}
+    else:
+        reply = {"version": 1, "id": req["id"], "actions": []}
+    sys.stdout.write(json.dumps(reply) + "\n")
+    sys.stdout.flush()
+"#;
+
+fn install_badge_provider(root: &Path, id: &str) {
+    let dir = root.join(id);
+    fs::create_dir_all(&dir).expect("provider dir");
+    let icon_path = dir.join("ok.png");
+    fs::write(&icon_path, png_bytes([0x22, 0xcc, 0x66, 0xff])).expect("write ok.png");
+    fs::set_permissions(&icon_path, fs::Permissions::from_mode(0o644)).expect("chmod ok.png");
+    let manifest = serde_json::json!({
+        "version": 1,
+        "id": id,
+        "name": "MockCloud",
+        "command": ["/usr/bin/python3", "-u", "-c", PYTHON_BADGE_PROVIDER_SCRIPT],
+        "icons": {"ok": "ok.png"},
+    });
+    let manifest_path = dir.join("provider.json");
+    fs::write(&manifest_path, manifest.to_string()).expect("write manifest");
+    fs::set_permissions(&manifest_path, fs::Permissions::from_mode(0o600)).expect("chmod manifest");
+}
+
+fn has_live_badge_for_row(host: &mut crate::host::offscreen::Offscreen, id: EntryId) -> bool {
+    let row_key = strata_components::collection::element::row_key(id);
+    has_live_menu_descendant(host, &row_key, strata_components::thumbnails::BADGE)
+}
+
+fn entry_a11y_description(host: &crate::host::offscreen::Offscreen, id: EntryId) -> Option<String> {
+    let key = strata_components::collection::element::row_key(id);
+    let tree = host.tree();
+    crate::test_support::view::all(&tree, &|node| node["key"] == key)
+        .into_iter()
+        .next()
+        .and_then(|node| node["description"].as_str().map(str::to_owned))
+}
+
+fn clear_provider_decorations(host: &mut crate::host::offscreen::Offscreen) {
+    host.runtime().update(|app, _| {
+        app.file_providers.clear_all_presentations();
+        for provider in &mut app.file_providers.shared.borrow_mut().hub.providers {
+            provider.cache.clear();
+        }
+    });
+    while host.turn() {}
+}
+
+fn wait_for_entry_badge(
+    host: &mut crate::host::offscreen::Offscreen,
+    id: EntryId,
+    name: &str,
+    context: &str,
+) {
+    assert!(
+        host.run_until(crate::test_support::PATIENCE, |h| {
+            super::badge_pixels(h.app(), id).is_some()
+                && super::badge_description(h.app(), id) == Some("mockcloud: Synced offline")
+        }),
+        "{context}: timed out waiting for provider decoration on {name}"
+    );
+    while host.turn() {}
+    let desc = entry_a11y_description(host, id);
+    assert!(
+        desc.as_deref()
+            .is_some_and(|d| d.contains("mockcloud: Synced offline")),
+        "{context}: expected provider description on {name}, got {desc:?}"
+    );
+    assert!(
+        has_live_badge_for_row(host, id),
+        "{context}: expected rendered badge element on {name}"
+    );
+}
+
+fn setup_filtered_badge_host(
+    mode: &'static str,
+) -> (
+    tempfile::TempDir,
+    Vec<strata_fs::services::SearchItem>,
+    crate::host::offscreen::Offscreen,
+) {
+    let settings_file = strata_core::storage::config_directory().join("settings.toml");
+    fs::create_dir_all(settings_file.parent().expect("settings dir")).expect("mkdir");
+    fs::write(&settings_file, format!("browser_mode = \"{mode}\"\n")).expect("write settings");
+
+    let providers_root = protocol::config_root().expect("isolated providers root");
+    install_badge_provider(&providers_root, "mockcloud");
+
+    let folder = tempfile::tempdir().expect("tempdir");
+    let sub = folder.path().join("subfilter");
+    let nested = sub.join("nested");
+    fs::create_dir_all(&nested).expect("mkdir nested");
+    let mut search_items = Vec::with_capacity(250);
+    for i in 1..=250 {
+        let path = sub.join(format!("item_{i:03}.txt"));
+        fs::write(&path, "x").expect("write item");
+        search_items.push(strata_fs::services::SearchItem::for_test(path, false));
+    }
+    fs::write(nested.join("item_nested.txt"), "x").expect("write nested item");
+
+    let ui = crate::startup::UiThread::claim().expect("UI thread");
+    let app = crate::App::new(&ui, crate::startup::load_settings());
+    let mut host = crate::host::offscreen::Offscreen::from_app(ui, app, (900.0, 420.0));
+    host.app().open(strata_core::model::Location::local(&sub));
+    assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+        let pane = match mode {
+            "icons" => &h.app().icons.single.pane,
+            _ => &h.app().list.single.pane,
+        };
+        pane.listing().is_some_and(|l| l.len() >= 250)
+    }));
+    wait_for_providers(&mut host);
+    clear_provider_decorations(&mut host);
+    (folder, search_items, host)
+}
+
+fn assert_filtered_pane_badges_unselected_and_scrolled(
+    mode: &'static str,
+    view_key: &'static str,
+    test_name: &'static str,
+) {
+    crate::test_support::in_own_process(test_name, &[], || {
+        let (_folder, search_items, mut host) = setup_filtered_badge_host(mode);
+
+        // Part 1: Ctrl+F filter with no row selected (focus stays in filter input).
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        crate::test_support::view::press(&mut host, Key::Text("f".to_owned()), ctrl);
+        for ch in "item_nested".chars() {
+            crate::test_support::view::press(&mut host, Key::Text(ch.to_string()), Mods::default());
+        }
+        assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+            h.app().filter.pane.shows() && h.app().filter.pane.source().len() == 1
+        }));
+        while host.turn() {}
+        assert!(
+            host.app().filter.pane.collection().selection.is_empty(),
+            "{mode}: no filtered row may be selected"
+        );
+        assert!(
+            crate::test_support::view::field(&host).is_some_and(|(_, focused)| focused),
+            "{mode}: focus must remain in the filter input"
+        );
+        let nested_id = host.app().filter.pane.source().id_at(0);
+        wait_for_entry_badge(&mut host, nested_id, "item_nested.txt", mode);
+
+        // Part 2: >200 filtered items scrolled past index 200, still with no row selected.
+        clear_provider_decorations(&mut host);
+        host.runtime().update(move |app, tx| {
+            crate::filter::show_test_hits(app, "item", search_items, tx);
+        });
+        while host.turn() {}
+        assert_eq!(host.app().filter.pane.source().len(), 250);
+        assert!(host.app().filter.pane.collection().selection.is_empty());
+
+        let first_id = host.app().filter.pane.source().id_at(0);
+        let late_index = 230;
+        let late_id = host.app().filter.pane.source().id_at(late_index);
+        wait_for_entry_badge(&mut host, first_id, "item_001.txt", mode);
+        assert!(
+            super::badge_description(host.app(), late_id).is_none(),
+            "{mode}: offscreen filtered row past 200 must not be presented before scrolling"
+        );
+
+        host.runtime().update(move |app, tx| {
+            app.filter.pane.reveal_index(view_key, late_index, tx);
+        });
+        assert!(host.run_until(crate::test_support::PATIENCE, |h| {
+            h.app()
+                .filter
+                .pane
+                .collection()
+                .visible_range()
+                .contains(&late_index)
+        }));
+        while host.turn() {}
+        let underlying_vis = match mode {
+            "icons" => host.app().icons.single.pane.collection().visible_range(),
+            _ => host.app().list.single.pane.collection().visible_range(),
+        };
+        assert!(
+            !underlying_vis.contains(&late_index),
+            "{mode}: underlying pane stayed unscrolled ({underlying_vis:?}) while filter pane scrolled"
+        );
+        assert!(
+            host.app().filter.pane.collection().selection.is_empty(),
+            "{mode}: scrolling filtered results must not require selecting a row"
+        );
+        wait_for_entry_badge(&mut host, late_id, "item_231.txt", mode);
+    });
+}
+
+#[test]
+fn visible_row_range_bounds_scrolled_and_stale_ranges() {
+    let cap = protocol::PATH_LIMIT;
+    assert_eq!(super::visible_row_range(0, 0..0), 0..0);
+    assert_eq!(super::visible_row_range(5, 0..0), 0..5);
+    assert_eq!(super::visible_row_range(cap + 50, 0..0), 0..cap);
+    assert_eq!(super::visible_row_range(300, 210..235), 210..235);
+    assert_eq!(super::visible_row_range(225, 210..260), 210..225);
+    assert_eq!(super::visible_row_range(5, 210..235), 0..5);
+}
+
+#[test]
+fn filtered_pane_badges_appear_unselected_and_past_200_in_list() {
+    assert_filtered_pane_badges_unselected_and_scrolled(
+        "list",
+        crate::list::VIEW,
+        "file_providers::tests::filtered_pane_badges_appear_unselected_and_past_200_in_list",
+    );
+}
+
+#[test]
+fn filtered_pane_badges_appear_unselected_and_past_200_in_icons() {
+    assert_filtered_pane_badges_unselected_and_scrolled(
+        "icons",
+        crate::icons::VIEW,
+        "file_providers::tests::filtered_pane_badges_appear_unselected_and_past_200_in_icons",
+    );
+}

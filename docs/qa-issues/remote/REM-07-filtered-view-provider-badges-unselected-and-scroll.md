@@ -1,7 +1,7 @@
 ---
 id: REM-07
 title: "Provider badges in filtered/search List and Icons views fail when unselected and ignore scroll past 200 items"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass1
@@ -81,3 +81,9 @@ In filtered List and Icons views (`app.filter.pane.shows()`), external file prov
 1. In `crates/strata-app/src/file_providers.rs:400-408`, resolve the filtered pane's depth without requiring an active selection (e.g., `pane.depth().or_else(|| app.browser.active_depth())` or the depth owned by `app.filter.pane`).
 2. Compute the queried index range using `pane.collection().visible_range()` (falling back to `0..len.min(protocol::PATH_LIMIT)` only when `visible_range().is_empty()`), matching lines `414-420`.
 3. Add unit/offscreen tests in `crates/strata-app/src/file_providers/tests.rs` verifying provider badges in filtered List and Icons views both with no selection and when scrolled past index 200.
+
+## Resolution
+
+- Updated `pane_visible_rows` in `crates/strata-app/src/file_providers.rs` to resolve the filtered pane's depth directly from `pane.depth().or_else(|| app.browser.active_depth())` instead of calling `filter::targets::selected_with_depth(app)`.
+- Replaced the hardcoded `0..source.len().min(protocol::PATH_LIMIT)` slice with `visible_row_range(source.len(), app.filter.pane.collection().visible_range())`, reading the filtered pane's own `CollectionState` and falling back to `0..len.min(protocol::PATH_LIMIT)` when the visible range is empty or lies past a shrunk result length (and shared `visible_row_range` with unfiltered panes and `Columns::visible_rows`).
+- Added unit and offscreen tests in `crates/strata-app/src/file_providers/tests.rs` covering filtered List and Icons views with zero selection and with >200 filtered items scrolled past index 200.
