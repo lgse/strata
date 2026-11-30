@@ -43,6 +43,25 @@ impl<'a> BracketedDeviceUri<'a> {
         format!("{}://{PLACEHOLDER_HOST}{}", self.scheme, self.tail)
     }
 
+    /// Placeholder URI guaranteed to have a path separator after the host, so
+    /// GLib's fallback `GDummyFile` joins children and relative paths cleanly.
+    pub fn with_placeholder_base(&self) -> String {
+        if self.tail.is_empty() {
+            format!("{}://{PLACEHOLDER_HOST}/", self.scheme)
+        } else {
+            self.with_placeholder_host()
+        }
+    }
+
+    pub fn with_placeholder_root_prefix(&self) -> String {
+        format!("{}://{PLACEHOLDER_HOST}", self.scheme)
+    }
+
+    pub fn same_device(&self, other: &Self) -> bool {
+        self.scheme.eq_ignore_ascii_case(other.scheme)
+            && self.decoded_host() == other.decoded_host()
+    }
+
     pub fn restore_authority(&self, serialized: String) -> String {
         let Some(scheme_end) = serialized.find("://") else {
             return serialized;

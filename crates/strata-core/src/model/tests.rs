@@ -359,6 +359,51 @@ fn rebasing_preserves_descendants_across_location_kinds_and_rejects_unrelated_on
 }
 
 #[test]
+fn rebasing_preserves_bracketed_usb_authorities_and_rejects_same_bus_siblings() {
+    let from = Location::uri("mtp://[usb:002,005]/Internal%20storage/old");
+    let to = Location::uri("mtp://[usb:002,005]/Internal%20storage/new%20folder");
+    for source in [
+        "mtp://[usb:002,005]/Internal%20storage/old/nested/a%20b.jpg",
+        "mtp://%5Busb:002,005%5D/Internal%20storage/old/nested/a%20b.jpg",
+    ] {
+        assert_eq!(
+            Location::uri(source).rebase(&from, &to),
+            Some(Location::uri(
+                "mtp://[usb:002,005]/Internal%20storage/new%20folder/nested/a%20b.jpg"
+            )),
+            "{source}"
+        );
+    }
+    assert_eq!(from.rebase(&from, &to), Some(to.clone()));
+
+    let local = Location::local("/fixture/local");
+    assert_eq!(
+        Location::local("/fixture/local/nested/a b.jpg").rebase(&local, &to),
+        Some(Location::uri(
+            "mtp://[usb:002,005]/Internal%20storage/new%20folder/nested/a%20b.jpg"
+        ))
+    );
+    assert_eq!(
+        Location::local("/fixture/local/DCIM/IMG_0001.JPG")
+            .rebase(&local, &Location::uri("mtp://[usb:002,005]")),
+        Some(Location::uri("mtp://[usb:002,005]/DCIM/IMG_0001.JPG"))
+    );
+    assert_eq!(
+        Location::uri("mtp://[usb:002,005]/DCIM/IMG_0001.JPG")
+            .rebase(&Location::uri("mtp://[usb:002,005]/"), &local),
+        Some(Location::local("/fixture/local/DCIM/IMG_0001.JPG"))
+    );
+
+    for unrelated in [
+        Location::uri("mtp://[usb:002,006]/Internal%20storage/old/nested/a.jpg"),
+        Location::uri("mtp://other/Internal%20storage/old/nested/a.jpg"),
+        Location::local("/Internal storage/old/nested/a.jpg"),
+    ] {
+        assert_eq!(unrelated.rebase(&from, &to), None, "{unrelated:?}");
+    }
+}
+
+#[test]
 fn is_within_matches_native_descendants() {
     let child = Location::local("/home/user/project/src");
     let parent = Location::local("/home/user/project");

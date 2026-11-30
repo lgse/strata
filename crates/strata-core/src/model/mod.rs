@@ -388,7 +388,7 @@ impl Location {
             LocationKind::Uri(uri) => {
                 let child = match BracketedDeviceUri::parse(uri) {
                     Some(device) => {
-                        let child = gio::File::for_uri(&device.with_placeholder_host()).child(name);
+                        let child = gio::File::for_uri(&device.with_placeholder_base()).child(name);
                         device.restore_authority(child.uri().to_string())
                     }
                     None => gio::File::for_uri(uri).child(name).uri().to_string(),
@@ -410,22 +410,53 @@ impl Location {
         {
             return rebase_path(path, from, to).map(Self::local);
         }
-        let (file, from, target) = (self.gio_file(), from.gio_file(), to.gio_file());
-        let relocated = if file.equal(&from) {
-            target
-        } else {
-            target.resolve_relative_path(from.relative_path(&file)?)
-        };
-        match to.kind {
+        let self_bracketed = self.uri_value().and_then(BracketedDeviceUri::parse);
+        let from_bracketed = from.uri_value().and_then(BracketedDeviceUri::parse);
+        match (&self_bracketed, &from_bracketed) {
+            (Some(child), Some(root)) if !child.same_device(root) => return None,
+            (Some(_), None) | (None, Some(_)) => return None,
+            _ => {}
+        }
+        let file = self.gio_file_for_rebase(false);
+        let from_file = from.gio_file_for_rebase(false);
+        if file.equal(&from_file) {
+            return Some(to.clone());
+        }
+        let relative = from_file.relative_path(&file).or_else(|| {
+            from_bracketed
+                .filter(|device| device.tail == "/")
+                .and_then(|device| {
+                    gio::File::for_uri(&device.with_placeholder_root_prefix()).relative_path(&file)
+                })
+        })?;
+        let relocated = to.gio_file_for_rebase(true).resolve_relative_path(relative);
+        match &to.kind {
             LocationKind::Native(_) => relocated.path().map(Self::local),
-            LocationKind::Uri(_) => Some(Self::uri(relocated.uri())),
+            LocationKind::Uri(to_uri) => {
+                let uri = relocated.uri().to_string();
+                let uri = match BracketedDeviceUri::parse(to_uri) {
+                    Some(device) => device.restore_authority(uri),
+                    None => uri,
+                };
+                Some(Self::uri(uri))
+            }
         }
     }
 
-    fn gio_file(&self) -> gio::File {
+    fn gio_file_for_rebase(&self, as_target: bool) -> gio::File {
         match &self.kind {
             LocationKind::Native(path) => gio::File::for_path(path),
-            LocationKind::Uri(uri) => gio::File::for_uri(uri),
+            LocationKind::Uri(uri) => BracketedDeviceUri::parse(uri).map_or_else(
+                || gio::File::for_uri(uri),
+                |device| {
+                    let placeholder = if as_target {
+                        device.with_placeholder_base()
+                    } else {
+                        device.with_placeholder_host()
+                    };
+                    gio::File::for_uri(&placeholder)
+                },
+            ),
         }
     }
 
@@ -441,9 +472,7 @@ impl Location {
             BracketedDeviceUri::parse(parent_uri),
         ) {
             (Some(child), Some(root)) => {
-                if !child.scheme.eq_ignore_ascii_case(root.scheme)
-                    || child.decoded_host() != root.decoded_host()
-                {
+                if !child.same_device(&root) {
                     return false;
                 }
                 (

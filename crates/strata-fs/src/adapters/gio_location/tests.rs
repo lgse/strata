@@ -112,6 +112,38 @@ fn reveal_target_for_file_spells_the_child_like_the_listing() {
             Location::uri(listed.uri())
         ))
     );
+
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG"
+        )),
+        Some((
+            Location::uri("gphoto2://[usb:001,004]/DCIM/100CANON"),
+            Location::uri("gphoto2://[usb:001,004]/DCIM/100CANON/IMG_0001.JPG"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "mtp://[usb:002,005]/Internal%20storage/photo%201.jpg"
+        )),
+        Some((
+            Location::uri("mtp://[usb:002,005]/Internal%20storage"),
+            Location::uri("mtp://[usb:002,005]/Internal%20storage/photo%201.jpg"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri(
+            "mtp://[usb:002,005]/Internal%20storage"
+        )),
+        Some((
+            Location::uri("mtp://[usb:002,005]"),
+            Location::uri("mtp://[usb:002,005]/Internal%20storage"),
+        ))
+    );
+    assert_eq!(
+        reveal_target_for_file(&gio::File::for_uri("gphoto2://[usb:001,004]/")),
+        None
+    );
 }
 
 #[test]
