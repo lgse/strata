@@ -347,13 +347,16 @@ pub(super) struct CancelledOutcome {
 }
 
 pub(super) fn build_overlay(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
-    DockView::new(
+    let mut dock = DockView::new(
         "dock",
         |app: &App| &app.progress_dock.ops.dock,
         |app: &mut App| &mut app.progress_dock.ops.dock,
     )
-    .on_intent(on_dock_intent)
-    .build(app, &app.look, frame.layer);
+    .on_intent(on_dock_intent);
+    if let Some(focus) = shell::view_focus(app) {
+        dock = dock.return_focus(focus);
+    }
+    dock.build(app, &app.look, frame.layer);
     None
 }
 
@@ -377,17 +380,35 @@ pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<El> 
     None
 }
 
-fn on_dock_intent(app: &mut App, intent: DockIntent, tx: &mut Tx) {
+pub(super) fn on_dock_intent(app: &mut App, intent: DockIntent, tx: &mut Tx) {
     match intent {
-        DockIntent::Cancel(op_id) => cancel_op(app, op_id),
+        DockIntent::Cancel(op_id) => {
+            cancel_op(app, op_id);
+            restore_listing_focus(app, op_id, tx);
+        }
         DockIntent::Action(op_id) => {
             if let Some(action) = app.progress_dock.ops.notice_actions.remove(&op_id) {
                 action(app, tx);
             }
+            restore_listing_focus(app, op_id, tx);
         }
         DockIntent::Dismissed(op_id) => {
             app.progress_dock.ops.notice_actions.remove(&op_id);
+            restore_listing_focus(app, op_id, tx);
         }
+    }
+}
+
+fn restore_listing_focus(app: &App, op_id: OpId, tx: &mut Tx) {
+    if shell::modal_open(app) {
+        return;
+    }
+    let card_key = format!("dock-card-{op_id}");
+    if !tx.focus_within(&card_key) {
+        return;
+    }
+    if let Some(view) = shell::view_focus(app) {
+        tx.return_focus(view, tx.focus_visible() || tx.by_keys());
     }
 }
 

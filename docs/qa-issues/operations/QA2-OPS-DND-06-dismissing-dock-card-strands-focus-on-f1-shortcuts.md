@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-06
 title: "Dismissing a completed Progress Dock card strands keyboard focus on F1 Shortcuts"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -82,3 +82,9 @@ Clicking `Complete` (`Dismiss completed notification`) or `X` (`Dismiss notifica
    }
    ```
 2. Add an offscreen regression test verifying that clicking `Complete` or `X` on a completed dock card returns focus to the active file listing (not `footer-shortcuts`).
+
+## Resolution
+
+- Added `DockView::return_focus` in `crates/strata-components/src/progress_dock/view.rs` to attach `El::focus_return` on dock cards and enabled `.press_on_return()` on dock card action buttons so both `Enter` and `Space` activate focused controls.
+- Updated `crates/strata-app/src/transfer/dock.rs` to pass `shell::view_focus(app)` via `DockView::return_focus` and restore focus to the active file listing via `Tx::return_focus` in `on_dock_intent` for `Dismissed`, `Cancel`, and non-modal `Action` intents when focus was inside the card and no modal is open (preserving pointer vs keyboard focus-ring state).
+- Added offscreen regression tests in `crates/strata-app/src/transfer/tests/dock_focus.rs` and component tests in `crates/strata-components/src/progress_dock/tests.rs`.
