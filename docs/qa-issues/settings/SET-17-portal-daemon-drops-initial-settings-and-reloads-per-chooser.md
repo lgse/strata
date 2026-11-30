@@ -1,7 +1,7 @@
 ---
 id: SET-17
 title: "`--portal` daemon drops initial `Saved` and reloads `settings.toml` independently per chooser window"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -52,3 +52,10 @@ While normal browser startup in `strata-next` fixes `main`'s double-load warning
 1. Store `settings: Saved` on `Daemon` in `crates/strata-app/src/host/portal.rs` (initialized from `initial_settings` passed to `run_with`).
 2. Pass `daemon.settings.share()` into `App::new_chooser(...)` inside `open_chooser_window()`, refreshing from disk only when external changes occurred without re-logging identical startup failures.
 3. Add a `--portal` test opening two chooser windows with an unreadable `settings.toml` (asserting only one warning is logged) and verifying live preference sync and coordinated saving between concurrent choosers.
+
+## Resolution
+
+- Retained `initial_settings: Saved` on `host::portal::Daemon` (marked for async-only system appearance discovery via `set_async_system_appearance()`) instead of discarding it in `run_with`.
+- Updated `open_chooser_window` to call `daemon.settings.refresh_from_disk()` and share `daemon.settings.share()` into `App::new_chooser(...)` instead of reloading `startup::load_settings()` per chooser window.
+- Added metadata-gated `Saving::reload_rune_if_changed_on_disk` / `Saved::refresh_from_disk` so the long-lived daemon adopts external `settings.toml` edits between chooser requests without re-logging unchanged read failures, without reloading its own completed saves, and without clobbering in-flight or pending local saves.
+- Added headless regression tests in `strata-desktop` (`settings::saving::tests`) and `strata-app` (`host::portal::tests`) covering single-warning unreadable startup + recovery, concurrent chooser synchronization + coordinated saves, and external on-disk reload with in-flight save preservation.

@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::BTreeSet, future::Future, io, path::PathBuf, pin::Pin};
+use std::{
+    collections::BTreeSet,
+    future::Future,
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use super::{
     InterfaceRenderer, Preferences, RETIRED_SETTINGS, SettingKey, TransparencyPreferences,
@@ -8,9 +19,108 @@ use super::{
     transparency::read_saved_transparency,
 };
 use crate::storage::{
-    file_stamp,
+    FileStamp,
     writer::{self, Policy},
 };
+
+/// Result of checking `settings.toml` on disk for external changes.
+pub enum ExternalReload {
+    /// Disk state matched our last observed state, or local changes are pending/unsaved.
+    Unchanged,
+    /// `settings.toml` changed on disk and was reloaded into fresh values.
+    Reloaded {
+        preferences: Box<Preferences>,
+        rune: RunePreferences,
+    },
+    /// `settings.toml` changed on disk, but the new file could not be read.
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiskState {
+    Missing,
+    Present {
+        ino: u64,
+        mtime: i64,
+        mtime_nsec: i64,
+        ctime: i64,
+        ctime_nsec: i64,
+        len: u64,
+        mode: u32,
+    },
+    Unreadable(io::ErrorKind),
+}
+
+impl DiskState {
+    fn of(path: &Path) -> Self {
+        match std::fs::metadata(path) {
+            Ok(meta) => Self::Present {
+                ino: meta.ino(),
+                mtime: meta.mtime(),
+                mtime_nsec: meta.mtime_nsec(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+                len: meta.len(),
+                mode: meta.mode(),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Missing,
+            Err(error) => Self::Unreadable(error.kind()),
+        }
+    }
+
+    fn file_stamp(self) -> Option<FileStamp> {
+        match self {
+            Self::Present {
+                ino,
+                mtime,
+                mtime_nsec,
+                len,
+                ..
+            } => Some((ino, mtime, mtime_nsec, len)),
+            Self::Missing | Self::Unreadable(_) => None,
+        }
+    }
+}
+
+struct LoadedState {
+    preferences: Preferences,
+    transparency: TransparencyPreferences,
+    load_failure: Option<io::Error>,
+    saved_base: toml::Table,
+    dirty_keys: BTreeSet<SettingKey>,
+}
+
+fn read_loaded_state(track: RuneTracking) -> LoadedState {
+    let (mut preferences, load_failure, salvaged) = read_loaded_preferences();
+    let (transparency, repaired_transparency) = if track.transparency && load_failure.is_none() {
+        read_saved_transparency()
+    } else {
+        (TransparencyPreferences::default(), Vec::new())
+    };
+    let parsed = preferences.clone();
+    preferences.normalize_loaded();
+    let mut saved_base = toml::Table::try_from(&preferences).unwrap_or_default();
+    let mut dirty_keys: BTreeSet<SettingKey> =
+        salvaged.into_iter().map(|key| (key, None)).collect();
+    record_changes(
+        &mut dirty_keys,
+        &toml::Table::try_from(&parsed).unwrap_or_default(),
+        &saved_base,
+    );
+    if track.transparency {
+        transparency.insert_into_table(&mut saved_base);
+        for key in repaired_transparency {
+            dirty_keys.insert((key.to_owned(), None));
+        }
+    }
+    LoadedState {
+        preferences,
+        transparency,
+        load_failure,
+        saved_base,
+        dirty_keys,
+    }
+}
 
 /// Rune-only visual preferences persisted alongside [`Preferences`] in `settings.toml`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -38,28 +148,16 @@ pub fn load_rune() -> (Preferences, RunePreferences, Saving) {
 }
 
 fn load_internal(track: RuneTracking) -> (Preferences, RunePreferences, Saving) {
-    writer::note(&settings_path(), file_stamp(&settings_path()));
-    let (mut preferences, load_failure, salvaged) = read_loaded_preferences();
-    let (transparency, repaired_transparency) = if track.transparency {
-        read_saved_transparency()
-    } else {
-        (TransparencyPreferences::default(), Vec::new())
-    };
-    let parsed = preferences.clone();
-    preferences.normalize_loaded();
-    let mut saved_base = toml::Table::try_from(&preferences).unwrap_or_default();
-    let mut repaired: BTreeSet<SettingKey> = salvaged.into_iter().map(|key| (key, None)).collect();
-    record_changes(
-        &mut repaired,
-        &toml::Table::try_from(&parsed).unwrap_or_default(),
-        &saved_base,
-    );
-    if track.transparency {
-        transparency.insert_into_table(&mut saved_base);
-        for key in repaired_transparency {
-            repaired.insert((key.to_owned(), None));
-        }
-    }
+    let path = settings_path();
+    let disk_state = DiskState::of(&path);
+    writer::note(&path, disk_state.file_stamp());
+    let LoadedState {
+        preferences,
+        transparency,
+        load_failure,
+        saved_base,
+        dirty_keys,
+    } = read_loaded_state(track);
     let saving = Saving {
         startup_interface_renderer: preferences.interface_renderer,
         startup_locale: preferences.language.locale(),
@@ -70,7 +168,8 @@ fn load_internal(track: RuneTracking) -> (Preferences, RunePreferences, Saving) 
         unsaved: false,
         generation: 0,
         last_queued: saved_base,
-        dirty_keys: repaired,
+        dirty_keys,
+        disk_state,
     };
     (preferences, RunePreferences { transparency }, saving)
 }
@@ -91,6 +190,8 @@ pub struct Saving {
     last_queued: toml::Table,
     /// Changed or repaired since a save last succeeded; a save writes only these.
     dirty_keys: BTreeSet<SettingKey>,
+    /// Last observed `settings.toml` filesystem metadata for external-change detection.
+    disk_state: DiskState,
 }
 
 #[must_use = "a queued save is awaited and its result given to `Saving::saved`"]
@@ -105,16 +206,18 @@ pub struct Commit {
 pub struct PendingSave {
     generation: u64,
     path: PathBuf,
-    done: Pin<Box<dyn Future<Output = io::Result<()>>>>,
+    done: Pin<Box<dyn Future<Output = (io::Result<()>, bool)>>>,
 }
 
 impl PendingSave {
     /// Waits for the writer. A writer that went away counts as a cancelled write.
     pub async fn finished(self) -> FinishedSave {
+        let (result, saw_expected) = self.done.await;
         FinishedSave {
             generation: self.generation,
             path: self.path,
-            result: self.done.await,
+            result,
+            saw_expected,
         }
     }
 }
@@ -124,6 +227,7 @@ pub struct FinishedSave {
     generation: u64,
     path: PathBuf,
     result: io::Result<()>,
+    saw_expected: bool,
 }
 
 /// Why a commit queued no save although one is owed.
@@ -232,16 +336,24 @@ impl Saving {
             .extend(RETIRED_SETTINGS.map(|key| (key.to_owned(), None)));
         let keys = self.dirty_keys.clone();
         let target = path.clone();
+        let expected_disk_state = self.disk_state;
+        let saw_expected = Arc::new(AtomicBool::new(false));
+        let saw_expected_writer = Arc::clone(&saw_expected);
         let saved = writer::save_locked(path.clone(), Policy::Config, move || {
+            saw_expected_writer.store(
+                DiskState::of(&target) == expected_disk_state,
+                Ordering::Relaxed,
+            );
             merged_settings(&target, &snapshot, &keys)
         });
         PendingSave {
             generation: self.generation,
             path,
             done: Box::pin(async move {
-                saved
+                let result = saved
                     .await
-                    .unwrap_or_else(|_| Err(io::Error::from(rustix::io::Errno::CANCELED)))
+                    .unwrap_or_else(|_| Err(io::Error::from(rustix::io::Errno::CANCELED)));
+                (result, saw_expected.load(Ordering::Relaxed))
             }),
         }
     }
@@ -255,11 +367,60 @@ impl Saving {
             Ok(()) => {
                 self.unsaved = false;
                 self.dirty_keys.clear();
+                if finished.saw_expected {
+                    let current = DiskState::of(&finished.path);
+                    if current.file_stamp() == writer::known_stamp(&finished.path) {
+                        self.disk_state = current;
+                    }
+                }
                 SaveOutcome::Saved
             }
             Err(error) => SaveOutcome::Failed {
                 path: finished.path,
                 error,
+            },
+        }
+    }
+
+    fn has_pending_changes(&self, preferences: &Preferences, rune: RunePreferences) -> bool {
+        self.unsaved
+            || self.baseline != *preferences
+            || self
+                .baseline_transparency
+                .is_some_and(|base| base != rune.transparency.normalized())
+    }
+
+    /// Reloads `settings.toml` only when its on-disk metadata changed and no local save is owed.
+    pub fn reload_rune_if_changed_on_disk(
+        &mut self,
+        current_preferences: &Preferences,
+        current_rune: RunePreferences,
+    ) -> ExternalReload {
+        if self.has_pending_changes(current_preferences, current_rune) {
+            return ExternalReload::Unchanged;
+        }
+        let path = settings_path();
+        let disk_state = DiskState::of(&path);
+        if disk_state == self.disk_state {
+            return ExternalReload::Unchanged;
+        }
+        writer::note(&path, disk_state.file_stamp());
+        let loaded = read_loaded_state(RuneTracking { transparency: true });
+        self.disk_state = disk_state;
+        if let Some(error) = loaded.load_failure {
+            self.load_failure = Some(error);
+            return ExternalReload::Failed;
+        }
+        self.load_failure = None;
+        self.baseline = loaded.preferences.clone();
+        self.baseline_transparency = Some(loaded.transparency);
+        self.last_queued = loaded.saved_base;
+        self.dirty_keys = loaded.dirty_keys;
+        self.revision = self.revision.wrapping_add(1);
+        ExternalReload::Reloaded {
+            preferences: Box::new(loaded.preferences),
+            rune: RunePreferences {
+                transparency: loaded.transparency,
             },
         }
     }

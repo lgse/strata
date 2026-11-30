@@ -331,6 +331,10 @@ pub fn note(path: &Path, stamp: Option<FileStamp>) {
     shared().note(path, stamp);
 }
 
+pub fn known_stamp(path: &Path) -> Option<FileStamp> {
+    shared().known().get(path).copied()
+}
+
 pub fn flush(wait: Duration) -> bool {
     ui_thread::assert_off();
     shared().flush(wait)

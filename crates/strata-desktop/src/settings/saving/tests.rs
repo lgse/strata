@@ -318,3 +318,149 @@ fn a_salvaged_file_is_saved_with_every_value_loading_filled_in() {
         },
     );
 }
+
+fn replace_settings_file(contents: &str) {
+    let path = settings_path();
+    let parent = path.parent().expect("settings parent dir");
+    fs::create_dir_all(parent).expect("create config dir");
+    let temp = parent.join(".external-settings.tmp");
+    fs::write(&temp, contents).expect("write temp settings");
+    fs::rename(&temp, &path).expect("replace settings atomically");
+}
+
+#[test]
+fn external_reload_detects_disk_edits_skips_own_saves_and_preserves_in_flight_saves() {
+    isolated(
+        "external_reload_detects_disk_edits_skips_own_saves_and_preserves_in_flight_saves",
+        Some(&format!("{COMPLETE}show_hidden = false\n")),
+        || {
+            let (mut preferences, mut rune, mut saving) = load_rune();
+            assert!(matches!(
+                saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                ExternalReload::Unchanged
+            ));
+
+            // Completing our own save updates the observed disk state so it does not trigger a reload.
+            preferences.show_hidden = true;
+            let commit = saving.commit_rune(&preferences, rune);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("queued save"))),
+                SaveOutcome::Saved
+            ));
+            assert!(matches!(
+                saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                ExternalReload::Unchanged
+            ));
+
+            // External edits to both Preferences and Rune transparency reload cleanly.
+            replace_settings_file(
+                "mode = \"theme\"\ntheme = \"nord\"\nshow_hidden = true\ntransparency_enabled = true\nbackground_transparency = 35\n",
+            );
+            let ExternalReload::Reloaded {
+                preferences: reloaded_prefs,
+                rune: reloaded_rune,
+            } = saving.reload_rune_if_changed_on_disk(&preferences, rune)
+            else {
+                panic!("expected external settings edit to reload");
+            };
+            assert_eq!(reloaded_prefs.theme, "nord");
+            assert!(reloaded_rune.transparency.enabled);
+            assert_eq!(reloaded_rune.transparency.background_transparency, 35);
+            preferences = *reloaded_prefs;
+            rune = reloaded_rune;
+            assert!(matches!(
+                saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                ExternalReload::Unchanged
+            ));
+
+            // While an in-flight save is pending, external edits must not clobber local state.
+            let held = writer::hold();
+            preferences.folder_peeking = true;
+            let pending = saving
+                .commit_rune(&preferences, rune)
+                .save
+                .expect("in-flight save");
+            replace_settings_file(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nshow_hidden = true\nfolder_peeking = false\n",
+            );
+            assert!(matches!(
+                saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                ExternalReload::Unchanged
+            ));
+
+            drop(held);
+            assert!(matches!(
+                saving.saved(finished(pending)),
+                SaveOutcome::Saved
+            ));
+            // Our merged write saw the external change, so the next check reloads the external theme
+            // while preserving our persisted folder_peeking change.
+            let ExternalReload::Reloaded {
+                preferences: after_merge,
+                ..
+            } = saving.reload_rune_if_changed_on_disk(&preferences, rune)
+            else {
+                panic!("expected reload after save merged onto external edit");
+            };
+            assert_eq!(after_merge.theme, "tokyo-night");
+            assert!(after_merge.folder_peeking);
+        },
+    );
+}
+
+#[test]
+fn external_reload_does_not_relog_unchanged_broken_file_and_recovers_when_fixed() {
+    const BROKEN: &str = "show_hidden = [unclosed\n";
+    isolated(
+        "external_reload_does_not_relog_unchanged_broken_file_and_recovers_when_fixed",
+        Some(BROKEN),
+        || {
+            let mut loaded = None;
+            let logs = strata_test_support::capture_logs(|| {
+                let (preferences, rune, mut saving) = load_rune();
+                assert!(saving.load_failure().is_some());
+                assert!(matches!(
+                    saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                    ExternalReload::Unchanged
+                ));
+                assert!(matches!(
+                    saving.reload_rune_if_changed_on_disk(&preferences, rune),
+                    ExternalReload::Unchanged
+                ));
+                loaded = Some((preferences, rune, saving));
+            });
+            let warning_count = logs
+                .lines()
+                .filter(|line| line.contains("unable to load settings"))
+                .count();
+            assert_eq!(
+                warning_count, 1,
+                "unchanged malformed settings must warn once, got:\n{logs}"
+            );
+
+            let (mut preferences, rune, mut saving) = loaded.expect("loaded state");
+            replace_settings_file("mode = \"theme\"\ntheme = \"nord\"\nshow_hidden = true\n");
+            let ExternalReload::Reloaded {
+                preferences: fixed, ..
+            } = saving.reload_rune_if_changed_on_disk(&preferences, rune)
+            else {
+                panic!("fixing settings.toml on disk should reload cleanly");
+            };
+            assert!(saving.load_failure().is_none());
+            assert_eq!(fixed.theme, "nord");
+            assert!(fixed.show_hidden);
+
+            preferences = *fixed;
+            preferences.folder_peeking = true;
+            let commit = saving.commit_rune(&preferences, rune);
+            assert!(matches!(
+                saving.saved(finished(commit.save.expect("saving re-enabled"))),
+                SaveOutcome::Saved
+            ));
+            assert_eq!(
+                saved_table().get("folder_peeking"),
+                Some(&toml::Value::Boolean(true))
+            );
+        },
+    );
+}

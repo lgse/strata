@@ -5,8 +5,8 @@ use std::{cell::RefCell, io, path::Path, rc::Rc};
 use rune::Tx;
 use strata_core::model::ViewPreferences;
 use strata_desktop::settings::{
-    ADOPTED_DEFAULT_KEYS, Commit, FinishedSave, Preferences, RunePreferences, SaveOutcome,
-    SaveProblem, Saving, ThemeAvailability, TransparencyPreferences,
+    ADOPTED_DEFAULT_KEYS, Commit, ExternalReload, FinishedSave, Preferences, RunePreferences,
+    SaveOutcome, SaveProblem, Saving, ThemeAvailability, TransparencyPreferences,
     save_notice::{NoticeProblem, SaveSubject, save_notice_summary, save_notice_text},
     store_sort,
 };
@@ -611,6 +611,34 @@ impl Saved {
         store
             .saving
             .record_adopted(&self.preferences, &ADOPTED_DEFAULT_KEYS);
+        store.tell_others(self.id);
+        true
+    }
+
+    /// Adopts external `settings.toml` edits when no local changes are pending or unsaved.
+    pub(crate) fn refresh_from_disk(&mut self) -> bool {
+        self.follow();
+        let shared = Rc::clone(&self.store);
+        let store = &mut *shared.borrow_mut();
+        let had_load_failure = store.saving.load_failure().is_some();
+        let current_rune = RunePreferences {
+            transparency: store.transparency,
+        };
+        let ExternalReload::Reloaded { preferences, rune } = store
+            .saving
+            .reload_rune_if_changed_on_disk(&store.preferences, current_rune)
+        else {
+            return false;
+        };
+        if had_load_failure {
+            store.notices.arm(SaveSubject::Settings);
+        }
+        if store.preferences == *preferences && store.transparency == rune.transparency {
+            return false;
+        }
+        self.preferences = *preferences;
+        self.transparency = rune.transparency;
+        self.publish(store);
         store.tell_others(self.id);
         true
     }

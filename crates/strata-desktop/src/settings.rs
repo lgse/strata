@@ -76,8 +76,8 @@ pub use persistence::{
     read_loaded_preferences, read_state_file, record_changes, salvage_preferences, settings_path,
 };
 pub use saving::{
-    Commit, FinishedSave, PendingSave, RunePreferences, SaveOutcome, SaveProblem, Saving, load,
-    load_rune,
+    Commit, ExternalReload, FinishedSave, PendingSave, RunePreferences, SaveOutcome, SaveProblem,
+    Saving, load, load_rune,
 };
 pub use scrollbar_hover_width::{
     DEFAULT_SCROLLBAR_HOVER_WIDTH, MAX_SCROLLBAR_HOVER_WIDTH, MIN_SCROLLBAR_HOVER_WIDTH,
