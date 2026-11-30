@@ -112,11 +112,24 @@ pub(crate) struct Ctx<'a, S> {
     pub dnd: &'a Dnd<S>,
     pub content: &'static [&'static str],
     pub action: Option<&'a ActionFn<S>>,
+    pub action_row: Option<&'a ItemId>,
     pub reorder: bool,
     pub rail: bool,
     pub new_tabs: bool,
     pub tenxer: bool,
     pub labels: SidebarLabels<'a>,
+}
+
+impl<S> Ctx<'_, S> {
+    /// Which row represents the `focus_group` in Rune's `tab_order()`: normally `data.current`,
+    /// or the owning device row while one of its `tab_index(-1)` inline actions holds focus so
+    /// `Tab` out of the last action button always leaves the sidebar.
+    pub(crate) fn focus_selected(&self, item: &ItemId, selected: bool) -> bool {
+        match self.action_row {
+            Some(active) => active == item,
+            None => selected,
+        }
+    }
 }
 
 /// What one row shows and does.
@@ -282,9 +295,11 @@ fn optional_row_handlers<S: 'static>(ctx: &Ctx<'_, S>, mut el: El, handlers: Row
         let first_action = handlers.first_action;
         let item = handlers.item;
         el = el.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if tx.focused() != Some(row_key.as_str()) {
+                return false;
+            }
             if let Some(target) = &first_action
                 && plain_tab(ev)
-                && tx.focused() == Some(row_key.as_str())
             {
                 focus_row(tx, target);
                 return true;
@@ -402,8 +417,9 @@ pub(crate) fn folder_row<S: 'static>(
     reorder: Option<Reordering<'_>>,
 ) -> El {
     let look = ctx.look;
+    let focus_selected = ctx.focus_selected(&spec.item, spec.selected);
     let built = if ctx.rail {
-        rail_row(look, icon, spec.selected)
+        rail_row(look, icon, focus_selected)
     } else {
         let trailing = match (spec.keycap, ctx.state.keycaps) {
             (Some(cap), true) => Some(
@@ -414,7 +430,7 @@ pub(crate) fn folder_row<S: 'static>(
             ),
             _ => None,
         };
-        full_row(look, icon, spec.label, spec.selected, trailing)
+        full_row(look, icon, spec.label, focus_selected, trailing)
     };
     let built = match (spec.reorder, reorder) {
         (Some((index, count)), Some((state, block, intent))) => drag::attach(
@@ -612,8 +628,9 @@ pub(crate) fn device_row<S: 'static>(
         reorder: None,
         lifted: false,
     };
+    let focus_selected = ctx.focus_selected(&item, selected);
     let el = if ctx.rail {
-        rail_row(look, icon, selected)
+        rail_row(look, icon, focus_selected)
     } else {
         let trailing = if d.pending {
             Some(busy_slot(look))
@@ -622,7 +639,7 @@ pub(crate) fn device_row<S: 'static>(
         } else {
             None
         };
-        full_row(look, icon, d.label.as_str(), selected, trailing)
+        full_row(look, icon, d.label.as_str(), focus_selected, trailing)
     };
     if d.pending {
         return dress(ctx, el, &spec)
@@ -740,7 +757,16 @@ fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El 
             },
         ));
     }
-    actions
+    let access = ctx.access;
+    let item = d.item();
+    actions.on_focus_within_change(move |s: &mut S, within, _| {
+        let state = access(s);
+        if within {
+            state.action_row = Some(item.clone());
+        } else if state.action_row.as_ref() == Some(&item) {
+            state.action_row = None;
+        }
+    })
 }
 
 /// Whether a place is the Trash, and full.

@@ -146,6 +146,14 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             return root.w(0.0).a11y_hidden();
         }
         let rail = shown == Step::Rail;
+        let action_row = (!rail && !self.state.devices_collapsed)
+            .then_some(self.state.action_row.as_ref())
+            .flatten()
+            .filter(|item| {
+                self.data.devices.iter().any(|d| {
+                    !d.pending && &d.item() == *item && (d.lock.is_some() || d.release.is_some())
+                })
+            });
         let ctx = Ctx {
             key: &self.key,
             look,
@@ -155,6 +163,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             dnd: &self.dnd,
             content: self.content,
             action: self.action.as_ref(),
+            action_row,
             reorder: self.reorder,
             rail,
             new_tabs: self.new_tabs,

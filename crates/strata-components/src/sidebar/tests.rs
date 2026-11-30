@@ -1480,6 +1480,26 @@ fn device_action_buttons_are_keyboard_focusable_and_activate_on_return_and_space
         assert_eq!(current_focus(&rt).as_deref(), Some("before-control"));
     }
 
+    // Even when a later row (usb) is selected, Tab out of vault's last action exits to after-control
+    // rather than jumping back into usb, and Shift+Tab from after-control still returns to usb.
+    rt.update(|h, _| h.current = Some(ItemId::Device("usb".into())));
+    settle_frames(&mut rt, 2);
+    focus_and_frame(&mut rt, "places-device-vault");
+    for expected in [
+        "places-device-vault-lock",
+        "places-device-vault-eject",
+        "after-control",
+    ] {
+        send_key(&mut rt, Key::Tab, false);
+        assert_eq!(
+            current_focus(&rt).as_deref(),
+            Some(expected),
+            "Tab with later row selected"
+        );
+    }
+    send_key(&mut rt, Key::Tab, true);
+    assert_eq!(current_focus(&rt).as_deref(), Some("places-device-usb"));
+
     // Return and Space activate Unlock, Eject, and Lock without opening the device row.
     focus_and_frame(&mut rt, "places-device-vault-lock");
     send_key(&mut rt, Key::Enter, false);
@@ -1618,6 +1638,26 @@ fn arrows_home_end_and_tenxer_step_rows_from_device_action_buttons() {
         current_focus(&tenxer_rt).as_deref(),
         Some("places-device-vault-lock")
     );
+    // Modified keys rejected by the action button must not bubble into the parent row's tenxer_key.
+    for (key, mods) in [
+        (
+            Key::Left,
+            rune::Mods {
+                alt: true,
+                ..rune::Mods::default()
+            },
+        ),
+        (
+            Key::Backspace,
+            rune::Mods {
+                ctrl: true,
+                ..rune::Mods::default()
+            },
+        ),
+    ] {
+        tenxer_rt.key(rune::KeyEvent { key, mods });
+        tenxer_rt.frame(1.0 / 60.0);
+    }
     send_key(&mut tenxer_rt, Key::Text("l".into()), false);
     send_key(&mut tenxer_rt, Key::Text("j".into()), false);
     assert_eq!(
