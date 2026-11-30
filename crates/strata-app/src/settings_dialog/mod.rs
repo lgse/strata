@@ -881,6 +881,7 @@ fn compact_search_button(app: &App) -> El {
             app.settings_dialog.search_popover_open = next;
             app.settings_dialog.open_choice = None;
             app.settings_dialog.font_picker.close();
+            app.settings_dialog.updates.close_release_picker();
             if next {
                 tx.focus_when_shown(controls::search_handle().field_key(), true);
             }

@@ -13,9 +13,7 @@ use strata_desktop::{
     },
 };
 
-use super::{
-    POPOVER_KEY, RETRY_KEY, STATUS_KEY, TOGGLE_KEY, WRAPPER_KEY, option_key, release_detail,
-};
+use super::{POPOVER_KEY, RETRY_KEY, STATUS_KEY, TOGGLE_KEY, WRAPPER_KEY, option_key};
 use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
@@ -248,10 +246,6 @@ fn lazy_fetch_error_recovery_radio_state_and_channel_switching() {
                 release_date("2026-09-20T12:00:00Z")
             );
             assert_eq!(view::text(opt_older, "description"), expected_detail);
-            assert_eq!(
-                release_detail(&sample_choice("0.4.0", BuildKind::Stable).release),
-                expected_detail
-            );
 
             // Reopening on the same channel reuses the cached list.
             press(&mut host, Key::Escape, Mods::default());
