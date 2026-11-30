@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
 use strata_core::{i18n::tr, model::ArchiveFormat};
 use strata_kit::{icons::IconName, look::Look};
 
@@ -77,13 +77,34 @@ fn build_notice(look: &Look, notice: &Notice, open: bool, frame: &mut Frame<'_, 
 
 fn body(look: &Look, form: &Form) -> Vec<El> {
     let mut sections = vec![
-        labeled_group(look, &tr("Archive name"), name_field(look, form)),
+        name_section(look, form),
         labeled_group(look, &tr("archive.format"), format_choices(look, form)),
     ];
     if form.format.supports_password() {
         sections.push(protection_section(look, form));
     }
     sections
+}
+
+fn name_section(look: &Look, form: &Form) -> El {
+    let mut group = labeled_group(look, &tr("Archive name"), name_field(look, form));
+    if let Some(error) = form.name_error {
+        let message = tr(error);
+        group = group.child(
+            text(keep_words_whole(&message))
+                .label(message)
+                .key(format!(
+                    "{}-error-{}",
+                    name_key(form.generation),
+                    form.name_error_attempt
+                ))
+                .font(look.kit.ty.small)
+                .color(look.kit.c.danger.fg)
+                .wrap()
+                .live_region(LiveRegion::Polite),
+        );
+    }
+    group
 }
 
 fn labeled_group(look: &Look, label: &str, control: El) -> El {

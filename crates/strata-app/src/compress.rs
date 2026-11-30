@@ -38,6 +38,7 @@ struct Form {
     subtitle: String,
     name: TextEdit,
     name_error: Option<&'static str>,
+    name_error_attempt: u64,
     format: ArchiveFormat,
     password_protected: bool,
     password: TextEdit,
@@ -68,6 +69,7 @@ impl Form {
             subtitle,
             name,
             name_error: None,
+            name_error_attempt: 0,
             format: ArchiveFormat::Zip,
             password_protected: false,
             password: TextEdit::new("").secure(),
@@ -318,6 +320,7 @@ fn submit(app: &mut App, tx: &mut Tx) {
     let archive_name = normalized_archive_name(&form.name.text, format);
     if let Err(message) = validate_basename(&archive_name) {
         form.name_error = Some(message);
+        form.name_error_attempt += 1;
         let end = form.name.text.len();
         form.name.anchor = 0;
         form.name.focus = end;
