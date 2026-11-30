@@ -136,7 +136,16 @@ fn escape_and_release(host: &mut Offscreen, at: (f32, f32)) {
         },
     );
     host.turn();
-    host.runtime().pointer_up(at.0, at.1);
+    // Moving further while the button is still held after Escape must not re-launch a drag.
+    let after = (at.0 - 40.0, at.1);
+    host.runtime().pointer_move(after.0, after.1);
+    flush(host);
+    assert!(
+        !dnd::is_dragging(host.app()),
+        "moving after Escape cancel must not re-launch a drag"
+    );
+    assert!(dnd::adapter::running().is_none());
+    host.runtime().pointer_up(after.0, after.1);
     flush(host);
 }
 
