@@ -1513,15 +1513,15 @@ fn opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_kee
             write_custom_theme_file("qa-custom", "QA Custom", "#22aa44");
             host.runtime()
                 .update(|app: &mut App, _| _ = shell::reload_custom_themes(app));
-            resize_window(&mut host, (1200.0, 760.0));
+            resize_window(&mut host, (1300.0, 760.0));
             open_appearance_settings(&mut host);
 
-            // Create mode at 1200x760: clicking Add theme scrolls the full editor into view.
+            // Create mode at 1300x760: clicking Add theme scrolls the full editor into view.
             assert_eq!(host.app().settings_dialog.page_bar.pos().offset[1], 0.0);
             click_visible(&mut host, ADD_THEME_KEY);
             let revealed_y = host.app().settings_dialog.page_bar.pos().offset[1];
             assert!(revealed_y > 0.0, "Add theme must scroll settings-page");
-            assert_editor_revealed(&host, true, "Add theme at 1200x760");
+            assert_editor_revealed(&host, true, "Add theme at 1300x760");
 
             // User wheel scrolling afterward is preserved and never snapped back on later frames.
             let pane = node_bounds(&host.tree(), PAGE_SCROLL).expect("settings-page bounds");
@@ -1542,7 +1542,7 @@ fn opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_kee
                 "later frames must not snap scroll back after user scrolls"
             );
 
-            // Edit mode at 1200x760: clicking Edit on a custom theme row also scrolls into view.
+            // Edit mode at 1300x760: clicking Edit on a custom theme row also scrolls into view.
             host.runtime().update(|app, tx| {
                 dismiss(app, tx);
                 tx.scroll_to_instant(PAGE_SCROLL, 0.0, 0.0);
@@ -1555,16 +1555,16 @@ fn opening_theme_editor_scrolls_into_view_for_create_edit_short_viewport_and_kee
                 host.app().settings_dialog.page_bar.pos().offset[1] > 0.0,
                 "Edit theme must scroll settings-page"
             );
-            assert_editor_revealed(&host, true, "Edit theme at 1200x760");
+            assert_editor_revealed(&host, true, "Edit theme at 1300x760");
 
             // Short viewport (< editor height): opening reveals heading + Theme name without
             // pushing them above the top edge of settings-page.
             host.runtime().update(dismiss);
             idle(&mut host);
             filter_theme_catalog(&mut host, "");
-            resize_window(&mut host, (1200.0, 380.0));
+            resize_window(&mut host, (1300.0, 380.0));
             click(&mut host, ADD_THEME_KEY);
-            assert_editor_revealed(&host, false, "Add theme on short 1200x380 viewport");
+            assert_editor_revealed(&host, false, "Add theme on short 1300x380 viewport");
         },
     );
 }

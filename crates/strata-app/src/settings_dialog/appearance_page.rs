@@ -16,8 +16,8 @@ use strata_kit::{
 
 use super::controls::{
     ChoiceOption, ChoiceSpec, PageCtx, RowSpec, SearchField, bounded_scroll_with_bar, card_surface,
-    choice_menu, first_section_heading, group_card, number_field, option_row, panel_border,
-    search_field, section_heading, segmented_toggles, settings_bar_look, switch_row,
+    choice_menu, first_section_heading, group_card, number_field, option_row, option_row_narrow,
+    panel_border, search_field, section_heading, segmented_toggles, settings_bar_look, switch_row,
 };
 use super::slider_field::{SliderField, slider_field_access};
 use super::theme_editor;
@@ -666,7 +666,7 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                 ),
                 font_picker,
             ),
-            option_row(
+            option_row_narrow(
                 ctx,
                 RowSpec::new(
                     "text",
@@ -683,7 +683,7 @@ fn shape_section(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
     group_card(
         &app.look,
-        vec![option_row(
+        vec![option_row_narrow(
             ctx,
             RowSpec::new(
                 "roundness",

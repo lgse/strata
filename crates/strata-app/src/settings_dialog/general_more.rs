@@ -20,7 +20,7 @@ use strata_preview::sandbox::{MediaPreviewBackend, polaris_gpu_available};
 use super::{
     controls::{
         ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, group_card, number_field,
-        option_row, pref_switch, section_heading, switch_row,
+        option_row, option_row_narrow, pref_switch, section_heading, switch_row,
     },
     folder_picker,
 };
@@ -195,7 +195,7 @@ fn performance_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El>
                 shell::sync_freshness(app);
             },
         ),
-        option_row(
+        option_row_narrow(
             ctx,
             RowSpec::new(
                 "thumbnail-workers",

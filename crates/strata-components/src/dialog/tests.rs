@@ -1643,3 +1643,71 @@ fn narrow_dialog_footer_stacks_full_width_and_restores_horizontal_on_wide_viewpo
         retry.rect
     );
 }
+
+#[test]
+fn instant_dialog_shell_opens_and_closes_without_transition_while_animations_are_on() {
+    struct MotionCase {
+        open: bool,
+        instant: bool,
+    }
+
+    fn view(s: &MotionCase, _cx: &mut Cx<MotionCase>) -> El {
+        let mut look = Look::fallback(false);
+        look.animations = true;
+        let mut layer = Vec::new();
+        let mut shell = super::DialogShell::new("m", "Motion", |s: &mut MotionCase| s.open = false)
+            .open(s.open)
+            .child(Button::new("OK").build(&look.kit).key("m-ok"));
+        shell = if s.instant {
+            shell.instant()
+        } else {
+            shell.fade_only()
+        };
+        shell.build(&look, &mut layer);
+        rune_kit::root(col(), layer)
+    }
+
+    let run = |instant: bool| {
+        let mut rt = Runtime::new(
+            MotionCase {
+                open: false,
+                instant,
+            },
+            view,
+            (600.0, 400.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|s, _| s.open = true);
+        rt.frame(1.0 / 60.0);
+        let open_opacity = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("m-layer"))
+            .expect("dialog layer mounted on first open frame")
+            .layer_opacity;
+        rt.frame(0.5);
+        rt.update(|s, _| s.open = false);
+        rt.frame(1.0 / 60.0);
+        let still_exiting = rt.elements().iter().any(|e| {
+            e.exiting && matches!(e.key.as_deref(), Some("m-layer" | super::BACKDROP_KEY))
+        });
+        (open_opacity, still_exiting)
+    };
+
+    let (instant_opacity, instant_exiting) = run(true);
+    assert!(
+        (instant_opacity - 1.0).abs() < 1e-4,
+        "instant shell opens immediately at full opacity, got {instant_opacity}"
+    );
+    assert!(
+        !instant_exiting,
+        "instant shell closes immediately with no exiting transition"
+    );
+
+    let (fade_opacity, fade_exiting) = run(false);
+    assert!(
+        fade_opacity < 0.99 || fade_exiting,
+        "fade_only shell plays an animated transition while look.animations is true (opacity={fade_opacity}, exiting={fade_exiting})"
+    );
+}

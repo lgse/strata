@@ -18,8 +18,9 @@ use strata_kit::icons::IconName;
 use super::{
     controls::{
         ChoiceOption, ChoiceSpec, NamedSegment, PageCtx, RowSpec, choice_menu,
-        first_section_heading, group_card, mix_srgb, number_field, option_row, panel_border,
-        pref_switch, section_heading, segmented_toggles, segmented_toggles_named, switch_row,
+        first_section_heading, group_card, mix_srgb, number_field, option_row, option_row_narrow,
+        panel_border, pref_switch, section_heading, segmented_toggles, segmented_toggles_named,
+        switch_row,
     },
     general_more,
 };
@@ -224,7 +225,7 @@ fn browsing_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
         simple(0),
         simple(1),
         simple(2),
-        option_row(
+        option_row_narrow(
             ctx,
             RowSpec::new(
                 "preview-video-start",
