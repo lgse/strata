@@ -1322,3 +1322,200 @@ fn fallback_chooser_opens_once_on_double_activation_and_preserves_search_input()
         },
     );
 }
+
+struct AdminOrLocalSource;
+
+impl strata_fs::services::FileSource for AdminOrLocalSource {
+    fn validate_location(
+        &self,
+        location: &Location,
+    ) -> Result<(), strata_fs::services::LocationValidationError> {
+        if location.is_administrator() {
+            return Ok(());
+        }
+        strata_fs::adapters::LocalFileSource.validate_location(location)
+    }
+
+    fn enumerate(
+        &self,
+        request: strata_fs::services::DirectoryRequest,
+        emit: std::rc::Rc<dyn Fn(strata_fs::services::DirectoryEvent)>,
+    ) -> strata_fs::services::LoadHandle {
+        use strata_core::model::{EntryKind, FileEntry, MetadataValue};
+        use strata_fs::services::{DirectoryEvent, LoadHandle};
+        if !request.location.is_administrator() {
+            return strata_fs::adapters::LocalFileSource.enumerate(request, emit);
+        }
+        let entry = FileEntry {
+            location: Location::uri("admin:///etc/hosts"),
+            thumbnail_path: None,
+            native_name: std::ffi::OsString::from("hosts"),
+            display_name: "hosts".to_owned(),
+            kind: EntryKind::File,
+            size: MetadataValue::Unknown,
+            modified_unix_seconds: MetadataValue::Unknown,
+            created_unix_seconds: MetadataValue::Unknown,
+            recent_unix_seconds: MetadataValue::Unknown,
+            recent_uri: None,
+            mode: MetadataValue::Unknown,
+            image_dimensions: MetadataValue::Unknown,
+            child_count: MetadataValue::Unknown,
+            duration_seconds: MetadataValue::Unknown,
+            listable: MetadataValue::Known(true),
+            is_hidden: false,
+        };
+        emit(DirectoryEvent::Batch {
+            request_id: request.id,
+            entries: vec![entry],
+        });
+        emit(DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: false,
+            can_trash: Some(false),
+            can_delete: Some(true),
+        });
+        LoadHandle::new(|| {})
+    }
+}
+
+fn footer_flash(host: &Offscreen) -> Option<String> {
+    let tree = host.tree();
+    crate::test_support::view::all(&tree, &|node| node["key"] == "footer-flash")
+        .first()
+        .map(|node| crate::test_support::view::text(node, "name"))
+}
+
+fn bind_default_open_with(host: &mut Offscreen) {
+    host.runtime().update(|app: &mut App, _: &mut Tx| {
+        shell::saved(app).change(|settings| {
+            settings.tenxer_mode = false;
+            settings.show_keybinding_hints = false;
+            settings.keymap.default.insert(
+                strata_desktop::keys::bindings::OPEN_WITH.id().to_owned(),
+                toml::Value::Array(vec![toml::Value::String("<Control><Shift>o".to_owned())]),
+            );
+        });
+        shell::live_keys(app).follow(shell::preferences(app));
+    });
+    while host.turn() {}
+}
+
+fn press_default_open_with(host: &mut Offscreen) {
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Command('o'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Mods::default()
+            },
+        },
+    );
+    while host.turn() {}
+}
+
+fn open_location_and_focus(host: &mut Offscreen, location: Location, select_name: Option<&str>) {
+    let target = location.clone();
+    host.app().open(location);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().browser().active_location().as_ref() == Some(&target)
+                && h.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|col| !col.loading)
+        }),
+        "location listed: {target:?}"
+    );
+    while host.turn() {}
+    let name = select_name.map(str::to_owned);
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        if let Some(name) = name {
+            app.browser.select_entries_by_name_at(0, &[name]);
+        }
+        shell::settle(app, tx);
+        tx.focus(crate::columns::VIEW, true);
+    });
+    while host.turn() {}
+}
+
+fn assert_refusal_flash(
+    host: &mut Offscreen,
+    location: Location,
+    select_name: Option<&str>,
+    expected: &str,
+) {
+    open_location_and_focus(host, location, select_name);
+    press_default_open_with(host);
+    assert!(
+        host.run_until(PATIENCE, |h| footer_flash(h).as_deref() == Some(expected)),
+        "expected refusal flash {expected:?}, got {:?}",
+        footer_flash(host)
+    );
+    assert!(!host.app().open_with.open);
+    host.runtime()
+        .frame(strata_components::filter_bar::FLASH_FOR + 0.1);
+    while host.turn() {}
+    assert_eq!(
+        footer_flash(host),
+        None,
+        "footer flash must clear after FLASH_FOR in default mode"
+    );
+}
+
+#[test]
+fn default_map_open_with_flashes_refusals_in_footer_and_opens_valid_file() {
+    let data_dirs = tempfile::tempdir().expect("isolated XDG_DATA_DIRS");
+    if Path::new("/usr/share/mime").exists() {
+        std::os::unix::fs::symlink("/usr/share/mime", data_dirs.path().join("mime"))
+            .expect("link mime database");
+    }
+    in_own_process(
+        &format!("{MODULE}::default_map_open_with_flashes_refusals_in_footer_and_opens_valid_file"),
+        &[("XDG_DATA_DIRS", data_dirs.path().as_os_str())],
+        || {
+            let _log = install_fake_apps();
+            let settings = startup::load_settings();
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut host =
+                Offscreen::with_source(std::rc::Rc::new(AdminOrLocalSource), ui, settings);
+            bind_default_open_with(&mut host);
+
+            let empty = tempfile::tempdir().expect("empty folder");
+            let files = tempfile::tempdir().expect("files folder");
+            std::fs::write(files.path().join("note.txt"), "hello").expect("write note.txt");
+            std::os::unix::fs::symlink(
+                files.path().join("missing-target"),
+                files.path().join("broken-link"),
+            )
+            .expect("create broken symlink");
+
+            for (location, selected, expected) in [
+                (Location::local(empty.path()), None, "Nothing to open"),
+                (
+                    Location::local(files.path()),
+                    Some("broken-link"),
+                    "Broken symbolic links cannot be opened with an application",
+                ),
+                (
+                    Location::uri("admin:///etc"),
+                    Some("hosts"),
+                    super::launch::ADMINISTRATOR_OPEN_REFUSAL,
+                ),
+            ] {
+                assert_refusal_flash(&mut host, location, selected, expected);
+            }
+
+            // Control case: valid file opens the chooser normally without flashing a refusal.
+            open_location_and_focus(&mut host, Location::local(files.path()), Some("note.txt"));
+            press_default_open_with(&mut host);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().open_with.open),
+                "bound OPEN_WITH in default map must open chooser for valid file"
+            );
+            assert_eq!(footer_flash(&host), None);
+        },
+    );
+}

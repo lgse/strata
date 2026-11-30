@@ -299,7 +299,7 @@ pub(super) fn command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             Outcome::Ran
         }
         On::Focus => {
-            open_targets(app, tx, None);
+            open_targets(app, tx, Some(flash_refusal()));
             Outcome::Ran
         }
         On::Place(_) => Outcome::Declined,
@@ -368,6 +368,12 @@ fn open_folder_menu(app: &mut App, depth: usize) {
 }
 
 pub(crate) type RefusalReport = Rc<dyn Fn(&mut App, &str, &mut Tx)>;
+
+fn flash_refusal() -> RefusalReport {
+    Rc::new(|app: &mut App, reason: &str, tx: &mut Tx| {
+        crate::tenxer::show_flash(app, tr(reason), tx);
+    })
+}
 
 pub(crate) fn open_targets(app: &mut App, tx: &mut Tx, report: Option<RefusalReport>) -> bool {
     open_targets_with_focus(app, None, tx, report)

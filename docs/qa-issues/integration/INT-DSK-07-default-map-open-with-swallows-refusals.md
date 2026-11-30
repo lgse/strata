@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-07
 title: "Default-map `OPEN_WITH` keybinding swallows refusals silently"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -54,3 +54,7 @@ When a user binds a keyboard shortcut to `OPEN_WITH` in the default keymap (`Map
 
 - In `crates/strata-app/src/open_with/menu.rs:297-300`, pass a `RefusalReport` callback that flashes the translated refusal via `crate::tenxer::show_flash(app, tr(reason), tx)` (matching `crates/strata-app/src/tenxer/verbs.rs:117-121`).
 - Add a unit test in `crates/strata-app/src/open_with/tests.rs` binding `OPEN_WITH` in `Map::Default`, pressing it over a broken symlink and an `admin://` entry, and asserting the expected refusal flash text is displayed.
+
+## Resolution
+
+Wired a `RefusalReport` callback (`flash_refusal()`) into `On::Focus` in `crates/strata-app/src/open_with/menu.rs` so keyboard-invoked `OPEN_WITH` in `Map::Default` surfaces translated refusal messages via `crate::tenxer::show_flash`, matching 10xer mode and `main`. Added an offscreen regression test in `crates/strata-app/src/open_with/tests.rs` verifying that empty selection (`"Nothing to open"`), broken symbolic links, and `admin://` entries render the expected `footer-flash` status text in Default mode (and clear after `FLASH_FOR`), while a valid file opens the chooser normally without flashing a refusal.
