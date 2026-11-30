@@ -50,10 +50,13 @@ const SHORTCUTS: &str = "footer-shortcuts";
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let prefs = shell::preferences(app);
+    let chooser = app.browser.is_chooser_mode();
+    if chooser && !prefs.tenxer_mode {
+        return None;
+    }
     let shows = prefs.show_keybinding_hints;
     let prompt = tenxer::prompt_el(app, frame.cx, frame.layer);
-    let jobs = prompt
-        .is_none()
+    let jobs = (!chooser && prompt.is_none())
         .then(|| crate::custom_actions::jobs_el(app, frame.layer))
         .flatten();
     let footer = Bar::new("footer")
@@ -61,7 +64,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
             |app: &App| &app.shortcuts.reference,
             |app: &mut App| &mut app.shortcuts.reference,
         )))
-        .clipboard(clipboard::has_files(app))
+        .clipboard(!chooser && clipboard::has_files(app))
         .tenxer(prefs.tenxer_mode)
         .mark(filter::tenxer_mark(app))
         .current_hit(filter::current_hit_path(app))

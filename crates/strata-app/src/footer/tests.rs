@@ -542,3 +542,258 @@ fn closing_filter_after_reload_still_fills_selected_sizes() {
         },
     );
 }
+
+fn has_key(host: &Offscreen, key: &str) -> bool {
+    let tree = host.tree();
+    !all(&tree, &|node| node["key"] == key).is_empty()
+}
+
+fn footer_bar_order(host: &Offscreen) -> Vec<String> {
+    let tree = host.tree();
+    all(&tree, &|node| {
+        node["key"] == "footer" || node["key"] == "chooser-footer"
+    })
+    .into_iter()
+    .filter_map(|node| node["key"].as_str().map(str::to_owned))
+    .collect()
+}
+
+fn write_instant_action() {
+    let dir = strata_core::storage::config_directory()
+        .join("actions")
+        .join("noop");
+    std::fs::create_dir_all(&dir).expect("action folder");
+    let manifest = "schema_version = 1\nid = \"noop\"\nname = \"Noop\"\nmenu = \"top\"\n[when]\nkinds = [\"file\"]\n[run]\nruntime = \"command\"\nprogram = \"/bin/true\"\n";
+    std::fs::write(dir.join("action.toml"), manifest).expect("action.toml");
+}
+
+fn enqueue_shared_job(browser: &mut Offscreen, chooser: &mut Offscreen, folder: &std::path::Path) {
+    use strata_fs::services::{InvocationSource, JobRequest};
+
+    browser.runtime().update(|app, _| {
+        crate::custom_actions::shared_registry(app);
+    });
+    let actions = |app: &App| {
+        app.custom_actions
+            .catalog()
+            .map_or_else(Vec::new, |catalog| catalog.actions().to_vec())
+    };
+    assert!(
+        browser.run_until(PATIENCE, |h| !actions(h.app()).is_empty()),
+        "custom action loaded"
+    );
+    let target = folder.join("alpha.txt");
+    let parent = folder.to_path_buf();
+    let mut queued = false;
+    browser.runtime().update(|app, _| {
+        let request = JobRequest {
+            action: actions(app)[0].clone(),
+            inputs: vec![target],
+            parent,
+            source: InvocationSource::Selection,
+        };
+        queued = crate::custom_actions::shared_jobs(app)
+            .enqueue(request)
+            .is_ok();
+    });
+    assert!(queued, "shared custom-action job queued");
+    assert!(
+        browser.run_until(PATIENCE, |h| !h.app().custom_actions.job_rows.is_empty()),
+        "browser synced shared job row"
+    );
+    assert!(
+        chooser.run_until(PATIENCE, |h| !h.app().custom_actions.job_rows.is_empty()),
+        "chooser synced shared job row"
+    );
+    while browser.turn() {}
+    while chooser.turn() {}
+}
+
+fn seed_clipboard(host: &mut Offscreen, file: &Location) {
+    let file = file.clone();
+    host.runtime().update(move |app, _| {
+        crate::clipboard::write_test_files(app, &[file]);
+    });
+    while host.turn() {}
+}
+
+type ChooserResult = std::rc::Rc<
+    std::cell::RefCell<Option<Result<crate::portal::SelectedResult, crate::portal::PortalError>>>,
+>;
+
+fn open_chooser_sibling(
+    ui: crate::startup::UiThread,
+    browser: &Offscreen,
+    dir: &std::path::Path,
+) -> (Offscreen, ChooserResult) {
+    use std::{cell::RefCell, rc::Rc};
+
+    use crate::{
+        chooser::source::ChooserFileSource,
+        portal::{ChooserKind, ChooserRequest},
+    };
+
+    let completed = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&completed);
+    let request = ChooserRequest {
+        token: "footer-chooser-test".into(),
+        title: "Open".into(),
+        accept_label: "Open".into(),
+        modal: true,
+        parent: None,
+        parent_size_hint: None,
+        initial_directory: dir.to_path_buf(),
+        kind: ChooserKind::Open {
+            directory: false,
+            multiple: false,
+        },
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+    };
+    let app = App::new_chooser(
+        &ui,
+        shell::share_settings(browser.app()),
+        (
+            request,
+            ChooserFileSource::new(None),
+            None,
+            Box::new(move |result| {
+                *slot.borrow_mut() = Some(result);
+            }),
+        ),
+    );
+    let mut chooser = Offscreen::from_app(ui, app, (1200.0, 800.0));
+    chooser.app().open(Location::local(dir));
+    assert!(
+        chooser.run_until(PATIENCE, |h| {
+            h.app().browser().column_entry_counts(0).is_some()
+        }),
+        "chooser listing loaded"
+    );
+    while chooser.turn() {}
+    (chooser, completed)
+}
+
+fn toggle_tenxer(host: &mut Offscreen) {
+    let mods = Mods {
+        ctrl: true,
+        cmd: true,
+        shift: true,
+        ..Mods::default()
+    };
+    press(host, Key::Command('m'), mods);
+}
+
+fn assert_chooser_tenxer_footer(chooser: &mut Offscreen) {
+    assert_eq!(
+        footer_bar_order(chooser),
+        vec!["footer".to_owned(), "chooser-footer".to_owned()],
+        "10xer footer must sit above the chooser action bar"
+    );
+    assert!(has_key(chooser, "footer-shortcuts"));
+    assert!(has_key(chooser, "footer-tenxer"));
+    assert!(
+        drawn(chooser)
+            .as_deref()
+            .is_some_and(|text| text.starts_with("alpha.txt (9 B)")),
+        "expected chooser footer count for focused item, got {:?}",
+        drawn(chooser)
+    );
+    assert!(
+        crate::clipboard::has_files(chooser.app()),
+        "clipboard still has files"
+    );
+    assert!(
+        !has_key(chooser, "footer-clipboard"),
+        "chooser footer must omit the browser clipboard badge"
+    );
+    assert!(
+        !has_key(chooser, "jobs"),
+        "chooser footer must omit the browser jobs indicator"
+    );
+}
+
+#[test]
+fn chooser_footer_follows_tenxer_mode_and_omits_browser_badges() {
+    crate::test_support::in_own_process(
+        &format!("{MODULE}::chooser_footer_follows_tenxer_mode_and_omits_browser_badges"),
+        &[],
+        || {
+            write_instant_action();
+            let folder = folder_of(&["alpha.txt", "beta.txt"]);
+            let alpha = Location::local(folder.path().join("alpha.txt"));
+            let ui = crate::startup::UiThread::claim().expect("UI thread");
+            let mut browser = Offscreen::new(ui, crate::startup::load_settings());
+            browser.app().open(Location::local(folder.path()));
+            assert!(browser.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while browser.turn() {}
+
+            let (mut chooser, completed) = open_chooser_sibling(ui, &browser, folder.path());
+            seed_clipboard(&mut browser, &alpha);
+            seed_clipboard(&mut chooser, &alpha);
+            enqueue_shared_job(&mut browser, &mut chooser, folder.path());
+
+            // Normal browser window keeps its full footer with tenxer_mode = false.
+            assert!(footer_present(&browser));
+            assert!(has_key(&browser, "footer-shortcuts"));
+            assert!(has_key(&browser, "footer-clipboard"));
+            assert!(has_key(&browser, "footer-count"));
+            assert!(has_key(&browser, "jobs"));
+
+            // Chooser hides the footer completely when tenxer_mode = false.
+            assert!(!shell::preferences(chooser.app()).tenxer_mode);
+            assert!(shell::preferences(chooser.app()).show_keybinding_hints);
+            assert_eq!(
+                footer_bar_order(&chooser),
+                vec!["chooser-footer".to_owned()],
+                "chooser must not mount footer when tenxer_mode is off"
+            );
+            for key in [
+                "footer-shortcuts",
+                "footer-clipboard",
+                "footer-count",
+                "jobs",
+            ] {
+                assert!(!has_key(&chooser, key), "unexpected {key} when 10xer off");
+            }
+
+            // Toggling tenxer_mode ON inside the chooser shows the footer above the action bar
+            // while omitting browser-only clipboard and jobs badges.
+            toggle_tenxer(&mut chooser);
+            assert!(shell::preferences(chooser.app()).tenxer_mode);
+            assert_chooser_tenxer_footer(&mut chooser);
+
+            // Hiding keybinding hints removes F1 Shortcuts while keeping the rest of the bar.
+            chooser.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.show_keybinding_hints = false);
+            });
+            while chooser.turn() {}
+            assert!(footer_present(&chooser));
+            assert!(!has_key(&chooser, "footer-shortcuts"));
+            assert!(has_key(&chooser, "footer-tenxer"));
+            assert!(has_key(&chooser, "footer-count"));
+
+            // Toggling tenxer_mode OFF hides the chooser footer again without cancelling.
+            toggle_tenxer(&mut chooser);
+            assert!(!shell::preferences(chooser.app()).tenxer_mode);
+            assert_eq!(
+                footer_bar_order(&chooser),
+                vec!["chooser-footer".to_owned()]
+            );
+            assert!(completed.borrow().is_none());
+
+            // Live preference sync from a sibling window also toggles the chooser footer.
+            toggle_tenxer(&mut browser);
+            assert!(chooser.run_until(PATIENCE, |h| {
+                shell::preferences(h.app()).tenxer_mode && footer_present(h)
+            }));
+            toggle_tenxer(&mut browser);
+            assert!(chooser.run_until(PATIENCE, |h| {
+                !shell::preferences(h.app()).tenxer_mode && !footer_present(h)
+            }));
+        },
+    );
+}

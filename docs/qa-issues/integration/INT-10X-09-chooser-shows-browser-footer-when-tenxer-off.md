@@ -1,7 +1,7 @@
 ---
 id: INT-10X-09
 title: "Portal file chooser displays the full browser footer (F1 button, item counts, clipboard status) even when 10xer mode is OFF"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -50,3 +50,7 @@ In `main`, the shortcut/status footer in a portal file chooser window is hidden 
   - Return `None` early when `app.browser.is_chooser_mode() && !prefs.tenxer_mode`.
   - When `app.browser.is_chooser_mode()` is true (with `tenxer_mode` enabled), pass `.clipboard(false)` so chooser windows never show browser clipboard paste status.
 - Add a chooser offscreen test asserting that `footer` is absent when `tenxer_mode = false`, appears above the chooser action bar when `tenxer_mode = true`, and omits `footer-clipboard` even when files are yanked/copied.
+
+## Resolution
+
+Updated `crates/strata-app/src/footer.rs::build` to return `None` in chooser mode (`app.browser.is_chooser_mode()`) whenever `tenxer_mode` is disabled, and to omit browser-only clipboard (`footer-clipboard`) and custom-action jobs (`jobs`) badges when `tenxer_mode` is enabled in chooser mode, matching `main`'s `chooser_footer` behavior. Added offscreen behavioral coverage in `crates/strata-app/src/footer/tests.rs` verifying chooser footer hiding when `tenxer_mode` is off, placement above `chooser-footer` and omission of browser-only badges when on, live toggling (both in-window and via sibling preference sync), and unaffected normal browser windows.
