@@ -226,7 +226,9 @@ impl Browser {
                     focused,
                     positions,
                     take_focus,
-                    terminal: PublishTerminal::SortingFinished,
+                    terminal: PublishTerminal::SortingFinished {
+                        generation: Some(generation),
+                    },
                 })
             })
         };
@@ -352,20 +354,15 @@ impl Browser {
         }
         self.sort_loads.borrow_mut().remove(&depth);
         // An applied sort is finished by its publication, or by cancelling it.
-        let unapplied = {
+        let (removed, unapplied) = {
             let mut pending = self.pending_sorts.borrow_mut();
             match pending.get(&depth) {
-                Some(sort) if !sort.applied => {
-                    pending.remove(&depth);
-                    true
-                }
-                Some(_) if !self.publishing_sort(depth) => {
-                    pending.remove(&depth);
-                    false
-                }
-                _ => false,
+                Some(sort) if !sort.applied => (pending.remove(&depth), true),
+                Some(_) if !self.publishing_sort(depth) => (pending.remove(&depth), false),
+                _ => (None, false),
             }
         };
+        drop(removed);
         if unapplied {
             self.finish_sorting(depth);
         }

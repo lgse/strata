@@ -175,11 +175,12 @@ impl Browser {
         });
     }
 
-    fn column_sort_in_flight(&self, depth: usize) -> bool {
+    pub(super) fn column_sort_in_flight(&self, depth: usize) -> bool {
         self.pending_sorts
             .borrow()
             .get(&depth)
-            .is_some_and(|pending| !pending.applied || self.publishing_sort(depth))
+            .is_some_and(|pending| !pending.applied)
+            || self.publishing_sort(depth)
     }
 
     /// A sort still in flight wakes this again when it finishes.

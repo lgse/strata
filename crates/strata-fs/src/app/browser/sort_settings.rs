@@ -299,16 +299,18 @@ impl Browser {
     }
 
     pub(super) fn clear_pending_sort(&self, depth: usize, generation: u64) -> bool {
-        let mut pending = self.pending_sorts.borrow_mut();
-        if pending
-            .get(&depth)
-            .is_some_and(|sort| sort.generation == generation)
-        {
-            pending.remove(&depth);
-            true
-        } else {
-            false
-        }
+        let removed = {
+            let mut pending = self.pending_sorts.borrow_mut();
+            if pending
+                .get(&depth)
+                .is_some_and(|sort| sort.generation == generation)
+            {
+                pending.remove(&depth)
+            } else {
+                None
+            }
+        };
+        removed.is_some()
     }
 
     /// Pairs each `SortingStarted`, and lets a queued re-sync sort its next column.
@@ -389,7 +391,9 @@ impl Browser {
                     focused,
                     positions,
                     take_focus,
-                    terminal: PublishTerminal::SortingFinished,
+                    terminal: PublishTerminal::SortingFinished {
+                        generation: Some(generation),
+                    },
                 })
             })
         };

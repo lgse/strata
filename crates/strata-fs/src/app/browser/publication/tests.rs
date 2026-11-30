@@ -62,8 +62,10 @@ impl Fixture {
     }
 
     fn publish(&self) {
-        self.browser
-            .publish_staged(0, self.plan(PublishTerminal::SortingFinished));
+        self.browser.publish_staged(
+            0,
+            self.plan(PublishTerminal::SortingFinished { generation: None }),
+        );
     }
 
     fn wait_for_completion(&self) {
@@ -172,7 +174,7 @@ fn chunks_are_bounded_by_budget_snapshot_and_current_model() {
                 focused: None,
                 positions: vec![],
                 take_focus: false,
-                terminal: PublishTerminal::SortingFinished,
+                terminal: PublishTerminal::SortingFinished { generation: None },
             },
         };
         assert_eq!(staged.next_chunk(available), (published, expected));

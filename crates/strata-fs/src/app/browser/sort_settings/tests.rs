@@ -293,3 +293,115 @@ fn truncating_columns_cancels_only_closed_column_sorts() {
     assert!(browser.sort_awaiting_fill.borrow().is_empty());
     assert!(browser.pending_sorts.borrow().is_empty());
 }
+
+fn large_column_browser(
+    count: usize,
+) -> (
+    Rc<Browser>,
+    Rc<RefCell<Vec<BrowserEvent>>>,
+    Rc<ScriptedSource>,
+) {
+    let (browser, events, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
+    browser.navigate(Location::local("/fixture"));
+    let (request_id, emit) = source.enumerate_calls.borrow()[0].clone();
+    emit(DirectoryEvent::Batch {
+        request_id,
+        entries: (0..count)
+            .map(|index| batch_entry(&format!("entry-{index:03}")))
+            .collect(),
+    });
+    emit(DirectoryEvent::Finished {
+        request_id,
+        truncated: false,
+        can_trash: None,
+        can_delete: None,
+    });
+    pump_until(|| browser.staged_publishes.borrow().is_empty());
+    events.borrow_mut().clear();
+    (browser, events, source)
+}
+
+#[test]
+fn re_sorting_a_publishing_large_column_preserves_second_sort_and_balances_events() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    type Finish = fn(&Rc<Browser>);
+    let outcomes: [(&str, Finish); 4] = [
+        ("finish", |browser| {
+            pump_until(|| browser.staged_publishes.borrow().is_empty());
+        }),
+        ("refresh", |browser| browser.refresh_column(0)),
+        ("truncate", |browser| browser.truncate_deferred_from(0)),
+        ("replace", |browser| browser.cancel_deferred_work()),
+    ];
+    let folder = Location::local("/fixture");
+    for (route, finish) in outcomes {
+        let (browser, events, _source) = large_column_browser(700);
+        let gen1 = browser.begin_sort(0);
+        browser.apply_debounced_sort(0, &folder, gen1, SortOrigin::Chosen, |prefs| {
+            prefs.sort_direction = SortDirection::Descending;
+        });
+        assert!(browser.publishing_sort(0), "{route}");
+        assert!(browser.column_sort_in_flight(0), "{route}");
+        assert_eq!(depth_sort_events(&events, 0), (1, 0), "{route}");
+
+        // Applying a second sort drains the first staged publication and starts a second one.
+        let gen2 = browser.begin_sort(0);
+        browser.apply_debounced_sort(0, &folder, gen2, SortOrigin::Chosen, |prefs| {
+            prefs.sort_key = SortKey::Type;
+            prefs.sort_direction = SortDirection::Ascending;
+        });
+        assert_eq!(depth_sort_events(&events, 0), (2, 1), "{route}");
+        assert!(browser.publishing_sort(0), "{route}");
+        assert!(browser.column_sort_in_flight(0), "{route}");
+        assert!(
+            browser
+                .pending_sorts
+                .borrow()
+                .get(&0)
+                .is_some_and(|sort| sort.generation == gen2 && sort.applied),
+            "draining sort 1 must not remove sort 2's pending entry ({route})"
+        );
+
+        finish(&browser);
+        assert_eq!(depth_sort_events(&events, 0), (2, 2), "{route}");
+        assert!(!browser.column_sort_in_flight(0), "{route}");
+        assert!(browser.pending_sorts.borrow().is_empty(), "{route}");
+        assert!(browser.staged_publishes.borrow().is_empty(), "{route}");
+    }
+}
+
+#[test]
+fn cancelling_a_publishing_large_column_with_a_queued_sort_balances_both_events() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    type Cancel = fn(&Rc<Browser>);
+    let routes: [(&str, Cancel); 3] = [
+        ("refresh", |browser| browser.refresh_column(0)),
+        ("truncate", |browser| browser.truncate_deferred_from(0)),
+        ("replace", |browser| browser.cancel_deferred_work()),
+    ];
+    let folder = Location::local("/fixture");
+    for (route, cancel) in routes {
+        let (browser, events, _source) = large_column_browser(700);
+        let gen1 = browser.begin_sort(0);
+        browser.apply_debounced_sort(0, &folder, gen1, SortOrigin::Chosen, |prefs| {
+            prefs.sort_direction = SortDirection::Descending;
+        });
+        assert!(browser.publishing_sort(0), "{route}");
+
+        // Queue a second debounced sort while the first is still publishing rows.
+        browser.set_sort(0, SortKey::Type, SortDirection::Ascending);
+        assert_eq!(depth_sort_events(&events, 0), (2, 0), "{route}");
+        assert!(browser.publishing_sort(0), "{route}");
+        assert!(browser.column_sort_in_flight(0), "{route}");
+
+        cancel(&browser);
+        assert_eq!(depth_sort_events(&events, 0), (2, 2), "{route}");
+        assert!(!browser.column_sort_in_flight(0), "{route}");
+        assert!(browser.pending_sorts.borrow().is_empty(), "{route}");
+        assert!(browser.staged_publishes.borrow().is_empty(), "{route}");
+    }
+}

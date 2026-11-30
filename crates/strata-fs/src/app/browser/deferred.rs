@@ -110,7 +110,12 @@ impl Browser {
         self.last_batch_selection.borrow_mut().clear();
         self.staging.borrow_mut().clear();
         self.sorting.borrow_mut().clear();
-        self.staged_publishes.borrow_mut().clear();
+        let mut staged_depths: Vec<usize> =
+            self.staged_publishes.borrow().keys().copied().collect();
+        staged_depths.sort_unstable();
+        for depth in staged_depths {
+            self.drop_staged_publish(depth);
+        }
         if let Some(source) = self.publish_timer.borrow_mut().take() {
             source.remove();
         }
@@ -127,9 +132,11 @@ impl Browser {
         self.sort_loads.borrow_mut().clear();
         let mut pending: Vec<_> = self.pending_sorts.borrow_mut().drain().collect();
         pending.sort_by_key(|(depth, _)| *depth);
-        // An applied sort whose rows are all published has already finished.
+        // Applied sorts still publishing are finished by `drop_staged_publish`.
         for (depth, sort) in pending {
-            if !sort.applied || self.publishing_sort(depth) {
+            let unapplied = !sort.applied;
+            drop(sort);
+            if unapplied {
                 self.finish_sorting(depth);
             }
         }
