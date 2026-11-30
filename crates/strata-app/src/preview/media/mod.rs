@@ -145,7 +145,7 @@ fn open_stream(media: SandboxedMedia, inlet: Inlet, opening: &Opening, now: f64)
         stream.retain_played_audio();
     }
     stream.set_loop(opening.animation);
-    stream.set_audio(opening.volume, opening.muted);
+    let _ = stream.set_audio(opening.volume, opening.muted);
     stream
 }
 
@@ -563,6 +563,18 @@ impl MediaViewer {
         retry_armed
     }
 
+    pub(super) fn sync_audio(&mut self, volume: f32, muted: bool) -> bool {
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let state_changed = self.state.volume() != volume || self.state.muted() != muted;
+        self.state.set_volume(volume, muted);
+        let stream_changed = self.stream.set_audio(volume, muted);
+        state_changed || stream_changed
+    }
+
     pub(super) fn stop(&mut self) {
         self.resume_on_unsuspend = false;
         if self.stream.playing() {
@@ -675,8 +687,7 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
         }
         MediaIntent::Seek(to) => media.stream.seek(to, tx.clock()),
         MediaIntent::SetVolume { volume, muted } => {
-            media.state.set_volume(volume, muted);
-            media.stream.set_audio(volume, muted);
+            let _ = media.sync_audio(volume, muted);
         }
         MediaIntent::DecodeSize(size) => media.stream.resize(size, tx.clock()),
         MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),

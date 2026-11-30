@@ -226,6 +226,9 @@ struct Store {
     custom_themes_version: u64,
     /// Moves with every change any window makes.
     version: u64,
+    /// Total preference commits across all windows sharing this store.
+    #[cfg(test)]
+    commits: u64,
     /// The windows reading the store, each by its [`Saved::id`], to be told of a change.
     windows: Vec<StoreWindow>,
     /// The id the next window's [`Saved`] takes.
@@ -337,6 +340,8 @@ impl Saved {
             theme_preview_generation: 0,
             custom_themes_version: 0,
             version: 0,
+            #[cfg(test)]
+            commits: 0,
             windows: Vec::new(),
             next: 1,
             async_system_appearance: false,
@@ -541,6 +546,12 @@ impl Saved {
             .count()
     }
 
+    /// How many times any window has committed preferences to the shared store.
+    #[cfg(test)]
+    pub(crate) fn commit_count(&self) -> u64 {
+        self.store.borrow().commits
+    }
+
     pub(crate) fn follow(&mut self) -> bool {
         let store = self.store.borrow();
         if store.version == self.version {
@@ -710,6 +721,10 @@ impl Saved {
         let shared = Rc::clone(&self.store);
         let (save, queued) = {
             let store = &mut *shared.borrow_mut();
+            #[cfg(test)]
+            {
+                store.commits += 1;
+            }
             self.publish_changed(store);
             store.tell_others(self.id);
             let Commit { save, problem, .. } = store.saving.commit_rune(

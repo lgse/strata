@@ -338,13 +338,21 @@ impl Stream {
     }
 
     /// Applies linear output volume (`0.0..=1.0`) and mute immediately to live audio.
-    pub(super) fn set_audio(&mut self, volume: f32, muted: bool) {
+    /// Returns `true` when the target volume or mute state changed.
+    pub(super) fn set_audio(&mut self, volume: f32, muted: bool) -> bool {
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let changed = self.volume != volume || self.muted != muted;
         self.volume = volume;
         self.muted = muted;
-        if let Some(audio) = &self.audio {
+        if changed && let Some(audio) = &self.audio {
             audio.set_volume(volume);
             audio.set_muted(muted);
         }
+        changed
     }
 
     #[cfg(test)]
