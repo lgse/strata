@@ -13,10 +13,7 @@ use std::{cell::Cell, rc::Rc};
 
 use rune::Tx;
 use strata_components::progress_dock::jobs::{JobRow, JobsState};
-use strata_fs::{
-    adapters::LocalActionStore,
-    services::{ActionRegistry, JobId, JobService, ListenerGuard},
-};
+use strata_fs::services::{ActionRegistry, JobId, JobService, ListenerGuard};
 
 pub(crate) use icons::{ACTION_ICON_SLUGS, action_icon, action_icon_glyph, is_known_action_icon};
 pub(crate) use jobs::build_footer_jobs as jobs_el;
@@ -37,6 +34,7 @@ use crate::{
 };
 
 struct Services {
+    /// The process's action registry ([`shared`]).
     registry: Rc<ActionRegistry>,
     /// The process's job service ([`shared`]).
     jobs: Rc<JobService>,
@@ -122,8 +120,8 @@ impl CustomActions {
     fn ensure_services(&mut self) -> &Services {
         let later = self.later.clone();
         self.services.get_or_insert_with(move || {
-            let registry = ActionRegistry::new(LocalActionStore::new());
-            let jobs = shared::join();
+            let registry = shared::join_registry();
+            let jobs = shared::join_jobs();
             let jobs_later = later;
             let jobs_guard = jobs.observe(Rc::new(move || {
                 jobs_later.then(|app, _| jobs::sync_rows(app));
@@ -141,7 +139,10 @@ impl CustomActions {
     }
 
     pub(crate) fn catalog(&self) -> Option<Rc<strata_fs::services::ActionCatalog>> {
-        self.services.as_ref().map(|s| s.registry.catalog())
+        self.services
+            .as_ref()
+            .map(|s| s.registry.catalog())
+            .or_else(shared::loaded_catalog)
     }
 }
 

@@ -91,9 +91,9 @@ impl ActionsState {
     }
 
     pub(super) fn catalog(&self, app: &App) -> Rc<ActionCatalog> {
-        self.catalog
-            .clone()
-            .or_else(|| app.custom_actions.catalog())
+        app.custom_actions
+            .catalog()
+            .or_else(|| self.catalog.clone())
             .unwrap_or_default()
     }
 
@@ -104,6 +104,7 @@ impl ActionsState {
     /// Releases the `ActionRegistry` observer and closes any action modal when Settings closes.
     pub(super) fn closed(&mut self) {
         self.observer = None;
+        self.catalog = None;
         if let Some(editor) = self.editor.take() {
             editor.release_bars();
         }
@@ -137,9 +138,14 @@ pub(super) fn ensure_observing(app: &mut App) {
         let catalog = registry.catalog();
         if let Some(later) = weak.upgrade() {
             later.then(move |app, _| {
+                if !app.settings_dialog.is_open() {
+                    return false;
+                }
                 app.settings_dialog.actions.catalog = Some(catalog);
+                super::sync_search_index(app);
                 true
             });
+            crate::host::queues::wake_pending();
         }
     }));
     app.settings_dialog.actions.catalog = Some(registry.catalog());
@@ -531,6 +537,7 @@ fn refresh_catalog(app: &mut App) {
     let catalog = app.custom_actions.catalog();
     if let Some(catalog) = catalog {
         app.settings_dialog.actions.catalog = Some(catalog);
+        super::sync_search_index(app);
     }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::BTreeSet, path::Path};
+use std::{cell::Cell, collections::BTreeSet, path::Path, rc::Rc};
 
 use rune::{Icon, Key, KeyEvent, Mods, text::Facing};
 use strata_components::{
@@ -8,9 +8,12 @@ use strata_components::{
     contract::{EntryId, Rect},
     progress_dock::jobs::JobStatus,
 };
-use strata_core::{model::Location, storage::config_directory};
+use strata_core::{
+    model::{ActionDefinition, Location},
+    storage::config_directory,
+};
 use strata_desktop::keys::{Binding, Key as CatalogKey, Keymap, Map, bindings::*, use_keymap};
-use strata_fs::services::InvocationSource;
+use strata_fs::services::{ActionWriteRequest, InvocationSource};
 use strata_kit::{
     icons::{IconName, catppuccin, lucide},
     look::Look,
@@ -20,10 +23,11 @@ use super::{
     ACTION_ICON_SLUGS, NumberedActions, action_icon, action_icon_glyph, is_known_action_icon,
 };
 use crate::{
-    host::offscreen::Offscreen,
+    host::{offscreen::Offscreen, queues},
     menus::{self, Request},
     shell,
-    test_support::{PATIENCE, folder_of, hosted, send_key},
+    startup::{self, UiThread},
+    test_support::{PATIENCE, folder_of, hosted, in_own_process, send_key, view},
 };
 
 const MODULE: &str = "custom_actions::tests";
@@ -977,6 +981,394 @@ fn action_icons_render_exact_glyph_in_menu_confirm_dialog_and_jobs() {
                 host.app().look.icon(row.icon).name,
                 "strata-printer",
                 "Jobs row should resolve to strata-printer"
+            );
+        },
+    );
+}
+
+fn sync_action_request(name: &str, log_path: &Path) -> ActionWriteRequest {
+    let manifest = format!(
+        "schema_version = 1\nid = \"sync-demo\"\nname = \"{name}\"\nmenu = \"top\"\n\
+         [when]\nextensions = [\"txt\"]\n\
+         [run]\nruntime = \"command\"\nprogram = \"/bin/sh\"\n\
+         args = [\"-c\", \"printf '%s' \\\"$1\\\" > '{}'\", \"sh\", \"{{paths}}\"]\n",
+        log_path.display()
+    );
+    ActionWriteRequest {
+        definition: ActionDefinition::parse(&manifest).expect("valid action definition"),
+        script: None,
+    }
+}
+
+fn tree_has_name(host: &Offscreen, expected: &str) -> bool {
+    !view::all(&host.tree(), &|node| view::text(node, "name") == expected).is_empty()
+}
+
+fn tree_node_by_key(host: &Offscreen, key: &str) -> Option<serde_json::Value> {
+    view::all(&host.tree(), &|node| node["key"] == key)
+        .into_iter()
+        .next()
+        .cloned()
+}
+
+fn node_checked(node: &serde_json::Value) -> bool {
+    node["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|state| state == "checked"))
+}
+
+fn assert_menu_has_label(host: &mut Offscreen, id: EntryId, label: &str, expected: bool) {
+    open_entry_menu(host, id);
+    let model = host
+        .app()
+        .menu
+        .state
+        .model()
+        .expect("open menu model")
+        .clone();
+    let labels: Vec<String> = section_labels(&model).into_iter().flatten().collect();
+    assert_eq!(
+        labels.iter().any(|entry| entry == label),
+        expected,
+        "context menu labels {labels:?} expected {label:?}={expected}"
+    );
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    while host.turn() {}
+}
+
+fn assert_slot_key(host: &mut Offscreen) {
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text("1".to_owned()),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        },
+    );
+    while host.turn() {}
+}
+
+fn assert_window_two_create_and_rename(
+    first: &mut Offscreen,
+    second: &mut Offscreen,
+    wakes: &Rc<Cell<usize>>,
+    todo_id: EntryId,
+    ran_path: &Path,
+) {
+    let before = wakes.get();
+    let create_req = sync_action_request("Sync Demo", ran_path);
+    first.runtime().update(|app, _| {
+        let registry = super::shared_registry(app);
+        glib::MainContext::default().spawn_local(async move {
+            registry.create(create_req).await.expect("create action");
+        });
+    });
+    assert!(
+        first.run_until(PATIENCE, |h| {
+            h.app()
+                .custom_actions
+                .catalog()
+                .is_some_and(|c| c.actions().iter().any(|a| a.name() == "Sync Demo"))
+        }),
+        "window 1 adopts created action"
+    );
+    assert!(wakes.get() > before, "window 2 woke on create");
+    while second.turn() {}
+    assert!(
+        tree_node_by_key(second, "settings-action-row-sync-demo").is_some(),
+        "window 2 Settings -> Actions shows created action without manual reload"
+    );
+    assert!(tree_node_by_key(second, "settings-actions-empty").is_none());
+
+    // Switch window 2 to Settings -> Keyboard, then rename from window 1.
+    press_element(second, "settings-nav-keyboard");
+    assert!(
+        tree_has_name(second, "Sync Demo"),
+        "window 2 Settings -> Keyboard slot 1 shows Sync Demo"
+    );
+    let before = wakes.get();
+    let rename_req = sync_action_request("Sync Renamed", ran_path);
+    first.runtime().update(|app, _| {
+        let registry = super::shared_registry(app);
+        glib::MainContext::default().spawn_local(async move {
+            registry.write(rename_req).await.expect("rename action");
+        });
+    });
+    assert!(
+        first.run_until(PATIENCE, |h| {
+            h.app()
+                .custom_actions
+                .catalog()
+                .is_some_and(|c| c.actions().iter().any(|a| a.name() == "Sync Renamed"))
+        }),
+        "window 1 adopts renamed action"
+    );
+    assert!(wakes.get() > before, "window 2 woke on rename");
+    while second.turn() {}
+    assert!(
+        tree_has_name(second, "Sync Renamed") && !tree_has_name(second, "Sync Demo"),
+        "window 2 Settings -> Keyboard slot 1 updates live on rename"
+    );
+
+    // Close Settings on window 2: first context menu and Alt+1 immediately see Sync Renamed.
+    press_element(second, "settings-close");
+    assert_menu_has_label(second, todo_id, "Sync Renamed", true);
+    refocus_view(second);
+    assert_slot_key(second);
+    assert!(
+        second.run_until(PATIENCE, |_| ran_path.exists()),
+        "window 2 Alt+1 runs renamed action immediately"
+    );
+    send_key(
+        second,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    while second.turn() {}
+}
+
+fn assert_window_two_toggle_and_delete(
+    first: &mut Offscreen,
+    second: &mut Offscreen,
+    wakes: &Rc<Cell<usize>>,
+    todo_id: EntryId,
+) {
+    press_element(second, "header-settings");
+    press_element(second, "settings-nav-actions");
+    let switch = tree_node_by_key(second, "settings-action-enabled-sync-demo").expect("toggle");
+    assert!(node_checked(&switch), "starts enabled in window 2");
+
+    // Toggle disabled in window 1 and verify live sync in window 2.
+    let before = wakes.get();
+    first.runtime().update(|app, _| {
+        let registry = super::shared_registry(app);
+        glib::MainContext::default().spawn_local(async move {
+            registry
+                .set_enabled("sync-demo".to_owned(), false)
+                .await
+                .expect("disable action");
+        });
+    });
+    assert!(
+        first.run_until(PATIENCE, |h| {
+            h.app()
+                .custom_actions
+                .catalog()
+                .is_some_and(|c| c.actions().first().is_some_and(|a| !a.definition.enabled))
+        }),
+        "window 1 adopts disabled toggle"
+    );
+    assert!(wakes.get() > before, "window 2 woke on toggle");
+    while second.turn() {}
+    let switch = tree_node_by_key(second, "settings-action-enabled-sync-demo").expect("toggle");
+    assert!(
+        !node_checked(&switch),
+        "window 2 Settings -> Actions reflects disabled toggle immediately"
+    );
+
+    press_element(second, "settings-close");
+    assert_menu_has_label(second, todo_id, "Sync Renamed", false);
+    refocus_view(second);
+    assert_slot_key(second);
+    assert_eq!(
+        second.app().tenxer.flash.text(),
+        Some("No matching actions"),
+        "window 2 slot 1 immediately respects disabled state"
+    );
+
+    // Re-open Settings -> Keyboard in window 2, then delete in window 1.
+    press_element(second, "header-settings");
+    press_element(second, "settings-nav-keyboard");
+    assert!(tree_has_name(second, "Sync Renamed"));
+    let before = wakes.get();
+    first.runtime().update(|app, _| {
+        let registry = super::shared_registry(app);
+        glib::MainContext::default().spawn_local(async move {
+            registry
+                .delete("sync-demo".to_owned())
+                .await
+                .expect("delete action");
+        });
+    });
+    assert!(
+        first.run_until(PATIENCE, |h| catalog_len(h) == 0),
+        "window 1 adopts deletion"
+    );
+    assert!(wakes.get() > before, "window 2 woke on delete");
+    while second.turn() {}
+    assert!(
+        !tree_has_name(second, "Sync Renamed"),
+        "window 2 Settings -> Keyboard drops deleted slot label immediately"
+    );
+    press_element(second, "settings-nav-actions");
+    assert!(
+        tree_node_by_key(second, "settings-actions-empty").is_some(),
+        "window 2 Settings -> Actions returns to empty state"
+    );
+    press_element(second, "settings-close");
+    refocus_view(second);
+    assert_slot_key(second);
+    assert_eq!(
+        second.app().tenxer.flash.text(),
+        Some("No action 1"),
+        "window 2 slot 1 immediately reports vacant after deletion"
+    );
+}
+
+#[test]
+fn shared_action_registry_propagates_mutations_live_across_windows() {
+    in_own_process(
+        &format!("{MODULE}::shared_action_registry_propagates_mutations_live_across_windows"),
+        &[],
+        || {
+            let folder = folder_of(&["todo.txt"]);
+            let ran_path = folder.path().join("sync-slot.txt");
+            let keymap = Keymap::defaults().with(
+                Map::Default,
+                CUSTOM_ACTION_1,
+                vec![Binding::alt(CatalogKey::_1)],
+            );
+            let _keymap = use_keymap(keymap);
+
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            open_folder(&mut second, folder.path());
+            while first.turn() {}
+            while second.turn() {}
+
+            let second_id = shell::window_id(second.app());
+            let wakes = Rc::new(Cell::new(0usize));
+            queues::follow_with(second_id, shell::window_later(second.app()).downgrade(), {
+                let wakes = Rc::clone(&wakes);
+                move || wakes.set(wakes.get() + 1)
+            });
+
+            press_element(&mut second, "header-settings");
+            press_element(&mut second, "settings-nav-actions");
+            assert!(tree_node_by_key(&second, "settings-actions-empty").is_some());
+
+            let first_reg = first
+                .app()
+                .custom_actions
+                .services
+                .as_ref()
+                .expect("window 1 registry")
+                .registry
+                .clone();
+            let second_reg = second
+                .app()
+                .custom_actions
+                .services
+                .as_ref()
+                .expect("window 2 registry")
+                .registry
+                .clone();
+            assert!(
+                Rc::ptr_eq(&first_reg, &second_reg),
+                "both windows share one ActionRegistry instance"
+            );
+
+            let todo_id = entry_id(&second, folder.path(), "todo.txt");
+            assert_window_two_create_and_rename(
+                &mut first,
+                &mut second,
+                &wakes,
+                todo_id,
+                &ran_path,
+            );
+            assert_window_two_toggle_and_delete(&mut first, &mut second, &wakes, todo_id);
+            queues::forget(second_id);
+        },
+    );
+}
+
+#[test]
+fn dropping_all_windows_releases_shared_action_registry() {
+    in_own_process(
+        &format!("{MODULE}::dropping_all_windows_releases_shared_action_registry"),
+        &[],
+        || {
+            write_action(
+                "probe",
+                "schema_version = 1\nid = \"probe\"\nname = \"Probe\"\nmenu = \"top\"\n[when]\n[run]\nruntime = \"command\"\nprogram = \"/bin/true\"\nargs = [\"{paths}\"]\n",
+            );
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            assert!(
+                first.run_until(PATIENCE, |h| catalog_len(h) == 1),
+                "initial reload settles before drop"
+            );
+            while second.turn() {}
+
+            let first_reg = first
+                .app()
+                .custom_actions
+                .services
+                .as_ref()
+                .expect("window 1 registry")
+                .registry
+                .clone();
+            let second_reg = second
+                .app()
+                .custom_actions
+                .services
+                .as_ref()
+                .expect("window 2 registry")
+                .registry
+                .clone();
+            assert!(Rc::ptr_eq(&first_reg, &second_reg));
+            let weak = Rc::downgrade(&first_reg);
+            drop(first_reg);
+            drop(second_reg);
+
+            drop(first);
+            assert!(
+                weak.upgrade().is_some(),
+                "shared registry stays alive while a second window holds it"
+            );
+            assert!(super::shared::loaded_catalog().is_some());
+
+            drop(second);
+            let deadline = std::time::Instant::now() + PATIENCE;
+            while weak.upgrade().is_some() && std::time::Instant::now() < deadline {
+                if !glib::MainContext::default().iteration(false) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            assert!(
+                weak.upgrade().is_none(),
+                "dropping all windows releases the shared ActionRegistry"
+            );
+            assert!(
+                super::shared::loaded_catalog().is_none(),
+                "no stale catalog remains once all windows drop"
+            );
+
+            let mut third = Offscreen::new(ui, startup::load_settings());
+            while third.turn() {}
+            let third_reg = third
+                .app()
+                .custom_actions
+                .services
+                .as_ref()
+                .expect("window 3 registry")
+                .registry
+                .clone();
+            assert!(
+                !std::rc::Weak::ptr_eq(&weak, &Rc::downgrade(&third_reg)),
+                "a fresh window creates a new ActionRegistry after all prior windows dropped"
             );
         },
     );

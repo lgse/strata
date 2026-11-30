@@ -25,8 +25,9 @@ use crate::{
     custom_actions,
     host::offscreen::Offscreen,
     shell,
+    startup::{self, UiThread},
     test_support::{
-        PATIENCE, hosted, send_key,
+        PATIENCE, hosted, in_own_process, send_key,
         view::{self, hosted_with, idle},
     },
 };
@@ -869,6 +870,92 @@ fn reset_all_confirm_focuses_active_map_segment_and_cancel_returns_to_reset_all(
             open_keyboard(&mut host, &title(UP));
             verify_reset_all_focus_cycle(&mut host, Map::Default, "settings-keymap-maps-0");
             verify_reset_all_focus_cycle(&mut host, Map::Tenxer, "settings-keymap-maps-1");
+        },
+    );
+}
+
+#[test]
+fn keyboard_page_observes_shared_action_registry_live_across_windows() {
+    use strata_core::model::ActionDefinition;
+    use strata_fs::services::ActionWriteRequest;
+
+    in_own_process(
+        &format!("{MODULE}::keyboard_page_observes_shared_action_registry_live_across_windows"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("the UI thread");
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            idle(&mut first);
+            idle(&mut second);
+
+            // Window 2 opens Settings -> Keyboard directly without visiting Settings -> Actions.
+            open_keyboard(&mut second, "Custom action 1");
+            assert!(
+                second.app().settings_dialog.actions.is_observing(),
+                "opening Settings -> Keyboard observes the shared action registry"
+            );
+            assert!(
+                !named(&second.tree(), "No action").is_empty(),
+                "slot 1 starts empty on Keyboard"
+            );
+
+            let request = |name: &str| {
+                ActionWriteRequest {
+                definition: ActionDefinition::parse(&format!(
+                    "schema_version = 1\nid = \"kb-sync\"\nname = \"{name}\"\nmenu = \"top\"\n\
+                     [when]\n[run]\nruntime = \"command\"\nprogram = \"/bin/true\"\nargs = [\"{{paths}}\"]\n"
+                ))
+                .expect("valid manifest"),
+                script: None,
+            }
+            };
+
+            let create = request("Quick Resize");
+            first.runtime().update(|app, _| {
+                let registry = custom_actions::shared_registry(app);
+                glib::MainContext::default().spawn_local(async move {
+                    registry.create(create).await.expect("create action");
+                });
+            });
+            assert!(
+                first.run_until(PATIENCE, |h| {
+                    h.app()
+                        .custom_actions
+                        .catalog()
+                        .is_some_and(|c| c.actions().iter().any(|a| a.name() == "Quick Resize"))
+                }),
+                "window 1 adopts created action"
+            );
+            idle(&mut second);
+            assert!(
+                !named(&second.tree(), "Quick Resize").is_empty(),
+                "window 2 Keyboard slot 1 updates live on create"
+            );
+
+            // Filtering Keyboard by the renamed action name reflects live updates immediately.
+            let rename = request("Batch Convert");
+            first.runtime().update(|app, _| {
+                let registry = custom_actions::shared_registry(app);
+                glib::MainContext::default().spawn_local(async move {
+                    registry.write(rename).await.expect("rename action");
+                });
+            });
+            assert!(
+                first.run_until(PATIENCE, |h| {
+                    h.app()
+                        .custom_actions
+                        .catalog()
+                        .is_some_and(|c| c.actions().iter().any(|a| a.name() == "Batch Convert"))
+                }),
+                "window 1 adopts renamed action"
+            );
+            idle(&mut second);
+            assert!(
+                !named(&second.tree(), "Batch Convert").is_empty()
+                    && named(&second.tree(), "Quick Resize").is_empty(),
+                "window 2 Keyboard slot 1 updates live on rename"
+            );
         },
     );
 }
