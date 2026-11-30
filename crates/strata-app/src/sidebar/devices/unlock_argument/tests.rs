@@ -173,6 +173,45 @@ fn a_target_names_its_encrypted_volume_or_password_drive() {
     }
 }
 
+fn count_resets(host: &Offscreen) -> Rc<Cell<usize>> {
+    let resets = Rc::new(Cell::new(0usize));
+    let observed = Rc::clone(&resets);
+    host.app().browser().observe(move |event| {
+        if matches!(event, BrowserEvent::Reset) {
+            observed.set(observed.get() + 1);
+        }
+    });
+    resets
+}
+
+fn prepare_unlock_host(operand: &str) -> (Offscreen, launch::Initial, Rc<Cell<usize>>) {
+    let settings = startup::load_settings();
+    let target = UnlockTarget::parse(operand).expect("unlock operand");
+    let initial = launch::initial_for(Opening::Unlock(target), &settings);
+    let ui = UiThread::claim().expect("the UI thread");
+    let host = Offscreen::new(ui, settings);
+    let resets = count_resets(&host);
+    (host, initial, resets)
+}
+
+fn assert_usable_after_dismissal(
+    host: &mut Offscreen,
+    expected_dir: &Location,
+    extra_dir: Location,
+    saved_tabs: &[Location],
+) {
+    press(host, Key::Escape, Mods::default());
+    assert!(host.run_until(PATIENCE, |host| !shell::modal_open(host.app())));
+    idle(host);
+    assert_eq!(
+        host.app().browser().active_location().as_ref(),
+        Some(expected_dir)
+    );
+    assert_eq!(focused_key(host).as_deref(), shell::view_focus(host.app()));
+    exercise_non_persisted_tabs(host, extra_dir);
+    assert_saved_session_unchanged(saved_tabs, 1);
+}
+
 #[test]
 fn unlock_launch_opens_default_folder_defers_lookup_until_reset_and_preserves_tabs_toml() {
     in_own_process(
@@ -192,20 +231,7 @@ fn unlock_launch_opens_default_folder_defers_lookup_until_reset_and_preserves_ta
             ));
             seed_session(&saved_tabs, 1);
 
-            let settings = startup::load_settings();
-            let target = UnlockTarget::parse("/dev/sdx1").expect("device operand");
-            let initial = launch::initial_for(Opening::Unlock(target), &settings);
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::new(ui, settings);
-
-            let resets = Rc::new(Cell::new(0usize));
-            let resets_for_observer = Rc::clone(&resets);
-            host.app().browser().observe(move |event| {
-                if matches!(event, BrowserEvent::Reset) {
-                    resets_for_observer.set(resets_for_observer.get() + 1);
-                }
-            });
-
+            let (mut host, initial, resets) = prepare_unlock_host("/dev/sdx1");
             let lookup_calls = Rc::new(Cell::new(0usize));
             let resets_at_lookup = Rc::new(Cell::new(0usize));
             let lookup_calls_hook = Rc::clone(&lookup_calls);
@@ -222,48 +248,28 @@ fn unlock_launch_opens_default_folder_defers_lookup_until_reset_and_preserves_ta
                 0,
                 "unlock lookup must not race before the first folder reset"
             );
-
-            let dialog_opened = host.run_until(PATIENCE, |host| {
+            assert!(host.run_until(PATIENCE, |host| {
                 error_dialog::shown_details(host.app()).is_some()
-            });
-            assert!(dialog_opened, "non-encrypted error dialog should open");
+            }));
             idle(&mut host);
 
             assert_eq!(lookup_calls.get(), 1);
-            assert!(
-                resets_at_lookup.get() >= 1,
-                "unlock lookup must run after the first BrowserEvent::Reset"
-            );
-            assert_eq!(tabs(host.app()).len(), 1, "saved tabs must not be restored");
-            assert_eq!(
-                host.app().browser().active_location().as_ref(),
-                Some(&default_dir),
-                "unlock window must open the default folder instead of staying blank"
-            );
-            assert!(
-                host.app().sidebar.is_started(),
-                "sidebar must start on unlock launch"
-            );
-            let (_, _, title, _, message) =
-                error_dialog::shown_details(host.app()).expect("error dialog open");
-            assert_eq!(title, "Unlock");
-            assert_eq!(message, "This is not an encrypted volume");
-            assert!(shell::modal_open(host.app()));
-
-            // Dismissing the error dialog leaves a focused, usable browser window.
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(host.run_until(PATIENCE, |host| !shell::modal_open(host.app())));
-            idle(&mut host);
+            assert!(resets_at_lookup.get() >= 1);
+            assert_eq!(tabs(host.app()).len(), 1);
             assert_eq!(
                 host.app().browser().active_location().as_ref(),
                 Some(&default_dir)
             );
+            assert!(host.app().sidebar.is_started());
+            let (_, _, title, _, message) =
+                error_dialog::shown_details(host.app()).expect("error dialog open");
             assert_eq!(
-                focused_key(&mut host).as_deref(),
-                shell::view_focus(host.app())
+                (title, message),
+                ("Unlock", "This is not an encrypted volume")
             );
+            assert!(shell::modal_open(host.app()));
 
-            exercise_non_persisted_tabs(&mut host, extra_dir);
+            assert_usable_after_dismissal(&mut host, &default_dir, extra_dir, &saved_tabs);
             drop(host);
             assert_saved_session_unchanged(&saved_tabs, 1);
         },
@@ -286,20 +292,7 @@ fn unlock_passphrase_cancel_leaves_usable_window_and_preserves_saved_tabs() {
             write_settings("restore_tabs = true\n");
             seed_session(&saved_tabs, 1);
 
-            let settings = startup::load_settings();
-            let target = UnlockTarget::parse(HYPHENATED).expect("UUID operand");
-            let initial = launch::initial_for(Opening::Unlock(target), &settings);
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::new(ui, settings);
-
-            let resets = Rc::new(Cell::new(0usize));
-            let resets_for_observer = Rc::clone(&resets);
-            host.app().browser().observe(move |event| {
-                if matches!(event, BrowserEvent::Reset) {
-                    resets_for_observer.set(resets_for_observer.get() + 1);
-                }
-            });
-
+            let (mut host, initial, resets) = prepare_unlock_host(HYPHENATED);
             let resets_at_lookup = Rc::new(Cell::new(0usize));
             let resets_at_lookup_hook = Rc::clone(&resets_at_lookup);
             let prompt_reply: Rc<RefCell<Option<MountResponse>>> = Rc::default();
@@ -323,36 +316,19 @@ fn unlock_passphrase_cancel_leaves_usable_window_and_preserves_saved_tabs() {
             });
 
             host.start(initial);
-            let prompt_opened = host.run_until(PATIENCE, |host| {
+            assert!(host.run_until(PATIENCE, |host| {
                 !all(&host.tree(), &|node| node["key"] == "mount-password-dialog").is_empty()
-            });
-            assert!(prompt_opened, "passphrase prompt should open");
+            }));
             idle(&mut host);
 
-            assert!(
-                resets_at_lookup.get() >= 1,
-                "unlock lookup must run after the first BrowserEvent::Reset"
-            );
-            assert_eq!(tabs(host.app()).len(), 1, "saved tabs must not be restored");
-            assert_eq!(
-                host.app().browser().active_location().as_ref(),
-                Some(&home),
-                "unlock window must open the default home folder"
-            );
+            assert!(resets_at_lookup.get() >= 1);
+            assert_eq!(tabs(host.app()).len(), 1);
+            assert_eq!(host.app().browser().active_location().as_ref(), Some(&home));
             assert!(host.app().sidebar.is_started());
             assert!(shell::modal_open(host.app()));
 
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(host.run_until(PATIENCE, |host| !shell::modal_open(host.app())));
-            idle(&mut host);
+            assert_usable_after_dismissal(&mut host, &home, extra_dir, &saved_tabs);
             assert_eq!(prompt_reply.borrow().as_ref(), Some(&MountResponse::Abort));
-            assert_eq!(host.app().browser().active_location().as_ref(), Some(&home));
-            assert_eq!(
-                focused_key(&mut host).as_deref(),
-                shell::view_focus(host.app())
-            );
-
-            exercise_non_persisted_tabs(&mut host, extra_dir);
             drop(host);
             assert_saved_session_unchanged(&saved_tabs, 1);
         },

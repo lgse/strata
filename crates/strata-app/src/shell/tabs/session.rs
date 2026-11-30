@@ -59,9 +59,12 @@ pub(crate) fn start_plain(app: &mut App, restored: Option<RestoredSession>, tx: 
     app.window.tabs.persist = true;
     if preferences(app).restore_tabs
         && let Some(session) = restored.filter(|session| !session.tabs.is_empty())
-        && restore_session(app, session, tx)
     {
-        return true;
+        if restore_session(app, session, tx) {
+            return true;
+        }
+        // Restoring was skipped because a modal was already open; do not overwrite the saved session.
+        app.window.tabs.persist = false;
     }
     persist_session(app);
     start_shown_tab(app, tx);
