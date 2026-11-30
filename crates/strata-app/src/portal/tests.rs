@@ -501,3 +501,73 @@ fn hyprland_socket_needs_an_absolute_runtime_and_a_plain_signature() {
         );
     }
 }
+
+#[test]
+fn hyprland_focused_monitor_size_scales_rotates_and_subtracts_reserved_insets() {
+    let multi_hidpi = br#"[
+        {"width":1920,"height":1080,"scale":1.0,"transform":0,"focused":false,"disabled":false,"reserved":[0,0,0,0]},
+        {"width":3840,"height":2160,"scale":1.5,"transform":0,"focused":true,"disabled":false,"reserved":[0,40,0,0]}
+    ]"#;
+    assert_eq!(
+        window_geometry::focused_monitor_size(multi_hidpi),
+        Some((2560, 1400)),
+        "selects focused monitor, applies fractional scale, and subtracts logical reserved insets"
+    );
+
+    let rotated_portrait = br#"[
+        {"width":2560,"height":1440,"scale":2.0,"transform":1,"focused":true,"reserved":[10,20,10,0]}
+    ]"#;
+    assert_eq!(
+        window_geometry::focused_monitor_size(rotated_portrait),
+        Some((700, 1260)),
+        "odd transform swaps physical axes before scaling and subtracting reserved insets"
+    );
+
+    let minimal_fields = br#"[{"width":800,"height":600,"scale":1,"focused":true}]"#;
+    assert_eq!(
+        window_geometry::focused_monitor_size(minimal_fields),
+        Some((800, 600)),
+        "optional transform, disabled, and reserved fields default cleanly"
+    );
+
+    for (reply, why) in [
+        (
+            &br#"[{"width":1920,"height":1080,"scale":1.0,"focused":false}]"#[..],
+            "no focused monitor",
+        ),
+        (
+            br#"[{"width":1920,"height":1080,"scale":1.0,"focused":true,"disabled":true}]"#,
+            "focused monitor is disabled",
+        ),
+        (
+            br#"[
+                {"width":1920,"height":1080,"scale":1.0,"focused":true},
+                {"width":2560,"height":1440,"scale":1.0,"focused":true}
+            ]"#,
+            "multiple monitors claim focus",
+        ),
+        (
+            br#"[{"width":1920,"height":1080,"scale":0.0,"focused":true}]"#,
+            "zero scale",
+        ),
+        (
+            br#"[{"width":1920,"height":1080,"scale":-1.5,"focused":true}]"#,
+            "negative scale",
+        ),
+        (
+            br#"[{"width":0,"height":1080,"scale":1.0,"focused":true}]"#,
+            "zero width",
+        ),
+        (
+            br#"[{"width":800,"height":600,"scale":1.0,"focused":true,"reserved":[400,0,400,0]}]"#,
+            "reserved insets consume entire width",
+        ),
+        (
+            br#"[{"width":800,"height":600,"scale":1.0,"focused":true,"reserved":[-10,0,0,0]}]"#,
+            "negative reserved inset",
+        ),
+        (br#"{"width":800}"#, "reply is not an array"),
+    ] {
+        assert_eq!(window_geometry::focused_monitor_size(reply), None, "{why}");
+    }
+}

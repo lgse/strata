@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-10
 title: "Chooser initial sizing never queries monitor geometry (hardcoded `920×580` fallback whenever `parent_size_hint` is absent)"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -57,3 +57,12 @@ Both portal file choosers (`host/portal.rs`) and floating destination choosers (
 - Pass `Some((mw, mh))` into `chooser_initial_dimensions(monitor, request.parent_size_hint)` in both `host/portal.rs:318` and `host/floating.rs:117`.
 - Once `anomalyco/rune#2854` (`WindowHandle::display()`) lands upstream, upgrade multi-monitor Wayland floating choosers to query the parent window's exact `Display`.
 - Add tests covering `800×600` (`640×460`), `2560×1440` (`1000×680`), and oversized `parent_size_hint` clamping against a smaller monitor.
+
+## Resolution
+
+Added shared logical monitor work-area resolution in `crates/strata-app/src/host/monitor.rs` and wired it into both chooser hosts:
+
+- **Floating destination choosers (`host/floating.rs`)**: read the parent browser's `WindowHandle::placement().and_then(|p| p.logical_work_area())` (resolving the exact monitor on X11, macOS, and Windows), falling back to `rune::displays()` (primary display or sole Wayland output, scaling physical `Display::work_area()` by `Display::scale`).
+- **Portal file choosers (`host/portal.rs`, `portal/window_geometry.rs`, `portal/dbus.rs`)**: query Hyprland's focused monitor logical work area (`j/monitors`, accounting for transform, scale, and reserved insets) off the UI thread alongside `parent_size_hint`, falling back to `rune::displays()` (kept live across monitor hotplug/scale changes via `App::on_displays`).
+- Degenerate scales (`<= 0`, `NaN`, infinite), zero dimensions, and ambiguous multi-monitor Wayland setups without a primary display or compositor hint fall back cleanly to `chooser_initial_dimensions(None, parent_size_hint)`.
+- All Rune `81d3d067`-supported monitor queries are now wired; per-window `wl_output` monitor affinity for multi-monitor Wayland floating choosers remains tracked upstream in `anomalyco/rune#2854`.

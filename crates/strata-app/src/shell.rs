@@ -539,6 +539,10 @@ pub(crate) fn bind_window_handle(app: &mut App, window: WindowHandle) {
     app.window.window_handle = Some(window);
 }
 
+pub(crate) fn window_handle(app: &App) -> Option<&WindowHandle> {
+    app.window.window_handle.as_ref()
+}
+
 pub(crate) fn backdrop_blur_supported(app: &App) -> bool {
     app.window.backdrop_blur_supported.get()
 }
