@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-09
 title: "Compact narrow-window Settings search popover exposes an unnamed `dialog` node (`name=\"\"`)"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -57,3 +57,7 @@ When Settings runs in narrow compact-navigation mode (e.g., `640×480`), clickin
 
 1. Add `.label(tr("Search settings"))` to `body` in `build_compact_search_popover()` (`crates/strata-app/src/settings_dialog/mod.rs:845-865`).
 2. Add an offscreen accessibility test opening Settings at `640×480`, clicking `Search settings`, and asserting `dialog#settings-search-popover` exposes `name == "Search settings"`.
+
+## Resolution
+
+Added `.role("dialog")` and `.label(tr("Search settings"))` to `body` in `build_compact_search_popover()` (`crates/strata-app/src/settings_dialog/mod.rs`), matching the other Settings modal popovers (audited `actions/examples.rs`, `actions/icon_chooser.rs`, `controls.rs`, `font_picker.rs`, and `updates/release_picker.rs`, all of which already set explicit roles and localized labels). Added an offscreen accessibility regression test (`compact_search_popover_exposes_named_dialog_and_dismisses_on_escape` in `crates/strata-app/src/settings_dialog/tests.rs`) verifying `settings-search-popover` exposes `role="dialog"` and `name="Search settings"` at `640×480` and dismisses cleanly on Escape while restoring focus to `settings-search-compact`.

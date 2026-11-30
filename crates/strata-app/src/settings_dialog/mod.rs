@@ -891,6 +891,8 @@ fn build_compact_search_popover(
     let kit = &look.kit;
     let body = col()
         .key(COMPACT_SEARCH_POPOVER_KEY)
+        .role("dialog")
+        .label(tr("Search settings"))
         .w(COMPACT_SEARCH_POPOVER_WIDTH)
         .padding(look.space.sm)
         .focus_return(COMPACT_SEARCH_KEY)
