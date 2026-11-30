@@ -95,6 +95,7 @@ impl Visit {
             active: true,
             grouping: None,
             reveal: false,
+            not_responding: false,
         }));
         visit
     }
@@ -173,6 +174,7 @@ impl Visit {
                         active: true,
                         grouping: None,
                         reveal: false,
+                        not_responding: false,
                     }),
                     Change::Rows {
                         depth: 1,
@@ -212,6 +214,7 @@ impl Visit {
                         .collect(),
                     marks: Marks::default(),
                     grouping: None,
+                    not_responding: false,
                 }],
             },
         };

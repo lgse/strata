@@ -1555,5 +1555,6 @@
   "This installation is managed by pacman. Install it through a full system update.": "Esta instalación está gestionada por pacman. Instálala mediante una actualización completa del sistema.",
   "Channel": "Canal",
   "Tag": "Etiqueta",
-  "Published": "Fecha de publicación"
+  "Published": "Fecha de publicación",
+  "Not responding. This list may be out of date.": "No responde. Es posible que esta lista no esté actualizada."
 }

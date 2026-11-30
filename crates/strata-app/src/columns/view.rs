@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use rune::El;
+use rune::{El, col};
 use strata_components::{
     collection::{
         element::{Collection, RowMarks},
@@ -102,13 +102,32 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
             .multiple(app.chooser.allows_multiple())
     })
     .header_actions(|app: &App, cx| pane_header::actions::column(app, &cx))
-    // The filter's field, in a band under the header of the column it is open in.
-    .header_band(|app: &App, cx| filter::column_band(app, cx.depth))
+    // The filter field and any listing notices, stacked under the column's header.
+    .header_band(|app: &App, cx| header_band(app, cx.depth))
     .marks(row_marks)
     .extra_description(crate::file_providers::badge_version, |app: &App, id| {
         crate::file_providers::badge_description(app, id).map(str::to_owned)
     })
     .on_intent(intents::heard)
+}
+
+fn header_band(app: &App, depth: usize) -> Option<El> {
+    let filter = filter::column_band(app, depth);
+    let notices = app.columns.listings.columns.get(depth).and_then(|listing| {
+        surface::notices(
+            &app.look,
+            &app.columns.surface,
+            &format!("columns-{depth}"),
+            listing,
+        )
+    });
+    match (filter, notices) {
+        (None, None) => None,
+        (Some(band), None) | (None, Some(band)) => Some(band),
+        (Some(filter), Some(notices)) => {
+            Some(col().w_full().min_w(0.0).child(filter).child(notices))
+        }
+    }
 }
 
 pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {

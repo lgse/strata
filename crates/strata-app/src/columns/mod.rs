@@ -354,6 +354,11 @@ impl Columns {
                     column.set_busy(busy);
                 }
             }
+            Change::NotResponding { depth, stalled } => {
+                if let Some(column) = self.listings.columns.get_mut(depth) {
+                    column.set_not_responding(stalled);
+                }
+            }
             Change::Hidden { show_hidden, marks } => {
                 for column in &mut self.listings.columns {
                     column.set_show_hidden(show_hidden);
@@ -420,6 +425,7 @@ impl Columns {
             location,
             show_hidden,
             active,
+            not_responding,
             ..
         } = added;
         self.listings.drop_hits_from(depth);
@@ -433,9 +439,9 @@ impl Columns {
         // The row of the column before it that this folder is: the open path.
         let from = depth.checked_sub(1).map(|_| self.ids.of(&location));
         let worn = self.listings.worn.clone();
-        self.listings
-            .columns
-            .push(Column::new(location, show_hidden, from).with_worn(worn));
+        let mut column = Column::new(location, show_hidden, from).with_worn(worn);
+        column.set_not_responding(not_responding);
+        self.listings.columns.push(column);
         if depth == 0 {
             self.rebuilding.set(true);
             // Another location: the old columns go with no exit.
@@ -472,6 +478,7 @@ impl Columns {
             };
             let from = depth.checked_sub(1).map(|_| self.ids.of(&moved.location));
             column.relocate(moved.location, from);
+            column.set_not_responding(moved.not_responding);
             column.apply(Edit::Replace(moved.rows));
             self.settle(depth, &moved.marks, hands);
         }

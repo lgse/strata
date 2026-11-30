@@ -1555,5 +1555,6 @@
   "This installation is managed by pacman. Install it through a full system update.": "此安裝由 pacman 管理。請透過完整系統更新安裝。",
   "Channel": "頻道",
   "Tag": "標籤",
-  "Published": "已發布"
+  "Published": "已發布",
+  "Not responding. This list may be out of date.": "沒有回應。此清單可能已過時。"
 }

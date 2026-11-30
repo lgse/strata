@@ -82,6 +82,7 @@ impl Fixture {
             active,
             grouping: self.grouping,
             reveal: false,
+            not_responding: false,
         }));
         self.apply(Change::Rows {
             depth,
@@ -225,6 +226,7 @@ fn a_grouped_folder_shows_and_steps_in_its_groups_and_an_ungrouped_one_does_not(
         active: true,
         grouping: fixture.grouping,
         reveal: false,
+        not_responding: false,
     }));
     let names = ["b.txt", "a.png", "c.txt"];
     let rows = names
@@ -326,6 +328,7 @@ fn a_reveal_wins_over_the_remembered_position() {
         active: true,
         grouping: None,
         reveal: true,
+        not_responding: false,
     }));
     assert_eq!(revealed, Applied::Entered);
     assert_eq!(fixture.pane.collection().selection.cursor(), None);
@@ -348,6 +351,7 @@ fn a_folder_that_failed_to_read_is_not_remembered() {
         active: true,
         grouping: None,
         reveal: false,
+        not_responding: false,
     }));
     fixture.apply(Change::Loaded {
         depth: 0,
@@ -419,6 +423,7 @@ fn a_restored_cursor_whose_entry_went_alone_falls_back_to_the_browser_s_cursor()
         active: true,
         grouping: None,
         reveal: false,
+        not_responding: false,
     }));
     let rows = ["a.txt", "b.txt", "d.txt"]
         .iter()

@@ -1555,5 +1555,6 @@
   "This installation is managed by pacman. Install it through a full system update.": "이 설치는 pacman이 관리합니다. 전체 시스템 업데이트로 설치하세요.",
   "Channel": "채널",
   "Tag": "태그",
-  "Published": "게시일"
+  "Published": "게시일",
+  "Not responding. This list may be out of date.": "응답하지 않습니다. 이 목록은 최신 상태가 아닐 수 있습니다."
 }
