@@ -16,7 +16,7 @@ use super::{
     Change, CopyId, LocationSet, Lost, Selection, changed, complete_cut_transfer, fallback_text,
     has_files, has_image, is_cut_match, marks, may_paste, offer_serial, paths,
     probe::{self, ProbeDecision},
-    retain_untransferred, same_locations, settled_since,
+    retain_untransferred, same_locations, settled_since, unyank,
 };
 use crate::{
     App,
@@ -786,6 +786,273 @@ fn cut_pasted_in_another_window_clears_and_updates_source_window_cut_offer() {
                 );
             });
             assert!(!has_files(second.app()));
+        },
+    );
+}
+
+fn open_folder_with_count(host: &mut Offscreen, path: &Path, expected: usize) {
+    host.app().open(Location::local(path));
+    let listed = move |h: &Offscreen| {
+        h.app()
+            .browser()
+            .column_entry_counts(0)
+            .is_some_and(|c| c.total == expected)
+    };
+    assert!(host.run_until(PATIENCE, listed));
+    while host.turn() {}
+}
+
+#[test]
+fn copy_cut_marks_search_results_and_unyank_share_across_windows() {
+    hosted(
+        MODULE,
+        "copy_cut_marks_search_results_and_unyank_share_across_windows",
+        |mut first| {
+            let (folder, alpha_loc, beta_loc) = open_two_files(&mut first);
+            let alpha_a = entry_id(first.app(), "alpha file.txt");
+
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            open_folder_with_count(&mut second, folder.path(), 2);
+            let alpha_b = entry_id(second.app(), "alpha file.txt");
+            let beta_b = entry_id(second.app(), "beta.txt");
+
+            // Copy in Window A propagates copy marks to Window B and its Ctrl+F search results.
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "copy", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            while second.turn() {}
+            assert!(marks(second.app(), alpha_b).copied);
+            assert!(!marks(second.app(), alpha_b).cut);
+            assert!(!marks(second.app(), beta_b).copied);
+
+            type_filter(&mut second, "alpha");
+            let hit_shown =
+                |h: &Offscreen| crate::filter::targets::at(h.app(), 0, alpha_b).is_some();
+            assert!(second.run_until(PATIENCE, hit_shown));
+            while second.turn() {}
+            assert!(crate::columns::row_marks(second.app(), 0, alpha_b).copied);
+            assert!(crate::single::result_marks(second.app(), alpha_b).copied);
+
+            // A window opened after the copy immediately reflects the active shared marks.
+            let mut third = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            open_folder_with_count(&mut third, folder.path(), 2);
+            let alpha_c = entry_id(third.app(), "alpha file.txt");
+            assert!(marks(third.app(), alpha_c).copied);
+            assert!(!marks(third.app(), alpha_c).cut);
+
+            // Cut in Window A switches marks to cut in all windows, search results, and is_cut_match.
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "cut", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            while second.turn() {}
+            while third.turn() {}
+            assert!(marks(second.app(), alpha_b).cut);
+            assert!(!marks(second.app(), alpha_b).copied);
+            assert!(crate::columns::row_marks(second.app(), 0, alpha_b).cut);
+            assert!(crate::single::result_marks(second.app(), alpha_b).cut);
+            assert!(marks(third.app(), alpha_c).cut);
+            assert!(is_cut_match(second.app(), std::slice::from_ref(&alpha_loc)));
+            assert!(!is_cut_match(second.app(), std::slice::from_ref(&beta_loc)));
+
+            // Unyank in Window B clears marks and the shared file offer in every window.
+            second.runtime().update(|app, _| unyank(app));
+            while first.turn() {}
+            while third.turn() {}
+            assert!(!marks(first.app(), alpha_a).cut);
+            assert!(!marks(second.app(), alpha_b).cut);
+            assert!(!marks(third.app(), alpha_c).cut);
+            assert!(!crate::columns::row_marks(second.app(), 0, alpha_b).cut);
+            assert!(!crate::single::result_marks(second.app(), alpha_b).cut);
+            assert!(!has_files(first.app()));
+            assert!(!has_files(second.app()));
+            assert!(!has_files(third.app()));
+            assert!(!is_cut_match(first.app(), std::slice::from_ref(&alpha_loc)));
+            assert!(!is_cut_match(
+                second.app(),
+                std::slice::from_ref(&alpha_loc)
+            ));
+        },
+    );
+}
+
+#[test]
+fn cut_in_closed_window_still_moves_and_clears_marks_when_pasted_in_sibling() {
+    hosted(
+        MODULE,
+        "cut_in_closed_window_still_moves_and_clears_marks_when_pasted_in_sibling",
+        |mut first| {
+            let (folder, alpha_loc, _) = open_two_files(&mut first);
+            let dest = folder.path().join("dest");
+            std::fs::create_dir(&dest).expect("dest dir");
+            let alpha_path = alpha_loc.native_path().expect("alpha path").to_path_buf();
+            let moved_path = dest.join("alpha file.txt");
+
+            let alpha_a = entry_id(first.app(), "alpha file.txt");
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            open_folder_with_count(&mut second, folder.path(), 3);
+            let alpha_b = entry_id(second.app(), "alpha file.txt");
+
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "cut", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            while second.turn() {}
+            assert!(marks(second.app(), alpha_b).cut);
+            assert!(is_cut_match(second.app(), std::slice::from_ref(&alpha_loc)));
+            assert!(has_files(second.app()));
+
+            // Closing the originating window preserves the cut offer and marks for Window B.
+            drop(first);
+            assert!(marks(second.app(), alpha_b).cut);
+            assert!(is_cut_match(second.app(), std::slice::from_ref(&alpha_loc)));
+            assert!(has_files(second.app()));
+
+            let dest_loc = Location::local(&dest);
+            second.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "paste", On::Place(dest_loc), tx), Outcome::Ran);
+            });
+            assert!(second.run_until(PATIENCE, |_| moved_path.exists() && !alpha_path.exists()));
+            assert!(second.run_until(PATIENCE, |h| {
+                !marks(h.app(), alpha_b).cut && !has_files(h.app())
+            }));
+            assert!(!is_cut_match(
+                second.app(),
+                std::slice::from_ref(&alpha_loc)
+            ));
+        },
+    );
+}
+
+#[test]
+fn sibling_text_write_and_clipboard_loss_clear_shared_marks_without_clobbering_newer_copy() {
+    hosted(
+        MODULE,
+        "sibling_text_write_and_clipboard_loss_clear_shared_marks_without_clobbering_newer_copy",
+        |mut first| {
+            let (folder, alpha_loc, beta_loc) = open_two_files(&mut first);
+            let alpha_a = entry_id(first.app(), "alpha file.txt");
+            let beta_a = entry_id(first.app(), "beta.txt");
+
+            let mut second = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+            open_folder_with_count(&mut second, folder.path(), 2);
+            let alpha_b = entry_id(second.app(), "alpha file.txt");
+            let beta_b = entry_id(second.app(), "beta.txt");
+
+            // Text copy in Window B clears file cut marks in Window A.
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "cut", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            while second.turn() {}
+            assert!(marks(second.app(), alpha_b).cut);
+
+            second.runtime().update(move |app, tx| {
+                assert_eq!(
+                    run(app, "copy-path", On::Row((0, beta_b)), tx),
+                    Outcome::Ran
+                );
+            });
+            while first.turn() {}
+            assert!(!marks(first.app(), alpha_a).cut);
+            assert!(!has_files(first.app()));
+
+            // External clipboard offer in Window A clears shared copy marks in Window B.
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "copy", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            while second.turn() {}
+            assert!(marks(second.app(), alpha_b).copied);
+
+            first.runtime().update(|app, tx| {
+                changed(
+                    app,
+                    &Change::Offered {
+                        selection: Selection::Clipboard,
+                        mimes: vec!["text/plain".to_owned()],
+                    },
+                    tx,
+                );
+            });
+            while second.turn() {}
+            assert!(!marks(first.app(), alpha_a).copied);
+            assert!(!marks(second.app(), alpha_b).copied);
+
+            // Losing a replaced older CopyId in Window A must not wipe Window B's newer copy marks.
+            let old_copy = CopyId::from_raw(10);
+            let new_copy = CopyId::from_raw(11);
+            let alpha_copy = alpha_loc.clone();
+            first.runtime().update(move |app, _| {
+                app.clipboard.owned = Some(old_copy);
+                app.clipboard.set_marks(vec![alpha_copy], Vec::new());
+            });
+            while second.turn() {}
+            assert!(marks(second.app(), alpha_b).copied);
+
+            let beta_copy = beta_loc.clone();
+            second.runtime().update(move |app, _| {
+                app.clipboard.owned = Some(new_copy);
+                app.clipboard.set_marks(vec![beta_copy], Vec::new());
+            });
+            while first.turn() {}
+            assert!(marks(first.app(), beta_a).copied);
+
+            first.runtime().update(move |app, tx| {
+                changed(
+                    app,
+                    &Change::Lost {
+                        selection: Selection::Clipboard,
+                        copy: old_copy,
+                        why: Lost::Replaced,
+                    },
+                    tx,
+                );
+            });
+            while second.turn() {}
+            assert!(marks(first.app(), beta_a).copied);
+            assert!(marks(second.app(), beta_b).copied);
+
+            // Losing the active CopyId clears shared marks in every window even when heard on a non-owner.
+            first.runtime().update(move |app, tx| {
+                changed(
+                    app,
+                    &Change::Lost {
+                        selection: Selection::Clipboard,
+                        copy: new_copy,
+                        why: Lost::Taken,
+                    },
+                    tx,
+                );
+            });
+            while second.turn() {}
+            assert!(!marks(first.app(), beta_a).copied);
+            assert!(!marks(second.app(), beta_b).copied);
+        },
+    );
+}
+
+#[test]
+fn closing_last_window_resets_shared_marks_for_next_window() {
+    hosted(
+        MODULE,
+        "closing_last_window_resets_shared_marks_for_next_window",
+        |mut first| {
+            let ui = first.ui();
+            let settings = shell::share_settings(first.app());
+            let (folder, _, _) = open_two_files(&mut first);
+            let alpha_a = entry_id(first.app(), "alpha file.txt");
+
+            first.runtime().update(move |app, tx| {
+                assert_eq!(run(app, "copy", On::Row((0, alpha_a)), tx), Outcome::Ran);
+            });
+            assert!(marks(first.app(), alpha_a).copied);
+            assert!(has_files(first.app()));
+
+            drop(first);
+
+            let mut next = Offscreen::new(ui, settings);
+            open_folder_with_count(&mut next, folder.path(), 2);
+            let alpha_next = entry_id(next.app(), "alpha file.txt");
+            assert!(!marks(next.app(), alpha_next).copied);
+            assert!(!marks(next.app(), alpha_next).cut);
+            assert!(!has_files(next.app()));
         },
     );
 }
