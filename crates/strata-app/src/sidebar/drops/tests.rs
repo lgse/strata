@@ -13,7 +13,9 @@ use strata_components::{
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_fs::adapters::bookmarks;
 
-use super::{PinHover, known_pin_folders, pin_drop, pin_hover, valid_pin_locations};
+use super::{
+    ForeignPinCache, PinHover, known_pin_folders, pin_drop, pin_hover, valid_pin_locations,
+};
 use crate::{
     App,
     chooser::source::ChooserFileSource,
@@ -246,7 +248,7 @@ fn chooser_external_remote_and_mixed_drags_refuse_pin_gaps_without_probing_while
                 );
                 assert_eq!(
                     host.app().sidebar.foreign_pins,
-                    Some((serial, None)),
+                    ForeignPinCache::Ready(serial, None),
                     "chooser must record refused {label} cache without spawning folder_names"
                 );
                 assert!(
@@ -277,13 +279,13 @@ fn chooser_external_remote_and_mixed_drags_refuse_pin_gaps_without_probing_while
             // Defense-in-depth: known_pin_folders refuses a cached remote folder in chooser mode.
             let stale_serial = 40;
             host.runtime().update(move |app, _| {
-                app.sidebar.foreign_pins = Some((
+                app.sidebar.foreign_pins = ForeignPinCache::Ready(
                     stale_serial,
                     Some(vec![(
                         Location::uri("sftp://host/share"),
                         "share".to_owned(),
                     )]),
-                ));
+                );
             });
             let stale_drop = foreign_drop(&["sftp://host/share".to_owned()], stale_serial);
             assert_eq!(known_pin_folders(host.app(), &stale_drop), Some(None));
@@ -452,8 +454,8 @@ fn browser_mode_still_allows_remote_folders_to_probe_and_pin() {
                 );
                 assert_eq!(
                     host.app().sidebar.foreign_pins,
-                    None,
-                    "browser mode must not pre-refuse external {uri} drag"
+                    ForeignPinCache::Probing(serial),
+                    "browser mode must start probing external {uri} drag rather than pre-refusing"
                 );
             }
 
@@ -481,6 +483,198 @@ fn browser_mode_still_allows_remote_folders_to_probe_and_pin() {
                         .is_ok_and(|saved| saved.contains("sftp://host/share share"))
                 }),
                 "browser mode must still pin remote folders on drop"
+            );
+        },
+    );
+}
+
+#[test]
+fn chooser_two_phase_peek_refuses_remote_and_mixed_uris_and_validates_local_folders() {
+    run_chooser(
+        "chooser_two_phase_peek_refuses_remote_and_mixed_uris_and_validates_local_folders",
+        || {
+            seed_pin(&home().join("work"), "Work");
+            std::fs::create_dir_all(home().join("peeked-local")).expect("local folder");
+            std::fs::create_dir_all(home().join("superseded-local")).expect("second local folder");
+        },
+        |mut host| {
+            assert!(host.app().browser().is_chooser_mode());
+            wait_for_key(&mut host, "sidebar-pin-0");
+
+            let local_dir = home().join("peeked-local");
+            let local_uri = file_uri(&local_dir);
+            let refused_cases = [
+                ("sftp", 60, vec!["sftp://host/share".to_owned()]),
+                ("smb", 61, vec!["smb://host/share".to_owned()]),
+                ("admin", 62, vec!["admin:///etc".to_owned()]),
+                (
+                    "mixed local+remote",
+                    63,
+                    vec![local_uri.clone(), "sftp://host/share".to_owned()],
+                ),
+            ];
+
+            for (label, serial, uris) in refused_cases {
+                // Phase 1: enter over gap before Wayland/X11 URI peek finishes (`uris: None`).
+                host.runtime().update(move |app, tx| {
+                    pin_hover(
+                        app,
+                        PinHover {
+                            serial,
+                            uris: None,
+                            local: false,
+                        },
+                        tx,
+                    );
+                });
+                assert_eq!(
+                    host.app().sidebar.state.pin_check.foreign,
+                    Some((serial, PinVerdict::Checking)),
+                    "phase 1 ({label}) waits in Checking until URIs arrive"
+                );
+                assert_eq!(
+                    host.app().sidebar.foreign_pins,
+                    ForeignPinCache::Idle,
+                    "phase 1 ({label}) must not mark serial as probed"
+                );
+
+                // Phase 2: peek completes with the same serial and resolved URIs.
+                let peeked = uris.clone();
+                host.runtime().update(move |app, tx| {
+                    pin_hover(
+                        app,
+                        PinHover {
+                            serial,
+                            uris: Some(peeked),
+                            local: false,
+                        },
+                        tx,
+                    );
+                });
+                assert_eq!(
+                    host.app().sidebar.state.pin_check.foreign,
+                    Some((serial, PinVerdict::Refused)),
+                    "phase 2 ({label}) must refuse immediately without probing"
+                );
+                assert_eq!(
+                    host.app().sidebar.foreign_pins,
+                    ForeignPinCache::Ready(serial, None),
+                    "phase 2 ({label}) must cache immediate refusal"
+                );
+
+                // Repeat hover events for the same serial must keep Refused.
+                host.runtime().update(move |app, tx| {
+                    pin_hover(
+                        app,
+                        PinHover {
+                            serial,
+                            uris: None,
+                            local: false,
+                        },
+                        tx,
+                    );
+                });
+                assert_eq!(
+                    host.app().sidebar.state.pin_check.foreign,
+                    Some((serial, PinVerdict::Refused)),
+                    "repeat hover for already-refused {label} serial must stay Refused"
+                );
+            }
+
+            // Two-phase peek of a local folder in chooser mode transitions Checking -> Folders and pins.
+            let local_serial = 70;
+            host.runtime().update(move |app, tx| {
+                pin_hover(
+                    app,
+                    PinHover {
+                        serial: local_serial,
+                        uris: None,
+                        local: false,
+                    },
+                    tx,
+                );
+            });
+            assert_eq!(
+                host.app().sidebar.state.pin_check.foreign,
+                Some((local_serial, PinVerdict::Checking))
+            );
+            assert_eq!(host.app().sidebar.foreign_pins, ForeignPinCache::Idle);
+
+            let hover_local = vec![local_uri.clone()];
+            host.runtime().update(move |app, tx| {
+                pin_hover(
+                    app,
+                    PinHover {
+                        serial: local_serial,
+                        uris: Some(hover_local),
+                        local: false,
+                    },
+                    tx,
+                );
+            });
+            assert_eq!(
+                host.app().sidebar.foreign_pins,
+                ForeignPinCache::Probing(local_serial),
+                "phase 2 local folder must start folder_names probe"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().sidebar.state.pin_check.foreign
+                        == Some((local_serial, PinVerdict::Folders))
+                }),
+                "two-phase local folder hover in chooser mode must settle to Folders"
+            );
+            let dropped = foreign_drop(std::slice::from_ref(&local_uri), local_serial);
+            host.runtime().update(move |app, tx| {
+                pin_drop(app, pin_gap(1), dropped, tx);
+            });
+            assert!(
+                host.run_until(PATIENCE, |_| {
+                    std::fs::read_to_string(bookmarks_file())
+                        .is_ok_and(|saved| saved.contains("/peeked-local "))
+                }),
+                "two-phase local folder drag-to-pin must write bookmark in chooser mode"
+            );
+
+            // An async probe superseded by a newer drag serial must not clobber the newer verdict.
+            let old_serial = 80;
+            let new_serial = 81;
+            let old_uri = file_uri(&home().join("superseded-local"));
+            host.runtime().update(move |app, tx| {
+                pin_hover(
+                    app,
+                    PinHover {
+                        serial: old_serial,
+                        uris: Some(vec![old_uri]),
+                        local: false,
+                    },
+                    tx,
+                );
+            });
+            assert_eq!(
+                host.app().sidebar.foreign_pins,
+                ForeignPinCache::Probing(old_serial)
+            );
+            host.runtime().update(move |app, tx| {
+                pin_hover(
+                    app,
+                    PinHover {
+                        serial: new_serial,
+                        uris: Some(vec!["sftp://host/share".to_owned()]),
+                        local: false,
+                    },
+                    tx,
+                );
+            });
+            host.run_until(Duration::from_millis(120), |_| false);
+            assert_eq!(
+                host.app().sidebar.state.pin_check.foreign,
+                Some((new_serial, PinVerdict::Refused)),
+                "completed probe for superseded serial must not overwrite newer drag verdict"
+            );
+            assert_eq!(
+                host.app().sidebar.foreign_pins,
+                ForeignPinCache::Ready(new_serial, None)
             );
         },
     );

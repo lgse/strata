@@ -167,7 +167,7 @@ impl Part for Sidebar {
             awaiting_reveal_until: None,
             menu: ContextMenuState::default(),
             trash: trash::Probe::default(),
-            foreign_pins: None,
+            foreign_pins: drops::ForeignPinCache::default(),
             devices: devices::Devices::default(),
             last_fit: None,
             started: false,

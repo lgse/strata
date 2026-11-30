@@ -15,7 +15,26 @@ use crate::{App, dnd, shell};
 
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(super) type ForeignPinCache = Option<(u64, Option<Vec<(Location, String)>>)>;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum ForeignPinCache {
+    #[default]
+    Idle,
+    Probing(u64),
+    Ready(u64, Option<Vec<(Location, String)>>),
+}
+
+impl ForeignPinCache {
+    fn started_for(&self, serial: u64) -> bool {
+        matches!(self, Self::Probing(s) | Self::Ready(s, _) if *s == serial)
+    }
+
+    fn ready_for(&self, serial: u64) -> Option<Option<Vec<(Location, String)>>> {
+        match self {
+            Self::Ready(s, cached) if *s == serial => Some(cached.clone()),
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn drop_action(
     app: &App,
@@ -61,30 +80,22 @@ pub(super) fn pin_hover(app: &mut App, hover: PinHover, tx: &mut Tx) {
         uris,
         local,
     } = hover;
-    if local {
-        return;
-    }
-    if app
-        .sidebar
-        .state
-        .pin_check
-        .foreign
-        .as_ref()
-        .is_some_and(|(s, _)| *s == serial)
-    {
+    if local || app.sidebar.foreign_pins.started_for(serial) {
         return;
     }
     let Some(uris) = uris else {
+        app.sidebar.foreign_pins = ForeignPinCache::Idle;
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Checking));
         return;
     };
     let local_only = app.browser.is_chooser_mode();
     let Some(locations) = valid_pin_locations(&uris, local_only) else {
-        app.sidebar.foreign_pins = Some((serial, None));
+        app.sidebar.foreign_pins = ForeignPinCache::Ready(serial, None);
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Refused));
         dnd::repick(app, tx);
         return;
     };
+    app.sidebar.foreign_pins = ForeignPinCache::Probing(serial);
     app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Checking));
     let later = app.sidebar.later.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -93,12 +104,15 @@ pub(super) fn pin_hover(app: &mut App, hover: PinHover, tx: &mut Tx) {
             .ok()
             .flatten();
         later.then(move |app, tx| {
+            if app.sidebar.foreign_pins != ForeignPinCache::Probing(serial) {
+                return false;
+            }
             let verdict = if checked.is_some() {
                 PinVerdict::Folders
             } else {
                 PinVerdict::Refused
             };
-            app.sidebar.foreign_pins = Some((serial, checked));
+            app.sidebar.foreign_pins = ForeignPinCache::Ready(serial, checked);
             app.sidebar.state.pin_check.foreign = Some((serial, verdict));
             dnd::repick(app, tx);
             true
@@ -128,9 +142,9 @@ fn known_pin_folders(app: &App, dropped: &Dropped) -> Option<Option<Vec<(Locatio
             .map(<[(Location, String)]>::to_vec);
         return Some(folders);
     }
-    let (serial, cached) = app.sidebar.foreign_pins.clone()?;
+    let cached = app.sidebar.foreign_pins.ready_for(dropped.offer.serial)?;
     let cached = cached.filter(|folders| pinnable_folders(folders, local_only));
-    (serial == dropped.offer.serial).then_some(cached)
+    Some(cached)
 }
 
 /// Checks a foreign drop's folders, then pins them between `around`'s two pins.
