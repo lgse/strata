@@ -563,3 +563,57 @@ fn inactive_keybind_chips_render_with_strikethrough_and_clear_when_active() {
         },
     );
 }
+
+#[test]
+fn navigating_to_keyboard_after_searching_on_general_switches_to_tenxer() {
+    hosted(
+        MODULE,
+        "navigating_to_keyboard_after_searching_on_general_switches_to_tenxer",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            // "pictures" stays on General across every keystroke, while on Keyboard only 10xer's GO_PICTURES matches.
+            set_settings_search(&mut host, "pictures");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            click(&mut host, "settings-nav-keyboard");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Tenxer);
+            assert!(!named(&host.tree(), "Add a key for “Pictures”").is_empty());
+        },
+    );
+}
+
+#[test]
+fn navigating_to_keyboard_after_searching_on_general_switches_to_default() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "tenxer_mode = true\n".to_owned(),
+        "navigating_to_keyboard_after_searching_on_general_switches_to_default",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            // "type to search" lands on General, while on Keyboard only Default's FILTER_SLASH matches.
+            set_settings_search(&mut host, "type to search");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            click(&mut host, "settings-nav-keyboard");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Default);
+            assert!(
+                !named(
+                    &host.tree(),
+                    &format!("Add a key for “{}”", title(FILTER_SLASH))
+                )
+                .is_empty()
+            );
+        },
+    );
+}

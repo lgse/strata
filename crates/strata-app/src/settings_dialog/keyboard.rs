@@ -150,11 +150,14 @@ pub(super) fn policy(app: &App) -> Policy {
 /// Switches to the other keymap table when Settings-wide search leaves no rows
 /// in the shown table while matching at least one in the hidden table.
 pub(super) fn follow_search(app: &mut App, force: bool) -> bool {
-    let search = super::controls::search_handle();
     if !app.settings_dialog.search.searching() {
         app.settings_dialog.keyboard.followed_search = None;
         return false;
     }
+    if app.settings_dialog.page != super::PageId::Keyboard {
+        return false;
+    }
+    let search = super::controls::search_handle();
     let stamp = (
         app.settings_dialog.search.query().to_owned(),
         app.settings_dialog.index.revision,
