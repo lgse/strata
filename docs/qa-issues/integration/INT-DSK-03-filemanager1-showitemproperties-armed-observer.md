@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-03
 title: "`FileManager1::ShowItemProperties` leaves an armed `LoadFinished` observer after an in-place reveal"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -49,3 +49,7 @@ When `org.freedesktop.FileManager1.ShowItemProperties` reveals an item inside a 
 
 - Either store `pending_properties: Option<Location>` on a window/tab part (cleared immediately when `reveal_locations` returns `true`, matching `main` and avoiding permanent closure accumulation in `app.browser.observe`), or have `show_properties_once_listed` return the `Rc<Cell<bool>>` handle and call `waiting.set(false)` in `open()` when `reveal_locations` returns `true` (or only register `show_properties_once_listed` in the `!reveal_locations(...)` branch).
 - Add a unit test invoking `application::reveal::open` with `properties: true` on an already-loaded folder, closing Properties, triggering `reload_active()`, and asserting Properties does not reopen.
+
+## Resolution
+
+Moved pending `FileManager1::ShowItemProperties` reveal state onto the per-tab `Properties` part (`pending_reveal: Option<PendingReveal>`) observed once per tab via `Part::listen` instead of attaching permanent closures in `application::reveal::open`. In-place reveals now open Properties immediately without arming `pending_reveal`, non-properties reveals clear any pending request, and `LoadFinished`, `LoadFailed`, `Reset`, `ColumnsTruncated`, non-mountable `LocationNavigationRejected`, mount abandonment, and tab hide clear `pending_reveal` cleanly. Added behavioral regression tests in `crates/strata-app/src/application/tests.rs`.

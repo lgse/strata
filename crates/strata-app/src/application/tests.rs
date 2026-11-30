@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    cell::Cell,
     ffi::OsString,
     os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
+use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
 
-use strata_fs::adapters::RevealRequest;
+use strata_fs::{
+    adapters::RevealRequest,
+    app::{Browser, BrowserEvent},
+};
 use strata_platform::single_instance::{
     Activation, CommandLine, Event, Launch, Reveal, RevealMethod,
 };
@@ -20,7 +26,7 @@ use crate::{
     launch::Initial,
     properties,
     sidebar::unlock_argument::UnlockTarget,
-    test_support::{PATIENCE, folder_of, hosted},
+    test_support::{PATIENCE, folder_of, hosted, send_key},
 };
 
 const MODULE: &str = "application::tests";
@@ -353,9 +359,7 @@ fn a_reveal_left_before_it_lists_shows_no_properties_later() {
 
 #[test]
 fn a_reveal_that_fails_to_list_uses_its_properties_up_at_the_reload() {
-    use std::{cell::Cell, os::unix::fs::PermissionsExt, rc::Rc};
-
-    use strata_fs::app::{Browser, BrowserEvent};
+    use std::os::unix::fs::PermissionsExt;
 
     hosted(
         MODULE,
@@ -384,15 +388,7 @@ fn a_reveal_that_fails_to_list_uses_its_properties_up_at_the_reload() {
             assert!(unreadable, "the unreadable folder failed to list");
             assert_eq!(host.app().location(), Some(&here));
 
-            let reload = |host: &mut Offscreen, listed: &Rc<Cell<usize>>| {
-                let before = listed.get();
-                let browser = host.app().browser.clone();
-                host.runtime().update(move |_, _| browser.reload_active());
-                let done = host.run_until(PATIENCE, |_| listed.get() > before);
-                assert!(done, "the reload listed the folder");
-                host.run_until(Duration::from_millis(300), |_| false);
-            };
-            reload(&mut host, &listed);
+            reload_and_settle(&mut host, &listed);
             let focused = Browser::focused_item(&host.app().browser).map(|item| item.2.location);
             assert_eq!(focused, None, "the failed load took the reveal's selection");
             assert_eq!(properties::shown_location(host.app()), None);
@@ -402,7 +398,7 @@ fn a_reveal_that_fails_to_list_uses_its_properties_up_at_the_reload() {
             host.runtime().update(move |_, _| {
                 let _ = browser.select_entries_by_name_at(0, &names);
             });
-            reload(&mut host, &listed);
+            reload_and_settle(&mut host, &listed);
             let focused = Browser::focused_item(&host.app().browser).map(|item| item.2.location);
             assert_eq!(
                 focused,
@@ -413,6 +409,184 @@ fn a_reveal_that_fails_to_list_uses_its_properties_up_at_the_reload() {
                 properties::shown_location(host.app()),
                 None,
                 "the request was used up"
+            );
+        },
+    );
+}
+
+fn reload_and_settle(host: &mut Offscreen, listed: &Rc<Cell<usize>>) {
+    let before = listed.get();
+    let browser = host.app().browser.clone();
+    host.runtime().update(move |_, _| browser.reload_active());
+    let done = host.run_until(PATIENCE, |_| listed.get() > before);
+    assert!(done, "the reload listed the folder");
+    host.run_until(Duration::from_millis(300), |_| false);
+}
+
+fn close_properties(host: &mut Offscreen) {
+    while host.turn() {}
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    let closed = host.run_until(PATIENCE, |host| {
+        properties::shown_location(host.app()).is_none()
+    });
+    assert!(closed, "Escape closed Properties");
+}
+
+#[test]
+fn an_in_place_reveal_with_properties_does_not_reopen_on_reload() {
+    hosted(
+        MODULE,
+        "an_in_place_reveal_with_properties_does_not_reopen_on_reload",
+        |mut host| {
+            let folder = folder_of(&["file.txt", "other.txt"]);
+            let here = Location::local(folder.path());
+            let file = Location::local(folder.path().join("file.txt"));
+            let listed = Rc::new(Cell::new(0));
+            let heard_listed = listed.clone();
+            host.app().browser.observe(move |event| {
+                if matches!(event, BrowserEvent::LoadFinished { .. }) {
+                    heard_listed.set(heard_listed.get() + 1);
+                }
+            });
+
+            host.app().open(here.clone());
+            let loaded = host.run_until(PATIENCE, |host| {
+                host.app().location() == Some(&here) && listed.get() > 0
+            });
+            assert!(loaded, "the folder loaded before the reveal");
+            let loads_before_reveal = listed.get();
+
+            let request = RevealRequest {
+                directory: here.clone(),
+                selection: vec![file.clone()],
+                properties: true,
+            };
+            host.start(Initial::Reveal(request));
+            let opened = host.run_until(PATIENCE, |host| {
+                properties::shown_location(host.app()) == Some(&file)
+            });
+            assert!(opened, "in-place reveal opened Properties immediately");
+            assert_eq!(selected(&host), vec![file]);
+            assert_eq!(
+                listed.get(),
+                loads_before_reveal,
+                "in-place reveal did not trigger a reload"
+            );
+
+            close_properties(&mut host);
+            reload_and_settle(&mut host, &listed);
+            assert_eq!(
+                properties::shown_location(host.app()),
+                None,
+                "reloading after an in-place reveal must not reopen Properties"
+            );
+        },
+    );
+}
+
+#[test]
+fn an_async_reveal_with_properties_opens_once_and_does_not_reopen_on_reload() {
+    hosted(
+        MODULE,
+        "an_async_reveal_with_properties_opens_once_and_does_not_reopen_on_reload",
+        |mut host| {
+            let other = folder_of(&["elsewhere.txt"]);
+            let folder = folder_of(&["file.txt", "other.txt"]);
+            let start_dir = Location::local(other.path());
+            let here = Location::local(folder.path());
+            let file = Location::local(folder.path().join("file.txt"));
+            let listed = Rc::new(Cell::new(0));
+            let heard_listed = listed.clone();
+            host.app().browser.observe(move |event| {
+                if matches!(event, BrowserEvent::LoadFinished { .. }) {
+                    heard_listed.set(heard_listed.get() + 1);
+                }
+            });
+
+            host.app().open(start_dir.clone());
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    host.app().location() == Some(&start_dir) && listed.get() > 0
+                }),
+                "starting folder loaded"
+            );
+
+            let request = RevealRequest {
+                directory: here.clone(),
+                selection: vec![file.clone()],
+                properties: true,
+            };
+            host.start(Initial::Reveal(request));
+            let opened = host.run_until(PATIENCE, |host| {
+                host.app().location() == Some(&here)
+                    && selected(host) == vec![file.clone()]
+                    && properties::shown_location(host.app()) == Some(&file)
+            });
+            assert!(opened, "async reveal opened Properties once loaded");
+
+            close_properties(&mut host);
+            reload_and_settle(&mut host, &listed);
+            assert_eq!(
+                properties::shown_location(host.app()),
+                None,
+                "reloading after an async reveal must not reopen Properties"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_non_properties_reveal_clears_a_pending_properties_reveal() {
+    hosted(
+        MODULE,
+        "a_non_properties_reveal_clears_a_pending_properties_reveal",
+        |mut host| {
+            let start = folder_of(&["start.txt"]);
+            let folder = folder_of(&["file.txt", "other.txt"]);
+            let start_dir = Location::local(start.path());
+            let here = Location::local(folder.path());
+            let file = Location::local(folder.path().join("file.txt"));
+            let other = Location::local(folder.path().join("other.txt"));
+
+            host.app().open(start_dir.clone());
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    host.app().location() == Some(&start_dir)
+                        && host.app().browser().column_entry_counts(0).is_some()
+                }),
+                "starting folder loaded"
+            );
+
+            let with_properties = RevealRequest {
+                directory: here.clone(),
+                selection: vec![file],
+                properties: true,
+            };
+            let items_only = RevealRequest {
+                directory: here.clone(),
+                selection: vec![other.clone()],
+                properties: false,
+            };
+            host.runtime().update(move |app, _| {
+                app.start(Initial::Reveal(with_properties));
+                app.start(Initial::Reveal(items_only));
+            });
+
+            let settled = host.run_until(PATIENCE, |host| {
+                host.app().location() == Some(&here) && selected(host) == vec![other.clone()]
+            });
+            assert!(settled, "the ShowItems reveal finished loading");
+            host.run_until(Duration::from_millis(300), |_| false);
+            assert_eq!(
+                properties::shown_location(host.app()),
+                None,
+                "ShowItems must disarm any pending ShowItemProperties request"
             );
         },
     );

@@ -324,6 +324,7 @@ fn try_mount_rejection(app: &mut App, rejection: &Rejection) -> Option<Option<Lo
 fn fail_by_path_rejection(app: &mut App, error: &LocationValidationError) -> bool {
     clear_pending_credentials(app);
     app.browser.cancel_deferred_reveal();
+    crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);
     crate::connect_server::fail_pending(app, error)
 }
