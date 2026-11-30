@@ -342,3 +342,94 @@ fn cancelling_empty_trash_via_cancellable_stops_deletion_mid_flight() {
         "cancelling mid-flight must leave undeleted entries behind"
     );
 }
+
+#[test]
+fn concurrent_cancellation_normalizes_non_cancelled_errors_to_cancelled() {
+    let active = gio::Cancellable::new();
+    assert_eq!(normalize_cancelled(&active, Ok(7_usize)).ok(), Some(7));
+    let preserved = normalize_cancelled(
+        &active,
+        Err::<(), _>(glib::Error::new(
+            gio::IOErrorEnum::NotEmpty,
+            "directory not empty",
+        )),
+    )
+    .expect_err("active cancellable preserves non-cancelled error");
+    assert!(preserved.matches(gio::IOErrorEnum::NotEmpty));
+
+    let cancelled = gio::Cancellable::new();
+    cancelled.cancel();
+    for result in [
+        Ok(()),
+        Err(glib::Error::new(
+            gio::IOErrorEnum::NotEmpty,
+            "directory not empty",
+        )),
+        Err(glib::Error::new(
+            gio::IOErrorEnum::PermissionDenied,
+            "permission denied",
+        )),
+    ] {
+        let err = normalize_cancelled(&cancelled, result)
+            .expect_err("cancelled cancellable must normalize to Cancelled");
+        assert!(err.matches(gio::IOErrorEnum::Cancelled), "got {err}");
+    }
+
+    // End-to-end: cancelling mid-flight across non-empty directories (which return NotEmpty)
+    // must always resolve to IOErrorEnum::Cancelled, never a fatal NotEmpty error.
+    let root = tempfile::tempdir().expect("non-empty dir fixture");
+    for index in 0..140 {
+        let dir = root.path().join(format!("dir-{index}"));
+        std::fs::create_dir(&dir).expect("dir");
+        std::fs::write(dir.join("keep"), b"keep").expect("child");
+    }
+
+    let context = PrivateContext::new();
+    let result = context
+        .with_thread_default(|| {
+            let progress = Rc::new(Cell::new(0_usize));
+            let progress_tick = progress.clone();
+            let cancellable = gio::Cancellable::new();
+            let task_cancellable = cancellable.clone();
+            let trash_root = gio::File::for_path(root.path());
+            let finished = Rc::new(std::cell::RefCell::new(None));
+            let finished_slot = finished.clone();
+            let _task = context.spawn_local(async move {
+                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed| {
+                    progress_tick.set(processed);
+                })
+                .await;
+                finished_slot.replace(Some(outcome));
+            });
+
+            for _ in 0..1_000 {
+                if progress.get() > 0 {
+                    break;
+                }
+                context.iteration(true);
+            }
+            assert!(
+                progress.get() > 0,
+                "first failing batch should report progress"
+            );
+            cancellable.cancel();
+
+            for _ in 0..1_000 {
+                if finished.borrow().is_some() {
+                    break;
+                }
+                context.iteration(true);
+            }
+            finished.borrow_mut().take()
+        })
+        .expect("main context");
+
+    let err = result
+        .expect("cancelled task should resolve")
+        .err()
+        .expect("cancelled task should return Cancelled");
+    assert!(
+        err.matches(gio::IOErrorEnum::Cancelled),
+        "cancelling while deletions fail with NotEmpty must return Cancelled, got {err}"
+    );
+}

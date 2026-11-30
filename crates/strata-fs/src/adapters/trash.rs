@@ -88,6 +88,14 @@ fn trash_file_roots(home_trash: &Path, mounts: &MountTable, uid: u32) -> Vec<Pat
     roots
 }
 
+fn normalize_cancelled<T>(
+    cancellable: &gio::Cancellable,
+    result: Result<T, glib::Error>,
+) -> Result<T, glib::Error> {
+    cancellable.set_error_if_cancelled()?;
+    result
+}
+
 async fn next_children(
     enumerator: &gio::FileEnumerator,
     cancellable: &gio::Cancellable,
@@ -126,21 +134,24 @@ async fn empty_releasing(
     let operation = ActiveOperation::begin([]);
     operation.release_lexically(roots, cancellable).await;
     cancellable.set_error_if_cancelled()?;
-    let enumerator = gio_close::enumerate_children(
-        root,
-        "standard::name,standard::display-name",
-        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-        Some(cancellable),
-    )
-    .await?;
+    let enumerator = normalize_cancelled(
+        cancellable,
+        gio_close::enumerate_children(
+            root,
+            "standard::name,standard::display-name",
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            Some(cancellable),
+        )
+        .await,
+    )?;
     let mut outcome = EmptyTrashOutcome {
         deleted: 0,
         failed: 0,
         errors: Vec::new(),
     };
     loop {
-        let children = next_children(&enumerator, cancellable).await?;
-        cancellable.set_error_if_cancelled()?;
+        let children =
+            normalize_cancelled(cancellable, next_children(&enumerator, cancellable).await)?;
         if children.is_empty() {
             break;
         }
@@ -148,8 +159,9 @@ async fn empty_releasing(
             cancellable.set_error_if_cancelled()?;
             let file = root.child(info.name());
             let result = delete_file(&file, cancellable).await;
+            cancellable.set_error_if_cancelled()?;
             if let Err(error) = &result
-                && (error.matches(gio::IOErrorEnum::Cancelled) || cancellable.is_cancelled())
+                && error.matches(gio::IOErrorEnum::Cancelled)
             {
                 return Err(error.clone());
             }
