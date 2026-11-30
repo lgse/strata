@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, PointerPress, Side, Tx, icon, row, text};
+use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, icon, row, text};
 use rune_kit::{Keybind, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -688,6 +688,7 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
         .size(slot_size, slot_size)
         .center()
         .radius(look.kit.radius.sm)
+        .cursor(Cursor::Pointer)
         .hover_group()
         .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .focusable(true)
@@ -700,12 +701,11 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
             device_action_key(s, ev, tx, &action_key)
         })
         .child(glyph);
-    let btn = if ctx.state.dragging() {
+    if ctx.state.dragging() {
         btn.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT)
     } else {
         btn.focus_ring(2.0, -2.0, look.kit.c.border_focus)
-    };
-    look.kit.interactive(btn)
+    }
 }
 
 fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El {

@@ -1731,3 +1731,209 @@ fn pointer_clicking_device_action_button_activates_without_stealing_focus_or_sho
         ]
     );
 }
+
+fn rect_approx_eq(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1.0)
+}
+
+fn has_filled_rect<S: 'static>(rt: &rune::Runtime<S>, rect: [f32; 4]) -> bool {
+    rt.instances.iter().any(|inst| {
+        inst.params[1] == rune::render::KIND_RECT
+            && inst.fill[3] > 0.0
+            && rect_approx_eq(inst.rect, rect)
+    })
+}
+
+fn has_focus_ring_rect<S: 'static>(rt: &rune::Runtime<S>, rect: [f32; 4]) -> bool {
+    rt.instances.iter().any(|inst| {
+        inst.params[1] == rune::render::KIND_RECT
+            && inst.fill[3] == 0.0
+            && inst.border[3] > 0.0
+            && rect_approx_eq(inst.rect, rect)
+    })
+}
+
+fn action_icon_opacity<S: 'static>(rt: &rune::Runtime<S>, button_key: &str) -> f32 {
+    let elements = rt.elements();
+    let btn_idx = elements
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some(button_key))
+        .unwrap_or_else(|| panic!("missing action button {button_key}"));
+    elements
+        .iter()
+        .find(|e| !e.exiting && e.parent == Some(btn_idx) && e.key.as_deref() == Some("icon"))
+        .unwrap_or_else(|| panic!("missing icon child under {button_key}"))
+        .opacity
+}
+
+fn mount_device_action_theme(dark: bool) -> rune::Runtime<DeviceNavHost> {
+    let look = strata_kit::look::Look::fallback(dark);
+    let host = DeviceNavHost {
+        sidebar: SidebarState::new(&look),
+        look,
+        places: vec![Place::folder("home", "Home", IconName::Home)],
+        devices: vec![
+            dev("vault")
+                .mounted(false)
+                .lock(LockState::Locked)
+                .release(Release::Eject),
+        ],
+        current: Some(ItemId::Place("home".into())),
+        tenxer: false,
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        device_nav_view,
+        (460.0, 500.0),
+        rune::Env::new(true, 1.0),
+    );
+    settle_frames(&mut rt, 4);
+    rt
+}
+
+fn assert_device_action_hover_and_press(
+    rt: &mut rune::Runtime<DeviceNavHost>,
+    row_rect: [f32; 4],
+    keys: (&str, &str),
+    theme: &str,
+) {
+    let (button_key, sibling_key) = keys;
+    let btn_rect = element_rect(rt, button_key);
+    let (bx, by) = element_center(rt, button_key);
+
+    // Hover: pointer cursor, no background fill pill, icon brightens, row highlight runs behind.
+    rt.pointer_move(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.cursor(),
+        rune::Cursor::Pointer,
+        "{theme} {button_key}: hover cursor"
+    );
+    assert!(
+        !has_filled_rect(rt, btn_rect),
+        "{theme} {button_key}: hover must not paint a background fill pill"
+    );
+    assert!(
+        !has_focus_ring_rect(rt, btn_rect),
+        "{theme} {button_key}: hover must not paint a focus ring"
+    );
+    assert_eq!(action_icon_opacity(rt, button_key), 1.0);
+    assert_eq!(action_icon_opacity(rt, sibling_key), 0.75);
+    assert!(
+        has_filled_rect(rt, row_rect),
+        "{theme} {button_key}: row hover highlight must stay visible behind hovered action"
+    );
+
+    // Held press: still no background fill pill or focus ring, icon remains bright.
+    rt.pointer_down(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !has_filled_rect(rt, btn_rect),
+        "{theme} {button_key}: press must not paint a background fill pill"
+    );
+    assert!(
+        !has_focus_ring_rect(rt, btn_rect),
+        "{theme} {button_key}: press must not paint a focus ring"
+    );
+    assert_eq!(action_icon_opacity(rt, button_key), 1.0);
+    assert!(
+        has_filled_rect(rt, row_rect),
+        "{theme} {button_key}: row highlight must stay visible during action press"
+    );
+
+    rt.pointer_up(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focus_state(rt, button_key), (false, false));
+}
+
+fn assert_device_action_keyboard_focus(rt: &mut rune::Runtime<DeviceNavHost>, theme: &str) {
+    use rune::Key;
+
+    rt.pointer_move(440.0, 480.0);
+    rt.frame(1.0 / 60.0);
+    focus_and_frame(rt, "places-device-vault");
+    for (focused_key, sibling_key) in [
+        ("places-device-vault-lock", "places-device-vault-eject"),
+        ("places-device-vault-eject", "places-device-vault-lock"),
+    ] {
+        send_key(rt, Key::Tab, false);
+        let rect = element_rect(rt, focused_key);
+        assert_eq!(focus_state(rt, focused_key), (true, true));
+        assert!(
+            !has_filled_rect(rt, rect),
+            "{theme} {focused_key}: keyboard focus must not paint a fill pill"
+        );
+        assert!(
+            has_focus_ring_rect(rt, rect),
+            "{theme} {focused_key}: keyboard focus must paint the inset focus ring"
+        );
+        assert_eq!(action_icon_opacity(rt, focused_key), 1.0);
+        assert_eq!(action_icon_opacity(rt, sibling_key), 0.75);
+    }
+}
+
+#[test]
+fn device_action_buttons_brighten_glyph_without_background_pill_on_hover_press_and_focus() {
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut rt = mount_device_action_theme(dark);
+        let row_rect = element_rect(&rt, "places-device-vault");
+        let lock_rect = element_rect(&rt, "places-device-vault-lock");
+        let eject_rect = element_rect(&rt, "places-device-vault-eject");
+
+        // At rest: no fill pill on either action, both icons at 0.75.
+        assert!(!has_filled_rect(&rt, lock_rect), "{theme}: lock rest fill");
+        assert!(
+            !has_filled_rect(&rt, eject_rect),
+            "{theme}: eject rest fill"
+        );
+        assert_eq!(action_icon_opacity(&rt, "places-device-vault-lock"), 0.75);
+        assert_eq!(action_icon_opacity(&rt, "places-device-vault-eject"), 0.75);
+
+        // Hovering row body highlights the row without brightening either action icon.
+        rt.pointer_move(row_rect[0] + 12.0, row_rect[1] + row_rect[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert!(has_filled_rect(&rt, row_rect), "{theme}: row hover fill");
+        assert_eq!(action_icon_opacity(&rt, "places-device-vault-lock"), 0.75);
+        assert_eq!(action_icon_opacity(&rt, "places-device-vault-eject"), 0.75);
+
+        assert_device_action_hover_and_press(
+            &mut rt,
+            row_rect,
+            ("places-device-vault-lock", "places-device-vault-eject"),
+            theme,
+        );
+        assert_device_action_hover_and_press(
+            &mut rt,
+            row_rect,
+            ("places-device-vault-eject", "places-device-vault-lock"),
+            theme,
+        );
+        assert_eq!(
+            rt.state.intents,
+            [
+                SidebarIntent::Unlock("vault".into()),
+                SidebarIntent::Eject("vault".into()),
+            ]
+        );
+
+        assert_device_action_keyboard_focus(&mut rt, theme);
+
+        // Selected device row: hovering Eject still paints no fill pill over the row selection.
+        rt.update(|h, tx| {
+            h.current = Some(ItemId::Device("vault".into()));
+            tx.blur();
+        });
+        settle_frames(&mut rt, 2);
+        let (ex, ey) = element_center(&rt, "places-device-vault-eject");
+        rt.pointer_move(ex, ey);
+        rt.frame(1.0 / 60.0);
+        assert!(has_filled_rect(&rt, row_rect), "{theme}: selected row fill");
+        assert!(
+            !has_filled_rect(&rt, eject_rect),
+            "{theme}: selected row eject hover must not paint a fill pill"
+        );
+        assert_eq!(action_icon_opacity(&rt, "places-device-vault-eject"), 1.0);
+    }
+}

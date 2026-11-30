@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-05
 title: "Hovering device Eject/Unmount or Lock/Unlock buttons draws a 20×20 square hover pill instead of brightening the icon cleanly"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass2
@@ -56,3 +56,7 @@ Hovering a device row's inline Lock/Unlock or Eject/Unmount action button paints
 1. In `crates/strata-components/src/sidebar/rows.rs:459-474`, replace `look.kit.interactive(btn)` with transparent hover/press background fills (keeping pointer cursor + `.hover_group()` + `.group_opacity(0.75, 1.0)` on the icon, and optionally subtle icon press opacity/scale feedback without a box fill), so the row highlight stays completely unbroken behind the icon.
 2. When combining with `DEV-05` (making action buttons keyboard-focusable), ensure the focus ring is keyboard-only (`focus_ring(...)`) and never shows on pointer hover/click.
 3. Add a component rendering/style test in `crates/strata-components/src/sidebar/` asserting device action buttons have no opaque hover background fill while still brightening their icon glyph on hover.
+
+## Resolution
+
+Removed `look.kit.interactive(btn)` from `device_action_button` in `crates/strata-components/src/sidebar/rows.rs` and added `.cursor(Cursor::Pointer)` so device action buttons stay transparent at rest, hover, press, and focus instead of painting a 20×20 rounded-square fill pill. Hovering or keyboard-focusing an action button brightens only its icon glyph (`0.75 -> 1.0` via `.hover_group()` + `.group_opacity(0.75, 1.0)`), leaves the enclosing device row highlight running seamlessly behind it, and preserves keyboard-only focus navigation and the inset focus ring. Added component regression coverage in `crates/strata-components/src/sidebar/tests.rs` (`device_action_buttons_brighten_glyph_without_background_pill_on_hover_press_and_focus`).
