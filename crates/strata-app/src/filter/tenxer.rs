@@ -8,7 +8,7 @@ use strata_components::{
         keyboard::{Command as NavCommand, Target as NavTarget},
         selection::{AnchorRule, Position},
     },
-    contract::{Direction, EntryId},
+    contract::{Direction, EntryId, EntrySource},
     filter_bar::filter::Polled,
     footer::{FilterCounts, FilterMark},
 };
@@ -19,7 +19,10 @@ use strata_desktop::keys::{
 };
 use strata_fs::services::{PathMatcher, PathQuery};
 
-use super::{OpenIn, flush_search, place::Where, prepare_open, results, route, targets};
+use super::{
+    OpenIn, flush_search, place::Where, prepare_open, result_entry, results, route, shows_in_place,
+    targets,
+};
 use crate::{
     App,
     commands::{Call, Outcome},
@@ -59,6 +62,23 @@ pub(crate) fn footer_counts(app: &App) -> Option<FilterCounts> {
         || !open_shown(app, open)
     {
         return None;
+    }
+    if shows_in_place(app, open.depth)
+        && let Some(column) = open.place.listing(app, open.depth)
+    {
+        let total = column.len();
+        let folders = (0..total)
+            .filter(|&index| {
+                column
+                    .row_at(index)
+                    .is_some_and(crate::listing::Row::is_folder)
+            })
+            .count();
+        return Some(FilterCounts {
+            files: total - folders,
+            folders,
+            displayed: true,
+        });
     }
     let items = &app.filter.items;
     let folders = items.iter().filter(|item| item.is_directory).count();
@@ -207,7 +227,7 @@ fn apply_tenxer_query(app: &mut App, query: &str, how: Apply, tx: &mut Tx) {
     app.filter.typed = app.filter.state.text().to_owned();
     route(app, polled, tx);
     if how.flush && !query.trim().is_empty() {
-        flush_search(app, query);
+        flush_search(app, query, tx);
     }
 }
 
@@ -292,12 +312,11 @@ pub(crate) fn end_tenxer_filters(app: &mut App, tx: &mut Tx) {
     }
 }
 
-/// Whether filter or search results show in place of the listing.
+/// Whether filter or search results show in place of the listing (replaced or narrowed in place).
 pub(crate) fn results_shown(app: &App) -> bool {
-    app.filter
-        .open_in
-        .as_ref()
-        .is_some_and(|open| open.place.shows_hits(app, open.depth))
+    app.filter.open_in.as_ref().is_some_and(|open| {
+        open.place.shows_hits(app, open.depth) || shows_in_place(app, open.depth)
+    })
 }
 
 /// Focuses visible filter/search results in the shown view, returning `false` when none show.
@@ -305,7 +324,7 @@ pub(crate) fn focus_visible_results(app: &App, tx: &mut Tx) -> bool {
     let Some(open) = app.filter.open_in.as_ref() else {
         return false;
     };
-    if !open.place.shows_hits(app, open.depth) {
+    if !open.place.shows_hits(app, open.depth) && !shows_in_place(app, open.depth) {
         return false;
     }
     tx.focus_when_shown(open.place.view_key(), true);
@@ -316,7 +335,9 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) -> bool {
     let Some(open) = app.filter.open_in.clone() else {
         return false;
     };
-    let without_cursor = open.place.shows_hits(app, open.depth)
+    let shows_hits = open.place.shows_hits(app, open.depth);
+    let active = shows_hits || shows_in_place(app, open.depth);
+    let without_cursor = active
         && open
             .place
             .shown_with_selection(app, open.depth)
@@ -328,6 +349,16 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) -> bool {
     }
     if open.place == Where::Columns {
         app.columns.move_cursor_to(open.depth, 0, tx);
+        if !shows_hits {
+            shell::publish(app);
+        }
+        return true;
+    }
+    if !shows_hits {
+        if let Some(pane) = open.place.pane_mut(app) {
+            pane.move_cursor_to(open.depth, 0, tx);
+        }
+        shell::publish(app);
         return true;
     }
     {
@@ -343,10 +374,11 @@ fn cursor_on_first_result(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn mark_results_keyboard(app: &mut App) {
-    let Some(open) = app.filter.open_in.as_ref() else {
+    let Some(open) = app.filter.open_in.clone() else {
         return;
     };
-    if !open.place.shows_hits(app, open.depth) {
+    let shows_hits = open.place.shows_hits(app, open.depth);
+    if !shows_hits && !shows_in_place(app, open.depth) {
         return;
     }
     let has_cursor = open
@@ -358,8 +390,10 @@ fn mark_results_keyboard(app: &mut App) {
     }
     if open.place == Where::Columns {
         app.columns.keyboard_moved(open.depth);
-    } else {
+    } else if shows_hits {
         app.filter.pane.parts_mut().1.keyboard_moved();
+    } else if let Some(pane) = open.place.pane_mut(app) {
+        pane.keyboard_moved();
     }
 }
 
@@ -389,11 +423,19 @@ fn focus_results_or_view(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn settled_descent_folder(app: &App, at_cursor: bool) -> Option<Option<Location>> {
-    if app.filter.open_in.is_none() {
+    let Some(open) = app.filter.open_in.as_ref() else {
         return Some(None);
-    }
-    if at_cursor && let Some((_, entry)) = targets::under_cursor(app) {
-        return Some(entry.is_directory().then_some(entry.location));
+    };
+    if at_cursor {
+        if let Some((_, entry)) = targets::under_cursor(app) {
+            return Some(entry.is_directory().then_some(entry.location));
+        }
+        if shows_in_place(app, open.depth)
+            && let Some((_, selection)) = open.place.shown_with_selection(app, open.depth)
+            && let Some(entry) = selection.cursor().and_then(|id| result_entry(app, id))
+        {
+            return Some(entry.is_directory().then_some(entry.location));
+        }
     }
     if app.filter.debounce.borrow().is_some() || app.filter.session.awaiting() {
         return None;
@@ -401,9 +443,9 @@ pub(crate) fn settled_descent_folder(app: &App, at_cursor: bool) -> Option<Optio
     let shown = results(app).source;
     let folder = (!shown.is_empty())
         .then(|| shown.id_at(0))
-        .and_then(|id| app.filter.found.get(&id))
+        .and_then(|id| result_entry(app, id))
         .filter(|entry| entry.is_directory())
-        .map(|entry| entry.location.clone());
+        .map(|entry| entry.location);
     Some(folder)
 }
 

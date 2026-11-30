@@ -286,7 +286,18 @@ fn rows_of(app: &App, listing: &Column, browsed: &Browsed, failures: &mut Failur
         }
     }
     positions.sort_unstable();
-    let visible = browsed.visible();
+    let visible: Vec<usize> = browsed
+        .visible()
+        .into_iter()
+        .filter(|&position| {
+            listing.filter().is_none_or(|filter| {
+                browsed
+                    .entries
+                    .get(position)
+                    .is_some_and(|entry| filter.matches(&entry.display_name))
+            })
+        })
+        .collect();
     // While it loads, the view lists what has been published of the browser's entries.
     if !browsed.loading && positions != visible {
         failures.fail(
@@ -336,14 +347,25 @@ impl Marked {
     }
 
     /// What the browser's marks come to in a view, as `handover::adopt` writes them.
-    fn adopted(browsed: &Browsed) -> Self {
-        let cursor = browsed.cursor;
+    fn adopted(column: &Column, browsed: &Browsed) -> Self {
+        let listed = |position: &usize| {
+            browsed.loading
+                || browsed.entries.get(*position).is_some_and(|entry| {
+                    (browsed.show_hidden || !entry.is_hidden)
+                        && column
+                            .filter()
+                            .is_none_or(|filter| filter.matches(&entry.display_name))
+                })
+        };
+        let cursor = browsed.cursor.filter(listed);
+        let selected: Vec<usize> = browsed.selected.iter().copied().filter(listed).collect();
+        let anchor = browsed.anchor.filter(listed).or(cursor);
+        let provisional = browsed.unfilled && cursor.is_some_and(|cursor| selected == [cursor]);
         Self {
             cursor,
-            selected: browsed.selected.clone(),
-            anchor: browsed.anchor.or(cursor),
-            provisional: browsed.unfilled
-                && cursor.is_some_and(|cursor| browsed.selected == [cursor]),
+            selected,
+            anchor,
+            provisional,
         }
     }
 }
@@ -351,7 +373,7 @@ impl Marked {
 /// A column shown against the browser's cursor, selection, anchor and provisional flag.
 fn marks(shown: &Shown<'_>, browsed: &Browsed, kept: Option<EntryId>, failures: &mut Failures) {
     let depth = shown.depth;
-    let (view, mut browser) = (Marked::of(shown), Marked::adopted(browsed));
+    let (view, mut browser) = (Marked::of(shown), Marked::adopted(shown.column, browsed));
     let unplaced = browser.cursor.is_none() && browser.selected.is_empty();
     if unplaced && let Some(id) = kept.filter(|id| shown.collection.selection.cursor() == Some(*id))
     {

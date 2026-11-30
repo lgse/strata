@@ -38,16 +38,26 @@ impl Labels {
 }
 
 fn status(app: &App, depth: usize) -> Option<(Cow<'_, str>, bool)> {
-    if app.columns.listings.hits_at(depth) {
-        return filter::status(app).map(|said| (Cow::Owned(said), true));
+    if app.columns.listings.hits_at(depth) || filter::shows_in_place(app, depth) {
+        if let Some(said) = filter::status(app) {
+            return Some((Cow::Owned(said), true));
+        }
+        if app.columns.listings.hits_at(depth) {
+            return None;
+        }
     }
     let listing = app.columns.listings.columns.get(depth)?;
     app.columns.surface.status(depth, listing)
 }
 
 fn shown_status(app: &App, depth: usize) -> Option<El> {
-    if app.columns.listings.hits_at(depth) {
-        return filter::status_element(app);
+    if app.columns.listings.hits_at(depth) || filter::shows_in_place(app, depth) {
+        if let Some(el) = filter::status_element(app) {
+            return Some(el);
+        }
+        if app.columns.listings.hits_at(depth) {
+            return None;
+        }
     }
     let (said, _) = status(app, depth).filter(|(_, drawn)| *drawn)?;
     let listing = app.columns.listings.columns.get(depth)?;
@@ -105,12 +115,16 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
     let marks = filter::marks(app, depth, id);
     let marks = if app.columns.shows_hits(depth) {
         highlight::hit_marks(app, id, marks)
-    } else if highlight::has_find(app) {
-        let row = app
-            .columns
-            .listing(depth)
-            .and_then(|column| column.row_of(id));
-        highlight::listing_marks(app, row.map(crate::listing::Row::name), marks)
+    } else if let Some(column) = app.columns.listing(depth)
+        && (highlight::has_find(app) || column.has_filter())
+    {
+        let row = column.row_of(id);
+        highlight::listing_marks(
+            app,
+            row.map(crate::listing::Row::name),
+            column.filter(),
+            marks,
+        )
     } else {
         marks
     };

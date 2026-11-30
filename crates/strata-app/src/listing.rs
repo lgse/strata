@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     ffi::{OsStr, OsString},
     hash::{BuildHasherDefault, Hasher},
+    ops::Range,
     path::Path,
     rc::Rc,
 };
@@ -13,6 +15,7 @@ use strata_core::{
     i18n::tr,
     model::{EntryKind as Kind, FileEntry, Location, MetadataValue, ViewPreferences},
 };
+use strata_fs::services::{PathMatcher, PathQuery, filter_name_matches, fold_for_search};
 
 use crate::slots::{Ids, Worn};
 
@@ -302,6 +305,62 @@ pub(crate) enum Load {
     Failed(String),
 }
 
+/// An active in-place filter narrowing a listing's already-loaded rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RowFilter {
+    query: String,
+    tenxer: bool,
+}
+
+thread_local! {
+    static ROW_FILTER_MATCHER: RefCell<Option<(String, PathMatcher)>> =
+        const { RefCell::new(None) };
+}
+
+impl RowFilter {
+    pub(crate) fn new(query: &str, tenxer: bool) -> Option<Self> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(Self {
+            query: fold_for_search(trimmed),
+            tenxer,
+        })
+    }
+
+    fn with_matcher<R>(&self, apply: impl FnOnce(&mut PathMatcher) -> R) -> R {
+        ROW_FILTER_MATCHER.with_borrow_mut(|cached| {
+            if cached.as_ref().is_none_or(|(last, _)| last != &self.query) {
+                *cached = Some((
+                    self.query.clone(),
+                    PathMatcher::new(&PathQuery::parse(&self.query)),
+                ));
+            }
+            let (_, matcher) = cached.as_mut().expect("row filter matcher cached above");
+            apply(matcher)
+        })
+    }
+
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        let folded = fold_for_search(name);
+        if self.tenxer {
+            self.with_matcher(|matcher| matcher.score(&folded, 0).is_some())
+        } else {
+            filter_name_matches(&folded, &self.query)
+        }
+    }
+
+    pub(crate) fn highlight_ranges(&self, name: &str) -> Option<Vec<Range<usize>>> {
+        self.tenxer
+            .then(|| self.with_matcher(|matcher| matcher.highlight(name, 0)))
+    }
+}
+
+fn row_matches(show_hidden: bool, filter: Option<&RowFilter>, row: &Row) -> bool {
+    (show_hidden || !row.hidden) && filter.is_none_or(|filter| filter.matches(&row.name))
+}
+
 pub(crate) struct Column {
     location: Location,
     title: String,
@@ -312,6 +371,7 @@ pub(crate) struct Column {
     grouped: GroupedBuckets,
     positions: EntryIdMap<usize>,
     show_hidden: bool,
+    filter: Option<RowFilter>,
     /// Moves on every edit to the column's rows (including metadata refills).
     version: u64,
     key_version: u64,
@@ -340,6 +400,7 @@ impl Column {
             grouped: GroupedBuckets::default(),
             positions: EntryIdMap::default(),
             show_hidden,
+            filter: None,
             version: 0,
             key_version: 0,
             thumb_version: 0,
@@ -419,6 +480,39 @@ impl Column {
         }
     }
 
+    pub(crate) fn has_filter(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    pub(crate) fn filter(&self) -> Option<&RowFilter> {
+        self.filter.as_ref()
+    }
+
+    pub(crate) fn set_filter(&mut self, filter: Option<RowFilter>) -> bool {
+        if self.filter == filter {
+            return false;
+        }
+        self.filter = filter;
+        self.index();
+        true
+    }
+
+    /// How many visible rows this folder holds before any in-place filter narrows them.
+    pub(crate) fn unfiltered_len(&self) -> usize {
+        if self.filter.is_none() {
+            return self.shown.len();
+        }
+        if self.show_hidden {
+            self.rows.len()
+        } else {
+            self.rows.iter().filter(|row| !row.hidden).count()
+        }
+    }
+
+    fn row_visible(&self, row: &Row) -> bool {
+        row_matches(self.show_hidden, self.filter.as_ref(), row)
+    }
+
     pub(crate) fn apply(&mut self, edit: Edit) {
         match edit {
             Edit::Replace(mut rows) => {
@@ -471,7 +565,7 @@ impl Column {
         for row in rows {
             let position = self.rows.len();
             self.positions.insert(row.id, position);
-            if self.show_hidden || !row.hidden {
+            if self.row_visible(&row) {
                 self.shown.push(position);
             }
             self.rows.push(row);
@@ -489,10 +583,12 @@ impl Column {
         self.rows.reserve(rows.len());
         self.positions.reserve(rows.len());
         let folder = &self.location;
+        let show_hidden = self.show_hidden;
+        let filter = self.filter.as_ref();
         for mut row in rows {
             let position = self.rows.len();
             self.positions.insert(row.id, position);
-            if self.show_hidden || !row.hidden {
+            if row_matches(show_hidden, filter, &row) {
                 let group = *row
                     .group
                     .get_or_insert_with(|| TypeGroup::of_row(folder, row.entry_kind, &row.name));
@@ -515,7 +611,7 @@ impl Column {
     fn append_single_group_tail(&mut self, start: usize) {
         self.back.resize(self.rows.len(), usize::MAX);
         for position in start..self.rows.len() {
-            if self.show_hidden || !self.rows[position].hidden {
+            if row_matches(self.show_hidden, self.filter.as_ref(), &self.rows[position]) {
                 let index = self.shown.len();
                 self.shown.push(position);
                 self.back[position] = index;
@@ -527,10 +623,12 @@ impl Column {
         let Some(current) = self.rows.get_mut(position) else {
             return;
         };
-        // A row that changed its name or its kind may have changed its type.
-        let retyped = current.name != row.name || current.entry_kind != row.entry_kind;
+        // A row that changed its name or its kind may have changed its type or filter match.
+        let name_changed = current.name != row.name;
+        let retyped = name_changed || current.entry_kind != row.entry_kind;
         let regroup = self.grouping.is_some() && retyped;
-        let moved = current.id != row.id || current.hidden != row.hidden || regroup;
+        let refilter = self.filter.is_some() && name_changed;
+        let moved = current.id != row.id || current.hidden != row.hidden || regroup || refilter;
         let old_thumb = current.thumbnail;
         let old_model = current.rendered_model;
         let group = current.group.filter(|_| !retyped);
@@ -559,9 +657,11 @@ impl Column {
         self.positions.reserve(self.rows.len());
         self.shown.clear();
         self.shown.reserve(self.rows.len());
+        let show_hidden = self.show_hidden;
+        let filter = self.filter.as_ref();
         for (position, row) in self.rows.iter().enumerate() {
             self.positions.insert(row.id, position);
-            if self.show_hidden || !row.hidden {
+            if row_matches(show_hidden, filter, row) {
                 self.shown.push(position);
             }
         }

@@ -57,9 +57,20 @@ pub(crate) fn hosted_in_with_source(
     source: impl FnOnce() -> std::rc::Rc<dyn strata_fs::services::FileSource>,
     run: impl FnOnce(Offscreen),
 ) {
+    hosted_on_with_source_and_settings((module, name), mode, String::new(), source, run);
+}
+
+/// [`hosted_in_with_source`], with extra `settings.toml` lines saved too.
+pub(crate) fn hosted_on_with_source_and_settings(
+    (module, name): (&str, &str),
+    mode: &'static str,
+    more: String,
+    source: impl FnOnce() -> std::rc::Rc<dyn strata_fs::services::FileSource>,
+    run: impl FnOnce(Offscreen),
+) {
     hosted_on(
         (module, name, &[]),
-        move || save_mode(mode, ""),
+        move || save_mode(mode, &more),
         |ui, settings| Offscreen::with_source(source(), ui, settings),
         run,
     );

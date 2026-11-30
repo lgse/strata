@@ -67,11 +67,14 @@ impl Part for Columns {
             activate: intents::clicked_open,
             select_only: |app, at, tx| {
                 app.columns.select_only(at, &app.look, tx);
-                if app.columns.shows_hits(at.0) {
+                if app.columns.shows_hits(at.0) || crate::filter::shows_in_place(app, at.0) {
                     crate::filter::picked(app);
                 }
             },
-            select_all: |app, depth| app.columns.select_all(depth),
+            select_all: |app, depth| {
+                app.columns.select_all(depth);
+                app.columns.publish(&app.browser, None);
+            },
             reveal: |app, at, tx| app.columns.reveal_row(at, tx),
         },
         editing: Editing {

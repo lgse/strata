@@ -10,7 +10,7 @@ use crate::{
     App,
     icons::Icons,
     list::List,
-    listing::{Column, Load},
+    listing::{Column, Load, RowFilter},
     pane::Pane,
     shell,
     single::SinglePane,
@@ -52,6 +52,14 @@ impl Where {
             Self::Columns => None,
             Self::Icons => Some(&Icons::single(app).pane),
             Self::List => Some(&List::single(app).pane),
+        }
+    }
+
+    pub(crate) fn pane_mut(self, app: &mut App) -> Option<&mut Pane> {
+        match self {
+            Self::Columns => None,
+            Self::Icons => Some(&mut Icons::single_mut(app).pane),
+            Self::List => Some(&mut List::single_mut(app).pane),
         }
     }
 
@@ -104,7 +112,7 @@ impl Where {
 
     /// How many of its folder's rows column `depth` has: what the placeholder counts.
     pub(crate) fn listing_len(self, app: &App, depth: usize) -> usize {
-        self.listing(app, depth).map_or(0, EntrySource::len)
+        self.listing(app, depth).map_or(0, Column::unfiltered_len)
     }
 
     pub(crate) fn listing_position(self, app: &App, depth: usize) -> Position {
@@ -124,11 +132,41 @@ impl Where {
         }
     }
 
-    /// Gives the rows back, with the selection `restore` they had in Columns.
-    pub(crate) fn drop_hits(self, app: &mut App, restore: Option<&Position>, tx: &mut Tx) {
+    /// Narrows column `depth`'s loaded listing in place, or clears that filter when `None`.
+    pub(crate) fn set_in_place_filter(
+        self,
+        app: &mut App,
+        depth: usize,
+        filter: Option<RowFilter>,
+        tx: &mut Tx,
+    ) -> bool {
         match self {
-            Self::Columns => app.columns.drop_hits(restore, &app.browser, tx),
-            _ => app.filter.pane.drop_hits(),
+            Self::Columns => app.columns.set_in_place_filter(depth, filter, tx),
+            pane => pane
+                .pane_mut(app)
+                .is_some_and(|pane| pane.set_in_place_filter(depth, filter, tx)),
+        }
+    }
+
+    /// Gives the rows back, with the selection `restore` they had in Columns.
+    pub(crate) fn drop_hits(
+        self,
+        app: &mut App,
+        depth: usize,
+        restore: Option<&Position>,
+        tx: &mut Tx,
+    ) {
+        match self {
+            Self::Columns => {
+                app.columns.drop_hits(restore, &app.browser, tx);
+                app.columns.set_in_place_filter(depth, None, tx);
+            }
+            pane => {
+                app.filter.pane.drop_hits();
+                if let Some(pane) = pane.pane_mut(app) {
+                    pane.set_in_place_filter(depth, None, tx);
+                }
+            }
         }
     }
 
@@ -136,14 +174,26 @@ impl Where {
     pub(crate) fn reveal_index(self, app: &App, depth: usize, index: usize, tx: &mut Tx) {
         match self {
             Self::Columns => app.columns.reveal_index(depth, index, tx),
-            _ => app.filter.pane.reveal_index(self.view_key(), index, tx),
+            _ if self.shows_hits(app, depth) => {
+                app.filter.pane.reveal_index(self.view_key(), index, tx)
+            }
+            pane => {
+                if let Some(pane) = pane.pane(app) {
+                    pane.reveal_index(depth, index, tx);
+                }
+            }
         }
     }
 
     pub(crate) fn land(self, app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
         match self {
             Self::Columns => app.columns.land(depth, id, &app.look, tx),
-            _ => app.filter.pane.land(self.view_key(), id, tx),
+            _ if self.shows_hits(app, depth) => app.filter.pane.land(self.view_key(), id, tx),
+            pane => {
+                if let Some(pane) = pane.pane_mut(app) {
+                    pane.land(depth, id, tx);
+                }
+            }
         }
         tx.focus_when_shown(self.view_key(), true);
     }

@@ -95,7 +95,7 @@ fn is_ready(app: &App, key: ThumbKey) -> bool {
 fn filter_for(host: &mut Offscreen, place: Where, query: &str, expected: &str) -> ThumbKey {
     host.runtime().update(|app, tx| {
         assert!(open(app, Some(query), tx));
-        flush_search(app, query);
+        flush_search(app, query, tx);
     });
     let arrived = host.run_until(PATIENCE, |host| {
         key_in_hits(host.app(), place, expected).is_some()

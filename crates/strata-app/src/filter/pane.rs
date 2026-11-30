@@ -7,7 +7,7 @@ use strata_components::{
     collection::{
         element::{CollectionState, Intent, RowMarks},
         keyboard::{KeyHandle, NothingToSelect},
-        selection::{Listing, Position, Selection},
+        selection::{AnchorRule, Listing, Position, Selection},
     },
     contract::{Direction, EntryId, EntrySource},
     filter_bar::filter::status as status_line,
@@ -235,6 +235,24 @@ impl PaneHits {
         let _ = self.collection.selection.select_only(hits, index);
         self.collection.note_selection(hits);
         self.collection.reveal(scope, hits, index, tx);
+    }
+
+    /// Selects every currently shown result hit without touching the underlying listing.
+    pub(crate) fn select_all(&mut self) {
+        let Some(hits) = &self.hits else {
+            return;
+        };
+        let Some(last) = hits.len().checked_sub(1) else {
+            return;
+        };
+        let selection = &mut self.collection.selection;
+        let anchor = match selection.anchor() {
+            Some(_) => AnchorRule::Keep,
+            None => AnchorRule::Move,
+        };
+        let _ = selection.select_all(hits);
+        let _ = selection.move_cursor(hits, last, anchor);
+        self.collection.note_selection(hits);
     }
 }
 

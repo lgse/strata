@@ -483,3 +483,69 @@ fn open_request() -> crate::portal::ChooserRequest {
         choices: Vec::new(),
     }
 }
+
+#[test]
+fn in_place_filter_passes_browser_view_and_handover_invariants() {
+    use std::rc::Rc;
+
+    use rune::{Key, Mods};
+    use strata_core::model::Location;
+
+    use crate::test_support::{
+        PATIENCE,
+        remote::{RemoteFileSource, remote_file_entry},
+        view::{hosted_in_with_source, idle, press},
+    };
+
+    let source = RemoteFileSource::new();
+    source.mark_mounted("trash:///");
+    source.set_listing(
+        "trash:///",
+        vec![
+            remote_file_entry(Location::uri("trash:///alpha.txt"), "alpha.txt"),
+            remote_file_entry(Location::uri("trash:///beta.txt"), "beta.txt"),
+            remote_file_entry(Location::uri("trash:///gamma.md"), "gamma.md"),
+        ],
+    );
+    hosted_in_with_source(
+        (
+            "qa::tests::invariants",
+            "in_place_filter_passes_browser_view_and_handover_invariants",
+        ),
+        "columns",
+        move || Rc::new(source),
+        |mut host| {
+            host.app().open(Location::uri("trash:///"));
+            assert!(host.run_until(PATIENCE, |h| h.app().columns.listed(0)));
+            // Select gamma.md so narrowing to "txt" hides the previously selected row.
+            host.app().browser().select(0, 2);
+            idle(&mut host);
+
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Text("f".to_owned()), ctrl);
+            for ch in "txt".chars() {
+                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+            }
+            assert_eq!(host.app().columns.rows_shown(0), 2);
+
+            let observation = strata_qa::Observation {
+                dialog: Some("skip-tree-check".to_owned()),
+                ..strata_qa::Observation::default()
+            };
+            let failures: Vec<String> =
+                crate::qa::invariants::check(host.app(), &observation, true)
+                    .into_iter()
+                    .filter(|failure| {
+                        failure.starts_with("browser-view:") || failure.starts_with("handover:")
+                    })
+                    .collect();
+            assert!(
+                failures.is_empty(),
+                "expected no browser-view/handover invariant failures during in-place filtering: {failures:?}"
+            );
+        },
+    );
+}

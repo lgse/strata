@@ -12,7 +12,7 @@ use strata_components::{
     },
     columns::ColumnsIntent,
     contract::{
-        EntryId, Point,
+        Direction, EntryId, Point,
         dnd::{DropAction, DropHover, DropOffer, DropZone, Dropped, URI_LIST},
     },
 };
@@ -173,6 +173,9 @@ impl App {
             Intent::Other(other) if other.downcast_ref::<NothingToSelect>().is_some() => {
                 crate::tenxer::flash_nothing_to_select(self, tx);
             }
+            Intent::Edge(Direction::Up) => {
+                let _ = filter::edge_up(self, depth, tx);
+            }
             _ => {}
         }
     }
@@ -198,7 +201,7 @@ pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
         ColumnsIntent::CloseFrom(depth) => app.browser.close_column(depth),
         // The user picked among a filter's results: Enter follows the pick from now on.
         ColumnsIntent::Cursor { depth, .. } | ColumnsIntent::Selection { depth }
-            if app.columns.shows_hits(depth) =>
+            if app.columns.shows_hits(depth) || filter::shows_in_place(app, depth) =>
         {
             filter::picked(app);
         }
