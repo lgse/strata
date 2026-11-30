@@ -203,6 +203,7 @@ pub(crate) struct Paint {
     pub sort_asc: &'static Icon,
     pub sort_desc: &'static Icon,
     pub bar_look: BarLook,
+    pub vbar_look: BarLook,
 }
 
 impl Paint {
@@ -245,6 +246,7 @@ impl Paint {
             sort_asc: look.icon(IconName::SortAscending),
             sort_desc: look.icon(IconName::SortDescending),
             bar_look: BarLook::app(look).horizontal(),
+            vbar_look: BarLook::app(look),
         }
     }
 

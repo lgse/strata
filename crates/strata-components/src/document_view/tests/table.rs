@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rune::{Cursor, Key, KeyEvent, Mods, PhysicalInput, Runtime, clipboard};
 
+use super::super::table::selection::CellRange;
 use super::super::table::sort::SortKey;
 use super::*;
 
@@ -108,7 +109,7 @@ fn table_with_cells(rows: Vec<Vec<Cell>>) -> Unit {
 }
 
 #[test]
-fn clicking_header_sorts_ascending_descending_and_restores_original_order() {
+fn opens_sorted_ascending_on_column_zero_and_toggles_asc_desc() {
     let unit = table_with_cells(vec![
         vec![Cell::header("Item"), Cell::header("Score")],
         vec![
@@ -137,15 +138,20 @@ fn clicking_header_sorts_ascending_descending_and_restores_original_order() {
     ]);
     let mut rt = runtime(vec![unit]);
 
-    // Initial order is the original Markdown document order (unsorted).
-    assert_eq!(rt.state.doc.table_sort(0), []);
-    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![1, 2, 3, 4, 5]));
+    // Embedded tables open sorted ascending on column 0 with a sort indicator on column 0.
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![2, 1, 3, 4, 5]));
+    assert!(has_sort_icon(&rt, 0, 0));
     assert!(!has_sort_icon(&rt, 0, 1));
 
     // 1st click on Score -> ascending: numbers (-3, 2, 10) < text ("n/a") < empty ("").
     header_click(&mut rt, 0, 1);
-    assert_eq!(rt.state.doc.table_sort(0), [(1, SortDir::Ascending)]);
+    assert_eq!(
+        rt.state.doc.table_sort(0),
+        [(1, SortDir::Ascending), (0, SortDir::Ascending)]
+    );
     assert_eq!(rt.state.doc.table_row_order(0), Some(vec![3, 2, 1, 5, 4]));
+    assert!(!has_sort_icon(&rt, 0, 0));
     assert!(has_sort_icon(&rt, 0, 1));
 
     // Inline link inside a sorted row stays intact and clickable.
@@ -163,15 +169,21 @@ fn clicking_header_sorts_ascending_descending_and_restores_original_order() {
 
     // 2nd click on Score -> descending: empty, text, 10, 2, -3.
     header_click(&mut rt, 0, 1);
-    assert_eq!(rt.state.doc.table_sort(0), [(1, SortDir::Descending)]);
+    assert_eq!(
+        rt.state.doc.table_sort(0),
+        [(1, SortDir::Descending), (0, SortDir::Ascending)]
+    );
     assert_eq!(rt.state.doc.table_row_order(0), Some(vec![4, 5, 1, 2, 3]));
     assert!(has_sort_icon(&rt, 0, 1));
 
-    // 3rd click on Score -> unsorted (back to original document order).
+    // 3rd click on Score -> toggles back to ascending (2-state Asc <-> Desc, never unsorted).
     header_click(&mut rt, 0, 1);
-    assert_eq!(rt.state.doc.table_sort(0), []);
-    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![1, 2, 3, 4, 5]));
-    assert!(!has_sort_icon(&rt, 0, 1));
+    assert_eq!(
+        rt.state.doc.table_sort(0),
+        [(1, SortDir::Ascending), (0, SortDir::Ascending)]
+    );
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![3, 2, 1, 5, 4]));
+    assert!(has_sort_icon(&rt, 0, 1));
 }
 
 #[test]
@@ -186,8 +198,8 @@ fn secondary_sort_preserves_ties_on_click_and_shift_click() {
     ]);
     let mut rt = runtime(vec![unit]);
 
-    // Click name asc, then group asc -> group primary asc, name asc tie-breaker.
-    header_click(&mut rt, 0, 0);
+    // Starts ascending on column 0 (name); clicking group makes group primary asc, name asc tie-breaker.
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
     header_click(&mut rt, 0, 1);
     assert_eq!(
         rt.state.doc.table_sort(0),
@@ -203,20 +215,15 @@ fn secondary_sort_preserves_ties_on_click_and_shift_click() {
     );
     assert_eq!(rt.state.doc.table_row_order(0), Some(vec![4, 5, 2, 3, 1]));
 
-    // 3rd click on primary group -> returns to original unsorted order.
+    // 3rd click on primary group -> toggles back to ascending, keeping secondary name asc.
     header_click(&mut rt, 0, 1);
-    assert_eq!(rt.state.doc.table_sort(0), []);
-    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![1, 2, 3, 4, 5]));
-
-    // Shift-click adds explicit secondary sort key and cycles it Asc -> Desc -> removed.
-    header_click(&mut rt, 0, 1);
-    shift_header_click(&mut rt, 0, 0);
     assert_eq!(
         rt.state.doc.table_sort(0),
         [(1, SortDir::Ascending), (0, SortDir::Ascending)]
     );
     assert_eq!(rt.state.doc.table_row_order(0), Some(vec![2, 3, 1, 4, 5]));
 
+    // Shift-click on secondary column 0 cycles Asc -> Desc -> removed -> Asc.
     shift_header_click(&mut rt, 0, 0);
     assert_eq!(
         rt.state.doc.table_sort(0),
@@ -226,6 +233,13 @@ fn secondary_sort_preserves_ties_on_click_and_shift_click() {
 
     shift_header_click(&mut rt, 0, 0);
     assert_eq!(rt.state.doc.table_sort(0), [(1, SortDir::Ascending)]);
+
+    shift_header_click(&mut rt, 0, 0);
+    assert_eq!(
+        rt.state.doc.table_sort(0),
+        [(1, SortDir::Ascending), (0, SortDir::Ascending)]
+    );
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![2, 3, 1, 4, 5]));
 }
 
 #[test]
@@ -354,8 +368,8 @@ fn dragging_resize_handle_clamps_persists_across_sort_and_double_click_autofits(
     assert_eq!(clamped[2], TABLE_MIN_WIDTH);
     assert_eq!(
         rt.state.doc.table_sort(0),
-        [],
-        "dragging last divider must not sort"
+        [(0, SortDir::Ascending)],
+        "dragging last divider must not change sort"
     );
 
     // Drag column 0 wider without triggering a sort.
@@ -366,16 +380,16 @@ fn dragging_resize_handle_clamps_persists_across_sort_and_double_click_autofits(
     assert_eq!(widened[2], TABLE_MIN_WIDTH);
     assert_eq!(
         rt.state.doc.table_sort(0),
-        [],
-        "dragging divider must not sort"
+        [(0, SortDir::Ascending)],
+        "dragging divider must not change sort"
     );
 
-    // Resized widths persist across sort toggles.
-    header_click(&mut rt, 0, 0);
-    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
-    assert_eq!(rt.state.doc.table_column_widths(0).unwrap(), widened);
+    // Resized widths persist across sort toggles (Asc -> Desc -> Asc).
     header_click(&mut rt, 0, 0);
     assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Descending)]);
+    assert_eq!(rt.state.doc.table_column_widths(0).unwrap(), widened);
+    header_click(&mut rt, 0, 0);
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
     assert_eq!(rt.state.doc.table_column_widths(0).unwrap(), widened);
 
     // Double-clicking a resized divider auto-fits that column to its content width.
@@ -389,7 +403,7 @@ fn dragging_resize_handle_clamps_persists_across_sort_and_double_click_autofits(
     );
     assert_eq!(
         rt.state.doc.table_sort(0),
-        [(0, SortDir::Descending)],
+        [(0, SortDir::Ascending)],
         "double-clicking divider must not toggle sort"
     );
 }
@@ -398,11 +412,11 @@ fn dragging_resize_handle_clamps_persists_across_sort_and_double_click_autofits(
 fn set_document_resets_per_table_sort_widths_and_scroll_state() {
     let mut rt = runtime(vec![wide_table("first")]);
 
-    // Mutate sort, manual width, and horizontal scroll on Document A's wide table.
+    // Mutate sort (Asc -> Desc), manual width, and horizontal scroll on Document A's wide table.
     header_click(&mut rt, 0, 0);
     let handle = mid(rect(&rt, "doc-u0/doc-u0-th0-resize"));
     drag(&mut rt, handle, (handle.0 + 80.0, handle.1));
-    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Descending)]);
     let manual = rt.state.doc.table_column_widths(0).unwrap();
 
     let scroll_at = mid(table_scroll_rect(&rt, 0));
@@ -414,15 +428,15 @@ fn set_document_resets_per_table_sort_widths_and_scroll_state() {
         "first table scrolled horizontally before swap"
     );
 
-    // Swap document via set_document: sort, manual widths, and horizontal scroll must reset.
+    // Swap document via set_document: sort resets to default col-0 Asc, widths and scroll reset.
     rt.update(|h, _| {
         h.doc
             .set_document(Arc::new(Document::new(vec![wide_table("second")])))
     });
     settle(&mut rt);
 
-    assert_eq!(rt.state.doc.table_sort(0), []);
-    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![1, 2]));
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![2, 1]));
     assert!(!rt.state.doc.table_is_manually_sized(0));
     let reset = rt.state.doc.table_column_widths(0).unwrap();
     assert_ne!(
@@ -599,7 +613,10 @@ fn empty_header_only_headerless_ragged_tables_and_active_find_never_panic() {
 
     // Ragged table sorts sparse column 2 (with fallback "Column 3" header) cleanly.
     header_click(&mut rt, 5, 2);
-    assert_eq!(rt.state.doc.table_sort(5), [(2, SortDir::Ascending)]);
+    assert_eq!(
+        rt.state.doc.table_sort(5),
+        [(2, SortDir::Ascending), (0, SortDir::Ascending)]
+    );
     // "alpha" (row 3) < "extra" (row 1) < missing/empty (row 2).
     assert_eq!(rt.state.doc.table_row_order(5), Some(vec![3, 1, 2]));
 
@@ -610,4 +627,293 @@ fn empty_header_only_headerless_ragged_tables_and_active_find_never_panic() {
     });
     settle(&mut rt);
     assert_eq!(rt.selected_text().as_deref(), Some("needle"));
+}
+
+#[test]
+fn embedded_table_opens_sorted_ascending_on_column_zero_with_indicator() {
+    let unit = table(&[
+        &["Name", "Kind"],
+        &["Zebra", "animal"],
+        &["Alpha", "letter"],
+        &["Middle", "position"],
+    ]);
+    let rt = runtime(vec![unit]);
+
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
+    assert_eq!(rt.state.doc.table_row_order(0), Some(vec![2, 3, 1]));
+    assert!(has_sort_icon(&rt, 0, 0));
+    assert!(!has_sort_icon(&rt, 0, 1));
+    assert_eq!(
+        rt.state.doc.copy_all(),
+        "Name\tKind\nAlpha\tletter\nMiddle\tposition\nZebra\tanimal\n"
+    );
+}
+
+#[test]
+fn secondary_sort_persists_across_document_scroll_virtualization() {
+    let mut units = vec![table(&[
+        &["Name", "Group", "Score"],
+        &["Zebra", "A", "20"],
+        &["Alpha", "A", "10"],
+        &["Middle", "B", "5"],
+        &["Beta", "B", "15"],
+    ])];
+    units.extend((0..80).map(|i| Unit::new(UnitKind::Paragraph, format!("Spacer paragraph {i}"))));
+    let mut rt = runtime(units);
+
+    // Primary sort by Group ascending, Shift+click secondary sort by Score descending.
+    header_click(&mut rt, 0, 1);
+    shift_header_click(&mut rt, 0, 2);
+    shift_header_click(&mut rt, 0, 2);
+    let expected_spec = vec![
+        (1, SortDir::Ascending),
+        (0, SortDir::Ascending),
+        (2, SortDir::Descending),
+    ];
+    let expected_order = rt.state.doc.table_row_order(0).unwrap();
+    assert_eq!(rt.state.doc.table_sort(0), expected_spec);
+
+    // Scroll to the bottom so unit 0 unmounts from DocumentView's outer virtual_rows.
+    rt.update(|h, tx| h.doc.scroll_to_edge(true, tx));
+    settle(&mut rt);
+    assert!(
+        !rt.state.doc.visible.contains(&0),
+        "table unit must scroll out of the document viewport"
+    );
+
+    // Scroll back to the top and confirm primary + Shift+click secondary sort survived intact.
+    rt.update(|h, tx| h.doc.scroll_to_edge(false, tx));
+    settle(&mut rt);
+    assert!(rt.state.doc.visible.contains(&0));
+    assert_eq!(rt.state.doc.table_sort(0), expected_spec);
+    assert_eq!(rt.state.doc.table_row_order(0), Some(expected_order));
+    assert!(has_sort_icon(&rt, 0, 1));
+}
+
+#[test]
+fn large_embedded_table_virtualizes_body_rows_and_keeps_header_sticky() {
+    let mut rows = Vec::with_capacity(501);
+    rows.push(vec![Cell::header("Key"), Cell::header("Value")]);
+    for i in (0..500).rev() {
+        rows.push(vec![
+            Cell::new(format!("row-{i:03}")),
+            Cell::new(format!("val-{i:03}")),
+        ]);
+    }
+    let mut rt = runtime(vec![table_with_cells(rows)]);
+    rt.poll = Some(host_poll);
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // Initial ascending sort puts row-000 first even though source rows were reversed.
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Ascending)]);
+    assert_eq!(rt.state.doc.table_row_order(0).unwrap()[0], 500);
+
+    // Body viewport is capped at MAX_BODY_HEIGHT (400 px) and overflows vertically.
+    let vp = table_scroll_rect(&rt, 0);
+    assert!(
+        vp[3] <= 401.0,
+        "large embedded table viewport height must stay capped near 400 px, got {}",
+        vp[3]
+    );
+    assert!(
+        rt.state
+            .doc
+            .table_vbar(0)
+            .expect("vertical bar")
+            .overflows(),
+        "500-row table must activate vertical scrolling"
+    );
+
+    // Only a small visible window + overscan of body rows is mounted, never all 500.
+    let mounted_rows = |rt: &Runtime<Host>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.key.filter(|k| k.starts_with("doc-u0-tr")))
+            .collect()
+    };
+    let initial_mounted = mounted_rows(&rt);
+    assert!(
+        !initial_mounted.is_empty() && initial_mounted.len() < 80,
+        "virtualized 500-row table should mount only visible window + overscan, mounted {}",
+        initial_mounted.len()
+    );
+    assert!(initial_mounted.iter().any(|k| k == "doc-u0-tr0"));
+    assert!(!initial_mounted.iter().any(|k| k == "doc-u0-tr499"));
+
+    // Scroll vertically inside the table body: header stays pinned while later rows mount.
+    let header_y_before = rect(&rt, "doc-u0/doc-u0-th0")[1];
+    let at = mid(vp);
+    rt.pointer_move(at.0, at.1);
+    for _ in 0..8 {
+        rt.wheel_xy(at.0, at.1, 0.0, -300.0);
+        settle(&mut rt);
+    }
+    let scrolled_y = rt.state.doc.table_vbar(0).expect("vbar").offset()[1];
+    assert!(
+        scrolled_y > 100.0,
+        "large table body should scroll vertically: {scrolled_y}"
+    );
+    let header_y_after = rect(&rt, "doc-u0/doc-u0-th0")[1];
+    assert!(
+        (header_y_after - header_y_before).abs() <= 0.5,
+        "header must stay sticky while body scrolls ({header_y_before} -> {header_y_after})"
+    );
+    let after_scroll = mounted_rows(&rt);
+    assert!(
+        !after_scroll.iter().any(|k| k == "doc-u0-tr0"),
+        "row 0 should unmount after scrolling far down"
+    );
+
+    // Flipping primary sort resets vertical scroll to top and puts row-499 first.
+    header_click(&mut rt, 0, 0);
+    assert_eq!(rt.state.doc.table_sort(0), [(0, SortDir::Descending)]);
+    assert_eq!(rt.state.doc.table_row_order(0).unwrap()[0], 1);
+    assert_eq!(
+        rt.state.doc.table_vbar(0).expect("vbar").offset()[1],
+        0.0,
+        "re-sorting a virtualized table resets vertical scroll to top"
+    );
+
+    // Drag-selecting a 2x2 cell range inside the virtualized table copies exact sorted TSV.
+    let c00 = mid(rect(&rt, "doc-u0/r0c0"));
+    let c11 = mid(rect(&rt, "doc-u0/r1c1"));
+    drag(&mut rt, c00, c11);
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("row-499\tval-499\nrow-498\tval-498")
+    );
+
+    // Ctrl+A -> Ctrl+C copies all 500 rows in current sorted order even while virtualized.
+    rt.update(|_, tx| tx.focus("doc", true));
+    settle(&mut rt);
+    command(&mut rt, 'a');
+    command(&mut rt, 'c');
+    let copied = clip.text().expect("copied whole virtualized table");
+    assert_eq!(copied.lines().count(), 501);
+    assert!(copied.starts_with("Key\tValue\nrow-499\tval-499\n"));
+    assert!(copied.ends_with("row-000\tval-000\n"));
+}
+
+#[test]
+fn rectangular_cell_range_drag_shift_click_escape_and_tsv_copy() {
+    let mut rt = runtime(vec![
+        Unit::new(UnitKind::Paragraph, "Lead paragraph"),
+        table(&[
+            &["Name", "Role", "Score"],
+            &["Zebra", "Lead", "30"],
+            &["Alpha", "Dev", "10"],
+            &["Middle", "", "20"],
+            &["Beta", "QA", "15"],
+        ]),
+        Unit::new(UnitKind::Paragraph, "Tail paragraph"),
+    ]);
+    rt.poll = Some(host_poll);
+    let clip = clipboard::memory();
+    rt.use_clipboard(&clip);
+
+    // Initial ascending sort by Name:
+    // dr 0: Alpha | Dev | 10
+    // dr 1: Beta  | QA  | 15
+    // dr 2: Middle| ""  | 20
+    // dr 3: Zebra | Lead| 30
+    assert_eq!(rt.state.doc.table_row_order(1), Some(vec![2, 4, 3, 1]));
+
+    // Drag a 2x2 rectangular range spanning columns 1..=2 across rows 0..=1 (excluding col 0).
+    let r0c1 = mid(rect(&rt, "doc-u1/r0c1"));
+    let r1c2 = mid(rect(&rt, "doc-u1/r1c2"));
+    drag(&mut rt, r0c1, r1c2);
+    assert_eq!(
+        rt.state.doc.table_selected_range(1),
+        Some(CellRange {
+            top: 0,
+            left: 1,
+            bottom: 1,
+            right: 2,
+        })
+    );
+    // DocumentState::selected_text exposes the rectangular TSV (used by context-menu Copy).
+    assert_eq!(
+        rt.state.doc.selected_text(None).as_deref(),
+        Some("Dev\t10\nQA\t15")
+    );
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("Dev\t10\nQA\t15")
+    );
+
+    // Drag a 2x2 range covering an empty cell (dr 1..=2, col 1..=2): preserves tab separator.
+    let r1c1 = mid(rect(&rt, "doc-u1/r1c1"));
+    let r2c2 = mid(rect(&rt, "doc-u1/r2c2"));
+    drag(&mut rt, r1c1, r2c2);
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("QA\t15\n\t20")
+    );
+
+    // Flip sort to descending (Zebra, Middle, Beta, Alpha) and drag a 2x1 vertical slice in col 1.
+    header_click(&mut rt, 1, 0);
+    assert_eq!(rt.state.doc.table_selected_range(1), None);
+    let r0c1 = mid(rect(&rt, "doc-u1/r0c1"));
+    let r1c1 = mid(rect(&rt, "doc-u1/r1c1"));
+    drag(&mut rt, r0c1, r1c1);
+    command(&mut rt, 'c');
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some("Lead\n"));
+
+    // Click cell (0, 0) then Shift+click cell (2, 1) -> rectangular 3x2 selection in sorted order.
+    let r0c0 = mid(rect(&rt, "doc-u1/r0c0"));
+    let r2c1 = mid(rect(&rt, "doc-u1/r2c1"));
+    click(&mut rt, r0c0);
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.table_selected_range(1), None);
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Mods::default()
+    }));
+    click(&mut rt, r2c1);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.doc.table_selected_range(1),
+        Some(CellRange {
+            top: 0,
+            left: 0,
+            bottom: 2,
+            right: 1,
+        })
+    );
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("Zebra\tLead\nMiddle\t\nBeta\tQA")
+    );
+
+    // Escape clears the active table cell-range selection.
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.table_selected_range(1), None);
+
+    // Clicking or dragging prose outside the table clears any active table cell selection.
+    let from = mid(rect(&rt, "doc-u1/r0c0"));
+    let to = mid(rect(&rt, "doc-u1/r1c1"));
+    drag(&mut rt, from, to);
+    assert!(rt.state.doc.table_selected_range(1).is_some());
+    let lead = rect(&rt, "doc-u0/t");
+    drag(
+        &mut rt,
+        (lead[0] + 1.0, lead[1] + lead[3] / 2.0),
+        (lead[0] + lead[2] - 1.0, lead[1] + lead[3] / 2.0),
+    );
+    assert_eq!(rt.state.doc.table_selected_range(1), None);
+    command(&mut rt, 'c');
+    assert_eq!(
+        clip.text().as_deref().map(String::as_str),
+        Some("Lead paragraph\n")
+    );
 }

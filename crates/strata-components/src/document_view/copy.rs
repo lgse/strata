@@ -193,10 +193,18 @@ pub(crate) fn reads_whole(state: &Content, sel: &TextSelection) -> bool {
         }
         last = Some(loc);
     }
-    if first != Some(Some(doc_first)) {
+    let matches_edge = |found: Option<Option<(usize, Part)>>, target: (usize, Part)| {
+        found == Some(Some(target))
+            || matches!(
+                (found, target),
+                (Some(Some((u, Part::Cell(_, _)))), (tu, Part::Cell(_, _)))
+                    if u == tu && state.is_virtualized_table(tu)
+            )
+    };
+    if !matches_edge(first, doc_first) {
         return false;
     }
-    last == Some(Some(doc_last)) || sel.truncated()
+    matches_edge(last, doc_last) || sel.truncated()
 }
 
 /// The first non-empty displayed body cell of table unit `unit`: `(display_row, col, text_len)`.

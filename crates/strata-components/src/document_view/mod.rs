@@ -315,6 +315,9 @@ fn key_in<S: 'static>(s: &mut S, ev: &KeyEvent, tx: &mut Tx, ctx: &KeyCtx<S>) ->
         st.select_all_text(tx);
         return true;
     }
+    if ev.key == Key::Escape && st.clear_table_selection() {
+        return true;
+    }
     if copy_shortcut(st, ev, plain, tx) {
         return true;
     }
@@ -366,6 +369,10 @@ fn scroll_key_in(st: &DocumentState, ev: &KeyEvent, document_home_end: bool, tx:
 fn copy_shortcut(st: &mut DocumentState, ev: &KeyEvent, plain: bool, tx: &mut Tx) -> bool {
     if !(ev.is_command('c') && plain) {
         return false;
+    }
+    if let Some(text) = st.copy_table_selection() {
+        tx.copy(text);
+        return true;
     }
     if st.all_selected() {
         if tx.text_selection().is_some_and(|sel| st.reads_whole(sel)) {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rune::{Pixels, TextSelection, Tx};
+use rune::{Drag, Live, Phase, Pixels, TextSelection, Tx};
 use rune_kit::SortDir;
 
 use super::caret::{self, DocPos};
@@ -17,10 +17,10 @@ use super::copy;
 use super::find::{Index, Match};
 use super::model::{Document, Unit, UnitKind};
 use super::shown::{Insert, Shown, math_inserts};
-use super::table::{self, TableFonts, TableState};
+use super::table::{self, CellRange, TableFonts, TableLayout, TableState};
 use crate::preview_drawer::{DocumentView, FindStatus, HostedPreview};
-use crate::scroll::Bar;
 use crate::scroll::position::{Position, PositionSync};
+use crate::scroll::{Bar, ScrollFeed};
 
 /// The double-click time until the host sets the desktop's: Rune's fixed 0.5 s on Linux.
 pub const DOUBLE_CLICK: f64 = 0.5;
@@ -96,8 +96,28 @@ impl Content {
 
     fn release_tables(&self) {
         for table in self.tables.borrow().values() {
-            table.bar.release();
+            table.release_bars();
         }
+    }
+
+    fn ensure_table(&self, i: usize) {
+        let Some(UnitKind::Table { rows, .. }) = self.doc.units.get(i).map(|u| &u.kind) else {
+            return;
+        };
+        self.tables
+            .borrow_mut()
+            .entry(i)
+            .or_insert_with(|| TableState::new(rows));
+    }
+
+    pub(crate) fn is_virtualized_table(&self, i: usize) -> bool {
+        let Some(UnitKind::Table { rows, .. }) = self.doc.units.get(i).map(|u| &u.kind) else {
+            return false;
+        };
+        let body = rows
+            .len()
+            .saturating_sub(usize::from(table::has_header(rows)));
+        body > table::VIRTUAL_ROW_THRESHOLD
     }
 
     /// The shown text of unit `i`, and its spans.
@@ -115,24 +135,31 @@ impl Content {
     /// Copy text for unit `i`, respecting any active sort order on an embedded table.
     pub fn unit_copy_text(&self, i: usize) -> Cow<'_, str> {
         let unit = &self.doc.units[i];
-        if let UnitKind::Table { rows, .. } = &unit.kind
-            && let Some(table) = self.tables.borrow().get(&i)
-            && table.is_sorted()
-        {
-            return Cow::Owned(table.copy_text(rows));
+        if let UnitKind::Table { rows, .. } = &unit.kind {
+            self.ensure_table(i);
+            if let Some(table) = self.tables.borrow().get(&i)
+                && table.is_sorted()
+            {
+                return Cow::Owned(table.copy_text(rows));
+            }
         }
         Cow::Borrowed(unit.copy_text.as_str())
     }
 
     /// Source row indices of displayed body rows for table unit `i`.
     pub fn table_body_rows(&self, i: usize) -> Vec<usize> {
-        let Some(UnitKind::Table { rows, .. }) = self.doc.units.get(i).map(|u| &u.kind) else {
+        if !matches!(
+            self.doc.units.get(i).map(|u| &u.kind),
+            Some(UnitKind::Table { .. })
+        ) {
             return Vec::new();
-        };
-        if let Some(table) = self.tables.borrow().get(&i) {
-            return table.body_source_rows();
         }
-        (usize::from(table::has_header(rows))..rows.len()).collect()
+        self.ensure_table(i);
+        self.tables
+            .borrow()
+            .get(&i)
+            .map(TableState::body_source_rows)
+            .unwrap_or_default()
     }
 
     /// Every unit's copy text: the whole document as Ctrl+A then Ctrl+C copies it.
@@ -451,6 +478,9 @@ impl DocumentState {
 
     /// The currently selected text belonging to this document, if any.
     pub fn selected_text(&self, sel: Option<&TextSelection>) -> Option<String> {
+        if let Some(text) = self.copy_table_selection() {
+            return Some(text);
+        }
         if self.all_selected() && sel.is_some_and(|s| copy::reads_whole(&self.content, s)) {
             let text = self.copy_all();
             return (!text.is_empty()).then_some(text);
@@ -501,6 +531,7 @@ impl DocumentState {
 
     /// Selects the entire document in Rune and arms model-backed whole-document copying.
     pub fn select_all_text(&mut self, tx: &mut Tx) {
+        self.clear_table_selection();
         self.content.all.set(self.has_text());
         self.content.keyboard_range.set(None);
         self.content.expected_select.set(None);
@@ -508,23 +539,25 @@ impl DocumentState {
         tx.select_all_text(self.list_key());
     }
 
-    /// Clears model-backed keyboard and select-all state on pointer interaction.
-    /// Returns `true` when an active keyboard selection highlight was cleared.
+    /// Clears model-backed keyboard, table cell-range, and select-all state on pointer interaction.
+    /// Returns `true` when an active highlight was cleared and needs a commit.
     pub(crate) fn on_pointer_press(&mut self) -> bool {
         let had_keyboard = self.content.keyboard_range.get().is_some();
+        let had_table = self.clear_table_selection();
         self.content.all.set(false);
         self.content.keyboard_range.set(None);
         self.content.expected_select.set(None);
         self.caret = None;
-        had_keyboard
+        had_keyboard || had_table
     }
 
-    /// Reconciles model-backed keyboard selection when Rune's selection changes externally.
-    /// Returns `true` when visible keyboard selection highlights were cleared and need a commit.
+    /// Reconciles model-backed keyboard and table selections when Rune's selection changes.
+    /// Returns `true` when visible selection highlights were cleared and need a commit.
     pub(crate) fn on_selection_change(&mut self, sel: Option<&TextSelection>) -> bool {
+        let cleared_table = sel.is_some() && self.clear_table_selection();
         if self.content.keyboard_range.get().is_some() {
             if copy::matches_expected(&self.content, sel) {
-                return false;
+                return cleared_table;
             }
             self.clear_stale_keyboard_selection(sel);
             return true;
@@ -533,7 +566,7 @@ impl DocumentState {
             self.content.all.set(false);
             self.caret = sel.and_then(|s| copy::span(&self.content, s));
         }
-        false
+        cleared_table
     }
 
     fn clear_stale_keyboard_selection(&mut self, sel: Option<&TextSelection>) {
@@ -599,6 +632,7 @@ impl DocumentState {
     }
 
     pub(crate) fn apply_caret(&mut self, anchor: DocPos, head: DocPos, tx: &mut Tx) {
+        self.clear_table_selection();
         let (Some(anchor), Some(head)) = (
             caret::clamp_pos(&self.content, anchor),
             caret::clamp_pos(&self.content, head),
@@ -646,10 +680,17 @@ impl DocumentState {
 
     fn cell_selector(&self, unit: usize, dr: usize, col: usize) -> String {
         let row = self.row_key(unit);
-        format!(
-            "{row}/{row}-table/{row}-tscroll-{}/r{dr}c{col}",
-            self.content.scroll_gen
-        )
+        if self.content.is_virtualized_table(unit) {
+            format!(
+                "{row}/{row}-table/{row}-tscroll-{}/{row}-trows/{row}-tr{dr}/r{dr}c{col}",
+                self.content.scroll_gen
+            )
+        } else {
+            format!(
+                "{row}/{row}-table/{row}-tscroll-{}/r{dr}c{col}",
+                self.content.scroll_gen
+            )
+        }
     }
 
     fn first_nonempty_rune_select(
@@ -788,6 +829,7 @@ impl DocumentState {
 
     /// Active sort specification for table unit `unit` (empty when unsorted or not a table).
     pub fn table_sort(&self, unit: usize) -> Vec<(usize, SortDir)> {
+        self.content.ensure_table(unit);
         self.content
             .tables
             .borrow()
@@ -828,10 +870,28 @@ impl DocumentState {
         Some(TableSnapshot {
             scroll_gen: self.content.scroll_gen,
             header: table.header,
+            virtualized: table.is_virtualized(),
             widths,
             sort: table.sort().to_vec(),
             order: table.order().to_vec(),
+            selected: table.selected_range(),
+            layout: table.layout.clone(),
+            feed: table.feed.clone(),
             bar: table.bar.clone(),
+            vbar: table.vbar.clone(),
+            strip_x: table.strip_x.clone(),
+        })
+    }
+
+    pub(crate) fn table_row_snapshot(&self, unit: usize, dr: usize) -> Option<TableRowSnapshot> {
+        let tables = self.content.tables.borrow();
+        let table = tables.get(&unit)?;
+        let &src_offset = table.order().get(dr)?;
+        Some(TableRowSnapshot {
+            src: usize::from(table.header) + src_offset as usize,
+            widths: table.drawn().to_vec(),
+            selected: table.selected_range(),
+            layout: table.layout.clone(),
         })
     }
 
@@ -841,13 +901,101 @@ impl DocumentState {
             return;
         };
         let shift = tx.mods().shift;
-        {
+        let scroll_reset = {
             let mut tables = self.content.tables.borrow_mut();
             let table = tables.entry(unit).or_insert_with(|| TableState::new(rows));
             table.click_header(rows, column, shift);
+            table.is_virtualized().then(|| table.feed.get().offset[0])
+        };
+        if let Some(x) = scroll_reset {
+            let key = format!("{}-tscroll-{}", self.row_key(unit), self.content.scroll_gen);
+            tx.scroll_to_instant(key, x, 0.0);
         }
         tx.clear_text_selection();
         self.on_pointer_press();
+    }
+
+    pub(crate) fn drag_table_cells(&mut self, unit: usize, d: &Drag, tx: &mut Tx) -> bool {
+        if !matches!(
+            self.content.doc.units.get(unit).map(|u| &u.kind),
+            Some(UnitKind::Table { .. })
+        ) {
+            return false;
+        }
+        match d.phase {
+            Phase::Down => {
+                tx.focus(self.view_key().to_owned(), false);
+                tx.clear_text_selection();
+                let mut changed = self.clear_non_table_selections();
+                changed |= self.clear_other_table_selections(unit);
+                self.content.ensure_table(unit);
+                if let Some(table) = self.content.tables.borrow_mut().get_mut(&unit) {
+                    changed |= table.press_cell(d.x, d.y, tx.mods().shift);
+                }
+                changed
+            }
+            Phase::Move => self
+                .content
+                .tables
+                .borrow_mut()
+                .get_mut(&unit)
+                .is_some_and(|t| t.drag_cell(d.x, d.y)),
+            Phase::Up if d.cancelled() => self
+                .content
+                .tables
+                .borrow_mut()
+                .get_mut(&unit)
+                .is_some_and(TableState::clear_selection),
+            Phase::Up => self
+                .content
+                .tables
+                .borrow_mut()
+                .get_mut(&unit)
+                .is_some_and(|t| t.drag_cell(d.x, d.y)),
+        }
+    }
+
+    fn clear_non_table_selections(&mut self) -> bool {
+        let had_keyboard = self.content.keyboard_range.get().is_some();
+        self.content.all.set(false);
+        self.content.keyboard_range.set(None);
+        self.content.expected_select.set(None);
+        self.caret = None;
+        had_keyboard
+    }
+
+    fn clear_other_table_selections(&mut self, keep: usize) -> bool {
+        let mut had_range = false;
+        for (&unit, table) in self.content.tables.borrow_mut().iter_mut() {
+            if unit != keep {
+                had_range |= table.clear_selection();
+            }
+        }
+        had_range
+    }
+
+    /// Clears any active cell-range selection across embedded tables.
+    /// Returns `true` when a visible cell-range highlight was cleared.
+    pub(crate) fn clear_table_selection(&mut self) -> bool {
+        let mut had_range = false;
+        for table in self.content.tables.borrow_mut().values_mut() {
+            had_range |= table.clear_selection();
+        }
+        had_range
+    }
+
+    /// Active rectangular cell-range selection formatted as TSV, if any table holds one.
+    pub(crate) fn copy_table_selection(&self) -> Option<String> {
+        let tables = self.content.tables.borrow();
+        for (&unit, table) in tables.iter() {
+            if let Some(UnitKind::Table { rows, .. }) =
+                self.content.doc.units.get(unit).map(|u| &u.kind)
+                && let Some(text) = table.copy_selected_range(rows)
+            {
+                return Some(text);
+            }
+        }
+        None
     }
 
     pub(crate) fn begin_table_resize(&mut self, unit: usize, column: usize) -> f32 {
@@ -903,6 +1051,24 @@ impl DocumentState {
     }
 
     #[cfg(test)]
+    pub(crate) fn table_vbar(&self, unit: usize) -> Option<Bar> {
+        self.content
+            .tables
+            .borrow()
+            .get(&unit)
+            .map(|t| t.vbar.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn table_selected_range(&self, unit: usize) -> Option<CellRange> {
+        self.content
+            .tables
+            .borrow()
+            .get(&unit)
+            .and_then(TableState::selected_range)
+    }
+
+    #[cfg(test)]
     pub(crate) fn table_is_manually_sized(&self, unit: usize) -> bool {
         self.content
             .tables
@@ -916,10 +1082,24 @@ impl DocumentState {
 pub(crate) struct TableSnapshot {
     pub(crate) scroll_gen: u64,
     pub(crate) header: bool,
+    pub(crate) virtualized: bool,
     pub(crate) widths: Vec<f32>,
     pub(crate) sort: Vec<(usize, SortDir)>,
     pub(crate) order: Vec<u32>,
+    pub(crate) selected: Option<CellRange>,
+    pub(crate) layout: TableLayout,
+    pub(crate) feed: ScrollFeed,
     pub(crate) bar: Bar,
+    pub(crate) vbar: Bar,
+    pub(crate) strip_x: Live<[f32; 2]>,
+}
+
+/// Per-row layout snapshot used when a virtualized embedded table mounts a body row on demand.
+pub(crate) struct TableRowSnapshot {
+    pub(crate) src: usize,
+    pub(crate) widths: Vec<f32>,
+    pub(crate) selected: Option<CellRange>,
+    pub(crate) layout: TableLayout,
 }
 
 /// Whether find searches a unit of this kind.
