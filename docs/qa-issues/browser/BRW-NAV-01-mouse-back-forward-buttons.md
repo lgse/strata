@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-01
 title: "Mouse buttons 8 and 9 (Back / Forward) are not implemented"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -51,3 +51,7 @@ Hardware mouse Back (button 8) and Forward (button 9) clicks perform no navigati
    - On `PointerButton::Forward`: if `app.browser.can_go_forward()`, call `app.browser.forward()` and `shell::settle(app, tx)`.
 3. Preserve the invariant that presses while any modal dialog, menu, or popover is open do not navigate underneath the modal.
 4. Add an offscreen test sending `PointerButton::Back` and `PointerButton::Forward` over the sidebar, header, file listing, and while a modal dialog is open.
+
+## Resolution
+
+Attached `.on_button(mouse_history)` to the window root in `crates/strata-app/src/shell/chrome.rs` to route `PointerButton::Back` and `PointerButton::Forward` through the `"history-back"` and `"history-forward"` commands when history is available and no modal, popover, menu, inline edit, location bar edit, or prompt holds input. Added offscreen regression tests in `crates/strata-app/src/shell/chrome/tests.rs` covering Columns, List, and Icons across window regions, history bounds, and overlay/edit blocking.

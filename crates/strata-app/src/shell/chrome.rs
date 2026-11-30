@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, Tx, col, row};
+use rune::{Cx, El, PointerButton, Tx, col, row};
 use strata_components::header::{
     self, Header, HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome,
 };
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    commands::{self, On},
+    commands::{self, Holds, On, Outcome},
     location::{self, labels::with_keys},
     slots::{Frame, Slot},
 };
@@ -469,6 +469,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_layout(record_window_size)
         // The window's zoom wheel, bubbling up from any scroll view (`appearance::wheel`).
         .on_wheel(crate::appearance::wheel::heard)
+        .on_button(mouse_history)
         .on_window_focus(|app: &mut App, focused, tx: &mut Tx| {
             let focus_changed = app.window.active != focused;
             app.window.active = focused;
@@ -483,6 +484,37 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         })
 }
 
+fn mouse_history_blocked(app: &App) -> bool {
+    super::parts(app).active().any(|part| {
+        matches!(
+            (part.keyboard)(app),
+            Some(
+                Holds::Location
+                    | Holds::Edit
+                    | Holds::Prompt
+                    | Holds::Menu
+                    | Holds::Modal { .. }
+                    | Holds::Popover
+            )
+        )
+    })
+}
+
+fn mouse_history(app: &mut App, button: PointerButton, tx: &mut Tx) -> bool {
+    let command = match button {
+        PointerButton::Back if app.browser.can_go_back() => "history-back",
+        PointerButton::Forward if app.browser.can_go_forward() => "history-forward",
+        _ => return false,
+    };
+    if mouse_history_blocked(app) {
+        return false;
+    }
+    commands::run(app, command, On::Focus, tx) == Outcome::Ran
+}
+
 fn record_window_size(app: &mut App, [_, _, width, height]: [f32; 4]) {
     app.window.size = (width, height);
 }
+
+#[cfg(test)]
+mod tests;
