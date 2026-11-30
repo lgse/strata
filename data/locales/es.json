@@ -1510,5 +1510,9 @@
   "Destination unavailable": "Destino no disponible",
   "The removable device is no longer available.": "El dispositivo extraíble ya no está disponible.",
   "The removable device or folder is no longer available.": "El dispositivo extraíble o la carpeta ya no están disponibles.",
-  "Drive root": "Raíz de la unidad"
+  "Drive root": "Raíz de la unidad",
+  "Install a specific release": "Instalar una versión concreta",
+  "Release notes": "Notas de la versión",
+  "settings_keywords.notes": "novedades cambios registro de cambios",
+  "settings_keywords.release": "revertir volver anterior antigua versión elegir"
 }

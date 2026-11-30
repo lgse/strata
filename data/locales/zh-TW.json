@@ -1510,5 +1510,9 @@
   "Destination unavailable": "目的地不可用",
   "The removable device is no longer available.": "可移除裝置已無法使用。",
   "The removable device or folder is no longer available.": "可移除裝置或資料夾已無法使用。",
-  "Drive root": "磁碟根目錄"
+  "Drive root": "磁碟根目錄",
+  "Install a specific release": "安裝指定版本",
+  "Release notes": "發行說明",
+  "settings_keywords.notes": "新功能 變更 變更紀錄",
+  "settings_keywords.release": "回復 降級 舊版本 先前版本 選擇"
 }

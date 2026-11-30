@@ -154,6 +154,17 @@ impl UpdatesState {
         matches!(self.phase, UpdatePhase::Installing { .. })
     }
 
+    pub(super) fn has_release_picker(&self) -> bool {
+        false
+    }
+
+    pub(super) fn has_release_notes(&self) -> bool {
+        matches!(
+            &self.phase,
+            UpdatePhase::Available { release, .. } if !release.notes.trim().is_empty()
+        )
+    }
+
     fn is_install_underway(&self) -> bool {
         matches!(
             self.phase,

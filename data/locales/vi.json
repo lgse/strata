@@ -1510,5 +1510,9 @@
   "Destination unavailable": "Đích không khả dụng",
   "The removable device is no longer available.": "Thiết bị di động không còn khả dụng.",
   "The removable device or folder is no longer available.": "Thiết bị di động hoặc thư mục không còn khả dụng.",
-  "Drive root": "Thư mục gốc ổ đĩa"
+  "Drive root": "Thư mục gốc ổ đĩa",
+  "Install a specific release": "Cài đặt một bản phát hành cụ thể",
+  "Release notes": "Ghi chú phát hành",
+  "settings_keywords.notes": "tính năng mới thay đổi nhật ký thay đổi",
+  "settings_keywords.release": "khôi phục hạ cấp phiên bản cũ trước chọn"
 }

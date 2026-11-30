@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods};
+use rune::{Color, Key, KeyEvent, Mods};
 use serde_json::Value;
+use strata_core::storage::config_directory;
 use strata_desktop::keys::{
     Active, Binding, Command, Map,
     bindings::{
-        ACTIONS_FOLDER, COPY, DUPLICATE, FILTER_SLASH, FIND, GO_HOME, RENAME, SCROLL_PREVIEW_DOWN,
-        SEARCH_SUBFOLDERS, SORT_BY_NAME, TENXER_MODE, YANK,
+        ACTIONS_FOLDER, COPY, DUPLICATE, FILTER_SLASH, FIND, GO, GO_HOME, RENAME,
+        SCROLL_PREVIEW_DOWN, SEARCH_SUBFOLDERS, SORT_BY_NAME, TENXER_MODE, UP, YANK,
     },
     registry,
 };
 
 use super::{
-    super::tests::{click, has_state, press},
+    super::{
+        PageId,
+        tests::{click, has_state, press},
+    },
     names::{name, title},
     rows::RowKeys,
     sections::sections,
 };
 use crate::{
+    custom_actions,
     host::offscreen::Offscreen,
     shell,
     test_support::{
-        hosted, send_key,
+        PATIENCE, hosted, send_key,
         view::{self, hosted_with, idle},
     },
 };
@@ -357,6 +362,258 @@ fn the_page_reopens_as_it_was_left_but_a_capture_ends() {
             );
             assert!(!named(&host.tree(), "Add a key for “Rename”").is_empty());
             assert!(named(&host.tree(), "Add a key for “Copy”").is_empty());
+        },
+    );
+}
+
+fn set_settings_search(host: &mut Offscreen, query: &str) {
+    click(host, "settings-search-field");
+    press(host, Key::Command('a'), ctrl());
+    press(host, Key::Backspace, Mods::default());
+    if !query.is_empty() {
+        type_text(host, query);
+    }
+    host.runtime().frame(0.05);
+    idle(host);
+}
+
+fn has_strike_rect(host: &mut Offscreen, label_key: &str) -> bool {
+    let label = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(label_key))
+        .unwrap_or_else(|| panic!("missing element {label_key}"));
+    let [lx, ly, lw, lh] = label.rect;
+    host.runtime().instances.iter().any(|inst| {
+        let is_rect = inst.params[1] == 0.0;
+        let [rx, ry, rw, rh] = inst.rect;
+        is_rect
+            && rw > 0.0
+            && rh > 0.0
+            && rh <= 3.0
+            && rx >= lx - 1.0
+            && rx + rw <= lx + lw + 1.0
+            && ry >= ly
+            && ry + rh <= ly + lh
+    })
+}
+
+fn chip_state(host: &mut Offscreen, base: &str, index: usize) -> (Color, Option<Color>, bool) {
+    let box_key = format!("{base}-chip-{index}-box");
+    let label_key = format!("{base}-chip-{index}-label");
+    let elements = host.elements();
+    let chip_box = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(box_key.as_str()))
+        .unwrap_or_else(|| panic!("missing {box_key}"));
+    let chip_label = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(label_key.as_str()))
+        .unwrap_or_else(|| panic!("missing {label_key}"));
+    let fill = chip_box.fill;
+    let text_color = chip_label.text_color;
+    (fill, text_color, has_strike_rect(host, &label_key))
+}
+
+#[test]
+fn settings_wide_search_filters_keyboard_switches_tables_and_refreshes_live() {
+    hosted(
+        MODULE,
+        "settings_wide_search_filters_keyboard_switches_tables_and_refreshes_live",
+        |mut host| {
+            let action_dir = config_directory().join("actions/resize");
+            std::fs::create_dir_all(&action_dir).expect("action dir");
+            std::fs::write(
+                action_dir.join("action.toml"),
+                "schema_version = 1\nid = \"resize\"\nname = \"Resize images\"\nenabled = true\nmenu = \"top\"\n\n[when]\nextensions = [\"png\"]\n\n[run]\nruntime = \"command\"\nprogram = \"true\"\nargs = [\"{paths}\"]\n",
+            )
+            .expect("action manifest");
+            host.runtime().update(|app, _| {
+                let registry = custom_actions::shared_registry(app);
+                glib::MainContext::default().spawn_local(registry.reload());
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .custom_actions
+                        .catalog()
+                        .is_some_and(|c| c.actions().iter().any(|a| a.name() == "Resize images"))
+                }),
+                "custom action loaded into catalog"
+            );
+
+            click(&mut host, "header-settings");
+
+            for q in ["Rename", "F2", "Ctrl+R"] {
+                set_settings_search(&mut host, q);
+                assert_eq!(host.app().settings_dialog.page, PageId::Keyboard, "{q}");
+                assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Default);
+                let tree = host.tree();
+                assert!(!named(&tree, "Add a key for “Rename”").is_empty(), "{q}");
+                assert!(named(&tree, "Add a key for “Copy”").is_empty(), "{q}");
+            }
+
+            // 10xer-only command switches to the 10xer table automatically.
+            set_settings_search(&mut host, "Sort chord");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Tenxer);
+            assert!(!named(&host.tree(), "Add a key for “Sort chord”").is_empty());
+            assert!(named(&host.tree(), "Add a key for “Copy”").is_empty());
+
+            // Manual toggle back to Default is respected and keeps the map switcher visible.
+            click(&mut host, "settings-keymap-maps-0");
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Default);
+            assert!(!named(&host.tree(), "No matching shortcuts").is_empty());
+            assert!(
+                host.elements()
+                    .iter()
+                    .any(|el| !el.exiting && el.key.as_deref() == Some(super::MAPS_KEY))
+            );
+
+            // Switch back to 10xer, then search a Default-only shortcut -> auto-switches to Default.
+            click(&mut host, "settings-keymap-maps-1");
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Tenxer);
+            set_settings_search(&mut host, &title(FILTER_SLASH));
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Default);
+            assert!(
+                !named(
+                    &host.tree(),
+                    &format!("Add a key for “{}”", title(FILTER_SLASH))
+                )
+                .is_empty()
+            );
+
+            // Installed custom action name finds its Keyboard slot row.
+            set_settings_search(&mut host, "Resize images");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert!(!named(&host.tree(), "Resize images").is_empty());
+            assert!(named(&host.tree(), "Add a key for “Copy”").is_empty());
+
+            // "keybindings" keeps General as best page while listing all Keyboard rows on Keyboard.
+            set_settings_search(&mut host, "keybindings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            click(&mut host, "settings-nav-keyboard");
+            let tree = host.tree();
+            assert!(!named(&tree, "Add a key for “Rename”").is_empty());
+            assert!(!named(&tree, "Add a key for “Copy”").is_empty());
+
+            // Live keybind edits refresh the Settings search index immediately.
+            set_settings_search(&mut host, "Rename");
+            click(&mut host, &rename_keys().add);
+            press(&mut host, Key::Text("e".into()), ctrl());
+            set_settings_search(&mut host, "Ctrl+E");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert!(!named(&host.tree(), "Add a key for “Rename”").is_empty());
+            assert!(named(&host.tree(), "Add a key for “Copy”").is_empty());
+        },
+    );
+}
+
+#[test]
+fn inactive_keybind_chips_render_with_strikethrough_and_clear_when_active() {
+    hosted(
+        MODULE,
+        "inactive_keybind_chips_render_with_strikethrough_and_clear_when_active",
+        |mut host| {
+            open_keyboard(&mut host, &title(UP));
+            let up_base = RowKeys::of(Map::Default, UP).base;
+            let muted_ink = host.app().look.kit.c.text_muted;
+            let base_ink = host.app().look.kit.c.text_base;
+
+            let (active_fill, active_ink, active_strike) = chip_state(&mut host, &up_base, 0);
+            let (inactive_fill, inactive_ink, inactive_strike) = chip_state(&mut host, &up_base, 1);
+            assert_ne!(active_fill, Color::TRANSPARENT, "active chip has fill");
+            assert_eq!(active_ink, Some(base_ink));
+            assert!(!active_strike, "active chip has no strikethrough");
+
+            assert_eq!(
+                inactive_fill,
+                Color::TRANSPARENT,
+                "inactive chip has transparent fill"
+            );
+            assert_eq!(inactive_ink, Some(muted_ink));
+            assert!(inactive_strike, "inactive chip paints strikethrough");
+
+            // Turning off type-to-search makes the k chip active and clears strikethrough live.
+            click(&mut host, &format!("{up_base}-typing"));
+            let (now_fill, now_ink, now_strike) = chip_state(&mut host, &up_base, 1);
+            assert_ne!(now_fill, Color::TRANSPARENT);
+            assert_eq!(now_ink, Some(base_ink));
+            assert!(!now_strike, "active chip no longer paints strikethrough");
+
+            // In 10xer mode, unbinding a chord trigger marks its step chip inactive with strike.
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.keymap.set_bindings(Map::Tenxer, GO, Vec::new()));
+            });
+            idle(&mut host);
+            click(&mut host, "settings-keymap-maps-1");
+            click(&mut host, super::SEARCH_KEY);
+            press(&mut host, Key::Command('a'), ctrl());
+            press(&mut host, Key::Backspace, Mods::default());
+            type_text(&mut host, &title(GO_HOME));
+            let go_home_base = RowKeys::of(Map::Tenxer, GO_HOME).base;
+            let (step_fill, step_ink, step_strike) = chip_state(&mut host, &go_home_base, 0);
+            assert_eq!(step_fill, Color::TRANSPARENT);
+            assert_eq!(step_ink, Some(muted_ink));
+            assert!(
+                step_strike,
+                "unreachable chord step paints strikethrough on its chip"
+            );
+        },
+    );
+}
+
+#[test]
+fn navigating_to_keyboard_after_searching_on_general_switches_to_tenxer() {
+    hosted(
+        MODULE,
+        "navigating_to_keyboard_after_searching_on_general_switches_to_tenxer",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            // "pictures" stays on General across every keystroke, while on Keyboard only 10xer's GO_PICTURES matches.
+            set_settings_search(&mut host, "pictures");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            click(&mut host, "settings-nav-keyboard");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Tenxer);
+            assert!(!named(&host.tree(), "Add a key for “Pictures”").is_empty());
+        },
+    );
+}
+
+#[test]
+fn navigating_to_keyboard_after_searching_on_general_switches_to_default() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "tenxer_mode = true\n".to_owned(),
+        "navigating_to_keyboard_after_searching_on_general_switches_to_default",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            // "type to search" lands on General, while on Keyboard only Default's FILTER_SLASH matches.
+            set_settings_search(&mut host, "type to search");
+            assert_eq!(host.app().settings_dialog.page, PageId::General);
+            assert!(!host.app().settings_dialog.keyboard.built);
+
+            click(&mut host, "settings-nav-keyboard");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert_eq!(host.app().settings_dialog.keyboard.shown, Map::Default);
+            assert!(
+                !named(
+                    &host.tree(),
+                    &format!("Add a key for “{}”", title(FILTER_SLASH))
+                )
+                .is_empty()
+            );
         },
     );
 }

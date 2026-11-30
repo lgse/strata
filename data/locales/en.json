@@ -1510,5 +1510,9 @@
   "Destination unavailable": "Destination unavailable",
   "The removable device is no longer available.": "The removable device is no longer available.",
   "The removable device or folder is no longer available.": "The removable device or folder is no longer available.",
-  "Drive root": "Drive root"
+  "Drive root": "Drive root",
+  "Install a specific release": "Install a specific release",
+  "Release notes": "Release notes",
+  "settings_keywords.notes": "what new changes changelog",
+  "settings_keywords.release": "rollback roll back downgrade older previous version choose pick"
 }

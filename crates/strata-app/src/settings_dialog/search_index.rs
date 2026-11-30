@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use strata_components::controls::settings_search::{IndexPage, IndexRow, SearchIndex};
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::updater_enabled,
     keys::{
+        Keymap,
         Keys::One,
         bindings::{REFERENCE, SIDEBAR_FOCUS, TENXER_MODE},
         label_in,
     },
 };
+use strata_fs::services::ActionCatalog;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
 
@@ -43,7 +50,7 @@ const TARGETS: &[TargetDef] = &[
         "general",
         "language-units",
         "Language",
-        "locale translation auto detect restart English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Русский 简体中文",
+        "locale translation auto detect restart English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Русский 简体中文 正體中文",
     ),
     row!(
         "units",
@@ -267,7 +274,7 @@ const TARGETS: &[TargetDef] = &[
         "general",
         "desktop-integration",
         "System file manager",
-        "configure portal file chooser open save dialog default file manager",
+        "desktop integration configure portal file chooser open save dialog default file manager",
     ),
     row!(
         "udiskie-unlock",
@@ -487,6 +494,20 @@ const TARGETS: &[TargetDef] = &[
         "stable preview nightly builds"
     ),
     row!(
+        "release",
+        "updates",
+        "updates-group",
+        "Install a specific release",
+        "rollback roll back downgrade older previous version choose pick",
+    ),
+    row!(
+        "notes",
+        "updates",
+        "updates-group",
+        "Release notes",
+        "what new changes changelog",
+    ),
+    row!(
         "diagnostics",
         "diagnostics",
         "diagnostics-group",
@@ -542,13 +563,71 @@ pub(super) fn translated(message: &str) -> String {
     .into_owned()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Availability {
     pub(super) system: bool,
     pub(super) omarchy: bool,
     pub(super) udiskie: bool,
+    pub(super) update_release: bool,
+    pub(super) update_notes: bool,
 }
 
-pub(super) fn build_index(revision: u64, avail: Availability) -> SearchIndex {
+pub(super) struct IndexInputs<'a> {
+    pub(super) avail: Availability,
+    pub(super) keymap: &'a Rc<Keymap>,
+    pub(super) catalog: Option<&'a Rc<ActionCatalog>>,
+}
+
+pub(super) struct IndexStamp {
+    locale: String,
+    updater: bool,
+    avail: Availability,
+    keymap: Option<Rc<Keymap>>,
+    catalog: Option<Rc<ActionCatalog>>,
+}
+
+impl IndexStamp {
+    pub(super) fn new(
+        locale: String,
+        avail: Availability,
+        keymap: Option<Rc<Keymap>>,
+        catalog: Option<Rc<ActionCatalog>>,
+    ) -> Self {
+        Self {
+            locale,
+            updater: updater_enabled(),
+            avail,
+            keymap,
+            catalog,
+        }
+    }
+
+    pub(super) fn locale(&self) -> &str {
+        &self.locale
+    }
+
+    pub(super) fn matches(&self, locale: &str, inputs: &IndexInputs<'_>) -> bool {
+        self.locale == locale
+            && self.updater == updater_enabled()
+            && self.avail == inputs.avail
+            && self
+                .keymap
+                .as_ref()
+                .is_some_and(|cached| Rc::ptr_eq(cached, inputs.keymap))
+            && match (&self.catalog, inputs.catalog) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+pub(super) fn build_index(
+    revision: u64,
+    avail: Availability,
+    keymap: &Keymap,
+    catalog: Option<&ActionCatalog>,
+) -> SearchIndex {
     let settings_words = format!("settings {}", tr("Settings"));
     let mut pages = vec![
         IndexPage::new("general", tr("General")).keywords(&settings_words),
@@ -592,6 +671,12 @@ pub(super) fn build_index(revision: u64, avail: Availability) -> SearchIndex {
         }
         rows.push(entry);
     }
+    for target in super::keyboard::search_targets(keymap, catalog) {
+        rows.push(
+            IndexRow::member(target.id, "keyboard", KEYBOARD_SHORTCUTS, target.names)
+                .keywords(target.aliases),
+        );
+    }
     SearchIndex {
         revision,
         pages,
@@ -604,6 +689,8 @@ fn target_available(target: &TargetDef, avail: &Availability) -> bool {
         "system-light-dark-mode" => avail.system,
         "omarchy" | "omarchy-variant" => avail.omarchy,
         "udiskie-unlock" => avail.udiskie,
+        "release" => updater_enabled() && avail.update_release,
+        "notes" => updater_enabled() && avail.update_notes,
         _ if target.page == "updates" => updater_enabled(),
         _ => true,
     }

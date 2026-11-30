@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use rune::{Key, Mods};
+use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::services::{
@@ -30,9 +30,15 @@ use super::{
 };
 use crate::{
     host::offscreen::Offscreen,
-    settings_dialog::tests::{click, has_state, press},
+    settings_dialog::{
+        PageId,
+        tests::{click, has_state, press},
+    },
     shell,
-    test_support::{PATIENCE, hosted, view},
+    test_support::{
+        PATIENCE, hosted, send_key,
+        view::{self, idle},
+    },
 };
 
 const MODULE: &str = "settings_dialog::updates::tests";
@@ -632,6 +638,82 @@ fn updates_nav_badge_renders_in_compact_sidebar_mode() {
                 has_badge(&mut host),
                 "badge dot also renders in compact sidebar mode"
             );
+        },
+    );
+}
+
+fn set_settings_search(host: &mut Offscreen, query: &str) {
+    click(host, "settings-search-field");
+    press(
+        host,
+        Key::Command('a'),
+        Mods {
+            ctrl: true,
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    press(host, Key::Backspace, Mods::default());
+    for ch in query.chars() {
+        send_key(
+            host,
+            KeyEvent {
+                key: Key::Text(ch.to_string()),
+                mods: Mods::default(),
+            },
+        );
+    }
+    host.runtime().frame(0.05);
+    idle(host);
+}
+
+#[test]
+fn settings_search_gates_release_notes_and_rollback_on_availability() {
+    hosted(
+        MODULE,
+        "settings_search_gates_release_notes_and_rollback_on_availability",
+        |mut host| {
+            host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::InPlace);
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(|_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                let (release, install) =
+                    sample_release("9.9.9", BuildKind::Stable, "- Faster indexing\n- Bug fixes");
+                tx.send(UpdateCheck::Available { release, install })
+                    .unwrap();
+                rx
+            }));
+
+            open_updates(&mut host);
+
+            // While idle (no release picker and no available release notes), neither target matches.
+            set_settings_search(&mut host, "rollback");
+            assert!(host.app().settings_dialog.search.no_results());
+            set_settings_search(&mut host, "release notes");
+            assert!(host.app().settings_dialog.search.no_results());
+
+            // Clear search and check for updates so release notes become available.
+            set_settings_search(&mut host, "");
+            click(&mut host, "settings-nav-updates");
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.phase,
+                    UpdatePhase::Available { .. }
+                )
+            }));
+
+            // "release notes" now finds Updates and shows only the release notes row.
+            set_settings_search(&mut host, "release notes");
+            assert_eq!(host.app().settings_dialog.page, PageId::Updates);
+            let tree = host.tree();
+            assert!(find_by_key(&tree, NOTES_CARD_KEY).is_some());
+            assert!(find_by_key(&tree, ACTION_BUTTON_KEY).is_none());
+            assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
+            assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+
+            // "rollback" still does not match while the release picker is unavailable.
+            set_settings_search(&mut host, "rollback");
+            assert!(host.app().settings_dialog.search.no_results());
         },
     );
 }

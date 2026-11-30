@@ -102,6 +102,9 @@ fn on_search_navigate(app: &mut App, to: Navigate, tx: &mut Tx) {
     match page {
         PageId::General => super::desktop_integration::on_page_selected(app, page),
         PageId::Actions => super::actions::ensure_observing(app),
+        PageId::Keyboard => {
+            super::keyboard::follow_search(app, to.row.is_some());
+        }
         PageId::Integrations => super::integrations::ensure_scanned(app),
         PageId::Updates => super::updates::ensure_method_detected(app),
         _ => {}
@@ -907,15 +910,29 @@ fn index_changed(current: &SearchIndex, fresh: &SearchIndex, same_locale: bool) 
 
 pub(super) fn sync_search_index_if_needed(
     index: &mut SearchIndex,
-    locale: &mut String,
-    avail: super::search_index::Availability,
+    stamp: &mut super::search_index::IndexStamp,
+    inputs: super::search_index::IndexInputs<'_>,
 ) {
     let now_locale = rust_i18n::locale().to_string();
-    let fresh = super::search_index::build_index(index.revision, avail);
-    if index_changed(index, &fresh, *locale == now_locale) {
+    if stamp.matches(&now_locale, &inputs) {
+        return;
+    }
+    let fresh = super::search_index::build_index(
+        index.revision,
+        inputs.avail,
+        inputs.keymap,
+        inputs.catalog.map(Rc::as_ref),
+    );
+    let same_locale = stamp.locale() == now_locale;
+    if index_changed(index, &fresh, same_locale) {
         let mut updated = fresh;
         updated.revision = index.revision + 1;
         *index = updated;
-        *locale = now_locale;
     }
+    *stamp = super::search_index::IndexStamp::new(
+        now_locale,
+        inputs.avail,
+        Some(Rc::clone(inputs.keymap)),
+        inputs.catalog.cloned(),
+    );
 }

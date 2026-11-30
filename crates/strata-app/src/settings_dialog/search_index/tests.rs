@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+
+use std::{ffi::OsString, path::PathBuf, rc::Rc};
+
+use rune::Tx;
+use strata_components::controls::settings_search::{
+    SearchIndex, SettingsSearch, SettingsSearchState,
+};
+use strata_core::model::ActionDefinition;
+use strata_desktop::{
+    keys::{
+        Binding, Keymap, Map,
+        bindings::{COPY, CUSTOM_ACTION_1, RENAME, SORT_BY},
+    },
+    settings::{KeymapOverrides, resolve_keymap},
+};
+use strata_fs::services::{ActionAvailability, ActionCatalog, ActionHandle, ActionProgram};
+
+use super::{Availability, KEYBOARD_SHORTCUTS, TARGETS, build_index};
+use crate::settings_dialog::keyboard;
+
+struct Harness {
+    search: SettingsSearchState,
+    index: SearchIndex,
+    page: Option<String>,
+}
+
+fn harness(index: SearchIndex) -> Harness {
+    Harness {
+        search: SettingsSearchState::new(),
+        index,
+        page: None,
+    }
+}
+
+fn search_control() -> SettingsSearch<Harness> {
+    SettingsSearch::new(
+        "test-search",
+        |h: &Harness| &h.search,
+        |h: &mut Harness| &mut h.search,
+        |h: &Harness| &h.index,
+    )
+    .on_navigate(|h: &mut Harness, to, _| h.page = Some(to.page))
+}
+
+fn query(index: &SearchIndex, text: &str) -> (Option<String>, Harness) {
+    let mut h = harness(index.clone());
+    let s = search_control();
+    let mut tx = Tx::default();
+    h.search.set_text(text);
+    s.refresh(&mut h, &mut tx);
+    let page = h.page.clone();
+    (page, h)
+}
+
+fn sample_catalog(name: &str) -> ActionCatalog {
+    let def = ActionDefinition::parse(&format!(
+        "schema_version = 1\nid = \"resize\"\nname = \"{name}\"\nenabled = true\nmenu = \"top\"\n\n[when]\nextensions = [\"png\"]\n\n[run]\nruntime = \"command\"\nprogram = \"true\"\nargs = [\"{{paths}}\"]\n"
+    ))
+    .expect("valid test action");
+    let handle = Rc::new(ActionHandle {
+        definition: def,
+        directory: PathBuf::from("/tmp/actions/resize"),
+        availability: ActionAvailability::Available(ActionProgram::Command {
+            program: OsString::from("/usr/bin/true"),
+            arguments: Vec::new(),
+        }),
+    });
+    ActionCatalog::new(vec![handle], Vec::new())
+}
+
+fn all_available() -> Availability {
+    Availability {
+        system: true,
+        omarchy: true,
+        udiskie: true,
+        update_release: true,
+        update_notes: true,
+    }
+}
+
+#[test]
+fn keyboard_shortcuts_index_titles_live_bindings_and_custom_action_slots() {
+    crate::startup::install_key_library().expect("key library");
+    let catalog = sample_catalog("Resize images");
+    let mut overrides = KeymapOverrides::default();
+    overrides.set_bindings(
+        Map::Default,
+        RENAME,
+        vec![
+            Binding::parse("F2").expect("F2"),
+            Binding::parse("<Control>r").expect("Ctrl+R"),
+            Binding::parse("<Control>e").expect("Ctrl+E"),
+        ],
+    );
+    let keymap = resolve_keymap(&overrides, None);
+    let index = build_index(1, all_available(), &keymap, Some(&catalog));
+    let s = search_control();
+
+    let rename_id = keyboard::target_id(RENAME);
+    let copy_id = keyboard::target_id(COPY);
+    let sort_id = keyboard::target_id(SORT_BY);
+    let slot_id = keyboard::target_id(CUSTOM_ACTION_1);
+
+    for q in ["Rename", "F2", "Ctrl+R", "Ctrl+E"] {
+        let (page, h) = query(&index, q);
+        assert_eq!(page.as_deref(), Some("keyboard"), "{q}");
+        assert!(s.shows_row(&h, KEYBOARD_SHORTCUTS), "{q}");
+        assert!(s.shows_row(&h, &rename_id), "{q}");
+        assert!(!s.shows_row(&h, &copy_id), "{q} hides unrelated Copy");
+    }
+
+    let (page, h) = query(&index, "Sort chord");
+    assert_eq!(page.as_deref(), Some("keyboard"));
+    assert!(s.shows_row(&h, KEYBOARD_SHORTCUTS));
+    assert!(s.shows_row(&h, &sort_id));
+    assert!(!s.shows_row(&h, &copy_id));
+
+    let (page, h) = query(&index, "Resize images");
+    assert_eq!(page.as_deref(), Some("keyboard"));
+    assert!(s.shows_row(&h, KEYBOARD_SHORTCUTS));
+    assert!(s.shows_row(&h, &slot_id));
+    assert!(!s.shows_row(&h, &copy_id));
+
+    // "keybindings" keeps General's Shortcuts button row as best page while listing all Keyboard rows.
+    let (page, h) = query(&index, "keybindings");
+    assert_eq!(page.as_deref(), Some("general"));
+    assert!(s.shows_row(&h, "hints"));
+    assert!(s.shows_page(&h, "keyboard"));
+    assert!(s.shows_row(&h, KEYBOARD_SHORTCUTS));
+    assert!(s.shows_row(&h, &rename_id));
+    assert!(s.shows_row(&h, &copy_id));
+    assert!(s.shows_row(&h, &sort_id));
+}
+
+#[test]
+fn shortcut_rows_never_take_a_query_from_a_setting() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let avail = all_available();
+    let with_shortcuts = build_index(1, avail, &keymap, None);
+    let mut settings_only = with_shortcuts.clone();
+    settings_only.rows.retain(|row| row.group.is_none());
+
+    let mut words: Vec<&str> = TARGETS
+        .iter()
+        .flat_map(|target| {
+            target
+                .title
+                .split_whitespace()
+                .chain(target.aliases.split_whitespace())
+        })
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+
+    let mut taken = Vec::new();
+    for word in words {
+        let (setting_page, _) = query(&settings_only, word);
+        let (combined_page, _) = query(&with_shortcuts, word);
+        if setting_page.is_some() && combined_page != setting_page {
+            taken.push(format!("{word}: {setting_page:?} became {combined_page:?}"));
+        }
+    }
+    assert!(taken.is_empty(), "{taken:#?}");
+
+    let (rename_page, _) = query(&with_shortcuts, "Rename");
+    assert_eq!(rename_page.as_deref(), Some("keyboard"));
+}
+
+#[test]
+fn updates_release_and_notes_targets_follow_availability() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let s = search_control();
+
+    let unavailable = Availability {
+        update_release: false,
+        update_notes: false,
+        ..all_available()
+    };
+    let hidden_index = build_index(1, unavailable, &keymap, None);
+    for q in ["rollback", "downgrade", "release notes", "changelog"] {
+        let (_, h) = query(&hidden_index, q);
+        assert!(
+            h.search.no_results(),
+            "{q:?} should not match when release picker and release notes are unavailable"
+        );
+    }
+
+    let shown_index = build_index(2, all_available(), &keymap, None);
+    for q in [
+        "rollback",
+        "downgrade",
+        "previous version",
+        "Install a specific release",
+    ] {
+        let (page, h) = query(&shown_index, q);
+        assert_eq!(page.as_deref(), Some("updates"), "{q:?}");
+        assert!(s.shows_row(&h, "release"), "{q:?}");
+        assert!(!s.shows_row(&h, "notes"), "{q:?}");
+    }
+    for q in ["release notes", "changelog"] {
+        let (page, h) = query(&shown_index, q);
+        assert_eq!(page.as_deref(), Some("updates"), "{q:?}");
+        assert!(s.shows_row(&h, "notes"), "{q:?}");
+        assert!(!s.shows_row(&h, "release"), "{q:?}");
+    }
+}
+
+#[test]
+fn desktop_integration_and_traditional_chinese_aliases_match_their_rows() {
+    crate::startup::install_key_library().expect("key library");
+    let keymap = Keymap::defaults();
+    let index = build_index(1, all_available(), &keymap, None);
+    let s = search_control();
+
+    let (page, h) = query(&index, "desktop integration");
+    assert_eq!(page.as_deref(), Some("general"));
+    assert!(s.shows_row(&h, "desktop"));
+    assert!(s.shows_section(&h, "desktop-integration"));
+
+    let (page, h) = query(&index, "luks");
+    assert_eq!(page.as_deref(), Some("general"));
+    assert!(s.shows_row(&h, "udiskie-unlock"));
+    assert!(!s.shows_row(&h, "desktop"));
+
+    let (page, h) = query(&index, "正體中文");
+    assert_eq!(page.as_deref(), Some("general"));
+    assert!(s.shows_row(&h, "language"));
+}

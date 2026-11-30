@@ -56,6 +56,7 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<E
         rows.push(managed_banner_row(ctx, managed));
     }
     rows.push(check_status_row(ctx, updates, method, managed));
+    rows.push(release_notes_row(ctx, updates));
     rows.push(switch_row(
         ctx,
         RowSpec::new(
@@ -207,7 +208,7 @@ fn check_status_row(
         .build(&look.kit);
     let summary = status_summary_row(ctx, copy, buttons::on_return(ACTION_BUTTON_KEY, action));
 
-    let mut content = col()
+    let content = col()
         .w_full()
         .min_w(0.0)
         .px(18.0)
@@ -215,13 +216,28 @@ fn check_status_row(
         .gap(look.space.md)
         .child(summary);
 
-    if let UpdatePhase::Available { release, .. } = &updates.phase
-        && !release.notes.trim().is_empty()
-    {
-        content = content.child(release_notes_preview(look, release));
-    }
-
     ctx.search.row(app, look, "check", content)
+}
+
+fn release_notes_row(ctx: PageCtx<'_>, updates: &UpdatesState) -> Option<El> {
+    let UpdatePhase::Available { release, .. } = &updates.phase else {
+        return None;
+    };
+    if release.notes.trim().is_empty() {
+        return None;
+    }
+    let app = ctx.app;
+    if !ctx.search.shows_row(app, "notes") {
+        return None;
+    }
+    let look = &app.look;
+    let content = col()
+        .w_full()
+        .min_w(0.0)
+        .px(18.0)
+        .py(16.0)
+        .child(release_notes_preview(look, release));
+    ctx.search.row(app, look, "notes", content)
 }
 
 fn status_summary_row(ctx: PageCtx<'_>, copy: El, action_btn: El) -> El {

@@ -1510,5 +1510,9 @@
   "Destination unavailable": "대상을 사용할 수 없음",
   "The removable device is no longer available.": "이동식 장치를 더 이상 사용할 수 없습니다.",
   "The removable device or folder is no longer available.": "이동식 장치 또는 폴더를 더 이상 사용할 수 없습니다.",
-  "Drive root": "드라이브 루트"
+  "Drive root": "드라이브 루트",
+  "Install a specific release": "특정 릴리스 설치",
+  "Release notes": "릴리스 정보",
+  "settings_keywords.notes": "새로운 기능 변경 사항 변경 로그",
+  "settings_keywords.release": "롤백 되돌리기 다운그레이드 이전 버전 선택"
 }

@@ -1510,5 +1510,9 @@
   "Destination unavailable": "Destination indisponible",
   "The removable device is no longer available.": "Le périphérique amovible n’est plus disponible.",
   "The removable device or folder is no longer available.": "Le périphérique amovible ou le dossier n’est plus disponible.",
-  "Drive root": "Racine du lecteur"
+  "Drive root": "Racine du lecteur",
+  "Install a specific release": "Installer une version précise",
+  "Release notes": "Notes de version",
+  "settings_keywords.notes": "nouveautés changements journal des modifications",
+  "settings_keywords.release": "restaurer rétrograder ancienne précédente version choisir"
 }

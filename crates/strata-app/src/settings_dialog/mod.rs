@@ -14,7 +14,7 @@ use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::updater_enabled,
     keys::{
-        Modifiers,
+        Active, Modifiers,
         bindings::{ESCAPE_ANY, SETTINGS},
     },
     settings::{
@@ -210,7 +210,7 @@ pub(crate) struct SettingsDialog {
     search_popover_open: bool,
     search: SettingsSearchState,
     index: SearchIndex,
-    indexed_locale: String,
+    index_stamp: search_index::IndexStamp,
     workers: NumberFieldState,
     video_start: NumberFieldState,
     text_size: NumberFieldState,
@@ -292,8 +292,12 @@ impl SettingsDialog {
             system: true,
             omarchy: false,
             udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
+            update_release: false,
+            update_notes: false,
         };
-        let index = search_index::build_index(1, avail);
+        let keymap = strata_desktop::keys::Keymap::defaults();
+        let index = search_index::build_index(1, avail, &keymap, None);
+        let index_stamp = search_index::IndexStamp::new(locale, avail, None, None);
         let fields = InitialFields::from_preferences(prefs);
         Self {
             open: false,
@@ -302,7 +306,7 @@ impl SettingsDialog {
             search_popover_open: false,
             search: SettingsSearchState::new(),
             index,
-            indexed_locale: locale,
+            index_stamp,
             workers: fields.workers,
             video_start: fields.video_start,
             text_size: fields.text_size,
@@ -462,15 +466,11 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     if app.settings_dialog.open {
         return;
     }
-    let avail = search_index::Availability {
-        system: shell::themes(app).system_available(),
-        omarchy: shell::themes(app).omarchy_available(),
-        udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
-    };
+    actions::ensure_observing(app);
+    sync_search_index(app);
     let prefs = shell::preferences(app).clone();
     let transparency = shell::transparency(app);
     let state = &mut app.settings_dialog;
-    controls::sync_search_index_if_needed(&mut state.index, &mut state.indexed_locale, avail);
     general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
     appearance_page::sync_appearance_fields(state, &prefs);
     state.transparency.sync(transparency);
@@ -479,16 +479,12 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.font_picker.close();
     state.search_popover_open = false;
     let nav_key = state.page.nav_key();
-    let on_actions = state.page == PageId::Actions;
     let on_integrations = state.page == PageId::Integrations;
     let on_updates = state.page == PageId::Updates;
     if on_integrations {
         state.integrations.mark_needs_scan();
     }
     desktop_integration::on_open(app);
-    if on_actions {
-        actions::ensure_observing(app);
-    }
     if on_integrations {
         integrations::ensure_scanned(app);
     }
@@ -594,6 +590,7 @@ impl Part for SettingsDialog {
         }
         changed |= sync_open_settings(app);
         changed |= controls::search_handle().tick(app, clock, tx);
+        changed |= keyboard::follow_search(app, false);
         let hold_fields = crate::menus::field_menu_open(app, tx);
         app.settings_dialog.hold_number_fields(hold_fields);
         changed |= general_more::workers_field().poll(app, tx);
@@ -633,27 +630,50 @@ pub(crate) fn on_omarchy_removed(app: &mut App, was_following: bool) {
     }
 }
 
+fn search_availability(app: &App) -> search_index::Availability {
+    search_index::Availability {
+        system: shell::themes(app).system_available(),
+        omarchy: shell::themes(app).omarchy_available(),
+        udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
+        update_release: app.settings_dialog.updates.has_release_picker(),
+        update_notes: app.settings_dialog.updates.has_release_notes(),
+    }
+}
+
+fn sync_search_index(app: &mut App) {
+    let avail = search_availability(app);
+    let keymap = shell::live_keys(app).keymap();
+    let catalog = app
+        .settings_dialog
+        .actions
+        .loaded_catalog()
+        .or_else(|| app.custom_actions.catalog());
+    let state = &mut app.settings_dialog;
+    controls::sync_search_index_if_needed(
+        &mut state.index,
+        &mut state.index_stamp,
+        search_index::IndexInputs {
+            avail,
+            keymap: &keymap,
+            catalog: catalog.as_ref(),
+        },
+    );
+}
+
 fn sync_open_settings(app: &mut App) -> bool {
     let mut changed = false;
     if app.settings_dialog.search_popover_open && !ResponsiveLayout::for_app(app).compact_nav {
         app.settings_dialog.search_popover_open = false;
         changed = true;
     }
-    let avail = search_index::Availability {
-        system: shell::themes(app).system_available(),
-        omarchy: shell::themes(app).omarchy_available(),
-        udiskie: app.settings_dialog.desktop_integration.udiskie_available(),
-    };
+    let avail = search_availability(app);
     if app.settings_dialog.open_choice == Some("omarchy-variant")
         && (!avail.omarchy || shell::preferences(app).mode != "omarchy")
     {
         app.settings_dialog.open_choice = None;
         changed = true;
     }
-    {
-        let state = &mut app.settings_dialog;
-        controls::sync_search_index_if_needed(&mut state.index, &mut state.indexed_locale, avail);
-    }
+    sync_search_index(app);
     match app.settings_dialog.page {
         PageId::Actions if !app.settings_dialog.actions.is_observing() => {
             actions::ensure_observing(app);
@@ -1029,6 +1049,9 @@ fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
     match page {
         PageId::General => desktop_integration::on_page_selected(app, page),
         PageId::Actions => actions::ensure_observing(app),
+        PageId::Keyboard => {
+            keyboard::follow_search(app, false);
+        }
         PageId::Integrations => integrations::ensure_scanned(app),
         PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}

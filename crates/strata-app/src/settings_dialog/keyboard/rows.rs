@@ -34,7 +34,7 @@ pub(super) struct RowKeys {
     pub(super) add: String,
     pub(super) capture: String,
     pub(super) cancel: String,
-    base: String,
+    pub(super) base: String,
 }
 
 impl RowKeys {
@@ -184,9 +184,9 @@ fn copy_column(page: &Page<'_>, (map, command): (Map, Command), rendered: &Rende
     let look = &page.app.look;
     let c = &look.kit.c;
     let mut copy = col().min_w(0.0).gap(look.space.xxs).child(
-        text(title(command))
-            .font(look.kit.ty.ui_medium)
-            .color(c.text_base)
+        page.ctx
+            .search
+            .title(page.app, look, &title(command), look.kit.ty.ui_medium)
             .wrap(),
     );
     if let Some(action) = slot_action(command, page.catalog.as_deref()) {
@@ -299,15 +299,28 @@ fn chip_el(
     } else {
         kit.c.text_base
     };
-    row()
+    let mut key_text = text(label.clone())
+        .key(format!("{key}-label"))
+        .font(kit.ty.mono)
+        .color(ink);
+    if chip.inactive {
+        key_text = key_text.strike(0, label.len(), None);
+    }
+    let mut chip_row = row()
+        .key(format!("{key}-box"))
         .gap(look.space.xxs)
         .items_center()
         .pl(look.space.sm)
         .radius(kit.radius.sm)
-        .fill(look.fill.muted)
         .border(1.0, kit.c.border_strong)
-        .child(text(label).font(kit.ty.mono).color(ink))
-        .child(buttons::on_return(key, remove))
+        .child(key_text)
+        .child(buttons::on_return(key, remove));
+    if chip.inactive {
+        chip_row = chip_row.border_dash(3.0, 2.0);
+    } else {
+        chip_row = chip_row.fill(look.fill.muted);
+    }
+    chip_row
 }
 
 fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
