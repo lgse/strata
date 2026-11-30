@@ -13,8 +13,8 @@ use strata_fs::services::{
 };
 
 use super::{
-    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, completed_with_errors, reveal_label,
-    show_partial_operation_failure,
+    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, completed_with_errors, reveal_accessible_label,
+    reveal_label, show_partial_operation_failure,
 };
 use crate::{
     App, error_dialog,
@@ -263,18 +263,38 @@ fn mixed_failures_offer_done_reveal_and_delete_permanently() {
             });
 
             let (buttons, focused) = wait_dialog(&mut host, "Completed with errors");
-            assert!(buttons.iter().any(|name| name == "Done"), "{buttons:?}");
-            assert!(
-                buttons
-                    .iter()
-                    .any(|name| name == "Show “locked.txt” in Folder"),
-                "{buttons:?}"
-            );
-            assert!(
-                buttons.iter().any(|name| name == "Delete Permanently"),
-                "{buttons:?}"
+            let footer_labels: Vec<&str> = buttons
+                .iter()
+                .map(String::as_str)
+                .filter(|name| *name != "Close dialog")
+                .collect();
+            assert_eq!(
+                footer_labels,
+                ["Show “locked.txt” in Folder", "Done", "Delete Permanently"],
+                "expected [Reveal, Done, Retry] footer order: {buttons:?}"
             );
             assert_eq!(focused.as_deref(), Some("Delete Permanently"));
+            while host.turn() {
+                host.runtime().settle_all();
+            }
+            let elements = host.runtime().elements();
+            let find_key = |key: &str| {
+                elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("missing {key}"))
+            };
+            let reveal = find_key("error-reveal");
+            let done = find_key("error-secondary");
+            let retry = find_key("error-primary");
+            assert!(
+                reveal.rect[0] < done.rect[0] && done.rect[0] < retry.rect[0],
+                "expected horizontal [Reveal, Done, Retry] order: {:?} {:?} {:?}",
+                reveal.rect,
+                done.rect,
+                retry.rect
+            );
 
             click_button(&mut host, "Delete Permanently");
             let (_, focused) = wait_dialog(&mut host, "Permanently delete 1 item?");
@@ -645,7 +665,8 @@ fn reveal_label_middle_ellipsizes_long_ascii_and_utf8_blocker_names() {
     );
 
     let long_ascii = "very_long_blocker_name_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_abcdefghijklmnopqrstuvwxyz_end.txt";
-    let ascii_label = reveal_label(&make(&format!("blk1/sub1/{long_ascii}"), true));
+    let ascii_blocker = make(&format!("blk1/sub1/{long_ascii}"), true);
+    let ascii_label = reveal_label(&ascii_blocker);
     let inner_ascii = ascii_label
         .strip_prefix("Show “")
         .and_then(|s| s.strip_suffix("” in Folder"))
@@ -657,10 +678,16 @@ fn reveal_label_middle_ellipsizes_long_ascii_and_utf8_blocker_names() {
         "{inner_ascii}"
     );
     assert!(inner_ascii.ends_with("_end.txt"), "{inner_ascii}");
+    assert_eq!(
+        reveal_accessible_label(&ascii_blocker),
+        format!("Show “{long_ascii}” in Folder"),
+        "accessible label must preserve full untruncated ASCII filename"
+    );
 
     let long_utf8 = "日本語のとても長いファイル名_éèêë_0123456789_αβγδεζηθικλμ_最終版.txt";
     assert!(long_utf8.chars().count() > REVEAL_NAME_CHARS);
-    let utf8_label = reveal_label(&make(&format!("dir/{long_utf8}"), true));
+    let utf8_blocker = make(&format!("dir/{long_utf8}"), true);
+    let utf8_label = reveal_label(&utf8_blocker);
     let inner_utf8 = utf8_label
         .strip_prefix("Show “")
         .and_then(|s| s.strip_suffix("” in Folder"))
@@ -669,6 +696,11 @@ fn reveal_label_middle_ellipsizes_long_ascii_and_utf8_blocker_names() {
     assert!(inner_utf8.contains('…'), "{inner_utf8}");
     assert!(inner_utf8.starts_with("日本語のとても長い"), "{inner_utf8}");
     assert!(inner_utf8.ends_with("最終版.txt"), "{inner_utf8}");
+    assert_eq!(
+        reveal_accessible_label(&utf8_blocker),
+        format!("Show “{long_utf8}” in Folder"),
+        "accessible label must preserve full untruncated UTF-8 filename"
+    );
 }
 
 #[test]
@@ -697,7 +729,12 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
                 child: PathBuf::from(format!("sub1/{long_name}")),
                 one_of_several: true,
             };
-            let expected_label = reveal_label(&blocker);
+            let expected_visible = reveal_label(&blocker);
+            let expected_accessible = reveal_accessible_label(&blocker);
+            assert_ne!(
+                expected_visible, expected_accessible,
+                "long blocker must shorten visible label while preserving full accessible name"
+            );
             let message = format!(
                 "2 items could not be deleted. The remaining items were processed.\n\n\
 • blk1/sub1/{long_name}: Permission denied\n\n\
@@ -717,8 +754,8 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
             });
             let (buttons, _) = wait_dialog(&mut host, "Completed with errors");
             assert!(
-                buttons.iter().any(|name| name == &expected_label),
-                "expected ellipsized reveal label {expected_label:?} in {buttons:?}"
+                buttons.iter().any(|name| name == &expected_accessible),
+                "expected full accessible reveal label {expected_accessible:?} in {buttons:?}"
             );
 
             for viewport in [(1200.0, 760.0), (460.0, 420.0)] {
@@ -747,6 +784,17 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
                     .find(|el| !el.exiting && el.label.as_deref() == Some(message.as_str()))
                     .cloned()
                     .unwrap_or_else(|| panic!("vp={viewport:?}: missing error message paragraph"));
+                assert_eq!(
+                    secondary.label.as_deref(),
+                    Some(expected_accessible.as_str()),
+                    "vp={viewport:?}: button accessible label must stay untruncated"
+                );
+                assert!(
+                    elements.iter().any(|el| {
+                        !el.exiting && el.text.as_deref() == Some(expected_visible.as_str())
+                    }),
+                    "vp={viewport:?}: drawn reveal text must be middle-ellipsized ({expected_visible:?})"
+                );
 
                 for (name, btn) in [("error-secondary", &secondary), ("error-primary", &primary)] {
                     assert!(
@@ -763,6 +811,16 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
                         "vp={viewport:?}: {name} clipped: visible {:?} vs rect {:?}",
                         btn.visible,
                         btn.rect
+                    );
+                }
+
+                if viewport.0 < 500.0 {
+                    assert!(
+                        secondary.rect[1] + secondary.rect[3] <= primary.rect[1] + 0.5
+                            && (secondary.rect[2] - primary.rect[2]).abs() <= 1.0,
+                        "vp={viewport:?}: narrow footer should stack buttons full-width: reveal={:?} primary={:?}",
+                        secondary.rect,
+                        primary.rect
                     );
                 }
 
@@ -785,8 +843,8 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
                 );
             }
 
-            // Still clickable at 460x420 and reveals the 100-char blocker file.
-            click_button(&mut host, &expected_label);
+            // Still clickable at 460x420 via full accessible name and reveals the 100-char blocker file.
+            click_button(&mut host, &expected_accessible);
             wait_no_dialog(&mut host);
 
             let expected_item = Location::local(sub.join(long_name));

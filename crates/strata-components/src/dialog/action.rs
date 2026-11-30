@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Spinner};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, IconButton, IconButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::typography;
@@ -59,6 +59,47 @@ const MAX_KEPT_BARS: usize = 64;
 
 thread_local! {
     static BODY_BARS: RefCell<HashMap<(u64, String), Bar>> = RefCell::new(HashMap::new());
+    static FOOTER_WIDTHS: RefCell<HashMap<(u64, String), f32>> = RefCell::new(HashMap::new());
+}
+
+#[derive(Clone, Copy)]
+struct FooterFit {
+    pad_x: f32,
+    needed: f32,
+    multi: bool,
+}
+
+impl FooterFit {
+    fn stacks(self, footer_width: f32) -> bool {
+        let available = (footer_width - self.pad_x).max(0.0);
+        self.multi && self.needed > available + 0.5
+    }
+}
+
+fn footer_width_id(key: &str) -> (u64, String) {
+    (rune::current_runtime_id(), key.to_owned())
+}
+
+fn stored_footer_width(id: &(u64, String)) -> Option<f32> {
+    FOOTER_WIDTHS.with(|widths| widths.borrow().get(id).copied())
+}
+
+fn release_footer_width(key: &str) {
+    let id = footer_width_id(key);
+    FOOTER_WIDTHS.with(|widths| {
+        widths.borrow_mut().remove(&id);
+    });
+}
+
+fn record_footer_width(id: &(u64, String), width: f32, fit: FooterFit, was_stacked: bool) -> bool {
+    FOOTER_WIDTHS.with(|widths| {
+        let mut widths = widths.borrow_mut();
+        if widths.len() >= MAX_KEPT_BARS && !widths.contains_key(id) {
+            widths.clear();
+        }
+        widths.insert(id.clone(), width);
+    });
+    fit.stacks(width) != was_stacked
 }
 
 fn body_bar(key: &str) -> Bar {
@@ -109,6 +150,7 @@ type Handler<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 struct Action<S> {
     key: String,
     label: String,
+    accessible_label: Option<String>,
     danger: bool,
     on_press: Option<Handler<S>>,
 }
@@ -117,12 +159,17 @@ struct Action<S> {
 const BUTTON_MAX_LINES: usize = 2;
 
 impl<S: 'static> Action<S> {
-    fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color) -> El {
-        let label = self.label.clone();
-        let mut b = Button::new(label.clone())
+    fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color, stacked: bool) -> El {
+        let visible_label = self.label.clone();
+        let accessible_label = self
+            .accessible_label
+            .as_deref()
+            .unwrap_or(&self.label)
+            .to_owned();
+        let mut b = Button::new(accessible_label)
             .variant(variant)
             .label_with(move |font, ink| {
-                text(keep_words_whole(&label))
+                text(keep_words_whole(&visible_label))
                     .key("label")
                     .font(font)
                     .color(ink)
@@ -139,13 +186,42 @@ impl<S: 'static> Action<S> {
             None => b.disabled(true),
         };
         let (min_h, pad_y) = button_vertical_metrics(look);
-        b.build(&look.kit)
+        let el = b
+            .build(&look.kit)
             .h_fit()
             .min_h(min_h)
             .py(pad_y)
-            .shrink()
             .key(self.key.clone())
-            .focus_ring(FOCUS_RING_WIDTH, 0.0, ring.alpha(FOCUS_RING_ALPHA))
+            .focus_ring(FOCUS_RING_WIDTH, 0.0, ring.alpha(FOCUS_RING_ALPHA));
+        if stacked { el.w_full() } else { el.shrink() }
+    }
+}
+
+fn button_natural_width(label: &str, look: &Look) -> f32 {
+    let text_w = rune::text::measure(&keep_words_whole(label), &[], look.kit.ty.ui_medium, None)
+        .0
+        .ceil();
+    let pad_x = look
+        .kit
+        .metrics
+        .button
+        .unwrap_or_else(|| ButtonMetrics::kit(&look.kit))
+        .regular
+        .padding_x;
+    text_w + 2.0 * pad_x
+}
+
+fn footer_fit<S>(footer: &[(&Action<S>, ButtonVariant, rune::Color)], look: &Look) -> FooterFit {
+    let space = look.space;
+    let buttons_w: f32 = footer
+        .iter()
+        .map(|(action, _, _)| button_natural_width(&action.label, look))
+        .sum();
+    let gaps_w = space.md * footer.len().saturating_sub(1) as f32;
+    FooterFit {
+        pad_x: 2.0 * space.xl,
+        needed: buttons_w + gaps_w,
+        multi: footer.len() > 1,
     }
 }
 
@@ -306,6 +382,7 @@ impl<S: 'static> StrataDialog<S> {
         self.primary = Some(Action {
             key: format!("{}-primary", self.key),
             label: label.into(),
+            accessible_label: None,
             danger: false,
             on_press: Some(Rc::new(on_press)),
         });
@@ -336,9 +413,23 @@ impl<S: 'static> StrataDialog<S> {
         self.secondary = Some(Action {
             key: format!("{}-secondary", self.key),
             label: label.into(),
+            accessible_label: None,
             danger: false,
             on_press: Some(Rc::new(on_press)),
         });
+        self
+    }
+
+    /// Sets the accessible name of the secondary button when its drawn label is shortened.
+    pub fn secondary_accessible_label(mut self, label: impl Into<String>) -> Self {
+        debug_assert!(
+            self.secondary.is_some(),
+            "secondary_accessible_label called without a secondary button on dialog {:?}",
+            self.key
+        );
+        if let Some(secondary) = &mut self.secondary {
+            secondary.accessible_label = Some(label.into());
+        }
         self
     }
 
@@ -392,9 +483,24 @@ impl<S: 'static> StrataDialog<S> {
         self.actions.push(Action {
             key: format!("{}-{id}", self.key),
             label: label.into(),
+            accessible_label: None,
             danger,
             on_press: Some(Rc::new(on_press)),
         });
+        self
+    }
+
+    /// Sets the accessible name of an extra action when its drawn label is shortened.
+    pub fn action_accessible_label(mut self, id: &str, label: impl Into<String>) -> Self {
+        let key = format!("{}-{id}", self.key);
+        debug_assert!(
+            self.actions.iter().any(|a| a.key == key),
+            "action_accessible_label({id:?}) names no action of dialog {:?}",
+            self.key
+        );
+        if let Some(action) = self.actions.iter_mut().find(|a| a.key == key) {
+            action.accessible_label = Some(label.into());
+        }
         self
     }
 
@@ -484,6 +590,7 @@ impl<S: 'static> StrataDialog<S> {
     pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
         if !self.shell.is_open() {
             release_body_bar(&self.key);
+            release_footer_width(&self.key);
             return;
         }
         if !self.primary_enabled
@@ -538,16 +645,18 @@ impl<S: 'static> StrataDialog<S> {
         let footer_keys: Vec<String> = focusable.iter().map(|&i| footer[i].0.key.clone()).collect();
 
         let footer_pt = (space.lg - space.sm).max(0.0);
-        let mut buttons = row()
+        let fit = footer_fit(&footer, look);
+        let width_id = footer_width_id(&self.key);
+        let stacked =
+            fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
+        let mut buttons = if stacked { col() } else { row().justify_end() }
             .w_full()
-            .flex_wrap()
-            .justify_end()
             .gap(space.md)
             .px(space.xl)
             .pt(footer_pt)
             .pb(space.lg);
         for (i, (action, variant, ring)) in footer.iter().enumerate() {
-            let mut b = action.button(look, *variant, *ring);
+            let mut b = action.button(look, *variant, *ring, stacked);
             if initial.as_deref() == Some(action.key.as_str()) {
                 b = autofocus_button::<S>(b, &action.key, show_initial_ring);
             }
@@ -556,6 +665,17 @@ impl<S: 'static> StrataDialog<S> {
                 b = b.default_button();
             }
             buttons = buttons.child(b);
+        }
+        if !footer.is_empty() {
+            buttons = buttons.on_layout_any(move |[_, _, w, _], tx: &mut Tx| {
+                if !w.is_finite() || w <= 0.0 {
+                    tx.live_only();
+                    return;
+                }
+                if !record_footer_width(&width_id, w, fit, stacked) {
+                    tx.live_only();
+                }
+            });
         }
 
         let mut heading = col().grow(1.0).min_w(0.0).gap(space.xxs).child(

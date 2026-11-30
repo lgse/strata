@@ -1494,3 +1494,152 @@ fn fitting_dialog_body_hides_scrollbar_and_tracks_resize_and_reopen() {
         "reopened dialog scrollbar must remain interactive"
     );
 }
+
+#[test]
+fn narrow_dialog_footer_stacks_full_width_and_restores_horizontal_on_wide_viewport() {
+    const FULL_REVEAL: &str =
+        "Show “very_long_blocker_name_0123456789_full_accessible.txt” in Folder";
+    const SHORT_REVEAL: &str = "Show “locked.txt” in Folder";
+
+    struct StackCase {
+        look: Look,
+        pressed: Vec<&'static str>,
+    }
+
+    let view = |s: &StackCase, _cx: &mut Cx<StackCase>| {
+        let mut layer = Vec::new();
+        super::StrataDialog::new("d", "Completed with errors", |_: &mut StackCase| {})
+            .open(true)
+            .close_label("Close")
+            .width(super::MESSAGE_WIDTH)
+            .tone(super::Tone::Danger)
+            .action("reveal", SHORT_REVEAL, |s: &mut StackCase| {
+                s.pressed.push("reveal");
+            })
+            .action_accessible_label("reveal", FULL_REVEAL)
+            .secondary("Done", |s: &mut StackCase| s.pressed.push("done"))
+            .primary("Delete Permanently", |s: &mut StackCase| {
+                s.pressed.push("retry");
+            })
+            .initial_focus(super::Focus::Primary)
+            .build(&s.look, &mut layer);
+        rune_kit::root(col(), layer)
+    };
+
+    let look = Look::fallback(false).with_params(&LookParams {
+        animations: false,
+        ..LookParams::default()
+    });
+    let mut rt = Runtime::new(
+        StackCase {
+            look: look.clone(),
+            pressed: Vec::new(),
+        },
+        view,
+        (1200.0, 760.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let find = |rt: &Runtime<StackCase>, k: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(k))
+            .unwrap_or_else(|| panic!("missing {k}"))
+    };
+
+    // Wide viewport: horizontal [Reveal, Done, Retry] with full accessible name on Reveal.
+    let dialog = find(&rt, "d-dialog");
+    let reveal = find(&rt, "d-reveal");
+    let done = find(&rt, "d-secondary");
+    let retry = find(&rt, "d-primary");
+    assert_eq!(reveal.label.as_deref(), Some(FULL_REVEAL));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some(SHORT_REVEAL)),
+        "drawn button label must remain the shortened text"
+    );
+    assert!(
+        (reveal.rect[1] - done.rect[1]).abs() <= 1.0
+            && (done.rect[1] - retry.rect[1]).abs() <= 1.0
+            && reveal.rect[0] + reveal.rect[2] <= done.rect[0] + 0.5
+            && done.rect[0] + done.rect[2] <= retry.rect[0] + 0.5,
+        "wide footer must lay out horizontally: reveal={:?} done={:?} retry={:?}",
+        reveal.rect,
+        done.rect,
+        retry.rect
+    );
+    assert!(
+        done.rect[2] < dialog.rect[2] * 0.5,
+        "wide footer buttons should stay natural width, not full width"
+    );
+
+    // Narrow viewport: buttons exceed footer width and stack vertically full-width in order.
+    rt.set_viewport((360.0, 500.0), 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    let dialog = find(&rt, "d-dialog");
+    let reveal = find(&rt, "d-reveal");
+    let done = find(&rt, "d-secondary");
+    let retry = find(&rt, "d-primary");
+    let expected_w = dialog.rect[2] - 2.0 * look.space.xl;
+    for (name, btn) in [("reveal", &reveal), ("done", &done), ("retry", &retry)] {
+        assert!(
+            (btn.rect[2] - expected_w).abs() <= 1.5,
+            "narrow {name} width {:.1} must match full footer inner width {expected_w:.1}",
+            btn.rect[2]
+        );
+        assert!(
+            btn.rect[0] >= dialog.rect[0] - 0.5
+                && btn.rect[0] + btn.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5,
+            "narrow {name} {:?} overflows dialog {:?}",
+            btn.rect,
+            dialog.rect
+        );
+    }
+    assert!(
+        reveal.rect[1] + reveal.rect[3] + look.space.md - 0.5 <= done.rect[1]
+            && done.rect[1] + done.rect[3] + look.space.md - 0.5 <= retry.rect[1],
+        "narrow footer must stack [Reveal, Done, Retry] top-to-bottom: {:?} {:?} {:?}",
+        reveal.rect,
+        done.rect,
+        retry.rect
+    );
+    assert!(retry.focused, "primary button keeps focus when stacked");
+
+    for k in ["d-reveal", "d-secondary", "d-primary"] {
+        let info = find(&rt, k);
+        let cx = info.rect[0] + info.rect[2] * 0.5;
+        let cy = info.rect[1] + info.rect[3] * 0.5;
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.pressed, ["reveal", "done", "retry"]);
+
+    // Returning to a wide viewport restores the horizontal footer row.
+    rt.set_viewport((1200.0, 760.0), 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let reveal = find(&rt, "d-reveal");
+    let done = find(&rt, "d-secondary");
+    let retry = find(&rt, "d-primary");
+    assert!(
+        (reveal.rect[1] - done.rect[1]).abs() <= 1.0
+            && (done.rect[1] - retry.rect[1]).abs() <= 1.0
+            && reveal.rect[0] < done.rect[0]
+            && done.rect[0] < retry.rect[0],
+        "wide viewport must restore horizontal layout: {:?} {:?} {:?}",
+        reveal.rect,
+        done.rect,
+        retry.rect
+    );
+}

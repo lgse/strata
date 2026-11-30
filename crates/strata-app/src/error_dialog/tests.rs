@@ -181,45 +181,141 @@ fn delete_failure_actions_run_once_and_escape_or_done_runs_nothing() {
                 static RETRY_RAN: Cell<u32> = const { Cell::new(0) };
                 static REVEAL_RAN: Cell<u32> = const { Cell::new(0) };
             }
-            let open_delete = |host: &mut Offscreen, with_retry: bool| {
+            let open_delete = |host: &mut Offscreen, with_retry: bool, with_reveal: bool| {
                 host.runtime().update(move |app: &mut App, _| {
                     let retry = with_retry.then(|| {
                         ErrorAction::new("Delete Permanently", |_, _| {
                             RETRY_RAN.set(RETRY_RAN.get() + 1);
                         })
                     });
-                    let reveal = Some(ErrorAction::new("Show in Folder", |_, _| {
-                        REVEAL_RAN.set(REVEAL_RAN.get() + 1);
-                    }));
+                    let reveal = with_reveal.then(|| {
+                        ErrorAction::new("Show “short…name.txt” in Folder", |_, _| {
+                            REVEAL_RAN.set(REVEAL_RAN.get() + 1);
+                        })
+                        .accessible_label(
+                            "Show “short_full_untruncated_accessible_name.txt” in Folder",
+                        )
+                    });
                     show(
                         app,
                         Error::delete_failure("nested: Permission denied", retry, reveal),
                     );
                 });
                 assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
+                while host.turn() {
+                    host.runtime().settle_all();
+                }
+            };
+            let focused_key = |host: &mut Offscreen| {
+                let mut focused = None;
+                host.runtime()
+                    .update(|_: &mut App, tx| focused = tx.focused().map(str::to_owned));
+                focused
             };
 
             while host.turn() {}
 
-            open_delete(&mut host, false);
+            // Reveal-only: [Reveal, Close] with Close primary/focused and full accessible name.
+            open_delete(&mut host, false, true);
+            {
+                let elements = host.runtime().elements();
+                let reveal = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
+                    .expect("reveal button");
+                let close = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
+                    .expect("close button");
+                assert_eq!(
+                    reveal.label.as_deref(),
+                    Some("Show “short_full_untruncated_accessible_name.txt” in Folder")
+                );
+                assert_eq!(close.label.as_deref(), Some("Close"));
+                assert!(reveal.rect[0] < close.rect[0], "Reveal precedes Close");
+            }
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
             press(&mut host, Key::Escape);
             closed(&mut host, "Escape without retry");
             assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 0));
 
-            open_delete(&mut host, false);
+            open_delete(&mut host, false, true);
             click(&mut host, "error-secondary");
             closed(&mut host, "Show in Folder");
             assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
 
-            open_delete(&mut host, true);
-            click(&mut host, "error-done");
+            // Retry-only: [Done, Retry] with Retry primary/focused.
+            open_delete(&mut host, true, false);
+            {
+                let elements = host.runtime().elements();
+                let done = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
+                    .expect("done button");
+                let retry = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
+                    .expect("retry button");
+                assert_eq!(done.label.as_deref(), Some("Done"));
+                assert_eq!(retry.label.as_deref(), Some("Delete Permanently"));
+                assert!(done.rect[0] < retry.rect[0], "Done precedes Retry");
+            }
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
+            press(&mut host, Key::Escape);
+            closed(&mut host, "Escape retry-only");
+            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
+
+            // Both reveal & retry: [Reveal, Done, Retry] with Retry primary/focused.
+            open_delete(&mut host, true, true);
+            {
+                let elements = host.runtime().elements();
+                let reveal = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-reveal"))
+                    .expect("reveal action button");
+                let done = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
+                    .expect("done secondary button");
+                let retry = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
+                    .expect("retry primary button");
+                assert_eq!(
+                    reveal.label.as_deref(),
+                    Some("Show “short_full_untruncated_accessible_name.txt” in Folder")
+                );
+                assert_eq!(done.label.as_deref(), Some("Done"));
+                assert_eq!(retry.label.as_deref(), Some("Delete Permanently"));
+                assert!(
+                    reveal.rect[0] < done.rect[0] && done.rect[0] < retry.rect[0],
+                    "expected [Reveal, Done, Retry] order: {:?} {:?} {:?}",
+                    reveal.rect,
+                    done.rect,
+                    retry.rect
+                );
+            }
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
+            press(&mut host, Key::Left);
+            while host.turn() {}
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-secondary"));
+            press(&mut host, Key::Left);
+            while host.turn() {}
+            assert_eq!(focused_key(&mut host).as_deref(), Some("error-reveal"));
+
+            click(&mut host, "error-secondary");
             closed(&mut host, "Done");
             assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
 
-            open_delete(&mut host, true);
+            open_delete(&mut host, true, true);
+            click(&mut host, "error-reveal");
+            closed(&mut host, "Reveal with retry");
+            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 2));
+
+            open_delete(&mut host, true, true);
             press(&mut host, Key::Enter);
             closed(&mut host, "Return on retry");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (1, 1));
+            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (1, 2));
         },
     );
 }

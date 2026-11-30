@@ -125,9 +125,12 @@ fn delete_retry_action(entries: Vec<FileEntry>) -> ErrorAction {
 }
 
 fn delete_reveal_action(blocker: DeleteBlocker) -> ErrorAction {
-    ErrorAction::new(reveal_label(&blocker), move |app: &mut App, _| {
+    let visible = reveal_label(&blocker);
+    let accessible = reveal_accessible_label(&blocker);
+    ErrorAction::new(visible, move |app: &mut App, _| {
         reveal_delete_blocker(app, blocker.clone());
     })
+    .accessible_label(accessible)
 }
 
 fn reveal_delete_blocker(app: &App, blocker: DeleteBlocker) {
@@ -180,6 +183,16 @@ fn reveal_label(blocker: &DeleteBlocker) -> String {
             let name = name.to_string_lossy();
             let display = elide_middle(&name, REVEAL_NAME_CHARS);
             rust_i18n::t!("Show “%{name}” in Folder", name = display).into_owned()
+        }
+        _ => tr("Show in Folder"),
+    }
+}
+
+fn reveal_accessible_label(blocker: &DeleteBlocker) -> String {
+    match blocker.child.file_name() {
+        Some(name) if blocker.one_of_several => {
+            let name = name.to_string_lossy();
+            rust_i18n::t!("Show “%{name}” in Folder", name = name).into_owned()
         }
         _ => tr("Show in Folder"),
     }
