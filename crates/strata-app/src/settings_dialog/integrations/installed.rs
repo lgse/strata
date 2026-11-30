@@ -9,8 +9,9 @@ use strata_desktop::services::integration_catalog::{Category, Entry, Status};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    CatalogRow, IntegrationsState, ManualRow, PendingConfirm, accept_confirm, cancel_confirm,
-    request_remove, request_update, set_enabled,
+    CatalogRow, IntegrationsState, ManualRow, PendingConfirm, RemoveRequest, UpdateRequest,
+    accept_confirm, cancel_confirm, cancel_key, confirm_key, enabled_key, remove_key,
+    request_remove, request_update, set_enabled, update_key,
     view::{counted_heading, logo_tile, note_text},
 };
 use crate::{
@@ -27,6 +28,23 @@ struct InstalledRowData<'a> {
     enabled: bool,
     update_entry: Option<(Entry, bool)>,
     remove_question: Option<&'static str>,
+}
+
+pub(super) fn ordered_ids(state: &IntegrationsState) -> Vec<String> {
+    let mut rows: Vec<(String, &str)> = state
+        .rows
+        .iter()
+        .filter(|row| row.status != Status::NotInstalled)
+        .map(|row| (tr(&row.entry.name).to_lowercase(), row.entry.id.as_str()))
+        .collect();
+    rows.extend(state.manual.iter().map(|row| {
+        (
+            row.installation.name.to_lowercase(),
+            row.installation.id.as_str(),
+        )
+    }));
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id.to_owned()).collect()
 }
 
 pub(super) fn section(app: &App, state: &IntegrationsState, compact: bool) -> Option<El> {
@@ -199,9 +217,9 @@ fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
     let switch = Switch::new(enabled)
         .label(rust_i18n::t!("Enable %{name}", name = data.name).into_owned())
         .disabled(locked)
-        .on_toggle_tx(move |app: &mut App, _| set_enabled(app, id.clone(), !enabled))
+        .on_toggle_tx(move |app: &mut App, tx: &mut Tx| set_enabled(app, id.clone(), !enabled, tx))
         .build(look)
-        .key(format!("integration-{}-enabled", data.id));
+        .key(enabled_key(data.id));
     let toggle_group = row()
         .gap(8.0)
         .items_center()
@@ -218,14 +236,22 @@ fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
         bar = bar.child(borderless_icon_button(
             look,
             IconActionSpec {
-                key: format!("integration-{}-update", data.id),
+                key: update_key(data.id),
                 icon: IconName::Refresh,
                 tooltip: tr("Update"),
                 accessible: rust_i18n::t!("Update %{name}", name = data.name).into_owned(),
                 danger: false,
                 disabled: locked,
-                on_press: Rc::new(move |app, _| {
-                    request_update(app, entry.clone(), name.clone(), modified);
+                on_press: Rc::new(move |app, tx| {
+                    request_update(
+                        app,
+                        UpdateRequest {
+                            entry: entry.clone(),
+                            name: name.clone(),
+                            modified,
+                        },
+                        tx,
+                    );
                 }),
             },
         ));
@@ -236,14 +262,22 @@ fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
     bar = bar.child(borderless_icon_button(
         look,
         IconActionSpec {
-            key: format!("integration-{}-remove", data.id),
+            key: remove_key(data.id),
             icon: IconName::Trash,
             tooltip: tr("Remove"),
             accessible: rust_i18n::t!("Remove %{name}", name = data.name).into_owned(),
             danger: true,
             disabled: locked,
-            on_press: Rc::new(move |app, _| {
-                request_remove(app, remove_id.clone(), remove_name.clone(), question);
+            on_press: Rc::new(move |app, tx| {
+                request_remove(
+                    app,
+                    RemoveRequest {
+                        id: remove_id.clone(),
+                        name: remove_name.clone(),
+                        question,
+                    },
+                    tx,
+                );
             }),
         },
     ));
@@ -308,21 +342,21 @@ fn confirmation_bar(look: &Look, id: &str, pending: &PendingConfirm) -> El {
     let cancel = confirm_button(
         look,
         ConfirmButtonSpec {
-            key: format!("integration-{id}-cancel"),
+            key: cancel_key(id),
             label: tr("Cancel"),
             accessible: tr("Cancel"),
             primary: false,
-            on_press: Rc::new(move |app, _| cancel_confirm(app, &cancel_id)),
+            on_press: Rc::new(move |app, tx| cancel_confirm(app, &cancel_id, tx)),
         },
     );
     let proceed = confirm_button(
         look,
         ConfirmButtonSpec {
-            key: format!("integration-{id}-confirm"),
+            key: confirm_key(id),
             label: tr(pending.accept_label),
             accessible: pending.accessible.clone(),
             primary: true,
-            on_press: Rc::new(move |app, _| accept_confirm(app, confirm_id.clone())),
+            on_press: Rc::new(move |app, tx| accept_confirm(app, confirm_id.clone(), tx)),
         },
     );
     col()

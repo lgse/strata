@@ -8,8 +8,8 @@ use strata_desktop::services::integration_catalog::{Category, RequirementResult,
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    CatalogRow, IntegrationsState, copy_command, install_entry, run_command, select_category,
-    toggle_requirements,
+    CatalogRow, IntegrationsState, copy_command, install_entry, install_key, run_command,
+    select_category, toggle_requirements,
     view::{IconLabelButton, counted_heading, icon_label_button, logo_tile, note_text},
 };
 use crate::{
@@ -248,12 +248,12 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
         return icon_label_button(
             look,
             IconLabelButton {
-                key: format!("integration-{}-install", entry.id),
+                key: install_key(&entry.id),
                 icon: IconName::Downloads,
                 label: tr("Install"),
                 accessible: rust_i18n::t!("Install %{name}", name = name).into_owned(),
                 disabled: state.busy.contains_key(&entry.id),
-                on_press: Rc::new(move |app, _| install_entry(app, entry_clone.clone())),
+                on_press: Rc::new(move |app, tx| install_entry(app, entry_clone.clone(), tx)),
             },
         );
     }

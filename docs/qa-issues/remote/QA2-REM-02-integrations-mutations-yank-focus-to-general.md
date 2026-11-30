@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-02
 title: "Every mutating action in Settings → Integrations yanks keyboard focus back to the 'General' nav button"
-status: open
+status: fixed
 severity: P1
 area: remote
 source_pass: pass2
@@ -83,3 +83,10 @@ Two interacting mechanisms cause this focus eviction:
 2. **Async mutations (`install_entry`, `set_enabled`, `remove_entry`, `finish_mutation`, `apply_scan`)**: Track a pending post-mutation focus target in `IntegrationsState` (e.g., `integration-{id}-enabled` after toggle or install; sibling installed row or `integrations-refresh` after removal) and apply `tx.focus_when_shown(target, true)` in `finish_mutation` / `apply_scan` (passing `tx` via `later.then(|app, tx| ...)`).
 3. **Settings nav `.autofocus()`** (`crates/strata-app/src/settings_dialog/mod.rs:922-924`): Avoid keeping `.autofocus()` pinned to `General` after the user switches pages (e.g., bind `.autofocus()` to `app.settings_dialog.page` or clear initial autofocus once opened) so transient disables on any Settings page never yank focus across pages to `"General"`.
 4. Add keyboard-focus tests in `crates/strata-app/src/settings_dialog/integrations/tests.rs` asserting focus after toggle, install, opening confirmation, cancelling confirmation, and confirming removal.
+
+## Resolution
+
+- Bound Settings nav `.autofocus()` to the active `app.settings_dialog.page` (removing the stale `opened_page` field) so transient control disables never yank modal fallback focus across pages to `"General"`.
+- Updated Integrations inline confirmations (`request_update`, `request_remove`, `cancel_confirm`) to move focus to `integration-{id}-cancel` on open and restore focus to `integration-{id}-update` / `integration-{id}-remove` on cancel while preserving keyboard focus-ring visibility.
+- Tracked pending post-mutation focus targets in `IntegrationsState` across async install, toggle, update, and remove mutations so focus settles on `integration-{id}-enabled`, a remaining installed row's switch, the catalog `Install` button, or `integrations-refresh` (or the originating row control on error) without stealing focus if the user navigated away or focused another control in the meantime.
+- Added offscreen focus regression tests in `crates/strata-app/src/settings_dialog/integrations/tests.rs`.

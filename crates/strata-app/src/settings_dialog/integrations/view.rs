@@ -8,7 +8,7 @@ use strata_core::i18n::{integer, tr};
 use strata_desktop::services::integration_catalog::Category;
 use strata_kit::{icons::IconName, look::Look};
 
-use super::{catalog, installed, open_folder, refresh};
+use super::{REFRESH_KEY, catalog, installed, open_folder, refresh};
 use crate::{
     App, buttons,
     settings_dialog::controls::{PageCtx, PickHandler, group_card, panel_border},
@@ -50,7 +50,7 @@ fn header_card(ctx: PageCtx<'_>) -> Option<El> {
         .child(icon_label_button(
             look,
             IconLabelButton {
-                key: "integrations-refresh".to_owned(),
+                key: REFRESH_KEY.to_owned(),
                 icon: IconName::Refresh,
                 label: tr("Refresh"),
                 accessible: tr("Refresh"),
