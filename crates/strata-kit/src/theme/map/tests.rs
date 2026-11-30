@@ -55,7 +55,7 @@ fn set(names: &[&'static str]) -> BTreeSet<&'static str> {
 
 #[test]
 fn each_role_reaches_the_tokens_the_map_lists() {
-    let exact: [(Key, &[&str]); 11] = [
+    let exact: [(Key, &[&str]); 10] = [
         (
             Key::Surface,
             &[
@@ -78,15 +78,6 @@ fn each_role_reaches_the_tokens_the_map_lists() {
                 "color.danger.border",
                 "color.danger.icon",
                 "syntax.deleted",
-            ],
-        ),
-        (
-            Key::Muted,
-            &[
-                "color.bg_button_neutral",
-                "color.surface_base",
-                "color.surface_disabled",
-                "fill.muted",
             ],
         ),
         (Key::Highlight, &["fill.highlight"]),
@@ -125,6 +116,25 @@ fn each_role_reaches_the_tokens_the_map_lists() {
     ];
     for (key, names) in exact {
         assert_eq!(reach(key), set(names), "{}", key.name());
+    }
+
+    let muted_direct = set(&[
+        "color.bg_button_neutral",
+        "color.surface_base",
+        "color.surface_disabled",
+        "fill.muted",
+    ]);
+    let muted_moved = reach(Key::Muted);
+    assert!(
+        muted_direct.is_subset(&muted_moved),
+        "muted misses {:?}",
+        muted_direct.difference(&muted_moved).collect::<Vec<_>>()
+    );
+    for extra in muted_moved.difference(&muted_direct) {
+        assert!(
+            extra.starts_with("syntax."),
+            "muted unexpectedly reached {extra}"
+        );
     }
 
     let at_least: [(Key, &[&str]); 3] = [

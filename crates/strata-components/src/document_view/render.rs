@@ -93,7 +93,10 @@ impl Paint {
             icon_accent: c.icon_accent,
             link_line: k.alpha(c.text_accent, 0.4),
             surface: c.surface_raised,
-            code_fill: k.alpha(look.fill.muted, look.fill.muted.a * 0.54),
+            code_fill: k.alpha(
+                look.fill.muted,
+                look.fill.muted.a * strata_kit::theme::syntax::CODE_FILL_ALPHA,
+            ),
             code_border: c.border_base,
             quote_fill: k.alpha(look.fill.highlight, look.fill.highlight.a * 0.36),
             quote_rule: k.alpha(c.border_active, 0.48),

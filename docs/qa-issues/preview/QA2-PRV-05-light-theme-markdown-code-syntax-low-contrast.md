@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-05
 title: "Light-theme syntax highlighting in rendered Markdown code blocks has poor contrast"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass2
@@ -53,3 +53,9 @@ In light theme, syntax-highlighted fenced code blocks in rendered Markdown (`Doc
 
 1. Audit built-in light theme `syntax` colors in `crates/strata-kit/src/theme/` (especially `type_` and `constant` in the default light theme and light variants) and darken them so all code token roles achieve >= 4.5:1 contrast against both `bg_base` and `code_fill`.
 2. Consider adding a contrast-check unit test in `crates/strata-kit/src/theme/syntax/tests.rs` that verifies WCAG contrast ratio for every `Role` against `bg_base` and `code_fill` across all built-in light and dark themes.
+
+## Resolution
+
+- Added `CODE_FILL_ALPHA` and `code_fill_surface` in `crates/strata-kit/src/theme/syntax.rs` (shared by `crates/strata-components/src/document_view/render.rs`) and enforced a WCAG AA (>= 4.5:1) contrast floor in `syntax::themes` across `Keyword`, `String`, `Constant`, `Type`, `Preprocessor`, and `Comment` against both `bg_base` and `code_fill`.
+- Colors that already meet >= 4.5:1 remain unchanged; low-contrast tokens shift minimally toward black on light surfaces or white on dark surfaces to preserve hue.
+- Added regression tests in `crates/strata-kit/src/theme/syntax/tests.rs` verifying all 95 bundled themes and custom low-contrast light/dark themes.

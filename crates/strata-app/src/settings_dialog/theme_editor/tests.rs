@@ -169,7 +169,7 @@ fn add_theme_previews_live_across_windows_cancels_cleanly_and_saves_all_tokens()
 
                 // Live preview updates UI and syntax colors across all open windows.
                 let preview_accent = Srgba::rgb(0x13, 0x57, 0x9b);
-                let preview_syntax = Srgba::rgb(0x12, 0x3a, 0xbc);
+                let preview_syntax = Srgba::rgb(0x4a, 0x9e, 0xff);
                 set_picker_color(&mut first, ColorField::Accent, preview_accent);
                 for field in [
                     ColorField::SyntaxKeyword,
@@ -182,7 +182,7 @@ fn add_theme_previews_live_across_windows_cancels_cleanly_and_saves_all_tokens()
                 }
 
                 let expected_accent = Rgba8::rgb(0x13, 0x57, 0x9b).color();
-                let expected_syntax = Rgba8::rgb(0x12, 0x3a, 0xbc).color();
+                let expected_syntax = Rgba8::rgb(0x4a, 0x9e, 0xff).color();
                 assert_eq!(first.app().look.kit.c.bg_accent, expected_accent);
                 assert_eq!(
                     first.app().look.syntax.color(Syntax::String),
@@ -281,23 +281,23 @@ fn add_theme_previews_live_across_windows_cancels_cleanly_and_saves_all_tokens()
                 assert_eq!(parsed.colors.accent, Rgba8::rgb(0x13, 0x57, 0x9b));
                 assert_eq!(
                     parsed.colors.syntax.keyword,
-                    Some(Rgba8::rgb(0x12, 0x3a, 0xbc))
+                    Some(Rgba8::rgb(0x4a, 0x9e, 0xff))
                 );
                 assert_eq!(
                     parsed.colors.syntax.string,
-                    Some(Rgba8::rgb(0x12, 0x3a, 0xbc))
+                    Some(Rgba8::rgb(0x4a, 0x9e, 0xff))
                 );
                 assert_eq!(
                     parsed.colors.syntax.constant,
-                    Some(Rgba8::rgb(0x12, 0x3a, 0xbc))
+                    Some(Rgba8::rgb(0x4a, 0x9e, 0xff))
                 );
                 assert_eq!(
                     parsed.colors.syntax.type_,
-                    Some(Rgba8::rgb(0x12, 0x3a, 0xbc))
+                    Some(Rgba8::rgb(0x4a, 0x9e, 0xff))
                 );
                 assert_eq!(
                     parsed.colors.syntax.preprocessor,
-                    Some(Rgba8::rgb(0x12, 0x3a, 0xbc))
+                    Some(Rgba8::rgb(0x4a, 0x9e, 0xff))
                 );
             });
         },

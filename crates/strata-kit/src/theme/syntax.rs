@@ -8,12 +8,18 @@ use rune_kit::Kit;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use syntect::highlighting::{ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings};
 
-use super::color::{Rgba8, blend};
+use super::color::{Rgba8, blend, contrast, readable};
 use super::colors::Colors;
 use crate::look::{Look, SyntaxExtra};
 
 #[cfg(test)]
 mod tests;
+
+/// Opacity applied to `fill.muted` over `bg_base` for Markdown fenced code blocks.
+pub const CODE_FILL_ALPHA: f32 = 0.54;
+
+/// WCAG AA normal-text contrast floor enforced for syntax tokens over code surfaces.
+const MIN_SYNTAX_CONTRAST: f64 = 4.5;
 
 /// The five colours code previews draw from, every one resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,29 +57,58 @@ pub(crate) fn resolve_over(colors: &Colors, fallback: Option<Palette>) -> Palett
     }
 }
 
+/// Effective opaque background behind Markdown fenced code blocks (`fill.muted` at
+/// [`CODE_FILL_ALPHA`] composited over `bg_base`).
+pub fn code_fill_surface(colors: &Colors) -> Rgba8 {
+    let bg = colors.background.opaque();
+    let muted = colors.muted;
+    let alpha = (f64::from(muted.a) / 255.0) * f64::from(CODE_FILL_ALPHA);
+    blend(bg, muted.opaque(), alpha)
+}
+
+fn code_contrast_pole(surfaces: &[Rgba8; 2]) -> Rgba8 {
+    let min_contrast = |pole| contrast(pole, surfaces[0]).min(contrast(pole, surfaces[1]));
+    if min_contrast(Rgba8::WHITE) >= min_contrast(Rgba8::BLACK) {
+        Rgba8::WHITE
+    } else {
+        Rgba8::BLACK
+    }
+}
+
 /// The rune-kit syntax theme and Strata's extra kinds for `colors`, on the theme's `kit`.
+///
+/// Authored syntax colours that already achieve WCAG AA (>= 4.5:1) over both `bg_base` and
+/// [`code_fill_surface`] are kept unchanged; lower-contrast ones shift minimally toward black
+/// (light surfaces) or white (dark surfaces) to preserve hue while staying legible.
 pub(crate) fn themes(kit: &Kit, colors: &Colors) -> (SyntaxTheme, SyntaxExtra) {
     let p = resolve(colors);
+    let surfaces = [colors.background.opaque(), code_fill_surface(colors)];
+    let pole = code_contrast_pole(&surfaces);
+    let lift = |c: Rgba8| readable(c.opaque(), &surfaces, pole, MIN_SYNTAX_CONTRAST).color();
+    let statement = lift(p.statement);
+    let string = lift(p.string);
+    let constant = lift(p.constant);
+    let type_ = lift(p.type_);
+    let preprocessor = lift(p.preprocessor);
+    let comment = lift(colors.dim_text);
     let text: Color = colors.text.color();
     let theme = SyntaxTheme::from_kit(kit)
-        .with(Syntax::Keyword, p.statement.color())
-        .with(Syntax::String, p.string.color())
-        .with(Syntax::Number, p.constant.color())
-        .with(Syntax::Type, p.type_.color())
-        .with(Syntax::Comment, colors.dim_text.color())
+        .with(Syntax::Keyword, statement)
+        .with(Syntax::String, string)
+        .with(Syntax::Number, constant)
+        .with(Syntax::Type, type_)
+        .with(Syntax::Comment, comment)
         .with(Syntax::Function, text)
         .with(Syntax::Property, text)
         .with(Syntax::Parameter, text)
         .with(Syntax::Punctuation, text)
         .with(Syntax::Heading, kit.c.text_accent)
-        .with(Syntax::Link, p.string.color())
-        .with(Syntax::Regex, p.string.color())
-        .with(Syntax::Operator, p.statement.color())
-        .with(Syntax::Attribute, p.type_.color())
+        .with(Syntax::Link, string)
+        .with(Syntax::Regex, string)
+        .with(Syntax::Operator, statement)
+        .with(Syntax::Attribute, type_)
         .with(Syntax::Variable, text);
-    let extra = SyntaxExtra {
-        preprocessor: p.preprocessor.color(),
-    };
+    let extra = SyntaxExtra { preprocessor };
     (theme, extra)
 }
 
