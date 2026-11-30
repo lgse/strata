@@ -905,6 +905,20 @@ pub(crate) fn is_active_at(app: &App, depth: usize) -> bool {
             || (app.filter.state.is_open() && !app.filter.state.text().trim().is_empty()))
 }
 
+/// Whether `focused` is the open pane filter field for single-pane view `view_key`.
+pub(crate) fn pane_field_has_focus(app: &App, view_key: &str, focused: Option<&str>) -> bool {
+    let open_here = app.filter.open_in.as_ref().is_some_and(|open| {
+        open.place != Where::Columns
+            && open.place.view_key() == view_key
+            && app.filter.state.is_open()
+    });
+    if !open_here {
+        return false;
+    }
+    let field = bar(app).field_key();
+    focused == Some(field.as_str())
+}
+
 pub(crate) fn blur_field(app: &mut App) {
     app.filter.state.edit.focused = false;
 }

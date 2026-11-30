@@ -537,3 +537,4 @@ fn back_keeps_a_scroll_left_with_no_cursor_in_list() {
 }
 
 mod filter;
+mod focus;

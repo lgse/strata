@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-26
 title: "Navigating or returning in Icons and List unconditionally steals focus to the listing"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -61,3 +61,13 @@ In `main`, Back, Forward, and `Alt+Up` in Icons and List move keyboard focus to 
   - Track whether navigation originated from an explicit visit vs history/parent step and capture the current focus owner before applying.
   - Only call `tx.focus(V::KEY, false)` when the tab is visible, no rename is active, and either the route is an explicit visit or focus was inside the pane/filter or `None`.
 - Add offscreen regression tests covering: (1) activating the Back button via keyboard keeps focus on Back, (2) `Alt+Left` with sidebar focused preserves sidebar focus, and (3) background-tab navigation never steals focus from the active tab.
+
+## Resolution
+
+Gated focus handoff in `crates/strata-app/src/single/` (`focus.rs` and `mod.rs`) so Icons and List views track `BrowserEvent::NavigationStarting { history }` and only call `tx.focus(V::KEY, false)` on arrival when:
+
+- `V::KEY` is the active shown view,
+- no modal dialog, popover, menu, prompt, location edit, or inline rename currently holds the keyboard, and
+- either the navigation was an explicit visit (`history: false`), or a history/parent step (`history: true`) started while focus was inside the pane (listing, pane error surface, or pane `Ctrl+F` filter field via `filter::pane_field_has_focus`) or nowhere (`None`).
+
+Added offscreen behavioral regression tests for both Icons and List in `crates/strata-app/src/single/tests/focus.rs` covering Back/Forward/Up keyboard and pointer activation (including clean sibling handoff when Back disables), sidebar and header focus preservation on `Alt+Left`/`Alt+Right`/`Alt+Up`, listing focus on pane filter / nowhere / explicit visits (subfolder Enter, sidebar click, breadcrumb click, location bar Enter), and focus preservation across parked-tab navigation, open modals, and active inline renames.
