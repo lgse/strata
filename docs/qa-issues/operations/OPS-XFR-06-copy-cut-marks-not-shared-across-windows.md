@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-06
 title: "Copy and cut row marks and cut-matching are not shared across Strata windows"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -53,3 +53,10 @@ Cutting or copying files in one Strata window only marks rows (scissors + 65% op
 - Broadcast mark sync updates through `WINDOWS` whenever copy, cut, unyank, external clipboard loss, or cut reconciliation runs, recomputing each window's `copied_ids` / `cut_ids` via its own `Ids`.
 - Have `clipboard::is_cut_match` read the shared process-wide cut list and have `clipboard::unyank` clear the active shared offer across all windows.
 - Add a two-window regression test in `crates/strata-app/src/clipboard/tests.rs` verifying cut/copy in Window A sets `clipboard::marks` in Window B, `is_cut_match` returns `true` in Window B, and pasting or unyanking in Window B clears marks in both windows.
+
+## Resolution
+
+- Moved the active process-wide `(Option<CopyId>, copied, cut)` clipboard state and unattached fallback file offer into thread-local storage in `crates/strata-app/src/clipboard/peers.rs`, replacing per-window `copied`/`cut` vectors and separate `ORPHANED_CUT` tracking.
+- Broadcast mark and offer updates across all live windows registered in `peers::WINDOWS` on copy, cut, unyank, text write, external clipboard loss, and cut reconciliation, recomputing each window's `copied_ids`/`cut_ids` via its own `Ids` and initializing newly opened windows from the shared state.
+- Updated `clipboard::is_cut_match` to consult the shared cut list and `clipboard::unyank` to clear the active shared file offer and marks across every open window, resetting shared state when the last window closes.
+- Added multi-window headless regression tests in `crates/strata-app/src/clipboard/tests.rs` covering cross-window copy/cut marks, `Ctrl+F` search result marks, newly opened windows, `is_cut_match`, cross-window `unyank`, pasting after the originating window closes, external clipboard loss/replacement, and last-window cleanup.
