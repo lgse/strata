@@ -25,6 +25,9 @@ use crate::{
 };
 
 pub(super) fn handle_armed_chord(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Outcome {
+    if !super::keys::reads_press(press) {
+        return Outcome::Declined;
+    }
     let Some(kind) = app.tenxer.armed else {
         return Outcome::Declined;
     };

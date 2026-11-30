@@ -204,6 +204,50 @@ fn the_first_install_decides_and_the_catalog_then_works_without_a_library() {
                 ),
                 "Strg+Umschalt+Bild auf"
             );
+
+            // AltGr, lock, and layout-switch keys are modifiers and never void.
+            for modifier_key in [
+                Key::ISO_Level3_Shift,
+                Key::ISO_Level5_Shift,
+                Key::Mode_switch,
+                Key::ISO_Next_Group,
+                Key::ISO_Prev_Group,
+                Key::ISO_First_Group,
+                Key::ISO_Last_Group,
+                Key::Caps_Lock,
+                Key::Num_Lock,
+                Key::Scroll_Lock,
+            ] {
+                let from_parts = pressed(modifier_key, NONE, Typed::Key(modifier_key));
+                assert!(
+                    from_parts.is_modifier() && !from_parts.is_void(),
+                    "from_parts {modifier_key:?}: {from_parts:?}"
+                );
+                let from_signal = KeyPress::from_signal(modifier_key, 0, NONE);
+                assert!(
+                    from_signal.is_modifier() && !from_signal.is_void(),
+                    "from_signal {modifier_key:?}: {from_signal:?}"
+                );
+            }
+
+            // VoidSymbol + Typed::Nothing is void, whereas VoidSymbol carrying typed text is not.
+            let void = pressed(Key::VoidSymbol, NONE, Typed::Nothing);
+            assert!(void.is_void() && !void.is_modifier());
+            assert_eq!((void.text(), void.binding()), (None, None));
+
+            let void_with_char = pressed(Key::VoidSymbol, NONE, Typed::Character('é'));
+            assert!(!void_with_char.is_void() && !void_with_char.is_modifier());
+            assert_eq!(void_with_char.text(), Some('é'));
+
+            let composed = pressed(Key::VoidSymbol, NONE, Typed::Text);
+            assert!(!composed.is_void() && !composed.is_modifier());
+            assert_eq!((composed.text(), composed.binding()), (None, None));
+
+            let unmapped_mod = KeyPress::unmapped_modifier(SHIFT);
+            assert!(unmapped_mod.is_modifier() && unmapped_mod.is_void());
+            assert_eq!(unmapped_mod.modifiers(), SHIFT);
+            assert_eq!(unmapped_mod.modifier_key(), NONE);
+            assert_eq!((unmapped_mod.text(), unmapped_mod.binding()), (None, None));
         },
     );
 }

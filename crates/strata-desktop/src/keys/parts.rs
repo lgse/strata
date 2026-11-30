@@ -7,6 +7,8 @@ use super::{Key, KeyPress, MODIFIER_KEYS, Modifiers, SHORTCUT_MODIFIERS, alias, 
 pub enum Typed {
     /// One character, as the layout typed it with the held modifiers.
     Character(char),
+    /// Composed multi-character text that has no single key or character.
+    Text,
     Key(Key),
     Nothing,
 }
@@ -35,13 +37,14 @@ impl KeyPress {
         let typed = match parts.typed {
             Typed::Character(character) => Key::from_char(character),
             Typed::Key(key) => key,
-            Typed::Nothing => Key::VoidSymbol,
+            Typed::Text | Typed::Nothing => Key::VoidSymbol,
         };
         Self {
             key,
             shortcut_modifiers: modifiers,
             state: parts.held & SHORTCUT_MODIFIERS,
             typed,
+            composed_text: matches!(parts.typed, Typed::Text),
             digit: parts.digit.filter(|digit| *digit <= 9),
             fallback: parts.fallback,
             modifier: MODIFIER_KEYS.contains(&typed),

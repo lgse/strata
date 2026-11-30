@@ -324,6 +324,41 @@ fn composed_text_of_several_characters_is_no_key_and_no_character() {
     let key = Logical::Text("ab".to_owned());
     let press = read(&KeyEvent { key, mods: NONE }, NOWHERE);
     assert_eq!((press.text(), press.binding()), (None, None));
+    assert!(!press.is_modifier());
+    assert!(
+        !press.is_void(),
+        "multi-character composed text must not be dropped as void"
+    );
+}
+
+#[test]
+fn unmapped_modifiers_and_void_keys_are_distinguished_from_typed_unicode() {
+    let fn_down = named(
+        Logical::Modifier {
+            modifier: Modifier::Fn,
+            pressed: true,
+        },
+        SHIFT,
+    );
+    assert!(fn_down.is_modifier() && fn_down.is_void());
+    assert_eq!(fn_down.modifiers(), Modifiers::SHIFT_MASK);
+    assert_eq!((fn_down.text(), fn_down.binding()), (None, None));
+
+    let scroll_lock = named(Logical::ScrollLock, NONE);
+    assert!(scroll_lock.is_modifier() && !scroll_lock.is_void());
+
+    for void_event in [Logical::Function(25), Logical::Text(String::new())] {
+        let press = named(void_event.clone(), NONE);
+        assert!(
+            press.is_void() && !press.is_modifier(),
+            "{void_event:?}: {press:?}"
+        );
+        assert_eq!((press.text(), press.binding()), (None, None));
+    }
+
+    let composed_single = typed('é', NONE, NOWHERE);
+    assert!(!composed_single.is_void() && !composed_single.is_modifier());
+    assert_eq!(composed_single.text(), Some('é'));
 }
 
 /// GDK reports the modifiers held before the event, and Rune those after it.

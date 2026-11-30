@@ -269,6 +269,7 @@ pub struct KeyPress {
     shortcut_modifiers: Modifiers,
     state: Modifiers,
     typed: Key,
+    composed_text: bool,
     digit: Option<u8>,
     fallback: bool,
     modifier: bool,
@@ -314,6 +315,30 @@ impl KeyPress {
 
     pub fn is_modifier(&self) -> bool {
         self.modifier
+    }
+
+    /// Whether this press carries neither a mapped key nor any typed text
+    /// (`Key::VoidSymbol` with `Typed::Nothing`).
+    pub fn is_void(&self) -> bool {
+        let (key, _) = self.physical_key();
+        key == Key::VoidSymbol && self.typed == Key::VoidSymbol && !self.composed_text
+    }
+
+    /// An unmapped modifier key (such as `Fn`) with the modifiers held around it.
+    pub fn unmapped_modifier(held: Modifiers) -> Self {
+        let held = held & SHORTCUT_MODIFIERS;
+        Self {
+            key: Key::VoidSymbol,
+            shortcut_modifiers: held,
+            state: held,
+            typed: Key::VoidSymbol,
+            composed_text: false,
+            digit: None,
+            fallback: false,
+            modifier: true,
+            aliasing: alias::Aliasing::Off,
+            alias: None,
+        }
     }
 
     pub fn modifiers(&self) -> Modifiers {
@@ -507,6 +532,7 @@ where
         shortcut_modifiers: modifiers,
         state,
         typed: event.typed,
+        composed_text: false,
         digit: position_digit(event.keycode, event.typed, event.level),
         fallback: latin.is_some(),
         // GDK does not count AltGr or a layout switch on every backend.

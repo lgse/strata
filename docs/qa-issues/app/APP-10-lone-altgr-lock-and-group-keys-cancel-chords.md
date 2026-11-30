@@ -1,7 +1,7 @@
 ---
 id: APP-10
 title: "Lone AltGr, CapsLock, NumLock, and ISO_Next_Group presses cancel armed 10xer chords"
-status: open
+status: blocked-upstream
 severity: P1
 area: app
 source_pass: pass1
@@ -51,3 +51,14 @@ Pressing a lone `AltGr` (`ISO_Level3_Shift`), `CapsLock`, `NumLock`, or layout-s
 - **Immediate Strata-side guard**: In `crates/strata-app/src/tenxer/keys.rs:47` (and `tenxer/chords.rs`), ignore `Key::VoidSymbol` / `Typed::Nothing` presses so unmapped modifier/group keys never cancel armed chords.
 - **Full fix (depends on `anomalyco/rune#2844`)**: Once Rune exposes `AltGraph`/`CapsLock`/`NumLock`/`GroupNext` and stops fabricating `AltRight` + `mods.alt` for `AltGr`, map them in `commands/press.rs::modifier_key` so `press.is_modifier()` returns `true`.
 - Add unit tests in `crates/strata-app/src/commands/press/tests.rs` and `crates/strata-app/src/tenxer/tests.rs` verifying `VoidSymbol`, `AltGr`, and `ISO_Next_Group` preserve armed chords.
+
+## Resolution
+
+- **Strata-side guard landed**:
+  - Added `KeyPress::is_void()` (`Key::VoidSymbol` with `Typed::Nothing` and no composed text), `Typed::Text` (to distinguish multi-character composed input from empty void presses), and `KeyPress::unmapped_modifier()` in `strata-desktop::keys`.
+  - Updated `crates/strata-app/src/commands/press.rs` so unmapped `rune::Modifier` variants (such as `Modifier::Fn`) produce `is_modifier() == true`, while multi-character composed `Key::Text` preserves non-void status so real typed text is never dropped.
+  - Updated `crates/strata-app/src/tenxer/keys.rs`, `tenxer/chords.rs`, and `tenxer/bookmarks.rs` to ignore both `press.is_modifier()` and `press.is_void()` presses, preserving armed 10xer chords and pending bookmark state without flashing `"Unknown chord"`.
+  - Verified `strata-desktop`'s `MODIFIER_KEYS` / `KeyPress::is_modifier()` already returns `true` for `ISO_Level3_Shift`, `Caps_Lock`, `Num_Lock`, `ISO_Next_Group`, `Scroll_Lock`, and related lock/group keys, with unit and offscreen behavioral test coverage.
+- **Remaining upstream Rune blocker (`anomalyco/rune#2844`, verified on pinned Rune `81d3d067`)**:
+  - `crates/rune/src/input/key_table.rs:84-113` still omits `NamedKey::{CapsLock, NumLock, AltGraph, ModeChange, GroupNext}` from `NAMED_KEYS`.
+  - `crates/rune/src/runtime/input/modifier_keys.rs:14-15,33-46,75-97` still maps physical `AltRight` unconditionally to `Modifier::AltRight` with `mods.alt = true` instead of distinguishing `AltGraph`. Once Rune exposes these keys, map them in `commands/press.rs` (`named` / `modifier_key`) and mark this issue `fixed`.

@@ -240,7 +240,7 @@ fn of_key(key: Key, held: Modifiers, digit: Option<u8>) -> KeyPress {
     })
 }
 
-/// A press that is no key and no single character: composed text, a key Rune adds later.
+/// A press that is no key and no character: a key Rune adds later, or an empty text event.
 fn of_nothing(held: Modifiers) -> KeyPress {
     KeyPress::from_parts(KeyPressParts {
         key: Key::VoidSymbol,
@@ -252,9 +252,21 @@ fn of_nothing(held: Modifiers) -> KeyPress {
     })
 }
 
+/// Composed multi-character text: no single key or character, but still real typed input.
+fn of_composed_text(held: Modifiers) -> KeyPress {
+    KeyPress::from_parts(KeyPressParts {
+        key: Key::VoidSymbol,
+        modifiers: held,
+        held,
+        typed: Typed::Text,
+        digit: None,
+        fallback: false,
+    })
+}
+
 fn of_modifier(modifier: Modifier, pressed: bool, held: Modifiers) -> KeyPress {
     let Some(key) = modifier_key(modifier) else {
-        return of_nothing(held);
+        return KeyPress::unmapped_modifier(held);
     };
     let own = of_key(key, Modifiers::empty(), None).modifier_key();
     let before = if pressed { held - own } else { held | own };
@@ -309,7 +321,8 @@ pub(super) fn read(event: &KeyEvent, origin: Origin) -> KeyPress {
             let mut characters = text.chars();
             match (characters.next(), characters.next()) {
                 (Some(character), None) => of_character(character, false, mods, origin),
-                _ => of_nothing(held(mods)),
+                (Some(_), Some(_)) => of_composed_text(held(mods)),
+                (None, _) => of_nothing(held(mods)),
             }
         }
         Logical::Modifier { modifier, pressed } => of_modifier(*modifier, *pressed, held(mods)),

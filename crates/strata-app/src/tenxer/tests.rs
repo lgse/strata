@@ -835,6 +835,171 @@ fn go_chord_panel_tracks_window_width_and_stays_contained_at_large_text() {
 }
 
 #[test]
+fn void_and_unmapped_modifier_keys_preserve_armed_chords_while_real_text_still_cancels() {
+    use rune::Modifier;
+    use strata_core::model::SortKey;
+    use strata_desktop::keys::{Key as XkbKey, KeyPress, KeyPressParts, Modifiers, Typed};
+
+    hosted(
+        MODULE,
+        "void_and_unmapped_modifier_keys_preserve_armed_chords_while_real_text_still_cancels",
+        |mut host| {
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|s| s.tenxer_mode = true);
+            });
+            let _folder = open_and_focus(&mut host);
+            host.app().browser().select(0, 2);
+            while host.turn() {}
+
+            // Arm `g-`, send unmapped modifier (`Modifier::Fn` press/release), `ScrollLock`,
+            // and void keys (`Function(25)` and empty `Text("")`): the chord stays armed
+            // without flashing "Unknown chord", and the trailing `g` completes `gg`.
+            tap(&mut host, char_key("g"), Mods::default());
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("g-"));
+
+            for ignored in [
+                Key::Modifier {
+                    modifier: Modifier::Fn,
+                    pressed: true,
+                },
+                Key::Modifier {
+                    modifier: Modifier::Fn,
+                    pressed: false,
+                },
+                Key::ScrollLock,
+                Key::Function(25),
+                Key::Text(String::new()),
+            ] {
+                tap(&mut host, ignored.clone(), Mods::default());
+                assert_eq!(
+                    node_name(&host, "footer-chord-pill").as_deref(),
+                    Some("g-"),
+                    "{ignored:?} must leave armed g- chord intact"
+                );
+                assert_eq!(
+                    node_name(&host, "footer-flash"),
+                    None,
+                    "{ignored:?} must not flash Unknown chord"
+                );
+            }
+
+            tap(&mut host, char_key("g"), Mods::default());
+            assert!(!has_key(&host, "footer-chord-pill"));
+            assert_eq!(node_name(&host, "footer-flash"), None);
+            assert_eq!(
+                host.app().browser().focused_item().map(|(_, pos, _)| pos),
+                Some(0)
+            );
+            assert_eq!(host.app().browser().selected_positions(0), vec![2]);
+
+            // Same guard holds for the `,` (sort) chord before completing `, s` (sort by size).
+            tap(&mut host, char_key(","), Mods::default());
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some(",-"));
+            tap(
+                &mut host,
+                Key::Modifier {
+                    modifier: Modifier::Fn,
+                    pressed: true,
+                },
+                Mods::default(),
+            );
+            tap(&mut host, Key::Function(25), Mods::default());
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some(",-"));
+            assert_eq!(node_name(&host, "footer-flash"), None);
+            tap(&mut host, char_key("s"), Mods::default());
+            assert!(!has_key(&host, "footer-chord-pill"));
+            assert_eq!(node_name(&host, "footer-flash"), None);
+            assert_eq!(
+                host.app()
+                    .browser()
+                    .requested_column_preferences(0)
+                    .map(|prefs| prefs.sort_key),
+                Some(SortKey::Size)
+            );
+
+            // Real unknown keys (ASCII, composed single Unicode, and multi-char dead-key output)
+            // still cancel the chord and flash "Unknown chord".
+            for unknown in [char_key("z"), char_key("é"), char_key("~~")] {
+                host.runtime().update(|app, _| {
+                    app.tenxer.flash.clear();
+                });
+                while host.turn() {}
+                tap(&mut host, char_key("g"), Mods::default());
+                assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("g-"));
+                tap(&mut host, unknown.clone(), Mods::default());
+                assert!(
+                    !has_key(&host, "footer-chord-pill"),
+                    "{unknown:?} must cancel armed chord"
+                );
+                assert_eq!(
+                    node_name(&host, "footer-flash").as_deref(),
+                    Some("Unknown chord"),
+                    "{unknown:?} must flash Unknown chord"
+                );
+            }
+
+            // Direct chord handler check: VoidSymbol+Nothing and AltGr/lock/group modifiers
+            // leave the armed chord intact, while VoidSymbol carrying typed Unicode still cancels.
+            host.runtime().update(|app, _| {
+                app.tenxer.flash.clear();
+            });
+            while host.turn() {}
+            tap(&mut host, char_key("g"), Mods::default());
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("g-"));
+
+            let parts = |key, typed| {
+                KeyPress::from_parts(KeyPressParts {
+                    key,
+                    modifiers: Modifiers::empty(),
+                    held: Modifiers::empty(),
+                    typed,
+                    digit: None,
+                    fallback: false,
+                })
+            };
+            host.runtime().update(|app, tx| {
+                for ignored in [
+                    parts(XkbKey::VoidSymbol, Typed::Nothing),
+                    parts(
+                        XkbKey::ISO_Level3_Shift,
+                        Typed::Key(XkbKey::ISO_Level3_Shift),
+                    ),
+                    parts(XkbKey::Caps_Lock, Typed::Key(XkbKey::Caps_Lock)),
+                    parts(XkbKey::Num_Lock, Typed::Key(XkbKey::Num_Lock)),
+                    parts(XkbKey::ISO_Next_Group, Typed::Key(XkbKey::ISO_Next_Group)),
+                ] {
+                    assert_eq!(
+                        super::chords::handle_armed_chord(app, &ignored, tx),
+                        crate::commands::Outcome::Declined,
+                        "{ignored:?} must be declined without cancelling chord"
+                    );
+                    assert_eq!(app.tenxer.armed, Some(super::ChordKind::Go));
+                }
+            });
+            while host.turn() {}
+            assert_eq!(node_name(&host, "footer-chord-pill").as_deref(), Some("g-"));
+            assert_eq!(node_name(&host, "footer-flash"), None);
+
+            host.runtime().update(|app, tx| {
+                let void_with_text = parts(XkbKey::VoidSymbol, Typed::Character('é'));
+                assert_eq!(
+                    super::chords::handle_armed_chord(app, &void_with_text, tx),
+                    crate::commands::Outcome::Ran,
+                    "VoidSymbol with typed Unicode text must not be dropped as a modifier"
+                );
+                assert_eq!(app.tenxer.armed, None);
+            });
+            while host.turn() {}
+            assert!(!has_key(&host, "footer-chord-pill"));
+            assert_eq!(
+                node_name(&host, "footer-flash").as_deref(),
+                Some("Unknown chord")
+            );
+        },
+    );
+}
+
+#[test]
 fn narrow_large_text_footer_keeps_10xer_modal_indicators_inside_bounds() {
     hosted(
         MODULE,
