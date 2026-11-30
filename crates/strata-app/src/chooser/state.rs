@@ -49,6 +49,12 @@ pub(crate) struct DestinationHost {
     pub(crate) validate: ValidateDestination,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ImageJobGuard {
+    pub(crate) expected_filter: Option<PortalFileFilter>,
+    pub(crate) expected_name: Option<String>,
+}
+
 pub(crate) struct ActiveChooser {
     pub(crate) request: ChooserRequest,
     pub(crate) source: Rc<ChooserFileSource>,
@@ -74,6 +80,7 @@ pub(crate) struct ActiveChooser {
     pub(crate) download_cancel: Option<Arc<AtomicBool>>,
     pub(crate) downloaded_file: Option<(String, PathBuf)>,
     pub(crate) download_progress: Option<DownloadProgress>,
+    pub(crate) image_job: Option<ImageJobGuard>,
     pub(crate) focus_initial: bool,
 }
 
@@ -129,6 +136,7 @@ impl ActiveChooser {
             download_cancel: None,
             downloaded_file: None,
             download_progress: None,
+            image_job: None,
             focus_initial: true,
         }
     }
@@ -177,6 +185,7 @@ impl ActiveChooser {
     pub(crate) fn keep_download(&mut self, url: &str, path: &Path) {
         self.download_progress = None;
         self.download_cancel = None;
+        self.image_job = None;
         self.downloaded_file = Some((url.to_owned(), path.to_owned()));
     }
 
@@ -194,16 +203,33 @@ impl ActiveChooser {
         self.download_progress = None;
         self.accept_sensitive = true;
         self.download_cancel = None;
+        self.image_job = None;
         self.show_error(message);
     }
 
     pub(crate) fn cancel_download(&mut self) -> bool {
+        self.image_job = None;
         let Some(cancelled) = self.download_cancel.take() else {
             return false;
         };
         cancelled.store(true, Ordering::SeqCst);
         self.download_progress = None;
         self.accept_sensitive = true;
+        true
+    }
+
+    /// Cancels an active image inspection or conversion job if `Name` or the filter changed.
+    pub(crate) fn cancel_stale_image_job(&mut self) -> bool {
+        let Some(guard) = self.image_job.as_ref() else {
+            return false;
+        };
+        if self.selected_filter() == guard.expected_filter
+            && self.name_text() == guard.expected_name
+        {
+            return false;
+        }
+        self.cancel_download();
+        self.show_error(tr("The name or filter changed. Press Open to try again."));
         true
     }
 
@@ -254,16 +280,18 @@ impl ActiveChooser {
         self.choices.iter_mut().any(ChoiceControl::close)
     }
 
-    pub(crate) fn fill_filename(&mut self, name: &OsStr) {
+    pub(crate) fn fill_filename(&mut self, name: &OsStr) -> bool {
         let text = name.to_string_lossy().into_owned();
         self.name.replace_text(text);
         self.filename_source = Some(name.to_owned());
+        self.cancel_stale_image_job()
     }
 
-    pub(crate) fn clear_filename(&mut self) {
+    pub(crate) fn clear_filename(&mut self) -> bool {
         self.name.replace_text(String::new());
         self.filename_source = None;
         self.filename_edited = false;
+        self.cancel_stale_image_job()
     }
 
     pub(crate) fn save_destination_name(&self, text: &str) -> OsString {
@@ -370,26 +398,27 @@ fn name_selection_entries(app: &App) -> Vec<FileEntry> {
     chosen_entries(app, true)
 }
 
-pub(crate) fn update_selected_filename(app: &mut App) {
+pub(crate) fn update_selected_filename(app: &mut App) -> bool {
     if shell::preferences(app).tenxer_mode {
-        return;
+        return false;
     }
     let has_name = app.chooser.active.as_ref().is_some_and(|a| a.has_name);
     if !has_name {
-        return;
+        return false;
     }
     let entries = name_selection_entries(app);
     let selected: Vec<Location> = entries.iter().map(|entry| entry.location.clone()).collect();
     let Some(active) = app.chooser.active.as_mut() else {
-        return;
+        return false;
     };
     if std::mem::replace(&mut active.filename_selection, selected.clone()) == selected {
-        return;
+        return false;
     }
     if let Some(name) = single_safe_file_name(&entries) {
-        active.fill_filename(name);
+        let cancelled = active.fill_filename(name);
         active.filename_edited = false;
         active.name_error = None;
+        cancelled
     } else if matches!(
         active.request.kind,
         ChooserKind::Open {
@@ -397,7 +426,9 @@ pub(crate) fn update_selected_filename(app: &mut App) {
             ..
         }
     ) {
-        active.clear_filename();
+        active.clear_filename()
+    } else {
+        false
     }
 }
 
@@ -407,6 +438,7 @@ pub(crate) fn name_changed(app: &mut App) {
         active.filename_selection = entries.into_iter().map(|entry| entry.location).collect();
         active.filename_edited = true;
         active.name_error = None;
+        active.cancel_stale_image_job();
     }
 }
 

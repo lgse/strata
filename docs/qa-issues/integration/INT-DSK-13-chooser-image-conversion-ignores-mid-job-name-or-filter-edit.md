@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-13
 title: "Editing `Name` or changing the filter during chooser image check/conversion does not stop the running job"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -49,3 +49,7 @@ While a file chooser is running a sandboxed image inspection or PNG conversion j
 - Cancel any active image job immediately when `chooser::choose_filter` or `chooser::state::name_changed` mutates the selected filter or `Name` text (flipping the job's `cancelled: Arc<AtomicBool>`, clearing `download_progress`, re-enabling `accept_sensitive = true`, and showing `tr("The name or filter changed. Press Open to try again.")` whenever the in-flight job is an image check/conversion).
 - Keep the final guard in `finish_image_job` (`image_conversion.rs:228-232`) as defense in depth against races.
 - Add unit tests in `crates/strata-app/src/chooser/tests.rs` with a blocked image job: edit `Name` (and separately switch the filter), and assert the cancellation `AtomicBool` flips immediately and the error message appears without unblocking the worker.
+
+## Resolution
+
+Tracked the active image inspection/conversion job's `(expected_filter, expected_name)` snapshot in `ActiveChooser::image_job` (`ImageJobGuard`) and added `ActiveChooser::cancel_stale_image_job()`. Editing `Name` (`state::name_changed`, `ActiveChooser::fill_filename`, `ActiveChooser::clear_filename`) or switching the active filter (`chooser::choose_filter`) now immediately cancels any running image job when the text or filter actually changed—flipping the job's cancellation `AtomicBool`, stopping the 40 ms poll loop, clearing `download_progress`, re-enabling `accept_sensitive`, and displaying `"The name or filter changed. Press Open to try again."`—while preserving no-op edits/re-selections, remote URL downloads, and the defense-in-depth guard in `finish_image_job`. Added offscreen behavioral tests in `crates/strata-app/src/chooser/tests.rs`.

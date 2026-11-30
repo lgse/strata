@@ -172,10 +172,7 @@ impl Part for Chooser {
                 BrowserEvent::FocusChanged { .. }
                 | BrowserEvent::SelectionSetChanged { .. }
                 | BrowserEvent::SelectionSynced { .. } => {
-                    heard.then(|app: &mut App, _: &mut Tx| {
-                        state::update_selected_filename(app);
-                        false
-                    });
+                    heard.then(|app: &mut App, _: &mut Tx| state::update_selected_filename(app));
                 }
                 _ => {}
             }
@@ -315,11 +312,15 @@ pub(crate) fn choose_filter(app: &mut App, index: usize, _tx: &mut Tx) {
             return;
         };
         active.filter_open = false;
+        if active.filter_selected == Some(index) {
+            return;
+        }
         let Some(compiled) = active.filters.get(index).cloned() else {
             return;
         };
         active.filter_selected = Some(index);
         active.source.set_filter(Some(compiled));
+        active.cancel_stale_image_job();
     }
     if let Some(last) = app.browser.active_depth() {
         for depth in 0..=last {
