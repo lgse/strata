@@ -62,6 +62,24 @@ impl SortResync {
             self.attempted.borrow_mut().push((depth, preferences));
         }
     }
+
+    pub(super) fn retain_depths(&self, len: usize) {
+        self.media_changes
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.attempted
+            .borrow_mut()
+            .retain(|(depth, _)| *depth < len);
+        if self.first.get().is_some_and(|depth| depth >= len) {
+            self.first.set(None);
+        }
+    }
+}
+
+enum ResyncStep {
+    Ready(usize, ViewPreferences),
+    Waiting,
+    Done,
 }
 
 impl Browser {
@@ -110,7 +128,7 @@ impl Browser {
                 .borrow_mut()
                 .insert(depth, (request, self.new_request_id()));
             self.sort_resync.pending.set(true);
-            if !self.sort_in_flight() {
+            if !self.column_sort_in_flight(depth) {
                 self.schedule_sort_resync();
             }
         }
@@ -121,12 +139,13 @@ impl Browser {
             self.sort_resync.first.set(first);
         }
         self.sort_resync.attempted.borrow_mut().clear();
-        if self.next_resync_column().is_none() {
-            return;
-        }
-        self.sort_resync.pending.set(true);
-        if !self.sort_in_flight() {
-            self.schedule_sort_resync();
+        match self.next_resync_column() {
+            ResyncStep::Done => {}
+            ResyncStep::Waiting => self.sort_resync.pending.set(true),
+            ResyncStep::Ready(_, _) => {
+                self.sort_resync.pending.set(true);
+                self.schedule_sort_resync();
+            }
         }
     }
 
@@ -156,23 +175,29 @@ impl Browser {
         });
     }
 
-    fn sort_in_flight(&self) -> bool {
-        self.pending_sort.get().is_some_and(|(_, depth)| {
-            !self.pending_sort_applied.get() || self.publishing_sort(depth)
-        })
+    pub(super) fn column_sort_in_flight(&self, depth: usize) -> bool {
+        self.pending_sorts
+            .borrow()
+            .get(&depth)
+            .is_some_and(|pending| !pending.applied)
+            || self.publishing_sort(depth)
     }
 
     /// A sort still in flight wakes this again when it finishes.
     fn drain_sort_resync(self: &Rc<Self>) {
-        if !self.sort_resync.pending.get() || self.sort_in_flight() {
+        if !self.sort_resync.pending.get() {
             return;
         }
-        let Some((depth, target)) = self.next_resync_column() else {
-            self.sort_resync.pending.set(false);
-            self.sort_resync.first.set(None);
-            self.sort_resync.attempted.borrow_mut().clear();
-            self.sort_resync.media_changes.borrow_mut().clear();
-            return;
+        let (depth, target) = match self.next_resync_column() {
+            ResyncStep::Ready(depth, target) => (depth, target),
+            ResyncStep::Waiting => return,
+            ResyncStep::Done => {
+                self.sort_resync.pending.set(false);
+                self.sort_resync.first.set(None);
+                self.sort_resync.attempted.borrow_mut().clear();
+                self.sort_resync.media_changes.borrow_mut().clear();
+                return;
+            }
         };
         self.apply_column_preferences(depth, SortOrigin::Followed, move |preferences| {
             preferences.folders_first = target.folders_first;
@@ -180,7 +205,7 @@ impl Browser {
         });
     }
 
-    fn next_resync_column(&self) -> Option<(usize, ViewPreferences)> {
+    fn next_resync_column(&self) -> ResyncStep {
         let mut state = self.state.borrow_mut();
         let first = self
             .sort_resync
@@ -190,6 +215,7 @@ impl Browser {
         let depths = first
             .into_iter()
             .chain((0..state.columns.len()).filter(|depth| Some(*depth) != first));
+        let mut waiting = false;
         for depth in depths.collect::<Vec<_>>() {
             let Some(target) = state.synchronized_preferences(depth) else {
                 continue;
@@ -213,9 +239,17 @@ impl Browser {
             {
                 continue;
             }
-            return Some((depth, target));
+            if self.column_sort_in_flight(depth) {
+                waiting = true;
+                continue;
+            }
+            return ResyncStep::Ready(depth, target);
         }
-        None
+        if waiting {
+            ResyncStep::Waiting
+        } else {
+            ResyncStep::Done
+        }
     }
 
     pub(super) fn record_sort(&self, depth: usize) {

@@ -441,6 +441,21 @@ struct MediaSortFill {
     remaining_before: usize,
 }
 
+struct PendingSort {
+    generation: u64,
+    applied: bool,
+    requested: Option<(ViewPreferences, Location)>,
+    debounce: Option<gio::glib::SourceId>,
+}
+
+impl Drop for PendingSort {
+    fn drop(&mut self) {
+        if let Some(source) = self.debounce.take() {
+            source.remove();
+        }
+    }
+}
+
 struct StagingLoad {
     request_id: RequestId,
     entries: Vec<FileEntry>,
@@ -502,7 +517,7 @@ pub struct Browser {
     metadata_loads: RefCell<HashMap<usize, LoadHandle>>,
     fill_tokens: RefCell<HashMap<RequestId, ViewportFill>>,
     sort_loads: RefCell<HashMap<usize, LoadHandle>>,
-    sort_awaiting_fill: RefCell<Option<SortFill>>,
+    sort_awaiting_fill: RefCell<HashMap<usize, SortFill>>,
     last_batch_selection: RefCell<BatchSelectionState>,
     peek_load: RefCell<Option<LoadHandle>>,
     validation_load: RefCell<Option<LoadHandle>>,
@@ -544,9 +559,7 @@ pub struct Browser {
     undo_claim: RefCell<Option<(u64, UndoEntry)>>,
     redo_claim: RefCell<Option<(u64, UndoEntry)>>,
     next_request: Cell<u64>,
-    pending_sort: Cell<Option<(u64, usize)>>,
-    requested_sort: RefCell<Option<(metadata_fills::SortPass, Location)>>,
-    pending_sort_applied: Cell<bool>,
+    pending_sorts: RefCell<HashMap<usize, PendingSort>>,
     sort_generation: Cell<u64>,
     preferences: Cell<ViewPreferences>,
     chooser_mode: Cell<bool>,
@@ -589,7 +602,7 @@ impl Browser {
             metadata_loads: RefCell::new(HashMap::new()),
             fill_tokens: RefCell::new(HashMap::new()),
             sort_loads: RefCell::new(HashMap::new()),
-            sort_awaiting_fill: RefCell::new(None),
+            sort_awaiting_fill: RefCell::new(HashMap::new()),
             last_batch_selection: RefCell::new(HashMap::new()),
             peek_load: RefCell::new(None),
             validation_load: RefCell::new(None),
@@ -628,9 +641,7 @@ impl Browser {
             undo_claim: RefCell::new(None),
             redo_claim: RefCell::new(None),
             next_request: Cell::new(1),
-            pending_sort: Cell::new(None),
-            requested_sort: RefCell::new(None),
-            pending_sort_applied: Cell::new(false),
+            pending_sorts: RefCell::new(HashMap::new()),
             sort_generation: Cell::new(0),
             preferences: Cell::new(preferences),
             chooser_mode: Cell::new(false),

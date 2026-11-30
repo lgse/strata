@@ -132,8 +132,9 @@ impl Browser {
         } = pass;
         let Some(directory_request) = self.state.borrow().request_id_for_depth(depth) else {
             self.sort_resync.note_attempt(origin, depth, preferences);
-            self.pending_sort.set(None);
-            self.finish_sorting(depth);
+            if self.clear_pending_sort(depth, generation) {
+                self.finish_sorting(depth);
+            }
             return;
         };
         let media = preferences
@@ -144,15 +145,18 @@ impl Browser {
                 remaining_before: batch.remaining,
             });
         let fill_request = self.new_request_id();
-        self.sort_awaiting_fill.borrow_mut().replace(SortFill {
-            generation,
+        self.sort_awaiting_fill.borrow_mut().insert(
             depth,
-            origin,
-            fill_request,
-            directory_request,
-            preferences,
-            media,
-        });
+            SortFill {
+                generation,
+                depth,
+                origin,
+                fill_request,
+                directory_request,
+                preferences,
+                media,
+            },
+        );
         let weak: Weak<Self> = Rc::downgrade(self);
         let emit = Rc::new(move |event| {
             if let Some(browser) = weak.upgrade() {
@@ -172,7 +176,7 @@ impl Browser {
         if self
             .sort_awaiting_fill
             .borrow()
-            .as_ref()
+            .get(&depth)
             .is_some_and(|fill| fill.fill_request == fill_request)
         {
             self.sort_loads.borrow_mut().insert(depth, handle);
@@ -184,22 +188,36 @@ impl Browser {
             depth,
             generation,
             origin,
+            fill_request,
             mut preferences,
             ..
         } = awaiting;
         // Metadata can arrive after another window changes the application-wide visibility.
         preferences.show_hidden = self.preferences.get().show_hidden;
-        self.sort_awaiting_fill.borrow_mut().take();
-        self.sort_loads.borrow_mut().remove(&depth);
+        let removed_fill = {
+            let mut fills = self.sort_awaiting_fill.borrow_mut();
+            if fills
+                .get(&depth)
+                .is_some_and(|fill| fill.fill_request == fill_request)
+            {
+                fills.remove(&depth);
+                true
+            } else {
+                false
+            }
+        };
+        if removed_fill {
+            self.sort_loads.borrow_mut().remove(&depth);
+        }
         self.state.borrow_mut().clear_metadata_positions(depth);
         let outcome = {
             let mut state = self.state.borrow_mut();
-            if self.pending_sort.get() != Some((generation, depth)) {
+            if !self.is_pending_sort(depth, generation) {
                 return;
             }
             self.sort_resync.note_attempt(origin, depth, preferences);
             let outcome = state.apply_sort_preferences(depth, preferences);
-            self.pending_sort_applied.set(true);
+            self.mark_pending_sort_applied(depth, generation);
             let take_focus = state.take_selection_from_reveal(depth);
             outcome.and_then(|(focused, positions)| {
                 Some(PublicationPlan {
@@ -208,7 +226,9 @@ impl Browser {
                     focused,
                     positions,
                     take_focus,
-                    terminal: PublishTerminal::SortingFinished,
+                    terminal: PublishTerminal::SortingFinished {
+                        generation: Some(generation),
+                    },
                 })
             })
         };
@@ -217,8 +237,7 @@ impl Browser {
         }
         if let Some(plan) = outcome {
             self.publish_staged(depth, plan);
-        } else {
-            self.pending_sort.set(None);
+        } else if self.clear_pending_sort(depth, generation) {
             self.finish_sorting(depth);
         }
     }
@@ -228,10 +247,13 @@ impl Browser {
         request_id: RequestId,
         outcome: MetadataOutcome,
     ) {
-        let awaiting = *self.sort_awaiting_fill.borrow();
-        if let Some(awaiting) = awaiting
-            && awaiting.fill_request == request_id
-        {
+        let awaiting = self
+            .sort_awaiting_fill
+            .borrow()
+            .values()
+            .copied()
+            .find(|fill| fill.fill_request == request_id);
+        if let Some(awaiting) = awaiting {
             self.finish_sort_fill(awaiting, outcome);
             return;
         }
@@ -244,8 +266,10 @@ impl Browser {
     }
 
     fn finish_sort_fill(self: &Rc<Self>, awaiting: SortFill, outcome: MetadataOutcome) {
-        self.sort_loads.borrow_mut().remove(&awaiting.depth);
-        let current = self.pending_sort.get() == Some((awaiting.generation, awaiting.depth));
+        let current = self.is_pending_sort(awaiting.depth, awaiting.generation);
+        if current {
+            self.sort_loads.borrow_mut().remove(&awaiting.depth);
+        }
         if current && let Some(media) = awaiting.media {
             self.sort_resync
                 .finish_media_revision(awaiting.depth, media.revision);
@@ -294,13 +318,25 @@ impl Browser {
         generation: u64,
         outcome: MetadataOutcome,
     ) {
-        self.sort_awaiting_fill.borrow_mut().take();
-        self.sort_loads.borrow_mut().remove(&depth);
-        self.state.borrow_mut().clear_metadata_positions(depth);
-        if self.pending_sort.get() != Some((generation, depth)) {
+        let removed_fill = {
+            let mut fills = self.sort_awaiting_fill.borrow_mut();
+            if fills
+                .get(&depth)
+                .is_some_and(|fill| fill.generation == generation)
+            {
+                fills.remove(&depth);
+                true
+            } else {
+                false
+            }
+        };
+        if removed_fill {
+            self.sort_loads.borrow_mut().remove(&depth);
+            self.state.borrow_mut().clear_metadata_positions(depth);
+        }
+        if !self.clear_pending_sort(depth, generation) {
             return;
         }
-        self.pending_sort.set(None);
         tracing::warn!(
             depth,
             generation,
@@ -311,22 +347,23 @@ impl Browser {
     }
 
     pub(super) fn cancel_pending_sort_for(&self, depth: usize) {
-        let awaiting = *self.sort_awaiting_fill.borrow();
-        if let Some(awaiting) = awaiting
-            && awaiting.depth == depth
-        {
+        let awaiting = self.sort_awaiting_fill.borrow().get(&depth).copied();
+        if let Some(awaiting) = awaiting {
             self.abandon_awaited_sort(depth, awaiting.generation, MetadataOutcome::Cancelled);
             return;
         }
         self.sort_loads.borrow_mut().remove(&depth);
         // An applied sort is finished by its publication, or by cancelling it.
-        if !self.pending_sort_applied.get()
-            && self
-                .pending_sort
-                .get()
-                .is_some_and(|(_, pending_depth)| pending_depth == depth)
-        {
-            self.pending_sort.set(None);
+        let (removed, unapplied) = {
+            let mut pending = self.pending_sorts.borrow_mut();
+            match pending.get(&depth) {
+                Some(sort) if !sort.applied => (pending.remove(&depth), true),
+                Some(_) if !self.publishing_sort(depth) => (pending.remove(&depth), false),
+                _ => (None, false),
+            }
+        };
+        drop(removed);
+        if unapplied {
             self.finish_sorting(depth);
         }
     }

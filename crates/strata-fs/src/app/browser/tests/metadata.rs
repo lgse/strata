@@ -194,8 +194,8 @@ fn navigation_cancels_an_awaiting_sort_without_stale_commit() {
 
     browser.navigate(Location::local("/elsewhere"));
     assert_eq!(finish_count(&events), 1);
-    assert!(browser.sort_awaiting_fill.borrow().is_none());
-    assert!(browser.pending_sort.get().is_none());
+    assert!(browser.sort_awaiting_fill.borrow().is_empty());
+    assert!(browser.pending_sorts.borrow().is_empty());
 
     let old = source.fill_calls.borrow();
     let old_emit = old[0].emit.clone();
@@ -244,7 +244,7 @@ fn reload_cancels_an_awaiting_sort_and_ignores_its_terminal() {
 
     browser.reload_active();
     assert_eq!(finish_count(&events), 1);
-    assert!(browser.sort_awaiting_fill.borrow().is_none());
+    assert!(browser.sort_awaiting_fill.borrow().is_empty());
 
     let old = source.fill_calls.borrow();
     let old_emit = old[0].emit.clone();
@@ -319,7 +319,7 @@ fn viewport_flush_never_disturbs_an_active_sort() {
     });
     assert_eq!(replaced_count(&events), 1);
     assert_eq!(finish_count(&events), 0);
-    assert!(browser.sort_awaiting_fill.borrow().is_some());
+    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
 
     sort_emit(DirectoryEvent::MetadataFilled {
         request_id: sort_id,

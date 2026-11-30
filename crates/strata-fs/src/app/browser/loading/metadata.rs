@@ -150,9 +150,9 @@ impl Browser {
         let awaiting = self
             .sort_awaiting_fill
             .borrow()
-            .as_ref()
+            .values()
             .copied()
-            .filter(|fill| fill.fill_request == request_id);
+            .find(|fill| fill.fill_request == request_id);
         if let Some(fill) = awaiting {
             self.apply_sort_metadata(fill, updates);
         } else {

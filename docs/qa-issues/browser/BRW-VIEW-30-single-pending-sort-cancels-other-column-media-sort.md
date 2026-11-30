@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-30
 title: "Starting a sort in another column cancels an in-flight Duration or Dimensions sort"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -57,3 +57,7 @@ In both `main` (`lgse/strata#2603`) and `strata-next`, `Browser` stores only a s
 
 - Key `pending_sort` and `sort_awaiting_fill` per column depth (e.g., `HashMap<usize, ...>` or per-column fields on `Column`) in `crates/strata-fs/src/app/browser/sort_settings.rs` so `begin_sort(depth)` only supersedes a prior pending sort on the *same* `depth` (and drops entries for depths removed by column truncation/reset).
 - Add a multi-column regression test in `crates/strata-fs/src/app/navigation/tests/sorting.rs` starting a Duration/Dimensions sort in column 0, sorting column 1 mid-fill, and asserting both columns complete with the expected sorted order.
+
+## Resolution
+
+Keyed `pending_sorts` (including `applied` and requested preferences) and `sort_awaiting_fill` per column depth in `Browser`, updated `begin_sort(depth)`, `cancel_pending_sort_for(depth)`, truncation (`retain_sort_work`), reset (`cancel_sort_work`), publication completion, and per-column `SortResync` in-flight tracking so sorting one column never cancels or blocks another column's in-flight sort. Added multi-column Duration/Dimensions regression tests in `crates/strata-fs/src/app/browser/sort_settings/tests.rs`.

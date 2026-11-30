@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use super::super::{SortFill, SortOrigin};
+use super::super::{PendingSort, SortFill, SortOrigin};
 use super::*;
 use crate::{
     model::{EntryKind, FileEntry, Location, MetadataValue, SortKey, ViewPreferences},
@@ -62,8 +62,10 @@ impl Fixture {
     }
 
     fn publish(&self) {
-        self.browser
-            .publish_staged(0, self.plan(PublishTerminal::SortingFinished));
+        self.browser.publish_staged(
+            0,
+            self.plan(PublishTerminal::SortingFinished { generation: None }),
+        );
     }
 
     fn wait_for_completion(&self) {
@@ -111,7 +113,15 @@ fn pump_until(done: impl Fn() -> bool) {
 
 /// Applies a sort through the metadata-fill path or the debounced one.
 fn apply_sort(fixture: &Fixture, awaited: bool) {
-    fixture.browser.pending_sort.set(Some((17, 0)));
+    fixture.browser.pending_sorts.borrow_mut().insert(
+        0,
+        PendingSort {
+            generation: 17,
+            applied: false,
+            requested: None,
+            debounce: None,
+        },
+    );
     if awaited {
         fixture.browser.finish_awaited_sort(SortFill {
             media: None,
@@ -164,7 +174,7 @@ fn chunks_are_bounded_by_budget_snapshot_and_current_model() {
                 focused: None,
                 positions: vec![],
                 take_focus: false,
-                terminal: PublishTerminal::SortingFinished,
+                terminal: PublishTerminal::SortingFinished { generation: None },
             },
         };
         assert_eq!(staged.next_chunk(available), (published, expected));

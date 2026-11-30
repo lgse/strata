@@ -34,6 +34,8 @@ mod recent;
 mod relocation;
 mod reveal;
 mod selection;
+#[path = "sort_settings/tests.rs"]
+mod sort_settings;
 #[path = "sorting/tests.rs"]
 mod staged_sort;
 mod staging;
