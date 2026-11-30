@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-02
 title: "Still image previews report sandbox-downscaled 800 px buffer dimensions instead of actual source dimensions"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass2
@@ -60,3 +60,7 @@ Every still image preview larger than the sandbox rasterizer's 800 px max-edge c
 1. Carry the source image's true oriented pixel dimensions `source_size: Option<(u32, u32)>` on `PreviewContent::Rasterized` (populated from `raster::image_dimensions` inside `strata-preview`, taking care to account for EXIF orientation as in `PRV-31`; falling back to `entry.image_dimensions` if known, then `decoded` dimensions for SVGs/covers without intrinsic raster dimensions).
 2. In `crates/strata-app/src/preview/image.rs:27-58`, display `source_size` in `size_px` (caption & accessible description) while keeping `viewport.set_content` accurate for zoom percentage calculations.
 3. Add a unit/offscreen test previewing a `2400×200` PNG and asserting the caption and `image#preview-image-picture` description read `"2400 × 200"`.
+
+## Resolution
+
+Carried oriented source image dimensions (`source_size: Option<(u32, u32)>`) from `strata-preview` (both persistent browser worker responses and one-shot sandbox `result.meta` output for `PreviewImage` and `PreviewRaw`, preserving EXIF/ISOBMFF/RAW orientation and validating bounds) through `ParseOutput` and `PreviewContent::Rasterized` into `ImageViewer::from_png`. `ImageViewer` now prefers `source_size` (falling back to `entry.image_dimensions` and then decoded PNG dimensions for covers or rasters without intrinsic size) for the caption and `image#preview-image-picture` AccessKit description, while keeping `ViewportState::set_content` matched to the decoded preview raster so fitting, zooming, and checkerboard alignment remain distortion-free. Added behavioral unit and offscreen tests in `strata-preview` and `strata-app` covering downscaled wide/tall PNG images, EXIF-rotated WebP, SVGs, small images, and fallback paths.

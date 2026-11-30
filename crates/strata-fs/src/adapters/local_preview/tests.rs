@@ -64,6 +64,7 @@ fn parse_output(data: Vec<u8>, page: i32, pages: i32) -> crate::sandbox::ParseOu
         data,
         page,
         pages,
+        source_size: None,
         text_layer: None,
         model_mesh: None,
     }

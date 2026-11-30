@@ -59,7 +59,10 @@ fn a_quick_move_off_a_viewer_lands_its_late_reports_in_the_spare_state() {
             let cases: [Case; 2] = [
                 (
                     "image",
-                    || PreviewContent::Rasterized { png: png(64, 64) },
+                    || PreviewContent::Rasterized {
+                        png: png(64, 64),
+                        source_size: None,
+                    },
                     ["a-first.png", "a-second.png"],
                 ),
                 ("document", paragraph, ["a-third.md", "a-first.png"]),

@@ -86,6 +86,7 @@ pub struct ParseOutput {
     pub data: Vec<u8>,
     pub page: i32,
     pub pages: i32,
+    pub source_size: Option<(u32, u32)>,
     pub text_layer: Option<crate::services::PdfTextLayer>,
     pub model_mesh: Option<crate::services::ModelMesh>,
 }
@@ -384,9 +385,28 @@ fn read_text_layer(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
+fn read_source_size(operation: &ParseOperation, output: &Path) -> Option<(u32, u32)> {
+    if !matches!(
+        operation,
+        ParseOperation::PreviewImage | ParseOperation::PreviewRaw | ParseOperation::DocumentImage
+    ) {
+        return None;
+    }
+    let (width, height) = read_metadata(&output.join("result.meta"));
+    let width = u32::try_from(width).ok()?;
+    let height = u32::try_from(height).ok()?;
+    ((1..=1_000_000).contains(&width) && (1..=1_000_000).contains(&height))
+        .then_some((width, height))
+}
+
 fn read_parse_output(operation: ParseOperation, output: &Path) -> Result<ParseOutput, String> {
     let data = read_output_data(&operation, output)?;
-    let (page, pages) = read_metadata(&output.join("result.meta"));
+    let (page, pages) = if matches!(operation, ParseOperation::PreviewPdf(_)) {
+        read_metadata(&output.join("result.meta"))
+    } else {
+        (0, 0)
+    };
+    let source_size = read_source_size(&operation, output);
     let model_mesh = if let ParseOperation::PreviewModel(render) = operation {
         model::read_mesh(render, &output.join("result.model"))?
     } else {
@@ -399,16 +419,18 @@ fn read_parse_output(operation: ParseOperation, output: &Path) -> Result<ParseOu
         data,
         page,
         pages,
+        source_size,
         text_layer,
         model_mesh,
     })
 }
 
-fn browser_output(data: Vec<u8>) -> ParseOutput {
+fn browser_output(rendered: browser::PreviewRender) -> ParseOutput {
     ParseOutput {
-        data,
+        data: rendered.png,
         page: 0,
         pages: 0,
+        source_size: rendered.source_size,
         text_layer: None,
         model_mesh: None,
     }

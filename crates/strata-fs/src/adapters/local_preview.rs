@@ -196,7 +196,7 @@ fn preview_content_size(content: &PreviewContent) -> usize {
                 + preview.profile.as_ref().map_or(0, Vec::len)
                 + preview.samples.len() * size_of::<crate::services::route_preview::RouteSample>()
         }
-        PreviewContent::Rasterized { png } | PreviewContent::Model { png, .. } => png.len(),
+        PreviewContent::Rasterized { png, .. } | PreviewContent::Model { png, .. } => png.len(),
         PreviewContent::Pdf {
             png, text_layer, ..
         } => {

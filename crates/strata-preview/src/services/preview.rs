@@ -126,6 +126,7 @@ pub enum PreviewContent {
     Media,
     Rasterized {
         png: Vec<u8>,
+        source_size: Option<(u32, u32)>,
     },
     Route {
         preview: super::route_preview::RoutePreview,

@@ -63,6 +63,7 @@ fn comic_and_epub_requests_render_covers_instead_of_archive_trees() {
                     data: vec![1, 2, 3],
                     page: 0,
                     pages: 0,
+                    source_size: None,
                     text_layer: None,
                     model_mesh: None,
                 })

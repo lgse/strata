@@ -83,6 +83,7 @@ fn model_requests_reuse_only_matching_size_palette_and_view_without_ui_state() {
                     data: vec![1, 2, 3],
                     page: 0,
                     pages: 0,
+                    source_size: None,
                     text_layer: None,
                     model_mesh: Some(ModelMesh {
                         view,

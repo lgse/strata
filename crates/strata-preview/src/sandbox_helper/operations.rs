@@ -196,9 +196,7 @@ const RENDERS: &[(&[&str], Render)] = &[
     (&["thumbnail-raw"], |request| {
         Ok(render_camera_raw(request.input, request.thumbnail_edge()?)?.into())
     }),
-    (&["preview-raw"], |request| {
-        Ok(render_camera_raw_preview(request.input, 800)?.into())
-    }),
+    (&["preview-raw"], preview_raw),
     (&["thumbnail-pdf"], |request| {
         Ok(pdf::render_pdf_thumbnail(request.input, request.thumbnail_edge()?)?.into())
     }),
@@ -216,9 +214,7 @@ const RENDERS: &[(&[&str], Render)] = &[
     (&["preview-cover"], |request| {
         Ok(archive_cover::render(request.input, request.cover_format()?, 800)?.into())
     }),
-    (&["preview-image", "document-image"], |request| {
-        Ok(document_media::image(request.input, 800)?.into())
-    }),
+    (&["preview-image", "document-image"], preview_image),
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
@@ -236,6 +232,30 @@ const RENDERS: &[(&[&str], Render)] = &[
     }),
     (&["preview-model"], preview_model),
 ];
+
+fn size_metadata(size: Option<(i32, i32)>) -> Option<String> {
+    size.filter(|(width, height)| *width > 0 && *height > 0)
+        .map(|(width, height)| format!("{width} {height}"))
+}
+
+fn preview_image(request: &Request<'_>) -> Result<Rendered, String> {
+    let rendered = document_media::image_with_size(request.input, 800)?;
+    Ok(Rendered {
+        png: rendered.png,
+        metadata: size_metadata(rendered.source_size),
+        text_layer: None,
+    })
+}
+
+fn preview_raw(request: &Request<'_>) -> Result<Rendered, String> {
+    let png = render_camera_raw_preview(request.input, 800)?;
+    let source_size = raw_metadata::source_dimensions(request.input);
+    Ok(Rendered {
+        png,
+        metadata: size_metadata(source_size),
+        text_layer: None,
+    })
+}
 
 fn audio_cover(request: &Request<'_>) -> Result<Rendered, String> {
     let cover = media::cover(request.input, 800)?;
