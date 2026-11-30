@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: Der Anbieter hat kein Ergebnis gemeldet.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Der Anbieter hat die Verbindung getrennt, bevor diese Aktion gesendet wurde.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Der Anbieter hat die Verbindung getrennt. Die Aktion wurde möglicherweise bereits angenommen; prüfen Sie den Status, bevor Sie es erneut versuchen."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Der Anbieter hat die Verbindung getrennt. Die Aktion wurde möglicherweise bereits angenommen; prüfen Sie den Status, bevor Sie es erneut versuchen.",
+  "%{items} could not be restored.": "Wiederherstellung fehlgeschlagen: %{items}.",
+  "Restore %{value1}": "%{value1} wiederherstellen",
+  "Restore %{value1}?": "%{value1} wiederherstellen?",
+  "This item will be moved back to the original location shown above.": "Dieses Element wird an den oben gezeigten ursprünglichen Ort zurückverschoben.",
+  "These items will be moved back to the original locations shown above.": "Diese Elemente werden an die oben gezeigten ursprünglichen Orte zurückverschoben."
 }

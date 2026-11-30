@@ -1489,5 +1489,10 @@
   "Accepted": "Accepté",
   "Rejected": "Refusé",
   "Partially accepted": "Partiellement accepté",
-  "Outcome unknown": "Résultat inconnu"
+  "Outcome unknown": "Résultat inconnu",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "Vérification des emplacements d’origine avant confirmation. Vous pouvez annuler cette recherche.",
+  "Finding restore destinations…": "Recherche des destinations de restauration…",
+  "Restore": "Restaurer",
+  "Restore items": "Restaurer les éléments",
+  "Unable to restore": "Restauration impossible"
 }

@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: A szolgáltató nem jelentett eredményt.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: A szolgáltató bontotta a kapcsolatot, mielőtt ez a művelet elküldésre került.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: A szolgáltató bontotta a kapcsolatot. A műveletet lehet, hogy már elfogadta; ellenőrizze az állapotát, mielőtt újra megpróbálná."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: A szolgáltató bontotta a kapcsolatot. A műveletet lehet, hogy már elfogadta; ellenőrizze az állapotát, mielőtt újra megpróbálná.",
+  "%{items} could not be restored.": "Nem sikerült helyreállítani %{items}et.",
+  "Restore %{value1}": "%{value1} helyreállítása",
+  "Restore %{value1}?": "Helyreállítja a következőt: %{value1}?",
+  "This item will be moved back to the original location shown above.": "Ez az elem visszakerül a fent látható eredeti helyére.",
+  "These items will be moved back to the original locations shown above.": "Ezek az elemek visszakerülnek a fent látható eredeti helyükre."
 }

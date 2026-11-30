@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: Поставщик не сообщил о результате.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: Поставщик отключился до отправки этого действия.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Поставщик отключился. Возможно, действие уже принято; проверьте его состояние перед повторной попыткой."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: Поставщик отключился. Возможно, действие уже принято; проверьте его состояние перед повторной попыткой.",
+  "%{items} could not be restored.": "Не удалось восстановить: %{items}.",
+  "Restore %{value1}": "Восстановить %{value1}",
+  "Restore %{value1}?": "Восстановить %{value1}?",
+  "This item will be moved back to the original location shown above.": "Этот элемент будет возвращён в исходное расположение, указанное выше.",
+  "These items will be moved back to the original locations shown above.": "Эти элементы будут возвращены в исходные расположения, указанные выше."
 }

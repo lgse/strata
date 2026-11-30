@@ -1489,5 +1489,10 @@
   "Accepted": "Accepted",
   "Rejected": "Rejected",
   "Partially accepted": "Partially accepted",
-  "Outcome unknown": "Outcome unknown"
+  "Outcome unknown": "Outcome unknown",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "Checking the original locations before confirmation. You can cancel this lookup.",
+  "Finding restore destinations…": "Finding restore destinations…",
+  "Restore": "Restore",
+  "Restore items": "Restore items",
+  "Unable to restore": "Unable to restore"
 }

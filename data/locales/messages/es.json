@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}: El proveedor no informó ningún resultado.",
   "%{provider}: %{message}": "%{provider}: %{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}: El proveedor se desconectó antes de enviar esta acción.",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: El proveedor se desconectó. Es posible que la acción ya se haya aceptado; comprueba su estado antes de reintentar."
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}: El proveedor se desconectó. Es posible que la acción ya se haya aceptado; comprueba su estado antes de reintentar.",
+  "%{items} could not be restored.": "No se pudo restaurar: %{items}.",
+  "Restore %{value1}": "Restaurar %{value1}",
+  "Restore %{value1}?": "¿Restaurar %{value1}?",
+  "This item will be moved back to the original location shown above.": "Este elemento volverá a la ubicación original mostrada arriba.",
+  "These items will be moved back to the original locations shown above.": "Estos elementos volverán a las ubicaciones originales mostradas arriba."
 }

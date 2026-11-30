@@ -1489,5 +1489,10 @@
   "Accepted": "수락됨",
   "Rejected": "거부됨",
   "Partially accepted": "부분 수락됨",
-  "Outcome unknown": "결과 알 수 없음"
+  "Outcome unknown": "결과 알 수 없음",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "확인하기 전에 원래 위치를 점검하는 중입니다. 이 확인은 취소할 수 있습니다.",
+  "Finding restore destinations…": "복원 위치 찾는 중…",
+  "Restore": "복원",
+  "Restore items": "항목 복원",
+  "Unable to restore": "복원할 수 없음"
 }

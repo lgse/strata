@@ -1489,5 +1489,10 @@
   "Accepted": "Принято",
   "Rejected": "Отклонено",
   "Partially accepted": "Частично принято",
-  "Outcome unknown": "Результат неизвестен"
+  "Outcome unknown": "Результат неизвестен",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "Перед подтверждением проверяются исходные расположения. Эту проверку можно отменить.",
+  "Finding restore destinations…": "Поиск мест восстановления…",
+  "Restore": "Восстановить",
+  "Restore items": "Восстановить элементы",
+  "Unable to restore": "Не удалось восстановить"
 }

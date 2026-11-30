@@ -69,7 +69,7 @@ pub(super) struct Empty {
 }
 
 pub(super) fn run(app: &mut App, _: &Call<'_>, _: &mut rune::Tx) -> Outcome {
-    if app.trash.open || app.trash.empty.open || listed_empty(app) {
+    if app.trash.open || app.trash.empty.open || app.trash.restore.open || listed_empty(app) {
         return Outcome::Ran;
     }
     let empty = &mut app.trash.empty;

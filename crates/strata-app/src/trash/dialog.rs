@@ -153,6 +153,7 @@ fn item_list(app: &App, confirm: &Confirm) -> El {
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     super::empty::build(app, frame);
+    super::restore::build(app, frame);
     let trash = &app.trash;
     let confirm = trash.confirm.as_ref()?;
     let (title, confirm_label) = confirm.title_and_confirm();

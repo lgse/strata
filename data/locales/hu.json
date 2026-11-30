@@ -1489,5 +1489,10 @@
   "Accepted": "Elfogadva",
   "Rejected": "Elutasítva",
   "Partially accepted": "Részben elfogadva",
-  "Outcome unknown": "Ismeretlen eredmény"
+  "Outcome unknown": "Ismeretlen eredmény",
+  "Checking the original locations before confirmation. You can cancel this lookup.": "Az eredeti helyek ellenőrzése a megerősítés előtt. Ezt a keresést megszakíthatja.",
+  "Finding restore destinations…": "Helyreállítási célok keresése…",
+  "Restore": "Helyreállítás",
+  "Restore items": "Elemek helyreállítása",
+  "Unable to restore": "Nem állítható helyre"
 }

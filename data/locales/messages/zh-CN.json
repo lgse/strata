@@ -1099,5 +1099,10 @@
   "%{provider}: The provider did not report an outcome.": "%{provider}：提供程序未报告结果。",
   "%{provider}: %{message}": "%{provider}：%{message}",
   "%{provider}: The provider disconnected before this action was sent.": "%{provider}：在发送此操作前提供程序已断开连接。",
-  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}：提供程序已断开连接。操作可能已被接受，请先检查状态再重试。"
+  "%{provider}: The provider disconnected. The action may already have been accepted; check its state before retrying.": "%{provider}：提供程序已断开连接。操作可能已被接受，请先检查状态再重试。",
+  "%{items} could not be restored.": "无法还原 %{items}。",
+  "Restore %{value1}": "还原 %{value1}",
+  "Restore %{value1}?": "要还原 %{value1} 吗？",
+  "This item will be moved back to the original location shown above.": "此项目将移回上方显示的原位置。",
+  "These items will be moved back to the original locations shown above.": "这些项目将移回上方显示的原位置。"
 }
