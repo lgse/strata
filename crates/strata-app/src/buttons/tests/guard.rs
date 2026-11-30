@@ -18,11 +18,11 @@ const PRESSED: [&str; 2] = ["button", "menuitem"];
 /// Roles whose own keys move among and press their items, Return included.
 const ITEM_GROUPS: [&str; 5] = ["list", "listbox", "menu", "tree", "grid"];
 
-/// Buttons left to Rune's Return for now, each with why.
-const EXCEPTIONS: [&str; 3] = ["header-minimize", "header-maximize", "header-close"];
-
-const IN_THEIR_COMPONENT: [&str; 6] = [
+const IN_THEIR_COMPONENT: [&str; 9] = [
     "footer-shortcuts",
+    "header-close",
+    "header-maximize",
+    "header-minimize",
     "list-columns-button",
     "location-crumb-",
     "location-copy",
@@ -68,7 +68,7 @@ fn deaf_to_return(host: &mut Offscreen) -> Vec<String> {
         .filter(|element| !element.inert && !element.exiting)
         .filter(|element| !left_to_its_group(&elements, element))
         .map(|element| element.key.clone().unwrap_or_else(|| element.path.clone()))
-        .filter(|key| !taking.contains(key) && !EXCEPTIONS.contains(&key.as_str()))
+        .filter(|key| !taking.contains(key))
         .filter(|key| {
             !IN_THEIR_COMPONENT
                 .iter()
