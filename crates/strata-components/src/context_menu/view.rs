@@ -173,6 +173,11 @@ struct SubmenuMount<'a> {
     rows: &'a Rc<Vec<Row>>,
 }
 
+/// Horizontal slack added to the Stage 1 carrier so Rune's `1/64`-px paint snapping on the
+/// `{key}-edge` anchor at fractional HiDPI scales cannot push Stage 2's `Placement::RightStart`
+/// past `right_max` and trigger a spurious `Side::Right -> Side::Left` double-flip.
+const CARRIER_SLACK: f32 = 0.25;
+
 /// Mounts the two-stage point anchor for a top-level context menu and returns the key to anchor
 /// the menu surface against with [`Placement::RightStart`].
 ///
@@ -194,7 +199,7 @@ fn push_point_anchors(layer: &mut Vec<El>, key: &str, at: Point, width: f32) -> 
     );
     layer.push(
         el().key(carrier_key)
-            .w(width)
+            .w(width + CARRIER_SLACK)
             .h(0.0)
             .a11y_hidden()
             .child(
