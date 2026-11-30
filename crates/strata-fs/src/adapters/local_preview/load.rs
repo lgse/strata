@@ -692,7 +692,10 @@ impl PreviewLoad {
         {
             self.thumbnail = Some((path.to_path_buf(), mtime, output.data.clone()));
         }
-        Ok(PreviewContent::Rasterized { png: output.data })
+        Ok(PreviewContent::Rasterized {
+            png: output.data,
+            source_size: output.source_size,
+        })
     }
 
     async fn render(&mut self, plan: RenderPlan, render: impl RenderFn) -> Step<()> {

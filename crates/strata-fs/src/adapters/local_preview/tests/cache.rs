@@ -79,7 +79,10 @@ fn expected_rendered_content(name: &str, png: &[u8]) -> PreviewContent {
     if name.ends_with(".pdf") {
         pdf_page(png.to_vec(), 0, 40)
     } else {
-        PreviewContent::Rasterized { png: png.to_vec() }
+        PreviewContent::Rasterized {
+            png: png.to_vec(),
+            source_size: None,
+        }
     }
 }
 
@@ -138,6 +141,7 @@ fn preview_cache_stores_and_retrieves_entries() {
     let image = cache_key("test1.png", 100);
     let image_content = PreviewContent::Rasterized {
         png: vec![1, 2, 3, 4],
+        source_size: Some((2400, 200)),
     };
     cache.insert(image.clone(), image_content.clone());
     assert_eq!(cache.get(&image), Some(image_content));
@@ -174,12 +178,21 @@ fn preview_cache_evicts_the_least_recent_entry() {
         .collect();
 
     for key in &keys[..MAX_PREVIEW_CACHE_ENTRIES] {
-        cache.insert(key.clone(), PreviewContent::Rasterized { png: vec![0] });
+        cache.insert(
+            key.clone(),
+            PreviewContent::Rasterized {
+                png: vec![0],
+                source_size: None,
+            },
+        );
     }
     assert!(cache.get(&keys[0]).is_some());
     cache.insert(
         keys[MAX_PREVIEW_CACHE_ENTRIES].clone(),
-        PreviewContent::Rasterized { png: vec![0] },
+        PreviewContent::Rasterized {
+            png: vec![0],
+            source_size: None,
+        },
     );
 
     assert!(cache.get(&keys[0]).is_some());
@@ -192,8 +205,20 @@ fn replacing_a_preview_cache_entry_updates_its_byte_count() {
     let mut cache = empty_cache();
     let key = cache_key("image.png", 1);
 
-    cache.insert(key.clone(), PreviewContent::Rasterized { png: vec![0; 8] });
-    cache.insert(key, PreviewContent::Rasterized { png: vec![0; 3] });
+    cache.insert(
+        key.clone(),
+        PreviewContent::Rasterized {
+            png: vec![0; 8],
+            source_size: None,
+        },
+    );
+    cache.insert(
+        key,
+        PreviewContent::Rasterized {
+            png: vec![0; 3],
+            source_size: None,
+        },
+    );
 
     assert_cache_holds(&cache, 1, 3);
 }
@@ -212,7 +237,13 @@ fn active_media_requests_are_never_retained_by_the_preview_cache() {
 #[test]
 fn preview_content_size_computes_accurately() {
     for (content, size) in [
-        (PreviewContent::Rasterized { png: vec![0; 100] }, 100),
+        (
+            PreviewContent::Rasterized {
+                png: vec![0; 100],
+                source_size: None,
+            },
+            100,
+        ),
         (pdf_page(vec![0; 80], 0, 1), 80),
         (sandboxed_clip(), 0),
         (text("12345"), 5),
@@ -233,7 +264,10 @@ fn preview_cache_evict_path_and_clear_keep_accounting_consistent() {
     cache.insert(doc_p0_zoomed.clone(), pdf_page(vec![2; 250], 0, 5));
     cache.insert(
         other.clone(),
-        PreviewContent::Rasterized { png: vec![3; 40] },
+        PreviewContent::Rasterized {
+            png: vec![3; 40],
+            source_size: None,
+        },
     );
     assert_cache_holds(&cache, 3, 390);
 

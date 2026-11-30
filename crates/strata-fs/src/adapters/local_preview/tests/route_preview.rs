@@ -97,6 +97,7 @@ fn route_requests_bypass_text_and_cache_by_palette() {
                     data: serde_json::to_vec(&preview).expect("serialize route preview"),
                     page: 0,
                     pages: 0,
+                    source_size: None,
                     text_layer: None,
                     model_mesh: None,
                 })

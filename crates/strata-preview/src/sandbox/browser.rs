@@ -315,11 +315,16 @@ pub fn metadata(
         .ok_or_else(|| "Media details unavailable".into())
 }
 
+pub struct PreviewRender {
+    pub png: Vec<u8>,
+    pub source_size: Option<(u32, u32)>,
+}
+
 pub fn preview(
     path: &Path,
     operation: &ParseOperation,
     cancellation: &Cancellation,
-) -> Option<Result<Vec<u8>, String>> {
+) -> Option<Result<PreviewRender, String>> {
     let operation = match operation {
         ParseOperation::PreviewImage | ParseOperation::DocumentImage => Operation::PreviewImage,
         ParseOperation::PreviewRaw => Operation::PreviewRaw,
@@ -332,8 +337,11 @@ pub fn preview(
         return None;
     }
     Some(
-        request(preview_pool(), path, operation, cancellation)
-            .and_then(|parts| parts.png.ok_or_else(|| "Preview unavailable".to_owned())),
+        request(preview_pool(), path, operation, cancellation).and_then(|parts| {
+            let png = parts.png.ok_or_else(|| "Preview unavailable".to_owned())?;
+            let source_size = parts.metadata.and_then(|metadata| metadata.dimensions);
+            Ok(PreviewRender { png, source_size })
+        }),
     )
 }
 
@@ -421,7 +429,11 @@ fn decode_metadata(operation: Operation, raw: &[u8]) -> Result<MediaMetadata, St
     }
     let image = matches!(
         operation,
-        Operation::Image | Operation::Raw | Operation::ImageMetadata
+        Operation::Image
+            | Operation::Raw
+            | Operation::ImageMetadata
+            | Operation::PreviewImage
+            | Operation::PreviewRaw
     );
     MediaMetadata::from_json(raw, image)
 }

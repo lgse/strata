@@ -7,7 +7,10 @@ use strata_components::viewers::{
     image::ImageView,
     viewport::{Mode, ViewportState},
 };
-use strata_core::{i18n::tr, model::FileEntry};
+use strata_core::{
+    i18n::tr,
+    model::{FileEntry, MetadataValue},
+};
 
 use crate::{App, shell};
 
@@ -23,16 +26,21 @@ pub(super) struct ImageViewer {
     size_px: [u32; 2],
 }
 
+fn positive_size(size: Option<(u32, u32)>) -> Option<[u32; 2]> {
+    size.filter(|&(w, h)| w > 0 && h > 0).map(|(w, h)| [w, h])
+}
+
 impl ImageViewer {
     pub(super) fn from_png(
         entry: &FileEntry,
         png: &[u8],
+        source_size: Option<(u32, u32)>,
         cache: Option<&ImageCache>,
     ) -> Result<Self, String> {
         let decoded = image::load_from_memory(png).map_err(|err| err.to_string())?;
-        let orig_w = decoded.width().max(1);
-        let orig_h = decoded.height().max(1);
-        let uploaded = if orig_w > MAX_GPU_EDGE || orig_h > MAX_GPU_EDGE {
+        let decoded_w = decoded.width().max(1);
+        let decoded_h = decoded.height().max(1);
+        let uploaded = if decoded_w > MAX_GPU_EDGE || decoded_h > MAX_GPU_EDGE {
             decoded.resize(
                 MAX_GPU_EDGE,
                 MAX_GPU_EDGE,
@@ -47,13 +55,21 @@ impl ImageViewer {
         shell::upload_rgba(cache, &pixels, tex_w, tex_h, rgba.into_raw());
 
         let mut viewport = ViewportState::new(Mode::ScaleDown);
-        viewport.set_content(Some([orig_w as f32, orig_h as f32]));
+        viewport.set_content(Some([decoded_w as f32, decoded_h as f32]));
+
+        let entry_size = match entry.image_dimensions {
+            MetadataValue::Known(dims) => Some(dims),
+            MetadataValue::Unknown | MetadataValue::Unavailable => None,
+        };
+        let size_px = positive_size(source_size)
+            .or_else(|| positive_size(entry_size))
+            .unwrap_or([decoded_w, decoded_h]);
 
         Ok(Self {
             viewport,
             pixels,
             name: image_label(entry),
-            size_px: [orig_w, orig_h],
+            size_px,
         })
     }
 

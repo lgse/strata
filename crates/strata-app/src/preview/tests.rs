@@ -23,6 +23,7 @@ mod filter_listing;
 mod find;
 mod follow;
 mod held_operation;
+mod image_dimensions;
 mod media;
 mod media_audio_sync;
 mod media_drag;
@@ -598,7 +599,10 @@ fn image_preview_decodes_png_and_supports_enter_and_leave_keys() {
                         request_id: strata_fs::services::PreviewRequestId(1),
                         entry,
                         content_type: "image/png".to_owned(),
-                        content: strata_fs::services::PreviewContent::Rasterized { png: png_bytes },
+                        content: strata_fs::services::PreviewContent::Rasterized {
+                            png: png_bytes,
+                            source_size: None,
+                        },
                     },
                     tx,
                 );

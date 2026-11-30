@@ -47,9 +47,15 @@ fn image_entry(name: &str) -> FileEntry {
     }
 }
 
-fn mount_viewer(width: u32, height: u32, window: (f32, f32)) -> Runtime<Host> {
-    let viewer = ImageViewer::from_png(&image_entry("sample.png"), &png_bytes(width, height), None)
-        .expect("png");
+fn mount_viewer_with(
+    entry: FileEntry,
+    width: u32,
+    height: u32,
+    source_size: Option<(u32, u32)>,
+    window: (f32, f32),
+) -> Runtime<Host> {
+    let viewer =
+        ImageViewer::from_png(&entry, &png_bytes(width, height), source_size, None).expect("png");
     let host = Host {
         viewer,
         look: Look::fallback(true),
@@ -70,6 +76,10 @@ fn mount_viewer(width: u32, height: u32, window: (f32, f32)) -> Runtime<Host> {
     rt.frame(DT);
     rt.frame(DT);
     rt
+}
+
+fn mount_viewer(width: u32, height: u32, window: (f32, f32)) -> Runtime<Host> {
+    mount_viewer_with(image_entry("sample.png"), width, height, None, window)
 }
 
 #[test]
@@ -155,5 +165,124 @@ fn oversized_image_scales_down_to_fit_and_resets_below_one_to_one() {
     assert!(
         (reset - initial).abs() < 1e-4 && reset < 1.0,
         "reset restores scaled-down level {initial}, got {reset}"
+    );
+}
+
+fn caption_dimensions(rt: &Runtime<Host>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("preview-image-dimensions") && !el.exiting)
+        .and_then(|el| el.text)
+}
+
+fn picture_description(rt: &Runtime<Host>) -> Option<String> {
+    rt.accessibility_tree()
+        .nodes
+        .iter()
+        .find(|(_, node)| {
+            node.role() == rune::accesskit::Role::Image
+                && node.author_id() == Some("preview-image-picture")
+        })
+        .and_then(|(_, node)| node.description().map(str::to_owned))
+}
+
+#[test]
+fn downscaled_still_images_report_source_dimensions_and_fit_cleanly() {
+    let cases = [
+        ("wide_pano.png", (800, 67), (2400, 200), "2400 × 200"),
+        ("tall_strip.png", (67, 800), (200, 2400), "200 × 2400"),
+    ];
+
+    for (name, (png_w, png_h), source_size, expected) in cases {
+        let mut rt = mount_viewer_with(
+            image_entry(name),
+            png_w,
+            png_h,
+            Some(source_size),
+            (460.0, 620.0),
+        );
+        assert_eq!(
+            caption_dimensions(&rt).as_deref(),
+            Some(expected),
+            "caption dimensions for {name}"
+        );
+        assert_eq!(
+            picture_description(&rt).as_deref(),
+            Some(expected),
+            "a11y description for {name}"
+        );
+
+        let drawn = rt.state.viewer.viewport.drawn().expect("drawn size");
+        let frame = rt.state.viewer.viewport.frame().expect("frame size");
+        assert!(
+            drawn[0] <= frame[0] + 0.01 && drawn[1] <= frame[1] + 0.01,
+            "{name}: ScaleDown must fit inside frame {frame:?}, got {drawn:?}"
+        );
+        let expected_ratio = png_w as f32 / png_h as f32;
+        let drawn_ratio = drawn[0] / drawn[1];
+        assert!(
+            (drawn_ratio - expected_ratio).abs() / expected_ratio < 1e-3,
+            "{name}: drawn aspect ratio {drawn_ratio} matches rendered raster {expected_ratio}"
+        );
+
+        // Zooming in and resetting still work cleanly on the downscaled preview buffer.
+        let initial = rt.state.viewer.viewport.level().expect("initial level");
+        rt.state.viewer.viewport.zoom_step(1);
+        assert!(rt.state.viewer.viewport.level().expect("zoomed") > initial);
+        rt.state.viewer.reset();
+        let reset = rt.state.viewer.viewport.level().expect("reset level");
+        assert!(
+            (reset - initial).abs() < 1e-4,
+            "{name}: reset returns to initial fit level {initial}, got {reset}"
+        );
+    }
+}
+
+#[test]
+fn small_images_and_missing_source_size_fall_back_cleanly() {
+    // Small image under 800 px keeps its native source dimensions.
+    let small = mount_viewer_with(
+        image_entry("small.png"),
+        120,
+        80,
+        Some((120, 80)),
+        (600.0, 450.0),
+    );
+    assert_eq!(caption_dimensions(&small).as_deref(), Some("120 × 80"));
+    assert_eq!(picture_description(&small).as_deref(), Some("120 × 80"));
+
+    // Missing source_size falls back to entry.image_dimensions when known.
+    let mut with_entry_dims = image_entry("photo.png");
+    with_entry_dims.image_dimensions = MetadataValue::Known((1920, 1080));
+    let from_entry = mount_viewer_with(with_entry_dims, 800, 450, None, (600.0, 450.0));
+    assert_eq!(
+        caption_dimensions(&from_entry).as_deref(),
+        Some("1920 × 1080")
+    );
+    assert_eq!(
+        picture_description(&from_entry).as_deref(),
+        Some("1920 × 1080")
+    );
+
+    // SVG / cover without source_size or entry.image_dimensions falls back to decoded PNG size.
+    let fallback = mount_viewer_with(image_entry("icon.svg"), 120, 80, None, (600.0, 450.0));
+    assert_eq!(caption_dimensions(&fallback).as_deref(), Some("120 × 80"));
+    assert_eq!(picture_description(&fallback).as_deref(), Some("120 × 80"));
+
+    // Zero source_size is rejected in favor of the decoded PNG size.
+    let zero_source = mount_viewer_with(
+        image_entry("zero.png"),
+        120,
+        80,
+        Some((0, 0)),
+        (600.0, 450.0),
+    );
+    assert_eq!(
+        caption_dimensions(&zero_source).as_deref(),
+        Some("120 × 80")
+    );
+    assert_eq!(
+        picture_description(&zero_source).as_deref(),
+        Some("120 × 80")
     );
 }

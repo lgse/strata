@@ -197,7 +197,10 @@ pub(crate) fn show_image_for_test(app: &mut App, png: Vec<u8>, tx: &mut Tx) {
             request_id: strata_fs::services::PreviewRequestId(1),
             entry,
             content_type: "image/png".to_owned(),
-            content: strata_fs::services::PreviewContent::Rasterized { png },
+            content: strata_fs::services::PreviewContent::Rasterized {
+                png,
+                source_size: None,
+            },
         },
         tx,
     );

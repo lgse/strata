@@ -185,6 +185,7 @@ fn uri_images_stage_private_inputs_and_remove_them_after_rendering() {
                                     data: b"rendered".to_vec(),
                                     page: 0,
                                     pages: 2,
+                                    source_size: None,
                                     text_layer: None,
                                     model_mesh: None,
                                 })
@@ -418,6 +419,7 @@ fn remote_animated_webp_stages_as_sandboxed_media_while_static_webp_rasterizes()
                         data: b"png-bytes".to_vec(),
                         page: 0,
                         pages: 0,
+                        source_size: None,
                         model_mesh: None,
                         text_layer: None,
                     })

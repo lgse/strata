@@ -3,8 +3,8 @@
 use std::{fs, path::PathBuf, thread, time::Duration};
 
 use crate::sandbox::{
-    NEXT_DIRECTORY, OutputError, PrivateOutput, prune_orphaned_private_outputs, read_metadata,
-    read_private_output,
+    CoverFormat, NEXT_DIRECTORY, OutputError, ParseOperation, PdfRenderSize, PrivateOutput,
+    prune_orphaned_private_outputs, read_metadata, read_private_output, read_source_size,
 };
 
 #[test]
@@ -175,4 +175,51 @@ fn private_output_skips_leftover_directories_that_reuse_its_name() {
 
     assert!(output.path().is_dir());
     assert!(!leftovers.iter().any(|leftover| leftover == output.path()));
+}
+
+#[test]
+fn source_size_metadata_validates_bounds_and_applies_only_to_image_previews() {
+    let dir = tempfile::tempdir().expect("scratch directory");
+    let meta = dir.path().join("result.meta");
+    fs::write(&meta, b"2400 200").expect("valid source dimensions");
+
+    for operation in [
+        ParseOperation::PreviewImage,
+        ParseOperation::PreviewRaw,
+        ParseOperation::DocumentImage,
+    ] {
+        assert_eq!(
+            read_source_size(&operation, dir.path()),
+            Some((2400, 200)),
+            "{operation:?} reads source_size from result.meta"
+        );
+    }
+    for operation in [
+        ParseOperation::PreviewPdf(PdfRenderSize::new(640, 800)),
+        ParseOperation::PreviewCover(CoverFormat::Cbz),
+        ParseOperation::ThumbnailImage,
+    ] {
+        assert_eq!(
+            read_source_size(&operation, dir.path()),
+            None,
+            "{operation:?} ignores source_size metadata"
+        );
+    }
+
+    for invalid in [
+        b"0 200".as_slice(),
+        b"2400 0",
+        b"-10 200",
+        b"1000001 200",
+        b"2400 1000001",
+        b"not numbers",
+    ] {
+        fs::write(&meta, invalid).expect("invalid source dimensions");
+        assert_eq!(
+            read_source_size(&ParseOperation::PreviewImage, dir.path()),
+            None,
+            "rejects invalid source_size {:?}",
+            String::from_utf8_lossy(invalid)
+        );
+    }
 }
