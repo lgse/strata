@@ -256,7 +256,11 @@ impl FileSource for TruncatingSource {
 
 fn run_command(host: &mut Offscreen, name: &'static str) {
     host.runtime().update(move |app, tx| {
-        commands::run(app, name, On::Focus, tx);
+        assert_eq!(
+            commands::run(app, name, On::Focus, tx),
+            commands::Outcome::Ran,
+            "command {name} did not run"
+        );
     });
     idle(host);
 }
@@ -358,8 +362,15 @@ fn truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_
             assert_warning_shown(&mut host, "list-truncated", "List view");
 
             // Tab switch preserves truncated state via replay.
-            run_command(&mut host, "new-tab");
+            run_command(&mut host, "tab-new");
+            host.app().open(complete.clone());
+            shows(&mut host, &complete, "open complete folder in second tab");
+            assert!(
+                truncated_nodes(&host.tree()).is_empty(),
+                "second tab on non-truncated folder must not show warning icon"
+            );
             run_command(&mut host, "tab-next");
+            shows(&mut host, &partial, "switch back to truncated tab");
             assert_warning_shown(&mut host, "list-truncated", "List view after tab switch");
 
             // Navigating to a normal non-truncated folder hides the warning icon.
@@ -372,11 +383,7 @@ fn truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_
 
             // Re-open truncated folder, flip source to non-truncated, and verify refresh clears
             // the warning icon in List, Icons, and Columns.
-            for (cmd, key) in [
-                ("view-list", "list-truncated"),
-                ("view-icons", "icons-truncated"),
-                ("view-columns", "columns-truncated"),
-            ] {
+            for cmd in ["view-list", "view-icons", "view-columns"] {
                 partial_truncated.set(true);
                 run_command(&mut host, cmd);
                 host.app().open(complete.clone());
@@ -385,7 +392,7 @@ fn truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_
                 shows(&mut host, &partial, "open partial before reload");
                 assert!(
                     !truncated_nodes(&host.tree()).is_empty(),
-                    "{cmd}: warning icon present before reload ({key})"
+                    "{cmd}: warning icon present before reload"
                 );
 
                 partial_truncated.set(false);
