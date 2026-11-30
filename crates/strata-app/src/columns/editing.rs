@@ -28,14 +28,14 @@ impl Columns {
     pub(crate) fn begin_rename(
         &self,
         editor: &mut RenameState,
-        (depth, id): (usize, EntryId),
+        ((depth, id), name): ((usize, EntryId), &str),
         tx: &mut Tx,
     ) -> Option<Polled> {
         let scope = self.scope(depth)?;
         let column = self.listings.shown(depth)?;
         let index = column.index_of(id)?;
         let entry = column.entry(index);
-        let polled = editor.begin(&scope, id, entry.name, entry.kind, Initial::Stem);
+        let polled = editor.begin(&scope, id, name, entry.kind, Initial::Stem);
         self.state
             .column(depth)?
             .collection

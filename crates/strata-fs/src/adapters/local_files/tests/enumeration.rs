@@ -57,7 +57,59 @@ fn invalid_utf8_names_keep_their_native_bytes() {
 
     assert_eq!(entry.native_name.as_bytes(), native_name.as_bytes());
     assert_eq!(entry.location.native_path(), Some(path.as_path()));
-    assert!(!entry.display_name.is_empty());
+    assert_eq!(entry.display_name, "invalid-\u{fffd}");
+
+    directory.remove();
+}
+
+#[test]
+fn query_entry_matches_native_display_name_for_non_utf8_local_files() {
+    let directory = FixtureDir::new("non-utf8-query");
+    let native_name = OsStr::from_bytes(b"bad\xffname.txt");
+    let path = directory.path().join(native_name);
+    fs::write(&path, b"fixture").expect("the fixture file should be written");
+
+    let events = run_enumerate(directory_request(directory.location()));
+    let listed = batched_entries(&events)
+        .into_iter()
+        .next()
+        .expect("the non-UTF-8 entry should be listed");
+
+    let queried = {
+        let _serial = serial();
+        glib::MainContext::default()
+            .block_on(query_file_entry(Location::local(&path)))
+            .expect("query_file_entry should succeed for non-UTF-8 local file")
+    };
+
+    assert_eq!(listed.display_name, "bad\u{fffd}name.txt");
+    assert_eq!(queried.display_name, listed.display_name);
+    assert_eq!(queried.native_name.as_bytes(), b"bad\xffname.txt");
+    assert!(!queried.display_name.contains("invalid encoding"));
+
+    // Missing or empty native_name on a local FileInfo falls back to info.display_name().
+    for set_empty in [false, true] {
+        let fallback_info = gio::FileInfo::new();
+        if set_empty {
+            fallback_info.set_name("");
+        }
+        fallback_info.set_display_name("/");
+        fallback_info.set_file_type(gio::FileType::Directory);
+        let fallback = entry_from_info(Location::local("/"), fallback_info);
+        assert_eq!(fallback.display_name, "/");
+    }
+
+    // Virtual shortcuts keep their virtual display_name even if targeting a local path.
+    let shortcut_info = gio::FileInfo::new();
+    shortcut_info.set_name("share-alias");
+    shortcut_info.set_display_name("Documents");
+    shortcut_info.set_file_type(gio::FileType::Shortcut);
+    shortcut_info.set_attribute_string(
+        gio::FILE_ATTRIBUTE_STANDARD_TARGET_URI,
+        &gio::File::for_path(directory.path()).uri(),
+    );
+    let shortcut = entry_from_info(Location::uri("network:///share-alias"), shortcut_info);
+    assert_eq!(shortcut.display_name, "Documents");
 
     directory.remove();
 }

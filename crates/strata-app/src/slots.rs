@@ -109,7 +109,7 @@ pub(crate) struct Rows<S: 'static> {
 
 /// What the rename editor asks of the view it edits in.
 pub(crate) struct Editing<S: 'static> {
-    pub(crate) begin: fn(&mut S, At, &mut Tx) -> Option<Polled>,
+    pub(crate) begin: fn(&mut S, At, &str, &mut Tx) -> Option<Polled>,
     /// One poll of the editor against the row's listing and viewport.
     pub(crate) tick: fn(&mut S) -> Polled,
     pub(crate) hold: Option<fn(&S, bool)>,

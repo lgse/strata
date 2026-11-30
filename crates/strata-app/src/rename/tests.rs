@@ -376,6 +376,177 @@ fn local_new_item_still_allows_typed_paths() {
     );
 }
 
+#[test]
+fn duplicate_and_rename_non_utf8_local_file_without_invalid_encoding_suffix() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    hosted(
+        MODULE,
+        "duplicate_and_rename_non_utf8_local_file_without_invalid_encoding_suffix",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            let original = folder.path().join(OsStr::from_bytes(b"bad\xffname.txt"));
+            std::fs::write(&original, b"x").expect("original non-UTF-8 file");
+
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 1)
+            });
+            assert!(listed, "expected local folder to list");
+            while host.turn() {}
+
+            host.app().browser().select(0, 0);
+            while host.turn() {}
+
+            press(
+                &mut host,
+                Key::Command('d'),
+                Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            );
+            let duplicated = folder
+                .path()
+                .join(OsStr::from_bytes(b"bad\xffname (1).txt"));
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    duplicated.is_file()
+                        && host
+                            .app()
+                            .browser()
+                            .column_entry_counts(0)
+                            .is_some_and(|counts| counts.total == 2)
+                }),
+                "expected Ctrl+D to create and list the duplicated non-UTF-8 file"
+            );
+            while host.turn() {}
+
+            let duplicate_entry = host
+                .app()
+                .browser()
+                .with_column_entries(0, |entries| {
+                    entries
+                        .iter()
+                        .enumerate()
+                        .find(|(_, entry)| entry.location == Location::local(&duplicated))
+                        .map(|(index, entry)| (index, entry.clone()))
+                })
+                .flatten()
+                .expect("duplicated entry in listing");
+            assert_eq!(duplicate_entry.1.display_name, "bad\u{fffd}name (1).txt");
+
+            host.app().browser().select(0, duplicate_entry.0);
+            while host.turn() {}
+            press(&mut host, Key::Function(2), Mods::default());
+            assert!(
+                host.app().rename.state.is_open(),
+                "F2 should open inline rename on duplicated non-UTF-8 entry"
+            );
+            assert_eq!(host.app().rename.state.edit.text, "bad\u{fffd}name (1).txt");
+            assert_eq!(
+                host.app().rename.state.edit.selected(),
+                "bad\u{fffd}name (1)"
+            );
+
+            for character in "clean".chars() {
+                host.runtime().key(KeyEvent {
+                    key: Key::Text(character.to_string()),
+                    mods: Mods::default(),
+                });
+            }
+            while host.turn() {}
+            press(&mut host, Key::Enter, Mods::default());
+
+            let renamed = folder.path().join("clean.txt");
+            assert!(
+                host.run_until(PATIENCE, |_| renamed.is_file() && !duplicated.exists()),
+                "typing a clean stem should rename to clean.txt without corrupting the extension"
+            );
+        },
+    );
+}
+
+#[test]
+fn inline_rename_ignores_synthetic_display_name_for_local_entries() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    hosted(
+        MODULE,
+        "inline_rename_ignores_synthetic_display_name_for_local_entries",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            let file = folder.path().join(OsStr::from_bytes(b"bad\xffname.txt"));
+            std::fs::write(&file, b"x").expect("local non-UTF-8 file");
+
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 1)
+            });
+            assert!(listed, "expected local folder to list");
+            while host.turn() {}
+
+            let mut polluted = host
+                .app()
+                .browser()
+                .entry_at(0, 0)
+                .expect("listed local entry");
+            polluted.display_name = "bad\u{fffd}name.txt (invalid encoding)".to_owned();
+            open_new_item_editor(&mut host, polluted, Naming::Path);
+            assert_eq!(host.app().rename.state.edit.text, "bad\u{fffd}name.txt");
+            assert_eq!(host.app().rename.state.edit.selected(), "bad\u{fffd}name");
+        },
+    );
+}
+
+#[test]
+fn inline_rename_preserves_virtual_display_name_for_remote_entries() {
+    let source = RemoteFileSource::new();
+    let folder = "sftp://server/share";
+    source.mark_mounted(folder);
+    let mut virtual_entry = remote_file_entry(
+        Location::uri("sftp://server/share/doc-id-42"),
+        "Quarterly Report.txt",
+    );
+    virtual_entry.native_name = std::ffi::OsString::from("doc-id-42");
+    source.set_listing(folder, vec![virtual_entry]);
+
+    let runner_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "inline_rename_preserves_virtual_display_name_for_remote_entries",
+        move || Rc::new(runner_source),
+        move |mut host| {
+            let folder_location = Location::uri(folder);
+            host.app().open(folder_location.clone());
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app().browser().location_at(0).as_ref() == Some(&folder_location)
+                    && host
+                        .app()
+                        .browser()
+                        .column_snapshot(0)
+                        .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 1)
+            });
+            assert!(listed, "expected remote folder to list");
+            while host.turn() {}
+
+            host.app().browser().select(0, 0);
+            while host.turn() {}
+            press(&mut host, Key::Function(2), Mods::default());
+            assert!(host.app().rename.state.is_open());
+            assert_eq!(host.app().rename.state.edit.text, "Quarterly Report.txt");
+            assert_eq!(host.app().rename.state.edit.selected(), "Quarterly Report");
+        },
+    );
+}
+
 mod freshness;
 mod optimistic;
 mod reveal;
