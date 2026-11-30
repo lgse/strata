@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-06
 title: "Spring-loaded folder and sidebar navigation never triggers for external, content, or cross-window drags"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -51,3 +51,13 @@ Spring-loaded navigation (holding a drag over a folder row or sidebar place for 
 1. Expose `pub fn has_incoming_drag(&self) -> bool` on `strata_platform::dnd::Dnd` (checking `self.0.drag.borrow().is_some()`) and forward it through `Wiring::has_incoming_drag()` in `crates/strata-app/src/dnd/router.rs`.
 2. Update `current_spring_target` in `crates/strata-app/src/dnd/policy.rs:514-517` to allow `super::is_dragging(app) || app.dnd.wiring.has_incoming_drag()` (keeping `drops_blocked(app)` and `!is_drag_self_or_descendant(...)` checks intact).
 3. Add unit/integration tests verifying spring-load arming and firing for incoming external file/content offers and cross-window drags.
+
+## Resolution
+
+- Exposed `Dnd::has_incoming_drag()` and `Dnd::incoming_offer()` in `crates/strata-platform/src/dnd/window.rs` and forwarded them through `Wiring` (`crates/strata-app/src/dnd/router.rs`) and `crates/strata-app/src/dnd/mod.rs` (also preventing `ids_prune` from pruning while an incoming drag is active).
+- Updated spring-loading in `crates/strata-app/src/dnd/policy.rs` (`current_spring_target`, `sidebar_spring_target`, `view_spring_target`, `is_drag_self_or_descendant`, and `poll_spring`) to:
+  - Arm and fire spring-loaded navigation for incoming external file, content (image/text/web URL), and cross-window drags in addition to same-window drags, while keeping `drops_blocked` (open modal / sidebar reorder) and Trash/non-native guards intact.
+  - Reject spring-loading on sidebar rows for unsupported MIME types and non-copy/move offers while preserving same-parent no-op file drag spring-loading.
+  - Enforce the self-or-descendant guard for cross-window (`offer.local`) and external (peeked `text/uri-list`) drags as well as same-window drags.
+  - Track the active drag serial in `Spring` so back-to-back drags never reuse an earlier drag's timer or fired state.
+- Added behavioral tests in `crates/strata-platform/src/dnd/window/tests.rs` and `crates/strata-app/src/dnd/tests.rs`.

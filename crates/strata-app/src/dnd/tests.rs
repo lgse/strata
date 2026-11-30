@@ -915,3 +915,518 @@ fn wiring_repick_keeps_in_window_working() {
         },
     );
 }
+
+struct RunningDragGuard;
+
+impl RunningDragGuard {
+    fn set(payload: DragPayload) -> Self {
+        super::adapter::set_running(Some(payload));
+        Self
+    }
+}
+
+impl Drop for RunningDragGuard {
+    fn drop(&mut self) {
+        super::adapter::set_running(None);
+    }
+}
+
+fn bind_windowed(host: &mut Offscreen) -> P1Dnd<crate::App> {
+    let p1 = P1Dnd::new();
+    let bind_p1 = p1.clone();
+    host.runtime().update(move |app, _| {
+        super::bind(app, bind_p1);
+    });
+    idle(host);
+    p1
+}
+
+fn enter_incoming(host: &mut Offscreen, p1: &P1Dnd<crate::App>, offer: P1Offer, at: (f32, f32)) {
+    let p1 = p1.clone();
+    host.runtime().update(move |app, tx| {
+        let _ = p1.enter_for_test(offer, at, app, tx);
+    });
+    host.turn();
+}
+
+fn leave_incoming(host: &mut Offscreen, p1: &P1Dnd<crate::App>) {
+    let p1 = p1.clone();
+    host.runtime().update(move |app, tx| {
+        p1.leave_for_test(app, tx);
+    });
+    host.turn();
+    idle(host);
+}
+
+fn dwell(host: &mut Offscreen, secs: f64) {
+    host.runtime().frame(secs);
+    host.turn();
+}
+
+fn external_file_offer(path: &Path, actions: P1Actions, serial: u64) -> P1Offer {
+    let uri = file_uri(path);
+    let mut offer = P1Offer::for_test(vec![URI_LIST.to_owned()], actions, Some(Mods::default()));
+    offer.serial = serial;
+    offer.peeked.push((
+        URI_LIST.to_owned(),
+        super::adapter::encode_uri_list(std::slice::from_ref(&uri)),
+    ));
+    offer
+}
+
+fn wait_active_location(host: &mut Offscreen, expected: &Location, why: &str) {
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().browser().active_location().as_ref() == Some(expected)
+        }),
+        "{why}; active = {:?}",
+        host.app().browser().active_location()
+    );
+    idle(host);
+}
+
+fn show_view(host: &mut Offscreen, id: &'static str) {
+    host.runtime().update(move |app, tx| {
+        if shell::shown_view(app).is_none_or(|v| !(v.shows)(id)) {
+            assert!(shell::show_view(app, id, tx), "show view `{id}`");
+        }
+    });
+    idle(host);
+}
+
+#[test]
+fn external_file_drag_spring_opens_folders_in_all_views_and_sidebar_and_leave_cancels() {
+    hosted(
+        MODULE,
+        "external_file_drag_spring_opens_folders_in_all_views_and_sidebar_and_leave_cancels",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let root_loc = Location::local(root);
+            let archive_loc = Location::local(root.join("archive"));
+            let p1 = bind_windowed(&mut host);
+            open_listed(&mut host, root);
+
+            let outside = tempfile::tempdir().expect("outside dir");
+            let external = outside.path().join("note.txt");
+            std::fs::write(&external, "hello").expect("external file");
+
+            // Leaving before the 750 ms spring delay must cancel the timer immediately.
+            let archive_pos = label_centre(&mut host, "archive");
+            enter_incoming(
+                &mut host,
+                &p1,
+                external_file_offer(&external, P1Actions::COPY | P1Actions::MOVE, 10),
+                archive_pos,
+            );
+            assert!(!super::is_dragging(host.app()));
+            assert!(super::has_incoming_drag(host.app()));
+            dwell(&mut host, 0.4);
+            leave_incoming(&mut host, &p1);
+            assert!(!super::has_incoming_drag(host.app()));
+            dwell(&mut host, 0.9);
+            idle(&mut host);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(root_loc.clone()),
+                "leaving before 750 ms must disarm spring-loading"
+            );
+
+            // External file drag spring-opens a folder row in Columns, List, and Icons views.
+            for (idx, view) in ["columns", "list", "icons"].into_iter().enumerate() {
+                show_view(&mut host, view);
+                open_listed(&mut host, root);
+                let target = label_centre(&mut host, "archive");
+                enter_incoming(
+                    &mut host,
+                    &p1,
+                    external_file_offer(
+                        &external,
+                        P1Actions::COPY | P1Actions::MOVE,
+                        20 + idx as u64,
+                    ),
+                    target,
+                );
+                dwell(&mut host, 0.9);
+                wait_active_location(
+                    &mut host,
+                    &archive_loc,
+                    &format!("external file drag must spring-open folder row in {view} view"),
+                );
+                leave_incoming(&mut host, &p1);
+            }
+
+            // External file drag spring-opens a sidebar place (Home).
+            show_view(&mut host, "columns");
+            open_listed(&mut host, root);
+            let home_loc = host
+                .app()
+                .sidebar
+                .item_location(&ItemId::Place("home".to_owned()))
+                .cloned()
+                .expect("Home sidebar place");
+            let home_pos = label_centre(&mut host, "Home");
+            enter_incoming(
+                &mut host,
+                &p1,
+                external_file_offer(&external, P1Actions::COPY | P1Actions::MOVE, 30),
+                home_pos,
+            );
+            dwell(&mut host, 0.9);
+            wait_active_location(
+                &mut host,
+                &home_loc,
+                "external file drag must spring-open sidebar place",
+            );
+            leave_incoming(&mut host, &p1);
+        },
+    );
+}
+
+#[test]
+fn external_content_drags_spring_open_folder_row_and_sidebar_item() {
+    hosted(
+        MODULE,
+        "external_content_drags_spring_open_folder_row_and_sidebar_item",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let archive_loc = Location::local(root.join("archive"));
+            let p1 = bind_windowed(&mut host);
+            open_listed(&mut host, root);
+            let home_loc = host
+                .app()
+                .sidebar
+                .item_location(&ItemId::Place("home".to_owned()))
+                .cloned()
+                .expect("Home sidebar place");
+
+            let web_url = "https://example.com/photo.png".to_owned();
+            let mut url_offer = P1Offer::for_test(
+                vec![URI_LIST.to_owned()],
+                P1Actions::COPY,
+                Some(Mods::default()),
+            );
+            url_offer.peeked.push((
+                URI_LIST.to_owned(),
+                super::adapter::encode_uri_list(std::slice::from_ref(&web_url)),
+            ));
+
+            let cases = [
+                (
+                    "image/png",
+                    P1Offer::for_test(
+                        vec!["image/png".to_owned()],
+                        P1Actions::COPY,
+                        Some(Mods::default()),
+                    ),
+                ),
+                (
+                    "text/plain",
+                    P1Offer::for_test(
+                        vec!["text/plain".to_owned()],
+                        P1Actions::COPY,
+                        Some(Mods::default()),
+                    ),
+                ),
+                ("web URL", url_offer),
+            ];
+
+            for (idx, (label, mut offer)) in cases.into_iter().enumerate() {
+                open_listed(&mut host, root);
+                offer.serial = 100 + idx as u64 * 2;
+                let archive_pos = label_centre(&mut host, "archive");
+                enter_incoming(&mut host, &p1, offer.clone(), archive_pos);
+                dwell(&mut host, 0.9);
+                wait_active_location(
+                    &mut host,
+                    &archive_loc,
+                    &format!("external {label} drag must spring-open folder row"),
+                );
+                leave_incoming(&mut host, &p1);
+
+                open_listed(&mut host, root);
+                offer.serial = 101 + idx as u64 * 2;
+                let home_pos = label_centre(&mut host, "Home");
+                enter_incoming(&mut host, &p1, offer, home_pos);
+                dwell(&mut host, 0.9);
+                wait_active_location(
+                    &mut host,
+                    &home_loc,
+                    &format!("external {label} drag must spring-open sidebar place"),
+                );
+                leave_incoming(&mut host, &p1);
+            }
+        },
+    );
+}
+
+#[test]
+fn cross_window_drag_springs_folders_and_sidebar_while_blocking_self_or_descendant() {
+    hosted(
+        MODULE,
+        "cross_window_drag_springs_folders_and_sidebar_while_blocking_self_or_descendant",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let root_loc = Location::local(root);
+            let archive_path = root.join("archive");
+            let archive_loc = Location::local(&archive_path);
+            let p1 = bind_windowed(&mut host);
+            open_listed(&mut host, root);
+
+            let home_loc = host
+                .app()
+                .sidebar
+                .item_location(&ItemId::Place("home".to_owned()))
+                .cloned()
+                .expect("Home sidebar place");
+            let home_path = home_loc
+                .native_path()
+                .expect("Home native path")
+                .to_path_buf();
+
+            let local_offer = |serial| {
+                let mut offer = P1Offer::for_test(
+                    vec![URI_LIST.to_owned()],
+                    P1Actions::COPY | P1Actions::MOVE,
+                    Some(Mods::default()),
+                );
+                offer.local = true;
+                offer.serial = serial;
+                offer
+            };
+
+            // 1. Cross-window file drag from Window 1 spring-opens a folder row in Window 2.
+            {
+                let todo_uri = file_uri(&root.join("todo.txt"));
+                let _guard =
+                    RunningDragGuard::set(DragPayload::new(vec![EntryId::new(1)], vec![todo_uri]));
+                let archive_pos = label_centre(&mut host, "archive");
+                enter_incoming(&mut host, &p1, local_offer(200), archive_pos);
+                assert!(!super::is_dragging(host.app()));
+                assert!(super::has_incoming_drag(host.app()));
+                dwell(&mut host, 0.9);
+                wait_active_location(
+                    &mut host,
+                    &archive_loc,
+                    "cross-window drag must spring-open a hovered folder row",
+                );
+                leave_incoming(&mut host, &p1);
+            }
+
+            // 2. Cross-window same-parent no-op drag (file inside Home hovered over Home in
+            //    sidebar) still spring-opens Home so the user can drop into its children.
+            {
+                open_listed(&mut host, root);
+                let home_file = home_path.join("in-home.txt");
+                std::fs::write(&home_file, "x").expect("home file");
+                let _guard = RunningDragGuard::set(DragPayload::new(
+                    vec![EntryId::new(2)],
+                    vec![file_uri(&home_file)],
+                ));
+                let home_pos = label_centre(&mut host, "Home");
+                enter_incoming(&mut host, &p1, local_offer(201), home_pos);
+                assert_eq!(
+                    host.app().sidebar.drop_over(),
+                    Some(&(
+                        SidebarDropSite::Item(ItemId::Place("home".to_owned())),
+                        DropHover::Rejecting,
+                    )),
+                    "same-parent sidebar hover rejects the direct drop"
+                );
+                dwell(&mut host, 0.9);
+                wait_active_location(
+                    &mut host,
+                    &home_loc,
+                    "cross-window same-parent no-op drag must still spring-open sidebar folder",
+                );
+                leave_incoming(&mut host, &p1);
+            }
+
+            // 3. Cross-window self-or-descendant drag: dragging Home (or its parent) over Home
+            //    in Window 2's sidebar must NOT spring-open Home.
+            for (idx, dragged) in [
+                home_path.clone(),
+                home_path.parent().expect("home parent").to_path_buf(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                open_listed(&mut host, root);
+                let _guard = RunningDragGuard::set(DragPayload::new(
+                    vec![EntryId::new(3 + idx as u64)],
+                    vec![file_uri(&dragged)],
+                ));
+                let home_pos = label_centre(&mut host, "Home");
+                enter_incoming(&mut host, &p1, local_offer(210 + idx as u64), home_pos);
+                dwell(&mut host, 0.9);
+                idle(&mut host);
+                assert_eq!(
+                    host.app().browser().active_location(),
+                    Some(root_loc.clone()),
+                    "cross-window drag of self or ancestor must not spring-open sidebar target"
+                );
+                leave_incoming(&mut host, &p1);
+            }
+
+            // 4. Cross-window drag of `archive` over `archive` row must NOT spring-open it.
+            {
+                open_listed(&mut host, root);
+                let _guard = RunningDragGuard::set(DragPayload::new(
+                    vec![EntryId::new(9)],
+                    vec![file_uri(&archive_path)],
+                ));
+                let archive_pos = label_centre(&mut host, "archive");
+                enter_incoming(&mut host, &p1, local_offer(220), archive_pos);
+                dwell(&mut host, 0.9);
+                idle(&mut host);
+                assert_eq!(
+                    host.app().browser().active_location(),
+                    Some(root_loc),
+                    "cross-window drag of a folder over itself must not spring-open it"
+                );
+                leave_incoming(&mut host, &p1);
+            }
+        },
+    );
+}
+
+#[test]
+fn non_springable_targets_and_refused_external_offers_do_not_spring_open() {
+    hosted(
+        MODULE,
+        "non_springable_targets_and_refused_external_offers_do_not_spring_open",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let root_loc = Location::local(root);
+            let p1 = bind_windowed(&mut host);
+            open_listed(&mut host, root);
+
+            let outside = tempfile::tempdir().expect("outside dir");
+            let external = outside.path().join("note.txt");
+            std::fs::write(&external, "hello").expect("external file");
+
+            let home_path = host
+                .app()
+                .sidebar
+                .item_location(&ItemId::Place("home".to_owned()))
+                .and_then(|loc| loc.native_path())
+                .expect("Home native path")
+                .to_path_buf();
+
+            let archive_pos = label_centre(&mut host, "archive");
+            let home_pos = label_centre(&mut host, "Home");
+            let trash_pos = label_centre(&mut host, "Trash");
+
+            // 1. Trash in sidebar never spring-opens.
+            enter_incoming(
+                &mut host,
+                &p1,
+                external_file_offer(&external, P1Actions::COPY | P1Actions::MOVE, 300),
+                trash_pos,
+            );
+            dwell(&mut host, 0.9);
+            idle(&mut host);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(root_loc.clone()),
+                "Trash must never spring-open on external drag"
+            );
+            leave_incoming(&mut host, &p1);
+
+            // 2. Unsupported MIME type never spring-opens folder rows or sidebar items.
+            let mut unsupported = P1Offer::for_test(
+                vec!["application/x-strata-unsupported".to_owned()],
+                P1Actions::COPY,
+                Some(Mods::default()),
+            );
+            for (idx, (name, pos)) in [("folder row", archive_pos), ("sidebar Home", home_pos)]
+                .into_iter()
+                .enumerate()
+            {
+                unsupported.serial = 310 + idx as u64;
+                enter_incoming(&mut host, &p1, unsupported.clone(), pos);
+                dwell(&mut host, 0.9);
+                idle(&mut host);
+                assert_eq!(
+                    host.app().browser().active_location(),
+                    Some(root_loc.clone()),
+                    "unsupported MIME offer over {name} must not spring-open"
+                );
+                leave_incoming(&mut host, &p1);
+            }
+
+            // 3. File offers with empty or link-only actions never spring-open.
+            for (idx, actions) in [P1Actions::NONE, P1Actions::LINK].into_iter().enumerate() {
+                for (target_idx, (name, pos)) in
+                    [("folder row", archive_pos), ("sidebar Home", home_pos)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let serial = 320 + idx as u64 * 2 + target_idx as u64;
+                    enter_incoming(
+                        &mut host,
+                        &p1,
+                        external_file_offer(&external, actions, serial),
+                        pos,
+                    );
+                    dwell(&mut host, 0.9);
+                    idle(&mut host);
+                    assert_eq!(
+                        host.app().browser().active_location(),
+                        Some(root_loc.clone()),
+                        "file offer with {actions:?} over {name} must not spring-open"
+                    );
+                    leave_incoming(&mut host, &p1);
+                }
+            }
+
+            // 4. External file drag of Home itself (via peeked URI_LIST) must not spring-open Home.
+            enter_incoming(
+                &mut host,
+                &p1,
+                external_file_offer(&home_path, P1Actions::COPY | P1Actions::MOVE, 330),
+                home_pos,
+            );
+            dwell(&mut host, 0.9);
+            idle(&mut host);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(root_loc.clone()),
+                "external drag of Home over sidebar Home must not spring-open"
+            );
+            leave_incoming(&mut host, &p1);
+
+            // 5. An open modal blocks spring-loading for external drags.
+            host.runtime().update(|app, _| {
+                error_dialog::show(app, DialogError::new("Blocked", "modal active"));
+            });
+            host.turn();
+            for (idx, (name, pos)) in [("folder row", archive_pos), ("sidebar Home", home_pos)]
+                .into_iter()
+                .enumerate()
+            {
+                enter_incoming(
+                    &mut host,
+                    &p1,
+                    external_file_offer(
+                        &external,
+                        P1Actions::COPY | P1Actions::MOVE,
+                        340 + idx as u64,
+                    ),
+                    pos,
+                );
+                dwell(&mut host, 0.9);
+                idle(&mut host);
+                assert_eq!(
+                    host.app().browser().active_location(),
+                    Some(root_loc.clone()),
+                    "open modal must block external drag spring-loading over {name}"
+                );
+                leave_incoming(&mut host, &p1);
+            }
+        },
+    );
+}

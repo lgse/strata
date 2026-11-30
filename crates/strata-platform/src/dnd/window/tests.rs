@@ -743,3 +743,57 @@ fn repick_reevaluates_active_drag_without_pointer_motion() {
         Some(&("dynamic", Hover::Rejecting, None))
     );
 }
+
+#[test]
+fn incoming_drag_state_tracks_enter_peek_leave_and_drop() {
+    let (mut rt, jobs) = peek_runtime();
+    let (tx, ty) = rt.find("trash").expect("trash zone");
+    assert!(!rt.state.dnd.has_incoming_drag());
+    assert!(rt.state.dnd.incoming_offer().is_none());
+
+    let uri_bytes = b"file:///tmp/demo.txt\r\n";
+    let (port, _, _, _) = MockPort::with_read(false, uri_bytes);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(tx),
+            y: f64::from(ty),
+            mods: None,
+        },
+    );
+    assert!(rt.state.dnd.has_incoming_drag());
+    let first_offer = rt.state.dnd.incoming_offer().expect("incoming offer");
+    assert_eq!(first_offer.mimes, vec!["text/uri-list"]);
+    assert_eq!(first_offer.actions, Actions::COPY | Actions::MOVE);
+
+    drain_peek_jobs(&mut rt, &jobs);
+    let peeked_offer = rt.state.dnd.incoming_offer().expect("peeked offer");
+    assert_eq!(peeked_offer.peeked("text/uri-list"), Some(&uri_bytes[..]));
+
+    route_peek_in(&mut rt, InEvent::Leave);
+    assert!(!rt.state.dnd.has_incoming_drag());
+    assert!(rt.state.dnd.incoming_offer().is_none());
+
+    let (port, _, _, _) = MockPort::with_read(false, uri_bytes);
+    route_peek_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["image/png".to_owned()],
+            actions: Actions::COPY,
+            x: f64::from(tx),
+            y: f64::from(ty),
+            mods: None,
+        },
+    );
+    let second_offer = rt.state.dnd.incoming_offer().expect("second offer");
+    assert_eq!(second_offer.mimes, vec!["image/png"]);
+    assert_eq!(second_offer.actions, Actions::COPY);
+
+    route_peek_in(&mut rt, InEvent::Drop);
+    assert!(!rt.state.dnd.has_incoming_drag());
+    assert!(rt.state.dnd.incoming_offer().is_none());
+}
