@@ -168,6 +168,26 @@ pub(super) fn close_other_windows(except_id: u64) {
     crate::host::queues::wake_pending();
 }
 
+/// Every live [`Browser`] across all open windows and tabs in the process.
+pub(crate) fn all_browsers() -> Vec<Rc<Browser>> {
+    OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        let mut browsers = Vec::new();
+        for window in open.iter_mut() {
+            window.browsers.retain(|held| held.strong_count() > 0);
+            for held in &window.browsers {
+                if let Some(browser) = held.upgrade()
+                    && !browsers.iter().any(|known| Rc::ptr_eq(known, &browser))
+                {
+                    browsers.push(browser);
+                }
+            }
+        }
+        browsers
+    })
+}
+
 pub(super) fn begin_restart() -> bool {
     RESTART_IN_FLIGHT.with(|flag| !flag.replace(true))
 }
@@ -175,3 +195,6 @@ pub(super) fn begin_restart() -> bool {
 pub(super) fn cancel_restart() {
     RESTART_IN_FLIGHT.with(|flag| flag.set(false));
 }
+
+#[cfg(test)]
+mod tests;

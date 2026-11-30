@@ -128,7 +128,6 @@ struct PendingRelease {
 struct WatchEntry {
     window_id: u64,
     window_later: WeakLater<App>,
-    browser: Weak<Browser>,
 }
 
 /// RAII guard for an in-flight network share disconnect.
@@ -155,7 +154,7 @@ thread_local! {
     static NEXT_WATCH: Cell<u64> = const { Cell::new(1) };
 }
 
-/// Held by each started sidebar so releases can leave every tab and window and refresh them.
+/// Held by each started sidebar so releases can refresh every window's device list.
 pub(super) struct SidebarWatch {
     id: u64,
     _entry: Rc<WatchEntry>,
@@ -176,7 +175,6 @@ pub(super) fn register_sidebar(app: &App) -> SidebarWatch {
     let entry = Rc::new(WatchEntry {
         window_id: shell::window_id(app),
         window_later: shell::window_later(app).downgrade(),
-        browser: Rc::downgrade(&app.browser),
     });
     WATCHES.with(|watches| watches.borrow_mut().push((id, Rc::downgrade(&entry))));
     SidebarWatch { id, _entry: entry }
@@ -723,12 +721,17 @@ struct LeftBrowser {
 impl WayBack {
     /// Returns each browser to where it was, unless the user navigated it since.
     pub(super) fn restore(&self) {
+        let mut restored = false;
         for left in &self.left {
             if let Some(browser) = left.browser.upgrade()
                 && browser.active_location() == left.left_at
             {
                 browser.navigate(left.previous.clone());
+                restored = true;
             }
+        }
+        if restored {
+            crate::host::queues::wake_pending();
         }
     }
 }
@@ -743,6 +746,7 @@ pub(super) fn leave_device_across_all(
     let home = Location::local(crate::launch::home_directory());
     let active_browser = Rc::clone(&app.browser);
     let mut left = Vec::new();
+    let mut moved_other = false;
     for browser in browsers.drain(..) {
         let Some(previous) = browser.active_location() else {
             continue;
@@ -758,6 +762,7 @@ pub(super) fn leave_device_across_all(
             }
         } else {
             browser.navigate(home.clone());
+            moved_other = true;
         }
         let left_at = browser.active_location();
         if left_at.as_ref() != Some(&previous) {
@@ -768,10 +773,13 @@ pub(super) fn leave_device_across_all(
             });
         }
     }
+    if moved_other {
+        crate::host::queues::wake_pending();
+    }
     WayBack { left }
 }
 
-fn collect_all_browsers(app: &App) -> Vec<Rc<Browser>> {
+pub(super) fn collect_all_browsers(app: &App) -> Vec<Rc<Browser>> {
     let mut browsers: Vec<Rc<Browser>> = Vec::new();
     let mut push = |browser: Rc<Browser>| {
         if !browsers.iter().any(|known| Rc::ptr_eq(known, &browser)) {
@@ -784,13 +792,9 @@ fn collect_all_browsers(app: &App) -> Vec<Rc<Browser>> {
             push(Rc::clone(browser));
         }
     }
-    WATCHES.with(|watches| {
-        for entry in watches.borrow().iter().filter_map(|(_, e)| e.upgrade()) {
-            if let Some(browser) = entry.browser.upgrade() {
-                push(browser);
-            }
-        }
-    });
+    for browser in shell::all_browsers() {
+        push(browser);
+    }
     browsers
 }
 
