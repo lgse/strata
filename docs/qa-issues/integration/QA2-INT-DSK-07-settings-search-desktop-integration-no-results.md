@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-07
 title: "Searching Settings for `\"desktop integration\"` returns zero results"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass2
@@ -68,3 +68,8 @@ Typing `"desktop integration"` into Settings search returns `"No settings match 
 
 - Add `"desktop integration"` (and `"reveal in file manager omarchy"` if helpful) to the keywords of `row!("desktop", ...)` in `crates/strata-app/src/settings_dialog/search_index.rs:265-271` (and consider indexing localized section titles automatically across all Settings groups so searching any visible section heading always matches its rows).
 - Add a unit test in `crates/strata-app/src/settings_dialog/` searching `"desktop integration"` with `udiskie_available = false` and asserting the `"desktop"` (`"System file manager"`) row is returned.
+
+## Resolution
+
+- Indexed every Settings section's English and localized heading text as row keywords in `crates/strata-app/src/settings_dialog/search_index.rs` (backed by a `section_heading` lookup verified against `controls::heading_with_top`), so searching `"desktop integration"` or any localized visible section heading (e.g., French `"Intégration au bureau"`, German `"Desktop-Integration"`, Japanese `"デスクトップ統合"`) matches General → **System file manager** (`"desktop"`) even when `udiskie` is unavailable.
+- Added behavioral regression tests in `crates/strata-app/src/settings_dialog/search_index/tests.rs` verifying English and localized searches with `udiskie = false`, Enter/jump navigation to `("general", Some("desktop"))`, and section-heading ranking against keyboard shortcuts.

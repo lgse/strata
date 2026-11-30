@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use strata_components::controls::settings_search::{IndexPage, IndexRow, SearchIndex};
-use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::updater_enabled,
     keys::{
@@ -551,16 +550,55 @@ const TARGETS: &[TargetDef] = &[
     ),
 ];
 
+pub(super) fn section_heading(section: &str) -> Option<&'static str> {
+    match section {
+        "language-units" => Some("LANGUAGE & UNITS"),
+        "browsing" => Some("BROWSING"),
+        "search" => Some("SEARCH & FILTERING"),
+        "sidebar" => Some("SIDEBAR"),
+        "opening" => Some("OPENING ITEMS"),
+        "transfers" => Some("FILE TRANSFERS"),
+        "date-time" => Some("DATE & TIME"),
+        "performance" => Some("PERFORMANCE"),
+        "window-buttons" => Some("WINDOW BUTTONS"),
+        "desktop-integration" => Some("DESKTOP INTEGRATION"),
+        "startup" => Some("STARTUP"),
+        "theme-source" => Some("THEME"),
+        "text-group" => Some("TEXT"),
+        "shape" => Some("SHAPE"),
+        "scrollbars" => Some("SCROLLBARS"),
+        "file-icons" => Some("FILE ICONS"),
+        "effects" => Some("EFFECTS"),
+        "transparency" => Some("TRANSPARENCY"),
+        "motion-group" => Some("MOTION"),
+        "actions-group" => Some("CUSTOM ACTIONS"),
+        "updates-status" => Some("STATUS"),
+        "updates-preferences" => Some("PREFERENCES"),
+        "updates-notes" => Some("RELEASE NOTES"),
+        "about-build" => Some("BUILD"),
+        "about-links" => Some("LINKS"),
+        _ => None,
+    }
+}
+
 pub(super) fn translated(message: &str) -> String {
     let locale = rust_i18n::locale();
+    translated_in(&locale, message)
+}
+
+fn translated_in(locale: &str, message: &str) -> String {
     rust_i18n::t!(
         message,
-        locale = &*locale,
-        reference_keys = label_in(&locale, &One(REFERENCE.alternate(0).shown())),
-        sidebar_focus_keys = label_in(&locale, &One(SIDEBAR_FOCUS.shown())),
-        tenxer_mode_keys = label_in(&locale, &One(TENXER_MODE.shown()))
+        locale = locale,
+        reference_keys = label_in(locale, &One(REFERENCE.alternate(0).shown())),
+        sidebar_focus_keys = label_in(locale, &One(SIDEBAR_FOCUS.shown())),
+        tenxer_mode_keys = label_in(locale, &One(TENXER_MODE.shown()))
     )
     .into_owned()
+}
+
+fn translate_plain(locale: &str, message: &str) -> String {
+    rust_i18n::t!(message, locale = locale).into_owned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -629,38 +667,48 @@ pub(super) fn build_index(
     keymap: &Keymap,
     catalog: Option<&ActionCatalog>,
 ) -> SearchIndex {
-    let settings_words = format!("settings {}", tr("Settings"));
+    let locale = rust_i18n::locale();
+    build_index_in(&locale, revision, avail, keymap, catalog)
+}
+
+fn build_index_in(
+    locale: &str,
+    revision: u64,
+    avail: Availability,
+    keymap: &Keymap,
+    catalog: Option<&ActionCatalog>,
+) -> SearchIndex {
+    let settings_words = format!("settings {}", translate_plain(locale, "Settings"));
     let mut pages = vec![
-        IndexPage::new("general", tr("General")).keywords(&settings_words),
-        IndexPage::new("theme", tr("Appearance")).keywords(&settings_words),
-        IndexPage::new("actions", tr("Actions")).keywords(&settings_words),
-        IndexPage::new("keyboard", tr("Keyboard")).keywords(&settings_words),
-        IndexPage::new("integrations", tr("Integrations")).keywords(&settings_words),
+        IndexPage::new("general", translate_plain(locale, "General")).keywords(&settings_words),
+        IndexPage::new("theme", translate_plain(locale, "Appearance")).keywords(&settings_words),
+        IndexPage::new("actions", translate_plain(locale, "Actions")).keywords(&settings_words),
+        IndexPage::new("keyboard", translate_plain(locale, "Keyboard")).keywords(&settings_words),
+        IndexPage::new("integrations", translate_plain(locale, "Integrations"))
+            .keywords(&settings_words),
     ];
     if updater_enabled() {
-        pages.push(IndexPage::new("updates", tr("Updates")).keywords(&settings_words));
+        pages.push(
+            IndexPage::new("updates", translate_plain(locale, "Updates")).keywords(&settings_words),
+        );
     }
-    pages.push(IndexPage::new("diagnostics", tr("Diagnostics")).keywords(&settings_words));
-    pages.push(IndexPage::new("about", tr("About")).keywords(&settings_words));
+    pages.push(
+        IndexPage::new("diagnostics", translate_plain(locale, "Diagnostics"))
+            .keywords(&settings_words),
+    );
+    pages.push(IndexPage::new("about", translate_plain(locale, "About")).keywords(&settings_words));
 
     let mut rows = Vec::new();
     for target in TARGETS {
         if !target_available(target, &avail) {
             continue;
         }
-        let shown = translated(target.title);
-        let english = rust_i18n::t!(
-            target.title,
-            locale = "en",
-            reference_keys = label_in("en", &One(REFERENCE.alternate(0).shown())),
-            sidebar_focus_keys = label_in("en", &One(SIDEBAR_FOCUS.shown())),
-            tenxer_mode_keys = label_in("en", &One(TENXER_MODE.shown()))
-        )
-        .into_owned();
+        let shown = translated_in(locale, target.title);
+        let english = translated_in("en", target.title);
         let mut entry =
             IndexRow::new(target.id, target.page, shown.clone()).keywords(target.aliases);
         let keyword_key = format!("settings_keywords.{}", target.id);
-        let localized_keywords = tr(&keyword_key);
+        let localized_keywords = translate_plain(locale, &keyword_key);
         if localized_keywords != keyword_key && localized_keywords != target.aliases {
             entry = entry.keywords(localized_keywords);
         }
@@ -669,6 +717,13 @@ pub(super) fn build_index(
         }
         if let Some(sec) = target.section {
             entry = entry.section(sec);
+            if let Some(heading) = section_heading(sec) {
+                entry = entry.keywords(heading);
+                let localized_heading = translate_plain(locale, heading);
+                if localized_heading != heading {
+                    entry = entry.keywords(localized_heading);
+                }
+            }
         }
         rows.push(entry);
     }

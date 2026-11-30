@@ -203,6 +203,11 @@ fn heading_with_top(
     heading: &str,
     top_pad: f32,
 ) -> Option<El> {
+    debug_assert_eq!(
+        super::search_index::section_heading(section_key),
+        Some(heading),
+        "section heading {section_key:?} must stay in sync with search_index::section_heading"
+    );
     if !ctx.search.shows_section(ctx.app, section_key) {
         return None;
     }
