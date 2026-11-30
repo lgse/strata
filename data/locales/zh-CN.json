@@ -727,6 +727,7 @@
   "Remote preview transfer failed": "远程预览传输失败",
   "Remove": "移除",
   "Remove exclusion": "移除排除项",
+  "Remove from Recent": "从“最近使用”中移除",
   "Remove writable metadata from photos in place, keeping each original in a new private backup folder.": "直接移除照片中可写入的元数据，并将原图保留在新建的私有备份文件夹中。",
   "Removed before starting": "已在开始前移除",
   "Removed the Strata encrypted-volume unlock integration.": "已移除 Strata 的加密卷解锁集成。",

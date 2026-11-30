@@ -101,11 +101,54 @@ fn home_directory() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-fn recent_available() -> bool {
+const GNOME_PRIVACY_SCHEMA: &str = "org.gnome.desktop.privacy";
+const REMEMBER_RECENT_FILES_KEY: &str = "remember-recent-files";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct RecentAvailability {
+    pub(super) platform_tracking_enabled: bool,
+    pub(super) runtime_backend_supported: bool,
+}
+
+impl RecentAvailability {
+    pub(super) fn from_runtime() -> Self {
+        Self {
+            platform_tracking_enabled: recent_tracking_enabled(),
+            runtime_backend_supported: recent_backend_supported(),
+        }
+    }
+
+    pub(super) fn is_available(self) -> bool {
+        self.platform_tracking_enabled && self.runtime_backend_supported
+    }
+}
+
+fn recent_tracking_enabled() -> bool {
+    recent_tracking_enabled_in(gio::SettingsSchemaSource::default().as_ref(), None)
+}
+
+pub(super) fn recent_tracking_enabled_in(
+    source: Option<&gio::SettingsSchemaSource>,
+    backend: Option<&gio::SettingsBackend>,
+) -> bool {
+    let Some(schema) = source
+        .and_then(|source| source.lookup(GNOME_PRIVACY_SCHEMA, true))
+        .filter(|schema| schema.has_key(REMEMBER_RECENT_FILES_KEY))
+    else {
+        return true;
+    };
+    gio::Settings::new_full(&schema, backend, None).boolean(REMEMBER_RECENT_FILES_KEY)
+}
+
+fn recent_backend_supported() -> bool {
     gio::Vfs::default()
         .supported_uri_schemes()
         .iter()
         .any(|scheme| scheme.as_str().eq_ignore_ascii_case("recent"))
+}
+
+fn recent_available() -> bool {
+    RecentAvailability::from_runtime().is_available()
 }
 
 pub(super) fn resolve_place_order(persisted: &[String]) -> Vec<&'static str> {
