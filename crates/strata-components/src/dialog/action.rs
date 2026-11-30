@@ -81,19 +81,20 @@ impl<S: 'static> Action<S> {
     }
 }
 
-fn autofocus_button(el: El, key: &str, show_ring: bool) -> El {
+fn autofocus_button<S: 'static>(el: El, key: &str, show_ring: bool) -> El {
     let el = el.autofocus();
     if !show_ring {
         return el;
     }
     let key = key.to_owned();
     // Modal autofocus inherits pointer modality when opened via shortcuts such as
-    // Shift+Delete or async prompts; promote focus_visible on focus entry so the
-    // button's ring/halo renders on the initial frame.
-    el.on_focus_change_any(move |focused, tx| {
-        tx.live_only();
-        if focused && !tx.focus_visible() {
+    // Shift+Delete or async prompts; promote focus_visible once on mount so the
+    // button's ring/halo renders on the initial frame without firing on later clicks.
+    el.on_mount(move |_: &mut S, tx: &mut Tx| {
+        if tx.focused() == Some(key.as_str()) && !tx.focus_visible() {
             tx.focus(key.clone(), true);
+        } else {
+            tx.live_only();
         }
     })
 }
@@ -422,7 +423,7 @@ impl<S: 'static> StrataDialog<S> {
         for (i, (action, variant, ring)) in footer.iter().enumerate() {
             let mut b = action.button(look, *variant, *ring);
             if initial.as_deref() == Some(action.key.as_str()) {
-                b = autofocus_button(b, &action.key, show_initial_ring);
+                b = autofocus_button::<S>(b, &action.key, show_initial_ring);
             }
             if self.default_button && has_primary && i + 1 == footer.len() {
                 // Return presses it from a single-line field or with nothing focused.
@@ -506,7 +507,7 @@ impl<S: 'static> StrataDialog<S> {
             .focus_ring(FOCUS_RING_WIDTH, 0.0, accent_ring.alpha(FOCUS_RING_ALPHA))
             .pin(None, Some(space.lg), Some(space.lg), None);
         if self.initial == Focus::Close {
-            close = autofocus_button(close, &close_key, show_initial_ring);
+            close = autofocus_button::<S>(close, &close_key, show_initial_ring);
         }
 
         let mut shell = self
