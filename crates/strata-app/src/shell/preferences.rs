@@ -194,6 +194,7 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
     follow_look_tx(app, tx);
     sync_live_preferences(app, tx);
     let saved = preferences(app).clone();
+    crate::thumbnails::set_worker_limit(saved.thumbnail_workers);
     let _ = app
         .window
         .thumbnails_mut()
@@ -356,3 +357,6 @@ pub(crate) fn resync_column_sorts(app: &mut App) {
         browser.resync_column_sorts();
     });
 }
+
+#[cfg(test)]
+mod tests;

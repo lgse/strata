@@ -15,7 +15,7 @@ use strata_desktop::settings::{
     configured_hardware_acceleration, configured_video_preview_backend,
 };
 use strata_fs::services::CrossVolumeDropStrategy;
-use strata_preview::sandbox::{MediaPreviewBackend, browser, polaris_gpu_available};
+use strata_preview::sandbox::{MediaPreviewBackend, polaris_gpu_available};
 
 use super::{
     controls::{
@@ -49,7 +49,7 @@ pub(super) fn workers_field() -> NumberField<App> {
             )]
             let count = value.round() as usize;
             shell::saved(app).change(|prefs| prefs.thumbnail_workers = count);
-            browser::set_worker_limit(count);
+            crate::thumbnails::set_worker_limit(count);
         },
     )
 }

@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-04
 title: "Raising thumbnail_workers mid-load does not wake queued renders, and cross-window follow omits set_worker_limit"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -52,3 +52,10 @@ Increasing **Thumbnail workers** in Settings while thumbnail renders are already
 - Add `pub(crate) fn set_worker_limit(count: usize)` in `crates/strata-app/src/thumbnails/mod.rs` that calls both `browser::set_worker_limit(count)` and `start()`.
 - Call `crate::thumbnails::set_worker_limit(count)` from `crates/strata-app/src/settings_dialog/general_more.rs:52` and `crate::thumbnails::set_worker_limit(saved.thumbnail_workers)` from `crates/strata-app/src/shell/preferences.rs:follow_another_window`.
 - Add a unit test in `crates/strata-app/src/thumbnails/tests.rs` verifying that raising the worker limit while active jobs are blocked immediately starts queued renders.
+
+## Resolution
+
+- Added `pub(crate) fn set_worker_limit(count: usize)` in `crates/strata-app/src/thumbnails/mod.rs`, updating `strata_preview::sandbox::browser::set_worker_limit(count)` and immediately calling `start()` to dispatch queued renders up to the new limit.
+- Routed `crates/strata-app/src/settings_dialog/general_more.rs` (`workers_field`) and `crates/strata-app/src/shell.rs` (`thumbnail_store`) through `crate::thumbnails::set_worker_limit`.
+- Updated `crates/strata-app/src/shell/preferences.rs::follow_another_window` to call `crate::thumbnails::set_worker_limit(saved.thumbnail_workers)`.
+- Added behavioral regression tests in `crates/strata-app/src/thumbnails/tests.rs`, `crates/strata-app/src/shell/preferences/tests.rs`, and `crates/strata-app/src/settings_dialog/general_more/tests.rs`.
