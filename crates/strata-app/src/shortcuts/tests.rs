@@ -360,3 +360,139 @@ fn unbinding_tilde_in_tenxer_stops_it_from_closing_the_reference() {
         },
     );
 }
+
+#[test]
+fn ctrl_l_then_f1_escape_closes_location_edit_and_restores_listing_focus() {
+    hosted(
+        MODULE,
+        "ctrl_l_then_f1_escape_closes_location_edit_and_restores_listing_focus",
+        |mut host| {
+            let _folder = listed(&mut host);
+            let view = shell::view_focus(host.app()).expect("a view").to_owned();
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("l".to_owned()),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            while host.turn() {}
+            assert!(
+                host.app().location.is_editing(),
+                "Ctrl+L should open and focus the location entry"
+            );
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference from the location bar");
+            assert!(
+                !host.app().location.state().editing(),
+                "F1 should close location editing cleanly"
+            );
+            assert!(
+                focused_on(&mut host, "shortcuts-search"),
+                "the reference search field has focus"
+            );
+
+            press(&mut host, Key::Escape);
+            assert!(!open(&host), "Escape closes the reference");
+            assert!(
+                focused_on(&mut host, &view),
+                "Escape after Ctrl+L -> F1 must restore focus to the active listing, got {:?}",
+                focused(&mut host)
+            );
+
+            let before = crate::test_support::view::browser_holds(&host).0;
+            press(&mut host, Key::Down);
+            let after = crate::test_support::view::browser_holds(&host).0;
+            assert_ne!(
+                after, before,
+                "Down should move listing selection immediately after Ctrl+L -> F1 -> Escape"
+            );
+        },
+    );
+}
+
+#[test]
+fn f1_from_sidebar_returns_focus_to_sidebar_on_escape() {
+    hosted(
+        MODULE,
+        "f1_from_sidebar_returns_focus_to_sidebar_on_escape",
+        |mut host| {
+            let _folder = listed(&mut host);
+            let sidebar_key = "sidebar-place-home";
+            let has_sidebar = host.run_until(PATIENCE, |host| {
+                host.elements()
+                    .iter()
+                    .any(|el| !el.exiting && el.key.as_deref() == Some(sidebar_key))
+            });
+            assert!(has_sidebar, "sidebar home item should be mounted");
+
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| tx.focus(sidebar_key, true));
+            while host.turn() {}
+            assert_eq!(focused(&mut host).as_deref(), Some(sidebar_key));
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference from sidebar");
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            press(&mut host, Key::Escape);
+            assert!(!open(&host), "Escape closes the reference");
+            assert!(
+                focused_on(&mut host, sidebar_key),
+                "Escape must return focus to the persistent sidebar opener, got {:?}",
+                focused(&mut host)
+            );
+        },
+    );
+}
+
+#[test]
+fn f1_escape_after_unmounted_opener_restores_listing_focus() {
+    hosted(
+        MODULE,
+        "f1_escape_after_unmounted_opener_restores_listing_focus",
+        |mut host| {
+            let _folder = listed(&mut host);
+            let view = shell::view_focus(host.app()).expect("a view").to_owned();
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("l".to_owned()),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            while host.turn() {}
+            assert!(host.app().location.is_editing(), "Ctrl+L focused entry");
+
+            // Open the reference directly without ending location editing first so the saved
+            // modal opener (`location-entry`) unmounts on blur while the reference is open.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                app.shortcuts.reference.open();
+            });
+            while host.turn() {}
+            assert!(open(&host));
+            assert!(
+                !host.app().location.state().editing(),
+                "blur should unmount location-entry while the reference is open"
+            );
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            press(&mut host, Key::Escape);
+            assert!(!open(&host), "Escape closes the reference");
+            assert!(
+                focused_on(&mut host, &view),
+                "closing reference after an unmounted opener must fall back to the active view, got {:?}",
+                focused(&mut host)
+            );
+        },
+    );
+}

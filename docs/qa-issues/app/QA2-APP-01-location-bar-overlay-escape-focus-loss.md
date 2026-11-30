@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-01
 title: "Opening F1, Search (Ctrl+K), or Folder Jump (Ctrl+Shift+K) from Location Bar and pressing Escape drops all focus"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass2
@@ -62,3 +62,9 @@ Opening the F1 Shortcut Reference, Search Palette (`Ctrl+K`), or Folder Jump (`C
 - On dismissal of `ShortcutReference` (`crates/strata-app/src/shortcuts.rs`) and `SearchPalette` (`crates/strata-app/src/palette/mod.rs` / `crates/strata-components/src/search_palette/`), if the saved opener key is no longer present (e.g., `location-entry` unmounted on blur), explicitly restore focus to `shell::view_focus(app)` (the active browser view) — or pass a fallback focus key to `DialogShell` that Rune/Strata uses whenever the modal's saved opener key is absent.
 - Alternatively, also consider whether opening an overlay from the Location bar should keep `LocationBarState::hold(true)` or cleanly cancel editing and capture `shell::view_focus(app)` as the return-focus target before opening the modal.
 - Add regression tests in `crates/strata-app/src/shortcuts/tests.rs` and `crates/strata-app/src/palette/` for `Ctrl+L` → `F1`/`Ctrl+K`/`Ctrl+Shift+K` → `Escape` asserting non-empty focus on the active file list.
+
+## Resolution
+
+- Ended active Location Bar editing cleanly and moved focus to `shell::view_focus(app)` before opening `SearchPalette` (`Ctrl+K`), `FolderJump` (`Ctrl+Shift+K`), or `ShortcutReference` (`F1`) in `crates/strata-app/src/palette/mod.rs` and `crates/strata-app/src/shortcuts.rs`, so Rune captures the active file view as the modal's return-focus target while preserving return-focus for persistent openers (sidebar, header buttons, listing).
+- Added a post-commit close-focus fallback in both `Palette::poll` and `Shortcuts::poll` keyed on commit build generation so dismissing either overlay after any unmounted opener restores focus to `shell::view_focus(app)` instead of leaving `focus: None`.
+- Added behavioral regression tests in `crates/strata-app/src/palette/tests.rs` and `crates/strata-app/src/shortcuts/tests.rs` covering `Ctrl+L` → `Ctrl+K`/`Ctrl+Shift+K`/`F1` → `Escape`, sidebar persistent-opener preservation, and unmounted-opener fallback.

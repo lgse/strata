@@ -320,3 +320,134 @@ fn ctrl_shift_k_jumps_to_a_folder_visited_before() {
         },
     );
 }
+
+#[test]
+fn ctrl_l_then_search_or_jump_escape_restores_listing_focus() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_l_then_search_or_jump_escape_restores_listing_focus",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let cases = [
+                ("Ctrl+K", Key::Text("k".to_owned()), ctrl()),
+                ("Ctrl+Shift+K", Key::Command('k'), ctrl_shift()),
+            ];
+            for (name, key, mods) in cases {
+                press(&mut host, Key::Text("l".to_owned()), ctrl());
+                assert!(
+                    host.app().location.is_editing(),
+                    "Ctrl+L should open the location entry before {name}"
+                );
+
+                press(&mut host, key, mods);
+                assert!(host.app().palette.state.is_open(), "{name} opened palette");
+                assert!(
+                    !host.app().location.state().editing(),
+                    "{name} should end location editing cleanly"
+                );
+                assert_eq!(focused(&mut host).as_deref(), Some("palette-field"));
+
+                press(&mut host, Key::Escape, Mods::default());
+                let closed = host.run_until(PATIENCE, |host| !host.app().palette.state.is_open());
+                assert!(closed, "Escape closed {name}");
+                idle(&mut host);
+                assert_eq!(
+                    focused(&mut host).as_deref(),
+                    Some(crate::columns::VIEW),
+                    "Escape after Ctrl+L -> {name} must restore focus to the listing"
+                );
+
+                let before = view::browser_holds(&host).0;
+                press(&mut host, Key::Down, Mods::default());
+                let after = view::browser_holds(&host).0;
+                assert_ne!(
+                    after, before,
+                    "Down should move listing selection immediately after Ctrl+L -> {name} -> Escape"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn search_and_jump_from_sidebar_return_focus_to_sidebar_on_escape() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "search_and_jump_from_sidebar_return_focus_to_sidebar_on_escape",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let sidebar_key = "sidebar-place-home";
+            let has_sidebar = host.run_until(PATIENCE, |host| {
+                host.elements()
+                    .iter()
+                    .any(|el| !el.exiting && el.key.as_deref() == Some(sidebar_key))
+            });
+            assert!(has_sidebar, "sidebar home item should be mounted");
+
+            let cases = [
+                ("Ctrl+K", Key::Text("k".to_owned()), ctrl()),
+                ("Ctrl+Shift+K", Key::Command('k'), ctrl_shift()),
+            ];
+            for (name, key, mods) in cases {
+                host.runtime()
+                    .update(|_: &mut App, tx: &mut Tx| tx.focus(sidebar_key, true));
+                idle(&mut host);
+                assert_eq!(focused(&mut host).as_deref(), Some(sidebar_key));
+
+                press(&mut host, key, mods);
+                assert!(host.app().palette.state.is_open(), "{name} opened palette");
+                assert_eq!(focused(&mut host).as_deref(), Some("palette-field"));
+
+                press(&mut host, Key::Escape, Mods::default());
+                let closed = host.run_until(PATIENCE, |host| !host.app().palette.state.is_open());
+                assert!(closed, "Escape closed {name}");
+                idle(&mut host);
+                assert_eq!(
+                    focused(&mut host).as_deref(),
+                    Some(sidebar_key),
+                    "Escape after {name} from sidebar must return focus to {sidebar_key}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn palette_escape_after_unmounted_opener_restores_listing_focus() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "palette_escape_after_unmounted_opener_restores_listing_focus",
+        |mut host| {
+            let _folder = ready(&mut host);
+            press(&mut host, Key::Text("l".to_owned()), ctrl());
+            assert!(host.app().location.is_editing(), "Ctrl+L focused entry");
+
+            // Open the palette directly without ending location editing first so the saved
+            // modal opener (`location-entry`) unmounts on blur while the palette is open.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let polled = app.palette.state.open(super::jump::mode());
+                super::route(app, polled, tx);
+            });
+            idle(&mut host);
+            assert!(host.app().palette.state.is_open());
+            assert!(
+                !host.app().location.state().editing(),
+                "blur should unmount location-entry while the palette is open"
+            );
+            assert_eq!(focused(&mut host).as_deref(), Some("palette-field"));
+
+            press(&mut host, Key::Escape, Mods::default());
+            let closed = host.run_until(PATIENCE, |host| !host.app().palette.state.is_open());
+            assert!(closed, "Escape closed palette");
+            idle(&mut host);
+            assert_eq!(
+                focused(&mut host).as_deref(),
+                Some(crate::columns::VIEW),
+                "closing palette after an unmounted opener must fall back to the active view"
+            );
+        },
+    );
+}

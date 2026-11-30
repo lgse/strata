@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use rune::{El, Tx};
 use strata_components::footer::reference::{ReferenceState, ShortcutData, ShortcutReference};
@@ -22,11 +22,31 @@ pub(crate) use contents::CUSTOM_ACTION;
 use contents::{ChooserRequest, ChooserScope, Mode};
 pub(crate) use sections::command_sections;
 
+/// The reference's key: its dialog is `shortcuts-dialog`, its search field `shortcuts-search`.
+const KEY: &str = "shortcuts";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CloseFocus {
+    #[default]
+    Idle,
+    Open,
+    /// Closed before the commit ran `sync_modals`; restore the view if focus landed on `None`.
+    AwaitingReturn {
+        after_build: u64,
+        ring: bool,
+    },
+}
+
 pub(crate) struct Shortcuts {
     pub(crate) reference: ReferenceState,
     data: ShortcutData,
     /// What `data` was built from.
     built: Option<Built>,
+    /// Commit counter incremented in [`build`], so close focus checks wait until `sync_modals` runs.
+    builds: Cell<u64>,
+    last_open_build: Cell<u64>,
+    /// Tracks dismissal so closing after an unmounted opener restores the active file view.
+    close_focus: CloseFocus,
 }
 
 #[derive(Clone)]
@@ -58,11 +78,17 @@ impl Part for Shortcuts {
             reference: ReferenceState::new(),
             data: ShortcutData::default(),
             built: None,
+            builds: Cell::new(0),
+            last_open_build: Cell::new(0),
+            close_focus: CloseFocus::Idle,
         }
     }
 
-    fn poll(app: &mut App, _: f64, _: &mut Tx) -> bool {
-        refresh(app) && app.shortcuts.reference.is_open()
+    fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
+        let open = app.shortcuts.reference.is_open();
+        let refreshed = refresh(app) && open;
+        let restored = restore_after_close(app, open, tx);
+        refreshed || restored
     }
 
     fn tab_shown(app: &mut App, _: &mut Tx) {
@@ -89,10 +115,63 @@ fn outside_rename(_: &App, at: &Situation) -> bool {
     at.holds() != Some(Holds::Edit)
 }
 
-fn toggle(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     refresh(app);
+    if !app.shortcuts.reference.is_open() {
+        leave_location_edit(app, tx);
+    }
     app.shortcuts.reference.toggle();
     Outcome::Ran
+}
+
+fn leave_location_edit(app: &mut App, tx: &mut Tx) {
+    if !app.location.is_editing() {
+        return;
+    }
+    crate::location::end_edit(app, tx);
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+fn restore_after_close(app: &mut App, open: bool, tx: &mut Tx) -> bool {
+    if open {
+        app.shortcuts.close_focus = CloseFocus::Open;
+        return false;
+    }
+    let current_build = app.shortcuts.builds.get();
+    match app.shortcuts.close_focus {
+        CloseFocus::Idle => false,
+        CloseFocus::Open => {
+            let ring = tx.focus_visible() || tx.by_keys();
+            if current_build != app.shortcuts.last_open_build.get() {
+                app.shortcuts.close_focus = CloseFocus::Idle;
+                return tx.focused().is_none() && focus_view(app, ring, tx);
+            }
+            app.shortcuts.close_focus = CloseFocus::AwaitingReturn {
+                after_build: current_build,
+                ring,
+            };
+            tx.wake_after(std::time::Duration::ZERO);
+            false
+        }
+        CloseFocus::AwaitingReturn { after_build, ring } => {
+            if current_build == after_build {
+                tx.wake_after(std::time::Duration::ZERO);
+                return false;
+            }
+            app.shortcuts.close_focus = CloseFocus::Idle;
+            tx.focused().is_none() && focus_view(app, ring, tx)
+        }
+    }
+}
+
+fn focus_view(app: &App, ring: bool, tx: &mut Tx) -> bool {
+    let Some(view) = shell::view_focus(app) else {
+        return false;
+    };
+    tx.focus(view, ring);
+    true
 }
 
 /// Builds the rows again when what they depend on changed. True when they were.
@@ -148,11 +227,14 @@ fn mode(app: &App) -> Mode {
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+    let build_id = app.shortcuts.builds.get().wrapping_add(1);
+    app.shortcuts.builds.set(build_id);
     if !app.shortcuts.reference.is_open() {
         return None;
     }
+    app.shortcuts.last_open_build.set(build_id);
     ShortcutReference::new(
-        "shortcuts",
+        KEY,
         |app: &App| &app.shortcuts.reference,
         |app: &mut App| &mut app.shortcuts.reference,
         |app: &App| &app.shortcuts.data,
