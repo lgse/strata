@@ -1536,5 +1536,12 @@
   "On disk": "На диске",
   "Show": "Показать",
   "Delete…": "Удалить…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Эти элементы всё ещё может использовать другая программа или другой компьютер. Восстановление никогда не заменяет существующий элемент."
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "Эти элементы всё ещё может использовать другая программа или другой компьютер. Восстановление никогда не заменяет существующий элемент.",
+  "STATUS": "СОСТОЯНИЕ",
+  "PREFERENCES": "ПАРАМЕТРЫ",
+  "RELEASE NOTES": "ПРИМЕЧАНИЯ К ВЫПУСКУ",
+  "Loading release notes…": "Загрузка примечаний к выпуску…",
+  "No release notes were provided for this release.": "Для этого выпуска нет примечаний.",
+  "Release notes are unavailable because this version's tag was not found.": "Примечания к выпуску недоступны: тег этой версии не найден.",
+  "Couldn't load release notes because the request ended unexpectedly.": "Не удалось загрузить примечания к выпуску: запрос неожиданно прервался."
 }

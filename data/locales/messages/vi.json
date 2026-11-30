@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "Đã sao chép %{items} vào %{device_name}",
   "%{folder} (recent)": "%{folder} (gần đây)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}” chứa các bản gốc mà một thao tác bị gián đoạn đã tạm cất.",
-  "In “%{folder}”": "Trong “%{folder}”"
+  "In “%{folder}”": "Trong “%{folder}”",
+  "What's new in v%{value1}": "Điểm mới trong v%{value1}",
+  "Published %{date}": "Phát hành ngày %{date}",
+  "%{changes} · published %{date}": "%{changes} · phát hành ngày %{date}",
+  "Release notes unavailable for this build": "Không có ghi chú phát hành cho bản dựng này",
+  "Couldn't load release notes": "Không thể tải ghi chú phát hành",
+  "Couldn't load release notes: %{message}": "Không thể tải ghi chú phát hành: %{message}"
 }

@@ -1536,5 +1536,12 @@
   "On disk": "磁盘上的名称",
   "Show": "显示",
   "Delete…": "删除…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "其他程序或计算机可能仍在使用这些项目。还原不会替换已有的项目。"
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "其他程序或计算机可能仍在使用这些项目。还原不会替换已有的项目。",
+  "STATUS": "状态",
+  "PREFERENCES": "偏好设置",
+  "RELEASE NOTES": "发行说明",
+  "Loading release notes…": "正在加载发行说明…",
+  "No release notes were provided for this release.": "此版本未提供发行说明。",
+  "Release notes are unavailable because this version's tag was not found.": "找不到此版本的标签，无法显示发行说明。",
+  "Couldn't load release notes because the request ended unexpectedly.": "请求意外中断，无法加载发行说明。"
 }

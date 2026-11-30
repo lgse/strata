@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "%{device_name}에 %{items} 복사됨",
   "%{folder} (recent)": "%{folder} (최근)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}”에 중단된 작업이 따로 보관한 원본이 있습니다.",
-  "In “%{folder}”": "위치: “%{folder}”"
+  "In “%{folder}”": "위치: “%{folder}”",
+  "What's new in v%{value1}": "v%{value1}의 새로운 기능",
+  "Published %{date}": "%{date} 게시",
+  "%{changes} · published %{date}": "%{changes} · %{date} 게시",
+  "Release notes unavailable for this build": "이 빌드의 릴리스 정보를 사용할 수 없음",
+  "Couldn't load release notes": "릴리스 정보를 불러올 수 없습니다",
+  "Couldn't load release notes: %{message}": "릴리스 정보를 불러올 수 없습니다: %{message}"
 }

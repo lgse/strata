@@ -13,19 +13,25 @@ use std::{
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
-use strata_desktop::services::{
-    BuildKind, Channel, InstallCancel, InstallRequest, ManagedInstall, ReleaseMetadata,
-    UpdateCheck, UpdateInstall, UpdateMethod, Version,
+use strata_desktop::{
+    build_info::RELEASE_TAG,
+    services::{
+        BuildKind, Channel, InstallCancel, InstallRequest, ManagedInstall, ReleaseMetadata,
+        ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod, Version,
+    },
 };
 
 use super::{
-    UpdatePhase,
+    CurrentNotesState, UpdatePhase,
     messages::{
         effective_update_channel, installed_version_status, offer_still_eligible, split_anchor,
     },
+    release_notes::release_date,
     view::{
-        ACTION_BUTTON_KEY, MANAGED_BANNER_KEY, NOTES_CARD_KEY, PROGRESS_BAR_KEY, STATUS_LINK_KEY,
-        STATUS_TEXT_KEY, STATUS_TITLE_KEY,
+        ACTION_BUTTON_KEY, AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY,
+        CURRENT_NOTES_EXPANDER_KEY, CURRENT_NOTES_GITHUB_KEY, CURRENT_NOTES_TOGGLE_KEY,
+        MANAGED_BANNER_KEY, NOTES_CARD_KEY, PROGRESS_BAR_KEY, STATUS_LINK_KEY, STATUS_TEXT_KEY,
+        STATUS_TITLE_KEY,
     },
 };
 use crate::{
@@ -44,6 +50,7 @@ use crate::{
 const MODULE: &str = "settings_dialog::updates::tests";
 type CheckCalls = Rc<RefCell<Vec<(Channel, bool, mpsc::Sender<UpdateCheck>)>>>;
 type InstallSessions = Rc<RefCell<Vec<(InstallCancel, mpsc::Sender<UpdateInstall>)>>>;
+type ReleaseNotesCalls = Rc<RefCell<Vec<(&'static str, mpsc::Sender<ReleaseNotes>)>>>;
 
 fn find_by_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     view::all(tree, &|node| node["key"] == key)
@@ -674,26 +681,86 @@ fn settings_search_gates_release_notes_and_rollback_on_availability() {
         "settings_search_gates_release_notes_and_rollback_on_availability",
         |mut host| {
             host.app_mut().settings_dialog.updates.method = Some(UpdateMethod::InPlace);
-            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(|_, _, _, _| {
-                let (tx, rx) = mpsc::channel();
-                let (release, install) =
-                    sample_release("9.9.9", BuildKind::Stable, "- Faster indexing\n- Bug fixes");
-                tx.send(UpdateCheck::Available { release, install })
-                    .unwrap();
-                rx
-            }));
 
             open_updates(&mut host);
 
-            // While idle (no release picker and no available release notes), neither target matches.
+            // While idle, the installed release-notes expander is always searchable,
+            // while rollback stays hidden until the release picker is available.
             set_settings_search(&mut host, "rollback");
             assert!(host.app().settings_dialog.search.no_results());
-            set_settings_search(&mut host, "release notes");
-            assert!(host.app().settings_dialog.search.no_results());
 
-            // Clear search and check for updates so release notes become available.
-            set_settings_search(&mut host, "");
-            click(&mut host, "settings-nav-updates");
+            set_settings_search(&mut host, "release notes");
+            assert_eq!(host.app().settings_dialog.page, PageId::Updates);
+            let tree = host.tree();
+            assert!(find_by_key(&tree, CURRENT_NOTES_EXPANDER_KEY).is_some());
+            assert!(find_by_key(&tree, CURRENT_NOTES_TOGGLE_KEY).is_some());
+            assert!(find_by_key(&tree, ACTION_BUTTON_KEY).is_none());
+            assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
+            assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+        },
+    );
+}
+
+fn all_text_names(tree: &Value) -> Vec<String> {
+    view::all(tree, &|node| !view::text(node, "name").is_empty())
+        .into_iter()
+        .map(|node| view::text(node, "name").to_owned())
+        .collect()
+}
+
+fn find_link_named<'a>(tree: &'a Value, name: &str) -> Option<&'a Value> {
+    view::all(tree, &|node| {
+        node["role"] == "link" && view::text(node, "name") == name
+    })
+    .into_iter()
+    .next()
+}
+
+fn focus_and_press(host: &mut Offscreen, key: &str, key_sym: Key) {
+    let owned = key.to_owned();
+    host.runtime()
+        .update(move |_: &mut crate::App, tx| tx.focus(owned.clone(), true));
+    idle(host);
+    press(host, key_sym, Mods::default());
+}
+
+#[test]
+fn available_release_notes_renders_structured_markdown_and_activates_named_links() {
+    hosted(
+        MODULE,
+        "available_release_notes_renders_structured_markdown_and_activates_named_links",
+        |mut host| {
+            open_updates(&mut host);
+
+            let long_tail = "z".repeat(750);
+            let markdown = format!(
+                "<!-- Release notes generated using configuration in .github/release.yml -->\n\n\
+                 ## [Release overview](https://example.test/overview)\n\n\
+                 Read the [migration guide](https://example.test/guide) and run `strata --check`.\n\n\
+                 - Added [smart search](https://example.test/search) support\n\
+                 - Long note body: {long_tail}\n\n\
+                 ```\ncargo test\n```\n\n\
+                 ---"
+            );
+            let (mut release, install) = sample_release("9.8.0-rc.1", BuildKind::Rc, &markdown);
+            release.published_at = Some("2026-09-07T12:00:00Z".to_owned());
+            let expected_github_url = release.url.clone();
+
+            let opened_uris: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+            let uris_hook = Rc::clone(&opened_uris);
+            host.app_mut().settings_dialog.updates.open_uri_hook = Some(Rc::new(move |uri| {
+                uris_hook.borrow_mut().push(uri.to_owned());
+            }));
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(move |_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                tx.send(UpdateCheck::Available {
+                    release: release.clone(),
+                    install: install.clone(),
+                })
+                .unwrap();
+                rx
+            }));
+
             click(&mut host, ACTION_BUTTON_KEY);
             assert!(host.run_until(PATIENCE, |h| {
                 matches!(
@@ -702,18 +769,292 @@ fn settings_search_gates_release_notes_and_rollback_on_availability() {
                 )
             }));
 
-            // "release notes" now finds Updates and shows only the release notes row.
-            set_settings_search(&mut host, "release notes");
-            assert_eq!(host.app().settings_dialog.page, PageId::Updates);
             let tree = host.tree();
-            assert!(find_by_key(&tree, NOTES_CARD_KEY).is_some());
-            assert!(find_by_key(&tree, ACTION_BUTTON_KEY).is_none());
-            assert!(find_by_key(&tree, "settings-switch-auto-updates").is_none());
-            assert!(find_by_key(&tree, "settings-choice-release-channel").is_none());
+            let card = find_by_key(&tree, NOTES_CARD_KEY).expect("notes card");
+            let card_names = all_text_names(card);
+            let joined = card_names.join("\n");
 
-            // "rollback" still does not match while the release picker is unavailable.
-            set_settings_search(&mut host, "rollback");
-            assert!(host.app().settings_dialog.search.no_results());
+            // HTML comment stripped, prerelease badge + summary shown, no 600-char truncation.
+            assert!(
+                !joined.contains("<!--"),
+                "raw HTML comment leaked: {joined}"
+            );
+            assert!(
+                joined.contains(&BuildKind::Rc.localized_label()),
+                "prerelease badge missing: {joined}"
+            );
+            let expected_date = release_date("2026-09-07T12:00:00Z");
+            assert!(
+                joined.contains(&format!("2 changes · published {expected_date}")),
+                "summary missing change count + date: {joined}"
+            );
+            assert!(
+                joined.contains(&long_tail),
+                "long release notes were truncated instead of rendering in full"
+            );
+            assert!(
+                !view::all(card, &|n| n["role"] == "heading").is_empty(),
+                "heading role missing"
+            );
+            assert!(
+                !view::all(card, &|n| n["role"] == "list-item").is_empty(),
+                "list-item role missing"
+            );
+            assert!(
+                !view::all(card, &|n| n["role"] == "code").is_empty(),
+                "code block role missing"
+            );
+            assert!(
+                host.runtime()
+                    .elements()
+                    .iter()
+                    .any(|el| el.role == "separator"),
+                "horizontal rule separator missing"
+            );
+
+            // Links in heading, paragraph, and list are role("link") named after their link text.
+            let heading_link = find_link_named(card, "Release overview").expect("heading link");
+            let para_link = find_link_named(card, "migration guide").expect("paragraph link");
+            let list_link = find_link_named(card, "smart search").expect("list link");
+            let heading_key = view::text(heading_link, "key").to_owned();
+            let para_key = view::text(para_link, "key").to_owned();
+            let list_key = view::text(list_link, "key").to_owned();
+
+            // Activate via click (heading), Return (paragraph), and Space (list).
+            click(&mut host, &heading_key);
+            focus_and_press(&mut host, &para_key, Key::Enter);
+            focus_and_press(&mut host, &list_key, Key::Text(" ".into()));
+
+            // Also verify "View on GitHub" button via Return.
+            focus_and_press(&mut host, AVAILABLE_NOTES_GITHUB_KEY, Key::Enter);
+
+            assert_eq!(
+                opened_uris.borrow().as_slice(),
+                [
+                    "https://example.test/overview",
+                    "https://example.test/guide",
+                    "https://example.test/search",
+                    expected_github_url.as_str(),
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn empty_and_comment_only_available_notes_render_placeholder_card() {
+    hosted(
+        MODULE,
+        "empty_and_comment_only_available_notes_render_placeholder_card",
+        |mut host| {
+            open_updates(&mut host);
+
+            let bodies = Rc::new(RefCell::new(vec![
+                "<!-- Release notes generated automatically -->\n".to_owned(),
+                "".to_owned(),
+            ]));
+            let bodies_hook = Rc::clone(&bodies);
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(move |_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                let body = bodies_hook.borrow_mut().pop().unwrap_or_default();
+                let (release, install) = sample_release("9.9.0", BuildKind::Stable, &body);
+                tx.send(UpdateCheck::Available { release, install })
+                    .unwrap();
+                rx
+            }));
+
+            for label in ["empty", "comment-only"] {
+                click(&mut host, ACTION_BUTTON_KEY);
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        matches!(
+                            h.app().settings_dialog.updates.phase,
+                            UpdatePhase::Available { .. }
+                        )
+                    }),
+                    "{label} check finished"
+                );
+                let tree = host.tree();
+                let card = find_by_key(&tree, NOTES_CARD_KEY)
+                    .unwrap_or_else(|| panic!("notes card must not be omitted for {label} body"));
+                let joined = all_text_names(card).join("\n");
+                assert!(
+                    joined.contains(&tr("No release notes were provided for this release.")),
+                    "{label}: expected empty placeholder in {joined}"
+                );
+                assert!(
+                    !joined.contains("<!--"),
+                    "{label}: leaked raw HTML comment in {joined}"
+                );
+
+                // Reset to idle before next iteration by toggling auto-updates off and back on.
+                host.app_mut().settings_dialog.updates.phase = UpdatePhase::Idle;
+                host.runtime().frame(0.05);
+                idle(&mut host);
+            }
+        },
+    );
+}
+
+#[test]
+fn installed_release_notes_expander_lazily_fetches_renders_and_handles_fallbacks() {
+    hosted(
+        MODULE,
+        "installed_release_notes_expander_lazily_fetches_renders_and_handles_fallbacks",
+        |mut host| {
+            let fetch_calls: ReleaseNotesCalls = Rc::new(RefCell::new(Vec::new()));
+            let calls_hook = Rc::clone(&fetch_calls);
+            host.app_mut().settings_dialog.updates.release_notes_hook = Some(Rc::new(move |tag| {
+                let (tx, rx) = mpsc::channel();
+                calls_hook.borrow_mut().push((tag, tx));
+                rx
+            }));
+
+            let opened_uris: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+            let uris_hook = Rc::clone(&opened_uris);
+            host.app_mut().settings_dialog.updates.open_uri_hook = Some(Rc::new(move |uri| {
+                uris_hook.borrow_mut().push(uri.to_owned());
+            }));
+
+            open_updates(&mut host);
+
+            // Collapsed by default; must not fetch until expanded.
+            let tree = host.tree();
+            let toggle = find_by_key(&tree, CURRENT_NOTES_TOGGLE_KEY).expect("expander toggle");
+            assert!(!has_state(toggle, "expanded"));
+            assert!(find_by_key(&tree, CURRENT_NOTES_BODY_KEY).is_none());
+            assert!(fetch_calls.borrow().is_empty());
+
+            // 1. Expand -> starts fetch, shows Loading; closing Settings cancels in-flight fetch.
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            assert_eq!(fetch_calls.borrow().len(), 1);
+            assert_eq!(fetch_calls.borrow()[0].0, RELEASE_TAG);
+            let tree = host.tree();
+            assert!(has_state(
+                find_by_key(&tree, CURRENT_NOTES_TOGGLE_KEY).expect("toggle"),
+                "expanded"
+            ));
+            let body = find_by_key(&tree, CURRENT_NOTES_BODY_KEY).expect("body");
+            assert!(
+                all_text_names(body)
+                    .join("\n")
+                    .contains(&tr("Loading release notes…"))
+            );
+
+            // Close Settings before fetch #1 completes; sending a stale response must be ignored.
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+            let (stale_release, _) = sample_release("0.0.1", BuildKind::Stable, "- Stale");
+            let _ = fetch_calls.borrow()[0]
+                .1
+                .send(ReleaseNotes::Found(stale_release));
+            click(&mut host, "header-settings");
+            assert!(matches!(
+                host.app().settings_dialog.updates.current_notes,
+                CurrentNotesState::Idle
+            ));
+            assert!(!host.app().settings_dialog.updates.current_notes_expanded);
+
+            // 2. Expand via Return -> Failed shows error + GitHub link; collapse & re-expand retries.
+            focus_and_press(&mut host, CURRENT_NOTES_TOGGLE_KEY, Key::Enter);
+            assert_eq!(fetch_calls.borrow().len(), 2);
+            let fail_url = format!("https://github.com/lgse/strata/releases/tag/{RELEASE_TAG}");
+            fetch_calls.borrow()[1]
+                .1
+                .send(ReleaseNotes::Failed {
+                    message: "offline".to_owned(),
+                    url: fail_url.clone(),
+                })
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.current_notes,
+                    CurrentNotesState::Failed { .. }
+                )
+            }));
+            let tree = host.tree();
+            let body = find_by_key(&tree, CURRENT_NOTES_BODY_KEY).expect("failed body");
+            assert!(all_text_names(body).join("\n").contains("offline"));
+            click(&mut host, CURRENT_NOTES_GITHUB_KEY);
+            assert_eq!(
+                opened_uris.borrow().last().map(String::as_str),
+                Some(fail_url.as_str())
+            );
+
+            // Collapse and re-expand -> retries (fetch #3) -> Unavailable shows missing-tag fallback.
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            assert_eq!(fetch_calls.borrow().len(), 3);
+            let missing_url = format!("https://github.com/lgse/strata/releases/tag/{RELEASE_TAG}");
+            fetch_calls.borrow()[2]
+                .1
+                .send(ReleaseNotes::Unavailable {
+                    url: missing_url.clone(),
+                })
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.current_notes,
+                    CurrentNotesState::Unavailable { .. }
+                )
+            }));
+            let tree = host.tree();
+            let body = find_by_key(&tree, CURRENT_NOTES_BODY_KEY).expect("unavailable body");
+            assert!(all_text_names(body).join("\n").contains(&tr(
+                "Release notes are unavailable because this version's tag was not found."
+            )));
+            click(&mut host, CURRENT_NOTES_GITHUB_KEY);
+            assert_eq!(
+                opened_uris.borrow().last().map(String::as_str),
+                Some(missing_url.as_str())
+            );
+
+            // 3. Found response renders structured Markdown + clickable link + GitHub fallback.
+            host.app_mut().settings_dialog.updates.current_notes = CurrentNotesState::Idle;
+            host.app_mut()
+                .settings_dialog
+                .updates
+                .current_notes_expanded = false;
+            host.runtime().frame(0.05);
+            idle(&mut host);
+
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            assert_eq!(fetch_calls.borrow().len(), 4);
+            let (mut found, _) = sample_release(
+                "2.5.0",
+                BuildKind::Stable,
+                "<!-- auto -->\n## Highlights\n\n- Added [changelog](https://example.test/log)",
+            );
+            found.published_at = Some("2026-10-01T12:00:00Z".to_owned());
+            let found_url = found.url.clone();
+            fetch_calls.borrow()[3]
+                .1
+                .send(ReleaseNotes::Found(found))
+                .unwrap();
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    h.app().settings_dialog.updates.current_notes,
+                    CurrentNotesState::Loaded(_)
+                )
+            }));
+            let tree = host.tree();
+            let body = find_by_key(&tree, CURRENT_NOTES_BODY_KEY).expect("loaded body");
+            let joined = all_text_names(body).join("\n");
+            assert!(!joined.contains("<!--"));
+            assert!(joined.contains("Highlights"));
+            let link = find_link_named(body, "changelog").expect("changelog link");
+            let link_key = view::text(link, "key").to_owned();
+            click(&mut host, &link_key);
+            click(&mut host, CURRENT_NOTES_GITHUB_KEY);
+            assert_eq!(
+                opened_uris
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .collect::<Vec<_>>(),
+                vec![&found_url, &"https://example.test/log".to_owned()]
+            );
         },
     );
 }

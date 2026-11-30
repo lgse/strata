@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "Скопировано на %{device_name}: %{items}",
   "%{folder} (recent)": "%{folder} (недавняя)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "В «%{folder}» есть оригиналы, отложенные прерванной операцией.",
-  "In “%{folder}”": "В «%{folder}»"
+  "In “%{folder}”": "В «%{folder}»",
+  "What's new in v%{value1}": "Что нового в v%{value1}",
+  "Published %{date}": "Опубликовано %{date}",
+  "%{changes} · published %{date}": "%{changes} · опубликовано %{date}",
+  "Release notes unavailable for this build": "Примечания к выпуску недоступны для этой сборки",
+  "Couldn't load release notes": "Не удалось загрузить примечания к выпуску",
+  "Couldn't load release notes: %{message}": "Не удалось загрузить примечания к выпуску: %{message}"
 }

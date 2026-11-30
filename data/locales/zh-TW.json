@@ -1536,5 +1536,12 @@
   "On disk": "磁碟上的名稱",
   "Show": "顯示",
   "Delete…": "刪除…",
-  "Another program or computer may still be using these items. Restore never replaces an existing item.": "其他程式或電腦可能仍在使用這些項目。還原絕不會取代現有項目。"
+  "Another program or computer may still be using these items. Restore never replaces an existing item.": "其他程式或電腦可能仍在使用這些項目。還原絕不會取代現有項目。",
+  "STATUS": "狀態",
+  "PREFERENCES": "偏好設定",
+  "RELEASE NOTES": "發行說明",
+  "Loading release notes…": "載入版本資訊…",
+  "No release notes were provided for this release.": "此版本未提供版本資訊。",
+  "Release notes are unavailable because this version's tag was not found.": "找不到此版本的標籤，因此無法取得發行說明。",
+  "Couldn't load release notes because the request ended unexpectedly.": "無法載入發行說明，因為請求意外結束。"
 }

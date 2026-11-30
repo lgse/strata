@@ -1112,5 +1112,11 @@
   "%{items} copied to %{device_name}": "%{items} copied to %{device_name}",
   "%{folder} (recent)": "%{folder} (recent)",
   "“%{folder}” holds originals that an interrupted operation set aside.": "“%{folder}” holds originals that an interrupted operation set aside.",
-  "In “%{folder}”": "In “%{folder}”"
+  "In “%{folder}”": "In “%{folder}”",
+  "What's new in v%{value1}": "What's new in v%{value1}",
+  "Published %{date}": "Published %{date}",
+  "%{changes} · published %{date}": "%{changes} · published %{date}",
+  "Release notes unavailable for this build": "Release notes unavailable for this build",
+  "Couldn't load release notes": "Couldn't load release notes",
+  "Couldn't load release notes: %{message}": "Couldn't load release notes: %{message}"
 }

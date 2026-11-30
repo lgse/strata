@@ -1,7 +1,7 @@
 ---
 id: APP-03
 title: "Installed-release notes expander is missing and available notes render raw truncated Markdown"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass1
@@ -51,3 +51,10 @@ Settings → Updates is missing the **Release notes** section and collapsed **"W
 - Add a release-notes renderer component in `crates/strata-app/src/settings_dialog/updates/` (or `strata-components`) powered by `strata-preview`'s release-notes Markdown parser that strips HTML comments, renders structured blocks, and emits focusable `role("link")` controls named after their link text.
 - Wire the collapsed `"What's new in vX"` expander in `updates/view.rs` calling `strata_desktop::services::fetch_release_notes`, and display `"No release notes were provided for this release."` for empty or comment-only bodies.
 - Add unit tests covering HTML comment stripping, named links in headings/paragraphs/lists, 404 caching, and empty/comment-only notes.
+
+## Resolution
+
+- Added `crates/strata-app/src/settings_dialog/updates/release_notes.rs` powered by `strata_preview::services::parse_markdown` (`MarkdownProfile::RELEASE_NOTES`) to strip GitHub HTML comments, summarize change count and localized publication date, display prerelease badges, render full wrapped headings, paragraphs, nested lists, inline/block code, horizontal rules, and focusable `role("link")` controls named after their link text (activating via click, `Return`, and `Space`), and display `"No release notes were provided for this release."` for empty or comment-only bodies.
+- Added the collapsed **"What's new in vX"** expander under the `RELEASE NOTES` section in Settings → Updates (`updates/view.rs` & `updates/mod.rs`), lazily loading installed-release notes via `strata_desktop::services::fetch_release_notes` with stale-completion guards on Settings close, unavailable/error fallbacks with GitHub links, and always-searchable `"notes"` indexing in `settings_dialog/search_index.rs`.
+- Restored the release-notes translations across all 13 `data/locales/` catalogs (`data/locales/*.json`, `data/locales/messages/*.json`, and `data/locales/counts.json`).
+- Added unit and offscreen behavioral tests in `updates/release_notes/tests.rs` and `updates/tests.rs`.

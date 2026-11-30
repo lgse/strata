@@ -294,7 +294,7 @@ impl SettingsDialog {
             omarchy: false,
             udiskie: !strata_desktop::build_info::runtime_integrations_enabled(),
             update_release: false,
-            update_notes: false,
+            update_notes: true,
         };
         let keymap = strata_desktop::keys::Keymap::defaults();
         let index = search_index::build_index(1, avail, &keymap, None);

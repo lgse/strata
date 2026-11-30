@@ -475,35 +475,35 @@ const TARGETS: &[TargetDef] = &[
     row!(
         "check",
         "updates",
-        "updates-group",
+        "updates-status",
         "Check for updates",
         "version status install download upgrade"
     ),
     row!(
         "auto-updates",
         "updates",
-        "updates-group",
+        "updates-preferences",
         "Check for updates automatically",
         "startup github release",
     ),
     row!(
         "channel",
         "updates",
-        "updates-group",
+        "updates-preferences",
         "Release channel",
         "stable preview nightly builds"
     ),
     row!(
         "release",
         "updates",
-        "updates-group",
+        "updates-preferences",
         "Install a specific release",
         "rollback roll back downgrade older previous version choose pick",
     ),
     row!(
         "notes",
         "updates",
-        "updates-group",
+        "updates-notes",
         "Release notes",
         "what new changes changelog",
     ),

@@ -5,6 +5,7 @@
 mod coordinator;
 mod install;
 mod messages;
+mod release_notes;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -17,10 +18,10 @@ use std::{
 use rune::Tx;
 use strata_core::i18n::tr;
 use strata_desktop::{
-    build_info::{build_kind, installed_version},
+    build_info::{RELEASE_TAG, build_kind, installed_version},
     services::{
         BuildKind, Channel, InstallCancel, InstallRequest, InstallSource, ManagedInstall,
-        ReleaseMetadata, UpdateCheck, UpdateInstall, UpdateMethod, check_for_updates,
+        ReleaseMetadata, ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod, check_for_updates,
     },
     settings::Preferences,
 };
@@ -52,6 +53,29 @@ type RestartHook = std::rc::Rc<dyn Fn()>;
 type OpenUriHook = std::rc::Rc<dyn Fn(&str)>;
 #[cfg(test)]
 type ManagedLaunchHook = std::rc::Rc<dyn Fn(UpdateMethod) -> Result<String, String>>;
+#[cfg(test)]
+type ReleaseNotesHook = std::rc::Rc<dyn Fn(&'static str) -> Receiver<ReleaseNotes>>;
+
+pub(super) enum CurrentNotesFailure {
+    WithDetail(String),
+    Disconnected,
+}
+
+pub(super) enum CurrentNotesState {
+    Idle,
+    Loading {
+        receiver: Receiver<ReleaseNotes>,
+        generation: u64,
+    },
+    Loaded(Box<ReleaseMetadata>),
+    Unavailable {
+        url: String,
+    },
+    Failed {
+        failure: CurrentNotesFailure,
+        url: Option<String>,
+    },
+}
 
 enum UpdatePhase {
     Idle,
@@ -98,6 +122,9 @@ pub(super) struct UpdatesState {
     detecting_method: bool,
     synced_revision: u64,
     observed_prefs: (bool, Channel),
+    current_notes: CurrentNotesState,
+    current_notes_expanded: bool,
+    current_notes_generation: u64,
     #[cfg(test)]
     pub(super) check_hook: Option<CheckHook>,
     #[cfg(test)]
@@ -110,6 +137,8 @@ pub(super) struct UpdatesState {
     pub(super) managed_launch_hook: Option<ManagedLaunchHook>,
     #[cfg(test)]
     pub(super) managed_override: Option<Option<ManagedInstall>>,
+    #[cfg(test)]
+    pub(super) release_notes_hook: Option<ReleaseNotesHook>,
 }
 
 impl UpdatesState {
@@ -123,6 +152,9 @@ impl UpdatesState {
             detecting_method: false,
             synced_revision: 0,
             observed_prefs: observed,
+            current_notes: CurrentNotesState::Idle,
+            current_notes_expanded: false,
+            current_notes_generation: 0,
             #[cfg(test)]
             check_hook: None,
             #[cfg(test)]
@@ -135,6 +167,8 @@ impl UpdatesState {
             managed_launch_hook: None,
             #[cfg(test)]
             managed_override: None,
+            #[cfg(test)]
+            release_notes_hook: None,
         }
     }
 
@@ -159,10 +193,7 @@ impl UpdatesState {
     }
 
     pub(super) fn has_release_notes(&self) -> bool {
-        matches!(
-            &self.phase,
-            UpdatePhase::Available { release, .. } if !release.notes.trim().is_empty()
-        )
+        true
     }
 
     fn is_install_underway(&self) -> bool {
@@ -176,7 +207,7 @@ impl UpdatesState {
         matches!(
             self.phase,
             UpdatePhase::Checking { .. } | UpdatePhase::Installing { .. }
-        )
+        ) || matches!(self.current_notes, CurrentNotesState::Loading { .. })
     }
 
     pub(super) fn closed(&mut self) {
@@ -184,6 +215,14 @@ impl UpdatesState {
             coordinator::cancel_row_check(generation);
             self.generation = self.generation.saturating_add(1);
             self.phase = UpdatePhase::Idle;
+        }
+        self.current_notes_expanded = false;
+        if matches!(
+            self.current_notes,
+            CurrentNotesState::Loading { .. } | CurrentNotesState::Failed { .. }
+        ) {
+            self.current_notes_generation = self.current_notes_generation.saturating_add(1);
+            self.current_notes = CurrentNotesState::Idle;
         }
     }
 }
@@ -323,6 +362,7 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
         UpdatePhase::Installing { .. } => poll_install(state),
         _ => false,
     };
+    changed |= poll_current_notes(state);
     changed |= sync_from_coordinator(app);
     if app.settings_dialog.updates.is_polling() {
         tx.wake_after(POLL_INTERVAL);
@@ -333,7 +373,11 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
 fn phase_from_check(channel: Channel, method: UpdateMethod, result: UpdateCheck) -> UpdatePhase {
     match result {
         UpdateCheck::UpToDate => UpdatePhase::UpToDate,
-        UpdateCheck::Available { release, install } => {
+        UpdateCheck::Available {
+            mut release,
+            install,
+        } => {
+            release_notes::resolve_note_blocks(&mut release);
             let returns_to_stable = channel == Channel::Stable
                 && build_kind() != BuildKind::Stable
                 && release.kind == BuildKind::Stable;
@@ -347,6 +391,92 @@ fn phase_from_check(channel: Channel, method: UpdateMethod, result: UpdateCheck)
             }
         }
         UpdateCheck::Failed(message) => UpdatePhase::CheckFailed { message },
+    }
+}
+
+pub(super) fn on_toggle_current_notes(app: &mut App, tx: &mut Tx) {
+    let state = &mut app.settings_dialog.updates;
+    state.current_notes_expanded = !state.current_notes_expanded;
+    if state.current_notes_expanded
+        && matches!(
+            state.current_notes,
+            CurrentNotesState::Idle | CurrentNotesState::Failed { .. }
+        )
+    {
+        start_current_notes_fetch(state, tx);
+    }
+}
+
+fn start_current_notes_fetch(state: &mut UpdatesState, tx: &mut Tx) {
+    state.current_notes_generation = state.current_notes_generation.saturating_add(1);
+    let generation = state.current_notes_generation;
+    let receiver = spawn_release_notes(state, RELEASE_TAG);
+    state.current_notes = CurrentNotesState::Loading {
+        receiver,
+        generation,
+    };
+    tx.wake_after(POLL_INTERVAL);
+}
+
+fn spawn_release_notes(state: &UpdatesState, tag: &'static str) -> Receiver<ReleaseNotes> {
+    #[cfg(test)]
+    if let Some(hook) = &state.release_notes_hook {
+        return hook(tag);
+    }
+    #[cfg(test)]
+    {
+        let _ = state;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(ReleaseNotes::Unavailable {
+            url: format!("https://github.com/lgse/strata/releases/tag/{tag}"),
+        });
+        rx
+    }
+    #[cfg(not(test))]
+    {
+        let _ = state;
+        strata_desktop::services::fetch_release_notes(tag)
+    }
+}
+
+fn poll_current_notes(state: &mut UpdatesState) -> bool {
+    let CurrentNotesState::Loading {
+        receiver,
+        generation,
+    } = &state.current_notes
+    else {
+        return false;
+    };
+    let generation = *generation;
+    if generation != state.current_notes_generation {
+        state.current_notes = CurrentNotesState::Idle;
+        return true;
+    }
+    match receiver.try_recv() {
+        Ok(ReleaseNotes::Found(mut release)) => {
+            release_notes::resolve_note_blocks(&mut release);
+            state.current_notes = CurrentNotesState::Loaded(Box::new(release));
+            true
+        }
+        Ok(ReleaseNotes::Unavailable { url }) => {
+            state.current_notes = CurrentNotesState::Unavailable { url };
+            true
+        }
+        Ok(ReleaseNotes::Failed { message, url }) => {
+            state.current_notes = CurrentNotesState::Failed {
+                failure: CurrentNotesFailure::WithDetail(message),
+                url: Some(url),
+            };
+            true
+        }
+        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Disconnected) => {
+            state.current_notes = CurrentNotesState::Failed {
+                failure: CurrentNotesFailure::Disconnected,
+                url: None,
+            };
+            true
+        }
     }
 }
 
