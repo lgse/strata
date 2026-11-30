@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-04
 title: "Startup location arguments lack async mount, delayed \"Connecting to location…\" overlay with Cancel, and inline unavailable Retry overlay"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -55,3 +55,7 @@ Opening Strata with a CLI location argument (for example, an unmounted `sftp://`
 3. Log failures with `location.diagnostic_path()` and `sanitize_failure_message(...)` so embedded credentials are never logged or displayed.
 4. Reuse this pipeline from `shell/tabs.rs` / `tab_strip` for `BRW-NAV-06`.
 5. Add offscreen tests for slow mount → connecting overlay → Cancel → Home, missing directory → Retry after creating it, and unmounted remote file URI classification.
+
+## Resolution
+
+Ported `OpenRequest`, `CONNECTING_DELAY` (1 s), `gio::Cancellable`, mount-on-`NotMounted` via `crate::mount_prompts::operation::BoundOperation`, and per-tab `OpenArgument` state to `crates/strata-app/src/application/argument.rs` with inline Rune overlays (`crates/strata-app/src/application/argument/view.rs`) rendered inside `body-files`. Added the missing `"Connecting to location…"` and `"The requested location is unavailable\n%{value1}"` entries across all 13 `data/locales/messages/` catalogs and offscreen behavioral tests in `crates/strata-app/src/application/argument/tests.rs`.
