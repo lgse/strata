@@ -1,4 +1,5 @@
 {
+  "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "Anche il servizio MTP di KDE è installato, e quello che acquisisce per primo un telefono lascia l’altro senza memoria. Se un telefono appare vuoto, scollegalo, esegui pkill -x %{daemon} e ricollegalo sbloccato.",
   "Save bookmark": "Salva segnalibro",
   "Save current folder under a letter": "Salva la cartella attuale con una lettera",
   "Jump to a bookmarked folder by letter": "Vai a una cartella salvata tramite la sua lettera",

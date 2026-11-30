@@ -6,11 +6,12 @@ use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 use strata_components::dialog::keep_words_whole;
 use strata_core::i18n::tr;
+use strata_desktop::build_info::updater_enabled;
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     DiagnosticsState,
-    checks::{CheckId, GROUPS, InstallHint, Status, install_hint},
+    checks::{CheckId, GROUPS, InstallHint, Status, check_enabled, install_hint},
     copy_command, copy_report, format, run_install_command, start,
 };
 use crate::{
@@ -22,6 +23,7 @@ use crate::{
 };
 
 const DESCRIPTION: &str = "Checks the tools and services that previews, locations, devices and desktop integration rely on. Sample files are rendered in the preview sandbox and GitHub is contacted to test the connection. Nothing is changed or installed.";
+const DESCRIPTION_WITHOUT_UPDATER: &str = "Checks the tools and services that previews, locations, devices and desktop integration rely on. Sample files are rendered in the preview sandbox. Nothing is changed or installed.";
 
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     let app = ctx.app;
@@ -43,11 +45,14 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
         &state.environment,
         ctx.layout.narrow_controls,
     ));
+    let updater = updater_enabled();
     for (group, ids) in GROUPS {
         items.push(group_heading(&app.look, format::heading(group)));
         let rows = ids
             .iter()
-            .map(|id| Some(check_row(&app.look, state, *id)))
+            .copied()
+            .filter(|id| check_enabled(*id, updater))
+            .map(|id| Some(check_row(&app.look, state, id)))
             .collect();
         if let Some(card) = group_card(&app.look, rows) {
             items.push(card);
@@ -61,7 +66,11 @@ fn header_card(ctx: PageCtx<'_>, state: &DiagnosticsState) -> Option<El> {
     let look = &app.look;
     let kit = &look.kit;
     let c = &kit.c;
-    let description = tr(DESCRIPTION);
+    let description = tr(if updater_enabled() {
+        DESCRIPTION
+    } else {
+        DESCRIPTION_WITHOUT_UPDATER
+    });
     let copy_label = tr(if state.copied_until.is_some() {
         "Copied"
     } else {

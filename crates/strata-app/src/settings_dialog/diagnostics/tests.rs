@@ -13,9 +13,10 @@ use rune::{Key, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::{
-    build_info::displayed_version,
+    build_info::{disable_updater_for_test, displayed_version},
     services::package_manager::PackageManager::{Apt, Dnf, Pacman, Zypper},
 };
+use strata_fs::services::network_error::NetworkError;
 use strata_preview::sandbox::{self, browser::WorkerSupport};
 
 use super::{
@@ -24,14 +25,14 @@ use super::{
         packages,
     },
     format,
-    runner::Samples,
+    runner::{self, Samples},
 };
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
     settings_dialog::tests::{click, has_state, press},
     test_support::{
-        PATIENCE, hosted,
+        PATIENCE, hosted, hosted_after,
         view::{self, idle},
     },
 };
@@ -353,8 +354,10 @@ fn install_hints_and_check_evaluators_match_expected_outcomes() {
     let running = VfsState::Running(names(&["mtp"]));
     let kde = names(&["org.kde.kmtpd5"]);
     assert_eq!(
-        checks::mtp(&running, Some(&kde)).finding,
-        Finding::KdeMtpConflict
+        checks::mtp(&running, Some(&kde), None, Some("6")).finding,
+        Finding::KdeMtpConflict {
+            daemon: "kiod6".to_owned(),
+        }
     );
     assert_eq!(
         checks::folder_monitoring_for(Ok(()), Some(1024)).status,
@@ -449,5 +452,169 @@ fn audio_playback_reports_problem_and_preserves_error_detail() {
             "[Problem] Audio playback: No audio output is available.\n    {error_detail}"
         )),
         "{failed_report}"
+    );
+}
+
+#[test]
+fn kde_mtp_conflict_names_plasma_5_plasma_6_and_active_owner_daemon() {
+    let running = VfsState::Running(names(&["mtp"]));
+    let kde = names(&["org.kde.kmtpd5"]);
+    for (owner_comm, kde_session_version, expected_daemon) in [
+        (None, Some("5"), "kiod5"),
+        (None, Some("6"), "kiod6"),
+        (None, None, "kiod6"),
+        (Some("kiod5\n"), Some("6"), "kiod5"),
+        (Some("kiod6\n"), Some("5"), "kiod6"),
+        (Some("  \n"), Some("5"), "kiod5"),
+        (Some("unexpected name"), Some("5"), "kiod5"),
+    ] {
+        let check = checks::mtp(&running, Some(&kde), owner_comm, kde_session_version);
+        assert_eq!(check.status, Status::Warning);
+        assert_eq!(
+            check.finding,
+            Finding::KdeMtpConflict {
+                daemon: expected_daemon.to_owned(),
+            },
+            "owner={owner_comm:?} session={kde_session_version:?}"
+        );
+        let msg = format::message(&check);
+        assert!(
+            msg.contains(&format!("pkill -x {expected_daemon}")),
+            "expected pkill -x {expected_daemon} in {msg:?}"
+        );
+    }
+
+    const KEY: &str = "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.";
+    for locale in rust_i18n::available_locales!() {
+        for daemon in ["kiod5", "kiod6"] {
+            let rendered = rust_i18n::t!(KEY, locale = locale, daemon = daemon);
+            assert!(
+                rendered.contains(&format!("pkill -x {daemon}")),
+                "{locale}: missing pkill -x {daemon} in {rendered:?}"
+            );
+            assert!(
+                !rendered.contains("%{daemon}"),
+                "{locale}: unexpanded placeholder in {rendered:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn network_checks_skips_update_server_when_updater_is_disabled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let probed = Cell::new(false);
+    runner::run_network_checks(
+        false,
+        || {
+            probed.set(true);
+            Err(NetworkError::Detail {
+                text: "offline".to_owned(),
+            })
+        },
+        &tx,
+    );
+    assert!(
+        !probed.get(),
+        "update server probe must not run when updater is disabled"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "no UpdateServer check may be emitted when updater is disabled"
+    );
+
+    runner::run_network_checks(
+        true,
+        || {
+            probed.set(true);
+            Ok(())
+        },
+        &tx,
+    );
+    assert!(probed.get(), "probe runs when updater is enabled");
+    let passed = rx.try_recv().expect("UpdateServer passed result");
+    assert_eq!(passed.id, CheckId::UpdateServer);
+    assert_eq!(passed.status, Status::Passed);
+    assert_eq!(passed.finding, Finding::Connected);
+
+    runner::run_network_checks(
+        true,
+        || {
+            Err(NetworkError::Detail {
+                text: "offline".to_owned(),
+            })
+        },
+        &tx,
+    );
+    let failed = rx.try_recv().expect("UpdateServer problem result");
+    assert_eq!(failed.id, CheckId::UpdateServer);
+    assert_eq!(failed.status, Status::Problem);
+    assert_eq!(
+        failed.finding,
+        Finding::ConnectionFailed(NetworkError::Detail {
+            text: "offline".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn diagnostics_omits_update_server_when_updater_is_disabled() {
+    hosted_after(
+        MODULE,
+        "diagnostics_omits_update_server_when_updater_is_disabled",
+        disable_updater_for_test,
+        |mut host| {
+            open_diagnostics(&mut host);
+
+            let tree = host.tree();
+            assert!(
+                view::all(&tree, &|node| view::text(node, "name").contains("GitHub")).is_empty(),
+                "header description must not claim GitHub is contacted when updater is disabled"
+            );
+
+            host.app_mut().settings_dialog.diagnostics.spawner =
+                Some(Rc::new(|sender: Sender<Check>| {
+                    let _ = sender.send(Check::passed(CheckId::Gvfs, Finding::GvfsRunning));
+                }));
+
+            click(&mut host, "settings-diagnostics-run");
+            assert!(
+                host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running),
+                "diagnostics finished"
+            );
+            idle(&mut host);
+
+            let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
+            let diag = &host.app().settings_dialog.diagnostics;
+            assert_eq!(
+                diag.results.len(),
+                total - 1,
+                "UpdateServer is omitted from completed results when updater is disabled"
+            );
+            assert!(
+                !diag.results.contains_key(&CheckId::UpdateServer),
+                "UpdateServer must not be present as Problem or NotRun"
+            );
+
+            let tree = host.tree();
+            assert!(
+                find_by_key(&tree, "settings-diagnostics-row-update-server").is_none(),
+                "UpdateServer row must not render when updater is disabled"
+            );
+            assert!(
+                find_by_key(&tree, "settings-diagnostics-row-terminal").is_some(),
+                "other Desktop checks still render"
+            );
+
+            click(&mut host, "settings-diagnostics-copy");
+            let report = clipboard::fallback_text(host.app())
+                .expect("report copied to clipboard")
+                .to_owned();
+            assert!(
+                !report.contains("Update server"),
+                "copied report must omit Update server:\n{report}"
+            );
+            assert!(report.contains("Terminal"), "{report}");
+        },
     );
 }

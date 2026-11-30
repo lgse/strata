@@ -1,4 +1,5 @@
 {
+  "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "KDE の MTP サービスもインストールされており、先にスマートフォンを確保した側だけがストレージにアクセスでき、もう一方には何も表示されません。スマートフォンが空に見える場合は、取り外して pkill -x %{daemon} を実行し、ロックを解除した状態で接続し直してください。",
   "Save bookmark": "ブックマークを保存",
   "Save current folder under a letter": "現在のフォルダーを英字に割り当てて保存",
   "Jump to a bookmarked folder by letter": "英字を指定してブックマークしたフォルダーへ移動",

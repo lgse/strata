@@ -1,7 +1,7 @@
 ---
 id: SET-21
 title: "Diagnostics carries over two `main` bugs: `pkill -x kiod6` on Plasma 5 and Update server check when updater is disabled"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -53,3 +53,9 @@ Two documented `main` bugs in Settings → Diagnostics exist verbatim in `strata
 1. Detect `KDE_SESSION_VERSION == "5"` (or inspect the owning process of `org.kde.kmtpd5` via D-Bus `GetConnectionUnixProcessID` / `/proc/<pid>/comm`) and carry the daemon name (`"kiod5"` vs `"kiod6"`) in `Finding::KdeMtpConflict`.
 2. Guard `network_checks()` (`crates/strata-app/src/settings_dialog/diagnostics/runner.rs:225-227`) on `updater_enabled()`, omitting the `UpdateServer` check (or marking it informational/not-applicable) when compiled with `STRATA_UPDATER=disabled`.
 3. Add unit tests for Plasma 5 vs Plasma 6 MTP conflict formatting and `!updater_enabled()` diagnostics execution.
+
+## Resolution
+
+- Resolved the KDE MTP daemon process name dynamically via D-Bus `GetConnectionUnixProcessID` + `/proc/<pid>/comm` when `org.kde.kmtpd5` is active, falling back to `kiod5` when `KDE_SESSION_VERSION == "5"` and `kiod6` otherwise. Parameterized `Finding::KdeMtpConflict { daemon }` and localized `pkill -x %{daemon}` across all 13 `data/locales/messages/*.json` catalogs.
+- Guarded `CheckId::UpdateServer` on `updater_enabled()` across `runner.rs`, `diagnostics.rs`, `checks.rs`, and `view.rs` so builds with `STRATA_UPDATER=disabled` never contact `api.github.com/rate_limit` and omit `UpdateServer` cleanly from results, UI rows, the header description, and copied reports.
+- Added behavioral tests in `crates/strata-app/src/settings_dialog/diagnostics/tests.rs` covering Plasma 5/6/active-owner daemon resolution and formatting across all locales, skipped network probing, and end-to-end omission of `UpdateServer` when the updater is disabled.
