@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MIT
 
 pub(crate) mod render;
+pub(crate) mod selection;
 pub(crate) mod sort;
 
 use std::cell::OnceCell;
 
-use rune::TextStyle;
+use rune::{Live, TextStyle};
 use rune_kit::SortDir;
 
 use super::model::Cell;
-use crate::scroll::Bar;
+use crate::scroll::{Bar, ScrollFeed};
+pub(crate) use selection::{CellPos, CellRange, CellSelection, TableLayout};
 use sort::ColumnKeys;
 
 pub const MIN_WIDTH: f32 = 48.0;
 /// Widest manual drag width for a column.
 pub const MAX_WIDTH: f32 = 4000.0;
+/// Body row count above which an embedded table caps its viewport height and virtualizes rows.
+pub(crate) const VIRTUAL_ROW_THRESHOLD: usize = 16;
+/// Maximum viewport height for a virtualized embedded table body, matching `main`'s 400 px cap.
+pub(crate) const MAX_BODY_HEIGHT: f32 = 400.0;
 
 const SAMPLE_ROWS: usize = 64;
 const SAMPLE_LINES: usize = 8;
@@ -33,7 +39,6 @@ pub(crate) struct TableFonts {
 }
 
 /// Per-table interactive state keyed by table unit index inside [`Content`](super::state::Content).
-#[derive(Debug)]
 pub(crate) struct TableState {
     pub(crate) header: bool,
     pub(crate) columns: usize,
@@ -46,7 +51,24 @@ pub(crate) struct TableState {
     drawn: Vec<f32>,
     manual: Option<Vec<f32>>,
     resize_undo: Option<Option<Vec<f32>>>,
+    selection: Option<CellSelection>,
+    pub(crate) layout: TableLayout,
+    pub(crate) feed: ScrollFeed,
     pub(crate) bar: Bar,
+    pub(crate) vbar: Bar,
+    pub(crate) strip_x: Live<[f32; 2]>,
+}
+
+impl std::fmt::Debug for TableState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableState")
+            .field("header", &self.header)
+            .field("columns", &self.columns)
+            .field("body_count", &self.body_count)
+            .field("sort", &self.sort)
+            .field("selection", &self.selection)
+            .finish()
+    }
 }
 
 impl TableState {
@@ -56,7 +78,7 @@ impl TableState {
         let body_count = rows.len().saturating_sub(usize::from(header));
         let order = (0..body_count as u32).collect();
         let keys = (0..columns).map(|_| OnceCell::new()).collect();
-        Self {
+        let mut state = Self {
             header,
             columns,
             body_count,
@@ -68,8 +90,26 @@ impl TableState {
             drawn: Vec::new(),
             manual: None,
             resize_undo: None,
+            selection: None,
+            layout: TableLayout::default(),
+            feed: ScrollFeed::new(),
             bar: Bar::new(),
+            vbar: Bar::new(),
+            strip_x: Live::new([0.0, 0.0]),
+        };
+        if columns > 0 && body_count > 0 {
+            state.apply_sort(rows, vec![(0, SortDir::Ascending)]);
         }
+        state
+    }
+
+    pub(crate) fn release_bars(&self) {
+        self.bar.release();
+        self.vbar.release();
+    }
+
+    pub(crate) fn is_virtualized(&self) -> bool {
+        self.body_count > VIRTUAL_ROW_THRESHOLD
     }
 
     pub(crate) fn is_sorted(&self) -> bool {
@@ -82,6 +122,61 @@ impl TableState {
 
     pub(crate) fn order(&self) -> &[u32] {
         &self.order
+    }
+
+    pub(crate) fn drawn(&self) -> &[f32] {
+        &self.drawn
+    }
+
+    pub(crate) fn selected_range(&self) -> Option<CellRange> {
+        self.selection.and_then(|s| s.range())
+    }
+
+    pub(crate) fn clear_selection(&mut self) -> bool {
+        let had_range = self.selected_range().is_some();
+        self.selection = None;
+        had_range
+    }
+
+    pub(crate) fn press_cell(&mut self, local_x: f32, local_y: f32, shift: bool) -> bool {
+        let prev = self.selected_range();
+        let at = self.cell_at(local_x, local_y);
+        match (at, self.selection) {
+            (Some(pos), Some(sel)) if shift => {
+                self.selection = Some(CellSelection {
+                    anchor: sel.anchor,
+                    cursor: pos,
+                });
+            }
+            (Some(pos), _) => self.selection = Some(CellSelection::at(pos)),
+            (None, _) => self.selection = None,
+        }
+        self.selected_range() != prev
+    }
+
+    pub(crate) fn drag_cell(&mut self, local_x: f32, local_y: f32) -> bool {
+        let prev = self.selected_range();
+        let Some(pos) = self.cell_at(local_x, local_y) else {
+            return false;
+        };
+        if let Some(sel) = &mut self.selection {
+            sel.cursor = pos;
+        }
+        self.selected_range() != prev
+    }
+
+    fn cell_at(&self, local_x: f32, local_y: f32) -> Option<CellPos> {
+        let row = self
+            .layout
+            .row_at(local_y, self.body_count, self.is_virtualized())?;
+        let col = selection::column_at(&self.drawn, local_x)?;
+        Some(CellPos::new(row, col))
+    }
+
+    /// Formats the active rectangular cell-range selection as TSV in current display order.
+    pub(crate) fn copy_selected_range(&self, rows: &[Vec<Cell>]) -> Option<String> {
+        let range = self.selected_range()?;
+        Some(selection::range_text(rows, self.header, &self.order, range))
     }
 
     /// Source row indices of all displayed body rows.
@@ -106,6 +201,7 @@ impl TableState {
         if self.sort == spec {
             return;
         }
+        self.selection = None;
         let prev = std::mem::replace(&mut self.sort, spec);
         if self.sort.is_empty() || self.body_count <= 1 {
             self.order = (0..self.body_count as u32).collect();
@@ -138,6 +234,8 @@ impl TableState {
         fonts: TableFonts,
         available: Option<f32>,
     ) -> Vec<f32> {
+        self.layout
+            .set_row_h((fonts.body.line_px() + 2.0 * CELL_PAD_Y).ceil());
         if self.columns == 0 {
             return Vec::new();
         }

@@ -82,12 +82,11 @@ impl ColumnKeys {
 
 pub(crate) fn clicked(spec: &[(usize, SortDir)], column: usize) -> Vec<(usize, SortDir)> {
     match spec.first() {
-        Some(&(c, SortDir::Ascending)) if c == column => {
+        Some(&(c, d)) if c == column => {
             let mut out = spec.to_vec();
-            out[0].1 = SortDir::Descending;
+            out[0].1 = d.flip();
             out
         }
-        Some(&(c, SortDir::Descending)) if c == column => Vec::new(),
         _ => std::iter::once((column, SortDir::Ascending))
             .chain(spec.iter().copied().filter(|(c, _)| *c != column))
             .collect(),
@@ -97,7 +96,9 @@ pub(crate) fn clicked(spec: &[(usize, SortDir)], column: usize) -> Vec<(usize, S
 pub(crate) fn shift_clicked(spec: &[(usize, SortDir)], column: usize) -> Vec<(usize, SortDir)> {
     let mut out = spec.to_vec();
     if let Some(pos) = out.iter().position(|&(c, _)| c == column) {
-        if out[pos].1 == SortDir::Ascending {
+        if pos == 0 {
+            out[0].1 = out[0].1.flip();
+        } else if out[pos].1 == SortDir::Ascending {
             out[pos].1 = SortDir::Descending;
         } else {
             out.remove(pos);

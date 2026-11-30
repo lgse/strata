@@ -463,7 +463,7 @@ fn keyboard_selection_handles_code_button_room_inline_math_tables_and_external_c
     send_cmd(&mut rt, 'c');
     assert_eq!(
         clip.text().map(|t| t.to_string()).as_deref(),
-        Some("let x = 1;\nArea $r^2$ m.\nName\tVal\nB\t2\nA\t1\nAfter table\n")
+        Some("let x = 1;\nArea $r^2$ m.\nName\tVal\nA\t1\nB\t2\nAfter table\n")
     );
 
     // External selection clear invalidates keyboard selection and clears unit/cell highlights.
@@ -499,7 +499,7 @@ fn table_anchored_keyboard_selection_survives_extension_and_copies() {
     );
 
     send_cmd(&mut rt, 'c');
-    assert_eq!(copied().as_deref(), Some("Name\tVal\nB\t2\nA\t1\n"));
+    assert_eq!(copied().as_deref(), Some("Name\tVal\nA\t1\nB\t2\n"));
 
     // Extending from the table into the following paragraph must stay anchored and copy both.
     send(&mut rt, Key::Down, mods_shift());
@@ -507,7 +507,7 @@ fn table_anchored_keyboard_selection_survives_extension_and_copies() {
     send_cmd(&mut rt, 'c');
     assert_eq!(
         copied().as_deref(),
-        Some("Name\tVal\nB\t2\nA\t1\nTrailing paragraph\n")
+        Some("Name\tVal\nA\t1\nB\t2\nTrailing paragraph\n")
     );
 
     send(&mut rt, Key::Right, Mods::default());

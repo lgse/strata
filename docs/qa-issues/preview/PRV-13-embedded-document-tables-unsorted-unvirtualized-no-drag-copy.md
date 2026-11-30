@@ -1,7 +1,7 @@
 ---
 id: PRV-13
 title: "Embedded document tables open unsorted, 3-state sort cycle to unsorted, lack cell-range drag selection and row virtualization"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -62,3 +62,13 @@ While standalone spreadsheets (`CSV`, `TSV`, `XLSX`, `ODS`) in `strata-next` use
 2. Virtualize body rows for large embedded tables in `crates/strata-components/src/document_view/table/render.rs` (e.g., capping height with `virtual_rows` once row count exceeds a threshold, or embedding a shared `SheetGrid` core).
 3. Add rectangular cell-range drag selection and `Ctrl+C` TSV clipboard export to embedded tables.
 4. Add unit/component tests covering initial sort order, `Asc ↔ Desc` toggle + persistent `Shift+click` secondary sort, large-table virtualization, and cell-range TSV copy.
+
+## Resolution
+
+Fixed embedded document table parity with `SheetGrid` and `main` in `crates/strata-components/src/document_view/`:
+
+- **Initial ascending sort on column 0**: `TableState::new` initializes sorted ascending by column 0 (`[(0, SortDir::Ascending)]`) whenever columns and body rows exist, with lazy initialization on `Content` copy/query paths so sort order is consistent even before layout.
+- **2-state `Asc ↔ Desc` primary header toggle**: `table::sort::clicked` flips the active primary sort column `Ascending ↔ Descending` without returning to unsorted, while `Shift+click` preserves secondary sort keys across outer document scroll virtualization in `DocumentState`'s persistent `tables` map.
+- **Large-table row virtualization**: Embedded tables exceeding `VIRTUAL_ROW_THRESHOLD` (16 body rows) cap their body viewport at `MAX_BODY_HEIGHT` (400 px), keep the header row sticky and horizontally synced via `Live`, and mount only visible rows + overscan through Rune's `virtual_rows(...)` while small tables remain compact and naturally sized.
+- **Rectangular cell-range drag selection & `Ctrl+C` TSV copy**: Added `table::selection` with live row-bounds hit-testing, click-drag and `Shift+click` rectangular cell-range selection highlighted using semantic `Kit` selection tokens, `Ctrl+C` and context-menu TSV export in current sorted display order (preserving empty-cell tab separators), and clean clearing on `Escape`, re-sort, or outside clicks/selections.
+- **Behavioral tests**: Updated and expanded `crates/strata-components/src/document_view/tests/table.rs` (and `keyboard.rs`) covering initial col-0 ascending sort, 2-state `Asc ↔ Desc` toggle, persistent `Shift+click` secondary sort across document scroll, 500-row virtualization + sticky header + virtualized cell-range & `Ctrl+A` copy, and rectangular drag/`Shift+click`/`Escape`/outside-click TSV copy.

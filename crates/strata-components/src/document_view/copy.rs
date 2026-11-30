@@ -193,10 +193,35 @@ pub(crate) fn reads_whole(state: &Content, sel: &TextSelection) -> bool {
         }
         last = Some(loc);
     }
-    if first != Some(Some(doc_first)) {
+    if doc_first != doc_last && !sel.truncated() && first == last {
         return false;
     }
-    last == Some(Some(doc_last)) || sel.truncated()
+    if !matches_virtual_edge(state, first, doc_first, false) {
+        return false;
+    }
+    matches_virtual_edge(state, last, doc_last, true) || sel.truncated()
+}
+
+fn matches_virtual_edge(
+    state: &Content,
+    found: Option<Option<(usize, Part)>>,
+    target: (usize, Part),
+    is_end: bool,
+) -> bool {
+    if found == Some(Some(target)) {
+        return true;
+    }
+    let (Some(Some((u, Part::Cell(dr, _)))), (tu, Part::Cell(_, _))) = (found, target) else {
+        return false;
+    };
+    if u != tu || !state.is_virtualized_table(tu) {
+        return false;
+    }
+    match state.table_visible_rows(tu) {
+        Some(vis) if is_end => dr + 1 >= vis.end,
+        Some(vis) => dr <= vis.start,
+        None => true,
+    }
 }
 
 /// The first non-empty displayed body cell of table unit `unit`: `(display_row, col, text_len)`.

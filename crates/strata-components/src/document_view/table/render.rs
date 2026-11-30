@@ -2,14 +2,19 @@
 
 use std::rc::Rc;
 
-use rune::{Cursor, Drag, El, Phase, TextStyle, Tx, col, icon, row, text};
+use rune::{
+    Cursor, Drag, El, GrowthSpec, Live, Phase, ScrollSpec, TextStyle, Tx, col, icon, row, text,
+};
 use rune_kit::SortDir;
 
-use super::super::model::Cell;
+use super::super::model::{Cell, UnitKind};
 use super::super::render::{Ctx, styled, styled_text};
 use super::super::state::DocumentState;
-use super::{CELL_PAD_X, CELL_PAD_Y, MAX_WIDTH, MIN_WIDTH, TableFonts};
-use crate::scroll::{Bar, anchor};
+use super::{
+    CELL_PAD_X, CELL_PAD_Y, CellRange, MAX_BODY_HEIGHT, MAX_WIDTH, MIN_WIDTH, TableFonts,
+    TableLayout,
+};
+use crate::scroll::{Bar, ScrollFeed, anchor, overlay};
 
 /// Snapshot of a table's resolved layout and sort state for one build pass.
 struct TableBuild<'a, S> {
@@ -20,10 +25,16 @@ struct TableBuild<'a, S> {
     row_key: String,
     rows: &'a [Vec<Cell>],
     header: bool,
+    virtualized: bool,
     widths: Vec<f32>,
     sort: Vec<(usize, SortDir)>,
     order: Vec<u32>,
+    selected: Option<CellRange>,
+    layout: TableLayout,
+    feed: ScrollFeed,
     bar: Bar,
+    vbar: Bar,
+    strip_x: Live<[f32; 2]>,
 }
 
 impl<S: 'static> TableBuild<'_, S> {
@@ -32,10 +43,7 @@ impl<S: 'static> TableBuild<'_, S> {
     }
 
     fn header_font(&self) -> TextStyle {
-        TextStyle {
-            weight: 700.0,
-            ..self.ctx.paint.body
-        }
+        header_font_for(self.ctx.paint.body)
     }
 
     fn column_title(&self, column: usize) -> (String, Option<&Cell>) {
@@ -52,24 +60,27 @@ impl<S: 'static> TableBuild<'_, S> {
     }
 }
 
+fn header_font_for(body: TextStyle) -> TextStyle {
+    TextStyle {
+        weight: 700.0,
+        ..body
+    }
+}
+
 pub(crate) fn build<S: 'static>(
     ctx: &Rc<Ctx<S>>,
     st: &DocumentState,
     unit: usize,
     room: Option<f32>,
 ) -> El {
-    let super::super::model::UnitKind::Table { rows, .. } = &st.document().units[unit].kind else {
+    let UnitKind::Table { rows, .. } = &st.document().units[unit].kind else {
         return col().role("table").w_full();
     };
     let p = &ctx.paint;
-    let header_font = TextStyle {
-        weight: 700.0,
-        ..p.body
-    };
     let inner_room = room.map(|w| (w - 2.0).max(0.0));
     let fonts = TableFonts {
         body: p.body,
-        header: header_font,
+        header: header_font_for(p.body),
     };
     let Some(snap) = st.prepare_table(unit, fonts, inner_room) else {
         return col().role("table").w_full();
@@ -85,21 +96,199 @@ pub(crate) fn build<S: 'static>(
         row_key: st.row_key(unit),
         rows,
         header: snap.header,
+        virtualized: snap.virtualized,
         widths: snap.widths,
         sort: snap.sort,
         order: snap.order,
+        selected: snap.selected,
+        layout: snap.layout,
+        feed: snap.feed,
         bar: snap.bar,
+        vbar: snap.vbar,
+        strip_x: snap.strip_x,
     };
+    if tb.virtualized {
+        build_virtualized(&tb)
+    } else {
+        build_compact(&tb)
+    }
+}
+
+fn build_compact<S: 'static>(tb: &TableBuild<'_, S>) -> El {
     let total_w = tb.total_width();
-    let mut grid = col().role("table").w(total_w);
-    grid = grid.child(header_row(&tb));
+    let top_layout = tb.layout.clone();
+    let mut body = col()
+        .w(total_w)
+        .drawn_rect_into(tb.layout.drawn_body())
+        .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
+            tx.live_only();
+            top_layout.set_body_top(rect[1]);
+        });
     for (dr, &src_offset) in tb.order.iter().enumerate() {
         let src = usize::from(tb.header) + src_offset as usize;
         if let Some(cells) = tb.rows.get(src) {
-            grid = grid.child(body_row(&tb, dr, src, cells));
+            body = body.child(body_row_inner(
+                tb.ctx,
+                tb.st,
+                RowSpec {
+                    unit: tb.unit,
+                    dr,
+                    src,
+                    cells,
+                    widths: &tb.widths,
+                    selected: tb.selected,
+                    layout: tb.layout.clone(),
+                },
+            ));
         }
     }
-    wrap_scrollable(&tb, grid)
+    let body = attach_body_drag(body, tb.ctx.get_mut, tb.unit);
+    let grid = col()
+        .role("table")
+        .w(total_w)
+        .child(header_row(tb))
+        .child(body);
+    wrap_scrollable(tb, grid)
+}
+
+fn build_virtualized<S: 'static>(tb: &TableBuild<'_, S>) -> El {
+    let p = &tb.ctx.paint;
+    let body_list = virtual_body_list(tb);
+    let body_area = virtual_body_area(tb, body_list);
+    let header_strip = col()
+        .role("none")
+        .w_full()
+        .fill(p.table_head_fill)
+        .clip_soft(0.0)
+        .child(header_row(tb).live_offset(&tb.strip_x));
+
+    col()
+        .key(format!("{}-table", tb.row_key))
+        .role("table")
+        .w_full()
+        .border(1.0, p.table_rule)
+        .radius(p.radius)
+        .fill(p.surface)
+        .clip_soft(0.0)
+        .child(header_strip)
+        .child(body_area)
+}
+
+fn virtual_body_list<S: 'static>(tb: &TableBuild<'_, S>) -> El {
+    let p = &tb.ctx.paint;
+    let row_count = tb.order.len();
+    let est_row_h = (p.body.line_px() + 2.0 * CELL_PAD_Y).ceil();
+    let row_prefix = format!("{}-tr", tb.row_key);
+    let rows_ctx = tb.ctx.clone();
+    let unit = tb.unit;
+    let vis_layout = tb.layout.clone();
+    let top_layout = tb.layout.clone();
+
+    attach_body_drag(
+        col()
+            .key(format!("{}-trows", tb.row_key))
+            .role("none")
+            .w(tb.total_width())
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                row_count,
+                est_row_h,
+                move |_: &S, dr| format!("{row_prefix}{dr}").into(),
+                move |s: &S, dr| build_virtual_row(&rows_ctx, s, unit, dr),
+            )
+            .virtual_rows_version((tb.scroll_gen, unit, row_count))
+            .on_visible_rows(move |_: &mut S, range| {
+                vis_layout.set_visible(range);
+                false
+            })
+            .drawn_rect_into(tb.layout.drawn_body())
+            .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
+                tx.live_only();
+                top_layout.set_body_top(rect[1]);
+            }),
+        tb.ctx.get_mut,
+        unit,
+    )
+}
+
+fn virtual_body_area<S: 'static>(tb: &TableBuild<'_, S>, body_list: El) -> El {
+    let p = &tb.ctx.paint;
+    let scroll_key = format!("{}-tscroll-{}", tb.row_key, tb.scroll_gen);
+    let feed = tb.feed.clone();
+    let hbar = tb.bar.clone();
+    let vbar = tb.vbar.clone();
+    let strip_x = tb.strip_x.clone();
+    let viewport = col()
+        .key(scroll_key.clone())
+        .role("none")
+        .w_full()
+        .h(MAX_BODY_HEIGHT)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_xy()
+        .on_scroll_offset(move |pos| {
+            feed.set(pos);
+            hbar.follow(pos);
+            vbar.follow(pos);
+            strip_x.set([-pos.offset[0], 0.0]);
+        })
+        .child(body_list);
+
+    let hbar_el = tb.bar.build::<S>(
+        &format!("{}-thbar-{}", tb.row_key, tb.scroll_gen),
+        &scroll_key,
+        p.bar_look,
+    );
+    let vbar_el = tb.vbar.build::<S>(
+        &format!("{}-tvbar-{}", tb.row_key, tb.scroll_gen),
+        &scroll_key,
+        p.vbar_look,
+    );
+    tb.bar
+        .area(tb.vbar.area(overlay(viewport, [vbar_el, hbar_el])))
+}
+
+fn build_virtual_row<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, unit: usize, dr: usize) -> El {
+    let st = (ctx.get)(s);
+    let Some(UnitKind::Table { rows, .. }) = st.document().units.get(unit).map(|u| &u.kind) else {
+        return row();
+    };
+    let Some(row_snap) = st.table_row_snapshot(unit, dr) else {
+        return row();
+    };
+    let Some(cells) = rows.get(row_snap.src) else {
+        return row();
+    };
+    body_row_inner(
+        ctx,
+        st,
+        RowSpec {
+            unit,
+            dr,
+            src: row_snap.src,
+            cells,
+            widths: &row_snap.widths,
+            selected: row_snap.selected,
+            layout: row_snap.layout,
+        },
+    )
+}
+
+fn attach_body_drag<S: 'static>(
+    el: El,
+    get_mut: fn(&mut S) -> &mut DocumentState,
+    unit: usize,
+) -> El {
+    el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+        if d.clicks >= 2 {
+            tx.live_only();
+            return;
+        }
+        if !get_mut(s).drag_table_cells(unit, d, tx) {
+            tx.live_only();
+        }
+    })
 }
 
 fn header_row<S: 'static>(tb: &TableBuild<'_, S>) -> El {
@@ -225,40 +414,62 @@ fn divider<S: 'static>(tb: &TableBuild<'_, S>, c: usize, w: f32, name: &str) -> 
         .on_double_press(move |s: &mut S| get_mut(s).fit_table_column(unit, c))
 }
 
-fn body_row<S: 'static>(tb: &TableBuild<'_, S>, dr: usize, src: usize, cells: &[Cell]) -> El {
-    let p = &tb.ctx.paint;
+struct RowSpec<'a> {
+    unit: usize,
+    dr: usize,
+    src: usize,
+    cells: &'a [Cell],
+    widths: &'a [f32],
+    selected: Option<CellRange>,
+    layout: TableLayout,
+}
+
+fn body_row_inner<S: 'static>(ctx: &Rc<Ctx<S>>, st: &DocumentState, spec: RowSpec<'_>) -> El {
+    let p = &ctx.paint;
+    let total_w: f32 = spec.widths.iter().sum();
+    let dr = spec.dr;
+    let layout = spec.layout;
     let mut line = row()
         .role("row")
-        .w(tb.total_width())
-        .hover(p.table_row_hover);
+        .w(total_w)
+        .hover(p.table_row_hover)
+        .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
+            tx.live_only();
+            layout.set_row(dr, rect[1], rect[1] + rect[3]);
+        });
     if dr > 0 {
         line = line.border_sides([1.0, 0.0, 0.0, 0.0], p.table_rule);
     }
-    let cols = tb.widths.len();
-    for (c, &w) in tb.widths.iter().enumerate() {
-        let cell = cells.get(c);
+    let header_font = header_font_for(p.body);
+    let cols = spec.widths.len();
+    for (c, &w) in spec.widths.iter().enumerate() {
+        let cell = spec.cells.get(c);
         let content = cell.map_or_else(String::new, |c| c.text.clone());
-        let mut st = styled(cell.map_or(&[][..], |c| &c.spans[..]), p);
-        st.highlight = tb.st.cell_highlight(tb.unit, (dr, c), content.len());
+        let mut cell_style = styled(cell.map_or(&[][..], |c| &c.spans[..]), p);
+        cell_style.highlight = st.cell_highlight(spec.unit, (dr, c), content.len());
         let is_header = cell.is_some_and(|c| c.header);
         let (style, color) = if is_header {
-            (tb.header_font(), p.accent)
+            (header_font, p.accent)
         } else {
             (p.body, p.text)
         };
         let key = format!("r{dr}c{c}");
-        let scope = format!("{}/r{src}c{c}", tb.unit);
-        let t = styled_text(tb.ctx, content, st, (style, color), &key, scope, true);
+        let scope = format!("{}/r{}c{c}", spec.unit, spec.src);
+        let t = styled_text(ctx, content, cell_style, (style, color), &key, scope, true);
         let right_border = if c + 1 < cols { 1.0 } else { 0.0 };
-        line = line.child(
-            col()
-                .w(w)
-                .px(CELL_PAD_X)
-                .py(CELL_PAD_Y)
-                .border_sides([0.0, right_border, 0.0, 0.0], p.table_rule)
-                .role(if is_header { "columnheader" } else { "cell" })
-                .child(t),
-        );
+        let in_range = spec.selected.is_some_and(|r| r.contains(dr, c));
+        let mut cell_box = col()
+            .w(w)
+            .px(CELL_PAD_X)
+            .py(CELL_PAD_Y)
+            .border_sides([0.0, right_border, 0.0, 0.0], p.table_rule)
+            .role(if is_header { "columnheader" } else { "cell" })
+            .focus_selected(in_range)
+            .child(t);
+        if in_range {
+            cell_box = cell_box.fill(p.selection);
+        }
+        line = line.child(cell_box);
     }
     line
 }
