@@ -245,9 +245,8 @@ fn mixed_failures_offer_done_reveal_and_delete_permanently() {
             host.runtime().update(move |app: &mut App, _| {
                 let names = HashSet::from(["retryable.txt".to_owned()]);
                 let request_id = OperationRequestId(1);
-                app.trash
-                    .trashing
-                    .insert(request_id, app.browser.entries_named(&names));
+                app.trash.foreground_trashing =
+                    Some((request_id, app.browser.entries_named(&names)));
                 completed_with_errors(
                     app,
                     Some(request_id),
@@ -472,7 +471,8 @@ fn concurrent_docked_trash_preserves_fallback_dialog_and_retry_for_each_operatio
                 "retry dialog should list Operation B's entry"
             );
             assert!(
-                host.app().trash.trashing.is_empty(),
+                host.app().trash.foreground_trashing.is_none()
+                    && host.app().trash.docked_trashing.is_empty(),
                 "completed trash requests should be removed from tracking"
             );
         },
@@ -514,7 +514,8 @@ fn docked_trash_completion_and_cancellation_release_tracked_entries() {
             start_docked_trash(&mut host, &first_location, &held, 1);
             start_docked_trash(&mut host, &second_location, &held, 2);
             start_docked_trash(&mut host, &third_location, &held, 3);
-            assert_eq!(host.app().trash.trashing.len(), 3);
+            assert!(host.app().trash.foreground_trashing.is_none());
+            assert_eq!(host.app().trash.docked_trashing.len(), 3);
 
             held.report(0, |request_id| OperationEvent::Deleted {
                 request_id,
@@ -535,10 +536,80 @@ fn docked_trash_completion_and_cancellation_release_tracked_entries() {
                 password_failure: None,
             });
 
-            let cleared = host.run_until(PATIENCE, |host| host.app().trash.trashing.is_empty());
+            let cleared = host.run_until(PATIENCE, |host| {
+                host.app().trash.foreground_trashing.is_none()
+                    && host.app().trash.docked_trashing.is_empty()
+            });
             assert!(
                 cleared,
                 "finished, cancelled, and failed trash operations should release tracked entries"
+            );
+        },
+    );
+}
+
+#[test]
+fn preflight_operation_failure_does_not_drop_docked_trash_fallback_dialog() {
+    hosted(
+        MODULE,
+        "preflight_operation_failure_does_not_drop_docked_trash_fallback_dialog",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let first = fixture.path().join("first.txt");
+            std::fs::write(&first, b"one").expect("first");
+
+            let parent = Location::local(fixture.path());
+            host.app().open(parent.clone());
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total >= 1)
+            }));
+            while host.turn() {}
+
+            let held = Rc::new(HeldDeletes::default());
+            let provider: Rc<dyn OperationProvider> = held.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                app.browser.set_operation_provider(provider);
+            });
+
+            let first_location = Location::local(&first);
+            start_docked_trash(&mut host, &first_location, &held, 1);
+
+            // Trigger an unrelated pre-flight OperationFailed that does not call begin_operation().
+            host.runtime().update(move |app: &mut App, _| {
+                app.browser.create_exact_entry(parent, "a/b".into(), false);
+            });
+            wait_dialog(&mut host, "Unable to complete operation");
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            wait_no_dialog(&mut host);
+
+            // The docked Move to Trash then fails with TrashUnsupported and must still open its fallback dialog.
+            held.report(0, |request_id| OperationEvent::CompletedWithErrors {
+                request_id,
+                deleted_locations: Vec::new(),
+                retryable_locations: vec![first_location.clone()],
+                has_non_retryable_failures: false,
+                message: "first.txt: This location doesn't support Trash.".into(),
+                blocker: None,
+            });
+            let (_, focused) = wait_dialog(&mut host, "Permanently delete 1 item?");
+            assert_eq!(focused.as_deref(), Some("Cancel"));
+            assert!(
+                dialog_contains_text(&host, "first.txt"),
+                "fallback dialog should still list the docked operation's entry"
+            );
+            assert!(
+                host.app().trash.foreground_trashing.is_none()
+                    && host.app().trash.docked_trashing.is_empty(),
+                "tracked entries should be empty after the docked operation completes"
             );
         },
     );

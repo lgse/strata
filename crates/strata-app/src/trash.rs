@@ -56,7 +56,10 @@ pub(crate) struct Trash {
     sizing: Option<glib::JoinHandle<()>>,
     /// Counts the confirmations, so a size task's answer finds its own.
     opened: u64,
-    trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
+    /// Entries for a Move to Trash currently running in the foreground.
+    foreground_trashing: Option<(OperationRequestId, Vec<FileEntry>)>,
+    /// Entries for docked background Move to Trash operations, keyed by request id.
+    docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
     /// Empty Trash's dialog ([`empty`]).
     empty: empty::Empty,
 }
@@ -73,7 +76,8 @@ impl Part for Trash {
             waiting: None,
             sizing: None,
             opened: 0,
-            trashing: HashMap::new(),
+            foreground_trashing: None,
+            docked_trashing: HashMap::new(),
             empty: empty::Empty::default(),
         }
     }
@@ -99,10 +103,14 @@ impl Part for Trash {
                 });
             }
             BrowserEvent::DeletionFinished { succeeded: true }
-            | BrowserEvent::OperationFailed { .. }
             | BrowserEvent::OperationCancelled { .. } => {
                 if let Some(request_id) = browser.last_started_operation() {
-                    forget_trashing(request_id, heard);
+                    forget_foreground_trashing(request_id, heard);
+                }
+            }
+            BrowserEvent::OperationFailed { .. } if !browser.has_foreground_operation() => {
+                if let Some(request_id) = browser.last_started_operation() {
+                    forget_foreground_trashing(request_id, heard);
                 }
             }
             BrowserEvent::BackgroundOperation { request_id, event }
@@ -113,7 +121,7 @@ impl Part for Trash {
                         | BrowserEvent::OperationCancelled { .. }
                 ) =>
             {
-                forget_trashing(*request_id, heard);
+                forget_docked_trashing(*request_id, heard);
             }
             _ => {}
         }))
@@ -340,9 +348,28 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> Outcome {
     Outcome::Ran
 }
 
-fn forget_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
+pub(crate) fn dock_trashing(app: &mut App, request_id: OperationRequestId) {
+    if let Some((_, entries)) = app
+        .trash
+        .foreground_trashing
+        .take_if(|(id, _)| *id == request_id)
+    {
+        app.trash.docked_trashing.insert(request_id, entries);
+    }
+}
+
+fn forget_foreground_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
     heard.then(move |app: &mut App, _: &mut Tx| {
-        app.trash.trashing.remove(&request_id);
+        app.trash
+            .foreground_trashing
+            .take_if(|(id, _)| *id == request_id);
+        false
+    });
+}
+
+fn forget_docked_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
+    heard.then(move |app: &mut App, _: &mut Tx| {
+        app.trash.docked_trashing.remove(&request_id);
         false
     });
 }
@@ -351,17 +378,13 @@ fn forget_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
 fn move_to_trash(app: &mut App, entries: Vec<FileEntry>) {
     leave_folder_being_deleted(app, &entries);
     let before = app.browser.last_started_operation();
-    let replaced = before.filter(|_| app.browser.has_foreground_operation());
     app.browser.delete(entries.clone(), false);
     if let Some(request_id) = app
         .browser
         .last_started_operation()
         .filter(|&id| Some(id) != before)
     {
-        if let Some(replaced) = replaced {
-            app.trash.trashing.remove(&replaced);
-        }
-        app.trash.trashing.insert(request_id, entries);
+        app.trash.foreground_trashing = Some((request_id, entries));
     }
     app.browser.focus_active();
 }

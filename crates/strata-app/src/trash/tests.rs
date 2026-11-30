@@ -260,7 +260,7 @@ fn a_trash_the_location_refused_asks_to_delete_for_good() {
                     .pop()
                     .expect("the entry");
                 let request_id = OperationRequestId(1);
-                app.trash.trashing.insert(request_id, vec![entry]);
+                app.trash.foreground_trashing = Some((request_id, vec![entry]));
                 super::delete_error::completed_with_errors(
                     app,
                     Some(request_id),
@@ -346,9 +346,8 @@ fn a_confirmation_asked_while_one_is_open_waits_for_it() {
             let refused = move |app: &mut App| {
                 let names = std::collections::HashSet::from(["readme.md".to_owned()]);
                 let request_id = OperationRequestId(1);
-                app.trash
-                    .trashing
-                    .insert(request_id, app.browser.entries_named(&names));
+                app.trash.foreground_trashing =
+                    Some((request_id, app.browser.entries_named(&names)));
                 super::delete_error::completed_with_errors(
                     app,
                     Some(request_id),
@@ -499,9 +498,8 @@ fn a_waiting_retry_for_what_was_just_deleted_does_not_open() {
             host.runtime().update(move |app: &mut App, _| {
                 let names = std::collections::HashSet::from(["todo.txt".to_owned()]);
                 let request_id = OperationRequestId(1);
-                app.trash
-                    .trashing
-                    .insert(request_id, app.browser.entries_named(&names));
+                app.trash.foreground_trashing =
+                    Some((request_id, app.browser.entries_named(&names)));
                 super::delete_error::completed_with_errors(
                     app,
                     Some(request_id),

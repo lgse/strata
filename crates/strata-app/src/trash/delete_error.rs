@@ -35,7 +35,15 @@ pub(super) fn completed_with_errors(
     request_id: Option<OperationRequestId>,
     failed: Failed,
 ) -> bool {
-    let entries = take_retryable_entries(app, request_id, &failed.retryable);
+    let entries = request_id
+        .and_then(|id| {
+            app.trash
+                .foreground_trashing
+                .take_if(|(pending, _)| *pending == id)
+                .map(|(_, entries)| entries)
+        })
+        .unwrap_or_default();
+    let entries = retryable_delete_entries(entries, &failed.retryable);
     show_partial_operation_failure(
         app,
         failed.message,
@@ -52,7 +60,12 @@ pub(crate) fn background_completed_with_errors(
     request_id: OperationRequestId,
     failed: Failed,
 ) -> bool {
-    let entries = take_retryable_entries(app, Some(request_id), &failed.retryable);
+    let entries = app
+        .trash
+        .docked_trashing
+        .remove(&request_id)
+        .unwrap_or_default();
+    let entries = retryable_delete_entries(entries, &failed.retryable);
     let require_choice = failed.others_failed || app.browser.has_foreground_operation();
     show_partial_operation_failure(
         app,
@@ -63,17 +76,6 @@ pub(crate) fn background_completed_with_errors(
             require_choice,
         },
     )
-}
-
-fn take_retryable_entries(
-    app: &mut App,
-    request_id: Option<OperationRequestId>,
-    retryable_locations: &[Location],
-) -> Vec<FileEntry> {
-    let entries = request_id
-        .and_then(|id| app.trash.trashing.remove(&id))
-        .unwrap_or_default();
-    retryable_delete_entries(entries, retryable_locations)
 }
 
 pub(super) fn show_partial_operation_failure(

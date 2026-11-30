@@ -54,6 +54,6 @@ consolidated_ids: []
 
 ## Resolution
 
-- Keyed `Trash::trashing` by `OperationRequestId` (`HashMap<OperationRequestId, Vec<FileEntry>>`) in `crates/strata-app/src/trash.rs`, recording each started Move to Trash against the `OperationRequestId` assigned by `Browser::delete` and removing entries on foreground/background completion, cancellation, failure, or foreground replacement.
-- Passed `OperationRequestId` into `delete_error::completed_with_errors` and `delete_error::background_completed_with_errors` (via `crates/strata-app/src/transfer/dock.rs`) so each failed Move to Trash looks up and consumes only its own retryable entries.
-- Added offscreen regression tests in `crates/strata-app/src/trash/delete_error/tests.rs` covering concurrent docked Move to Trash fallback dialogs, mixed-failure `"Delete Permanently"` retry actions, and tracked-entry cleanup.
+- Split pending Move to Trash tracking on `Trash` (`crates/strata-app/src/trash.rs`) into `foreground_trashing: Option<(OperationRequestId, Vec<FileEntry>)>` and `docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>`, promoting entries in `crates/strata-app/src/transfer/dock.rs` (`on_removal_started`) only when `Browser::background_file_operation` returns `true`.
+- Scoped foreground terminal events (with `OperationFailed` guarded by `!browser.has_foreground_operation()`) and `delete_error::completed_with_errors` to `foreground_trashing`, and scoped `BackgroundOperation` terminal events and `delete_error::background_completed_with_errors` to `docked_trashing`.
+- Added offscreen regression tests in `crates/strata-app/src/trash/delete_error/tests.rs` covering concurrent docked Move to Trash fallback dialogs, mixed-failure `"Delete Permanently"` retry actions, pre-flight `OperationFailed` isolation, and tracked-entry cleanup.
