@@ -330,8 +330,8 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
                     }
                 })
                 .build(&look.accent_icon_kit())
-                .focusable(false)
-                .no_focus_ring()
+                .focus_ring(2.0, 0.0, kit.c.border_focus)
+                .press_on_return()
                 .key(format!("{dk}-reveal")),
             );
         }

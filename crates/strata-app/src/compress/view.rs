@@ -243,14 +243,16 @@ fn secret_field(look: &Look, edit: &TextEdit, spec: SecretSpec) -> El {
     } else {
         tr("Show password")
     };
-    let peek = IconButton::new(look.icon(peek_icon))
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label(peek_label)
-        .on_press(spec.on_toggle)
-        .build(&look.accent_icon_kit())
-        .focusable(false)
-        .key(format!("{}-reveal", spec.key));
+    let peek = crate::buttons::on_return(
+        format!("{}-reveal", spec.key),
+        IconButton::new(look.icon(peek_icon))
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(peek_label)
+            .on_press(spec.on_toggle)
+            .build(&look.accent_icon_kit())
+            .focus_ring(2.0, 0.0, kit.c.border_focus),
+    );
     let inner = field_row(look, format!("{}-frame", spec.key))
         .child(input)
         .child(peek);

@@ -200,7 +200,12 @@ fn choosing_anonymous_disables_the_fields_and_the_storage_choice() {
             .find(|e| e.key.as_deref() == Some(key))
             .is_some_and(|e| e.focusable)
     };
-    for key in ["m-password-user", "m-password-domain", "m-password-secret"] {
+    for key in [
+        "m-password-user",
+        "m-password-domain",
+        "m-password-secret",
+        "m-password-reveal",
+    ] {
         assert!(!focusable(key), "{key} is disabled");
     }
     assert!(focusable("m-password-primary"), "Connect still connects");
@@ -728,4 +733,103 @@ fn processes_dialog_end_process_keyboard_and_choices_work_across_text_sizes() {
             "text_size={text_size}"
         );
     }
+}
+
+fn press_mods(rt: &mut Runtime<Host>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+fn reveal_info(rt: &Runtime<Host>) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("m-password-reveal"))
+        .expect("m-password-reveal element")
+}
+
+fn has_a11y_button(rt: &Runtime<Host>, label: &str) -> bool {
+    use rune::accesskit::Role;
+
+    rt.accessibility_tree()
+        .nodes
+        .iter()
+        .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+}
+
+#[test]
+fn password_reveal_is_keyboard_focusable_and_toggles_on_space_and_return() {
+    let mut rt = mount(MountRequest::Password(smb()));
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-secret"));
+    press(&mut rt, Key::Text("hunter2".into()));
+
+    // Tab moves focus from the secret input to its reveal button with a keyboard focus ring.
+    press(&mut rt, Key::Tab);
+    let info = reveal_info(&rt);
+    assert!(info.focusable, "reveal button is keyboard-focusable");
+    assert!(info.focused, "Tab from secret moves focus to reveal button");
+    assert!(
+        info.focus_visible,
+        "keyboard Tab shows a visible focus ring on reveal"
+    );
+    assert_eq!(info.label.as_deref(), Some("Show password"));
+    assert!(has_a11y_button(&rt, "Show password"));
+    assert!(!rt.state.prompt.password_form().expect("form").revealed);
+
+    // Space reveals the password without submitting the dialog.
+    press(&mut rt, Key::Text(" ".into()));
+    assert!(rt.state.prompt.password_form().expect("form").revealed);
+    assert_eq!(reveal_info(&rt).label.as_deref(), Some("Hide password"));
+    assert!(has_a11y_button(&rt, "Hide password"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-reveal"));
+    assert!(rt.state.answers.is_empty() && rt.state.prompt.is_open());
+
+    // Return hides the password again without submitting the dialog.
+    press(&mut rt, Key::Enter);
+    assert!(!rt.state.prompt.password_form().expect("form").revealed);
+    assert_eq!(reveal_info(&rt).label.as_deref(), Some("Show password"));
+    assert!(has_a11y_button(&rt, "Show password"));
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-reveal"));
+    assert!(rt.state.answers.is_empty() && rt.state.prompt.is_open());
+
+    // Shift+Tab returns to the secret input, where Return still submits the dialog.
+    press_mods(
+        &mut rt,
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-secret"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(
+        rt.state.answers,
+        [(
+            7,
+            MountResponse::Password(Credentials {
+                user: Some("ann".into()),
+                domain: Some("WORKGROUP".into()),
+                password: Some("hunter2".into()),
+                remember: Remember::Never,
+            })
+        )]
+    );
+    assert!(!rt.state.prompt.is_open());
+
+    // Passphrase dialogs also include the reveal toggle in the Tab order.
+    let passphrase = PasswordRequest {
+        needs_password: true,
+        secret: Secret::Passphrase,
+        ..PasswordRequest::default()
+    };
+    let mut rt = mount(MountRequest::Password(passphrase));
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-secret"));
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-reveal"));
+    assert!(has_a11y_button(&rt, "Show passphrase"));
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.prompt.password_form().expect("form").revealed);
+    assert!(has_a11y_button(&rt, "Hide passphrase"));
+    assert!(rt.state.answers.is_empty() && rt.state.prompt.is_open());
 }

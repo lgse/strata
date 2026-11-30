@@ -163,6 +163,38 @@ fn format_and_protection_toggles_control_password_fields_and_keyboard_hold() {
                     .password
                     .focused
             );
+            // Tab from the password input reaches its reveal toggle and Space/Return toggle it.
+            press(&mut host, Key::Tab, Mods::default());
+            assert!(
+                host.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("compress-1-password-reveal")
+                        && el.focused
+                        && el.focus_visible),
+                "Tab from Compress password field focuses reveal toggle with visible ring"
+            );
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(
+                host.app()
+                    .compress
+                    .form
+                    .as_ref()
+                    .expect("form")
+                    .password_revealed
+            );
+            assert!(host.app().compress.open && !host.app().compress.notice_open);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(
+                !host
+                    .app()
+                    .compress
+                    .form
+                    .as_ref()
+                    .expect("form")
+                    .password_revealed
+            );
+            assert!(host.app().compress.open && !host.app().compress.notice_open);
+
             click(&mut host, "compress-1-password-reveal");
             assert!(
                 host.app()
