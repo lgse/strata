@@ -24,7 +24,8 @@ pub(crate) mod restore;
 mod sizes;
 
 use dialog::{Confirm, Kind};
-use sizes::{Reach, deletion_reach, permanent_delete_subtitle, size_text};
+pub(crate) use sizes::{Reach, deletion_reach};
+use sizes::{permanent_delete_subtitle, size_text};
 
 /// What `delete_kind` lets be held.
 const DELETE_MODIFIERS: Modifiers = Modifiers::CONTROL_MASK

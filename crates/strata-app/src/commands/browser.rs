@@ -63,6 +63,34 @@ fn open(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn open_file_location(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    let On::Row((depth, id)) = call.on else {
+        return Outcome::Declined;
+    };
+    let Some((entry, _)) = crate::menus::context_entries(app, depth, id) else {
+        return Outcome::Declined;
+    };
+    if entry.is_directory() {
+        return Outcome::Declined;
+    }
+    let Some(folder) = entry.location.parent() else {
+        return Outcome::Declined;
+    };
+    if let Some(open) = app.browser.open_depth(&folder) {
+        crate::filter::clear_for_reveal(app, open, tx);
+    }
+    shell::publish(app);
+    app.browser.reveal_locations(folder, vec![entry.location]);
+    if shell::shown_view(app).is_some_and(|view| (view.shows)("columns")) {
+        app.columns
+            .follow_active(app.browser.active_depth(), &app.look, tx);
+    }
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, false);
+    }
+    Outcome::Ran
+}
+
 /// The pane menu's Select All. Ctrl+A in a view is the view's own key.
 fn select_all(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let (Some(depth), Some(view)) = (depth(app, &call.on), shell::shown_view(app)) else {
@@ -178,6 +206,7 @@ pub(super) const ACTIONS: &[Action<App>] = &[
         Keys::at(Stage::AfterYield, &[REFRESH.ignoring(Modifiers::empty())]),
     ]),
     Action::new("open", open).command(ENTER),
+    Action::new("open-file-location", open_file_location),
     Action::new("select-all", select_all).command(SELECT_ALL),
     Action::new("make-first-column", make_first_column)
         .command(MAKE_FIRST_COLUMN)
