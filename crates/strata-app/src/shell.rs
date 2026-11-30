@@ -26,6 +26,7 @@ use crate::{
     startup::UiThread,
 };
 
+mod activity;
 mod chrome;
 pub(crate) mod close_guard;
 mod held;
@@ -36,6 +37,10 @@ mod siblings;
 pub(crate) mod tabs;
 mod thumbnail_budget;
 
+use activity::activity_label;
+pub(crate) use activity::{begin_activity, begin_activity_later};
+#[cfg(test)]
+pub(crate) use chrome::ACTIVITY_KEY;
 pub(crate) use chrome::{
     Face, close_window, files_boundary, header_last, restart_application_async, view,
 };
@@ -137,6 +142,8 @@ pub(crate) struct Window {
     recent_removal: RecentRemovalState,
     /// Whether a modal layer was open at the last poll ([`grab`]).
     grab: grab::Grab,
+    /// In-flight background activities shown in the header bar ([`activity`]).
+    activity: activity::ActivityState,
     size: (f32, f32),
 }
 
@@ -850,6 +857,7 @@ impl Window {
             _power_monitor: services.power_monitor,
             recent_removal: RecentRemovalState::new(),
             grab: grab::Grab::default(),
+            activity: activity::ActivityState::default(),
             size: (0.0, 0.0),
         };
         (first.built, window, look)

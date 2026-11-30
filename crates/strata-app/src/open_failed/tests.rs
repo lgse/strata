@@ -936,3 +936,250 @@ fn closing_parked_tab_does_not_withdraw_unrelated_tabs_active_prompt() {
         },
     );
 }
+
+type MountResult = Result<Option<Location>, glib::Error>;
+type MountGateState = (Option<MountResult>, Option<std::task::Waker>);
+
+struct MountGate {
+    inner: Rc<RefCell<MountGateState>>,
+}
+
+impl Clone for MountGate {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl Default for MountGate {
+    fn default() -> Self {
+        Self {
+            inner: Rc::new(RefCell::new((None, None))),
+        }
+    }
+}
+
+impl MountGate {
+    fn complete(&self, value: Result<Option<Location>, glib::Error>) {
+        let waker = {
+            let mut state = self.inner.borrow_mut();
+            state.0 = Some(value);
+            state.1.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    async fn wait(self) -> Result<Option<Location>, glib::Error> {
+        std::future::poll_fn(|cx| {
+            let mut state = self.inner.borrow_mut();
+            if let Some(value) = state.0.take() {
+                std::task::Poll::Ready(value)
+            } else {
+                state.1 = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    if node["key"] == key {
+        return Some(node);
+    }
+    let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+    children.iter().find_map(|child| find_key(child, key))
+}
+
+fn header_activity(tree: &Value) -> Option<&Value> {
+    let header = find_key(tree, "header")?;
+    find_key(header, shell::ACTIVITY_KEY)
+}
+
+#[test]
+fn non_dialog_remote_mounts_show_connecting_header_activity_and_clear_on_finish_error_and_cancel() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "non_dialog_remote_mounts_show_connecting_header_activity_and_clear_on_finish_error_and_cancel",
+        move || Rc::new(source),
+        move |mut host| {
+            let active_gate: Rc<RefCell<Option<MountGate>>> = Rc::default();
+            let runner_gate = Rc::clone(&active_gate);
+            let mount_source = test_source.clone();
+            let runner: MountRunner = Rc::new(move |location, _strategy, _op| {
+                let uri = location.uri_value().unwrap_or_default().to_owned();
+                let gate = MountGate::default();
+                *runner_gate.borrow_mut() = Some(gate.clone());
+                let mount_source = mount_source.clone();
+                Box::pin(async move {
+                    let result = gate.wait().await;
+                    if result.is_ok() {
+                        mount_source.mark_mounted(&uri);
+                    }
+                    result
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            // Case 1: completion clears the header spinner and opens the location.
+            let docs = Location::uri("smb://nas.example/docs");
+            test_source.set_listing(
+                "smb://nas.example/docs",
+                vec![remote_file_entry(
+                    Location::uri("smb://nas.example/docs/readme.txt"),
+                    "readme.txt",
+                )],
+            );
+            host.runtime().update({
+                let docs = docs.clone();
+                move |app, _| app.browser.navigate_location(docs, true)
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    header_activity(&h.tree()).is_some() && active_gate.borrow().is_some()
+                }),
+                "header spinner should appear while non-dialog mount is pending"
+            );
+            let tree = host.tree();
+            let spinner = header_activity(&tree).expect("header activity");
+            assert_eq!(spinner["role"], "progress-indicator");
+            assert_eq!(spinner["name"], "Connecting…");
+            assert_eq!(spinner["description"], "Connecting…");
+            active_gate
+                .borrow_mut()
+                .take()
+                .expect("pending gate")
+                .complete(Ok(None));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    header_activity(&h.tree()).is_none()
+                        && h.app().browser().active_location().as_ref() == Some(&docs)
+                }),
+                "header spinner should clear on mount success"
+            );
+
+            // Case 2: failure clears the header spinner and reports the error.
+            let broken = Location::uri("smb://nas.example/broken");
+            host.runtime().update(move |app, _| {
+                app.browser.navigate_location(broken, true);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                header_activity(&h.tree()).is_some() && active_gate.borrow().is_some()
+            }));
+            active_gate
+                .borrow_mut()
+                .take()
+                .expect("pending gate")
+                .complete(Err(glib::Error::new(
+                    gio::IOErrorEnum::HostUnreachable,
+                    "Host unreachable",
+                )));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    header_activity(&h.tree()).is_none() && dialog(&h.tree()).is_some()
+                }),
+                "header spinner should clear on mount error"
+            );
+            closes_on_return(&mut host);
+
+            // Case 3: cancellation clears the header spinner.
+            let slow = Location::uri("smb://nas.example/slow");
+            host.runtime().update(move |app, _| {
+                app.browser.navigate_location(slow, true);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                header_activity(&h.tree()).is_some() && active_gate.borrow().is_some()
+            }));
+            host.runtime().update(|app, _| {
+                let _ = super::cancel_active_mount(app);
+            });
+            assert!(
+                host.run_until(PATIENCE, |h| header_activity(&h.tree()).is_none()),
+                "header spinner should clear on mount cancel"
+            );
+        },
+    );
+}
+
+#[test]
+fn connect_to_server_mount_does_not_show_duplicate_header_activity() {
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_mount_does_not_show_duplicate_header_activity",
+        move || Rc::new(source),
+        move |mut host| {
+            let start_dir = folder_of(&["start.txt"]);
+            let start_loc = Location::local(start_dir.path());
+            host.app().open(start_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&start_loc)
+            }));
+            idle(&mut host);
+
+            let active_gate: Rc<RefCell<Option<MountGate>>> = Rc::default();
+            let runner_gate = Rc::clone(&active_gate);
+            let mount_source = test_source.clone();
+            let runner: MountRunner = Rc::new(move |location, _strategy, _op| {
+                let uri = location.uri_value().unwrap_or_default().to_owned();
+                let gate = MountGate::default();
+                *runner_gate.borrow_mut() = Some(gate.clone());
+                let mount_source = mount_source.clone();
+                Box::pin(async move {
+                    let result = gate.wait().await;
+                    if result.is_ok() {
+                        mount_source.mark_mounted(&uri);
+                    }
+                    result
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            host.runtime().update(|app, tx| {
+                commands::run(app, "connect-to-server", commands::On::Focus, tx);
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("smb://nas.example/dialog".to_owned()),
+                    mods: Mods::default(),
+                },
+            );
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(
+                host.run_until(PATIENCE, |_| active_gate.borrow().is_some()),
+                "Connect to Server mount runner should be in flight"
+            );
+            idle(&mut host);
+            assert!(
+                header_activity(&host.tree()).is_none(),
+                "Connect to Server owns its own Connecting… indicator and must not show the header spinner"
+            );
+            active_gate
+                .borrow_mut()
+                .take()
+                .expect("pending gate")
+                .complete(Ok(None));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location()
+                    == Some(Location::uri("smb://nas.example/dialog"))
+            }));
+        },
+    );
+}

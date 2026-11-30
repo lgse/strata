@@ -1,7 +1,7 @@
 ---
 id: DEV-06
 title: "Missing global header activity indicators (`\"Writing to device…\"` on release and `\"Connecting…\"` on foreign-mount/remote mount)"
-status: open
+status: fixed
 severity: P2
 area: devices
 source_pass: pass1
@@ -68,3 +68,7 @@ consolidated_ids: [REM-05]
    - `unlock::await_foreign_mount` (`tr("Connecting…")`), held across `wait_for_foreign_mount`.
    - `open_failed::mounting::start_mount` (`tr("Connecting…")`) when not already owned by Connect to Server's own dialog loading indicator.
 3. Add hosted tests in `crates/strata-app/src/sidebar/devices/tests.rs` and `crates/strata-app/src/open_failed/tests.rs` asserting the header spinner appears with the expected accessible description while in flight and clears on completion, cancellation, or error.
+
+## Resolution
+
+Added a window-scoped RAII global activity stack (`shell::activity`) rendered as a `header-activity` accent `Spinner` (`role="progressbar"`, localized accessible name/description, and hover tooltip) next to the location bar in `shell::chrome`, staying visible across release-overlay dismissal, sidebar collapse/hiding, and tab switches. Acquired RAII guards in `release::begin_release_with` (`"Writing to device…"`), `unlock::spawn_device_mount` and `unlock::await_foreign_mount` (`"Connecting…"`), and non-Connect-to-Server mounts in `open_failed::mounting::start_mount` (`"Connecting…"`, resolving consolidated `REM-05`). Covered with hosted tests in `sidebar::devices::tests` and `open_failed::tests`.

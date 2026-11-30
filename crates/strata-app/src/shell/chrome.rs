@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Cx, El, PointerButton, Tx, col, row};
+use rune_kit::Spinner;
 use strata_components::header::{
     self, Header, HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome,
 };
@@ -12,9 +13,9 @@ use strata_desktop::keys::{
 use strata_kit::icons::IconName;
 
 use super::{
-    close_guard, follow_look_tx, live_keys, modifiers, preferences, presence, shown_view, siblings,
-    sync_backdrop_from_cx, sync_reduced_motion_from_cx, sync_text_scale_from_cx, transparency,
-    window_id,
+    activity_label, close_guard, follow_look_tx, live_keys, modifiers, preferences, presence,
+    shown_view, siblings, sync_backdrop_from_cx, sync_reduced_motion_from_cx,
+    sync_text_scale_from_cx, transparency, window_id,
 };
 use crate::{
     App, buttons,
@@ -352,6 +353,24 @@ fn build_header_action(app: &App, button: &Button) -> El {
     buttons::on_return(format!("header-{}", button.key), action)
 }
 
+pub(crate) const ACTIVITY_KEY: &str = "header-activity";
+
+fn build_activity_indicator(app: &App) -> Option<El> {
+    let label = activity_label(app)?;
+    let look = &app.look;
+    Some(
+        Spinner::new()
+            .size(look.icon_size.md)
+            .color(look.kit.c.icon_accent)
+            .build(&look.kit)
+            .key(ACTIVITY_KEY)
+            .mx(look.space.xs)
+            .label(label.to_owned())
+            .description(label.to_owned())
+            .help(label.to_owned()),
+    )
+}
+
 fn chooser_bar(app: &App, location: Option<El>) -> El {
     let look = &app.look;
     let mut header = Header::new("header", look);
@@ -360,6 +379,9 @@ fn chooser_bar(app: &App, location: Option<El>) -> El {
     }
     if let Some(location) = location {
         header = header.center(location);
+    }
+    if let Some(activity) = build_activity_indicator(app) {
+        header = header.action(activity);
     }
     let appearance = TRAILING
         .iter()
@@ -394,6 +416,10 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
     let header = Header::new("header", look).leading(build_header_action(app, &LEADING));
     let header = match location {
         Some(location) => header.center(location),
+        None => header,
+    };
+    let header = match build_activity_indicator(app) {
+        Some(activity) => header.action(activity),
         None => header,
     };
     // While the strip shows it holds New tab; otherwise the strip may build it as a drop target.

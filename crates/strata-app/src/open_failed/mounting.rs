@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gio::prelude::*;
 use rune::Tx;
-use strata_core::model::Location;
+use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{gio_file_for_location, invalidate_mount_snapshot, location_for_file},
     services::{
@@ -138,8 +138,12 @@ struct MountTask {
     runner: Option<MountRunner>,
 }
 
-fn start_mount(app: &App, mount: PendingMount, credentials: Option<MountCredentials>) {
+fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCredentials>) {
     log_mount_started(&mount.location, mount.strategy);
+    let activity = mount
+        .connect_attempt_id()
+        .is_none()
+        .then(|| shell::begin_activity(app, tr("Connecting…")));
     let window_later = shell::window_later(app).downgrade();
     let tab_later = app.open_failed.later.downgrade();
     let host_key = mount.location.backend_name() == "sftp";
@@ -163,6 +167,7 @@ fn start_mount(app: &App, mount: PendingMount, credentials: Option<MountCredenti
             Ok(target) => (Ok(()), target),
             Err(error) => (Err(error), None),
         };
+        drop(activity);
         let outcome = bound.finish(unit_result);
         log_mount_finished(&task.location, &outcome.result);
         let completed = CompletedMount { target, outcome };
@@ -171,6 +176,7 @@ fn start_mount(app: &App, mount: PendingMount, credentials: Option<MountCredenti
                 finish_mount(app, mount, completed, tx);
                 true
             });
+            crate::host::queues::wake_pending();
         }
     });
 }

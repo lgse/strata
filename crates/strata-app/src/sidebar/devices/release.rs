@@ -441,6 +441,7 @@ where
     if !register_release(&target, overlay_id) {
         return false;
     }
+    let activity = shell::begin_activity(app, tr("Writing to device…"));
     let way_back = target
         .away_root
         .as_ref()
@@ -457,6 +458,7 @@ where
         let _reads = release_reads(target.sync_root.clone()).await;
         let decision = run_flush_and_gio(&window_later, &target, &way_back, run_gio).await;
         let finished = finish_release(&target.key);
+        drop(activity);
         on_settled();
         refresh_all_sidebars();
         if let Some(later) = window_later.upgrade() {
@@ -464,6 +466,7 @@ where
                 settle_release(app, finished, decision, tx);
                 true
             });
+            crate::host::queues::wake_pending();
         }
     });
     true
