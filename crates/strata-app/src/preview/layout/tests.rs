@@ -489,3 +489,139 @@ fn shrinking_window_with_widened_column_keeps_open_preview_drawer_in_bounds() {
         },
     );
 }
+
+#[test]
+fn narrow_split_with_large_manual_preview_still_caps_autofit_and_narrows_to_standard() {
+    use strata_components::{
+        columns::width as column_width,
+        preview_drawer::{SPLIT_KEY, columns_reserved_width},
+    };
+
+    hosted(
+        MODULE,
+        "narrow_split_with_large_manual_preview_still_caps_autofit_and_narrows_to_standard",
+        |mut host| {
+            let folder = columns_autofit_fixture();
+            let root_name = folder
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("root folder name")
+                .to_owned();
+            open_columns_at(&mut host, folder.path(), (640.0, 600.0));
+
+            // Raise the preview drawer's manual minimum so split_width <= reserved + held_back.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                app.preview
+                    .drawer
+                    .set_manual_width(&DrawerRules::STRATA, 500.0);
+            });
+            settle(&mut host);
+
+            let standard = column_width::drawn(
+                column_width::STANDARD,
+                column_width::scale(&host.app().look),
+            );
+            let reserved = columns_reserved_width(
+                &DrawerRules::STRATA,
+                standard,
+                host.app().preview.drawer.manual_width(),
+            );
+            let held_back = shell::sidebar_held_back(host.app());
+            let split_w = element_by_key(&mut host, SPLIT_KEY).rect[2];
+            assert!(
+                split_w <= reserved + held_back,
+                "precondition: split ({split_w:.1}) must not exceed reserved ({reserved:.1}) + held_back ({held_back:.1})"
+            );
+
+            // Autofit must remain capped at one standard column rather than becoming unbounded.
+            double_click_column_edge(&mut host, &root_name);
+            let autofitted = column_bounds(&host, &root_name)[2];
+            assert!(
+                (autofitted - standard).abs() <= 0.5,
+                "autofit in tight split must clamp to standard width ({standard:.1}), got {autofitted:.1}"
+            );
+
+            // Widening without reservation in a wider viewport, then shrinking back into the tight
+            // split and turning reservation on, must still narrow the column to standard width.
+            resize(&mut host, (1200.0, 760.0));
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert_eq!(run(app, "preview-panel", On::Focus, tx), Outcome::Ran);
+            });
+            settle(&mut host);
+            double_click_column_edge(&mut host, &root_name);
+            let widened = column_bounds(&host, &root_name)[2];
+            assert!(widened > 850.0, "expected widened column, got {widened:.1}");
+
+            resize(&mut host, (640.0, 600.0));
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert_eq!(run(app, "preview-panel", On::Focus, tx), Outcome::Ran);
+            });
+            settle(&mut host);
+
+            let narrowed = column_bounds(&host, &root_name)[2];
+            assert!(
+                (narrowed - standard).abs() <= 0.5,
+                "narrow_to_cap in tight split must clamp widened column to standard ({standard:.1}), got {narrowed:.1}"
+            );
+        },
+    );
+}
+
+#[test]
+fn toggling_preview_panel_back_on_for_folder_narrows_column_without_clobbering_saved_width() {
+    hosted(
+        MODULE,
+        "toggling_preview_panel_back_on_for_folder_narrows_column_without_clobbering_saved_width",
+        |mut host| {
+            let folder = columns_autofit_fixture();
+            let root_name = folder
+                .path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("root folder name")
+                .to_owned();
+            open_columns_at(&mut host, folder.path(), (1200.0, 760.0));
+
+            // Turn off the reserved preview slot and widen the root column across the full split.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert_eq!(run(app, "preview-panel", On::Focus, tx), Outcome::Ran);
+            });
+            settle(&mut host);
+            assert!(!host.app().preview.reserve_columns);
+
+            double_click_column_edge(&mut host, &root_name);
+            let widened = column_bounds(&host, &root_name)[2];
+            assert!(
+                widened > 850.0,
+                "unreserved autofit should widen across the split, got {widened:.1}"
+            );
+            let saved_before = shell::preferences(host.app()).browser_column_width;
+            assert!(
+                saved_before.is_some_and(|w| w > 850),
+                "expected persisted browser_column_width > 850, got {saved_before:?}"
+            );
+
+            // Select the `tall` folder (non-previewable target) and toggle Preview panel back ON.
+            select_root_entry(&mut host, &folder.path().join("tall"));
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                assert_eq!(run(app, "preview-panel", On::Focus, tx), Outcome::Ran);
+            });
+            settle(&mut host);
+
+            assert!(host.app().preview.reserve_columns);
+            let files = element_by_key(&mut host, "preview-files");
+            let narrowed = column_bounds(&host, &root_name)[2];
+            assert!(
+                narrowed <= files.rect[2] + 0.5 && narrowed < widened - 100.0,
+                "toggling preview-panel on for a folder must narrow root column ({narrowed:.1}) to preview-files ({:.1}) from {widened:.1}",
+                files.rect[2]
+            );
+            assert_eq!(
+                shell::preferences(host.app()).browser_column_width,
+                saved_before,
+                "narrowing open columns must not clobber persisted browser_column_width"
+            );
+        },
+    );
+}

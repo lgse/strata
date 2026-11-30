@@ -56,8 +56,8 @@ pub(super) fn toggle_panel(
     tx: &mut Tx,
 ) {
     let active = app.preview.enabled || app.preview.reserves_column_space(app);
-    app.preview.reserve_columns = !active;
     if active {
+        app.preview.reserve_columns = false;
         app.preview.dismissed = true;
         close(app, tx);
     } else {

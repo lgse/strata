@@ -88,8 +88,8 @@ fn sidebar_layout_width(app: &App) -> f32 {
 }
 
 fn publish_column_width_cap(app: &mut App, split_width: f32) {
+    let standard = column_width::drawn(column_width::STANDARD, column_width::scale(&app.look));
     let reserved = if app.preview.drawer.is_open() || app.preview.reserves_column_space(app) {
-        let standard = column_width::drawn(column_width::STANDARD, column_width::scale(&app.look));
         columns_reserved_width(
             &DrawerRules::STRATA,
             standard,
@@ -98,7 +98,7 @@ fn publish_column_width_cap(app: &mut App, split_width: f32) {
     } else {
         0.0
     };
-    let cap = (split_width - reserved - shell::sidebar_held_back(app)).max(0.0);
+    let cap = (split_width - reserved - shell::sidebar_held_back(app)).max(standard);
     app.columns.set_width_cap(Some(cap));
 }
 
