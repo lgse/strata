@@ -64,14 +64,23 @@ impl<S: 'static> MotionLayer<S> {
     }
 }
 
-/// Whether `rect` shows in the window and, when given, in the viewport `within` names.
-fn shows<S>(rect: [f32; 4], window: [f32; 4], within: Option<&str>, cx: &Cx<S>) -> bool {
-    let clip = match within {
-        Some(key) => match cx.window_layout(key) {
-            Some(v) => intersect(window, v),
-            None => return false,
+/// Whether `rect` shows in the window and, when given, in the viewport clip `clip` or `within`.
+fn shows<S>(
+    rect: [f32; 4],
+    window: [f32; 4],
+    within: Option<&str>,
+    clip_rect: Option<[f32; 4]>,
+    cx: &Cx<S>,
+) -> bool {
+    let clip = match clip_rect {
+        Some(v) => intersect(window, v),
+        None => match within {
+            Some(key) => match cx.window_layout(key) {
+                Some(v) => intersect(window, v),
+                None => return false,
+            },
+            None => Some(window),
         },
-        None => Some(window),
     };
     clip.and_then(|c| intersect(c, rect)).is_some()
 }
@@ -118,9 +127,10 @@ fn flight_view<S>(
     f.target_seen.set(target.is_some());
     let size = look.icon_size.md;
     // Where a leg's row side is, while it shows.
-    let row_rect = |cx: &Cx<S>, key: &str| {
-        cx.window_layout(key)
-            .filter(|&r| shows(r, window, f.rows_in.as_deref(), cx))
+    let row_rect = |cx: &Cx<S>, key: &str, preset: Option<[f32; 4]>| {
+        preset
+            .or_else(|| cx.window_layout(key))
+            .filter(|&r| shows(r, window, f.rows_in.as_deref(), f.rows_clip, cx))
             .map(|r| flight::meet(r, [size.min(r[2]), size.min(r[3])]))
     };
     match f.phase {
@@ -131,11 +141,11 @@ fn flight_view<S>(
                     None
                 } else {
                     match f.mode {
-                        Mode::Inbound => target.and(row_rect(cx, &leg.row)),
+                        Mode::Inbound => target.and(row_rect(cx, &leg.row, leg.preset)),
                         // The target shakes as they lift: one out of sight flies nothing.
-                        Mode::Release => target.and(row_rect(cx, &leg.row)),
+                        Mode::Release => target.and(row_rect(cx, &leg.row, leg.preset)),
                         Mode::Outbound => {
-                            let to = row_rect(cx, &leg.row);
+                            let to = row_rect(cx, &leg.row, leg.preset);
                             target
                                 .zip(to)
                                 .map(|(t, to)| flight::meet(t, [to[2], to[3]]))
@@ -162,7 +172,7 @@ fn flight_view<S>(
                     let Some(seen) = leg.seen.get() else { continue };
                     let rect = match f.mode {
                         Mode::Inbound => target.map(|t| flight::meet(t, [seen[2], seen[3]])),
-                        Mode::Outbound => row_rect(cx, &leg.row),
+                        Mode::Outbound => row_rect(cx, &leg.row, leg.preset),
                         Mode::Release => Some(flight::release_end(seen, k, n)),
                     };
                     if let Some(rect) = rect {
@@ -197,6 +207,43 @@ fn quick_fade() -> Transition {
     Transition::opacity().springs(SpringPair::new(s, s))
 }
 
+fn plan_dissolve<S>(
+    d: &DissolveRun,
+    cx: &Cx<S>,
+    window: [f32; 4],
+    reduced: bool,
+) -> dissolve::Plan {
+    let clip = match d.clip {
+        Some(v) => intersect(window, v),
+        None => match &d.within {
+            Some(key) => cx.window_layout(key).and_then(|v| intersect(window, v)),
+            None => Some(window),
+        },
+    };
+    let rects = match clip {
+        Some(c) if !reduced && !d.rects.is_empty() => d
+            .rects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(r, _))| intersect(c, r).map(|_| (i, r)))
+            .collect(),
+        Some(c) if !reduced => d
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (key, _))| {
+                let r = cx.window_layout(key)?;
+                intersect(c, r).map(|_| (i, r))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let clip = (d.clip.is_some() || d.within.is_some())
+        .then_some(clip)
+        .flatten();
+    dissolve::plan(rects, clip)
+}
+
 fn dissolve_view<S>(
     d: &DissolveRun,
     ghost: Option<(GhostFn<S>, &S)>,
@@ -206,24 +253,7 @@ fn dissolve_view<S>(
     reduced: bool,
 ) -> Option<El> {
     if matches!(d.phase, dissolve::Phase::Mount { .. }) || d.plan.borrow().is_none() {
-        let clip = match &d.within {
-            Some(key) => cx.window_layout(key).and_then(|v| intersect(window, v)),
-            None => Some(window),
-        };
-        let rects = match clip {
-            Some(c) if !reduced => d
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (key, _))| {
-                    let r = cx.window_layout(key)?;
-                    intersect(c, r).map(|_| (i, r))
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let clip = d.within.as_ref().and(clip);
-        *d.plan.borrow_mut() = Some(Rc::new(dissolve::plan(rects, clip)));
+        *d.plan.borrow_mut() = Some(Rc::new(plan_dissolve(d, cx, window, reduced)));
         d.plans.set(d.plans.get() + 1);
     }
     let plan = d.plan.borrow().clone()?;
@@ -239,7 +269,7 @@ fn dissolve_view<S>(
             let ghosts: Vec<Option<El>> = plan
                 .rows
                 .iter()
-                .map(|&(i, _)| ghost.as_ref().map(|(g, s)| g(s, d.rows[i].1, look)))
+                .map(|&(i, _)| ghost.as_ref().map(|(g, s)| g(s, d.token(i), look)))
                 .collect();
             let pieces = (0..plan.pieces.len()).map(|i| {
                 dissolve::piece(&plan, i, origin, ghosts[plan.pieces[i].row].as_ref(), look)

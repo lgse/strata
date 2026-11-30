@@ -443,7 +443,7 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
         }
         later.then(move |app, tx| {
             shell::publish(app);
-            crate::trash::trash_dropped(app, entries);
+            crate::trash::trash_dropped(app, entries, tx);
             shell::settle(app, tx);
             true
         });

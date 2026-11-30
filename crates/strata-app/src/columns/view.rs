@@ -47,6 +47,13 @@ fn status(app: &App, depth: usize) -> Option<(Cow<'_, str>, bool)> {
         }
     }
     let listing = app.columns.listings.columns.get(depth)?;
+    if strata_components::contract::EntrySource::is_empty(listing)
+        && !listing.is_loading()
+        && surface::failed(listing, depth).is_none()
+        && crate::motion::defers_empty_state(app, Some(depth))
+    {
+        return None;
+    }
     app.columns.surface.status(depth, listing)
 }
 
@@ -128,7 +135,8 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
     } else {
         marks
     };
-    crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks))
+    let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    crate::motion::with_marks(app, id, marks)
 }
 
 fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Collection<App> {

@@ -18,7 +18,9 @@ const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 #[derive(Clone, Debug, Default)]
 pub struct Dissolve {
     pub(super) rows: Vec<(String, u64)>,
+    pub(super) rects: Vec<([f32; 4], u64)>,
     pub(super) within: Option<String>,
+    pub(super) clip: Option<[f32; 4]>,
 }
 
 impl Dissolve {
@@ -26,13 +28,35 @@ impl Dissolve {
     pub fn rows(rows: impl IntoIterator<Item = (String, u64)>) -> Self {
         Self {
             rows: rows.into_iter().collect(),
+            rects: Vec::new(),
             within: None,
+            clip: None,
+        }
+    }
+
+    /// Already-measured window rects, each with the host's token for its ghost.
+    pub fn rects(rects: impl IntoIterator<Item = ([f32; 4], u64)>) -> Self {
+        Self {
+            rows: Vec::new(),
+            rects: rects.into_iter().collect(),
+            within: None,
+            clip: None,
         }
     }
 
     pub fn within(mut self, viewport: impl Into<String>) -> Self {
         self.within = Some(viewport.into());
         self
+    }
+
+    /// Clips pre-measured rects to `rect` in window coordinates (intersected with the window).
+    pub fn clip(mut self, rect: [f32; 4]) -> Self {
+        self.clip = Some(rect);
+        self
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.rects.is_empty()
     }
 }
 
@@ -50,7 +74,9 @@ pub(super) enum Phase {
 pub(super) struct DissolveRun {
     pub id: EffectId,
     pub rows: Vec<(String, u64)>,
+    pub rects: Vec<([f32; 4], u64)>,
     pub within: Option<String>,
+    pub clip: Option<[f32; 4]>,
     pub phase: Phase,
     pub plan: RefCell<Option<Rc<Plan>>>,
     /// How many plans the views have made: the fragments' memo version.
@@ -82,10 +108,20 @@ impl DissolveRun {
         Self {
             id,
             rows: d.rows,
+            rects: d.rects,
             within: d.within,
+            clip: d.clip,
             phase: Phase::Mount { ticks: 0 },
             plan: RefCell::new(None),
             plans: Cell::new(0),
+        }
+    }
+
+    pub fn token(&self, index: usize) -> u64 {
+        if !self.rects.is_empty() {
+            self.rects[index].1
+        } else {
+            self.rows[index].1
         }
     }
 

@@ -150,6 +150,18 @@ pub(crate) fn on_tab_closed(app: &mut App, tab: TabKey) {
     })
     .unwrap_or_default();
     app.progress_dock.ops.clear_tab(tab, &preparing_ops);
+    crate::motion::on_tab_closed(app, tab);
+}
+
+#[cfg(test)]
+pub(crate) fn finish_removal_for_test(
+    app: &mut App,
+    tab: TabKey,
+    bg: Option<strata_fs::services::OperationRequestId>,
+    succeeded: bool,
+    tx: &mut Tx,
+) -> bool {
+    dock::on_removal_finished(app, tab, bg, succeeded, tx)
 }
 
 /// Whether any blocking operation progress dialog is currently open.
@@ -231,6 +243,9 @@ impl Part for ProgressDock {
             shell::settle(app, tx);
         }
         let ticked = app.progress_dock.ops.dock.tick(clock, tx);
+        if ticked {
+            dock::discard_revealed_animations(app);
+        }
         let ops = &mut app.progress_dock.ops;
         ops.notice_actions
             .retain(|id, _| ops.dock.op(*id).is_some());
