@@ -1,7 +1,7 @@
 ---
 id: PRV-30
 title: "Long frame-clock stall (e.g., minimized window) jumps route playback to the end"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -57,3 +57,7 @@ This existing `main` bug (known gap `#90` in `features/preview/preview-panel/rou
 
 1. Clamp `dt` in `crates/strata-components/src/viewers/route/state.rs:329` to `(now - last).clamp(0.0, MAX_TICK_DT)` (e.g., `const MAX_TICK_DT: f64 = 0.25;` or `0.1`).
 2. Add a unit test in `crates/strata-components/src/viewers/route/` starting playback, advancing `tick` by `60.0` seconds in a single step, and asserting the distance advances by at most `MAX_TICK_DT / PLAYBACK_SECONDS * total` and playback remains active.
+
+## Resolution
+
+Added `MAX_TICK_DT = 0.25` in `crates/strata-components/src/viewers/route/state.rs`, clamped per-tick elapsed time in `RouteState::tick` to `(now - last).clamp(0.0, MAX_TICK_DT)`, guarded against non-finite timestamps, and kept text-commit throttling resilient to backward clock jumps. Added behavioral unit tests in `crates/strata-components/src/viewers/route/tests.rs` covering long stalls, smooth completion to the end, backward timestamps, and non-finite timestamps.
