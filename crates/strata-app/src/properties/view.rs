@@ -35,6 +35,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, App>) {
     let look = &app.look;
     let key = format!("properties-{}", single.generation);
+    let interactive = !app.browser.is_chooser_mode();
     let pin_state = app.sidebar.pin_state(&single.location);
     let mut dialog = StrataDialog::new(&key, single.name.clone(), dismiss)
         .open(open)
@@ -48,15 +49,18 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
     if let Some(media) = media_section(look, &key, &single.media) {
         dialog = dialog.child(media);
     }
-    dialog = dialog
-        .child(permissions_section(look, &key, single))
-        .action_tx("open", tr("Open"), actions::open_clicked);
+    dialog = dialog.child(permissions_section(look, &key, single));
+    if interactive {
+        dialog = dialog.action_tx("open", tr("Open"), actions::open_clicked);
+    }
     if !is_trash(&single.location) {
         dialog = dialog
             .action_tx("rename", tr("Rename"), actions::rename_clicked)
             .action_enabled("rename", single.entry.is_some());
     }
-    if let Some(pin) = actions::pin_action_for(&single.location, single.is_directory, pin_state) {
+    if interactive
+        && let Some(pin) = actions::pin_action_for(&single.location, single.is_directory, pin_state)
+    {
         let handler: fn(&mut App) = match pin {
             PinAction::Pin => actions::pin_clicked,
             PinAction::Unpin => actions::unpin_clicked,

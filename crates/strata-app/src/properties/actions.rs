@@ -68,6 +68,9 @@ fn compact_native_path(path: &Path) -> String {
 }
 
 pub(super) fn open_clicked(app: &mut App, tx: &mut Tx) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
     let Some(Dialog::Single(single)) = app.properties.dialog.as_ref() else {
         return;
     };
@@ -111,6 +114,9 @@ pub(super) fn rename_clicked(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn pin_clicked(app: &mut App) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
     let later = app.properties.later.clone();
     let Some(Dialog::Single(single)) = app.properties.dialog.as_ref() else {
         return;
@@ -132,6 +138,9 @@ pub(super) fn pin_clicked(app: &mut App) {
 }
 
 pub(super) fn unpin_clicked(app: &mut App) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
     let later = app.properties.later.clone();
     let Some(Dialog::Single(single)) = app.properties.dialog.as_ref() else {
         return;
