@@ -417,19 +417,7 @@ fn body<V: SinglePane>(app: &App) -> El {
     }
 }
 
-fn sync_collection_focus(collection: &mut CollectionState, focused: bool) -> bool {
-    if collection.focused() == focused {
-        return false;
-    }
-    collection.set_focused(focused);
-    true
-}
-
 pub(crate) fn poll<V: SinglePane>(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    let shows_hits = app.filter.pane.shows();
-    let view_focused = tx.focused() == Some(V::KEY) && !crate::preview::owns_focus(app);
-    let hits_focus =
-        sync_collection_focus(app.filter.pane.parts_mut().1, view_focused && shows_hits);
     let memory = shell::restore_memory(app).clone();
     let Single {
         pane,
@@ -437,7 +425,6 @@ pub(crate) fn poll<V: SinglePane>(app: &mut App, clock: f64, tx: &mut Tx) -> boo
         first_visit,
         ..
     } = V::single_mut(app);
-    let pane_focus = sync_collection_focus(pane.parts_mut().1, view_focused && !shows_hits);
     let placed = first_visit.settle(pane, tx);
     if placed {
         memory.set_visit_cursor(pane.depth().zip(pane.collection().selection.cursor()));
@@ -445,11 +432,7 @@ pub(crate) fn poll<V: SinglePane>(app: &mut App, clock: f64, tx: &mut Tx) -> boo
         memory.set_visit_rows((source.len(), (!source.is_empty()).then(|| source.id_at(0))));
     }
     let kept = first_visit::keep_on_first_row(pane, &memory);
-    surface.watch(std::iter::once(pane.listing()), clock, tx)
-        | placed
-        | kept
-        | hits_focus
-        | pane_focus
+    surface.watch(std::iter::once(pane.listing()), clock, tx) | placed | kept
 }
 
 /// The user's input reached the view's pane: a first visit leaves the cursor to them.

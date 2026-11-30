@@ -404,3 +404,79 @@ fn icons_listing_focus_ring_clears_when_preview_or_chrome_owns_focus() {
         },
     );
 }
+
+fn assert_expired_preview_handoff_restores_listing_ring(kind: ViewKind, name: &str) {
+    hosted_with(
+        MODULE,
+        kind.mode(),
+        "tenxer_mode = true\n".to_owned(),
+        name,
+        |mut host| {
+            let dir = fixture_folder();
+            open_folder(&mut host, kind, dir.path());
+
+            // Enter keyboard mode on `alpha.txt` while the listing owns focus.
+            press(&mut host, Key::Text("j".to_owned()), Mods::default());
+            press(&mut host, Key::Text("k".to_owned()), Mods::default());
+            assert_eq!(focused_key(&host).as_deref(), Some(kind.key()));
+            assert!(kind.collection(host.app()).cursor_shown());
+            let alpha_rect = row_key_under(&mut host, kind.key(), "alpha.txt");
+            assert!(paints_outline_in_rect(&mut host, alpha_rect, 0.9));
+
+            // Open the drawer with an unfocusable empty viewer and arm a focus handoff
+            // while Rune focus stays on the listing.
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                app.preview.enabled = true;
+                app.preview.drawer.open(&app.look, tx);
+                app.preview.viewer = Viewer::Empty;
+                preview::arm_focus_handoff(app, tx);
+            });
+            host.runtime().frame(0.0);
+            assert!(
+                preview::owns_focus(host.app()),
+                "{kind:?}: armed handoff initially claims preview focus ownership"
+            );
+            assert!(
+                !kind.collection(host.app()).cursor_shown(),
+                "{kind:?}: listing suppresses cursor ring while preview handoff is armed"
+            );
+
+            // Let the armed handoff expire naturally without any extra user input.
+            while host.turn() {}
+            assert!(
+                !preview::owns_focus(host.app()),
+                "{kind:?}: expired handoff must clear preview focus ownership"
+            );
+            assert_eq!(
+                focused_key(&host).as_deref(),
+                Some(kind.key()),
+                "{kind:?}: focus remained on listing throughout expired handoff"
+            );
+            assert!(
+                kind.collection(host.app()).cursor_shown(),
+                "{kind:?}: listing must restore cursor_shown immediately when handoff expires"
+            );
+            let alpha_rect = row_key_under(&mut host, kind.key(), "alpha.txt");
+            assert!(
+                paints_outline_in_rect(&mut host, alpha_rect, 0.9),
+                "{kind:?}: listing must repaint focus outline immediately when handoff expires"
+            );
+        },
+    );
+}
+
+#[test]
+fn expired_preview_handoff_restores_columns_focus_ring_without_extra_input() {
+    assert_expired_preview_handoff_restores_listing_ring(
+        ViewKind::Columns,
+        "expired_preview_handoff_restores_columns_focus_ring_without_extra_input",
+    );
+}
+
+#[test]
+fn expired_preview_handoff_restores_list_focus_ring_without_extra_input() {
+    assert_expired_preview_handoff_restores_listing_ring(
+        ViewKind::List,
+        "expired_preview_handoff_restores_list_focus_ring_without_extra_input",
+    );
+}

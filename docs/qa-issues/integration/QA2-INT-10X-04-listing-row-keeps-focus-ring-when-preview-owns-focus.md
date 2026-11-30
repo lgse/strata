@@ -57,5 +57,5 @@ When a 10xer preview drawer owns keyboard focus (e.g. after pressing `l` on a te
 ## Resolution
 
 - Added focus tracking (`focused` / `set_focused`) to `CollectionState` and gated `CollectionState::cursor_shown()` on `self.keyboard && self.active && self.focused`, wired via `El::on_focus_change` on self-focusable `Collection` roots (List, Icons, Archive preview, IconPicker) and on the `Columns` strip root (propagating to all column collections including newly pushed columns).
-- Synchronized collection focus in `strata-app`'s `single::poll`, `columns::part::poll`, and `preview::viewer::Viewer::poll` so same-key state swaps (such as filter results <-> directory listing or replaced archive previews) and preview focus handoffs never leave stale focus rings painted.
+- Synchronized collection focus in `strata-app`'s `shell::poll` (after part polls including `Preview::poll` and `Filter::poll`) and `preview::viewer::Viewer::poll` so same-key state swaps (such as filter results <-> directory listing or replaced archive previews) and expired preview focus handoffs never leave stale focus rings painted or suppressed.
 - Added component and full-app offscreen behavioral regression tests verifying painted focus-ring visibility across Columns, List, Icons, text preview, archive preview, and sidebar/header focus transitions.
