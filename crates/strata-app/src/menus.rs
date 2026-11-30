@@ -11,7 +11,7 @@ use strata_components::{
 };
 use strata_core::{
     i18n::{count, tr},
-    model::{ArchiveFormat, EntryKind, FileEntry, Location},
+    model::{ArchiveFormat, FileEntry, Location},
 };
 use strata_desktop::keys::{
     self, Binding, Command, Key as DesktopKey, Keys, Map, Shown, bindings as key,
@@ -20,6 +20,7 @@ use strata_kit::icons::IconName;
 
 use crate::{
     App,
+    clipboard::paths,
     commands::{self, Action, Holds, On},
     rename, shell,
     sidebar::PinState,
@@ -92,40 +93,69 @@ fn can_create_in_pane(app: &App, depth: usize, id: EntryId) -> bool {
     if crate::filter::targets::at(app, depth, id).is_some() {
         return false;
     }
-    app.browser.location_at(depth).is_some_and(|location| {
-        !crate::clipboard::paths::is_trash(&location) && !location.is_recent_location()
-    })
+    app.browser
+        .location_at(depth)
+        .is_some_and(|location| !paths::is_trash(&location) && !location.is_recent_location())
+}
+
+/// What a chooser entry's menu is built from.
+pub(crate) struct ChooserEntryTarget<'a> {
+    pub(crate) entry: &'a FileEntry,
+    pub(crate) entries: &'a [FileEntry],
+    pub(crate) in_trash: bool,
+    pub(crate) can_trash: Option<bool>,
+    pub(crate) can_delete: Option<bool>,
+    pub(crate) typing: Hints,
+}
+
+pub(crate) fn chooser_entry(target: &ChooserEntryTarget<'_>) -> MenuModel {
+    let (entry, entries, typing) = (target.entry, target.entries, target.typing);
+    let single = entries.len() == 1;
+    let in_trash = target.in_trash || paths::is_trash(&entry.location);
+    let selected = target_entries(entries, entry);
+    let mut items = Vec::new();
+    if !in_trash {
+        items.push(RENAME.item(typing).enabled(single));
+    }
+    if single && crate::preview::entry_supports_quick_preview(entry) {
+        items.push(PREVIEW.item(typing));
+    }
+    items.push(PROPERTIES.item(typing));
+    if selected
+        .iter()
+        .all(|item| item.location.native_path().is_some())
+    {
+        items.push(COMPRESS.item(typing));
+    }
+    items.extend(delete_items(&DeleteSpec {
+        in_trash,
+        entries: selected,
+        can_trash: target.can_trash,
+        can_delete: target.can_delete,
+        typing,
+    }));
+    MenuModel::new().section(Section::new(items))
 }
 
 fn chooser_entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     let (entry, entries) = context_entries(app, depth, id)?;
-    let single = entries.len() == 1;
-    let typing = Hints::of(shell::preferences(app));
-    let mut items = vec![RENAME.item(typing).enabled(single)];
-    if single && crate::preview::entry_supports_quick_preview(&entry) {
-        items.push(PREVIEW.item(typing));
-    }
-    items.push(PROPERTIES.item(typing));
-    if entry.location.native_path().is_some() {
-        items.push(COMPRESS.item(typing));
-    }
     let in_trash = app
         .browser
         .location_at(depth)
         .as_ref()
-        .is_some_and(crate::clipboard::paths::is_trash);
-    let can_trash = app.browser.can_trash_at(depth) != Some(false);
-    let can_delete = app.browser.can_delete_at(depth) != Some(false);
-    if !in_trash && can_trash {
-        items.push(TRASH.item(typing));
-    }
-    if can_delete {
-        items.push(DELETE.item(typing).danger(true));
-    }
+        .is_some_and(paths::is_trash);
+    let model = chooser_entry(&ChooserEntryTarget {
+        entry: &entry,
+        entries: &entries,
+        in_trash,
+        can_trash: app.browser.can_trash_at(depth),
+        can_delete: app.browser.can_delete_at(depth),
+        typing: Hints::of(shell::preferences(app)),
+    });
     Some(Opening {
         name: entry.display_name,
         target: MenuTarget::Entry(id),
-        model: MenuModel::new().section(Section::new(items)),
+        model,
         custom_slot: None,
         provider_slot: 0,
         provider_paths: None,
@@ -154,19 +184,21 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         return chooser_entry_menu(app, depth, id);
     }
     let (entry, entries) = context_entries(app, depth, id)?;
+    let folder = app.browser.location_at(depth);
     let can_create = can_create_in_pane(app, depth, id);
     let model = self::entry(&EntryTarget {
         entry: &entry,
         entries: &entries,
+        folder: folder.as_ref(),
+        filtering: crate::filter::is_active_at(app, depth),
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
         pin_state: app.sidebar.pin_state(&entry.location),
         typing: Hints::of(shell::preferences(app)),
     });
-    let has_native_parent = app
-        .browser
-        .location_at(depth)
+    let has_native_parent = folder
+        .as_ref()
         .is_some_and(|loc| loc.native_path().is_some());
     let provider_paths = has_native_parent
         .then(|| {
@@ -176,13 +208,12 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
                 .collect::<Option<Vec<_>>>()
         })
         .flatten();
-    let custom_slot = if can_create { 3 } else { 1 };
     Some(Opening {
         name: entry.display_name,
         target: MenuTarget::Entry(id),
         model,
-        custom_slot: Some(custom_slot),
-        provider_slot: custom_slot + 1,
+        custom_slot: Some(3),
+        provider_slot: 4,
         provider_paths,
         background: false,
     })
@@ -197,6 +228,7 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
     let counts = app.browser.column_entry_counts(depth);
     let provider_paths = location.native_path().map(|p| vec![p.to_path_buf()]);
     let model = folder(&FolderTarget {
+        location: &location,
         has_entries: counts.is_some_and(|counts| counts.total > 0),
         can_paste: crate::clipboard::may_paste(app, &location),
         can_open_terminal: crate::terminal::can_open(&location),
@@ -621,6 +653,11 @@ pub(crate) const OPEN: Row = row("open", "Open", IconName::Open).hint(key::ENTER
 pub(crate) const OPEN_WITH: Row = row("open-with", "Open With…", IconName::AppWindow);
 pub(crate) const PREVIEW: Row =
     row("preview", "Quick preview", IconName::Eye).hint(key::PREVIEW.shown());
+pub(crate) const OPEN_FILE_LOCATION: Row = row(
+    "open-file-location",
+    "Open file location",
+    IconName::FolderOpen,
+);
 pub(crate) const RUN: Row = row("run", "Run", IconName::Play);
 pub(crate) const TERMINAL: Row = row("terminal", "Open in Terminal", IconName::Terminal)
     .hint(key::TERMINAL.shown())
@@ -668,9 +705,16 @@ pub(crate) const FOLDER_PROPERTIES: Row = row("properties", "Properties", IconNa
 pub(crate) const TRASH: Row = row("trash", "Move to Trash", IconName::Trash)
     .hint(key::MOVE_TO_TRASH.shown())
     .tenxer_hint(key::MOVE_TO_TRASH.alternate(0).shown());
+pub(crate) const TRASH_DELETE: Row = row("delete", "Permanently delete", IconName::CircleX)
+    .hint(key::MOVE_TO_TRASH.shown())
+    .tenxer_hint(key::MOVE_TO_TRASH.alternate(0).shown());
 pub(crate) const DELETE: Row = row("delete", "Permanently delete", IconName::CircleX)
     .hint(key::DELETE_PERMANENTLY.shown())
     .tenxer_hint(key::DELETE_PERMANENTLY.alternate(0).shown());
+pub(crate) const DELETE_WITHOUT_TRASH: Row =
+    row("delete", "Delete without Trash", IconName::CircleX)
+        .hint(key::DELETE_PERMANENTLY.shown())
+        .tenxer_hint(key::DELETE_PERMANENTLY.alternate(0).shown());
 pub(crate) const PASTE: Row = row("paste", "Paste", IconName::Paste)
     .hint(key::PASTE.shown())
     .tenxer_hint(key::PASTE_KEEP_BOTH.shown());
@@ -692,6 +736,7 @@ const ROWS: &[Row] = &[
     OPEN,
     OPEN_WITH,
     PREVIEW,
+    OPEN_FILE_LOCATION,
     RUN,
     TERMINAL,
     OPEN_IN,
@@ -716,7 +761,9 @@ const ROWS: &[Row] = &[
     COPY_NAMES,
     PROPERTIES,
     TRASH,
+    TRASH_DELETE,
     DELETE,
+    DELETE_WITHOUT_TRASH,
     PASTE,
     SELECT_ALL,
     REFRESH,
@@ -730,6 +777,10 @@ pub(crate) struct EntryTarget<'a> {
     /// The entry under the pointer.
     pub(crate) entry: &'a FileEntry,
     pub(crate) entries: &'a [FileEntry],
+    /// The folder the pane is showing, when open.
+    pub(crate) folder: Option<&'a Location>,
+    /// Whether a filter or search is active in the entry's column.
+    pub(crate) filtering: bool,
     /// Whether plain creation and grouping apply in the pane (`can_create_in_pane`).
     pub(crate) can_create: bool,
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
@@ -739,6 +790,53 @@ pub(crate) struct EntryTarget<'a> {
     pub(crate) pin_state: PinState,
     /// "Type to search" takes plain keys, so their hints are hidden; 10xer mode has its own.
     pub(crate) typing: Hints,
+}
+
+impl EntryTarget<'_> {
+    fn selected(&self) -> &[FileEntry] {
+        target_entries(self.entries, self.entry)
+    }
+
+    fn in_trash(&self) -> bool {
+        self.folder.is_some_and(paths::is_trash) || paths::is_trash(&self.entry.location)
+    }
+
+    fn removable(&self) -> bool {
+        self.selected()
+            .iter()
+            .all(|entry| paths::can_remove(&entry.location))
+    }
+
+    fn any_administrator(&self) -> bool {
+        self.selected()
+            .iter()
+            .any(|entry| entry.location.is_administrator())
+    }
+
+    fn can_compress(&self) -> bool {
+        self.selected()
+            .iter()
+            .all(|entry| entry.location.native_path().is_some())
+    }
+
+    fn shows_file_location(&self) -> bool {
+        if self.in_trash() || self.entry.is_directory() {
+            return false;
+        }
+        let Some(parent) = self.entry.location.parent() else {
+            return false;
+        };
+        let in_different_folder = self.folder.is_some_and(|folder| folder != &parent);
+        self.filtering || in_different_folder
+    }
+}
+
+fn target_entries<'a>(entries: &'a [FileEntry], fallback: &'a FileEntry) -> &'a [FileEntry] {
+    if entries.is_empty() {
+        std::slice::from_ref(fallback)
+    } else {
+        entries
+    }
 }
 
 fn compact_path(location: &Location) -> String {
@@ -773,15 +871,11 @@ fn summary(entries: &[FileEntry]) -> String {
     names
 }
 
-fn is_file(entry: &FileEntry) -> bool {
-    matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink)
-}
-
 fn can_restore(entries: &[FileEntry]) -> bool {
     !entries.is_empty()
         && entries
             .iter()
-            .all(|entry| crate::clipboard::paths::is_trash_item(&entry.location))
+            .all(|entry| paths::is_trash_item(&entry.location))
 }
 
 fn section(rows: &[(Row, bool)], typing: Hints) -> Section {
@@ -794,26 +888,67 @@ fn open_in(typing: Hints) -> Item {
     Item::submenu(OPEN_IN.id, tr(OPEN_IN.label), [children]).icon(OPEN_IN.icon)
 }
 
-fn delete_rows(target: &EntryTarget<'_>) -> Section {
-    let mut rows = Vec::new();
-    if target.can_trash.unwrap_or(true) {
-        rows.push(TRASH.item(target.typing));
-    }
-    if target.can_delete.unwrap_or(true) {
-        rows.push(DELETE.item(target.typing).danger(true));
-    }
-    Section::new(rows)
+struct DeleteSpec<'a> {
+    in_trash: bool,
+    entries: &'a [FileEntry],
+    can_trash: Option<bool>,
+    can_delete: Option<bool>,
+    typing: Hints,
 }
 
-fn creation(typing: Hints) -> Section {
-    Section::new([NEW_FOLDER.item(typing), NEW_FILE.item(typing)])
+fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
+    let removable = spec
+        .entries
+        .iter()
+        .all(|entry| paths::can_remove(&entry.location));
+    let any_admin = spec
+        .entries
+        .iter()
+        .any(|entry| entry.location.is_administrator());
+    let mut rows = Vec::new();
+    if spec.in_trash {
+        if removable {
+            rows.push(TRASH_DELETE.item(spec.typing).danger(true));
+        }
+        return rows;
+    }
+    if removable && !any_admin && spec.can_trash.unwrap_or(true) {
+        rows.push(TRASH.item(spec.typing));
+    }
+    if spec.can_delete.unwrap_or(true) {
+        let row = match crate::trash::deletion_reach(spec.entries) {
+            crate::trash::Reach::Remote => DELETE_WITHOUT_TRASH,
+            crate::trash::Reach::Local => DELETE,
+        };
+        rows.push(row.item(spec.typing).danger(true));
+    }
+    rows
+}
+
+fn delete_rows(target: &EntryTarget<'_>) -> Section {
+    Section::new(delete_items(&DeleteSpec {
+        in_trash: target.in_trash(),
+        entries: target.selected(),
+        can_trash: target.can_trash,
+        can_delete: target.can_delete,
+        typing: target.typing,
+    }))
+}
+
+fn creation(target: &EntryTarget<'_>) -> Section {
+    if !target.can_create {
+        return Section::default();
+    }
+    Section::new([NEW_FOLDER.item(target.typing), NEW_FILE.item(target.typing)])
 }
 
 fn organize_rows(target: &EntryTarget<'_>) -> Section {
     let (entry, typing) = (target.entry, target.typing);
+    let in_trash = target.in_trash();
     let mut rows = Vec::new();
     let show_pin = entry.is_directory()
-        && !crate::clipboard::paths::is_trash(&entry.location)
+        && !in_trash
+        && !paths::is_trash(&entry.location)
         && !entry.location.is_recent_location();
     if show_pin {
         rows.push(
@@ -821,10 +956,11 @@ fn organize_rows(target: &EntryTarget<'_>) -> Section {
                 .enabled(target.pin_state == PinState::Available),
         );
     }
+    let show_customize = !in_trash && entry.location.native_path().is_some();
     rows.extend(
         section(
             &[
-                (CUSTOMIZE, true),
+                (CUSTOMIZE, show_customize),
                 (COPY_PATH, true),
                 (COPY_NAME, true),
                 (PROPERTIES, true),
@@ -839,14 +975,17 @@ fn organize_rows(target: &EntryTarget<'_>) -> Section {
 /// One entry's menu: `SingleOpenOptions` and `SingleEditOptions`.
 fn single(target: &EntryTarget<'_>) -> MenuModel {
     let (entry, typing) = (target.entry, target.typing);
+    let in_trash = target.in_trash();
+    let removable = target.removable();
     let folder = entry.is_directory();
     let archive = ArchiveFormat::for_entry(entry).is_some();
     let mut open = section(
         &[
             (OPEN, true),
-            (OPEN_WITH, true),
-            (PREVIEW, is_file(entry)),
-            (RUN, crate::run::runs(entry)),
+            (OPEN_WITH, !target.any_administrator()),
+            (PREVIEW, crate::preview::entry_supports_quick_preview(entry)),
+            (OPEN_FILE_LOCATION, target.shows_file_location()),
+            (RUN, !in_trash && crate::run::runs(entry)),
             (
                 TERMINAL,
                 folder && crate::terminal::can_open(&entry.location),
@@ -865,16 +1004,21 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     MenuModel::new()
         .header_line(entry.display_name.clone())
         .header_line(compact_path(&entry.location))
-        .section(creation(typing))
-        .section(section(&[(GROUP, true)], typing))
+        .section(creation(target))
+        .section(section(&[(GROUP, target.can_create && removable)], typing))
         .section(open)
         .section(Section::default())
         .section(section(
-            &[(CUT, true), (COPY, true), (DUPLICATE, true), (RENAME, true)],
+            &[
+                (CUT, removable),
+                (COPY, true),
+                (DUPLICATE, true),
+                (RENAME, !in_trash && !paths::is_trash(&entry.location)),
+            ],
             typing,
         ))
-        .section(section(&[(MOVE_TO, true), (COPY_TO, true)], typing))
-        .section(section(&[(COMPRESS, true)], typing))
+        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(organize_rows(target))
         .section(delete_rows(target))
 }
@@ -882,11 +1026,12 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
 /// Several entries' menu: `MultipleOpenOptions` and `MultipleEditOptions`.
 fn several(target: &EntryTarget<'_>) -> MenuModel {
     let typing = target.typing;
+    let removable = target.removable();
     let heading = rust_i18n::t!(
         "%{items} selected",
         items = count("items", target.entries.len())
     );
-    let mut open = section(&[(OPEN_WITH, true)], typing);
+    let mut open = section(&[(OPEN_WITH, !target.any_administrator())], typing);
     if target.entries.iter().any(FileEntry::is_directory) {
         open.items.push(open_in(typing));
     }
@@ -899,16 +1044,16 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     MenuModel::new()
         .header_line(heading)
         .header_line(summary(target.entries))
-        .section(creation(typing))
-        .section(section(&[(GROUP, true)], typing))
+        .section(creation(target))
+        .section(section(&[(GROUP, target.can_create && removable)], typing))
         .section(open)
         .section(Section::default())
         .section(section(
-            &[(CUT, true), (COPY, true), (DUPLICATE, true)],
+            &[(CUT, removable), (COPY, true), (DUPLICATE, true)],
             typing,
         ))
-        .section(section(&[(MOVE_TO, true), (COPY_TO, true)], typing))
-        .section(section(&[(COMPRESS, true)], typing))
+        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(section(
             &[(COPY_PATHS, true), (COPY_NAMES, true), (PROPERTIES, true)],
             typing,
@@ -918,24 +1063,16 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
 
 /// The menu of the entry under the pointer, or of the selection it is part of.
 pub(crate) fn entry(target: &EntryTarget<'_>) -> MenuModel {
-    let mut model = if target.entries.len() > 1 {
+    if target.entries.len() > 1 {
         several(target)
     } else {
         single(target)
-    };
-    if !target.can_create {
-        model.sections.retain(|section| {
-            !section
-                .items
-                .iter()
-                .any(|item| matches!(&*item.action, "new-folder" | "new-file" | "group"))
-        });
     }
-    model
 }
 
 /// What a pane's background menu is built from.
-pub(crate) struct FolderTarget {
+pub(crate) struct FolderTarget<'a> {
+    pub(crate) location: &'a Location,
     /// The folder lists something: Select All has entries to select.
     pub(crate) has_entries: bool,
     pub(crate) can_paste: bool,
@@ -944,23 +1081,37 @@ pub(crate) struct FolderTarget {
     pub(crate) typing: Hints,
 }
 
-pub(crate) fn folder(target: &FolderTarget) -> MenuModel {
+pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
     let typing = target.typing;
+    let location = target.location;
+    let directory_actions = !paths::is_trash(location) && !location.is_recent_location();
     let hidden = if target.hidden_shown {
         HIDE_HIDDEN
     } else {
         SHOW_HIDDEN
     };
-    MenuModel::new()
-        .section(Section::new([
+    let create = if directory_actions {
+        Section::new([
             NEW_FOLDER.item(typing),
             NEW_FILE.item(typing),
             PASTE.item(typing).enabled(target.can_paste),
-        ]))
-        .section(Section::new([
-            OPEN_WITH.item(typing),
-            TERMINAL.item(typing).enabled(target.can_open_terminal),
-        ]))
+        ])
+    } else {
+        Section::default()
+    };
+    let open = if directory_actions {
+        let mut items = Vec::new();
+        if !location.is_administrator() {
+            items.push(OPEN_WITH.item(typing));
+        }
+        items.push(TERMINAL.item(typing).enabled(target.can_open_terminal));
+        Section::new(items)
+    } else {
+        Section::default()
+    };
+    MenuModel::new()
+        .section(create)
+        .section(open)
         .section(Section::default())
         .section(Section::new([
             SELECT_ALL.item(typing).enabled(target.has_entries),
@@ -968,7 +1119,13 @@ pub(crate) fn folder(target: &FolderTarget) -> MenuModel {
             hidden.item(typing),
         ]))
         .section(section(
-            &[(CUSTOMIZE, true), (FOLDER_PROPERTIES, true)],
+            &[
+                (
+                    CUSTOMIZE,
+                    directory_actions && location.native_path().is_some(),
+                ),
+                (FOLDER_PROPERTIES, !location.is_recent_location()),
+            ],
             typing,
         ))
 }

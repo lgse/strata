@@ -895,6 +895,16 @@ pub(crate) fn is_open(app: &App) -> bool {
     app.filter.state.is_open()
 }
 
+/// Whether column `depth` has an active filter or search query.
+pub(crate) fn is_active_at(app: &App, depth: usize) -> bool {
+    let Some(open) = app.filter.open_in.as_ref() else {
+        return false;
+    };
+    open.depth == depth
+        && (open.place.shows_hits(app, depth)
+            || (app.filter.state.is_open() && !app.filter.state.text().trim().is_empty()))
+}
+
 pub(crate) fn blur_field(app: &mut App) {
     app.filter.state.edit.focused = false;
 }

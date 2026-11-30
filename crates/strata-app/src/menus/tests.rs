@@ -9,7 +9,7 @@ use strata_components::{
 };
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 
-use super::{EntryTarget, FolderTarget, Hints, Menu, ROWS, Request};
+use super::{ChooserEntryTarget, EntryTarget, FolderTarget, Hints, Menu, ROWS, Request};
 use crate::{
     App, commands,
     host::offscreen::Offscreen,
@@ -26,9 +26,18 @@ fn entry(target: &EntryTarget<'_>) -> MenuModel {
 }
 
 /// A pane's menu, likewise.
-fn folder(target: &FolderTarget) -> MenuModel {
+fn folder(target: &FolderTarget<'_>) -> MenuModel {
     crate::startup::install_key_library().expect("the key library");
     super::folder(target)
+}
+
+fn chooser_entry(target: &ChooserEntryTarget<'_>) -> MenuModel {
+    crate::startup::install_key_library().expect("the key library");
+    super::chooser_entry(target)
+}
+
+fn local_dir() -> Location {
+    Location::local("/tmp/menus")
 }
 
 fn file(name: &str) -> FileEntry {
@@ -61,9 +70,15 @@ fn directory(name: &str) -> FileEntry {
 
 fn of(entry: &FileEntry, entries: &[FileEntry], typing: bool) -> EntryTarget<'static> {
     // The targets outlive each test's menu: leaked once, a few bytes.
+    let folder = entry
+        .location
+        .parent()
+        .map(|parent| &*Box::leak(Box::new(parent)));
     EntryTarget {
         entry: Box::leak(Box::new(entry.clone())),
         entries: Box::leak(entries.to_vec().into_boxed_slice()),
+        folder,
+        filtering: false,
         can_create: true,
         can_trash: None,
         can_delete: None,
@@ -338,7 +353,9 @@ fn a_saved_keymap_moves_the_hints_with_the_keys() {
         |_host| {
             let todo = file("todo.txt");
             let menu = entry(&one(&todo, true));
+            let dir = local_dir();
             let pane = folder(&FolderTarget {
+                location: &dir,
                 has_entries: true,
                 can_paste: false,
                 can_open_terminal: true,
@@ -355,7 +372,9 @@ fn a_saved_keymap_moves_the_hints_with_the_keys() {
 
 #[test]
 fn a_panes_menu_lists_the_gtk_menus_rows_with_paste_greyed() {
+    let dir = local_dir();
     let menu = folder(&FolderTarget {
+        location: &dir,
         has_entries: true,
         can_paste: false,
         can_open_terminal: true,
@@ -383,6 +402,7 @@ fn a_panes_menu_lists_the_gtk_menus_rows_with_paste_greyed() {
     assert_eq!(hint(&menu, "Refresh"), Some("F5"));
 
     let pasteable = folder(&FolderTarget {
+        location: &dir,
         has_entries: true,
         can_paste: true,
         can_open_terminal: true,
@@ -393,6 +413,7 @@ fn a_panes_menu_lists_the_gtk_menus_rows_with_paste_greyed() {
     assert!(paste.is_some_and(|item| item.enabled));
 
     let empty = folder(&FolderTarget {
+        location: &dir,
         has_entries: false,
         can_paste: false,
         can_open_terminal: false,
@@ -435,6 +456,7 @@ fn the_rows_with_a_command_act_and_the_rest_are_inert() {
                     "open",
                     "open-with",
                     "preview",
+                    "open-file-location",
                     "run",
                     "terminal",
                     "open-in-tab",
@@ -899,11 +921,13 @@ fn every_entry_and_folder_menu_row_carries_its_gtk_icon() {
     let archive = file("bundle.tar.gz");
     let docs = directory("documents");
     let pair = [file("a.txt"), directory("sub")];
+    let dir = local_dir();
     let models = [
         entry(&one(&archive, false)),
         entry(&one(&docs, false)),
         entry(&of(&pair[0], &pair, false)),
         folder(&FolderTarget {
+            location: &dir,
             has_entries: true,
             can_paste: true,
             can_open_terminal: true,
@@ -1389,3 +1413,5 @@ fn chooser_mode_hides_restore_on_trash_items() {
         },
     );
 }
+
+mod gating;

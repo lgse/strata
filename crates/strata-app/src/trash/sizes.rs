@@ -29,12 +29,12 @@ pub(super) fn entry_kind_summary(entries: &[FileEntry]) -> String {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Reach {
+pub(crate) enum Reach {
     Local,
     Remote,
 }
 
-pub(super) fn deletion_reach(entries: &[FileEntry]) -> Reach {
+pub(crate) fn deletion_reach(entries: &[FileEntry]) -> Reach {
     let mounts = mount_watch::latest();
     let remote = |location: &Location| match location.native_path() {
         Some(path) => mounts.is_remote_share(path),

@@ -83,7 +83,11 @@ fn prepare_entry_menu(app: &mut App, depth: usize, id: EntryId, expected: u64) {
     let Some((_, entries)) = menus::context_entries(app, depth, id) else {
         return;
     };
-    if entries.is_empty() {
+    if entries.is_empty()
+        || entries
+            .iter()
+            .any(|entry| entry.location.is_administrator())
+    {
         return;
     }
     update_menu_open_with(

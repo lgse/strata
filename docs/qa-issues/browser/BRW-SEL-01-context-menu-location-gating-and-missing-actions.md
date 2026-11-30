@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-01
 title: "Item, multi-selection, chooser, and background context menus omit location gating and required actions"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -74,3 +74,15 @@ Context menus in `crates/strata-app/src/menus.rs` omit most location- and state-
 2. Add missing menu items and command wiring for `restore` (coordinating with `OPS-DND-01`), `remove-from-recent` (coordinating with `BRW-NAV-03`), `open-file-location`, `"Delete without Trash"` label variant, and `Send to…` submenu (coordinating with `OPS-XFR-10`).
 3. Fix `chooser_entry_menu` to hide `Rename` in Trash, require `entries.iter().all(|e| e.location.native_path().is_some())` for `Compress…`, and use `"Delete without Trash"` on remote mounts.
 4. Add unit tests in `crates/strata-app/src/menus/tests.rs` asserting exact menu contents for Trash, nested Trash, Recent, `admin://`, `sftp://`, already-pinned/standard folders, filter results, and chooser menus.
+
+## Resolution
+
+Fixed location and state gating across item (`single`, `several`), background (`folder`), and chooser (`chooser_entry`) context menus in `crates/strata-app/src/menus.rs` (building on `PinState` gating from #2903 and `Restore`/`Restore items` from #2918):
+
+- **Trash & nested Trash (`OPS-DND-09`, `OPS-XFR-12`)**: Item menus hide creation, `New Folder with Selection`, `Rename`, `Compress…`, `Customize…`, `Run`, `Pin to sidebar`, `Open file location`, and `Move to Trash`; top-level Trash items show a single destructive `Permanently delete` row (`Delete` hint), while nested Trash items also hide `Cut`, `Move to…`, and delete rows because GVfs cannot remove nested Trash children independently. Background menus omit `New Folder`, `New File`, `Paste`, `Open With…`, `Open in Terminal`, and `Customize…`.
+- **Recent (`OPS-XFR-12`)**: Background menus omit `New Folder`, `New File`, `Paste`, `Open With…`, `Open in Terminal`, `Customize…`, and `Properties`.
+- **`admin://`**: Item menus omit `Open With…`, `Compress…`, `Customize…`, and `Move to Trash` (keeping `Permanently delete`), and `open_with::prepare_menu` skips `admin://` selections. Background menus omit `Open With…` and `Customize…`.
+- **Remote / non-native mounts (`OPS-XFR-02`, `OPS-DND-09`, `INT-DSK-16`)**: Item menus require all selected entries to have native paths for `Compress…`, omit `Customize…`, and use `Delete without Trash` via `trash::deletion_reach` when all selected items are remote. Background menus omit `Customize…` on non-native folders.
+- **Chooser (`INT-DSK-16`)**: `chooser_entry` hides `Rename` in Trash, requires all selected entries to have native paths for `Compress…`, and shares the same Trash/`admin://`/remote delete-row gating (including `Delete without Trash`).
+- **Additional gating & actions**: `New Folder with Selection` checks `can_remove`, `Quick preview` uses `preview::entry_supports_quick_preview`, and `Open file location` (`open-file-location`) is wired and localized across all 13 `data/locales/` catalogs.
+- **Separate open issues**: `Remove from Recent` remains tracked in `BRW-NAV-03` and `Send to…` remains tracked in `OPS-XFR-10`.
