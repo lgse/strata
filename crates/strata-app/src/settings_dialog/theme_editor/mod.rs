@@ -28,7 +28,7 @@ use crate::{
 };
 
 #[cfg(test)]
-pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, SAVE_KEY};
+pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, EDITOR_PANEL_KEY, SAVE_KEY};
 pub(super) use view::{
     NAME_KEY, build_delete_dialog, build_footer_and_editor, custom_card_actions,
 };
@@ -235,6 +235,10 @@ impl ThemeEditorState {
         self.open
     }
 
+    pub(super) fn is_creating(&self) -> bool {
+        self.open && self.mode == EditorMode::Create
+    }
+
     pub(super) fn confirm_open(&self) -> bool {
         self.delete_confirm.is_some()
     }
@@ -374,6 +378,20 @@ pub(super) fn dismiss(app: &mut App, tx: &mut Tx) {
     app.settings_dialog.theme_editor.bump_save_generation();
     app.settings_dialog.theme_editor.reset_form();
     app.settings_dialog.theme_editor.delete_confirm = None;
+}
+
+/// Collapses the inline editor and clears preview tracking when another theme or mode takes over.
+///
+/// The caller clears the process-wide theme preview and applies the newly selected theme so the
+/// window transitions directly without flashing the prior theme.
+pub(super) fn discard_for_switch(app: &mut App) {
+    let state = &mut app.settings_dialog.theme_editor;
+    state.clear_preview_tracking();
+    if state.open || state.delete_confirm.is_some() {
+        state.bump_save_generation();
+        state.reset_form();
+        state.delete_confirm = None;
+    }
 }
 
 /// Called when Settings closes without a `Tx`, discarding any unsaved preview and form state.
