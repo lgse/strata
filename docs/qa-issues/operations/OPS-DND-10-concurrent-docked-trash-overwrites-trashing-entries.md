@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-10
 title: "Concurrent docked Move to Trash overwrites app.trash.trashing, dropping no-Trash fallback dialogs"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -51,3 +51,9 @@ consolidated_ids: []
 1. Store `pending_trashing: Vec<FileEntry>` for the just-started foreground delete and move it into a `HashMap<OperationRequestId, Vec<FileEntry>>` keyed by `request_id` when `DeletionStarted` captures `last_started_operation()` (or when `transfer/dock.rs` docks the operation, mirroring `main`'s `BackgroundProgress.delete_entries`).
 2. Pass `request_id: Option<OperationRequestId>` into `delete_error::background_completed_with_errors` and remove that operation's map entry on completion, cancellation, or error.
 3. Add an offscreen unit test in `crates/strata-app/src/trash/delete_error/tests.rs` starting two concurrent docked Move to Trash operations where the first fails with `retryable_locations`, verifying the `"This location doesn't support Trash"` dialog opens with Operation A's entries.
+
+## Resolution
+
+- Keyed `Trash::trashing` by `OperationRequestId` (`HashMap<OperationRequestId, Vec<FileEntry>>`) in `crates/strata-app/src/trash.rs`, recording each started Move to Trash against the `OperationRequestId` assigned by `Browser::delete` and removing entries on foreground/background completion, cancellation, failure, or foreground replacement.
+- Passed `OperationRequestId` into `delete_error::completed_with_errors` and `delete_error::background_completed_with_errors` (via `crates/strata-app/src/transfer/dock.rs`) so each failed Move to Trash looks up and consumes only its own retryable entries.
+- Added offscreen regression tests in `crates/strata-app/src/trash/delete_error/tests.rs` covering concurrent docked Move to Trash fallback dialogs, mixed-failure `"Delete Permanently"` retry actions, and tracked-entry cleanup.

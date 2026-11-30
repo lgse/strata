@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{cell::RefCell, collections::HashSet, path::PathBuf, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::model::Location;
-use strata_fs::services::DeleteBlocker;
+use strata_fs::services::{
+    CancelledOperation, CompressRequest, CreateDirectoryRequest, CreateFileRequest, DeleteBlocker,
+    DeleteRequest, ExtractRequest, LoadHandle, OperationEvent, OperationProvider,
+    OperationRequestId, PasteRequest, PlaceEntryRequest, RecoverRequest, RenameRequest,
+    RestoreRequest, UndoCopyRequest, UndoMergeRequest, UndoMoveRequest, UndoRenameRequest,
+};
 
 use super::{DeleteErrorRetry, Failed, completed_with_errors, show_partial_operation_failure};
 use crate::{
@@ -239,9 +244,13 @@ fn mixed_failures_offer_done_reveal_and_delete_permanently() {
             };
             host.runtime().update(move |app: &mut App, _| {
                 let names = HashSet::from(["retryable.txt".to_owned()]);
-                app.trash.trashing = app.browser.entries_named(&names);
+                let request_id = OperationRequestId(1);
+                app.trash
+                    .trashing
+                    .insert(request_id, app.browser.entries_named(&names));
                 completed_with_errors(
                     app,
+                    Some(request_id),
                     Failed {
                         message: "blocked-dir/locked.txt: Permission denied\n\n• retryable.txt: This location doesn't support Trash.".into(),
                         retryable: vec![retry_location],
@@ -278,6 +287,259 @@ fn mixed_failures_offer_done_reveal_and_delete_permanently() {
             );
             wait_no_dialog(&mut host);
             assert!(retry_file.exists(), "Escape should keep the retryable file");
+        },
+    );
+}
+
+type Emit = Rc<dyn Fn(OperationEvent)>;
+
+#[derive(Default)]
+struct HeldDeletes {
+    asked: RefCell<Vec<(OperationRequestId, Emit)>>,
+}
+
+impl HeldDeletes {
+    fn asked(&self) -> usize {
+        self.asked.borrow().len()
+    }
+
+    fn report(&self, index: usize, event: impl FnOnce(OperationRequestId) -> OperationEvent) {
+        let (request_id, emit) = self.asked.borrow()[index].clone();
+        emit(event(request_id));
+    }
+}
+
+macro_rules! not_asked {
+    ($($method:ident: $request:ty),* $(,)?) => {
+        $(fn $method(&self, _: $request, _: Emit) -> LoadHandle {
+            unreachable!(concat!("this provider does not hold ", stringify!($method)))
+        })*
+    };
+}
+
+impl OperationProvider for HeldDeletes {
+    fn delete(&self, request: DeleteRequest, emit: Emit) -> LoadHandle {
+        self.asked.borrow_mut().push((request.id, emit));
+        LoadHandle::new(|| {})
+    }
+
+    not_asked!(
+        rename: RenameRequest,
+        place_entry: PlaceEntryRequest,
+        create_directory: CreateDirectoryRequest,
+        create_file: CreateFileRequest,
+        paste: PasteRequest,
+        undo_move: UndoMoveRequest,
+        undo_rename: UndoRenameRequest,
+        undo_copy: UndoCopyRequest,
+        undo_merge: UndoMergeRequest,
+        restore: RestoreRequest,
+        recover: RecoverRequest,
+        compress: CompressRequest,
+        extract: ExtractRequest,
+    );
+}
+
+fn select_only(host: &mut Offscreen, location: &Location) {
+    let location = location.clone();
+    host.runtime().update(move |app: &mut App, tx| {
+        let id = crate::shell::id_of(app, &location);
+        let view = crate::shell::shown_view(app).expect("a view");
+        (view.rows.select_only)(app, (0, id), tx);
+    });
+    while host.turn() {}
+}
+
+fn start_docked_trash(host: &mut Offscreen, location: &Location, held: &HeldDeletes, want: usize) {
+    select_only(host, location);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Delete,
+            mods: Mods::default(),
+        },
+    );
+    let docked = host.run_until(PATIENCE, |host| {
+        held.asked() == want
+            && host.app().browser().has_background_operations()
+            && !host.app().browser().has_foreground_operation()
+    });
+    assert!(docked, "Move to Trash #{want} should dock in background");
+}
+
+fn node_contains_name(node: &Value, expected: &str) -> bool {
+    if node["name"] == expected {
+        return true;
+    }
+    node["children"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .any(|child| node_contains_name(child, expected))
+}
+
+fn dialog_contains_text(host: &Offscreen, expected: &str) -> bool {
+    let tree = host.tree();
+    let mut dialogs = Vec::new();
+    collect_role(&tree, "dialog", &mut dialogs);
+    dialogs
+        .first()
+        .is_some_and(|dialog| node_contains_name(dialog, expected))
+}
+
+#[test]
+fn concurrent_docked_trash_preserves_fallback_dialog_and_retry_for_each_operation() {
+    hosted(
+        MODULE,
+        "concurrent_docked_trash_preserves_fallback_dialog_and_retry_for_each_operation",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let first = fixture.path().join("first.txt");
+            let second = fixture.path().join("second.txt");
+            std::fs::write(&first, b"one").expect("first");
+            std::fs::write(&second, b"two").expect("second");
+
+            host.app().open(Location::local(fixture.path()));
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total >= 2)
+            }));
+            while host.turn() {}
+
+            let held = Rc::new(HeldDeletes::default());
+            let provider: Rc<dyn OperationProvider> = held.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                app.browser.set_operation_provider(provider);
+            });
+
+            let first_location = Location::local(&first);
+            let second_location = Location::local(&second);
+            start_docked_trash(&mut host, &first_location, &held, 1);
+            start_docked_trash(&mut host, &second_location, &held, 2);
+
+            // Operation A fails with TrashUnsupported after Operation B has started.
+            held.report(0, |request_id| OperationEvent::CompletedWithErrors {
+                request_id,
+                deleted_locations: Vec::new(),
+                retryable_locations: vec![first_location.clone()],
+                has_non_retryable_failures: false,
+                message: "first.txt: This location doesn't support Trash.".into(),
+                blocker: None,
+            });
+            let (_, focused) = wait_dialog(&mut host, "Permanently delete 1 item?");
+            assert_eq!(focused.as_deref(), Some("Cancel"));
+            assert!(
+                dialog_contains_text(&host, "first.txt"),
+                "fallback dialog should list Operation A's entry"
+            );
+            assert!(
+                !dialog_contains_text(&host, "second.txt"),
+                "fallback dialog must not list Operation B's entry"
+            );
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            wait_no_dialog(&mut host);
+
+            // Operation B then finishes with mixed failures and still offers Delete Permanently.
+            held.report(1, |request_id| OperationEvent::CompletedWithErrors {
+                request_id,
+                deleted_locations: Vec::new(),
+                retryable_locations: vec![second_location.clone()],
+                has_non_retryable_failures: true,
+                message: "other.txt: Permission denied\n\n• second.txt: This location doesn't support Trash.".into(),
+                blocker: None,
+            });
+            let (buttons, focused) = wait_dialog(&mut host, "Completed with errors");
+            assert!(
+                buttons.iter().any(|name| name == "Delete Permanently"),
+                "retry button should be preserved for Operation B: {buttons:?}"
+            );
+            assert_eq!(focused.as_deref(), Some("Delete Permanently"));
+
+            click_button(&mut host, "Delete Permanently");
+            let (_, focused) = wait_dialog(&mut host, "Permanently delete 1 item?");
+            assert_eq!(focused.as_deref(), Some("Cancel"));
+            assert!(
+                dialog_contains_text(&host, "second.txt"),
+                "retry dialog should list Operation B's entry"
+            );
+            assert!(
+                host.app().trash.trashing.is_empty(),
+                "completed trash requests should be removed from tracking"
+            );
+        },
+    );
+}
+
+#[test]
+fn docked_trash_completion_and_cancellation_release_tracked_entries() {
+    hosted(
+        MODULE,
+        "docked_trash_completion_and_cancellation_release_tracked_entries",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let first = fixture.path().join("first.txt");
+            let second = fixture.path().join("second.txt");
+            let third = fixture.path().join("third.txt");
+            std::fs::write(&first, b"one").expect("first");
+            std::fs::write(&second, b"two").expect("second");
+            std::fs::write(&third, b"three").expect("third");
+
+            host.app().open(Location::local(fixture.path()));
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total >= 3)
+            }));
+            while host.turn() {}
+
+            let held = Rc::new(HeldDeletes::default());
+            let provider: Rc<dyn OperationProvider> = held.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                app.browser.set_operation_provider(provider);
+            });
+
+            let first_location = Location::local(&first);
+            let second_location = Location::local(&second);
+            let third_location = Location::local(&third);
+            start_docked_trash(&mut host, &first_location, &held, 1);
+            start_docked_trash(&mut host, &second_location, &held, 2);
+            start_docked_trash(&mut host, &third_location, &held, 3);
+            assert_eq!(host.app().trash.trashing.len(), 3);
+
+            held.report(0, |request_id| OperationEvent::Deleted {
+                request_id,
+                locations: vec![first_location.clone()],
+            });
+            held.report(1, |request_id| OperationEvent::Cancelled {
+                request_id,
+                result: CancelledOperation {
+                    completed: Vec::new(),
+                    failed: Vec::new(),
+                    not_attempted: vec![second_location.clone()],
+                    affected_locations: HashSet::new(),
+                },
+            });
+            held.report(2, |request_id| OperationEvent::Failed {
+                request_id,
+                message: "I/O error".into(),
+                password_failure: None,
+            });
+
+            let cleared = host.run_until(PATIENCE, |host| host.app().trash.trashing.is_empty());
+            assert!(
+                cleared,
+                "finished, cancelled, and failed trash operations should release tracked entries"
+            );
         },
     );
 }

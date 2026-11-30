@@ -848,6 +848,7 @@ fn on_background_outcome(
             }
             crate::trash::delete_error::background_completed_with_errors(
                 app,
+                request_id,
                 crate::trash::delete_error::Failed {
                     message: outcome_detail(message, &report),
                     retryable: retryable_locations,

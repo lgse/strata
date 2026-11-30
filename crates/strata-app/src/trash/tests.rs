@@ -2,6 +2,7 @@
 
 use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
+use strata_fs::services::OperationRequestId;
 
 use crate::{
     App,
@@ -258,9 +259,11 @@ fn a_trash_the_location_refused_asks_to_delete_for_good() {
                     .entries_named(&std::collections::HashSet::from(["todo.txt".to_owned()]))
                     .pop()
                     .expect("the entry");
-                app.trash.trashing = vec![entry];
+                let request_id = OperationRequestId(1);
+                app.trash.trashing.insert(request_id, vec![entry]);
                 super::delete_error::completed_with_errors(
                     app,
+                    Some(request_id),
                     super::delete_error::Failed {
                         message: "todo.txt: This location doesn't support Trash.".into(),
                         retryable: vec![todo.clone()],
@@ -342,9 +345,13 @@ fn a_confirmation_asked_while_one_is_open_waits_for_it() {
             let retry = Location::local(&readme);
             let refused = move |app: &mut App| {
                 let names = std::collections::HashSet::from(["readme.md".to_owned()]);
-                app.trash.trashing = app.browser.entries_named(&names);
+                let request_id = OperationRequestId(1);
+                app.trash
+                    .trashing
+                    .insert(request_id, app.browser.entries_named(&names));
                 super::delete_error::completed_with_errors(
                     app,
+                    Some(request_id),
                     super::delete_error::Failed {
                         message: "readme.md: This location doesn't support Trash.".into(),
                         retryable: vec![retry.clone()],
@@ -491,9 +498,13 @@ fn a_waiting_retry_for_what_was_just_deleted_does_not_open() {
 
             host.runtime().update(move |app: &mut App, _| {
                 let names = std::collections::HashSet::from(["todo.txt".to_owned()]);
-                app.trash.trashing = app.browser.entries_named(&names);
+                let request_id = OperationRequestId(1);
+                app.trash
+                    .trashing
+                    .insert(request_id, app.browser.entries_named(&names));
                 super::delete_error::completed_with_errors(
                     app,
+                    Some(request_id),
                     super::delete_error::Failed {
                         message: "todo.txt: This location doesn't support Trash.".into(),
                         retryable: vec![location],
