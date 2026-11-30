@@ -16,12 +16,14 @@ use strata_core::{
 use strata_fs::{
     adapters::bookmarks::{self, BookmarkWatch},
     app::{Browser, BrowserEvent},
+    services::io_error_message,
 };
 use strata_kit::look::Look;
 
 use crate::{
     App,
     commands::{self, Action, Holds, On},
+    error_dialog::{self, Error},
     shell,
     slots::{self, Frame, Later, Listener, Part, Place, Setup},
 };
@@ -703,6 +705,26 @@ pub(crate) fn sync_pins_from_store(app: &mut App) {
         app.sidebar.pins = pins;
         relist(app);
     }
+}
+
+/// Persists a bookmarks edit via the shared store, showing an error dialog if saving fails.
+pub(crate) fn update_bookmarks_or_report(
+    later: Later<App>,
+    edit: impl Fn(&[u8]) -> Option<Vec<u8>> + Send + 'static,
+) {
+    glib::MainContext::default().spawn_local(async move {
+        if let Err(error) = bookmarks::update(edit).await {
+            let detail = io_error_message(&error);
+            later.then(move |app: &mut App, _: &mut Tx| {
+                error_dialog::show(
+                    app,
+                    Error::new(tr("Unable to update pinned folders"), detail),
+                );
+                true
+            });
+            crate::host::queues::wake_pending();
+        }
+    });
 }
 
 /// Opens a row's location, with its row marked before the folder opens.

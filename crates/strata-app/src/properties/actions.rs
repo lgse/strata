@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
-use strata_fs::{adapters::bookmarks, services::io_error_message};
+use strata_fs::adapters::bookmarks;
 
 use super::{Dialog, dismiss};
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     commands::{self, On},
     error_dialog::{self, Error},
     shell,
-    sidebar::PinState,
+    sidebar::{self, PinState},
     slots::Later,
 };
 
@@ -162,18 +162,7 @@ fn update_bookmarks(
         let mut places = bookmarks::parse_pinned_places(contents);
         change(&mut places).then(|| bookmarks::serialize_pinned_places(&places).into_bytes())
     };
-    glib::MainContext::default().spawn_local(async move {
-        if let Err(error) = bookmarks::update(edit).await {
-            let detail = io_error_message(&error);
-            later.then(move |app: &mut App, _: &mut Tx| {
-                error_dialog::show(
-                    app,
-                    Error::new(tr("Unable to update pinned folders"), detail),
-                );
-                true
-            });
-        }
-    });
+    sidebar::update_bookmarks_or_report(later, edit);
 }
 
 pub(super) fn copy_path_clicked(app: &mut App) {
