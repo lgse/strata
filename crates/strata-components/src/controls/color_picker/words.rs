@@ -10,6 +10,8 @@ pub struct PickerWords {
     pub hue: Cow<'static, str>,
     pub alpha: Cow<'static, str>,
     pub hex: Cow<'static, str>,
+    /// Label for the popover's confirm button ("Done"). Empty omits the button.
+    pub done: Cow<'static, str>,
     pub plane_value: fn(u32, u32) -> String,
     /// The hue strip's value text from whole degrees: "200°".
     pub hue_value: fn(u32) -> String,
@@ -24,6 +26,7 @@ impl Default for PickerWords {
             hue: Cow::Borrowed(""),
             alpha: Cow::Borrowed(""),
             hex: Cow::Borrowed(""),
+            done: Cow::Borrowed(""),
             plane_value: |s, v| format!("{s}%, {v}%"),
             hue_value: |h| format!("{h}\u{b0}"),
             alpha_value: |a| format!("{a}%"),

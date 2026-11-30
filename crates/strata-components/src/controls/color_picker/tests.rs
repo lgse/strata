@@ -2,7 +2,8 @@
 
 //! Unit tests: hex text, `rune::Color` conversions, HSV, recent colours and the state model.
 
-use rune::Color;
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col};
+use strata_kit::look::Look;
 
 use super::state::Part;
 use super::*;
@@ -372,4 +373,281 @@ fn a_swatch_or_the_host_keeps_the_hue_for_a_grey() {
     assert!(!st.pick(Srgba::rgb(0x80, 0x80, 0x80)));
     st.set_value(Srgba::BLACK);
     assert_eq!(st.hsv().h, 240.0);
+}
+
+struct PopoverHost {
+    picker: ColorPickerState,
+    look: Look,
+    changes: Vec<(Srgba, ColorChange)>,
+    closed: Vec<bool>,
+}
+
+fn popover_picker() -> ColorPicker<PopoverHost> {
+    ColorPicker::new(
+        "pick",
+        |h: &PopoverHost| &h.picker,
+        |h: &mut PopoverHost| &mut h.picker,
+    )
+    .label("Background")
+    .words(PickerWords {
+        plane: "Saturation and value".into(),
+        hue: "Hue".into(),
+        alpha: "Alpha".into(),
+        hex: "Hex color".into(),
+        done: "Done".into(),
+        ..PickerWords::default()
+    })
+    .on_change(|h, c, change, _| h.changes.push((c, change)))
+    .on_close(|h, changed, _| h.closed.push(changed))
+}
+
+fn popover_view(h: &PopoverHost, _cx: &mut Cx<PopoverHost>) -> El {
+    let mut layer = Vec::new();
+    let trigger = popover_picker().button(h, &h.look, &mut layer);
+    rune_kit::root(col().padding(40.0).child(trigger), layer)
+}
+
+fn popover_poll(h: &mut PopoverHost, _: f64, tx: &mut Tx) -> bool {
+    popover_picker().poll(h, tx)
+}
+
+fn mount_popover(start: Srgba, alpha: bool) -> Runtime<PopoverHost> {
+    let host = PopoverHost {
+        picker: ColorPickerState::new(Srgba::WHITE)
+            .alpha(alpha)
+            .with_value(start),
+        look: Look::fallback(false),
+        changes: Vec::new(),
+        closed: Vec::new(),
+    };
+    let mut rt = Runtime::new(host, popover_view, (600.0, 560.0), Env::new(false, 1.0));
+    rt.poll = Some(popover_poll);
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<PopoverHost>) {
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn press_key(rt: &mut Runtime<PopoverHost>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    settle(rt);
+}
+
+fn focus_key(rt: &mut Runtime<PopoverHost>, key: &'static str) {
+    rt.update(move |_, tx| tx.focus(key, true));
+    settle(rt);
+}
+
+fn focused_key(rt: &Runtime<PopoverHost>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key)
+}
+
+fn open_via_keyboard(rt: &mut Runtime<PopoverHost>) {
+    focus_key(rt, "pick-button");
+    press_key(rt, Key::Enter);
+    assert!(rt.state.picker.is_open(), "Enter on trigger opens popover");
+}
+
+fn type_hex(rt: &mut Runtime<PopoverHost>, text: &str) {
+    focus_key(rt, "pick-hex");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    settle(rt);
+    rt.key(KeyEvent {
+        key: Key::Text(text.into()),
+        mods: Mods::default(),
+    });
+    settle(rt);
+}
+
+#[test]
+fn popover_valid_hex_enter_commits_closes_and_returns_focus_to_trigger() {
+    let start = Srgba::rgb(0x03, 0x11, 0x1e);
+    let mut rt = mount_popover(start, false);
+    open_via_keyboard(&mut rt);
+
+    type_hex(&mut rt, "#ff0000");
+    press_key(&mut rt, Key::Enter);
+
+    let want = Srgba::rgb(0xff, 0x00, 0x00);
+    assert!(
+        !rt.state.picker.is_open(),
+        "valid hex + Enter closes popover"
+    );
+    assert_eq!(rt.state.picker.value(), want);
+    assert_eq!(rt.state.picker.edit().text, "#ff0000");
+    assert_eq!(rt.state.changes, [(want, ColorChange::Commit)]);
+    assert_eq!(rt.state.closed, [true]);
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+}
+
+#[test]
+fn popover_invalid_hex_enter_keeps_popover_open_until_fixed() {
+    let start = Srgba::rgb(0x03, 0x11, 0x1e);
+    let mut rt = mount_popover(start, false);
+    open_via_keyboard(&mut rt);
+
+    type_hex(&mut rt, "#nothex");
+    press_key(&mut rt, Key::Enter);
+
+    assert!(
+        rt.state.picker.is_open(),
+        "invalid hex must not close popover"
+    );
+    assert!(rt.state.picker.invalid(), "invalid state stays visible");
+    assert_eq!(rt.state.picker.edit().text, "#nothex");
+    assert_eq!(rt.state.picker.value(), start);
+    assert!(rt.state.changes.is_empty());
+    assert!(rt.state.closed.is_empty());
+
+    // Fixing the hex and pressing Return commits and closes.
+    type_hex(&mut rt, "#00aa55");
+    press_key(&mut rt, Key::Enter);
+
+    let fixed = Srgba::rgb(0x00, 0xaa, 0x55);
+    assert!(!rt.state.picker.is_open());
+    assert!(!rt.state.picker.invalid());
+    assert_eq!(rt.state.picker.value(), fixed);
+    assert_eq!(rt.state.closed, [true]);
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+}
+
+#[test]
+fn popover_plane_and_sliders_confirm_via_enter_and_done_button() {
+    let start = Srgba::rgb(0x34, 0xd3, 0x99);
+    let mut rt = mount_popover(start, true);
+
+    // Plane arrow adjustment + Enter commits, closes, and returns focus.
+    open_via_keyboard(&mut rt);
+    focus_key(&mut rt, "pick-plane");
+    press_key(&mut rt, Key::Right);
+    press_key(&mut rt, Key::Down);
+    let after_plane = rt.state.picker.value();
+    assert_ne!(after_plane, start);
+    press_key(&mut rt, Key::Enter);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), after_plane);
+    assert_eq!(rt.state.closed.last(), Some(&true));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Hue slider adjustment + Enter commits, closes, and returns focus.
+    open_via_keyboard(&mut rt);
+    focus_key(&mut rt, "pick-hue");
+    press_key(&mut rt, Key::PageUp);
+    let after_hue = rt.state.picker.value();
+    assert_ne!(after_hue, after_plane);
+    press_key(&mut rt, Key::Enter);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), after_hue);
+    assert_eq!(rt.state.closed.last(), Some(&true));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Alpha slider adjustment + Enter commits, closes, and returns focus.
+    open_via_keyboard(&mut rt);
+    focus_key(&mut rt, "pick-alpha");
+    press_key(&mut rt, Key::PageDown);
+    let after_alpha = rt.state.picker.value();
+    assert_ne!(after_alpha, after_hue);
+    press_key(&mut rt, Key::Enter);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), after_alpha);
+    assert_eq!(rt.state.closed.last(), Some(&true));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Keyboard adjustment + Done button (via Enter and via Space) commits, closes, and returns focus.
+    let mut prev = after_alpha;
+    for activate in [Key::Enter, Key::Text(" ".into())] {
+        open_via_keyboard(&mut rt);
+        let done = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("pick-done"))
+            .expect("Done button mounted in popover");
+        assert_eq!(done.label.as_deref(), Some("Done"));
+        focus_key(&mut rt, "pick-hue");
+        press_key(&mut rt, Key::PageUp);
+        let adjusted = rt.state.picker.value();
+        assert_ne!(adjusted, prev);
+        focus_key(&mut rt, "pick-done");
+        press_key(&mut rt, activate);
+        assert!(!rt.state.picker.is_open());
+        assert_eq!(rt.state.picker.value(), adjusted);
+        assert_eq!(rt.state.closed.last(), Some(&true));
+        assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+        prev = adjusted;
+    }
+}
+
+#[test]
+fn popover_escape_reverts_edits_and_outside_click_commits() {
+    let start = Srgba::rgb(0x03, 0x11, 0x1e);
+    let mut rt = mount_popover(start, false);
+
+    // Escape after slider edit reverts and returns focus to trigger.
+    open_via_keyboard(&mut rt);
+    focus_key(&mut rt, "pick-plane");
+    press_key(&mut rt, Key::Up);
+    assert_ne!(rt.state.picker.value(), start);
+    press_key(&mut rt, Key::Escape);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), start);
+    assert_eq!(rt.state.changes.last(), Some(&(start, ColorChange::Cancel)));
+    assert_eq!(rt.state.closed.last(), Some(&false));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Escape on uncommitted dirty hex reverts the field first, then a second Escape closes.
+    open_via_keyboard(&mut rt);
+    type_hex(&mut rt, "#nothex");
+    assert!(rt.state.picker.invalid());
+    press_key(&mut rt, Key::Escape);
+    assert!(
+        rt.state.picker.is_open(),
+        "first Escape reverts uncommitted hex text"
+    );
+    assert!(!rt.state.picker.invalid());
+    assert_eq!(rt.state.picker.edit().text, "#03111e");
+    press_key(&mut rt, Key::Escape);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), start);
+    assert_eq!(rt.state.closed.last(), Some(&false));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Escape after a hex edit committed on blur cancels back to pre-open color and returns focus.
+    open_via_keyboard(&mut rt);
+    type_hex(&mut rt, "#ff0000");
+    focus_key(&mut rt, "pick-done");
+    assert_eq!(rt.state.picker.value(), Srgba::rgb(0xff, 0x00, 0x00));
+    press_key(&mut rt, Key::Escape);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), start);
+    assert_eq!(rt.state.picker.edit().text, "#03111e");
+    assert_eq!(rt.state.changes.last(), Some(&(start, ColorChange::Cancel)));
+    assert_eq!(rt.state.closed.last(), Some(&false));
+    assert_eq!(focused_key(&rt).as_deref(), Some("pick-button"));
+
+    // Clicking outside commits pending hex and closes.
+    open_via_keyboard(&mut rt);
+    type_hex(&mut rt, "#112233");
+    rt.pointer_down(5.0, 5.0);
+    rt.pointer_up(5.0, 5.0);
+    settle(&mut rt);
+    assert!(!rt.state.picker.is_open());
+    assert_eq!(rt.state.picker.value(), Srgba::rgb(0x11, 0x22, 0x33));
+    assert_eq!(rt.state.closed.last(), Some(&true));
 }

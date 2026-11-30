@@ -384,6 +384,7 @@ pub(super) fn picker_words() -> PickerWords {
         hue: tr("Hue").into(),
         alpha: tr("Alpha").into(),
         hex: tr("Hex color").into(),
+        done: tr("Done").into(),
         plane_value: |saturation, value| {
             rust_i18n::t!(
                 "Saturation %{saturation}%, value %{value}%",

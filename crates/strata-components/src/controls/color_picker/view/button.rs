@@ -21,6 +21,7 @@ impl<S: 'static> ColorPicker<S> {
         let get_mut = self.get_mut;
         let w = self.wire();
         let dismiss = w.clone();
+        let confirm = w.clone();
         let button = Button::new(label.clone())
             .variant(ButtonVariant::Neutral)
             .label_with(move |_, _| swatch)
@@ -34,7 +35,8 @@ impl<S: 'static> ColorPicker<S> {
             })
             .build(k)
             .key(format!("{}-button", self.key))
-            .description(value.hex());
+            .description(value.hex())
+            .press_on_return();
         let pad = look.space.lg;
         let mut popover = Popover::new(format!("{}-popover", self.key))
             .trigger(button)
@@ -44,7 +46,7 @@ impl<S: 'static> ColorPicker<S> {
         if open {
             // Inside the popover's widest body the picker keeps its padding.
             let width = m.width.min(POPOVER_MAX_W - 2.0 * pad);
-            let body = self
+            let mut body = self
                 .body(s, look, m, width)
                 .role("none")
                 .modal_tx(true, move |s: &mut S, tx: &mut Tx| {
@@ -53,6 +55,17 @@ impl<S: 'static> ColorPicker<S> {
                     }
                 })
                 .modal_wheel_outside(true);
+            if !self.words.done.is_empty() {
+                let done = Button::new(self.words.done.as_ref())
+                    .variant(ButtonVariant::Submit)
+                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        confirm.confirm(s, tx);
+                    })
+                    .build(k)
+                    .key(format!("{}-done", self.key))
+                    .press_on_return();
+                body = body.child(row().w_full().px(m.margin).justify_end().child(done));
+            }
             popover = popover.child(body);
         }
         row().child(popover.build(k, layer))
