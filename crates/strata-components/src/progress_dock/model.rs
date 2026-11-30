@@ -205,7 +205,7 @@ pub struct EndShown {
     pub words: String,
     /// The countdown bar's fraction while it doesn't move (paused).
     pub left: f32,
-    /// Paused by hover or the pin: the countdown bar stands still.
+    /// Paused by hover, focus, or the pin: the countdown bar stands still.
     pub paused: bool,
     pub leaving: bool,
 }
@@ -267,7 +267,7 @@ pub struct Op {
     /// The fade before the card goes.
     pub(crate) fade: Option<Tween<f32>>,
     hovered: bool,
-    focused_controls: u8,
+    focused: bool,
 }
 
 impl std::fmt::Debug for Op {
@@ -441,7 +441,7 @@ impl Dock {
             rate: RateMeter::new(),
             phase: Phase::Running,
             hovered: false,
-            focused_controls: 0,
+            focused: false,
             title,
             shown: Shown::default(),
             live: CardLive::default(),
@@ -570,7 +570,7 @@ impl Dock {
             countdown: {
                 let mut c = Countdown::new(shown_for, animations);
                 c.set_hovered(op.hovered);
-                c.set_focused(op.focused_controls != 0);
+                c.set_focused(op.focused);
                 c
             },
         };
@@ -601,7 +601,7 @@ impl Dock {
                 countdown: Countdown::new(card.shown_for, animations),
             },
             hovered: false,
-            focused_controls: 0,
+            focused: false,
             title: card.title,
             shown: Shown::default(),
             live: CardLive::default(),
@@ -700,21 +700,16 @@ impl Dock {
         changed
     }
 
-    pub fn focus_control(&mut self, id: OpId, bit: u8, focused: bool, tx: &mut Tx) -> bool {
+    pub fn focus(&mut self, id: OpId, focused: bool, tx: &mut Tx) -> bool {
         let words = self.words.clone();
         let Some(op) = self.op_mut(id) else {
             return false;
         };
-        if focused {
-            op.focused_controls |= bit;
-        } else {
-            op.focused_controls &= !bit;
-        }
-        let any_focused = op.focused_controls != 0;
+        op.focused = focused;
         let Phase::Ended { countdown, .. } = &mut op.phase else {
             return false;
         };
-        let changed = countdown.set_focused(any_focused);
+        let changed = countdown.set_focused(focused);
         if changed {
             op.shown = op.derive(&words);
             tx.wake_after(Duration::ZERO);

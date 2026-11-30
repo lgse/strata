@@ -938,6 +938,7 @@
   "Compact · %{px} px": "精簡 · %{px} px",
   "Airy · %{px} px": "寬鬆 · %{px} px",
   "Custom · %{px} px": "自訂 · %{px} px",
+  "Text size: %{size}px": "文字大小：%{size} px",
   "The copy stopped unexpectedly": "複製意外停止",
   "The deletion stopped unexpectedly": "刪除意外停止",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "資料夾已合併，但無法從 “%{folder}” 移除被取代的原始項目：%{error}",

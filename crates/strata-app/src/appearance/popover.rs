@@ -450,7 +450,7 @@ fn stepper(app: &App) -> El {
                 key: SMALLER,
                 icon: IconName::Minus,
                 name: smaller,
-                command: "text-smaller",
+                steps: -1,
                 height: step_h,
                 corners: [inner_r, 0.0, 0.0, inner_r],
             },
@@ -462,7 +462,7 @@ fn stepper(app: &App) -> El {
                 key: LARGER,
                 icon: IconName::Plus,
                 name: larger,
-                command: "text-larger",
+                steps: 1,
                 height: step_h,
                 corners: [0.0, inner_r, inner_r, 0.0],
             },
@@ -505,8 +505,8 @@ fn reset_button(look: &Look, size: u32, height: f32) -> El {
         .hover(kit.c.hover)
         .press(kit.c.pressed)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
-            commands::run(app, "text-reset", On::Focus, tx);
+        .on_press(|app: &mut App| {
+            super::text_size::reset_silent(app);
         })
         .child(
             text(value_label)
@@ -521,14 +521,14 @@ struct StepSpec {
     key: &'static str,
     icon: IconName,
     name: String,
-    command: &'static str,
+    steps: i32,
     height: f32,
     corners: [f32; 4],
 }
 
 fn step_button(look: &Look, spec: StepSpec) -> El {
     let kit = &look.kit;
-    let command = spec.command;
+    let steps = spec.steps;
     let button = row()
         .min_w(spec.height)
         .h(spec.height)
@@ -542,8 +542,8 @@ fn step_button(look: &Look, spec: StepSpec) -> El {
         .hover(kit.c.hover)
         .press(kit.c.pressed)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
-            commands::run(app, command, On::Focus, tx);
+        .on_press(move |app: &mut App| {
+            super::text_size::step_silent(app, steps);
         })
         .child(
             icon(look.icon(spec.icon), look.icon_size.md)

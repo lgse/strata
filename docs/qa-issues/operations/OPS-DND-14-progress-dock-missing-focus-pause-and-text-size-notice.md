@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-14
 title: "Progress dock completed cards do not pause countdown on keyboard focus and Text size notice is missing"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -60,3 +60,9 @@ Two Progress Dock behaviors from `main` are missing on `strata-next`: (1) comple
 2. Wire focus-within change tracking on the completed card in `crates/strata-components/src/progress_dock/view.rs` so keyboard focus entering/leaving any card button calls `dock.focus(id, focused, tx)`.
 3. Emit `Notice::new(rust_i18n::t!("Text size: %{size}px", size = ...)).status()` from `crates/strata-app/src/appearance/text_size.rs::set` (coordinating with `OPS-DND-07` so notices show window-wide).
 4. Add unit tests mirroring `main`'s `keyboard_focus_pauses_expiry` and `thumbnail_size.rs:110`.
+
+## Resolution
+
+- Replaced per-button focus bitmask tracking with `focused: bool` on `Op` (`Dock::focus`) and `.on_focus_within_change(...)` on dock cards in `crates/strata-components/src/progress_dock/{model.rs,view.rs}`, so keyboard focus anywhere inside a completed card pauses the countdown (showing `· paused`), stays paused seamlessly while moving focus between Pin/Dismiss/Complete or overlapping with pointer hover, and resumes remaining time on blur.
+- Wired `"Text size: %{size}px"` dock status notices (`Notice::status().shown_for(1.2)`) into keyboard (`Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`) and `Ctrl+wheel` text-size actions in `crates/strata-app/src/appearance/{text_size.rs,wheel.rs}`, restored the localized `"Text size: %{size}px"` catalog entry across all 13 `data/locales/messages/*.json` files, and kept Appearance popover stepper buttons and Settings dialog edits silent.
+- Added behavioral regression tests in `crates/strata-components/src/progress_dock/tests.rs` and `crates/strata-app/src/appearance/tests/{text_size.rs,wheel.rs,popover.rs}`.

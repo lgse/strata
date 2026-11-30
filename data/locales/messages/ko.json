@@ -729,6 +729,7 @@
   "Compact · %{px} px": "컴팩트 · %{px}px",
   "Airy · %{px} px": "여유롭게 · %{px}px",
   "Custom · %{px} px": "사용자 지정 · %{px}px",
+  "Text size: %{size}px": "텍스트 크기: %{size}px",
   "That attempt wasn’t accepted. Try again.": "인증되지 않았습니다. 다시 시도하세요.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "이 시스템에 %{scheme}:// 백엔드가 설치되어 있지 않아 %{scheme}:// 위치를 열 수 없습니다. 배포판에서 해당 GVfs 백엔드를 설치한 후 다시 시도하세요.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "%{scheme}:// 백엔드가 설치되어 있지 않습니다. 배포판의 GVfs %{scheme} 백엔드(보통 %{package} 또는 %{alternative} 패키지)를 설치한 후 다시 시도하세요.",

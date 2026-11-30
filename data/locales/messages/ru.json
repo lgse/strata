@@ -729,6 +729,7 @@
   "Compact · %{px} px": "Компактная · %{px} пикс.",
   "Airy · %{px} px": "Просторная · %{px} пикс.",
   "Custom · %{px} px": "Настраиваемая · %{px} пикс.",
+  "Text size: %{size}px": "Размер текста: %{size} пикс.",
   "That attempt wasn’t accepted. Try again.": "Попытка не принята. Попробуйте ещё раз.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Модуль %{scheme}:// не установлен в этой системе, поэтому расположения %{scheme}:// открыть нельзя. Установите соответствующий модуль GVfs из вашего дистрибутива и повторите попытку.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "Модуль %{scheme}:// не установлен. Установите модуль GVfs %{scheme} из вашего дистрибутива (обычно пакет %{package} или %{alternative}) и повторите попытку.",

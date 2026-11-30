@@ -182,12 +182,7 @@ impl<S: 'static> DockView<S> {
                 .build(&accent_kit)
                 .key(format!("{key}-pin"))
                 .press_on_return()
-                .checked(end.pinned)
-                .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
-                    if !get_mut(s).focus_control(id, 1, focused, tx) {
-                        tx.live_only();
-                    }
-                });
+                .checked(end.pinned);
             header = header.child(pin);
         }
         if ended.is_some() || op.spec.cancellable {
@@ -195,12 +190,7 @@ impl<S: 'static> DockView<S> {
                 self.card_close_button(op, dock, look)
                     .build(&accent_kit)
                     .key(format!("{key}-cancel"))
-                    .press_on_return()
-                    .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
-                        if !get_mut(s).focus_control(id, 2, focused, tx) {
-                            tx.live_only();
-                        }
-                    }),
+                    .press_on_return(),
             );
         }
 
@@ -311,12 +301,7 @@ impl<S: 'static> DockView<S> {
                         .build(k)
                         .key(format!("{key}-complete"))
                         .press_on_return()
-                        .label(label)
-                        .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
-                            if !get_mut(s).focus_control(id, 4, focused, tx) {
-                                tx.live_only();
-                            }
-                        }),
+                        .label(label),
                 )
                 .child(
                     text(format!("· {}", end.words))
@@ -360,10 +345,17 @@ impl<S: 'static> DockView<S> {
                 .size(0.0, 0.0),
         );
         let hover = self.get_mut;
-        card = card.on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
-            hover(s).hover(id, h, tx);
-            tx.live_only();
-        });
+        let focus = self.get_mut;
+        card = card
+            .on_hover_change(move |s: &mut S, h, tx: &mut Tx| {
+                hover(s).hover(id, h, tx);
+                tx.live_only();
+            })
+            .on_focus_within_change(move |s: &mut S, focused, tx: &mut Tx| {
+                if !focus(s).focus(id, focused, tx) {
+                    tx.live_only();
+                }
+            });
         if let Some(target) = &self.return_focus {
             card = card.focus_return(target.clone());
         }
