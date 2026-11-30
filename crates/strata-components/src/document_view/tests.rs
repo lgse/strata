@@ -1117,3 +1117,392 @@ fn return_presses_copy_code_and_media_carries_descriptions_and_failure_text() {
     assert!(tree.contains("Mermaid diagram"), "{tree}");
     assert!(tree.contains("Image: Missing fixture"), "{tree}");
 }
+
+fn key_rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element with key {key}"))
+        .rect
+}
+
+fn long_document_units(sections: usize) -> Vec<Unit> {
+    let mut units = Vec::with_capacity(sections * 3);
+    for i in 0..sections {
+        units.push(Unit::new(UnitKind::Heading(2), format!("Section {i}")));
+        units.push(Unit::new(
+            UnitKind::Paragraph,
+            format!("Paragraph {i} with enough body prose to scroll cleanly across virtual rows."),
+        ));
+        if i % 5 == 4 {
+            units.push(Unit::new(UnitKind::Gap, ""));
+        } else {
+            units.push(Unit::new(
+                UnitKind::Code {
+                    list_depth: None,
+                    language: None,
+                },
+                format!("let section_{i} = {i};\nlet doubled = section_{i} * 2;"),
+            ));
+        }
+    }
+    units
+}
+
+#[test]
+fn document_position_scrollbar_exposes_role_orientation_controls_and_keyboard_navigation() {
+    use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+
+    let mut rt = runtime(long_document_units(40));
+    rt.poll = Some(host_poll);
+    settle(&mut rt);
+
+    let scrollbar_info = |rt: &Runtime<Host>| {
+        let tree = rt.accessibility_tree();
+        let scroll_id = tree
+            .nodes
+            .iter()
+            .find_map(|(id, n)| (n.role() == AkRole::ScrollView).then_some(*id))
+            .expect("document scroll view in accessibility tree");
+        let (_, bar) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == AkRole::ScrollBar && n.label() == Some("Document position"))
+            .expect("document position scrollbar exposes Role::ScrollBar");
+        (
+            scroll_id,
+            bar.orientation(),
+            bar.controls().to_vec(),
+            bar.supports_action(AkAction::Focus),
+            bar.value().map(str::to_owned),
+            bar.numeric_value(),
+            bar.min_numeric_value(),
+            bar.max_numeric_value(),
+        )
+    };
+
+    let (scroll_id, orientation, controls, focusable, value, now, min, max) = scrollbar_info(&rt);
+    assert_eq!(orientation, Some(AkOrientation::Vertical));
+    assert_eq!(controls, vec![scroll_id]);
+    assert!(focusable, "document position scrollbar must accept focus");
+    assert_eq!(value.as_deref(), Some("0%"));
+    assert_eq!(now, Some(0.0));
+    assert_eq!(min, Some(0.0));
+    assert!(max.is_some_and(|m| m > 10.0), "max={max:?}");
+
+    // The scrollbar sits beside the viewport rather than overlaying its content.
+    let scroll_rect = key_rect(&rt, "doc-scroll");
+    let bar_rect = key_rect(&rt, "doc-position");
+    assert!(
+        bar_rect[0] >= scroll_rect[0] + scroll_rect[2] - 0.5,
+        "scrollbar x={} must sit beside scroll viewport right={}",
+        bar_rect[0],
+        scroll_rect[0] + scroll_rect[2]
+    );
+
+    // Focus the scrollbar and navigate with Down, PageDown, Up, PageUp, End, Home.
+    rt.update(|_, tx| tx.focus("doc-position", true));
+    settle(&mut rt);
+    let send = |rt: &mut Runtime<Host>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        settle(rt);
+        drain_immediate_wakes(rt);
+    };
+
+    send(&mut rt, Key::Down);
+    let after_down = rt.state.doc.scroll_offset();
+    assert!(after_down > 0.0, "ArrowDown on scrollbar scrolls down");
+
+    send(&mut rt, Key::PageDown);
+    let after_page_down = rt.state.doc.scroll_offset();
+    assert!(
+        after_page_down > after_down,
+        "PageDown on scrollbar advances past ArrowDown"
+    );
+
+    send(&mut rt, Key::Up);
+    let after_up = rt.state.doc.scroll_offset();
+    assert!(
+        after_up < after_page_down,
+        "ArrowUp on scrollbar scrolls up"
+    );
+
+    send(&mut rt, Key::PageUp);
+    let after_page_up = rt.state.doc.scroll_offset();
+    assert!(after_page_up < after_up, "PageUp on scrollbar pages upward");
+
+    send(&mut rt, Key::End);
+    let after_end = rt.state.doc.scroll_offset();
+    assert!(
+        after_end > after_page_down,
+        "End on scrollbar jumps to bottom"
+    );
+    let (_, _, _, _, end_value, end_num, _, _) = scrollbar_info(&rt);
+    assert_eq!(end_value.as_deref(), Some("100%"));
+    assert!(end_num.is_some_and(|v| v > 0.0));
+
+    send(&mut rt, Key::Home);
+    assert_eq!(
+        rt.state.doc.scroll_offset(),
+        0.0,
+        "Home on scrollbar returns to top"
+    );
+    let (_, _, _, _, home_value, home_num, _, _) = scrollbar_info(&rt);
+    assert_eq!(home_value.as_deref(), Some("0%"));
+    assert_eq!(home_num, Some(0.0));
+}
+
+#[test]
+fn document_position_scrollbar_click_and_drag_scrolls_across_unmounted_virtual_rows() {
+    let mut rt = runtime(long_document_units(80));
+    rt.poll = Some(host_poll);
+    settle(&mut rt);
+    assert_eq!(rt.state.doc.scroll_offset(), 0.0);
+
+    let bar_rect = key_rect(&rt, "doc-position");
+    let x = bar_rect[0] + bar_rect[2] / 2.0;
+
+    // Click near the midpoint of the track to jump across unmounted virtual rows.
+    let mid_y = bar_rect[1] + bar_rect[3] * 0.5;
+    rt.pointer_move(x, mid_y);
+    rt.pointer_down(x, mid_y);
+    settle(&mut rt);
+    let mid_offset = rt.state.doc.scroll_offset();
+    let mid_visible_start = rt.state.doc.visible.start;
+    assert!(
+        mid_offset > 0.0 && mid_visible_start > 20,
+        "mid-track press jumped into unmounted rows: offset={mid_offset}, visible={:?}",
+        rt.state.doc.visible
+    );
+
+    // Drag smoothly down to the bottom of the track.
+    for step in 1..=10 {
+        let y = mid_y + (bar_rect[1] + bar_rect[3] - 1.0 - mid_y) * (step as f32 / 10.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x, bar_rect[1] + bar_rect[3] - 1.0);
+    settle(&mut rt);
+    rest(&mut rt);
+    let bottom_offset = rt.state.doc.scroll_offset();
+    assert!(
+        bottom_offset > mid_offset,
+        "dragging to track end advances past midpoint ({bottom_offset} > {mid_offset})"
+    );
+    assert!(
+        (rt.state.doc.position.progress() - 1.0).abs() < 1e-2,
+        "dragging to track end reaches 100%, got {}",
+        rt.state.doc.position.progress()
+    );
+
+    // Drag back up to the very top.
+    let top_y = bar_rect[1] + 1.0;
+    rt.pointer_move(x, top_y);
+    rt.pointer_down(x, top_y);
+    rt.pointer_up(x, top_y);
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.doc.scroll_offset(),
+        0.0,
+        "clicking top of track returns to start"
+    );
+}
+
+#[test]
+fn short_document_omits_position_scrollbar_and_replacing_long_document_hides_it() {
+    use rune::accesskit::Role as AkRole;
+
+    let has_scrollbar = |rt: &Runtime<Host>| {
+        rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == AkRole::ScrollBar)
+    };
+
+    // A short document fitting in the viewport has no position scrollbar.
+    let mut rt = runtime(vec![
+        Unit::new(UnitKind::Heading(1), "Short title"),
+        Unit::new(UnitKind::Paragraph, "Just one short paragraph."),
+    ]);
+    rt.poll = Some(host_poll);
+    settle(&mut rt);
+    assert!(
+        !has_scrollbar(&rt),
+        "short document must omit position scrollbar"
+    );
+
+    // Replacing it with a long document mounts the scrollbar; replacing back hides it.
+    rt.update(|h, _| {
+        h.doc
+            .set_document(Arc::new(Document::new(long_document_units(40))))
+    });
+    settle(&mut rt);
+    assert!(
+        has_scrollbar(&rt),
+        "long document must mount position scrollbar"
+    );
+
+    rt.update(|h, _| {
+        h.doc.set_document(Arc::new(Document::new(vec![Unit::new(
+            UnitKind::Paragraph,
+            "Short again.",
+        )])));
+    });
+    settle(&mut rt);
+    assert!(
+        !has_scrollbar(&rt),
+        "shrinking back to a short document must hide position scrollbar"
+    );
+}
+
+fn drain_immediate_wakes(rt: &mut Runtime<Host>) {
+    for _ in 0..4 {
+        if rt.wake_deadline().is_some_and(|d| d <= rt.clock + 1e-3) {
+            rt.frame(1.0 / 60.0);
+            settle(rt);
+        } else {
+            break;
+        }
+    }
+}
+
+#[test]
+fn tall_single_unit_document_steps_past_halfway_and_steps_back_up_from_end() {
+    // A single tall code block (rows == 1, span < 0.5) so range < 1.0 while said_max == 1.0.
+    let body: String = (0..180).map(|i| format!("let line_{i} = {i};\n")).collect();
+    let mut rt = runtime(vec![Unit::new(
+        UnitKind::Code {
+            list_depth: None,
+            language: None,
+        },
+        body,
+    )]);
+    rt.poll = Some(host_poll);
+    settle(&mut rt);
+
+    let span = rt.state.doc.position.span();
+    assert!(
+        span > 0.0 && span < 0.5,
+        "fixture must produce a tall single unit with span < 0.5, got {span}"
+    );
+    let max_offset = rt.state.doc.scroll_pos().max[1];
+    assert!(max_offset > 500.0, "max_offset={max_offset}");
+
+    rt.update(|_, tx| tx.focus("doc-position", true));
+    settle(&mut rt);
+    let send = |rt: &mut Runtime<Host>, key: Key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        settle(rt);
+        drain_immediate_wakes(rt);
+    };
+
+    // Advance with PageDown and Down past 50% without snapping prematurely to the bottom.
+    let mut saw_mid_upper = false;
+    for _ in 0..20 {
+        send(&mut rt, Key::Down);
+        let progress = rt.state.doc.position.progress();
+        if progress > 0.55 && progress < 0.95 {
+            saw_mid_upper = true;
+            break;
+        }
+    }
+    assert!(
+        saw_mid_upper,
+        "fractional Down steps must pass 55% without snapping to 100% (progress={})",
+        rt.state.doc.position.progress()
+    );
+
+    // Jump to End, then verify Up and PageUp step cleanly upward rather than trapping at bottom.
+    send(&mut rt, Key::End);
+    let at_end = rt.state.doc.scroll_offset();
+    assert!(
+        at_end >= max_offset - 1.0,
+        "End reaches bottom ({at_end} vs {max_offset})"
+    );
+
+    send(&mut rt, Key::Up);
+    let after_up = rt.state.doc.scroll_offset();
+    assert!(
+        after_up < at_end - 1.0,
+        "Up from End on tall single unit must scroll upward ({after_up} < {at_end})"
+    );
+
+    send(&mut rt, Key::PageUp);
+    let after_page_up = rt.state.doc.scroll_offset();
+    assert!(
+        after_page_up < after_up - 1.0,
+        "PageUp on tall single unit must continue scrolling upward ({after_page_up} < {after_up})"
+    );
+}
+
+#[test]
+fn document_position_scrollbar_handles_accesskit_set_value_for_middle_and_max() {
+    use rune::accesskit::{Action as AkAction, ActionData, Role as AkRole};
+
+    let mut rt = runtime(long_document_units(50));
+    rt.poll = Some(host_poll);
+    settle(&mut rt);
+
+    let scrollbar_state = |rt: &Runtime<Host>| {
+        let tree = rt.accessibility_tree();
+        let (_, bar) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == AkRole::ScrollBar && n.label() == Some("Document position"))
+            .expect("document position scrollbar in tree");
+        (
+            bar.value().map(str::to_owned),
+            bar.numeric_value().expect("numeric_value"),
+            bar.max_numeric_value().expect("max_numeric_value"),
+        )
+    };
+
+    let (_, _, max) = scrollbar_state(&rt);
+    assert!(max > 20.0, "max={max}");
+
+    // Set an intermediate numeric value via AccessKit Action::SetValue.
+    let mid = (max * 0.5).round();
+    assert!(rt.accessibility_action(
+        "doc-position",
+        AkAction::SetValue,
+        Some(ActionData::NumericValue(mid)),
+    ));
+    settle(&mut rt);
+    drain_immediate_wakes(&mut rt);
+
+    let mid_offset = rt.state.doc.scroll_offset();
+    let (mid_label, mid_num, mid_max) = scrollbar_state(&rt);
+    assert!(mid_offset > 0.0, "SetValue(mid) scrolled away from top");
+    assert!(
+        mid_num > 0.0 && mid_num < mid_max,
+        "SetValue({mid}) settled in interior: num={mid_num}, max={mid_max}"
+    );
+    assert!(
+        mid_label.as_deref() != Some("0%") && mid_label.as_deref() != Some("100%"),
+        "SetValue({mid}) updated percentage label: {mid_label:?}"
+    );
+
+    // Set the reported max via AccessKit Action::SetValue: must reach exact bottom (100%).
+    assert!(rt.accessibility_action(
+        "doc-position",
+        AkAction::SetValue,
+        Some(ActionData::NumericValue(mid_max)),
+    ));
+    settle(&mut rt);
+    drain_immediate_wakes(&mut rt);
+
+    let end_offset = rt.state.doc.scroll_offset();
+    let max_offset = rt.state.doc.scroll_pos().max[1];
+    assert!(
+        end_offset > mid_offset && end_offset >= max_offset - 1.0,
+        "SetValue(max) reached bottom: end_offset={end_offset}, max_offset={max_offset}"
+    );
+    let (end_label, _, _) = scrollbar_state(&rt);
+    assert_eq!(end_label.as_deref(), Some("100%"));
+}

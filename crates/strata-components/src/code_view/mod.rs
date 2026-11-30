@@ -7,7 +7,6 @@ mod caret;
 mod copy;
 mod find;
 mod gutter;
-mod position;
 mod render;
 mod rows;
 mod state;
@@ -25,6 +24,9 @@ use strata_kit::look::Look;
 
 use crate::contract::Point;
 use crate::dialog::FOCUS_RING_WIDTH;
+use crate::scroll::position::{
+    PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
+};
 use crate::scroll::{BarLook, anchor, overlay};
 
 pub use editor::{CodeEditor, EditorState};
@@ -132,10 +134,19 @@ impl<S: 'static> CodeView<S> {
         }
         let bar_look = BarLook::app(look);
         configure_position_bar(
-            st,
+            &st.position,
             cx,
-            (&key, &scroll_key, &list_key),
-            (wrap, &paint, bar_look),
+            PositionConfig {
+                key: &key,
+                keys: PositionKeys {
+                    scroll: scroll_key.clone(),
+                    list: list_key.clone(),
+                    row_prefix: format!("{key}-l"),
+                    fixed: (!wrap).then(|| paint.line()),
+                },
+                rows: rows.len(),
+                look: bar_look,
+            },
         );
         let ctx = Rc::new(Ctx {
             get,
@@ -210,8 +221,28 @@ impl<S: 'static> CodeView<S> {
             .grow(1.0)
             .min_h(0.0)
             .child(col().grow(1.0).min_w(0.0).h_full().child(body));
-        if st.overflow {
-            body = body.child(position_bar(st, &key, &labels, bar_look, &paint, get_mut));
+        if st.position_sync.overflow() {
+            let start = st.position.start().round() as usize;
+            let line = rows
+                .get(start.min(rows.len().saturating_sub(1)))
+                .map_or(0, |r| r.line);
+            let value = labels
+                .line_of
+                .replace("{line}", &(line + 1).to_string())
+                .replace("{lines}", &rows.lines().to_string());
+            body = body.child(position_bar(
+                s,
+                PositionBarSpec {
+                    key: &key,
+                    scroll_key: &scroll_key,
+                    label: labels.position.clone(),
+                    value,
+                    rows: rows.len(),
+                    look: bar_look,
+                    focus: paint.focus,
+                },
+                move |s: &S| get(s).position.clone(),
+            ));
         }
         let menu_intent = intent.clone();
         let mut root = col()
@@ -323,27 +354,6 @@ fn gutter_divider(key: &str, x: f32, paint: &Paint) -> El {
         .inert()
 }
 
-fn configure_position_bar<S: 'static>(
-    st: &CodeState,
-    cx: &mut Cx<S>,
-    (key, scroll_key, list_key): (&str, &str, &str),
-    (wrap, paint, bar_look): (bool, &Paint, BarLook),
-) {
-    if cx.layout_with(&format!("{key}-position"), |_| ()).is_none() {
-        st.position.end_drag();
-    }
-    st.position.configure(
-        position::Keys {
-            scroll: scroll_key.to_owned(),
-            list: list_key.to_owned(),
-            row_prefix: format!("{key}-l"),
-            fixed: (!wrap).then(|| paint.line()),
-        },
-        st.rows().len(),
-        bar_look,
-    );
-}
-
 fn unwrapped_width(st: &CodeState, paint: &Paint, gutter: f32) -> f32 {
     let rows = st.rows();
     let adv = rune::text::advance("0000000000", paint.mono) / 10.0;
@@ -354,95 +364,6 @@ fn unwrapped_width(st: &CodeState, paint: &Paint, gutter: f32) -> f32 {
         .map(|&r| rune::text::advance(rows.source(r), paint.mono))
         .fold(0.0, f32::max);
     (gutter + by_columns.max(measured) + 2.0 * paint.pad).ceil() + 1.0
-}
-
-/// The position bar: a column beside the text, while it overflows.
-fn position_bar<S: 'static>(
-    st: &CodeState,
-    key: &str,
-    labels: &CodeLabels,
-    look: BarLook,
-    paint: &Paint,
-    get_mut: fn(&mut S) -> &mut CodeState,
-) -> El {
-    let pos = st.position.clone();
-    let rows = st.rows();
-    let start = pos.start().round() as usize;
-    let line = rows
-        .get(start.min(rows.len().saturating_sub(1)))
-        .map_or(0, |r| r.line);
-    let max = (rows.len() as f64 - pos.span()).max(0.0).round();
-    let said = pos.start().round().min(max);
-    pos.said(said, max);
-    let value = labels
-        .line_of
-        .replace("{line}", &(line + 1).to_string())
-        .replace("{lines}", &rows.lines().to_string());
-    let thumb = col()
-        .key("thumb")
-        .absolute(0.0, 0.0)
-        .live_rect(pos.thumb_live())
-        .radius(look.thumb_radius)
-        .fill(look.thumb);
-    let trough = col()
-        .key("trough")
-        .w_full()
-        .h_full()
-        .radius(look.trough_radius)
-        .live_fill(pos.fill_live())
-        .child(thumb);
-    let (hover, drag, track) = (pos.clone(), pos.clone(), pos.clone());
-    col()
-        .key(format!("{key}-position"))
-        .w(look.thickness)
-        .h_full()
-        .role("slider")
-        .label(labels.position.clone())
-        .a11y_value(value)
-        .range_value(said, 0.0, max)
-        .range_step(1.0)
-        .focus_ring(FOCUS_RING_WIDTH, 0.0, paint.focus)
-        .on_step(move |s: &mut S, d, tx| {
-            let p = get_mut(s).position.clone();
-            p.step_said(f64::from(d), tx);
-        })
-        .on_step_limit(move |s: &mut S, end, tx| {
-            let p = get_mut(s).position.clone();
-            p.go_step(if end { f64::INFINITY } else { 0.0 }, tx);
-        })
-        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            let m = ev.mods;
-            if m.ctrl || m.cmd || m.alt || m.shift {
-                return false;
-            }
-            let p = get_mut(s).position.clone();
-            let page = p.span().floor().max(1.0);
-            let rows = match ev.key {
-                Key::Up => -1.0,
-                Key::Down => 1.0,
-                Key::PageUp => -page,
-                Key::PageDown => page,
-                _ => return false,
-            };
-            p.step(rows, tx);
-            true
-        })
-        .keeps_text_selection()
-        .pointer_buttons([PointerButton::Primary])
-        .on_secondary_press(|_: &mut S, _, tx: &mut Tx| tx.live_only())
-        .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
-            tx.live_only();
-            track.track(rect[3]);
-        })
-        .on_hover_change_any(move |inside, tx| {
-            tx.live_only();
-            hover.hover(inside);
-        })
-        .on_drag_any(move |d, tx| {
-            tx.live_only();
-            drag.drag(d.phase, d.y, tx);
-        })
-        .child(trough)
 }
 
 /// Vertical line-scroll step in points for arrow-key scrolling.

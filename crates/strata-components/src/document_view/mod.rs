@@ -15,12 +15,15 @@ mod tests;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, text};
+use rune::{Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, row, text};
 use strata_kit::look::Look;
 
 use crate::code_view::highlight::CodeBlocks;
 use crate::contract::Point as ScreenPoint;
-use crate::scroll::{BarLook, overlay};
+use crate::scroll::BarLook;
+use crate::scroll::position::{
+    PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
+};
 
 pub(crate) use find::Folded;
 pub use find::{Match, Point};
@@ -98,6 +101,23 @@ impl<S: 'static> DocumentView<S> {
         let key = st.view_key().to_owned();
         let list_key = st.list_key();
         let scroll_key = st.scroll_key();
+        let bar_look = BarLook::app(look);
+        let units_len = st.document().units.len();
+        configure_position_bar(
+            &st.position,
+            cx,
+            PositionConfig {
+                key: &key,
+                keys: PositionKeys {
+                    scroll: scroll_key.clone(),
+                    list: list_key.clone(),
+                    row_prefix: format!("{key}-u"),
+                    fixed: None,
+                },
+                rows: units_len,
+                look: bar_look,
+            },
+        );
         let width = cx.layout_with(&scroll_key, |r| r[2].round());
         let ctx = Rc::new(Ctx {
             get,
@@ -116,7 +136,7 @@ impl<S: 'static> DocumentView<S> {
             .growth(GrowthSpec::default())
             .selection_group(true)
             .virtual_rows(
-                st.document().units.len(),
+                units_len,
                 ESTIMATED_ROW,
                 move |s: &S, i| get(s).row_key(i).into(),
                 move |s: &S, i| build_row(&rows_ctx, s, i),
@@ -124,6 +144,7 @@ impl<S: 'static> DocumentView<S> {
             .virtual_rows_version((key.as_str(), st.revision()))
             .on_visible_rows(move |s: &mut S, r| get_mut(s).set_visible(r))
             .selection_copy(move |sel| Some(content.copy(sel)));
+        let (pos, pos_vp) = (st.position.clone(), st.position.clone());
         let viewport = col()
             .key(scroll_key.clone())
             .w_full()
@@ -131,17 +152,38 @@ impl<S: 'static> DocumentView<S> {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .on_scroll_offset(st.bar.watch())
+            .on_scroll_offset(move |p| pos.follow(p))
+            .on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
+                tx.live_only();
+                pos_vp.viewport(rect);
+            })
             .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
                 get_mut(s).clear_all_selected();
                 tx.live_only();
             })
             .press_on_down()
             .child(list);
-        let bar = st
-            .bar
-            .build::<S>(&format!("{key}-bar"), &scroll_key, BarLook::app(look));
-        let body = st.bar.area(overlay(viewport, [bar]));
+        let mut body = row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(col().grow(1.0).min_w(0.0).h_full().child(viewport));
+        if st.position_sync.overflow() {
+            let percent = (st.position.progress() * 100.0).round() as u32;
+            body = body.child(position_bar(
+                s,
+                PositionBarSpec {
+                    key: &key,
+                    scroll_key: &scroll_key,
+                    label: labels.position.clone(),
+                    value: format!("{percent}%"),
+                    rows: units_len,
+                    look: bar_look,
+                    focus: paint.focus,
+                },
+                move |s: &S| get(s).position.clone(),
+            ));
+        }
         let menu_intent = intent.clone();
         let mut root = col()
             .key(key)

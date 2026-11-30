@@ -487,7 +487,7 @@ fn wide_table_overflows_horizontally_while_narrow_table_hides_scrollbar() {
     // Vertical wheel over the wide table passes through to the outer document scroll.
     rt.wheel_xy(at.0, at.1, 0.0, -120.0);
     settle(&mut rt);
-    let doc_y = rt.state.doc.bar.offset()[1];
+    let doc_y = rt.state.doc.scroll_offset();
     assert!(
         doc_y > 0.0,
         "outer document still scrolls vertically over wide table: {doc_y}"

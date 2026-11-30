@@ -2,16 +2,14 @@
 
 use std::sync::Arc;
 
-use rune::{ScrollPos, TextEdit, Tx};
+use rune::{TextEdit, Tx};
 
 use super::copy::locate;
 use super::editor::{indent, newline, outdent};
 use super::find::Found;
-use super::position::{Keys, Position};
 use super::rows::{CHUNK, Rows, columns_of};
 use super::state::{CodeState, Request};
 use crate::document_view::Folded;
-use crate::scroll::BarLook;
 
 pub(super) mod fixtures;
 mod gutter;
@@ -170,103 +168,6 @@ fn new_text_runs_find_again_with_no_match_selected() {
     assert_eq!((status.current, status.total), (None, 3));
     st.find_step(true);
     assert_eq!(st.current_match(), Some(0));
-}
-
-fn bar(n: usize) -> Position {
-    let p = Position::default();
-    let look = BarLook::app(&strata_kit::look::Look::fallback(false));
-    p.configure(
-        Keys {
-            scroll: "s".into(),
-            list: "l".into(),
-            row_prefix: "r".into(),
-            fixed: None,
-        },
-        n,
-        look,
-    );
-    p.track(100.0);
-    p.viewport([0.0, 0.0, 100.0, 100.0]);
-    p
-}
-
-fn scroll(p: &Position, offset: f32, heights: &[f32]) {
-    let mut tx = Tx::default();
-    let mut y = -offset;
-    let mut first = None;
-    let mut last = 0;
-    for (r, h) in heights.iter().enumerate() {
-        if y + h > -200.0 && y < 300.0 {
-            p.row(r, [0.0, y, 100.0, *h], &mut tx);
-            if y + h > 0.0 && first.is_none() {
-                first = Some(r);
-            }
-            if y < 100.0 {
-                last = r + 1;
-            }
-        }
-        y += h;
-    }
-    p.set_visible(first.unwrap_or(0)..last);
-    let total: f32 = heights.iter().sum();
-    let mut pos = ScrollPos::default();
-    pos.offset = [0.0, offset];
-    pos.max = [0.0, (total - 100.0).max(0.0)];
-    pos.viewport = [100.0, 100.0];
-    pos.drawn = [100.0, 100.0];
-    p.follow(pos);
-}
-
-#[test]
-fn the_position_is_rows_not_offsets() {
-    let p = bar(100);
-    let heights = vec![10.0; 100];
-    scroll(&p, 0.0, &heights);
-    assert_eq!(p.progress(), 0.0, "at the first row's top");
-    scroll(&p, 450.0, &heights);
-    assert!((p.start() - 45.0).abs() < 1e-3);
-    assert!((p.progress() - 0.5).abs() < 1e-3);
-    scroll(&p, 900.0, &heights);
-    assert_eq!(p.progress(), 1.0, "with the last row's end in view");
-}
-
-#[test]
-fn a_row_measured_in_view_holds_the_thumb() {
-    let p = bar(100);
-    let mut heights = vec![10.0; 100];
-    scroll(&p, 450.0, &heights);
-    let before = p.progress();
-    heights[53] = 40.0;
-    scroll(&p, 450.0, &heights);
-    assert_eq!(p.progress(), before);
-}
-
-#[test]
-fn the_last_row_s_end_in_view_puts_the_thumb_at_the_bottom() {
-    let p = bar(100);
-    let mut heights = vec![10.0; 100];
-    scroll(&p, 850.0, &heights);
-    assert!(p.progress() < 1.0);
-    for h in &mut heights[90..] {
-        *h = 5.0;
-    }
-    scroll(&p, 850.0, &heights);
-    assert_eq!(p.progress(), 1.0);
-}
-
-#[test]
-fn a_row_measured_below_never_moves_the_thumb_back() {
-    let p = bar(100);
-    let mut heights = vec![10.0; 100];
-    scroll(&p, 450.0, &heights);
-    let before = p.progress();
-    // A row below the viewport measures taller: the content holds, and so does the thumb.
-    heights[80] = 200.0;
-    scroll(&p, 450.0, &heights);
-    assert_eq!(p.progress(), before);
-    // Moving forward never takes it back.
-    scroll(&p, 460.0, &heights);
-    assert!(p.progress() >= before);
 }
 
 #[test]
@@ -607,4 +508,96 @@ fn code_editor_mounts_scrollbars_and_tracks_scroll_without_breaking_editing() {
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.editor.text(), before_text);
+}
+
+#[test]
+fn code_view_position_scrollbar_exposes_scrollbar_role_and_hides_when_short() {
+    use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+    use strata_kit::look::Look;
+
+    struct Host {
+        code: CodeState,
+        look: Look,
+    }
+    fn build(h: &Host, cx: &mut Cx<Host>) -> El {
+        super::CodeView::new(|h: &Host| &h.code, |h: &mut Host| &mut h.code).build(h, &h.look, cx)
+    }
+    let settle = |rt: &mut Runtime<Host>| {
+        for _ in 0..16 {
+            if !rt.frame(1.0 / 60.0) {
+                break;
+            }
+        }
+    };
+
+    let long_text: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    let mut rt = Runtime::new(
+        Host {
+            code: CodeState::new(long_text).key("preview-code"),
+            look: Look::fallback(false),
+        },
+        build,
+        (480.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(|h, _, tx| h.code.poll(tx));
+    rt.frame(0.0);
+    settle(&mut rt);
+
+    let tree = rt.accessibility_tree();
+    let (scroll_id, _) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == AkRole::ScrollView)
+        .expect("code scroll view in accessibility tree");
+    let (_, bar) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == AkRole::ScrollBar && n.label() == Some("Document position"))
+        .expect("code position scrollbar exposes Role::ScrollBar");
+    assert_eq!(bar.orientation(), Some(AkOrientation::Vertical));
+    assert_eq!(bar.controls(), &[*scroll_id]);
+    assert!(bar.supports_action(AkAction::Focus));
+    assert_eq!(bar.value(), Some("Line 1 of 200"));
+    assert_eq!(bar.numeric_value(), Some(0.0));
+    assert!(bar.max_numeric_value().is_some_and(|m| m > 100.0));
+
+    // Focusing the scrollbar and pressing End/Home moves the viewport and updates its value.
+    rt.update(|_, tx| tx.focus("preview-code-position", true));
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::End,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.state.code.scroll_offset() > 0.0);
+    let at_end = rt
+        .accessibility_tree()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            (n.role() == AkRole::ScrollBar && n.label() == Some("Document position"))
+                .then(|| n.value().unwrap_or_default().to_owned())
+        })
+        .expect("scrollbar at end");
+    assert_ne!(at_end, "Line 1 of 200");
+
+    rt.key(KeyEvent {
+        key: Key::Home,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.code.scroll_offset(), 0.0);
+
+    // Replacing with short content that fits in the viewport hides the scrollbar.
+    rt.update(|h, _| h.code.set_text("short\n"));
+    settle(&mut rt);
+    assert!(
+        !rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == AkRole::ScrollBar),
+        "short code view must hide position scrollbar"
+    );
 }

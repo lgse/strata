@@ -7,6 +7,7 @@ fn runes_roles_read_as_the_at_spi_names_the_scenarios_use() {
     // What the Columns view and the header are made of, as V0's name probe saw them.
     for (rune, expected) in [
         ("window", "frame"),
+        ("scroll-bar", "scroll bar"),
         ("scroll-view", "scroll pane"),
         ("list-box", "list"),
         ("list-box-option", "list item"),

@@ -3,6 +3,7 @@
 pub mod autoscroll;
 pub mod bar;
 mod feed;
+pub(crate) mod position;
 
 pub use autoscroll::{
     Autoscroll, AutoscrollPointer, AutoscrollSettings, Shield, Start, Stop, Target,

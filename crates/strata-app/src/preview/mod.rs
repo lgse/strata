@@ -651,10 +651,15 @@ fn scroll_target_edge(app: &App, target: &viewer::ScrollTarget, end: bool, tx: &
         viewer::ScrollTargetKind::Code => {
             let _ = app.preview.viewer.scroll_code_edge(end, tx);
         }
-        viewer::ScrollTargetKind::Document if end => {
-            tx.scroll_to_bottom_instant(target.key.clone());
+        viewer::ScrollTargetKind::Document => {
+            if !app.preview.viewer.scroll_document_edge(end, tx) {
+                if end {
+                    tx.scroll_to_bottom_instant(target.key.clone());
+                } else {
+                    tx.scroll_to_y(target.key.clone(), 0.0);
+                }
+            }
         }
-        viewer::ScrollTargetKind::Document => tx.scroll_to_y(target.key.clone(), 0.0),
         viewer::ScrollTargetKind::Pdf => {
             tx.scroll_to_y(target.key.clone(), if end { f32::MAX } else { 0.0 });
         }

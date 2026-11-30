@@ -5,7 +5,9 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Link, LinkPaint, Span as RSpan, TextStyle, col, el, icon, row, text};
+use rune::{
+    Color, El, Icon, Link, LinkPaint, Span as RSpan, TextStyle, Tx, col, el, icon, row, text,
+};
 use rune_kit::syntax::Paint as SyntaxPaint;
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -63,6 +65,7 @@ pub(crate) struct Paint {
     pub table_rule: Color,
     pub placeholder: Color,
     pub hover: Color,
+    pub focus: Color,
     pub radius: f32,
     pub icon: f32,
     pub copy: &'static Icon,
@@ -101,6 +104,7 @@ impl Paint {
             table_rule: c.border_muted,
             placeholder: c.layer_02,
             hover: c.hover,
+            focus: c.border_focus,
             radius: look.round(k.radius.sm),
             icon: look.icon_size.sm,
             copy: look.icon(IconName::Copy),
@@ -135,6 +139,8 @@ impl Paint {
 pub struct DocumentLabels {
     /// The document's accessible name.
     pub document: String,
+    /// The position bar's accessible name.
+    pub position: String,
     pub copy_code: String,
     pub code_copied: String,
     pub copy_diagram: String,
@@ -155,6 +161,7 @@ impl Default for DocumentLabels {
     fn default() -> Self {
         DocumentLabels {
             document: "Document".into(),
+            position: "Document position".into(),
             copy_code: "Copy code".into(),
             code_copied: "Code copied".into(),
             copy_diagram: "Copy diagram source".into(),
@@ -191,6 +198,15 @@ pub(crate) fn near(visible: &Range<usize>, i: usize) -> bool {
 }
 
 pub(crate) fn build_row<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, i: usize) -> El {
+    let row = build_row_body(ctx, s, i);
+    let pos = (ctx.get)(s).position.clone();
+    row.on_layout_tx(move |_: &mut S, rect, tx: &mut Tx| {
+        tx.live_only();
+        pos.row(i, rect, tx);
+    })
+}
+
+fn build_row_body<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, i: usize) -> El {
     let st = (ctx.get)(s);
     let units = &st.document().units;
     let u = &units[i];
