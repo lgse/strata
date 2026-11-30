@@ -157,7 +157,7 @@ impl<S: 'static> DockView<S> {
                         ..k.ty.ui
                     })
                     .color(c.text_base)
-                    .wrap()
+                    .wrap_anywhere()
                     .grow(1.0)
                     .min_w(0.0)
                     // The card carries the title as its name.
@@ -194,15 +194,18 @@ impl<S: 'static> DockView<S> {
             );
         }
 
-        let mut details = row().w_full().gap(space.md).items_start().child(
-            text(shown.info.clone())
-                .key(format!("{key}-info"))
-                .font(small)
-                .color(c.text_base)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        );
+        let info = text(shown.info.clone())
+            .key(format!("{key}-info"))
+            .font(small)
+            .color(c.text_base)
+            .grow(1.0)
+            .min_w(0.0);
+        let info = if op.spec.action.is_some() {
+            info.wrap_anywhere()
+        } else {
+            info.truncate_middle()
+        };
+        let mut details = row().w_full().gap(space.md).items_start().child(info);
         if let Some(count) = &shown.count {
             details = details.child(
                 // The count's box is its committed words, the widest it reads at that total.
@@ -226,6 +229,7 @@ impl<S: 'static> DockView<S> {
             .padding(space.xl)
             .gap(space.xs)
             .radius(look.round(CARD_RADIUS))
+            .clip_soft(0.0)
             .fill(c.layer_01)
             .border(1.0, look.transparency.frosted_border(c.border_base))
             .focus_within_ring(1.0, -1.0, c.text_accent)
@@ -244,8 +248,9 @@ impl<S: 'static> DockView<S> {
                     .key(format!("{key}-destination"))
                     .font(small)
                     .color(c.text_muted)
-                    .wrap()
                     .w_full()
+                    .min_w(0.0)
+                    .truncate_middle()
                     .mb(space.xs)
                     .a11y_hidden(),
             );
@@ -531,22 +536,26 @@ fn notice(look: &Look, key: &str, n: &DockNotice) -> El {
     let mut column = col().gap(space.xxs).a11y_hidden();
     if notice.check {
         column = column.grow(1.0).min_w(0.0);
+    } else {
+        column = column.shrink().min_w(0.0);
     }
     if let Some(h) = &notice.heading {
         column = column.child(
             text(h.clone())
+                .key(format!("{key}-heading"))
                 .font(TextStyle {
                     weight: 700.0,
                     ..k.ty.ui
                 })
                 .color(c.text_base)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let body = text(notice.text.clone())
         .key(format!("{key}-text"))
         .font(k.ty.ui)
-        .color(c.text_base);
+        .color(c.text_base)
+        .wrap_anywhere();
     column = column.child(if notice.check {
         body.max_lines(3)
     } else {
@@ -561,10 +570,12 @@ fn notice(look: &Look, key: &str, n: &DockNotice) -> El {
                 .clone()
                 .unwrap_or_else(|| notice.text.clone()),
         )
+        .max_w(CARD_MAX_WIDTH)
         .gap(space.md)
         .py(space.lg)
         .px(space.xl)
         .radius(look.round(CARD_RADIUS))
+        .clip_soft(0.0)
         .fill(c.layer_01)
         .border(1.0, look.transparency.frosted_border(c.border_base));
     if look.transparency.frosted_glass {

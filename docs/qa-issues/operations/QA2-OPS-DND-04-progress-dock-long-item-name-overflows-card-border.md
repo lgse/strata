@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-04
 title: "Progress Dock cards overflow long item names across and outside the card right border"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass2
@@ -75,3 +75,9 @@ When a docked operation processes an item with a long unbroken name (such as a 7
 1. In `crates/strata-components/src/progress_dock/view.rs:186-193`, replace `.wrap()` on `shown.info` with `.truncate_middle()` (or `.truncate()` / `.wrap_anywhere()` if multi-line is intended, with `.clip()` on its container) so long item names ellipsize cleanly before `shown.count` and never cross the card padding or border.
 2. Apply the same `.truncate_middle()` (or `.truncate()`) guard to the `op.spec.destination` line (`view.rs:230-239`) and add `.clip()` on the card container as a safety net.
 3. Add a `strata-components` headless layout/render test for a 100-character unspaced `OpSpec::info` and destination string verifying the rendered text stays strictly within `CARD_MIN_WIDTH..CARD_MAX_WIDTH` minus padding.
+
+## Resolution
+
+- Middle-truncated Progress Dock card item names (`shown.info` on operation cards) and destination labels (`op.spec.destination`) with `.truncate_middle()`, switched card titles, notice-card messages, and dock notices to `.wrap_anywhere()`, bounded status notices to `CARD_MAX_WIDTH`, and clipped card/notice containers with `.clip_soft(0.0)` while preserving outer glow/shadows.
+- Audited `ProgressDialog` and `Jobs` rows: truncated `ProgressDialog` rate/meta live text within `RATE_WIDTH`, bounded `Jobs` row metadata with `.w_full().min_w(0.0).truncate()`, switched job detail output and created-path labels to `.wrap_anywhere()`, and clipped job rows with `.clip_soft(0.0)`.
+- Added headless Rune render regression tests in `crates/strata-components/src/progress_dock/tests.rs` covering 100-character unspaced names across running and completed/pinned dock cards, notices, `ProgressDialog`, and expanded `Jobs` rows.
