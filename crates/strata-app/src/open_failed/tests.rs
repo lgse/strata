@@ -14,9 +14,11 @@ use strata_fs::services::{LocationValidationError, MountStrategy};
 
 use super::{MountRunner, has_pending_credentials, set_mount_runner, set_pending_credentials};
 use crate::{
-    App,
+    App, commands, connect_server,
     host::offscreen::Offscreen,
-    mount_prompts::operation::credentials_from_location_input,
+    mount_prompts::operation::{
+        MountPromptDetails, credentials_from_location_input, show_retry_prompt,
+    },
     shell,
     test_support::{
         PATIENCE, folder_of, hosted, hosted_with_source,
@@ -716,6 +718,221 @@ fn location_reveal_failed_clears_matching_credentials_and_preserves_unrelated_on
             assert_reveal_failed_shown(&mut host, vanish_uri);
             assert!(has_pending_credentials(host.app()));
             closes_on_return(&mut host);
+        },
+    );
+}
+
+fn open_connect_server_auth_retry_prompt(host: &mut Offscreen, uri: &str) {
+    host.runtime().update(|app, tx| {
+        commands::run(app, "connect-to-server", commands::On::Focus, tx);
+    });
+    assert!(host.app().connect_server.is_open());
+    idle(host);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text(uri.to_owned()),
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        },
+    );
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().mount_prompts.prompt.password_form().is_some()
+        }),
+        "auth retry prompt should open for {uri}"
+    );
+}
+
+#[test]
+fn connect_to_server_auth_retry_prompt_withdraws_on_cancel_waiting_and_reset() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_auth_retry_prompt_withdraws_on_cancel_waiting_and_reset",
+        move || Rc::new(source),
+        move |mut host| {
+            let start_dir = folder_of(&["start.txt"]);
+            let start_loc = Location::local(start_dir.path());
+            host.app().open(start_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&start_loc)
+            }));
+            let runner = failing_auth_runner();
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            // Cancelling the Connect-to-Server attempt withdraws its open auth-retry prompt.
+            open_connect_server_auth_retry_prompt(&mut host, "smb://nas.example/private");
+            host.runtime()
+                .update(|app, _| connect_server::cancel_waiting(app));
+            assert!(host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()));
+            host.runtime().update(|app, _| connect_server::cancel(app));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+
+            // A navigation reset while the auth-retry prompt is open withdraws it too.
+            open_connect_server_auth_retry_prompt(&mut host, "smb://nas.example/private");
+            let other_dir = folder_of(&["other.txt"]);
+            let other_loc = Location::local(other_dir.path());
+            host.app().open(other_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&other_loc)
+            }));
+            host.runtime().update(|app, _| connect_server::cancel(app));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+        },
+    );
+}
+
+fn open_tab_with_runner(
+    host: &mut Offscreen,
+    location: Location,
+    at: usize,
+) -> crate::slots::TabKey {
+    let key = Rc::new(Cell::new(None));
+    let capture = Rc::clone(&key);
+    let expected = location.clone();
+    host.runtime().update(move |app, tx| {
+        let tab = shell::tabs::open(app, Some(location), at, tx);
+        set_mount_runner(app, Some(failing_auth_runner()));
+        capture.set(Some(tab));
+    });
+    let tab = key.get().expect("opened tab key");
+    assert!(host.run_until(PATIENCE, |h| {
+        shell::tabs::shown_tab(h.app()) == tab
+            && h.app().browser().active_location().as_ref() == Some(&expected)
+    }));
+    idle(host);
+    tab
+}
+
+fn has_prompt_for(host: &Offscreen, needle: &str) -> bool {
+    dialog(&host.tree())
+        .is_some_and(|(_, labels)| labels.iter().any(|label| label.contains(needle)))
+}
+
+fn setup_two_tabs_on_first(
+    host: &mut Offscreen,
+    first_loc: &Location,
+    second_loc: &Location,
+) -> (crate::slots::TabKey, crate::slots::TabKey) {
+    host.runtime().update(|app, _| app.look.animations = false);
+    host.app().open(first_loc.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().active_location().as_ref() == Some(first_loc)
+    }));
+    host.runtime()
+        .update(|app, _| set_mount_runner(app, Some(failing_auth_runner())));
+    let first_tab = shell::tabs::shown_tab(host.app());
+    let second_tab = open_tab_with_runner(host, second_loc.clone(), 1);
+    host.runtime().update(move |app, tx| {
+        assert!(shell::tabs::show(app, first_tab, tx));
+    });
+    assert!(host.run_until(PATIENCE, |h| shell::tabs::shown_tab(h.app()) == first_tab));
+    idle(host);
+    (first_tab, second_tab)
+}
+
+#[test]
+fn connect_to_server_auth_retry_prompt_withdraws_on_active_tab_close() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_auth_retry_prompt_withdraws_on_active_tab_close",
+        move || Rc::new(source),
+        move |mut host| {
+            let first_dir = folder_of(&["a.txt"]);
+            let second_dir = folder_of(&["b.txt"]);
+            let first_loc = Location::local(first_dir.path());
+            let second_loc = Location::local(second_dir.path());
+            let (first_tab, second_tab) =
+                setup_two_tabs_on_first(&mut host, &first_loc, &second_loc);
+
+            open_connect_server_auth_retry_prompt(&mut host, "smb://nas.example/active-close");
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::close(app, first_tab, tx));
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::tabs::shown_tab(h.app()) == second_tab
+                    && !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&second_loc)
+            }));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+        },
+    );
+}
+
+#[test]
+fn connect_to_server_auth_retry_prompt_withdraws_on_parked_tab_close() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_auth_retry_prompt_withdraws_on_parked_tab_close",
+        move || Rc::new(source),
+        move |mut host| {
+            let first_dir = folder_of(&["a.txt"]);
+            let second_dir = folder_of(&["b.txt"]);
+            let first_loc = Location::local(first_dir.path());
+            let second_loc = Location::local(second_dir.path());
+            let (first_tab, second_tab) =
+                setup_two_tabs_on_first(&mut host, &first_loc, &second_loc);
+
+            open_connect_server_auth_retry_prompt(&mut host, "smb://nas.example/parked-close");
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::show(app, second_tab, tx));
+                assert!(shell::tabs::close(app, first_tab, tx));
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::tabs::shown_tab(h.app()) == second_tab
+                    && !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&second_loc)
+            }));
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none());
+        },
+    );
+}
+
+#[test]
+fn closing_parked_tab_does_not_withdraw_unrelated_tabs_active_prompt() {
+    let source = RemoteFileSource::new();
+    hosted_with_source(
+        MODULE,
+        "closing_parked_tab_does_not_withdraw_unrelated_tabs_active_prompt",
+        move || Rc::new(source),
+        move |mut host| {
+            let first_dir = folder_of(&["a.txt"]);
+            let second_dir = folder_of(&["b.txt"]);
+            let first_loc = Location::local(first_dir.path());
+            let second_loc = Location::local(second_dir.path());
+            let (first_tab, second_tab) =
+                setup_two_tabs_on_first(&mut host, &first_loc, &second_loc);
+
+            open_connect_server_auth_retry_prompt(&mut host, "smb://nas.example/superseded");
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::show(app, second_tab, tx));
+                let details =
+                    MountPromptDetails::fallback(&Location::uri("smb://nas.example/tab-two"));
+                show_retry_prompt(app, &details, None, |_| {}, || {});
+            });
+            assert!(host.run_until(PATIENCE, |h| has_prompt_for(h, "tab-two")));
+            host.runtime().update(move |app, tx| {
+                assert!(shell::tabs::close(app, first_tab, tx));
+            });
+            idle(&mut host);
+            assert!(has_prompt_for(&host, "tab-two"));
+            assert_eq!(shell::tabs::shown_tab(host.app()), second_tab);
         },
     );
 }

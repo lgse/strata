@@ -94,7 +94,7 @@ pub(super) fn mount_then_navigate(app: &mut App, location: Location, strategy: M
     let connect_attempt = connect_server::start_mount_attempt(app);
     let cancellable = match &connect_attempt {
         Some((_, cancellable)) => {
-            super::cancel_active_mount(app);
+            super::track_active_mount(app, cancellable.clone());
             cancellable.clone()
         }
         None => super::replace_active_mount(app),
@@ -344,6 +344,8 @@ fn queue_retry_followup(
         later.then(move |app: &mut App, tx: &mut Tx| {
             if mount.still_current(app) {
                 action(app, mount, tx);
+            } else {
+                super::clear_active_mount_if_same(app, &mount.cancellable);
             }
             true
         });
