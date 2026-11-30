@@ -43,6 +43,8 @@ pub enum DrawerIntent {
     Suspend(bool),
     /// A plain primary press landed in the empty reserved slot beside the columns.
     EmptySlotPressed,
+    /// Focus entered or left the drawer pane (excluding the resize divider grip).
+    FocusWithin(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -535,7 +537,7 @@ fn pane<S: 'static>(
     let keys = shared.clone();
     let find_keys = parts.find_keys;
     let searchable = parts.caps.searchable;
-    let drawer_pane = col()
+    let mut drawer_pane = col()
         .key("preview-drawer")
         .role("region")
         .label(shared.labels.region.clone())
@@ -547,6 +549,13 @@ fn pane<S: 'static>(
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             drawer_key(&keys, s, ev, tx, find_keys, searchable)
         });
+    if shared.intent.is_some() {
+        let focus = shared.clone();
+        drawer_pane =
+            drawer_pane.on_focus_within_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
+                focus.emit(s, DrawerIntent::FocusWithin(focused), tx);
+            });
+    }
     let mut backdrop = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .a11y_hidden()
