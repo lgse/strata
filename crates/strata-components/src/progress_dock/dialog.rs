@@ -163,6 +163,7 @@ impl<S: 'static> ProgressDialog<S> {
                             .font(small)
                             .color(c.text_muted)
                             .w(RATE_WIDTH)
+                            .truncate()
                             .a11y_hidden(),
                     ),
             );

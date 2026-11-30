@@ -440,6 +440,7 @@ impl<S: 'static> Jobs<S> {
             .items_center()
             .child(
                 rune::text(r.name.clone())
+                    .key(format!("{key}-name"))
                     .font(TextStyle {
                         weight: 700.0,
                         ..k.ty.ui
@@ -516,8 +517,11 @@ impl<S: 'static> Jobs<S> {
         let meta = text::meta(r, words);
         let mut content = col().grow(1.0).min_w(0.0).gap(space.sm).child(head).child(
             rune::text(meta.clone())
+                .key(format!("{key}-meta"))
                 .font(small)
                 .color(c.text_muted)
+                .w_full()
+                .min_w(0.0)
                 .truncate()
                 .a11y_hidden(),
         );
@@ -540,6 +544,7 @@ impl<S: 'static> Jobs<S> {
             .items_start()
             .px(space.xl)
             .py(space.lg)
+            .clip_soft(0.0)
             .child(bezel(look, r.icon))
             .child(content);
         if index > 0 {
@@ -576,7 +581,7 @@ fn details(r: &JobRow, key: &str, words: &JobsWords, look: &Look) -> El {
         .key(format!("{key}-output"))
         .font(k.ty.mono)
         .color(c.text_base)
-        .wrap()
+        .wrap_anywhere()
         .w_full()
         .selectable(true)
         .selection_color(k.selection());
@@ -597,7 +602,7 @@ fn details(r: &JobRow, key: &str, words: &JobsWords, look: &Look) -> El {
                 .key(format!("{key}-created"))
                 .font(k.ty.small)
                 .color(c.text_muted)
-                .wrap()
+                .wrap_anywhere()
                 .w_full(),
         );
     }

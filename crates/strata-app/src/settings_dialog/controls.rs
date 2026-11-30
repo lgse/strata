@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Placement, TextInput, popover};
+use rune_kit::{
+    ControlSize, FieldMetrics, IconButton, IconButtonVariant, Placement, TextInput, popover,
+};
 use strata_components::{
     controls::{
         number_field::{NumberField, NumberFieldState},
@@ -770,6 +772,43 @@ pub(super) struct SearchField {
     pub(super) width: Option<f32>,
 }
 
+pub(super) fn search_clear_button(
+    look: &Look,
+    key: &'static str,
+    on_press: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    let kit = &look.kit;
+    let clear = IconButton::new(look.icon(IconName::Close))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(tr("Clear search"))
+        .on_press_tx(on_press)
+        .build(kit)
+        .focus_ring(2.0, -2.0, kit.c.border_focus);
+    buttons::on_return(key, clear)
+}
+
+pub(super) fn finish_search_input(
+    look: &Look,
+    edit: &TextEdit,
+    key: &'static str,
+    input: TextInput,
+) -> El {
+    let kit = &look.kit;
+    let mut field = input.build(kit).key(key);
+    if !edit.focused && kit.forced.is_none() {
+        let metrics = kit.metrics.field.unwrap_or_else(|| FieldMetrics::kit(kit));
+        field = field
+            .focus_within_ring(
+                metrics.focus_width,
+                metrics.focus_offset,
+                kit.c.border_focus,
+            )
+            .focus_within_flat();
+    }
+    field
+}
+
 pub(super) fn search_field(app: &App, spec: SearchField) -> El {
     let look = &app.look;
     let edit = (spec.edit)(app);
@@ -778,25 +817,16 @@ pub(super) fn search_field(app: &App, spec: SearchField) -> El {
         .label(spec.label.clone())
         .placeholder(spec.label)
         .width(spec.width)
-        .on_edit(edit_mut)
-        .build(&look.kit)
-        .key(key);
-    let mut field = row().gap(look.space.xs).items_center();
-    if spec.width.is_none() {
-        input = input.grow(1.0);
-        field = field.w_full();
-    }
-    field = field.child(input);
+        .on_edit(edit_mut);
     if !edit.text.is_empty() {
-        let clear = IconButton::new(look.icon(IconName::Close))
-            .variant(IconButtonVariant::Ghost)
-            .label(tr("Clear search"))
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| {
-                edit_mut(app).replace_text("");
-                tx.focus(key, true);
-            })
-            .build(&look.kit);
-        field = field.child(buttons::on_return(spec.clear_key, clear));
+        input = input.trailing(search_clear_button(look, spec.clear_key, move |app, tx| {
+            edit_mut(app).replace_text("");
+            tx.focus(key, true);
+        }));
+    }
+    let mut field = finish_search_input(look, edit, key, input);
+    if spec.width.is_none() {
+        field = field.min_w(0.0);
     }
     field
 }

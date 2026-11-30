@@ -894,6 +894,61 @@ fn connect_to_server_scrubs_uri_password_from_address_input_immediately_on_submi
 }
 
 #[test]
+fn connect_to_server_pin_shows_error_dialog_when_bookmarks_cannot_be_saved() {
+    use std::os::unix::fs::symlink;
+
+    let source = RemoteFileSource::new();
+    let test_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "connect_to_server_pin_shows_error_dialog_when_bookmarks_cannot_be_saved",
+        move || Rc::new(source),
+        move |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let file = pinned_places_path();
+            std::fs::create_dir_all(file.parent().expect("gtk-3.0")).expect("gtk-3.0 dir");
+            symlink("/nonexistent/strata-missing-bookmarks-target", &file)
+                .expect("dangling bookmarks symlink");
+
+            let supplied: Rc<RefCell<Option<SuppliedRecord>>> = Rc::default();
+            let runner = credentials_runner(test_source, Rc::clone(&supplied));
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            select_all_and_type(&mut host, "smb://alice:topsecret@nas.example/share");
+            click(&mut host, &view::pin_key(generation));
+            click(&mut host, &view::primary_key(generation));
+
+            let expected = Location::uri("smb://alice@nas.example/share");
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().connect_server.open
+                    && h.app().browser().active_location().as_ref() == Some(&expected)
+            }));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    has_a11y_node(&h.tree(), "dialog", "Unable to update pinned folders", None)
+                }),
+                "Connect to Server pin failure must show Unable to update pinned folders dialog"
+            );
+            assert!(
+                host.app().sidebar.visible_pins().is_empty(),
+                "displayed pins must stay unchanged when Connect to Server pin fails to save"
+            );
+        },
+    );
+}
+
+#[test]
 fn connect_dialog_scales_buttons_at_large_text_and_keeps_checkbox_border_contrast() {
     hosted(
         MODULE,

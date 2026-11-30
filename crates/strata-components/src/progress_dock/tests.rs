@@ -857,3 +857,403 @@ fn non_cancellable_op_disables_cancel_in_shown_and_refuses_cancel() {
         Some("Drive: USB (/dev/sdb1)")
     );
 }
+
+fn find_el(elements: &[rune::ElementInfo], key: &str) -> rune::ElementInfo {
+    elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .cloned()
+        .unwrap_or_else(|| panic!("missing element {key}"))
+}
+
+fn assert_text_inside(el: &rune::ElementInfo, min_x: f32, max_x: f32, label: &str) {
+    let [text_w, _] = el
+        .text_size
+        .unwrap_or_else(|| panic!("{label}: missing laid-out text_size"));
+    assert!(
+        el.rect[0] >= min_x - 0.5 && el.rect[0] + el.rect[2] <= max_x + 0.5,
+        "{label}: box {:?} (text={:?}, text_size={:?}) escapes [{min_x:.1}, {max_x:.1}]",
+        el.rect,
+        el.text,
+        el.text_size
+    );
+    assert!(
+        text_w <= el.rect[2] + 0.5 && el.rect[0] + text_w <= max_x + 0.5,
+        "{label}: laid-out text width {text_w:.1} overflows box {:?} or max_x {max_x:.1}",
+        el.rect
+    );
+}
+
+fn assert_dock_card_contained(
+    elements: &[rune::ElementInfo],
+    key: &str,
+    phase: &str,
+    expect_pin: bool,
+) {
+    let card = find_el(elements, key);
+    let title = find_el(elements, &format!("{key}-title"));
+    let info = find_el(elements, &format!("{key}-info"));
+    let count = find_el(elements, &format!("{key}-count"));
+    let dest = find_el(elements, &format!("{key}-destination"));
+    let cancel = find_el(elements, &format!("{key}-cancel"));
+
+    assert!(card.clips, "{phase}: card must clip overflowing children");
+    assert!(
+        card.rect[2] >= view::CARD_MIN_WIDTH - 0.5 && card.rect[2] <= view::CARD_MAX_WIDTH + 0.5,
+        "{phase}: card width {:.1} outside [{}, {}]",
+        card.rect[2],
+        view::CARD_MIN_WIDTH,
+        view::CARD_MAX_WIDTH
+    );
+    let inner_left = card.rect[0] + card.inset[0];
+    let inner_right = card.rect[0] + card.rect[2] - card.inset[2];
+    let first_action_left = if expect_pin {
+        find_el(elements, &format!("{key}-pin")).rect[0]
+    } else {
+        cancel.rect[0]
+    };
+
+    assert_text_inside(
+        &title,
+        inner_left,
+        first_action_left,
+        &format!("{phase} title"),
+    );
+    assert_text_inside(&info, inner_left, count.rect[0], &format!("{phase} info"));
+    assert!(
+        info.truncate && info.text_cut,
+        "{phase}: long info must elide instead of overflowing"
+    );
+    assert_text_inside(
+        &count,
+        info.rect[0] + info.rect[2],
+        inner_right,
+        &format!("{phase} count"),
+    );
+    assert_text_inside(
+        &dest,
+        inner_left,
+        inner_right,
+        &format!("{phase} destination"),
+    );
+    assert!(
+        dest.truncate && dest.text_cut,
+        "{phase}: long destination must elide instead of overflowing"
+    );
+    assert!(
+        cancel.rect[0] + cancel.rect[2] <= inner_right + 0.5,
+        "{phase}: cancel button {:?} escapes card inner_right {inner_right:.1}",
+        cancel.rect
+    );
+}
+
+#[test]
+fn dock_cards_and_notices_keep_long_unspaced_names_within_inner_bounds() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        rune_kit::root(rune::col().w_full().h_full(), layer)
+    }
+
+    let long_name = "very_long_unspaced_item_name_for_progress_dock_overflow_truncation_regression_test_0123456789_abcdef";
+    assert_eq!(long_name.len(), 100);
+    let long_dest = format!("→ {long_name}");
+    let long_title = format!("Compressing_{long_name}");
+
+    for viewport in [(1200.0, 760.0), (360.0, 360.0)] {
+        let mut host = Host {
+            look: strata_kit::look::Look::fallback(false),
+            dock: Dock::new(),
+        };
+        let mut tx = Tx::default();
+        let mut spec = OpSpec::new(IconName::Archive, &long_title, long_name);
+        spec.transfer = true;
+        spec.destination = Some(long_dest.clone());
+        host.dock.start(1, spec, &mut tx);
+        host.dock.progress(
+            1,
+            transfer(12_000_000, 40_000_000, 3, 10).current(long_name),
+            1.0,
+            &mut tx,
+        );
+        host.dock.notice_card(
+            2,
+            NoticeCard {
+                icon: IconName::Warning,
+                title: "Items left by an interrupted operation".into(),
+                text: format!(
+                    "“{long_name}” holds originals that an interrupted operation set aside."
+                ),
+                action: "Review".into(),
+                shown_for: 15.0,
+            },
+            &mut tx,
+        );
+        host.dock
+            .notice(Notice::new(long_name).heading(long_title.clone()), &mut tx);
+        host.dock
+            .notice(Notice::new(long_name).status().joins(), &mut tx);
+
+        let mut rt = rune::Runtime::new(host, view, viewport, rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let elements = rt.elements();
+        assert_dock_card_contained(
+            &elements,
+            "dock-card-1",
+            &format!("running {viewport:?}"),
+            false,
+        );
+        let notice_card = find_el(&elements, "dock-card-2");
+        assert!(notice_card.clips);
+        assert_text_inside(
+            &find_el(&elements, "dock-card-2-info"),
+            notice_card.rect[0] + notice_card.inset[0],
+            notice_card.rect[0] + notice_card.rect[2] - notice_card.inset[2],
+            &format!("notice card info {viewport:?}"),
+        );
+        for notice_id in [1, 2] {
+            let notice = find_el(&elements, &format!("dock-notice-{notice_id}"));
+            let n_left = notice.rect[0] + notice.inset[0];
+            let n_right = notice.rect[0] + notice.rect[2] - notice.inset[2];
+            assert!(notice.clips, "notice {notice_id} must clip");
+            assert!(notice.rect[2] <= view::CARD_MAX_WIDTH + 0.5);
+            assert_text_inside(
+                &find_el(&elements, &format!("dock-notice-{notice_id}-text")),
+                n_left,
+                n_right,
+                &format!("notice {notice_id} body {viewport:?}"),
+            );
+            if notice_id == 1 {
+                assert_text_inside(
+                    &find_el(&elements, "dock-notice-1-heading"),
+                    n_left,
+                    n_right,
+                    &format!("notice 1 heading {viewport:?}"),
+                );
+            }
+        }
+
+        // Completed and pinned state keeps the same containment with both pin and dismiss buttons.
+        rt.update(|s, tx| {
+            s.dock.complete(1, "Compression complete", tx);
+            s.dock.toggle_pin(1, tx);
+        });
+        rt.frame(2.0 / 60.0);
+        rt.frame(1.0);
+        assert_dock_card_contained(
+            &rt.elements(),
+            "dock-card-1",
+            &format!("completed+pinned {viewport:?}"),
+            true,
+        );
+    }
+}
+
+#[test]
+fn progress_dialog_and_jobs_rows_keep_long_unspaced_names_within_bounds() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+        jobs_ui: jobs::JobsState,
+        rows: Vec<JobRow>,
+        show_dialog: bool,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        let button = jobs::Jobs::new(
+            "jobs",
+            |s: &Host| &s.jobs_ui,
+            |s: &mut Host| &mut s.jobs_ui,
+            |s: &Host| &s.rows,
+        )
+        .build(s, &s.look, &mut layer);
+        if s.show_dialog {
+            ProgressDialog::new(
+                "progress-dialog",
+                |s: &Host| &s.dock,
+                |s: &mut Host| &mut s.dock,
+                1,
+            )
+            .reduced_motion(true)
+            .build(s, &s.look, &mut layer);
+        }
+        rune_kit::root(
+            rune::col()
+                .w_full()
+                .h_full()
+                .children(button.into_iter().collect::<Vec<_>>()),
+            layer,
+        )
+    }
+
+    let long_name = "very_long_unspaced_item_name_for_progress_dialog_and_jobs_overflow_regression_test_0123456789_abcdef";
+    assert_eq!(long_name.len(), 100);
+
+    let mut row = JobRow::new(1, long_name, JobStatus::Succeeded, 0.0);
+    row.ended_at = Some(5.0);
+    row.folder = format!("~/{long_name}");
+    row.output = format!("/home/user/{long_name}/archive_output.tar.zst");
+    row.created = Some(format!("Created: {long_name}.tar.zst"));
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+        jobs_ui: jobs::JobsState::new(),
+        rows: vec![row],
+        show_dialog: true,
+    };
+    let mut tx = Tx::default();
+    let mut spec = copy(1);
+    spec.placement = Placement::Dialog;
+    spec.info = long_name.into();
+    host.dock.start(1, spec, &mut tx);
+    host.dock.progress(
+        1,
+        transfer(12_000_000, 40_000_000, 3, 10)
+            .current(long_name)
+            .busy(long_name),
+        1.0,
+        &mut tx,
+    );
+
+    let mut rt = rune::Runtime::new(host, view, (1200.0, 760.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Progress Dialog: items line middle-truncates before the rate/meta column inside the dialog,
+    // and an overflowing live meta string truncates cleanly within RATE_WIDTH.
+    let elements = rt.elements();
+    let dialog = find_el(&elements, "progress-dialog-dialog");
+    let items = find_el(&elements, "progress-dialog-items");
+    let meta = find_el(&elements, "progress-dialog-meta");
+    let dialog_left = dialog.rect[0] + dialog.inset[0];
+    let dialog_right = dialog.rect[0] + dialog.rect[2] - dialog.inset[2];
+    assert_text_inside(&items, dialog_left, meta.rect[0], "dialog items");
+    assert!(
+        items.truncate && items.text_cut,
+        "long dialog items_line must elide"
+    );
+    assert_text_inside(
+        &meta,
+        items.rect[0] + items.rect[2],
+        dialog_right,
+        "dialog meta",
+    );
+    assert!(
+        meta.truncate && meta.text_cut,
+        "overflowing dialog meta must elide within RATE_WIDTH"
+    );
+
+    // Jobs modal: long name, meta, output, and created path all stay strictly inside the row.
+    rt.update(|s, tx| {
+        s.show_dialog = false;
+        s.jobs_ui.open(tx);
+        s.jobs_ui.toggle_details(1);
+    });
+    rt.frame(1.0 / 60.0);
+
+    let elements = rt.elements();
+    let list = find_el(&elements, "jobs-list");
+    let job_row = find_el(&elements, "jobs-row-1");
+    let name = find_el(&elements, "jobs-row-1-name");
+    let status = find_el(&elements, "jobs-row-1-status");
+    let row_meta = find_el(&elements, "jobs-row-1-meta");
+    let output = find_el(&elements, "jobs-row-1-output");
+    let created = find_el(&elements, "jobs-row-1-created");
+
+    let row_left = job_row.rect[0] + job_row.inset[0];
+    let row_right = job_row.rect[0] + job_row.rect[2] - job_row.inset[2];
+    assert!(job_row.clips, "jobs row must clip");
+    assert!(
+        job_row.rect[0] + job_row.rect[2] <= list.rect[0] + list.rect[2] + 0.5,
+        "jobs row {:?} escapes list {:?}",
+        job_row.rect,
+        list.rect
+    );
+    assert_text_inside(&name, row_left, status.rect[0], "jobs row name");
+    assert!(name.truncate && name.text_cut, "long job name must elide");
+    assert_text_inside(&row_meta, row_left, row_right, "jobs row meta");
+    assert!(
+        row_meta.truncate && row_meta.text_cut,
+        "long job meta must elide"
+    );
+    assert_text_inside(&output, row_left, row_right, "jobs row output");
+    assert_text_inside(&created, row_left, row_right, "jobs row created");
+}
+
+#[test]
+fn warning_and_notice_cards_wrap_info_without_eliding_or_overflowing() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        rune_kit::root(rune::col().w_full().h_full(), layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+    };
+    let mut tx = Tx::default();
+
+    // 1. Cancelling transfer shows the multi-sentence still_writing safety warning.
+    host.dock.start(1, copy(1), &mut tx);
+    host.dock.cancel(1, &mut tx);
+
+    // 2. Non-action EndKind::Notice card from close_as_notice.
+    host.dock.start(2, copy(2), &mut tx);
+    host.dock.close_as_notice(
+        2,
+        "Operation cancelled",
+        "3 items were already written to the destination before cancellation took effect.",
+        4.0,
+        &mut tx,
+    );
+
+    // 3. Non-cancellable drive-formatting safety warning.
+    let mut format_spec = OpSpec::new(
+        IconName::Shredder,
+        "Formatting drive",
+        "Do not unplug the drive until formatting finishes completely.",
+    );
+    format_spec.cancellable = false;
+    host.dock.start(3, format_spec, &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (1200.0, 760.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let elements = rt.elements();
+    for (id, label) in [
+        (1, "cancelling transfer warning"),
+        (2, "close_as_notice prose"),
+        (3, "non-cancellable drive format warning"),
+    ] {
+        let card = find_el(&elements, &format!("dock-card-{id}"));
+        let info = find_el(&elements, &format!("dock-card-{id}-info"));
+        let inner_left = card.rect[0] + card.inset[0];
+        let inner_right = card.rect[0] + card.rect[2] - card.inset[2];
+        assert!(
+            info.wrap && !info.truncate && !info.text_cut,
+            "{label}: safety/prose info must wrap cleanly instead of eliding (wrap={}, truncate={}, text_cut={})",
+            info.wrap,
+            info.truncate,
+            info.text_cut
+        );
+        assert_text_inside(&info, inner_left, inner_right, label);
+    }
+}
