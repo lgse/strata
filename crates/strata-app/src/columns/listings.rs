@@ -17,7 +17,7 @@ use strata_core::{model::Location, util::DateFormat};
 
 use crate::{
     details,
-    listing::{Column, Words},
+    listing::{Column, PendingName, Words},
     slots::Worn,
 };
 
@@ -69,6 +69,7 @@ pub(super) struct Listings {
     pub(super) columns: Vec<Column>,
     spinners: Vec<SpinnerDelay>,
     pub(super) worn: Rc<Worn>,
+    pub(super) pending_rename: Option<PendingName>,
     described: Words,
     /// A filter's results, and the column whose rows they replace.
     hits: Option<(usize, Column)>,
@@ -89,6 +90,7 @@ impl Listings {
             columns: Vec::new(),
             spinners: Vec::new(),
             worn,
+            pending_rename: None,
             described: Words::translated(),
             hits: None,
             hit_paths: HashMap::new(),
@@ -135,6 +137,16 @@ impl Listings {
         }
     }
 
+    pub(super) fn set_pending_rename(&mut self, pending: Option<PendingName>) {
+        self.pending_rename = pending.clone();
+        for column in &mut self.columns {
+            column.set_pending_rename(pending.clone());
+        }
+        if let Some((_, hits)) = &mut self.hits {
+            hits.set_pending_rename(pending);
+        }
+    }
+
     /// What column `depth` shows: a filter's results, or its folder's rows.
     pub(super) fn shown(&self, depth: usize) -> Option<&Column> {
         match &self.hits {
@@ -157,6 +169,7 @@ impl Listings {
     /// Shows `hits` in the place of column `depth`'s rows, or replaces the results shown there.
     pub(super) fn show_hits(&mut self, depth: usize, mut hits: Column) {
         hits.set_worn(&self.worn);
+        hits.set_pending_rename(self.pending_rename.clone());
         self.swaps = self.swaps.wrapping_add(1);
         self.hits = Some((depth, hits));
     }
@@ -288,9 +301,11 @@ impl ColumnSources for Listings {
     }
 
     fn tooltip(&self, depth: usize, index: usize) -> Option<Cow<'_, str>> {
-        let row = self.shown(depth)?.row_at(index)?;
+        let column = self.shown(depth)?;
+        let row = column.row_at(index)?;
         let date = details::modified_tooltip_date(row.facts())?;
-        details::entry_tooltip_text(row.name(), false, Some(&date)).map(Cow::Owned)
+        details::entry_tooltip_text(column.entry(index).shown_name(), false, Some(&date))
+            .map(Cow::Owned)
     }
 }
 

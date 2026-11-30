@@ -44,6 +44,6 @@ pub(super) fn content_width(
     let source = sources.source(depth);
     let rows = column.collection.visible_range();
     let names = (rows.start..rows.end.min(source.len()))
-        .map(|i| row_chrome + measure(source.entry(i).name, look.kit.ty.ui_compact));
+        .map(|i| row_chrome + measure(source.entry(i).shown_name(), look.kit.ty.ui_compact));
     names.fold(title, f32::max)
 }

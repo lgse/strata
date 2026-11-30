@@ -24,7 +24,7 @@ use crate::{
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving},
     list::dates::Dates,
-    listing::{Column, Edit, Load, Row},
+    listing::{Column, Edit, Load, PendingName, Row},
     slots::{Ids, Setup, Worn},
     surface::Surface,
 };
@@ -158,6 +158,10 @@ impl Columns {
 
     pub(crate) fn set_worn(&mut self, worn: &Rc<Worn>) {
         self.listings.set_worn(worn);
+    }
+
+    pub(crate) fn set_pending_rename(&mut self, pending: Option<PendingName>) {
+        self.listings.set_pending_rename(pending);
     }
 
     pub(crate) fn cancel_thumbnails(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
@@ -462,7 +466,10 @@ impl Columns {
         // The row of the column before it that this folder is: the open path.
         let from = depth.checked_sub(1).map(|_| self.ids.of(&location));
         let worn = self.listings.worn.clone();
-        let mut column = Column::new(location, show_hidden, from).with_worn(worn);
+        let pending = self.listings.pending_rename.clone();
+        let mut column = Column::new(location, show_hidden, from)
+            .with_worn(worn)
+            .with_pending_rename(pending);
         column.set_not_responding(not_responding);
         self.listings.columns.push(column);
         if depth == 0 {

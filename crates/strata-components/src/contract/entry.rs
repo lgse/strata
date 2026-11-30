@@ -113,8 +113,10 @@ impl From<EntryGlyph<'_>> for OwnedGlyph {
 pub struct Entry<'a> {
     /// The entry's id.
     pub id: EntryId,
-    /// The name the row shows.
+    /// The committed entry name, used as the row's accessible identity.
     pub name: &'a str,
+    /// Optional visual label override shown in place of [`Entry::name`] (for example while an inline rename settles).
+    pub display_name: Option<&'a str>,
     /// What the entry is.
     pub kind: EntryKind,
     /// The icon's catalog name: the output of the host's file-name-to-icon mapping.
@@ -133,11 +135,32 @@ impl<'a> Entry<'a> {
         Self {
             id,
             name,
+            display_name: None,
             kind,
             icon,
             thumbnail: None,
             glyph: None,
             color: None,
+        }
+    }
+
+    /// The same entry, drawing `name` visually while keeping [`Entry::name`] as its committed name.
+    pub const fn display_name(mut self, name: &'a str) -> Self {
+        self.display_name = Some(name);
+        self
+    }
+
+    /// The same entry, drawing `name` visually when `Some`.
+    pub const fn maybe_display_name(mut self, name: Option<&'a str>) -> Self {
+        self.display_name = name;
+        self
+    }
+
+    /// The label drawn on the row: [`Entry::display_name`] when set, otherwise [`Entry::name`].
+    pub const fn shown_name(&self) -> &'a str {
+        match self.display_name {
+            Some(name) => name,
+            None => self.name,
         }
     }
 

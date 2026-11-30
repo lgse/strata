@@ -78,7 +78,9 @@ fn tooltip_version_for(app: &App, row: Option<&Row>) -> u64 {
 }
 
 fn tooltip_text_for(row: Option<&Row>, rcx: &RowCx<'_>, truncated: bool) -> Option<String> {
-    details::entry_tooltip(rcx.entry.name, row.map(Row::facts), true, || truncated)
+    details::entry_tooltip(rcx.entry.shown_name(), row.map(Row::facts), true, || {
+        truncated
+    })
 }
 
 fn tooltip_version(app: &App, rcx: &RowCx<'_>) -> u64 {

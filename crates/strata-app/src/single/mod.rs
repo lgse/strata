@@ -721,13 +721,7 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
     let marks = if let Some(column) = pane::<V>(app).listing()
         && (highlight::has_find(app) || column.has_filter())
     {
-        let row = column.row_of(id);
-        highlight::listing_marks(
-            app,
-            row.map(crate::listing::Row::name),
-            column.filter(),
-            marks,
-        )
+        highlight::listing_marks(app, column.displayed_name_of(id), column.filter(), marks)
     } else {
         marks
     };

@@ -361,6 +361,13 @@ fn row_matches(show_hidden: bool, filter: Option<&RowFilter>, row: &Row) -> bool
     (show_hidden || !row.hidden) && filter.is_none_or(|filter| filter.matches(&row.name))
 }
 
+/// Optimistic display name for an entry whose plain inline rename was committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingName {
+    pub(crate) id: EntryId,
+    pub(crate) name: Rc<str>,
+}
+
 pub(crate) struct Column {
     location: Location,
     title: String,
@@ -389,6 +396,8 @@ pub(crate) struct Column {
     grouping: Option<ViewPreferences>,
     /// The window's saved item colours and icons, indexed by [`EntryId`].
     worn: Rc<Worn>,
+    /// Optimistic label override for an in-flight or awaiting-refresh plain rename.
+    pending_rename: Option<PendingName>,
 }
 
 impl Column {
@@ -413,6 +422,7 @@ impl Column {
             from,
             grouping: None,
             worn: Worn::empty(),
+            pending_rename: None,
         }
     }
 
@@ -423,6 +433,26 @@ impl Column {
 
     pub(crate) fn set_worn(&mut self, worn: &Rc<Worn>) {
         self.worn = worn.clone();
+    }
+
+    pub(crate) fn with_pending_rename(mut self, pending: Option<PendingName>) -> Self {
+        self.pending_rename = pending;
+        self
+    }
+
+    pub(crate) fn set_pending_rename(&mut self, pending: Option<PendingName>) {
+        if self.pending_rename == pending {
+            return;
+        }
+        let affects = |item: &Option<PendingName>| {
+            item.as_ref()
+                .is_some_and(|pending| self.position_of(pending.id).is_some())
+        };
+        let touched = affects(&self.pending_rename) || affects(&pending);
+        self.pending_rename = pending;
+        if touched {
+            self.version += 1;
+        }
     }
 
     /// The same column under its folder's new location.
@@ -727,6 +757,19 @@ impl Column {
             .and_then(|position| self.rows.get(position))
     }
 
+    /// The name rendered for entry `id`, honouring any optimistic pending rename.
+    pub(crate) fn displayed_name_of(&self, id: EntryId) -> Option<&str> {
+        let row = self.row_of(id)?;
+        Some(self.displayed_name(row))
+    }
+
+    fn displayed_name<'a>(&'a self, row: &'a Row) -> &'a str {
+        self.pending_rename
+            .as_ref()
+            .filter(|pending| pending.id == row.id)
+            .map_or(row.name.as_str(), |pending| pending.name.as_ref())
+    }
+
     /// The row shown at view index `index`, in O(1) without a hash lookup.
     pub(crate) fn row_at(&self, index: usize) -> Option<&Row> {
         self.rows.get(*self.shown.get(index)?)
@@ -768,6 +811,9 @@ impl Column {
         if let Some(from) = self.from {
             out.extend(std::iter::once(from));
         }
+        if let Some(pending) = &self.pending_rename {
+            out.extend(std::iter::once(pending.id));
+        }
     }
 
     /// The file type of the row shown at `index`.
@@ -806,9 +852,15 @@ impl EntrySource for Column {
 
     fn entry(&self, index: usize) -> Entry<'_> {
         let row = &self.rows[self.shown[index]];
+        let display_name = self
+            .pending_rename
+            .as_ref()
+            .filter(|pending| pending.id == row.id)
+            .map(|pending| pending.name.as_ref());
         let (color, glyph) = self.worn.get(row.id).unwrap_or((None, None));
         let has_glyph = glyph.is_some();
         let entry = Entry::new(row.id, &row.name, row.kind, row.icon)
+            .maybe_display_name(display_name)
             .maybe_color(color)
             .maybe_glyph(glyph);
         let allow_thumbnail = !has_glyph && (!row.rendered_model || self.worn.stl_thumbnails());

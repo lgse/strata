@@ -9,7 +9,7 @@ use super::host;
 use crate::{App, shell};
 
 /// How long the reveal waits for the listing (`RenameRevealContext::deadline`).
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How soon a poll looks again while the reveal waits.
 const AGAIN: Duration = Duration::from_millis(16);

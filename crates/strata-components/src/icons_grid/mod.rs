@@ -375,7 +375,7 @@ fn collection_with<S: 'static>(shared: &Rc<Shared<S>>, s: &S) -> Collection<S> {
             return Region::Gutter;
         }
         let entry = p.source.entry(index);
-        let cut = b.cut(&region_shared, s, entry.name);
+        let cut = b.cut(&region_shared, s, entry.shown_name());
         let details_w = region_shared
             .details
             .as_ref()

@@ -102,9 +102,10 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
             .shrink()
             .min_w(0.0)
     };
+    let shown_name = rcx.entry.shown_name();
     let spans = rcx.state.marks.name_matches.spans(rcx.look);
     let mut name = line(
-        rcx.entry.name.to_owned(),
+        shown_name.to_owned(),
         LABEL,
         kit.ty.ui_compact,
         kit.c.text_base,
@@ -113,16 +114,16 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
     let can_tip = !rcx.state.renaming
         && !rcx.state.marks.dragging
         && !rcx.state.marks.peek_anchor
-        && !rcx.entry.name.is_empty();
+        && !shown_name.is_empty();
     let date_tip = can_tip
         .then(|| {
             let row = app.filter.pane.hits()?.row_at(rcx.index)?;
             let date = details::modified_tooltip_date(row.facts())?;
-            details::entry_tooltip_text(rcx.entry.name, false, Some(&date))
+            details::entry_tooltip_text(shown_name, false, Some(&date))
         })
         .flatten();
     if can_tip && date_tip.is_none() {
-        name = name.help_when_truncated(rcx.entry.name.to_owned());
+        name = name.help_when_truncated(shown_name.to_owned());
     }
     let mut label = col().shrink().min_w(0.0).child(name);
     if let Some(path) = crate::filter::pane::path_of(app, rcx.entry.id) {

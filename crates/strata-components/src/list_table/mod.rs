@@ -355,7 +355,7 @@ impl<S: 'static> ListTable<S> {
                 if index >= parts.source.len() {
                     return crate::collection::element::Region::Gutter;
                 }
-                let name = parts.source.entry(index).name;
+                let name = parts.source.entry(index).shown_name();
                 rows::region(&region_resolved, parts.look, name, local)
             })
     }

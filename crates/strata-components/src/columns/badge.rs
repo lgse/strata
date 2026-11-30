@@ -102,7 +102,7 @@ fn shows_tooltip(rcx: &RowCx<'_>) -> bool {
     !rcx.state.renaming
         && !rcx.state.marks.dragging
         && !rcx.state.marks.peek_anchor
-        && !rcx.entry.name.is_empty()
+        && !rcx.entry.shown_name().is_empty()
 }
 
 /// Version of column `serial`'s hover tooltip for `rcx`.
@@ -152,7 +152,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let depth = depth_in(&p, serial);
             let tooltip = row_tooltip_in(&p, depth, rcx);
             let label = if tooltip.is_none() && shows_tooltip(rcx) {
-                label.help_when_truncated(rcx.entry.name.to_owned())
+                label.help_when_truncated(rcx.entry.shown_name().to_owned())
             } else {
                 label
             };

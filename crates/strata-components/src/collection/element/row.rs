@@ -460,6 +460,7 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
     let version = (
         (
             entry.name,
+            entry.display_name,
             entry.kind,
             entry.icon,
             entry.thumbnail,
@@ -722,7 +723,7 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
 fn default_label(rcx: &RowCx<'_>) -> El {
     let kit = &rcx.look.kit;
     let spans = rcx.state.marks.name_matches.spans(rcx.look);
-    text(rcx.entry.name.to_owned())
+    text(rcx.entry.shown_name().to_owned())
         .spans(spans)
         .key(LABEL)
         .a11y_hidden()
