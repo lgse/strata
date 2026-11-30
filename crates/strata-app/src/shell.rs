@@ -105,6 +105,10 @@ pub(crate) struct Window {
     themes: crate::theme::ThemeEngine,
     /// Whether the host allows motion (`Offscreen::without_animations` clears it).
     animations_allowed: bool,
+    /// Active desktop text-scaling factor baked into `App::look` and `ResponsiveLayout`.
+    text_scale: f32,
+    /// Latest sanitized `Cx::system_text_scale()` observed during `shell::view`.
+    seen_text_scale: Cell<f32>,
     /// System power-saver state (`gio::PowerProfileMonitor`).
     power_saver: bool,
     _power_monitor: Option<PowerMonitorGuard>,
@@ -481,6 +485,11 @@ pub(crate) fn transparency(app: &App) -> strata_desktop::settings::TransparencyP
     app.window.settings.transparency()
 }
 
+/// The active desktop text-scaling factor applied to this window's [`Look`].
+pub(crate) fn text_scale(app: &App) -> f32 {
+    app.window.text_scale
+}
+
 /// The window's saved item colours and icons, indexed by [`EntryId`].
 pub(crate) fn worn(app: &App) -> &Rc<Worn> {
     &app.window.worn
@@ -555,6 +564,19 @@ fn sync_backdrop_from_cx(app: &App, cx: &Cx<App>) {
             false
         });
     }
+}
+
+fn sync_text_scale_from_cx(app: &App, cx: &Cx<App>) {
+    let scale = crate::theme::sanitize_text_scale(cx.system_text_scale());
+    if app.window.seen_text_scale.get().to_bits() == scale.to_bits() {
+        return;
+    }
+    app.window.seen_text_scale.set(scale);
+    app.window
+        .events
+        .later()
+        .then(move |app: &mut App, tx: &mut Tx| preferences::set_text_scale_tx(app, scale, tx));
+    crate::host::queues::wake_pending();
 }
 
 fn thumbnail_store(saved: &strata_desktop::settings::Preferences) -> ThumbnailStore {
@@ -641,12 +663,14 @@ impl Window {
         let thumbnail_operations = crate::thumbnails::watch_operations(&events.later());
         let thumbnails = thumbnail_store(saved);
         let preview = settings.theme_preview();
+        let text_scale = crate::theme::initial_text_scale();
         let look = services.themes.build_look(
             saved,
             crate::theme::LookContext {
                 transparency: settings.transparency(),
                 animations_allowed: true,
                 window_active: true,
+                text_scale,
                 preview: preview.as_ref(),
             },
         );
@@ -684,6 +708,8 @@ impl Window {
             folder_views: first.folder_views,
             themes: services.themes,
             animations_allowed: true,
+            text_scale,
+            seen_text_scale: Cell::new(text_scale),
             power_saver: services.power_saver,
             _power_monitor: services.power_monitor,
             grab: grab::Grab::default(),

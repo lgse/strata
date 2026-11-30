@@ -13,7 +13,7 @@ use strata_kit::icons::IconName;
 
 use super::{
     close_guard, follow_look_tx, live_keys, modifiers, preferences, presence, shown_view, siblings,
-    sync_backdrop_from_cx, transparency, window_id,
+    sync_backdrop_from_cx, sync_text_scale_from_cx, transparency, window_id,
 };
 use crate::{
     App, buttons,
@@ -442,6 +442,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
     let chrome = WindowChrome::from_cx(frame.cx, app.window.active);
     app.window.chrome.set(chrome);
     sync_backdrop_from_cx(app, frame.cx);
+    sync_text_scale_from_cx(app, frame.cx);
     let placed = Placed::build(app, &chrome, frame);
     let bar = bar(app, &chrome, placed.location);
     let tab = col()

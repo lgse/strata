@@ -100,12 +100,43 @@ pub(crate) struct ThemeEngine {
     later: Later<App>,
 }
 
+/// Default desktop text-scaling factor when no desktop preference or preset is active.
+pub(crate) const DEFAULT_TEXT_SCALE: f32 = 1.0;
+const RUNE_TEXT_SCALE_MIN: f32 = 0.25;
+const RUNE_TEXT_SCALE_MAX: f32 = 5.0;
+
+/// Normalizes a desktop text-scaling factor, falling back to `1.0` for non-positive or non-finite values.
+pub(crate) fn sanitize_text_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        DEFAULT_TEXT_SCALE
+    }
+}
+
+/// Parses an optional `RUNE_TEXT_SCALE` preset with Rune's `0.25..=5.0` clamp so single-frame
+/// headless captures start at the right scale before the first `shell::view` run.
+pub(crate) fn parse_text_scale_preset(raw: &str) -> Option<f32> {
+    let parsed = raw.trim().parse::<f32>().ok()?;
+    (parsed.is_finite() && parsed > 0.0)
+        .then(|| parsed.clamp(RUNE_TEXT_SCALE_MIN, RUNE_TEXT_SCALE_MAX))
+}
+
+pub(crate) fn initial_text_scale() -> f32 {
+    std::env::var("RUNE_TEXT_SCALE")
+        .ok()
+        .as_deref()
+        .and_then(parse_text_scale_preset)
+        .unwrap_or(DEFAULT_TEXT_SCALE)
+}
+
 /// Live window state combined with saved preferences when resolving a [`Look`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LookContext<'a> {
     pub(crate) transparency: TransparencyPreferences,
     pub(crate) animations_allowed: bool,
     pub(crate) window_active: bool,
+    pub(crate) text_scale: f32,
     pub(crate) preview: Option<&'a Theme>,
 }
 
@@ -282,6 +313,7 @@ impl ThemeEngine {
             frame_density: crate::appearance::density::FRAME.saved(saved),
             content_density: crate::appearance::density::CONTENT.saved(saved),
             text_size,
+            text_scale: sanitize_text_scale(ctx.text_scale),
             font: saved.interface_font.clone(),
             element_glow: saved.element_glow,
             animations: self
