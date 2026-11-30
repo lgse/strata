@@ -33,6 +33,8 @@ pub struct RenameState {
     seen_shown: bool,
     /// A field menu the host opened holds the edit: the field's lost keyboard isn't a blur.
     hold: Hold,
+    /// A host-managed hold (such as Rune's in-window field menu) suppresses blur commits.
+    held: bool,
 }
 
 /// The field menu's hold on the edit ([`RenameState::menu_opened`]).
@@ -78,6 +80,7 @@ impl RenameState {
         self.seen_focus = false;
         self.seen_shown = false;
         self.hold = Hold::None;
+        self.held = false;
         out.changed = true;
         out
     }
@@ -196,12 +199,20 @@ impl RenameState {
                 Hold::Opened | Hold::Lost | Hold::None => Hold::None,
             };
         } else if self.seen_focus {
-            if self.hold == Hold::None {
+            if self.hold == Hold::None && !self.held {
                 return self.commit(By::Blur);
             }
-            self.hold = Hold::Lost;
+            if self.hold != Hold::None {
+                self.hold = Hold::Lost;
+            }
         }
         Polled::default()
+    }
+
+    /// Holds blur commits while `held` is true (for example, while Rune's in-window field menu
+    /// holds focus for the field).
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// The host opened a field menu for a `RenameIntent::FieldMenu`, one that takes the keyboard.
@@ -278,6 +289,7 @@ impl RenameState {
         self.seen_focus = false;
         self.seen_shown = false;
         self.hold = Hold::None;
+        self.held = false;
         self.edit = TextEdit::new("");
     }
 }

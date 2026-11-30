@@ -32,6 +32,7 @@ pub struct RenameEditor<S> {
     label: Option<LabelFn<S>>,
     focus_return: Option<String>,
     on_intent: Option<IntentFn<S>>,
+    field_menu: bool,
 }
 
 impl<S> Clone for RenameEditor<S> {
@@ -45,6 +46,7 @@ impl<S> Clone for RenameEditor<S> {
             label: self.label.clone(),
             focus_return: self.focus_return.clone(),
             on_intent: self.on_intent.clone(),
+            field_menu: self.field_menu,
         }
     }
 }
@@ -64,6 +66,7 @@ impl<S: 'static> RenameEditor<S> {
             label: None,
             focus_return: None,
             on_intent: None,
+            field_menu: true,
         }
     }
 
@@ -100,6 +103,13 @@ impl<S: 'static> RenameEditor<S> {
     /// Hears the editor's intents from its own input (keys, its menu press).
     pub fn on_intent(mut self, f: impl Fn(&mut S, RenameIntent, &mut Tx) + 'static) -> Self {
         self.on_intent = Some(Rc::new(f));
+        self
+    }
+
+    /// Whether secondary presses emit [`RenameIntent::FieldMenu`] instead of reaching Rune's
+    /// native field menu (`App::on_field_menu`). Enabled by default.
+    pub fn field_menu(mut self, emit: bool) -> Self {
+        self.field_menu = emit;
         self
     }
 
@@ -169,8 +179,10 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
                 }
             };
             (change_cfg.get_mut)(s).validated(answer);
-        })
-        .on_secondary_press(menu_press(cfg));
+        });
+    if cfg.field_menu {
+        field = field.on_secondary_press(menu_press(cfg));
+    }
     if let Some(message) = error {
         field = field.invalid(true).description(message.to_owned());
     }

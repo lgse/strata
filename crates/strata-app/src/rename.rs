@@ -178,6 +178,7 @@ pub(crate) fn editor(app: &App) -> RenameEditor<App> {
     )
     .validate(|app: &App, _, name| app.rename.error(name))
     .label(|app: &App, _| app.rename.label.clone())
+    .field_menu(false)
     .on_intent(heard);
     // The keyboard goes back to the view: a column takes none of its own.
     match shell::view_focus(app) {
@@ -427,6 +428,9 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     let Some(view) = host(app) else {
         return false;
     };
+    app.rename
+        .state
+        .hold(crate::menus::field_menu_open(app, tx));
     let polled = (view.editing.tick)(app);
     for intent in polled.intents {
         heard(app, intent, tx);
