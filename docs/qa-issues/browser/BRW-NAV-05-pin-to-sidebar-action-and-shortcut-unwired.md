@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-05
 title: "Pinning folders via context menu (\"Pin to sidebar\") and default-keymap `p` shortcut is completely unwired"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -65,3 +65,11 @@ Both the `"Pin to sidebar"` folder context-menu entry and the default-keymap `p`
 2. In the action handler, ignore files, Trash, already-pinned folders, and standard places; otherwise update `gtk-3.0/bookmarks` via a shared helper that displays `"Unable to update pinned folders"` on I/O failure (coordinated with `BRW-NAV-15`).
 3. Gate `menus.rs:833` on `app.sidebar.pin_state(&entry.location)` so `"Pin to sidebar"` is hidden when unavailable/already pinned (or matches `main`'s pin/unpin behavior per `lgse/strata#457`).
 4. Add offscreen tests covering both context-menu `"Pin to sidebar"` and default-keymap `p`, plus already-pinned/standard/Trash exclusion.
+
+## Resolution
+
+- Registered `Action::new("pin", ...)` on `Sidebar` (`crates/strata-app/src/sidebar/pin.rs`), bound to `PIN` at `Stage::ItemNavigation` in `Map::Default` (plain `p` requires file-list focus and Type to search off) and at `Stage::DirectCommands` in `Map::Tenxer` for rebound 10xer keys.
+- Merged bookmark additions through `bookmarks::update` so concurrent/multi-window pins are preserved and broadcast to all open sidebars, presenting the `"Unable to update pinned folders"` error dialog on save failure.
+- Added `PIN` to `chooser::keys::NOT_IN_CHOOSER` and declined `"pin"` in chooser mode.
+- Gated `"Pin to sidebar"` in `crates/strata-app/src/menus.rs` so it is hidden for files, Trash, and `recent:///` locations, and enabled only when `app.sidebar.pin_state(&entry.location) == PinState::Available`.
+- Added unit and offscreen behavioral tests in `crates/strata-app/src/menus/tests.rs` and `crates/strata-app/src/sidebar/pin/tests.rs`.
