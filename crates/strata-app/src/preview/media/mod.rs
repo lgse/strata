@@ -282,6 +282,15 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let now = tx.clock();
     let frame = media.stream.receive(session, events, now);
     media.show(frame, now);
+    if media.stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION) {
+        let entry = media.entry.clone();
+        if super::load::handle_held_for_operation(app, &entry, tx) {
+            return true;
+        }
+    }
+    let Some(media) = shown(app, viewer) else {
+        return true;
+    };
     let _ = media.sync_error();
     if media.family.is_some() && !media.stream.has_video() {
         media.maybe_start_peaks(later, tx);
@@ -553,6 +562,15 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     };
     let frame = media.stream.advance(clock, tx);
     media.show(frame, clock);
+    if media.stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION) {
+        let entry = media.entry.clone();
+        if super::load::handle_held_for_operation(app, &entry, tx) {
+            return true;
+        }
+    }
+    let Viewer::Media(media) = &mut app.preview.viewer else {
+        return true;
+    };
     let error_changed = media.sync_error();
     media.feed_spectrum();
     let changed = media.state.tick(&media.stream, clock, tx) | error_changed;

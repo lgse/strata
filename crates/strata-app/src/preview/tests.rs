@@ -20,6 +20,7 @@ const MODULE: &str = "preview::tests";
 mod chooser;
 mod document_media_colors;
 mod follow;
+mod held_operation;
 mod media;
 mod model;
 mod pdf;

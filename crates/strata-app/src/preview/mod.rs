@@ -80,7 +80,7 @@ pub(crate) struct Preview {
     pending_focus: Option<(FileEntry, Option<usize>)>,
     click_opening: Option<ClickOpening>,
     focus_timer: Rc<RefCell<Option<glib::SourceId>>>,
-    released_from: Option<Option<usize>>,
+    released_from: Option<Released>,
     operations: Option<file_activity::Subscription>,
     last_split_width: Option<f32>,
     last_content_width: Option<f32>,
@@ -89,6 +89,18 @@ pub(crate) struct Preview {
     media_checks: media::Checks,
     /// A step between media files, until the file it moved to shows (`media::Stepped`).
     stepped: Option<media::Stepped>,
+}
+
+/// A preview load paused while a file operation holds a release fence.
+#[derive(Clone, Debug)]
+pub(super) enum Released {
+    /// Preview target was cleared by `Notice::Releasing`; reload the cursor entry at this depth.
+    Depth(Option<usize>),
+    /// Preview load for `entry` was refused with `HELD_FOR_OPERATION`; reload if still targeted.
+    Entry {
+        entry: Box<FileEntry>,
+        depth: Option<usize>,
+    },
 }
 
 /// The folder a click in Columns is opening, at `depth`, until its column has loaded.
@@ -294,6 +306,7 @@ impl Part for Preview {
         let pending = app.preview.pending_focus.take();
         session::cancel_focus_timer(app);
         app.preview.loader.focus_archive_on_ready = false;
+        app.preview.loader.reset_held_retry();
         app.preview.loader.cancel();
         app.preview.raw.clear();
         app.preview.media_checks.stop();
@@ -955,20 +968,28 @@ fn remote_unsupported(content: &PreviewContent, native_name: &std::ffi::OsStr) -
             && !strata_fs::services::supports_remote_video(native_name))
 }
 
-fn ensure_operations_watch(app: &mut App) {
+pub(super) fn ensure_operations_watch(app: &mut App) {
     if app.preview.operations.is_some() {
         return;
     }
-    let later = app.preview.loader.later.clone();
-    let subscription = file_activity::observe(move |notice| match notice {
-        Notice::Releasing(roots) => {
-            let roots = roots.to_vec();
-            later.then(move |app: &mut App, tx: &mut Tx| release_for_operation(app, &roots, tx));
+    let weak = app.preview.loader.later.downgrade();
+    let subscription = file_activity::observe(move |notice| {
+        let Some(later) = weak.upgrade() else {
+            return;
+        };
+        match notice {
+            Notice::Releasing(roots) => {
+                let roots = roots.to_vec();
+                later
+                    .then(move |app: &mut App, tx: &mut Tx| release_for_operation(app, &roots, tx));
+                crate::host::queues::wake_pending();
+            }
+            Notice::Lifted(_) => {
+                later.then(resume_after_operation);
+                crate::host::queues::wake_pending();
+            }
+            Notice::Ended(_) => {}
         }
-        Notice::Lifted(_) => {
-            later.then(resume_after_operation);
-        }
-        Notice::Ended(_) => {}
     });
     app.preview.operations = Some(subscription);
 }
@@ -984,14 +1005,25 @@ fn release_for_operation(app: &mut App, roots: &[std::path::PathBuf], tx: &mut T
     }
     let depth = app.preview.current_depth;
     session::clear_target(app, tx);
-    app.preview.released_from = Some(depth);
+    app.preview.released_from = Some(Released::Depth(depth));
     true
 }
 
 fn resume_after_operation(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(depth) = app.preview.released_from else {
+    let Some(released) = app.preview.released_from.clone() else {
         return false;
     };
+    match released {
+        Released::Depth(depth) => resume_released_depth(app, depth, tx),
+        Released::Entry { entry, depth } => resume_released_entry(app, *entry, depth, tx),
+    }
+}
+
+fn resume_released_depth(app: &mut App, depth: Option<usize>, tx: &mut Tx) -> bool {
+    if !app.preview.enabled {
+        app.preview.released_from = None;
+        return false;
+    }
     let depth = depth.or_else(|| app.browser.active_depth());
     let entry = depth
         .and_then(|d| app.browser.cursor_entry(d))
@@ -1004,9 +1036,42 @@ fn resume_after_operation(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     app.preview.released_from = None;
-    if let Some(entry) = entry.filter(|_| app.preview.enabled) {
+    if let Some(entry) = entry {
         session::show_after_focus_change(app, entry, depth, tx);
+        tx.wake_after(std::time::Duration::ZERO);
         return true;
     }
     false
+}
+
+fn resume_released_entry(
+    app: &mut App,
+    entry: FileEntry,
+    depth: Option<usize>,
+    tx: &mut Tx,
+) -> bool {
+    let still_target = app.preview.enabled
+        && app
+            .preview
+            .current
+            .as_ref()
+            .is_some_and(|current| current.location == entry.location);
+    if !still_target {
+        app.preview.released_from = None;
+        return false;
+    }
+    if entry
+        .local_thumbnail_path()
+        .is_some_and(file_activity::is_changing)
+    {
+        return false;
+    }
+    app.preview.released_from = None;
+    if app.preview.drawer.is_open() {
+        load::reload_keeping_view(app, entry);
+    } else {
+        session::show(app, entry, depth, tx);
+    }
+    tx.wake_after(std::time::Duration::ZERO);
+    true
 }

@@ -15,8 +15,9 @@ use strata_components::{
     viewers::archive::PromptState,
 };
 use strata_core::{
+    file_activity,
     i18n::{file_size, tr},
-    model::FileEntry,
+    model::{FileEntry, Location},
     util::modified_date,
 };
 use strata_desktop::settings::{
@@ -53,6 +54,9 @@ use crate::{
 pub(super) const TEXT_BYTE_LIMIT: usize = 1024 * 1024;
 const PREVIEW_SPINNER_DELAY: Duration = Duration::from_millis(120);
 pub(super) const DEFAULT_MEDIA_EDGE: i32 = 520;
+/// Maximum consecutive immediate retries when `HELD_FOR_OPERATION` arrives after
+/// `file_activity::is_releasing()` has already returned to `false`.
+const MAX_HELD_RETRIES: u8 = 3;
 
 thread_local! {
     static HIGHLIGHTER: RefCell<Option<Highlighter>> = const { RefCell::new(None) };
@@ -123,6 +127,7 @@ pub(super) struct Loader {
     pub(super) defer_on_resume: bool,
     pub(super) focus_archive_on_ready: bool,
     pub(super) focus_archive_request: Option<PreviewRequestId>,
+    held_retry: Option<(Location, u8)>,
 }
 
 impl Loader {
@@ -148,6 +153,7 @@ impl Loader {
             defer_on_resume: false,
             focus_archive_on_ready: false,
             focus_archive_request: None,
+            held_retry: None,
         }
     }
 
@@ -185,6 +191,23 @@ impl Loader {
 
     pub(super) fn take_focus_archive(&mut self, expected: PreviewRequestId) -> bool {
         self.focus_archive_request.take() == Some(expected)
+    }
+
+    pub(super) fn reset_held_retry(&mut self) {
+        self.held_retry = None;
+    }
+
+    fn next_held_retry(&mut self, location: &Location) -> bool {
+        let attempts = match &self.held_retry {
+            Some((previous, count)) if previous == location => *count,
+            _ => 0,
+        };
+        if attempts >= MAX_HELD_RETRIES {
+            self.held_retry = None;
+            return false;
+        }
+        self.held_retry = Some((location.clone(), attempts + 1));
+        true
     }
 
     pub(super) fn sync_theme(&mut self, look: &Look) {
@@ -267,6 +290,7 @@ fn icon_for(entry: &FileEntry) -> IconName {
 }
 
 pub(super) fn start(app: &mut App, entry: FileEntry) {
+    app.preview.loader.reset_held_retry();
     let render_document = shell::preferences(app).render_documents_by_default;
     app.preview.document_view = if render_document {
         DocumentView::Rendered
@@ -277,16 +301,24 @@ pub(super) fn start(app: &mut App, entry: FileEntry) {
 }
 
 pub(super) fn start_with_password(app: &mut App, entry: FileEntry, password: SecretString) {
+    app.preview.loader.reset_held_retry();
     let render_document = shell::preferences(app).render_documents_by_default;
     start_request(app, entry, render_document, Some(password));
 }
 
 pub(super) fn reload_rendered(app: &mut App, entry: FileEntry) {
+    app.preview.loader.reset_held_retry();
     app.preview.document_view = DocumentView::Rendered;
     start_request(app, entry, true, None);
 }
 
 pub(super) fn reload_keeping_view(app: &mut App, entry: FileEntry) {
+    app.preview.loader.reset_held_retry();
+    let render_document = app.preview.document_view == DocumentView::Rendered;
+    start_request(app, entry, render_document, None);
+}
+
+fn reload_keeping_view_retry(app: &mut App, entry: FileEntry) {
     let render_document = app.preview.document_view == DocumentView::Rendered;
     start_request(app, entry, render_document, None);
 }
@@ -297,6 +329,8 @@ fn start_request(
     render_document: bool,
     archive_password: Option<SecretString>,
 ) {
+    super::ensure_operations_watch(app);
+    app.preview.released_from = None;
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, &entry, None);
     let later = app.preview.loader.later.clone();
@@ -386,6 +420,7 @@ pub(super) fn on_event(
         PreviewEvent::Ready(loaded) => {
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
+            app.preview.loader.reset_held_retry();
             render_ready(app, loaded, tx);
             super::wake_if_focus_handoff(app, tx);
             true
@@ -393,6 +428,7 @@ pub(super) fn on_event(
         PreviewEvent::NeedsPassword { entry, .. } => {
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
+            app.preview.loader.reset_held_retry();
             render_password_prompt(app, (expected, &entry), None, tx);
             super::wake_if_focus_handoff(app, tx);
             true
@@ -432,12 +468,48 @@ fn render_password_prompt(
     app.preview.viewer = Viewer::ArchivePrompt(prompt);
 }
 
+pub(super) fn handle_held_for_operation(app: &mut App, entry: &FileEntry, tx: &mut Tx) -> bool {
+    if !app.preview.enabled {
+        return false;
+    }
+    if !file_activity::is_releasing() {
+        if !app.preview.loader.next_held_retry(&entry.location) {
+            return false;
+        }
+        app.preview.viewer.stop();
+        app.preview.viewer = Viewer::Empty;
+        reload_keeping_view_retry(app, entry.clone());
+        tx.wake_after(Duration::ZERO);
+        return true;
+    }
+    super::ensure_operations_watch(app);
+    app.preview.loader.reset_held_retry();
+    app.preview.viewer.stop();
+    app.preview.viewer = Viewer::Empty;
+    app.preview.released_from = Some(super::Released::Entry {
+        entry: Box::new(entry.clone()),
+        depth: app.preview.current_depth,
+    });
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
 fn render_failed(
     app: &mut App,
     (expected, entry): (PreviewRequestId, &FileEntry),
     message: &str,
     tx: &mut Tx,
 ) {
+    if message == file_activity::HELD_FOR_OPERATION {
+        let focus_archive = app.preview.loader.take_focus_archive(expected);
+        if focus_archive {
+            app.preview.loader.focus_archive_on_ready = true;
+        }
+        if handle_held_for_operation(app, entry, tx) {
+            return;
+        }
+        app.preview.loader.focus_archive_on_ready = false;
+    }
     if message == INCORRECT_ARCHIVE_PASSWORD {
         render_password_prompt(app, (expected, entry), Some(tr(message)), tx);
         return;
