@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-12
 title: "Open Appearance popover density sliders do not sync live when another window changes density"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -49,3 +49,9 @@ In `main`, changing **Frame** or **Content** density in Window B immediately upd
 
 - Call `crate::appearance::density::FRAME.follow_saved(app)` and `crate::appearance::density::CONTENT.follow_saved(app)` inside `crates/strata-app/src/shell/preferences.rs:follow_another_window` (or inside `follow_look_tx` / `follow_look` so any programmatic preference change keeps open sliders in sync).
 - Add a two-window regression test in `crates/strata-app/src/appearance/tests/density.rs` with the Appearance popover open in both windows, verifying Window A's slider state updates live when Window B changes density.
+
+## Resolution
+
+- Added drag-aware `density::follow_saved(app)` syncing both `FRAME` and `CONTENT` `SliderState` values from saved preferences while skipping any slider with an active pointer drag.
+- Wired `crate::appearance::density::follow_saved(app)` into `shell::preferences::follow_look`, `shell::preferences::follow_look_tx` (used by `follow_another_window`), and `appearance::popover::follow` (to reconcile after a zero-move drag release).
+- Added two-window regression tests in `crates/strata-app/src/appearance/tests/density.rs` covering live cross-window sync of slider values, value labels, and snap-button highlights as well as active-drag protection.

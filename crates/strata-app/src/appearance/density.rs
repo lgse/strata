@@ -52,7 +52,7 @@ pub(crate) const CONTENT: Density = Density {
     state_mut: |app| &mut app.appearance.density.content,
 };
 
-/// The sliders' state, which the popover sets from the saved values each time it opens.
+/// The sliders' state, kept aligned with saved density preferences.
 pub(crate) struct Sliders {
     frame: SliderState,
     content: SliderState,
@@ -103,10 +103,16 @@ impl Density {
         SliderState::new(f64::from(px), range)
     }
 
-    /// The slider shows the saved value.
-    pub(super) fn follow_saved(&self, app: &mut App) {
-        let px = self.saved(shell::preferences(app));
-        (self.state_mut)(app).set_value(f64::from(px));
+    /// Syncs the slider to the saved value unless a pointer drag is active.
+    /// Returns `true` when the slider's value changed.
+    pub(crate) fn follow_saved(&self, app: &mut App) -> bool {
+        let target = f64::from(self.saved(shell::preferences(app)));
+        let state = (self.state_mut)(app);
+        if state.dragging() || state.value() == target {
+            return false;
+        }
+        state.set_value(target);
+        true
     }
 
     /// Saves `px` when it is not what is saved, and has the look follow it.
@@ -183,6 +189,11 @@ impl Density {
             .child(heading)
             .child(slider)
     }
+}
+
+/// Syncs both density sliders to saved preferences unless actively dragged.
+pub(crate) fn follow_saved(app: &mut App) -> bool {
+    FRAME.follow_saved(app) | CONTENT.follow_saved(app)
 }
 
 pub(super) fn sliders(app: &App) -> El {
