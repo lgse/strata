@@ -514,3 +514,269 @@ fn truncated_listing_warning_shows_in_all_views_survives_switches_and_clears_on_
         },
     );
 }
+
+fn focused_key(host: &mut Offscreen) -> Option<String> {
+    let mut key = None;
+    host.runtime()
+        .update(|_: &mut crate::App, tx| key = tx.focused().map(str::to_owned));
+    idle(host);
+    key
+}
+
+fn focus_visible(host: &mut Offscreen) -> bool {
+    let mut visible = false;
+    host.runtime()
+        .update(|_: &mut crate::App, tx| visible = tx.focus_visible());
+    idle(host);
+    visible
+}
+
+fn send_plain(host: &mut Offscreen, key: Key) {
+    send_key(
+        host,
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+}
+
+fn right_click(host: &mut Offscreen, key: &str) {
+    idle(host);
+    let (x, y) = centre(host, key);
+    host.runtime().pointer_move(x, y);
+    host.runtime().secondary_down(x, y);
+    host.runtime().secondary_up(x, y);
+    idle(host);
+}
+
+fn open_history_with_shift_f10(host: &mut Offscreen, back_button: &str, view: &str) {
+    host.runtime().update({
+        let key = back_button.to_owned();
+        move |_: &mut crate::App, tx| tx.focus(key, true)
+    });
+    idle(host);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Function(10),
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        },
+    );
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+        "{view}: Shift+F10 on Back opened back-history menu"
+    );
+    idle(host);
+}
+
+fn assert_backspace_dismisses(
+    host: &mut Offscreen,
+    view: &str,
+    current: &Location,
+    back_button: &str,
+) {
+    open_history_with_shift_f10(host, back_button, view);
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-0"),
+        "{view}: menu opens focused on the most recent history item"
+    );
+
+    // Ctrl+Backspace must not dismiss the menu.
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Backspace,
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        },
+    );
+    idle(host);
+    assert!(
+        host.app().pane_header.menu.is_open(),
+        "{view}: Ctrl+Backspace must leave the back-history menu open"
+    );
+
+    // Plain Backspace dismisses the menu without navigating Back or Up and returns focus.
+    send_plain(host, Key::Backspace);
+    assert!(
+        !host.app().pane_header.menu.is_open(),
+        "{view}: Backspace closed the back-history menu"
+    );
+    assert_eq!(
+        host.app().browser().active_location().as_ref(),
+        Some(current),
+        "{view}: Backspace dismissal must not navigate Back or Up"
+    );
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some(back_button),
+        "{view}: Backspace dismissal returns focus to the Back button"
+    );
+}
+
+fn assert_pointer_opened_vim_and_shift_backspace(
+    host: &mut Offscreen,
+    view: &'static str,
+    current: &Location,
+    back_button: &str,
+) {
+    host.runtime()
+        .update(move |_: &mut crate::App, tx| tx.focus(view, true));
+    idle(host);
+    right_click(host, back_button);
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+        "{view}: right-click on Back opened back-history menu"
+    );
+    idle(host);
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-0")
+    );
+    assert!(
+        !focus_visible(host),
+        "{view}: pointer-opened menu hides focus highlight until keyboard navigation"
+    );
+
+    // First `j` reveals keyboard highlight on item 0 (matching Down); second `j` advances.
+    send_plain(host, Key::Text("j".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-0"),
+        "{view}: first j after right-click highlights item 0 like Down"
+    );
+    assert!(
+        focus_visible(host),
+        "{view}: first j after right-click makes keyboard focus highlight visible"
+    );
+    send_plain(host, Key::Text("j".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-1"),
+        "{view}: second j after right-click advances to item 1"
+    );
+    send_plain(host, Key::Text("k".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-0"),
+        "{view}: k moves back to item 0"
+    );
+
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Backspace,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        },
+    );
+    idle(host);
+    assert!(
+        !host.app().pane_header.menu.is_open(),
+        "{view}: Shift+Backspace closed the back-history menu"
+    );
+    assert_eq!(
+        host.app().browser().active_location().as_ref(),
+        Some(current),
+        "{view}: Shift+Backspace dismissal must not navigate"
+    );
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some(view),
+        "{view}: Shift+Backspace dismissal returns focus to the listing"
+    );
+}
+
+fn assert_keyboard_opened_vim_and_return(
+    host: &mut Offscreen,
+    view: &str,
+    back_button: &str,
+    expected_target: &Location,
+) {
+    open_history_with_shift_f10(host, back_button, view);
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-0")
+    );
+
+    send_plain(host, Key::Text("j".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-1"),
+        "{view}: j moves focus down to entry 1"
+    );
+    send_plain(host, Key::Text("h".into()));
+    send_plain(host, Key::Text("l".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-1"),
+        "{view}: h and l leave focus on the current history item"
+    );
+    send_plain(host, Key::Text("j".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-2"),
+        "{view}: second j moves focus down to entry 2"
+    );
+    send_plain(host, Key::Text("k".into()));
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("pane-history-item-back-1"),
+        "{view}: k moves focus back up to entry 1"
+    );
+
+    send_plain(host, Key::Enter);
+    assert!(
+        !host.app().pane_header.menu.is_open(),
+        "{view}: Return closed the back-history menu"
+    );
+    shows(host, expected_target, "Return on j/k-focused history entry");
+}
+
+#[test]
+fn back_history_menu_supports_vim_focus_keys_and_backspace_dismiss() {
+    let name = "back_history_menu_supports_vim_focus_keys_and_backspace_dismiss";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let folder = fixture();
+        let root = Location::local(folder.path());
+        let archive = Location::local(folder.path().join("archive"));
+        let documents = Location::local(folder.path().join("documents"));
+        let pictures = Location::local(folder.path().join("pictures"));
+
+        for (view, switch_cmd) in [("list", "view-list"), ("icons", "view-icons")] {
+            run_command(&mut host, switch_cmd);
+            let back_button = format!("{view}-back");
+
+            // Build a 3-entry back history: root -> archive -> documents -> pictures.
+            // Most recent first in Back history: [documents (0), archive (1), root (2)].
+            for (loc, label) in [
+                (&root, "root"),
+                (&archive, "archive"),
+                (&documents, "documents"),
+                (&pictures, "pictures"),
+            ] {
+                host.app().open(loc.clone());
+                shows(&mut host, loc, label);
+            }
+            assert!(
+                host.app().browser().back_locations().len() >= 3,
+                "{view}: expected at least 3 back-history entries, got {:?}",
+                host.app().browser().back_locations()
+            );
+
+            assert_backspace_dismisses(&mut host, view, &pictures, &back_button);
+            assert_pointer_opened_vim_and_shift_backspace(&mut host, view, &pictures, &back_button);
+            assert_keyboard_opened_vim_and_return(&mut host, view, &back_button, &archive);
+        }
+    });
+}

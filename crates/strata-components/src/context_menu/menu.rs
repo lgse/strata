@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use rune::{El, Tx, el};
+use rune::{El, KeyEvent, Tx, el};
 use strata_kit::look::Look;
 
 use super::state::{ContextMenuState, MenuIntent, MenuTarget};
-use super::view::{MIN_WIDTH, Render, width_with_min};
+use super::view::{KeyHook, MIN_WIDTH, Render, width_with_min};
 
 type Emit<S> = Rc<dyn Fn(&mut S, MenuIntent, &mut Tx)>;
 type Dismissed<S> = Rc<dyn Fn(&mut S, MenuTarget, &mut Tx)>;
@@ -18,6 +18,7 @@ pub struct ContextMenu<S> {
     name: String,
     min_width: f32,
     keeps_text_selection: bool,
+    before_keys: Option<KeyHook<S>>,
     emit: Option<Emit<S>>,
     dismissed: Option<Dismissed<S>>,
 }
@@ -35,6 +36,7 @@ impl<S: 'static> ContextMenu<S> {
             name: String::new(),
             min_width: MIN_WIDTH,
             keeps_text_selection: false,
+            before_keys: None,
             emit: None,
             dismissed: None,
         }
@@ -53,6 +55,12 @@ impl<S: 'static> ContextMenu<S> {
 
     pub fn keeps_text_selection(mut self, on: bool) -> Self {
         self.keeps_text_selection = on;
+        self
+    }
+
+    /// Runs before the menu's own key handler; returning `true` consumes the key.
+    pub fn before_keys(mut self, f: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static) -> Self {
+        self.before_keys = Some(Rc::new(f));
         self
     }
 
@@ -96,6 +104,7 @@ impl<S: 'static> ContextMenu<S> {
             keeps_text_selection: self.keeps_text_selection,
             scroll_bars,
             look,
+            before_keys: self.before_keys,
             on_select: Rc::new(move |s: &mut S, path: &[usize], tx: &mut Tx| {
                 let st = get_mut(s);
                 let action = st
