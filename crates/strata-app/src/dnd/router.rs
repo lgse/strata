@@ -379,12 +379,12 @@ impl Wiring {
             drag.seq
         };
         let me = self.clone();
-        tx.element_at_with(
+        tx.elements_at_with(
             at[0],
             at[1],
             Pick::new().transparent(true),
-            move |app: &mut App, picked: Option<Picked>, tx: &mut Tx| {
-                let path = picked.as_ref().map(Picked::path);
+            move |app: &mut App, picked: Vec<Picked>, tx: &mut Tx| {
+                let path = strata_platform::dnd::top_target(&picked).map(Picked::path);
                 me.landed(app, Hit { serial: seq, path }, tx);
             },
         );
@@ -464,12 +464,12 @@ impl Wiring {
             drag.id
         };
         let me = self.clone();
-        tx.element_at_with(
+        tx.elements_at_with(
             at[0],
             at[1],
             Pick::new().transparent(true),
-            move |app: &mut App, picked: Option<Picked>, tx: &mut Tx| {
-                let path = picked.as_ref().map(Picked::path);
+            move |app: &mut App, picked: Vec<Picked>, tx: &mut Tx| {
+                let path = strata_platform::dnd::top_target(&picked).map(Picked::path);
                 me.complete_drop(app, Hit { serial: id, path }, tx);
             },
         );

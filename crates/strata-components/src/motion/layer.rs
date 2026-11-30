@@ -20,6 +20,8 @@ type GhostFn<S> = Rc<dyn Fn(&S, u64, &Look) -> El>;
 pub struct MotionLayer<S> {
     get: Rc<dyn Fn(&S) -> &Effects>,
     ghost: Option<GhostFn<S>>,
+    bounds_key: Option<String>,
+    window_size: Option<[f32; 2]>,
 }
 
 impl<S: 'static> MotionLayer<S> {
@@ -28,6 +30,8 @@ impl<S: 'static> MotionLayer<S> {
         Self {
             get: Rc::new(get),
             ghost: None,
+            bounds_key: None,
+            window_size: None,
         }
     }
 
@@ -36,19 +40,33 @@ impl<S: 'static> MotionLayer<S> {
         self
     }
 
-    /// The layer, for state `s`.
-    pub fn build(&self, s: &S, look: &Look, cx: &mut Cx<S>) -> El {
+    /// Reads the window bounds from `key` (for example `"kit-root"`) so an effect has
+    /// non-empty bounds on the first frame the layer mounts.
+    pub fn bounds_of(mut self, key: impl Into<String>) -> Self {
+        self.bounds_key = Some(key.into());
+        self
+    }
+
+    /// Fallback window size in points when neither [`Self::bounds_of`] nor the layer itself
+    /// has a layout size yet.
+    pub fn window_size(mut self, size: [f32; 2]) -> Self {
+        self.window_size = Some(size);
+        self
+    }
+
+    /// The layer, for state `s`, or `None` while no effect is playing.
+    pub fn build(&self, s: &S, look: &Look, cx: &mut Cx<S>) -> Option<El> {
         let fx = (self.get)(s);
-        let root = el()
-            .key(LAYER)
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .animated_changes()
-            .inert()
-            .a11y_hidden();
         if !fx.playing() {
-            return root;
+            return None;
         }
-        let [w, h] = cx.layout_size(LAYER).unwrap_or([0.0, 0.0]);
+        let [w, h] = self
+            .bounds_key
+            .as_deref()
+            .and_then(|k| cx.layout_size(k))
+            .or(self.window_size)
+            .or_else(|| cx.layout_size(LAYER))
+            .unwrap_or([0.0, 0.0]);
         let window = [0.0, 0.0, w, h];
         let reduced = cx.is_reduced_motion();
         let mut out = Drawn::default();
@@ -60,7 +78,15 @@ impl<S: 'static> MotionLayer<S> {
             let ghost = self.ghost.as_ref().map(|g| (g.clone(), s));
             out.extend(dissolve_view(d, ghost, look, cx, window, reduced));
         }
-        root.children(out)
+        Some(
+            el().key(LAYER)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .transition(Transition::none())
+                .animated_changes()
+                .inert()
+                .a11y_hidden()
+                .children(out),
+        )
     }
 }
 

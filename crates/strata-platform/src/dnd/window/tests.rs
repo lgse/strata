@@ -9,7 +9,7 @@ use rune::{Cx, El, Env, Mods, Runtime, Tx, col, el};
 use super::super::api::{Actions, DragAction, DropData, DropOffer, DropTarget, Hover};
 use super::super::hub::{self, InEvent, InPort, Job, Poster, Routed};
 use super::super::session::Landing;
-use super::{Dnd, InDrag};
+use super::{Dnd, InDrag, pass_through};
 use crate::transfer::ReadError;
 
 pub(crate) struct TestDrop {
@@ -796,4 +796,146 @@ fn incoming_drag_state_tracks_enter_peek_leave_and_drop() {
     route_peek_in(&mut rt, InEvent::Drop);
     assert!(!rt.state.dnd.has_incoming_drag());
     assert!(rt.state.dnd.incoming_offer().is_none());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayKind {
+    PassThrough,
+    Opaque,
+}
+
+struct OverlayState {
+    dnd: Dnd<OverlayState>,
+    overlay: OverlayKind,
+    hovers: Vec<Hover>,
+    drops: usize,
+}
+
+fn overlay_view(s: &OverlayState, _: &mut Cx<OverlayState>) -> El {
+    let target = DropTarget::new(|s: &mut OverlayState, _, _| s.drops += 1)
+        .on_hover(|s: &mut OverlayState, hover, _, _| s.hovers.push(hover));
+    let mut root =
+        col()
+            .w_full()
+            .h_full()
+            .child(s.dnd.drop_target(el().size(200.0, 120.0), "folder", target));
+    match s.overlay {
+        OverlayKind::PassThrough => {
+            let layer = el()
+                .key("motion-overlay")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .child(
+                    el().key("motion-fragment")
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+                );
+            root = root.child(pass_through(layer));
+        }
+        OverlayKind::Opaque => {
+            root = root.child(el().key("modal-overlay").pin(
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
+            ));
+        }
+    }
+    root
+}
+
+fn route_overlay_in(rt: &mut Runtime<OverlayState>, ev: InEvent) {
+    let cell = std::cell::Cell::new(Some(ev));
+    rt.update_if(move |s, tx| {
+        if let Some(ev) = cell.take() {
+            s.dnd.clone().route_for_test(Routed::In(ev), s, tx);
+        }
+        true
+    });
+    rt.frame(0.0);
+}
+
+#[test]
+fn pass_through_overlay_lets_drop_hit_testing_reach_target_while_opaque_overlay_blocks_it() {
+    let jobs: JobLog = Arc::default();
+    let sink = jobs.clone();
+    let st = OverlayState {
+        dnd: Dnd::new(),
+        overlay: OverlayKind::PassThrough,
+        hovers: Vec::new(),
+        drops: 0,
+    };
+    st.dnd.set_poster_for_test(Arc::new(move |job| {
+        sink.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(job);
+    }));
+    let mut rt = Runtime::new(st, overlay_view, (240.0, 160.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("folder").expect("folder zone");
+
+    // 1. A full-window pass_through overlay (including nested fragments) must not occlude drops.
+    let (port, statuses) = MockPort::new(false);
+    route_overlay_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(x),
+            y: f64::from(y),
+            mods: None,
+        },
+    );
+    assert_eq!(
+        last_status(&statuses),
+        Some((Some("text/uri-list".to_owned()), Some(DragAction::Copy))),
+        "pass_through overlay must not block drop-target hit-testing"
+    );
+    assert_eq!(
+        rt.state.hovers.last(),
+        Some(&Hover::Accepting(DragAction::Copy))
+    );
+    route_overlay_in(&mut rt, InEvent::Drop);
+    for job in std::mem::take(&mut *jobs.lock().unwrap_or_else(PoisonError::into_inner)) {
+        let cell = std::cell::Cell::new(Some(job));
+        rt.update_if(move |s, tx| match cell.take() {
+            Some(job) => s.dnd.clone().run_job_for_test(job, s, tx),
+            None => false,
+        });
+        rt.frame(0.0);
+    }
+    assert_eq!(
+        rt.state.drops, 1,
+        "drop delivered beneath pass_through layer"
+    );
+
+    // 2. A non-pass-through overlay (e.g. modal backdrop) covering the same point still blocks it.
+    rt.update(|s, _| s.overlay = OverlayKind::Opaque);
+    rt.frame(0.0);
+    assert!(
+        rt.find("modal-overlay").is_some(),
+        "opaque overlay mounted above drop target"
+    );
+    let (port, statuses) = MockPort::new(false);
+    route_overlay_in(
+        &mut rt,
+        InEvent::Enter {
+            port,
+            mimes: vec!["text/uri-list".to_owned()],
+            actions: Actions::COPY | Actions::MOVE,
+            x: f64::from(x),
+            y: f64::from(y),
+            mods: None,
+        },
+    );
+    assert_eq!(
+        last_status(&statuses),
+        Some((None, None)),
+        "opaque overlay without pass_through must still block drop targets underneath"
+    );
+    route_overlay_in(&mut rt, InEvent::Drop);
+    assert_eq!(
+        rt.state.drops, 1,
+        "no drop delivered beneath opaque overlay"
+    );
 }

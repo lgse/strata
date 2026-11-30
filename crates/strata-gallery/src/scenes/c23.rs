@@ -475,6 +475,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
         .child(collection().build(g));
     let layer = MotionLayer::new(|g: &Gallery| &g.c23.fx)
         .ghost(ghost)
+        .bounds_of("c23-page")
         .build(g, look, cx);
     col()
         .key("c23-page")
@@ -489,7 +490,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
                 .child(sidebar)
                 .child(files),
         )
-        .child(layer)
+        .children(layer)
 }
 
 pub fn on_key(_g: &mut Gallery, _key: &KeyEvent, _tx: &mut Tx) -> bool {

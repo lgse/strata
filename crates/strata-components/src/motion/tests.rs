@@ -146,15 +146,16 @@ fn view(s: &Host, cx: &mut Cx<Host>) -> El {
         .h(s.list_h)
         .clip_soft(0.0)
         .children(s.rows.iter().map(|&i| row_el(s, i)));
-    let mut layer = MotionLayer::new(|s: &Host| &s.fx);
+    let mut layer = MotionLayer::new(|s: &Host| &s.fx).bounds_of("stage");
     if s.ghost {
         layer = layer.ghost(ghost);
     }
     row()
+        .key("stage")
         .size(W, H)
         .child(side)
         .child(list)
-        .child(layer.build(s, &s.look, cx))
+        .children(layer.build(s, &s.look, cx))
 }
 
 fn poll(s: &mut Host, t: f64, tx: &mut rune::Tx) -> bool {

@@ -1430,3 +1430,135 @@ fn non_springable_targets_and_refused_external_offers_do_not_spring_open() {
         },
     );
 }
+
+#[test]
+fn dnd_hit_testing_succeeds_at_rest_and_while_motion_layer_is_playing() {
+    hosted(
+        MODULE,
+        "dnd_hit_testing_succeeds_at_rest_and_while_motion_layer_is_playing",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            std::fs::write(root.join("at-rest.txt"), "move at rest").expect("write at-rest");
+            std::fs::write(root.join("ephemeral.txt"), "gone soon").expect("write ephemeral");
+            open_listed(&mut host, root);
+
+            // 1. At rest, `c23-motion` is not mounted and in-window DnD resolves targets normally.
+            assert!(
+                !host.elements().iter().any(|el| {
+                    !el.exiting && el.key.as_deref() == Some(strata_components::motion::LAYER)
+                }),
+                "motion layer must not be mounted at rest"
+            );
+            let from = label_centre(&mut host, "at-rest.txt");
+            let dest = label_centre(&mut host, "documents");
+            drag_steps(&mut host, from, dest, true);
+            wait_path(&mut host, &root.join("documents/at-rest.txt"), true);
+            wait_path(&mut host, &root.join("at-rest.txt"), false);
+
+            // 2. Start a permanent-delete dissolve so `c23-motion` IS actively mounted over the window.
+            let ephemeral = Location::local(root.join("ephemeral.txt"));
+            let held =
+                std::rc::Rc::new(strata_fs::test_support::operations::HeldOperations::default());
+            host.app().browser().set_operation_provider(held.clone());
+            host.runtime().update({
+                let ephemeral = ephemeral.clone();
+                move |app, tx| {
+                    let id = shell::id_of(app, &ephemeral);
+                    let view = shell::shown_view(app).expect("shown view");
+                    (view.rows.select_only)(app, (0, id), tx);
+                    if let Some(focus) = shell::view_focus(app).map(str::to_owned) {
+                        tx.focus(focus, true);
+                    }
+                }
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Delete,
+                    mods: Mods {
+                        shift: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.elements().iter().any(|el| {
+                        !el.exiting
+                            && el
+                                .key
+                                .as_deref()
+                                .is_some_and(|k| k.starts_with("delete-confirm-"))
+                    })
+                }),
+                "delete confirmation dialog opened"
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            host.runtime().frame(1.0 / 60.0);
+            host.runtime().frame(1.0 / 60.0);
+            let req_id = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("permanent delete started");
+            held.emit(
+                req_id,
+                strata_fs::services::OperationEvent::Deleted {
+                    request_id: req_id,
+                    locations: vec![ephemeral],
+                },
+            );
+            host.runtime().frame(1.0 / 60.0);
+            host.runtime().frame(1.0 / 60.0);
+            assert!(
+                host.app().motion.is_dissolving(),
+                "dissolve animation is active"
+            );
+            assert!(
+                host.elements().iter().any(|el| {
+                    !el.exiting && el.key.as_deref() == Some(strata_components::motion::LAYER)
+                }),
+                "c23-motion is mounted while animation plays"
+            );
+
+            // Restore the local operation provider so the DnD move executes on disk while the
+            // dissolve remains active on `c23-motion`.
+            host.app()
+                .browser()
+                .set_operation_provider(std::rc::Rc::new(
+                    strata_fs::adapters::LocalOperationProvider,
+                ));
+
+            let from = label_centre(&mut host, "todo.txt");
+            let dest = label_centre(&mut host, "archive");
+            host.runtime().pointer_move(from.0, from.1);
+            host.runtime().frame(1.0 / 60.0);
+            host.runtime().pointer_down(from.0, from.1);
+            host.runtime().frame(1.0 / 60.0);
+            for step in 1..=6 {
+                let t = step as f32 / 6.0;
+                let x = from.0 + (dest.0 - from.0) * t;
+                let y = from.1 + (dest.1 - from.1) * t;
+                host.runtime().pointer_move(x, y);
+                host.runtime().frame(1.0 / 60.0);
+            }
+            assert!(
+                host.app().motion.is_dissolving(),
+                "motion layer is still actively playing during drag and drop"
+            );
+            host.runtime().pointer_up(dest.0, dest.1);
+            host.runtime().frame(1.0 / 60.0);
+
+            wait_path(&mut host, &root.join("archive/todo.txt"), true);
+            wait_path(&mut host, &root.join("todo.txt"), false);
+        },
+    );
+}
