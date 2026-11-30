@@ -461,8 +461,12 @@ fn start_dialog_install(app: &mut App, tx: &mut Tx) {
 
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = sync_channel_eligibility(app);
-    changed |= poll_active(&mut app.settings_dialog.updates.dialog);
+    let (active_changed, installed) = poll_active(&mut app.settings_dialog.updates.dialog);
+    changed |= active_changed;
     changed |= poll_draining(&mut app.settings_dialog.updates.dialog);
+    if installed {
+        restart_after_install(app, tx);
+    }
     if app.settings_dialog.updates.dialog.is_polling() {
         tx.wake_after(POLL_INTERVAL);
     }
@@ -475,22 +479,23 @@ fn poll_draining(state: &mut UpdateDialogState) -> bool {
     state.draining.len() != before
 }
 
-fn poll_active(state: &mut UpdateDialogState) -> bool {
+fn poll_active(state: &mut UpdateDialogState) -> (bool, bool) {
     let mut changed = false;
     loop {
         let next = match state.active.as_ref().map(|active| &active.phase) {
             Some(DialogPhase::Downloading { receiver, .. })
             | Some(DialogPhase::Finalizing { receiver, .. }) => receiver.try_recv(),
-            _ => return changed,
+            _ => return (changed, false),
         };
         match next {
             Ok(event) => {
                 changed = true;
+                let installed = matches!(event, UpdateInstall::Installed);
                 if apply_event(state, event) {
-                    return true;
+                    return (true, installed);
                 }
             }
-            Err(TryRecvError::Empty) => return changed,
+            Err(TryRecvError::Empty) => return (changed, false),
             Err(TryRecvError::Disconnected) => {
                 if let Some(active) = state.active.as_mut() {
                     let fraction = current_fraction(&active.phase);
@@ -499,7 +504,7 @@ fn poll_active(state: &mut UpdateDialogState) -> bool {
                         fraction,
                     };
                 }
-                return true;
+                return (true, false);
             }
         }
     }

@@ -73,13 +73,7 @@ pub(super) fn close_window_for_restart(app: &mut App, tx: &mut Tx) {
     tx.close_window();
 }
 
-/// Checks close guards across every open window before arming the relaunch waiter and
-/// closing all windows cleanly. Returns `true` when the restart started.
-pub(crate) fn restart_application(
-    app: &mut App,
-    tx: &mut Tx,
-    spawn_relaunch: impl FnOnce() -> bool,
-) -> bool {
+fn try_begin_restart(app: &mut App) -> bool {
     if let Some(refusal) = close_guard::application_refusal(app) {
         close_guard::tell(app, refusal);
         tracing::debug!(
@@ -89,11 +83,18 @@ pub(crate) fn restart_application(
         );
         return false;
     }
-    if !siblings::begin_restart() {
-        return false;
-    }
-    if !spawn_relaunch() {
+    siblings::begin_restart()
+}
+
+fn complete_restart(app: &mut App, tx: &mut Tx) -> bool {
+    if let Some(refusal) = close_guard::application_refusal(app) {
         siblings::cancel_restart();
+        close_guard::tell(app, refusal);
+        tracing::debug!(
+            ?refusal,
+            window = window_id(app),
+            "application restart was refused after waiter started"
+        );
         return false;
     }
     siblings::close_other_windows(window_id(app));
@@ -103,6 +104,83 @@ pub(crate) fn restart_application(
     }
     tx.quit();
     tracing::debug!(window = window_id(app), "application restart started");
+    true
+}
+
+/// Checks close guards across every open window before arming the relaunch waiter and
+/// closing all windows cleanly. Returns `true` when the restart started.
+#[cfg(test)]
+pub(crate) fn restart_application(
+    app: &mut App,
+    tx: &mut Tx,
+    spawn_relaunch: impl FnOnce() -> bool,
+) -> bool {
+    if !try_begin_restart(app) {
+        return false;
+    }
+    if !spawn_relaunch() {
+        siblings::cancel_restart();
+        return false;
+    }
+    complete_restart(app, tx)
+}
+
+struct WaiterGuard {
+    child: Option<std::process::Child>,
+}
+
+impl WaiterGuard {
+    fn disarm(&mut self) {
+        self.child = None;
+    }
+}
+
+impl Drop for WaiterGuard {
+    fn drop(&mut self) {
+        if let Some(mut waiter) = self.child.take() {
+            siblings::cancel_restart();
+            gio::spawn_blocking(move || {
+                let _ = waiter.kill();
+                let _ = waiter.wait();
+            });
+        }
+    }
+}
+
+/// Checks close guards across every open window, spawns the relaunch waiter off the UI
+/// thread, re-verifies close guards, and closes all windows cleanly. Kills and reaps the
+/// waiter if a close guard activates before shutdown or the requesting window closes first.
+pub(crate) fn restart_application_async(
+    app: &mut App,
+    start_waiter: impl FnOnce() -> Option<std::process::Child> + Send + 'static,
+) -> bool {
+    if !try_begin_restart(app) {
+        return false;
+    }
+    let weak_later = siblings::window_later(app).downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let started = gio::spawn_blocking(start_waiter).await;
+        let Ok(Some(waiter)) = started else {
+            siblings::cancel_restart();
+            return;
+        };
+        let mut guard = WaiterGuard {
+            child: Some(waiter),
+        };
+        let Some(later) = weak_later.upgrade() else {
+            return;
+        };
+        later.then(move |app: &mut App, tx: &mut Tx| {
+            if complete_restart(app, tx) {
+                guard.disarm();
+                false
+            } else {
+                drop(guard);
+                true
+            }
+        });
+        crate::host::queues::wake_pending();
+    });
     true
 }
 

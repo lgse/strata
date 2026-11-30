@@ -32,10 +32,10 @@ mod siblings;
 pub(crate) mod tabs;
 mod thumbnail_budget;
 
-#[cfg(test)]
-pub(crate) use chrome::header_commands;
-pub(crate) use chrome::{Face, close_window, header_last, restart_application, view};
+pub(crate) use chrome::{Face, close_window, header_last, restart_application_async, view};
 use chrome::{Labels, close_window_for_restart};
+#[cfg(test)]
+pub(crate) use chrome::{header_commands, restart_application};
 pub(crate) use held::{held_modifiers, modifiers};
 #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 pub(crate) use preferences::set_system_dark;

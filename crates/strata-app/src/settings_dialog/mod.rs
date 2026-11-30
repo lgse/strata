@@ -58,7 +58,8 @@ mod updates;
 pub(crate) use notice::deliver as deliver_save_notice;
 pub(crate) use updates::{
     AvailableUpdate, available_update, register_window as register_updates_window,
-    schedule_startup_check as schedule_startup_update_check, shutdown as shutdown_updates,
+    schedule_rollback_cleanup, schedule_startup_check as schedule_startup_update_check,
+    shutdown as shutdown_updates,
 };
 
 pub(crate) fn sync_update_preferences(app: &mut App) {
@@ -1207,57 +1208,9 @@ fn build_page_content(ctx: PageCtx<'_>, page: PageId, menu_layer: &mut Vec<El>) 
 
 pub(super) fn restart_process(app: &mut App, tx: &mut Tx) {
     #[cfg(test)]
-    let hook = app.settings_dialog.restart_hook.clone();
-    shell::restart_application(app, tx, move || {
-        #[cfg(test)]
-        if let Some(hook) = hook {
-            return hook();
-        }
-        #[cfg(not(test))]
-        {
-            spawn_relaunch_after_exit()
-        }
-        #[cfg(test)]
-        {
-            true
-        }
-    });
-}
-
-#[cfg(not(test))]
-fn spawn_relaunch_after_exit() -> bool {
-    use std::{
-        os::unix::process::CommandExt,
-        process::{Command, Stdio},
-    };
-    let exe = match strata_desktop::services::installed_executable()
-        .or_else(|_| std::env::current_exe())
-    {
-        Ok(exe) => exe,
-        Err(error) => {
-            tracing::warn!(%error, "could not resolve executable path for restart");
-            return false;
-        }
-    };
-    let pid = std::process::id().to_string();
-    match Command::new("/bin/sh")
-        .args([
-            "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$2\"",
-            "strata-restart",
-        ])
-        .arg(pid)
-        .arg(exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    {
-        Ok(_) => true,
-        Err(error) => {
-            tracing::warn!(%error, "could not spawn restart relaunch waiter");
-            false
-        }
+    if let Some(hook) = app.settings_dialog.restart_hook.clone() {
+        shell::restart_application(app, tx, move || hook());
+        return;
     }
+    updates::restart::restart(app, tx);
 }

@@ -8,6 +8,7 @@ mod install;
 mod messages;
 mod release_notes;
 mod release_picker;
+pub(in crate::settings_dialog) mod restart;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -33,6 +34,7 @@ pub(crate) use coordinator::{
     AvailableUpdate, available_update, register_window, schedule_startup_check, shutdown,
 };
 pub(in crate::settings_dialog) use release_picker::close_open_popover as close_release_picker;
+pub(crate) use restart::schedule_rollback_cleanup;
 pub(in crate::settings_dialog) use view::build;
 
 use crate::{App, settings_dialog::close_settings, shell};
@@ -391,13 +393,12 @@ pub(super) fn poll_background(app: &mut App, tx: &mut Tx) -> bool {
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = sync_observed_preferences(app);
     changed |= sync_from_coordinator(app);
-    let state = &mut app.settings_dialog.updates;
-    changed |= match &mut state.phase {
-        UpdatePhase::Checking { .. } => poll_check(state),
-        UpdatePhase::Installing { .. } => poll_install(state),
+    changed |= match &app.settings_dialog.updates.phase {
+        UpdatePhase::Checking { .. } => poll_check(&mut app.settings_dialog.updates),
+        UpdatePhase::Installing { .. } => poll_install(app, tx),
         _ => false,
     };
-    changed |= poll_current_notes(state);
+    changed |= poll_current_notes(&mut app.settings_dialog.updates);
     changed |= release_picker::poll(app, tx);
     changed |= dialog::poll(app, tx);
     changed |= sync_from_coordinator(app);
@@ -551,29 +552,37 @@ fn poll_check(state: &mut UpdatesState) -> bool {
     }
 }
 
-fn poll_install(state: &mut UpdatesState) -> bool {
+fn poll_install(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
+    let mut installed = false;
     loop {
+        let state = &mut app.settings_dialog.updates;
         let next = {
             let UpdatePhase::Installing { receiver, .. } = &state.phase else {
-                return changed;
+                break;
             };
             receiver.try_recv()
         };
         match next {
             Ok(event) => {
                 changed = true;
+                installed = matches!(event, UpdateInstall::Installed);
                 if apply_install_event(state, event) {
-                    return true;
+                    break;
                 }
             }
-            Err(TryRecvError::Empty) => return changed,
+            Err(TryRecvError::Empty) => break,
             Err(TryRecvError::Disconnected) => {
                 state.phase = UpdatePhase::InstallFailed { message: None };
-                return true;
+                changed = true;
+                break;
             }
         }
     }
+    if installed {
+        restart_after_install(app, tx);
+    }
+    changed
 }
 
 /// Returns `true` if `event` transitioned `state` into a terminal phase.
