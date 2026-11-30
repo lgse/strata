@@ -188,7 +188,9 @@ fn action_row(ctx: PageCtx<'_>, action: &Rc<ActionHandle>) -> El {
             text(summary(action))
                 .font(kit.ty.small)
                 .color(c.text_muted)
-                .wrap(),
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere(),
         );
     let glyph = icon(
         action_icon_glyph(look, action.definition.icon.as_deref()),
@@ -412,16 +414,19 @@ fn problem_row(look: &Look, failure: &ActionLoadFailure) -> El {
         error = failure.error.user_message()
     )
     .into_owned();
-    row()
+    col()
         .key(format!("settings-action-problem-{}", failure.directory))
         .w_full()
+        .min_w(0.0)
         .px(18.0)
         .py(14.0)
         .child(
             text(line)
                 .font(look.kit.ty.ui_medium)
                 .color(look.kit.c.danger.fg)
-                .wrap(),
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere(),
         )
 }
 

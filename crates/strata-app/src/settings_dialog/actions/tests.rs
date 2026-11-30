@@ -1638,3 +1638,182 @@ fn dirty_or_saving_action_editor_blocks_backdrop_click() {
         },
     );
 }
+
+fn rect_of(node: &Value) -> Option<[f32; 4]> {
+    let b = &node["bounds"];
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    Some([
+        b[0].as_f64()? as f32,
+        b[1].as_f64()? as f32,
+        b[2].as_f64()? as f32,
+        b[3].as_f64()? as f32,
+    ])
+}
+
+fn assert_problem_wraps_inside_card(
+    tree: &Value,
+    key: &str,
+    viewport_w: f32,
+    single_line_h: f32,
+) -> f32 {
+    let row = find_by_key(tree, key).expect("problem row");
+    let card = rect_of(row).expect("problem row bounds");
+    let labels = view::all(row, &|n| n["role"] == "label");
+    assert_eq!(labels.len(), 1, "{key} renders a single problem label");
+    let label = rect_of(labels[0]).expect("problem label bounds");
+    assert!(
+        card[0] + card[2] <= viewport_w + 0.5,
+        "{key} card {card:?} exceeds viewport width {viewport_w}"
+    );
+    assert!(
+        label[0] >= card[0] - 0.5 && label[0] + label[2] <= card[0] + card[2] + 0.5,
+        "{key} label {label:?} overflows card {card:?} at width {viewport_w}"
+    );
+    assert!(
+        label[3] > single_line_h + 4.0,
+        "{key} label height {} did not wrap past single-line height {single_line_h} at width {viewport_w}",
+        label[3]
+    );
+    label[3]
+}
+
+fn assert_action_summary_wraps_inside_row(
+    tree: &Value,
+    id: &str,
+    viewport_w: f32,
+    single_line_h: f32,
+) -> f32 {
+    let row = find_by_key(tree, &format!("settings-action-row-{id}")).expect("action row");
+    let card = rect_of(row).expect("action row bounds");
+    let switch = node_bounds(tree, &format!("settings-action-enabled-{id}")).expect("switch");
+    assert!(
+        card[0] + card[2] <= viewport_w + 0.5,
+        "action card {card:?} exceeds viewport width {viewport_w}"
+    );
+    let labels = view::all(row, &|n| n["role"] == "label");
+    assert_eq!(labels.len(), 2, "action row renders title and summary");
+    for label_node in &labels {
+        let label = rect_of(label_node).expect("action label bounds");
+        assert!(
+            label[0] >= card[0] - 0.5 && label[0] + label[2] <= switch[0] + 0.5,
+            "action label {label:?} overflows switch {switch:?} / card {card:?} at width {viewport_w}"
+        );
+    }
+    let summary_h = rect_of(labels[1]).expect("summary bounds")[3];
+    assert!(
+        summary_h > single_line_h + 4.0,
+        "action summary height {summary_h} did not wrap past {single_line_h} at width {viewport_w}"
+    );
+    summary_h
+}
+
+#[test]
+fn problem_and_action_rows_wrap_long_messages_and_tokens_inside_card_bounds() {
+    hosted(
+        MODULE,
+        "problem_and_action_rows_wrap_long_messages_and_tokens_inside_card_bounds",
+        |mut host| {
+            let actions_dir = config_directory().join("actions");
+
+            let write_raw = |dir: &str, contents: &str| {
+                let path = actions_dir.join(dir);
+                fs::create_dir_all(&path).expect("action dir");
+                fs::write(path.join("action.toml"), contents).expect("action manifest");
+            };
+
+            // Short baseline problem and action rows (1 line each at 1200x760).
+            write_raw(
+                "short-err",
+                "schema_version = 99\nid = \"short-err\"\nname = \"Short\"\n[when]\n[run]\nruntime = \"command\"\nprogram = \"echo\"\n",
+            );
+            write_sample_action(&actions_dir, "short-ok", "Short Action", true);
+
+            // Long multi-word TOML parse error reproducing QA2-INT-DSK-04.
+            write_raw(
+                "missing-tool",
+                "schema_version = 1\nid = \"missing-tool\"\nname = \"Missing Tool\"\nkinds = [\"file\"]\n[run]\nruntime = \"command\"\nprogram = \"echo\"\n",
+            );
+
+            // Long unbroken token in both directory name and TOML unknown field.
+            let unbroken_slug = format!("unbroken{}", "a".repeat(120));
+            write_raw(
+                &unbroken_slug,
+                &format!(
+                    "schema_version = 1\nid = \"unbroken\"\nname = \"Unbroken\"\n{} = 1\n[run]\nruntime = \"command\"\nprogram = \"echo\"\n",
+                    "b".repeat(120)
+                ),
+            );
+
+            // Valid action whose unavailable executable name is a long unbroken token.
+            let long_bin = format!("missingtool{}", "x".repeat(140));
+            write_raw(
+                "unavail-path",
+                &format!(
+                    "schema_version = 1\nid = \"unavail-path\"\nname = \"Unavailable Path Action\"\nenabled = true\nmenu = \"submenu\"\n[when]\n[run]\nruntime = \"command\"\nprogram = \"{long_bin}\"\n"
+                ),
+            );
+
+            open_actions(&mut host);
+            let unbroken_key = format!("settings-action-problem-{unbroken_slug}");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    let tree = h.tree();
+                    find_by_key(&tree, "settings-action-problem-short-err").is_some()
+                        && find_by_key(&tree, "settings-action-problem-missing-tool").is_some()
+                        && find_by_key(&tree, &unbroken_key).is_some()
+                        && find_by_key(&tree, "settings-action-row-short-ok").is_some()
+                        && find_by_key(&tree, "settings-action-row-unavail-path").is_some()
+                }),
+                "all action and problem rows load"
+            );
+
+            let mut unbroken_heights = Vec::new();
+            let mut summary_heights = Vec::new();
+            for (width, height) in [(1200.0, 760.0), (500.0, 680.0)] {
+                resize_window(&mut host, (width, height));
+                let tree = host.tree();
+                let short_problem_h = rect_of(
+                    view::all(
+                        find_by_key(&tree, "settings-action-problem-short-err").expect("short"),
+                        &|n| n["role"] == "label",
+                    )[0],
+                )
+                .expect("short problem bounds")[3];
+                let short_summary_h = rect_of(
+                    view::all(
+                        find_by_key(&tree, "settings-action-row-short-ok").expect("short ok"),
+                        &|n| n["role"] == "label",
+                    )[1],
+                )
+                .expect("short summary bounds")[3];
+
+                assert_problem_wraps_inside_card(
+                    &tree,
+                    "settings-action-problem-missing-tool",
+                    width,
+                    short_problem_h,
+                );
+                unbroken_heights.push(assert_problem_wraps_inside_card(
+                    &tree,
+                    &unbroken_key,
+                    width,
+                    short_problem_h,
+                ));
+                summary_heights.push(assert_action_summary_wraps_inside_row(
+                    &tree,
+                    "unavail-path",
+                    width,
+                    short_summary_h,
+                ));
+            }
+            assert!(
+                unbroken_heights[1] > unbroken_heights[0] + 4.0,
+                "narrowing viewport wraps unbroken problem token onto additional lines: {unbroken_heights:?}"
+            );
+            assert!(
+                summary_heights[1] > summary_heights[0] + 4.0,
+                "narrowing viewport wraps unbroken summary token onto additional lines: {summary_heights:?}"
+            );
+        },
+    );
+}
