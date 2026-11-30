@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-08
 title: "Long-press on Back button does not cancel when pointer drags off the button"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -61,3 +61,8 @@ Holding the primary mouse button down on the Back button, dragging the pointer w
 
 1. In `crates/strata-app/src/pane_header/mod.rs:201`, replace `Phase::Move => {}` with a threshold check (e.g., `if drag.dx.hypot(drag.dy) > DRAG_THRESHOLD { header.held = None; }`, using the standard 8 px drag slop).
 2. Add an offscreen test in `crates/strata-app/src/pane_header/tests.rs` pressing Back, moving >8 px away before `history::HOLD`, advancing the clock past `history::HOLD`, and asserting `app.pane_header.menu` remains closed.
+
+## Resolution
+
+- Updated `pane_header::held` in `crates/strata-app/src/pane_header/mod.rs` to clear `header.held` on `Phase::Move` whenever straight-line pointer displacement (`drag.dx.hypot(drag.dy)`) exceeds `rune::drag_out::DRAG_THRESHOLD` (8 pt on Linux).
+- Added offscreen regression tests in `crates/strata-app/src/pane_header/tests.rs` verifying that dragging past the threshold (both far off Back and diagonally just past the threshold, including returning onto Back without a fresh press) cancels the Back hold menu, while small micro-jitter within the threshold still opens the back-history menu after `history::HOLD`.

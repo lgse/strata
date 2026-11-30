@@ -131,6 +131,114 @@ fn each_button_goes_where_gtks_does_and_a_held_back_leaves_the_next_click_alone(
 }
 
 #[test]
+fn back_long_press_cancels_when_pointer_drags_past_threshold() {
+    let name = "back_long_press_cancels_when_pointer_drags_past_threshold";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let folder = fixture();
+        let root = Location::local(folder.path());
+        let documents = Location::local(folder.path().join("documents"));
+        host.app().open(documents.clone());
+        shows(&mut host, &documents, "opening documents");
+        click(&mut host, "list-up");
+        shows(&mut host, &root, "Parent folder");
+
+        let (x, y) = centre(&mut host, "list-back");
+        let hold = super::history::HOLD;
+        // 0.75 * threshold stays below threshold per axis while its diagonal exceeds it (~1.06x).
+        let diagonal_past = rune::drag_out::DRAG_THRESHOLD * 0.75;
+
+        for (label, dx, dy, return_to_button) in [
+            ("far drag off Back", 80.0_f32, 80.0_f32, true),
+            (
+                "diagonal drag past threshold",
+                diagonal_past,
+                diagonal_past,
+                false,
+            ),
+        ] {
+            host.runtime().pointer_move(x, y);
+            host.runtime().pointer_down(x, y);
+            host.step_virtual(0.0);
+            host.step_virtual(hold * 0.5);
+            assert!(
+                !host.app().pane_header.menu.is_open(),
+                "{label}: menu must not open before hold duration"
+            );
+
+            host.runtime().pointer_move(x + dx, y + dy);
+            host.step_virtual(0.0);
+            host.step_virtual(hold + 0.1);
+            assert!(
+                !host.app().pane_header.menu.is_open(),
+                "{label}: dragging past threshold must cancel the Back hold menu"
+            );
+
+            if return_to_button {
+                host.runtime().pointer_move(x, y);
+                host.step_virtual(0.0);
+                host.step_virtual(hold + 0.1);
+                assert!(
+                    !host.app().pane_header.menu.is_open(),
+                    "{label}: returning onto Back without a fresh press must not restart hold"
+                );
+            }
+
+            host.runtime().pointer_move(x + 80.0, y + 80.0);
+            host.runtime().pointer_up(x + 80.0, y + 80.0);
+            idle(&mut host);
+            assert!(!host.app().pane_header.menu.is_open());
+            shows(&mut host, &root, label);
+        }
+    });
+}
+
+#[test]
+fn back_long_press_survives_micro_jitter_within_drag_threshold() {
+    let name = "back_long_press_survives_micro_jitter_within_drag_threshold";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let folder = fixture();
+        let root = Location::local(folder.path());
+        let documents = Location::local(folder.path().join("documents"));
+        host.app().open(documents.clone());
+        shows(&mut host, &documents, "opening documents");
+        click(&mut host, "list-up");
+        shows(&mut host, &root, "Parent folder");
+
+        let (x, y) = centre(&mut host, "list-back");
+        let hold = super::history::HOLD;
+        // Diagonal travel is ~0.71 * threshold, staying within drag slop.
+        let jitter = rune::drag_out::DRAG_THRESHOLD * 0.5;
+
+        host.runtime().pointer_move(x, y);
+        host.runtime().pointer_down(x, y);
+        host.step_virtual(0.0);
+        host.runtime().pointer_move(x + jitter, y + jitter);
+        host.step_virtual(0.0);
+        host.step_virtual(hold * 0.5);
+        assert!(
+            !host.app().pane_header.menu.is_open(),
+            "menu must wait for the hold duration"
+        );
+
+        host.runtime().pointer_move(x - jitter, y);
+        host.step_virtual(0.0);
+        host.step_virtual(hold * 0.6);
+        assert!(
+            host.app().pane_header.menu.is_open(),
+            "micro-jitter within drag threshold must still open the back-history menu"
+        );
+
+        host.runtime().pointer_up(x - jitter, y);
+        idle(&mut host);
+        assert!(
+            host.app().pane_header.menu.is_open(),
+            "releasing after the menu opened must leave the menu open"
+        );
+        shows(&mut host, &root, "releasing after jittered hold");
+    });
+}
+
+#[test]
 fn localized_selection_announcement_and_menu_names_propagate_in_french() {
     crate::test_support::view::hosted_with(
         MODULE,
