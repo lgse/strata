@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use rune::{El, Tx, el, icon, row};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{ControlSize, IconButton, IconButtonMetrics, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
@@ -134,7 +134,7 @@ impl<'a> Header<'a> {
 pub fn action(look: &Look, icon: IconName, label: &str) -> IconButton {
     IconButton::new(look.icon(icon))
         .variant(IconButtonVariant::Ghost)
-        .control_size(control_size(look.frame.control))
+        .control_size(control_size(look))
         .help(label.to_owned())
 }
 
@@ -155,13 +155,19 @@ pub fn warning_icon(look: &Look, key: impl Into<String>, message: &str) -> El {
         )
 }
 
-fn control_size(points: f32) -> ControlSize {
+fn control_size(look: &Look) -> ControlSize {
+    let m = look
+        .kit
+        .metrics
+        .icon_button
+        .unwrap_or_else(|| IconButtonMetrics::kit(&look.kit));
+    let points = look.frame.control;
     [
-        (16.0, ControlSize::Mini),
-        (20.0, ControlSize::Small),
-        (24.0, ControlSize::Regular),
-        (28.0, ControlSize::Large),
-        (36.0, ControlSize::ExtraLarge),
+        (m.mini.size, ControlSize::Mini),
+        (m.small.size, ControlSize::Small),
+        (m.regular.size, ControlSize::Regular),
+        (m.large.size, ControlSize::Large),
+        (m.extra_large.size, ControlSize::ExtraLarge),
     ]
     .into_iter()
     .min_by(|a, b| (a.0 - points).abs().total_cmp(&(b.0 - points).abs()))

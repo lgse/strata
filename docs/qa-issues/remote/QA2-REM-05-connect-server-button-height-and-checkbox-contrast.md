@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-05
 title: "Connect to server dialog buttons have cramped fixed 24 px height at text_size=24 and dark-theme checkbox border has near-invisible contrast"
-status: open
+status: fixed
 severity: P2
 area: remote
 source_pass: pass2
@@ -78,3 +78,9 @@ Two visual/typography defects affect the **Connect to server** dialog (and `Stra
 1. **Scale `kit.metrics` with text scale in `strata-kit`**: In `crates/strata-kit/src/density.rs` (or `shape.rs::Look::apply_params`), populate `look.kit.metrics` (specifically `button` and `icon_button` heights/padding/icon sizes for `ControlSize::Regular` etc.) proportionally with `typography::factor(root)` (at least `line_of(kit.ty.ui_medium) + vertical_pad`) so all `rune_kit::Button` controls—including `StrataDialog` footer actions—scale cleanly at `text_size=24+`.
 2. **Increase unchecked checkbox border contrast**: Either raise `p.border_weak` contrast in `crates/strata-kit/src/theme/map.rs:91` (and verify across dark/light themes) or style Strata's checkbox wrapper/metrics so unchecked checkboxes on `layer_01` meet visible UI-component contrast (≥ 3:1).
 3. Add a layout test in `crates/strata-kit/src/density/tests.rs` (or `connect_server/tests.rs`) asserting that at `text_size=24` `Button` height exceeds `typography::line_of(look.kit.ty.ui_medium) + 8.0`.
+
+## Resolution
+
+- Scaled `look.kit.metrics.button` vertical breathing room smoothly above base text size (`regular.height > line_of(ui_medium) + 8.0` at `text_size=24+` while keeping `text_size=13`/`14` unchanged) and scaled `look.kit.metrics.icon_button` (with radius-override sync and `header::bar::control_size` matching scaled icon-button sizes so header actions do not double-scale).
+- Derived `kit.c.border_weak` in `crates/strata-kit/src/theme/map.rs` via `control_border` so unchecked control outlines (including `rune_kit::Checkbox` rest borders) preserve authored theme borders when already readable and otherwise lift minimally toward `text` to guarantee WCAG >= 3:1 contrast over `layer_01` (`surface`) and `bg_base` across all bundled dark and light themes; moved `search_palette` row dividers from `border_weak` to `border_muted` so hairline rules stay subtle.
+- Added behavioral and contrast tests in `crates/strata-kit/src/shape/tests.rs`, `crates/strata-kit/src/theme/map/tests.rs`, and `crates/strata-app/src/connect_server/tests.rs`.

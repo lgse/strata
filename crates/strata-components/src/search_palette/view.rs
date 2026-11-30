@@ -562,7 +562,7 @@ fn result_row<S: 'static>(
         .on_middle_press(move |s, tx| middle(s, tx))
         .on_secondary_press(move |s, p, tx| menu_box(s, p, tx))
         .child(row_content(rows, item, active, thumb))
-        .child(rule(k.c.border_weak));
+        .child(rule(k.c.border_muted));
     col()
         .role("option")
         // Strata names a row by its full path.

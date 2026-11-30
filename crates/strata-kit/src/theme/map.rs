@@ -2,6 +2,7 @@
 
 use rune_kit::{Kit, PaletteFocus, PaletteSeed, StateColors};
 
+use super::color::{Rgba8, contrast, readable};
 use super::colors::{Colors, Theme};
 use super::syntax;
 use crate::look::{Fills, Look};
@@ -88,7 +89,7 @@ pub(crate) fn kit(colors: &Colors) -> Kit {
     p.border_muted = a(border, 0.24);
     p.border_base = a(border, 0.60);
     p.border_strong = a(border, 0.80);
-    p.border_weak = a(border, 0.54);
+    p.border_weak = control_border(colors).color();
     p.border_disabled = a(border, 0.38);
     p.border_hover = a(accent, 0.68);
     p.std_border = border;
@@ -141,4 +142,27 @@ pub(crate) fn kit(colors: &Colors) -> Kit {
 
     kit.c = p;
     kit
+}
+
+/// Unchecked control outline (`border_weak`, e.g. `rune_kit::Checkbox` rest borders): keeps the
+/// theme's `border` when it already meets WCAG 3:1 UI-component contrast over `layer_01`
+/// (`surface`), otherwise lifts it minimally toward `text` (or black/white if `text` itself lacks
+/// 3:1 contrast).
+fn control_border(colors: &Colors) -> Rgba8 {
+    let surface = colors.surface.opaque();
+    let bg = colors.background.opaque();
+    let text = colors.text.opaque();
+    let pole = if contrast(text, surface) >= 3.0 {
+        text
+    } else if contrast(Rgba8::WHITE, surface) >= contrast(Rgba8::BLACK, surface) {
+        Rgba8::WHITE
+    } else {
+        Rgba8::BLACK
+    };
+    let on_surface = readable(colors.border.opaque(), &[surface], pole, 3.0);
+    if contrast(pole, bg) >= 3.0 {
+        readable(on_surface, &[surface, bg], pole, 3.0)
+    } else {
+        on_surface
+    }
 }

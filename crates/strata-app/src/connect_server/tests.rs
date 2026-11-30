@@ -947,3 +947,66 @@ fn connect_to_server_pin_shows_error_dialog_when_bookmarks_cannot_be_saved() {
         },
     );
 }
+
+#[test]
+fn connect_dialog_scales_buttons_at_large_text_and_keeps_checkbox_border_contrast() {
+    hosted(
+        MODULE,
+        "connect_dialog_scales_buttons_at_large_text_and_keeps_checkbox_border_contrast",
+        |mut host| {
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            host.runtime().update(|app, tx| {
+                shell::saved(app)
+                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(24));
+                shell::follow_look_tx(app, tx);
+            });
+            idle(&mut host);
+
+            open_via_network_menu(&mut host);
+            let generation = host
+                .app()
+                .connect_server
+                .form
+                .as_ref()
+                .expect("form")
+                .generation;
+            let look = host.app().look.clone();
+            let line = strata_kit::typography::line_of(look.kit.ty.ui_medium);
+
+            let elements = host.elements();
+            for key in [
+                format!("{}-secondary", view::dialog_key(generation)),
+                view::primary_key(generation),
+            ] {
+                let btn = elements
+                    .iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key.as_str()))
+                    .unwrap_or_else(|| panic!("expected button {key}"));
+                assert!(
+                    btn.rect[3] > line + 8.0,
+                    "{key} height {:.1} must exceed ui_medium line {line:.1} + 8.0 at text_size=24",
+                    btn.rect[3]
+                );
+            }
+
+            let border = strata_kit::theme::Rgba8::from_color(look.kit.c.border_weak);
+            let surface = strata_kit::theme::Rgba8::from_color(look.kit.c.layer_01);
+            let ratio = strata_kit::theme::contrast(border, surface);
+            assert!(
+                ratio >= 3.0,
+                "unchecked checkbox border {border} over dialog surface {surface} contrast {ratio:.2} < 3.0"
+            );
+
+            // Both the checkbox and scaled Cancel button remain interactive at text_size=24.
+            click(&mut host, &view::pin_key(generation));
+            assert!(host.app().connect_server.form.as_ref().expect("form").pin);
+            click(
+                &mut host,
+                &format!("{}-secondary", view::dialog_key(generation)),
+            );
+            assert!(!host.app().connect_server.open);
+        },
+    );
+}
