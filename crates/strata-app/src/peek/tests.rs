@@ -383,3 +383,65 @@ fn a_pointer_peek_survives_a_reload() {
         },
     );
 }
+
+fn leaving_tenxer_mode_closes_an_open_keyboard_peek(mode: &'static str, name: &str) {
+    in_mode(mode, name, |mut host| {
+        let _root = on_folder(&mut host, "documents");
+        letter(&mut host, "i");
+        assert!(open(&host) && peek_shown(&host), "i opens the folder peek");
+        assert!(
+            host.app().peek.state.enabled(),
+            "keyboard peek enables peek state while open"
+        );
+
+        let toggle_mods = Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        };
+        press_with(&mut host, Key::Command('m'), toggle_mods);
+        assert!(!shell::preferences(host.app()).tenxer_mode);
+        assert!(
+            !open(&host) && !peek_shown(&host),
+            "Ctrl+Shift+M closes the open folder peek in {mode}"
+        );
+        assert!(
+            !host.app().peek.state.enabled(),
+            "closing the keyboard peek restores disabled pointer-peeking state"
+        );
+
+        // Re-enable 10xer mode, open a peek again, and disable via preference (as from Settings).
+        press_with(&mut host, Key::Command('m'), toggle_mods);
+        assert!(shell::preferences(host.app()).tenxer_mode);
+        letter(&mut host, "i");
+        assert!(open(&host) && peek_shown(&host));
+
+        host.runtime().update(|app: &mut App, tx: &mut Tx| {
+            shell::saved(app).change(|saved| saved.tenxer_mode = false);
+            shell::settle(app, tx);
+        });
+        while host.turn() {}
+        assert!(
+            !open(&host) && !peek_shown(&host),
+            "disabling 10xer mode via preference closes the open folder peek in {mode}"
+        );
+        assert!(!host.app().peek.state.enabled());
+    });
+}
+
+#[test]
+fn list_leaving_tenxer_mode_closes_an_open_keyboard_peek() {
+    leaving_tenxer_mode_closes_an_open_keyboard_peek(
+        "list",
+        "list_leaving_tenxer_mode_closes_an_open_keyboard_peek",
+    );
+}
+
+#[test]
+fn icons_leaving_tenxer_mode_closes_an_open_keyboard_peek() {
+    leaving_tenxer_mode_closes_an_open_keyboard_peek(
+        "icons",
+        "icons_leaving_tenxer_mode_closes_an_open_keyboard_peek",
+    );
+}

@@ -275,8 +275,10 @@ pub(crate) fn arm_chord(app: &mut App, kind: ChordKind, rows: Vec<(String, Strin
 
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).
 pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
+    app.tenxer.was_enabled = false;
     cancel_chord(app);
     crate::open_with::cancel_target_lookup(app);
+    crate::peek::close(app);
     app.tenxer.prompt_state.reset_all();
     let prompt_had_focus = app.tenxer.prompt.focused();
     let polled = app.tenxer.prompt.close();
@@ -286,6 +288,7 @@ pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
     if prompt_had_focus && let Some(view) = shell::view_focus(app) {
         tx.focus_when_shown(view, true);
     }
+    crate::preview::release_focus_on_mode_exit(app, tx);
 }
 
 /// Shows `"Nothing to select"` in the footer flash.

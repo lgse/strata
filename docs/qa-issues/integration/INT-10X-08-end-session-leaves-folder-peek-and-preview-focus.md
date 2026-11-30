@@ -1,7 +1,7 @@
 ---
 id: INT-10X-08
 title: "Leaving 10xer mode (end_session) leaves keyboard folder peeks open and fails to release preview focus"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -69,3 +69,9 @@ Disabling 10xer mode (`Ctrl+Shift+M` or via Settings) calls `tenxer::end_session
   - Call `crate::peek::close(app);`.
   - Check whether keyboard focus is currently within `"preview"` (`Situation::of(app, tx).within("preview")` or `app.preview.viewer.is_prompt_focused()` / `app.preview.drawer.is_find_focused()`), and if so call `crate::preview::return_to_files(app)` and wake/focus `shell::view_focus(app)` so the preview drawer stays open while focus returns to the file list.
 - Add offscreen tests verifying that `Ctrl+Shift+M` closes an open folder peek and returns focus from a focused preview (code, archive, image) back to the active file listing.
+
+## Resolution
+
+- `crates/strata-app/src/tenxer.rs` (`end_session`) now clears `app.tenxer.was_enabled`, closes any open folder peek via `crate::peek::close(app)`, and releases preview focus via `crate::preview::release_focus_on_mode_exit(app, tx)`.
+- `crates/strata-app/src/preview/mod.rs` (`release_focus_on_mode_exit`) clears in-flight preview focus handoff / load-focus flags and returns keyboard focus to `shell::view_focus(app)` while keeping the preview drawer open whenever focus is inside the preview drawer (including preview viewers, header controls, preview find input, archive password prompt, and PDF page-number input) and no modal, popover, or menu holds the keyboard.
+- Added offscreen behavioral tests in `crates/strata-app/src/peek/tests.rs` and `crates/strata-app/src/tenxer/preview_keys/tests.rs`.
