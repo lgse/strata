@@ -1009,14 +1009,21 @@ fn installed_release_notes_expander_lazily_fetches_renders_and_handles_fallbacks
                 Some(missing_url.as_str())
             );
 
-            // 3. Found response renders structured Markdown + clickable link + GitHub fallback.
-            host.app_mut().settings_dialog.updates.current_notes = CurrentNotesState::Idle;
-            host.app_mut()
-                .settings_dialog
-                .updates
-                .current_notes_expanded = false;
-            host.runtime().frame(0.05);
-            idle(&mut host);
+            // Collapsing and re-expanding within one session keeps the Unavailable result cached.
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
+            assert_eq!(fetch_calls.borrow().len(), 3);
+
+            // 3. Closing and reopening Settings resets Unavailable to Idle + collapsed so
+            // expanding re-fetches (allowing release-notes.toml's 6h TTL to be re-checked).
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+            assert!(matches!(
+                host.app().settings_dialog.updates.current_notes,
+                CurrentNotesState::Idle
+            ));
+            assert!(!host.app().settings_dialog.updates.current_notes_expanded);
+            click(&mut host, "header-settings");
 
             click(&mut host, CURRENT_NOTES_TOGGLE_KEY);
             assert_eq!(fetch_calls.borrow().len(), 4);

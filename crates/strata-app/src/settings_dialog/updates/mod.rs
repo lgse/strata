@@ -219,7 +219,9 @@ impl UpdatesState {
         self.current_notes_expanded = false;
         if matches!(
             self.current_notes,
-            CurrentNotesState::Loading { .. } | CurrentNotesState::Failed { .. }
+            CurrentNotesState::Loading { .. }
+                | CurrentNotesState::Unavailable { .. }
+                | CurrentNotesState::Failed { .. }
         ) {
             self.current_notes_generation = self.current_notes_generation.saturating_add(1);
             self.current_notes = CurrentNotesState::Idle;
