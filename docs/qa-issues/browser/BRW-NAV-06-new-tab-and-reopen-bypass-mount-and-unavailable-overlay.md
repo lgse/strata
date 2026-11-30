@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-06
 title: "`Open in New Tab`, `Ctrl+Shift+T`, and drag-to-open-tabs bypass mount validation and unavailable/Retry overlays"
-status: open
+status: fixed
 severity: P1
 area: browser
 source_pass: pass1
@@ -61,3 +61,7 @@ Opening a location in a new tab (via `"Open in New Tab"`, middle-click, `Ctrl+Sh
 1. After porting the full `OpenRequest` pipeline in `BRW-NAV-04`, update `crates/strata-app/src/shell/tabs.rs:383-392` so opening a tab with `Some(location)` sets `app.window.here.awaited = Some(location.clone())`, retitles the window/tab, and invokes `application::argument::open(app, location)` instead of `app.browser.navigate(...)`.
 2. Ensure `tab_strip::open_in_new_tab`, `tab_strip::reopen`, and `tab_strip::drops::open_tabs` all flow through that path.
 3. Port `main`'s `reopening_a_deleted_directory_keeps_a_retryable_tab` and `open_in_new_tab_reuses_the_unavailable_overlay_for_a_missing_target` tests, plus a test middle-clicking an unmounted remote pin.
+
+## Resolution
+
+Updated `shell::tabs::open` (and added `shell::tabs::open_background`) so `tab_strip::open_in_new_tab`, `tab_strip::reopen`, and `tab_strip::drops::open_tabs` set the tab's awaited location, retitle the tab and window, and route through per-tab `application::open_argument` / `open_argument_in_tab`. Updated `OpenArgument` to deliver callbacks by `TabKey` across shown and parked tabs without aborting parked-tab requests on tab switch or leaking overlays/title/focus onto the active tab, while aborting in-flight requests when closing a tab or window. Added behavioral tests in `crates/strata-app/src/tab_strip/tests/reopen.rs` and `crates/strata-app/src/tab_strip/tests/drops.rs` covering deleted-folder reopen + Retry, closing an unavailable tab onto the closed-tab stack, missing `open_in_new_tab`, middle-clicking an unmounted remote sidebar pin, drag-to-open-tabs for missing/unmounted folders, and background tab loading/overlays.

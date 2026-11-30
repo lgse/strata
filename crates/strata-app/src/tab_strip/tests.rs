@@ -26,6 +26,7 @@ use crate::{
 
 mod badges;
 mod drops;
+mod reopen;
 
 const MODULE: &str = "tab_strip::tests";
 
@@ -279,7 +280,7 @@ fn the_window_is_not_closed_while_a_hidden_tab_has_an_operation_running() {
 }
 
 /// Presses the element keyed `key` with the pointer.
-fn click_key(host: &mut Offscreen, key: &str) {
+pub(super) fn click_key(host: &mut Offscreen, key: &str) {
     let elements = host.runtime().elements();
     let element = elements
         .iter()
@@ -382,7 +383,7 @@ fn a_new_tabs_first_frame_has_its_sidebar() {
 }
 
 /// What has the keyboard, as an update reads it.
-fn keyboard(host: &mut Offscreen) -> Option<String> {
+pub(super) fn keyboard(host: &mut Offscreen) -> Option<String> {
     act(host, |_, tx| tx.focused().map(str::to_owned))
 }
 

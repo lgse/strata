@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
@@ -21,16 +22,26 @@ use strata_components::{
 };
 use strata_core::model::Location;
 
-use super::{act, ctrl, located, opened, select};
+use super::{
+    act, click_key, ctrl, located, opened,
+    reopen::{DelayedRemoteDirProbe, find_by_key, status_node},
+    select,
+};
 use crate::{
     App,
+    application::argument::{RETRY_KEY, set_window_probe},
     commands::{On, Outcome, run},
     error_dialog::{self, Error},
     host::offscreen::Offscreen,
-    shell::tabs::{shown_tab, tabs},
+    shell::tabs::{self as tabs_of, shown_tab, tabs},
     slots::TabKey,
     tab_strip::{open_in_new_tab, set_dnd, set_open_drag},
-    test_support::{PATIENCE, fixture, hosted, send_key, view::idle},
+    test_support::{
+        PATIENCE, fixture, hosted, hosted_with_source,
+        remote::{RemoteFileSource, remote_file_entry},
+        send_key,
+        view::idle,
+    },
 };
 
 const MODULE: &str = "tab_strip::tests::drops";
@@ -104,6 +115,12 @@ fn local_drag(paths: &[PathBuf], serial: u64) -> (DropOffer, DropData) {
     (offer, data)
 }
 
+/// Opens a tab navigated directly to `trash:///`, bypassing GIO VFS probing under `GIO_USE_VFS=local`.
+fn open_trash_tab(app: &mut App, tx: &mut rune::Tx) {
+    tabs_of::open(app, None, tabs(app).len(), tx);
+    app.browser.navigate(Location::uri("trash:///"));
+}
+
 #[test]
 fn hovering_an_inactive_tab_selects_it_after_the_delay_while_trash_active_and_leave_do_not() {
     hosted(
@@ -114,10 +131,9 @@ fn hovering_an_inactive_tab_selects_it_after_the_delay_while_trash_active_and_le
             opened(&mut host, folder.path());
             let first = shown_tab(host.app());
             let docs = Location::local(folder.path().join("documents"));
-            let trash = Location::uri("trash:///");
             act(&mut host, |app, tx| {
                 open_in_new_tab(app, docs.clone(), tx);
-                open_in_new_tab(app, trash.clone(), tx);
+                open_trash_tab(app, tx);
             });
             let _ = located(&mut host, 3);
             let second = tabs(host.app())[1];
@@ -307,7 +323,7 @@ fn in_process_sidebar_and_folder_drags_open_tabs_on_header_new_tab_and_strip() {
             );
 
             let trash = Location::uri("trash:///");
-            act(&mut host, |app, tx| open_in_new_tab(app, trash.clone(), tx));
+            act(&mut host, open_trash_tab);
             let _ = located(&mut host, 3);
             let trash_key = tab_key("tabs", TabId(tabs(host.app())[2].0));
 
@@ -353,6 +369,113 @@ fn in_process_sidebar_and_folder_drags_open_tabs_on_header_new_tab_and_strip() {
                 Some(Location::local(pinned.path())),
                 "sidebar AtGap drag opens after tab 0 when no move gap built"
             );
+        },
+    );
+}
+
+fn local_uri_drag(uris: Vec<String>, serial: u64) -> (DropOffer, DropData) {
+    let entries = (1..=uris.len() as u64).map(EntryId::new).collect();
+    let payload = DragPayload::new(entries, uris.clone());
+    let offer = DropOffer::new(vec![URI_LIST.into()], DropActions::COPY | DropActions::MOVE)
+        .local(true)
+        .uris(uris)
+        .serial(serial);
+    let data = DropData::default().local(payload);
+    (offer, data)
+}
+
+#[test]
+fn dragging_missing_and_unmounted_folders_onto_tab_strip_uses_open_argument_pipeline() {
+    let source = RemoteFileSource::new();
+    let share_uri = "sftp://files.example/drag-share";
+    let share_location = Location::uri(share_uri);
+    source.set_listing(
+        share_uri,
+        vec![remote_file_entry(
+            Location::uri("sftp://files.example/drag-share/notes.txt"),
+            "notes.txt",
+        )],
+    );
+
+    let probe_source = source.clone();
+    hosted_with_source(
+        MODULE,
+        "dragging_missing_and_unmounted_folders_onto_tab_strip_uses_open_argument_pipeline",
+        move || Rc::new(source),
+        move |mut host| {
+            ZONES.with(|zones| zones.borrow_mut().clear());
+            let folder = fixture();
+            let root = folder.path();
+            let missing_path = root.join("missing-drop");
+            let missing_loc = Location::local(&missing_path);
+            opened(&mut host, root);
+            act(&mut host, |app, _| set_dnd(app, recording_dnd()));
+
+            let mount_calls = Rc::new(Cell::new(0));
+            let probe = Rc::new(DelayedRemoteDirProbe {
+                source: probe_source,
+                target_uri: share_uri.to_owned(),
+                mounted: Rc::new(Cell::new(false)),
+                mount_calls: Rc::clone(&mount_calls),
+                mount_delay: Duration::ZERO,
+            });
+            act(&mut host, |app, _| set_window_probe(app, Some(probe)));
+
+            // Drop both a missing local folder (opened in background) and an unmounted remote
+            // folder (opened active) onto the header new-tab button in a single open_tabs drop.
+            let (offer, data) =
+                local_uri_drag(vec![file_uri(&missing_path), share_uri.to_owned()], 1);
+            act(&mut host, |app, _| set_open_drag(app, Some(TabOpen::AtEnd)));
+            let header_zone = zone_for("header-new-tab");
+            act(&mut host, |app, tx| {
+                header_zone.deliver(app, Dropped::new(offer, data, Mods::default()), tx);
+                set_open_drag(app, None);
+            });
+
+            assert_eq!(tabs(host.app()).len(), 3);
+            let missing_tab = tabs(host.app())[1];
+            let remote_tab = tabs(host.app())[2];
+            assert_eq!(shown_tab(host.app()), remote_tab);
+
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&share_location)
+                        && h.app()
+                            .browser()
+                            .entry_at(0, 0)
+                            .is_some_and(|entry| entry.display_name == "notes.txt")
+                }),
+                "dropped unmounted remote folder mounted and opened"
+            );
+            assert_eq!(mount_calls.get(), 1, "enclosing volume mounted once");
+            assert!(
+                status_node(&host).is_none(),
+                "active remote tab is clean while background missing tab holds its own overlay"
+            );
+
+            // Switch to the background missing tab: it shows the inline Retry overlay.
+            assert!(act(&mut host, |app, tx| select(app, missing_tab, tx)));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    status_node(h)
+                        .as_ref()
+                        .and_then(|node| find_by_key(node, RETRY_KEY))
+                        .is_some()
+                }),
+                "dropped missing folder shows inline Retry overlay"
+            );
+            assert_eq!(host.app().title(), "missing-drop — Strata");
+            assert_eq!(error_dialog::shown_details(host.app()), None);
+
+            std::fs::create_dir(&missing_path).expect("recreate missing dropped folder");
+            click_key(&mut host, RETRY_KEY);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&missing_loc)
+                }),
+                "Retry opens the dropped folder after creation"
+            );
+            assert!(status_node(&host).is_none());
         },
     );
 }

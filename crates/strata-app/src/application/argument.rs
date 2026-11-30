@@ -11,7 +11,7 @@ use rune::{El, Tx};
 use strata_core::model::Location;
 use strata_fs::{
     adapters::{gio_file_for_location, invalidate_mount_snapshot, reveal_target_for_file},
-    app::BrowserEvent,
+    app::{Browser, BrowserEvent},
     services::sanitize_failure_message,
 };
 
@@ -19,10 +19,12 @@ use crate::{
     App,
     mount_prompts::operation::{BoundOperation, OperationOptions},
     shell,
-    slots::{Frame, Later, Listener, Part, Place, Setup, WeakLater},
+    slots::{Frame, Listener, Part, Place, Setup, TabKey, WeakLater},
 };
 
 mod view;
+#[cfg(test)]
+pub(crate) use view::{CANCEL_KEY, RETRY_KEY, STATUS_KEY};
 
 #[cfg(test)]
 mod tests;
@@ -103,10 +105,10 @@ impl OpenRequest {
 }
 
 #[cfg(test)]
-pub(super) type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T>>>;
+pub(crate) type BoxFuture<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T>>>;
 
 #[cfg(test)]
-pub(super) trait ProbeOps {
+pub(crate) trait ProbeOps {
     fn query_type(&self, file: &gio::File) -> BoxFuture<Result<gio::FileType, glib::Error>>;
     fn is_symlink(&self, file: &gio::File) -> BoxFuture<bool>;
     fn mount_enclosing_volume(
@@ -118,7 +120,6 @@ pub(super) trait ProbeOps {
 
 /// Per-tab state for opening a location argument asynchronously with connecting and retry overlays.
 pub(crate) struct OpenArgument {
-    later: Later<App>,
     active: Option<Rc<OpenRequest>>,
     status: Option<Status>,
     #[cfg(test)]
@@ -128,12 +129,28 @@ pub(crate) struct OpenArgument {
 }
 
 impl OpenArgument {
-    fn connecting_delay(&self) -> Duration {
-        #[cfg(test)]
-        if let Some(delay) = self.connecting_delay {
-            return delay;
+    fn clear_active_if(&mut self, request: &Rc<OpenRequest>) -> bool {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| Rc::ptr_eq(active, request))
+        {
+            self.active = None;
+            return true;
         }
-        CONNECTING_DELAY
+        false
+    }
+
+    fn clear_status_if_generation(&mut self, generation: u64) -> bool {
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|status| status.generation() == generation)
+        {
+            self.status = None;
+            return true;
+        }
+        false
     }
 }
 
@@ -152,9 +169,8 @@ fn nothing(_: &App, _: &mut Frame<'_, App>) -> Option<El> {
 impl Part for OpenArgument {
     const PLACE: Place<App> = Place::Overlays(nothing);
 
-    fn new(setup: &Setup<'_>) -> Self {
+    fn new(_: &Setup<'_>) -> Self {
         Self {
-            later: setup.later.clone(),
             active: None,
             status: None,
             #[cfg(test)]
@@ -171,23 +187,81 @@ impl Part for OpenArgument {
             }
         }))
     }
-
-    fn tab_hidden(app: &mut App, _tx: &mut Tx) {
-        abort_active(app);
-    }
 }
 
 pub(crate) fn open(app: &mut App, location: Location) {
-    let generation = app.browser.bump_navigation_generation();
-    app.open_argument.active = None;
-    app.open_argument.status = None;
-    await_location_if_blank(app, &location);
+    open_in_tab(app, shell::tabs::shown_tab(app), location);
+}
 
+pub(crate) fn open_in_tab(app: &mut App, key: TabKey, location: Location) {
     let request = OpenRequest::new();
-    app.open_argument.active = Some(Rc::clone(&request));
-    install_cleanup(app, generation, &request);
-    install_connecting_timer(app, generation, &request);
-    spawn_probe(app, generation, location, request);
+    let Some(started) = prepare_tab_open(app, key, &request) else {
+        return;
+    };
+    await_location_if_blank(app, key, &started.browser, &location);
+    install_cleanup(app, key, &started.browser, started.generation, &request);
+    install_connecting_timer(app, key, started.delay, started.generation, &request);
+    spawn_probe(app, started.into_spawn(key, location, request));
+}
+
+struct PreparedOpen {
+    browser: Rc<Browser>,
+    generation: u64,
+    delay: Duration,
+    #[cfg(test)]
+    probe: Option<Rc<dyn ProbeOps>>,
+}
+
+impl PreparedOpen {
+    fn into_spawn(self, key: TabKey, location: Location, request: Rc<OpenRequest>) -> SpawnOpen {
+        SpawnOpen {
+            key,
+            generation: self.generation,
+            location,
+            request,
+            #[cfg(test)]
+            probe: self.probe,
+        }
+    }
+}
+
+struct SpawnOpen {
+    key: TabKey,
+    generation: u64,
+    location: Location,
+    request: Rc<OpenRequest>,
+    #[cfg(test)]
+    probe: Option<Rc<dyn ProbeOps>>,
+}
+
+fn prepare_tab_open(app: &mut App, key: TabKey, request: &Rc<OpenRequest>) -> Option<PreparedOpen> {
+    #[cfg(test)]
+    let fallback_probe = shell::open_argument_probe(app);
+    #[cfg(test)]
+    let fallback_delay = shell::open_argument_connecting_delay(app);
+
+    shell::tabs::with_tab_open_argument(app, key, |browser, open_argument| {
+        if let Some(previous) = open_argument.active.take() {
+            previous.abort();
+        }
+        open_argument.status = None;
+        let generation = browser.bump_navigation_generation();
+        open_argument.active = Some(Rc::clone(request));
+        #[cfg(test)]
+        let delay = open_argument
+            .connecting_delay
+            .or(fallback_delay)
+            .unwrap_or(CONNECTING_DELAY);
+        #[cfg(not(test))]
+        let delay = CONNECTING_DELAY;
+        PreparedOpen {
+            browser: Rc::clone(browser),
+            generation,
+            delay,
+            #[cfg(test)]
+            probe: open_argument.probe.clone().or(fallback_probe),
+        }
+    })
 }
 
 pub(crate) fn overlay(app: &App) -> Option<El> {
@@ -226,74 +300,93 @@ pub(super) fn retry(app: &mut App, tx: &mut Tx) {
     shell::settle(app, tx);
 }
 
-fn await_location_if_blank(app: &mut App, location: &Location) {
-    if app.browser.active_location().is_some() {
+fn await_location_if_blank(app: &mut App, key: TabKey, browser: &Browser, location: &Location) {
+    if browser.active_location().is_some() {
         return;
     }
-    shell::tabs::set_awaited(app, shell::tabs::shown_tab(app), Some(location.clone()));
-    app.open_argument.later.then(|app, tx| {
-        app.retitle(tx);
-        true
-    });
+    shell::tabs::set_awaited(app, key, Some(location.clone()));
+    if key == shell::tabs::shown_tab(app) {
+        shell::window_later(app).then(move |app, tx| {
+            if shell::tabs::shown_tab(app) == key {
+                app.retitle(tx)
+            } else {
+                false
+            }
+        });
+    }
 }
 
-fn install_cleanup(app: &App, generation: u64, request: &Rc<OpenRequest>) {
+fn install_cleanup(
+    app: &App,
+    key: TabKey,
+    browser: &Browser,
+    generation: u64,
+    request: &Rc<OpenRequest>,
+) {
     let cleanup_request = Rc::clone(request);
-    let cleanup_later = app.open_argument.later.downgrade();
-    app.browser.set_navigation_cleanup(move || {
+    let cleanup_later = shell::window_later(app).downgrade();
+    browser.set_navigation_cleanup(move || {
         cleanup_request.abort();
         if let Some(later) = cleanup_later.upgrade() {
-            later.then(move |app: &mut App, _| clear_if_request(app, &cleanup_request, generation));
+            later.then(move |app: &mut App, _| {
+                clear_if_request(app, key, &cleanup_request, generation)
+            });
             crate::host::queues::wake_pending();
         }
     });
 }
 
-fn install_connecting_timer(app: &App, generation: u64, request: &Rc<OpenRequest>) {
-    let delay = app.open_argument.connecting_delay();
+fn install_connecting_timer(
+    app: &App,
+    key: TabKey,
+    delay: Duration,
+    generation: u64,
+    request: &Rc<OpenRequest>,
+) {
     let timer_request = Rc::clone(request);
-    let timer_later = app.open_argument.later.downgrade();
+    let timer_later = shell::window_later(app).downgrade();
     let timer = glib::timeout_add_local_once(delay, move || {
         timer_request.timer.take();
         if !timer_request.active.get() {
             return;
         }
         if let Some(later) = timer_later.upgrade() {
-            later.then(move |app: &mut App, _| show_connecting(app, generation, &timer_request));
+            later.then(move |app: &mut App, _| {
+                show_connecting(app, key, generation, &timer_request)
+            });
             crate::host::queues::wake_pending();
         }
     });
     request.timer.replace(Some(timer));
 }
 
-fn spawn_probe(app: &App, generation: u64, location: Location, request: Rc<OpenRequest>) {
-    let file = gio_file_for_location(&location);
-    let tab_later = app.open_argument.later.downgrade();
+fn spawn_probe(app: &App, spawn: SpawnOpen) {
+    let file = gio_file_for_location(&spawn.location);
     let window_later = shell::window_later(app).downgrade();
-    #[cfg(test)]
-    let probe = app.open_argument.probe.clone();
 
     glib::MainContext::default().spawn_local(async move {
         let context = ProbeContext {
             file: &file,
-            location: &location,
-            request: &request,
-            window_later,
+            location: &spawn.location,
+            request: &spawn.request,
+            window_later: window_later.clone(),
             #[cfg(test)]
-            probe: probe.as_ref(),
+            probe: spawn.probe.as_ref(),
         };
         let outcome = query_kind(context).await;
-        let Some(later) = tab_later.upgrade() else {
-            request.abort();
+        let Some(later) = window_later.upgrade() else {
+            spawn.request.abort();
             return;
         };
         let finished = FinishedOpen {
-            generation,
+            key: spawn.key,
+            generation: spawn.generation,
             file,
-            location,
+            location: spawn.location,
             outcome,
         };
-        later.then(move |app: &mut App, tx: &mut Tx| finish_open(app, tx, &request, finished));
+        later
+            .then(move |app: &mut App, tx: &mut Tx| finish_open(app, tx, &spawn.request, finished));
         crate::host::queues::wake_pending();
     });
 }
@@ -308,6 +401,7 @@ struct ProbeContext<'a> {
 }
 
 struct FinishedOpen {
+    key: TabKey,
     generation: u64,
     file: gio::File,
     location: Location,
@@ -320,37 +414,32 @@ fn finish_open(
     request: &Rc<OpenRequest>,
     finished: FinishedOpen,
 ) -> bool {
-    if !request.active.get() || app.browser.navigation_generation() != finished.generation {
-        request.abort();
-        clear_if_request(app, request, finished.generation);
+    let key = finished.key;
+    let Some(browser) = claim_finished_open(app, key, request, finished.generation) else {
         return false;
-    }
-    request.finish();
-    if app
-        .open_argument
-        .active
-        .as_ref()
-        .is_some_and(|active| Rc::ptr_eq(active, request))
-    {
-        app.open_argument.active = None;
-    }
-    app.open_argument.status = None;
-    app.browser.finish_navigation_cleanup();
+    };
+    let is_shown = key == shell::tabs::shown_tab(app);
     match finished.outcome {
         Ok(Kind::Folder) => {
-            shell::publish(app);
-            app.browser.navigate_location(finished.location, true);
+            if is_shown {
+                shell::publish(app);
+            }
+            browser.navigate_location(finished.location, true);
             shell::settle(app, tx);
+            true
         }
         Ok(Kind::Item) => {
-            shell::publish(app);
+            if is_shown {
+                shell::publish(app);
+            }
             match reveal_target_for_file(&finished.file) {
                 Some((parent, item)) => {
-                    app.browser.reveal_locations(parent, vec![item]);
+                    browser.reveal_locations(parent, vec![item]);
                 }
-                None => app.browser.navigate_location(finished.location, true),
+                None => browser.navigate_location(finished.location, true),
             }
             shell::settle(app, tx);
+            true
         }
         Err(error) => {
             tracing::warn!(
@@ -358,72 +447,93 @@ fn finish_open(
                 error = %sanitize_failure_message(&error.to_string()),
                 "target location unavailable"
             );
-            show_unavailable(app, finished.generation, finished.location);
+            show_unavailable(app, key, &browser, finished.generation, finished.location);
+            is_shown
         }
     }
-    true
 }
 
-fn show_connecting(app: &mut App, generation: u64, request: &Rc<OpenRequest>) -> bool {
-    if !request.active.get() || app.browser.navigation_generation() != generation {
+fn claim_finished_open(
+    app: &mut App,
+    key: TabKey,
+    request: &Rc<OpenRequest>,
+    generation: u64,
+) -> Option<Rc<Browser>> {
+    let Some(result) = shell::tabs::with_tab_open_argument(app, key, |browser, open_argument| {
+        if !request.active.get() || browser.navigation_generation() != generation {
+            request.abort();
+            open_argument.clear_active_if(request);
+            open_argument.clear_status_if_generation(generation);
+            return None;
+        }
+        request.finish();
+        open_argument.clear_active_if(request);
+        open_argument.status = None;
+        browser.finish_navigation_cleanup();
+        Some(Rc::clone(browser))
+    }) else {
+        request.abort();
+        return None;
+    };
+    result
+}
+
+fn show_connecting(app: &mut App, key: TabKey, generation: u64, request: &Rc<OpenRequest>) -> bool {
+    let Some(updated) = shell::tabs::with_tab_open_argument(app, key, |browser, open_argument| {
+        if !request.active.get() || browser.navigation_generation() != generation {
+            return false;
+        }
+        open_argument.status = Some(Status::Connecting { generation });
+        true
+    }) else {
+        request.abort();
         return false;
-    }
-    app.open_argument.status = Some(Status::Connecting { generation });
-    true
+    };
+    updated && key == shell::tabs::shown_tab(app)
 }
 
-fn show_unavailable(app: &mut App, generation: u64, location: Location) {
-    app.open_argument.status = Some(Status::Unavailable {
-        generation,
-        location,
+fn show_unavailable(
+    app: &mut App,
+    key: TabKey,
+    browser: &Browser,
+    generation: u64,
+    location: Location,
+) {
+    let _ = shell::tabs::with_tab_open_argument(app, key, |_, open_argument| {
+        open_argument.status = Some(Status::Unavailable {
+            generation,
+            location,
+        });
     });
-    let cleanup_later = app.open_argument.later.downgrade();
-    app.browser.set_navigation_cleanup(move || {
+    let cleanup_later = shell::window_later(app).downgrade();
+    browser.set_navigation_cleanup(move || {
         if let Some(later) = cleanup_later.upgrade() {
-            later.then(move |app: &mut App, _| clear_if_generation(app, generation));
+            later.then(move |app: &mut App, _| clear_if_generation(app, key, generation));
             crate::host::queues::wake_pending();
         }
     });
 }
 
-fn abort_active(app: &mut App) {
-    let Some(request) = app.open_argument.active.take() else {
-        return;
-    };
-    request.abort();
-    app.browser.finish_navigation_cleanup();
-    app.browser.bump_navigation_generation();
-    if matches!(app.open_argument.status, Some(Status::Connecting { .. })) {
-        app.open_argument.status = None;
-    }
-}
-
-fn clear_if_request(app: &mut App, request: &Rc<OpenRequest>, generation: u64) -> bool {
+fn clear_if_request(
+    app: &mut App,
+    key: TabKey,
+    request: &Rc<OpenRequest>,
+    generation: u64,
+) -> bool {
     let mut changed = false;
-    if app
-        .open_argument
-        .active
-        .as_ref()
-        .is_some_and(|active| Rc::ptr_eq(active, request))
-    {
-        app.open_argument.active = None;
-        changed = true;
-    }
-    changed |= clear_if_generation(app, generation);
-    changed
+    let _ = shell::tabs::with_tab_open_argument(app, key, |_, open_argument| {
+        changed |= open_argument.clear_active_if(request);
+        changed |= open_argument.clear_status_if_generation(generation);
+    });
+    changed && key == shell::tabs::shown_tab(app)
 }
 
-fn clear_if_generation(app: &mut App, generation: u64) -> bool {
-    if app
-        .open_argument
-        .status
-        .as_ref()
-        .is_some_and(|status| status.generation() == generation)
-    {
-        app.open_argument.status = None;
-        return true;
-    }
-    false
+fn clear_if_generation(app: &mut App, key: TabKey, generation: u64) -> bool {
+    let mut changed = false;
+    let _ = shell::tabs::with_tab_open_argument(app, key, |_, open_argument| {
+        changed = open_argument.clear_status_if_generation(generation);
+    });
+    changed && key == shell::tabs::shown_tab(app)
 }
 
 fn clear_stale_status(app: &mut App) -> bool {
@@ -562,8 +672,29 @@ pub(super) fn set_probe(app: &mut App, probe: Option<Rc<dyn ProbeOps>>) {
 }
 
 #[cfg(test)]
+pub(crate) fn set_window_probe(app: &mut App, probe: Option<Rc<dyn ProbeOps>>) {
+    shell::set_open_argument_probe(app, probe);
+}
+
+#[cfg(test)]
 pub(super) fn set_connecting_delay(app: &mut App, delay: Option<Duration>) {
     app.open_argument.connecting_delay = delay;
+}
+
+#[cfg(test)]
+pub(crate) fn set_window_connecting_delay(app: &mut App, delay: Option<Duration>) {
+    shell::set_open_argument_connecting_delay(app, delay);
+}
+
+#[cfg(test)]
+pub(crate) fn active_cancellable_for(app: &mut App, key: TabKey) -> Option<gio::Cancellable> {
+    shell::tabs::with_tab_open_argument(app, key, |_, open_argument| {
+        open_argument
+            .active
+            .as_ref()
+            .map(|request| request.cancellable.clone())
+    })
+    .flatten()
 }
 
 #[cfg(test)]

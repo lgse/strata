@@ -83,8 +83,13 @@ pub(super) fn open_tabs(app: &mut App, at: usize, dropped: Dropped, tx: &mut Tx)
     let Some(locations) = crate::dnd::dropped_locations(&dropped.data) else {
         return false;
     };
+    let last = locations.len().saturating_sub(1);
     for (offset, location) in locations.into_iter().enumerate() {
-        super::open_at(app, Some(location), at + offset, tx);
+        if offset == last {
+            super::open_at(app, Some(location), at + offset, tx);
+        } else {
+            super::open_in_background_tab(app, location, at + offset, tx);
+        }
     }
     shell::settle(app, tx);
     true

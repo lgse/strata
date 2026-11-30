@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(test)]
+pub(crate) mod argument;
+#[cfg(not(test))]
 mod argument;
 mod reveal;
 
@@ -11,7 +14,10 @@ use strata_platform::single_instance::{
     self, AppId, Claim, Event, Launch, Options, Reveal, RevealMethod as Called,
 };
 
-pub(crate) use argument::{OpenArgument, open as open_argument, overlay as argument_overlay};
+pub(crate) use argument::{
+    OpenArgument, open as open_argument, open_in_tab as open_argument_in_tab,
+    overlay as argument_overlay,
+};
 pub(crate) use reveal::open as open_reveal;
 
 use crate::{sidebar::unlock_argument::UnlockTarget, startup::APPLICATION_ID};
