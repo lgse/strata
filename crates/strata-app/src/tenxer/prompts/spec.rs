@@ -94,7 +94,7 @@ impl PromptKind {
             undo: self != Self::Go,
             arrows,
             legend,
-            position: self.picks_history(),
+            position: self.picks_history() || self.picks_folder(),
         }
     }
 }

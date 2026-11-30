@@ -133,7 +133,7 @@ impl<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static> FooterPrompt<S
         }
         let spec = st.spec()?;
         let n = st.candidates().len();
-        (spec.position && n > 0)
+        (spec.position && n > 1)
             .then(|| (self.labels.position)(st.chosen_index().unwrap_or(0) + 1, n))
     }
 

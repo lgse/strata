@@ -3,7 +3,7 @@
 use rune::{Key, KeyEvent, Mods};
 
 use crate::filter_bar::prompt::{
-    By, Candidate, Candidates, Polled, PromptIntent, PromptSpec, PromptState,
+    By, Candidate, Candidates, FooterPrompt, Polled, PromptIntent, PromptSpec, PromptState,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,4 +455,71 @@ fn closing_a_prompt_drops_its_hold() {
             .any(|i| matches!(i, PromptIntent::Dismissed { by: By::Blur, .. }))
     );
     assert!(!st.is_open());
+}
+
+#[test]
+fn position_hint_shows_for_multiple_candidates_and_hides_for_one_or_none() {
+    let view = FooterPrompt::new(
+        "prompt",
+        |st: &PromptState<P>| st,
+        |st: &mut PromptState<P>| st,
+    );
+    let specs = [
+        PromptSpec::go(),
+        PromptSpec::move_to(),
+        PromptSpec::copy_to(),
+        PromptSpec::extract_to(),
+        PromptSpec::jump(),
+        PromptSpec::recent(),
+    ];
+    for spec in specs {
+        let mut st = PromptState::new();
+        let g = query(&st.open(P::Go, spec, "", None));
+        let _ = st.deliver(Candidates {
+            generation: g,
+            items: Vec::new(),
+            done: true,
+        });
+        assert_eq!(view.hint(&st), None);
+
+        let _ = st.deliver(Candidates {
+            generation: g,
+            items: folders(&["only"]),
+            done: true,
+        });
+        assert_eq!(view.hint(&st), None, "a single candidate omits 1 of 1");
+
+        let _ = st.deliver(Candidates {
+            generation: g,
+            items: folders(&["alpha", "beta", "gamma"]),
+            done: true,
+        });
+        assert_eq!(view.hint(&st).as_deref(), Some("1 of 3"));
+
+        let _ = st.key(&press(Key::Down), false);
+        assert_eq!(view.hint(&st).as_deref(), Some("2 of 3"));
+
+        let _ = st.key(&press(Key::Up), false);
+        assert_eq!(view.hint(&st).as_deref(), Some("1 of 3"));
+
+        let _ = st.key(&press(Key::Up), false);
+        assert_eq!(view.hint(&st).as_deref(), Some("3 of 3"));
+
+        assert!(st.show_hint(st.serial(), Some("Already in this folder".into())));
+        assert_eq!(view.hint(&st).as_deref(), Some("Already in this folder"));
+
+        let _ = st.key(&press(Key::Down), false);
+        assert_eq!(
+            view.hint(&st).as_deref(),
+            Some("1 of 3"),
+            "stepping clears a stale hint and restores position"
+        );
+
+        let _ = st.deliver(Candidates {
+            generation: g,
+            items: folders(&["alpha"]),
+            done: true,
+        });
+        assert_eq!(view.hint(&st), None, "narrowing to one hides position");
+    }
 }

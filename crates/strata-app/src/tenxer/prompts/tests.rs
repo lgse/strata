@@ -660,3 +660,132 @@ fn go_prompt_forwards_uri_credentials_to_mount_and_clears_them_on_reopen_or_fail
         },
     );
 }
+
+fn prompt_hint(host: &Offscreen) -> Option<String> {
+    let tree = host.tree();
+    let field = all(&tree, &|node| node["key"] == "prompt-field")
+        .into_iter()
+        .next()?;
+    let description = text(field, "description");
+    (!description.is_empty()).then_some(description)
+}
+
+fn prompt_option_count(host: &Offscreen) -> usize {
+    let tree = host.tree();
+    all(&tree, &|node| {
+        node["key"]
+            .as_str()
+            .is_some_and(|key| key.starts_with("prompt-option-"))
+    })
+    .len()
+}
+
+fn wait_prompt_hint(host: &mut Offscreen, expected: Option<&str>) {
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            !h.app().tenxer.prompt.pending() && prompt_hint(h).as_deref() == expected
+        }),
+        "expected prompt hint {expected:?}, got {:?} ({} options)",
+        prompt_hint(host),
+        prompt_option_count(host),
+    );
+}
+
+fn assert_folder_picker_position_cycle(
+    host: &mut Offscreen,
+    expected_kind: PromptKind,
+    expected_total: usize,
+) {
+    assert_eq!(prompt(host), Some((expected_kind, String::new())));
+    assert_eq!(prompt_hint(host), None);
+
+    type_text(host, "./");
+    let first = format!("1 of {expected_total}");
+    let second = format!("2 of {expected_total}");
+    let last = format!("{expected_total} of {expected_total}");
+    wait_prompt_hint(host, Some(&first));
+    assert_eq!(prompt_option_count(host), expected_total);
+
+    press(host, Key::Down);
+    assert_eq!(prompt_hint(host).as_deref(), Some(second.as_str()));
+
+    press(host, Key::Up);
+    assert_eq!(prompt_hint(host).as_deref(), Some(first.as_str()));
+
+    press(host, Key::Up);
+    assert_eq!(prompt_hint(host).as_deref(), Some(last.as_str()));
+
+    press(host, Key::Down);
+    assert_eq!(prompt_hint(host).as_deref(), Some(first.as_str()));
+
+    type_text(host, "gamma");
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            !h.app().tenxer.prompt.pending() && prompt_option_count(h) == 1
+        }),
+        "narrowing to 'gamma' should leave 1 candidate, got {}",
+        prompt_option_count(host),
+    );
+    assert_eq!(
+        prompt_hint(host),
+        None,
+        "a single matching candidate should hide N of M",
+    );
+
+    press(host, Key::Escape);
+    assert_eq!(prompt(host), None);
+}
+
+#[test]
+fn folder_picker_prompts_show_and_update_candidate_position() {
+    hosted(
+        MODULE,
+        "folder_picker_prompts_show_and_update_candidate_position",
+        |mut host| {
+            let root = tenxer_on(&mut host, &["archive.zip"], &["alpha", "beta", "gamma"]);
+            std::fs::create_dir(root.path().join("alpha/one")).expect("sub1");
+            std::fs::create_dir(root.path().join("alpha/two")).expect("sub2");
+
+            // `go ›`: current folder + 5 folders below it = 6 candidates.
+            press(&mut host, char_key("g"));
+            press(&mut host, char_key(" "));
+            assert_folder_picker_position_cycle(&mut host, PromptKind::Go, 6);
+
+            // `Tab` completes into `alpha/` and updates the position readout for its subfolders.
+            press(&mut host, char_key("g"));
+            press(&mut host, char_key(" "));
+            type_text(&mut host, "alp");
+            wait_prompt_hint(&mut host, Some("1 of 3"));
+            press(&mut host, Key::Tab);
+            assert_eq!(prompt(&host), Some((PromptKind::Go, "./alpha/".to_owned())));
+            wait_prompt_hint(&mut host, Some("1 of 3"));
+            press(&mut host, Key::Down);
+            assert_eq!(prompt_hint(&host).as_deref(), Some("2 of 3"));
+            type_text(&mut host, "zzz");
+            wait_prompt_hint(&mut host, Some("No matching folders"));
+            press(&mut host, Key::Escape);
+            assert_eq!(prompt(&host), None);
+
+            // Select the archive for `move to ›`, `copy to ›`, and `extract to ›`.
+            assert!(
+                host.app()
+                    .browser()
+                    .select_entries_by_name_at(0, &["archive.zip".to_owned()])
+            );
+            while host.turn() {}
+
+            // `move to ›` refuses the current parent folder, leaving the 5 folders below it.
+            shifted(&mut host, "M");
+            assert_folder_picker_position_cycle(&mut host, PromptKind::MoveTo, 5);
+
+            // `copy to ›` includes the current folder plus the 5 folders below it.
+            shifted(&mut host, "C");
+            assert_folder_picker_position_cycle(&mut host, PromptKind::CopyTo, 6);
+
+            // `extract to ›` includes the current folder plus the 5 folders below it.
+            press(&mut host, char_key(";"));
+            shifted(&mut host, "E");
+            assert_folder_picker_position_cycle(&mut host, PromptKind::ExtractTo, 6);
+        },
+    );
+}

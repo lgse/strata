@@ -1,7 +1,7 @@
 ---
 id: INT-10X-19
 title: "Folder picker prompts (go ›, move to ›, copy to ›, extract to ›) omit 'N of M' candidate position in the footer"
-status: open
+status: fixed
 severity: P2
 area: integration
 source_pass: pass1
@@ -60,3 +60,9 @@ In `main`, every 10xer footer prompt with more than one candidate (`go ›`, `ju
 
 - Change line `97` of `crates/strata-app/src/tenxer/prompts/spec.rs` from `position: self.picks_history(),` to `position: self.picks_history() || self.picks_folder(),`.
 - Add a test in `crates/strata-app/src/tenxer/prompts/tests.rs` opening `go ›` with ≥2 folder candidates and asserting `"1 of N"` appears and updates to `"2 of N"` on `Down`/`Tab`.
+
+## Resolution
+
+- Enabled `position` on folder-picker prompts (`self.picks_history() || self.picks_folder()` in `crates/strata-app/src/tenxer/prompts/spec.rs` and `PromptSpec::picker` in `crates/strata-components/src/filter_bar/prompt/spec.rs`).
+- Matched `main` in `FooterPrompt::hint` (`crates/strata-components/src/filter_bar/prompt/view.rs`) so `"N of M"` renders only when `n > 1` (hiding for 0 or 1 candidate), and cleared stale hints when stepping between candidates in `PromptState::step` (`crates/strata-components/src/filter_bar/prompt/state.rs`).
+- Added unit and offscreen regression tests in `crates/strata-components/src/filter_bar/tests/prompt.rs` and `crates/strata-app/src/tenxer/prompts/tests.rs`.

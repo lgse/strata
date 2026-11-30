@@ -578,6 +578,8 @@ impl<K: Copy + PartialEq + std::fmt::Debug + 'static> PromptState<K> {
                 let n = o.items.len() as i64;
                 o.chosen = (o.chosen as i64 + i64::from(delta)).rem_euclid(n) as usize;
                 o.stepped = true;
+                o.hint = None;
+                o.invalid = false;
                 Polled::changed()
             }
             Arrows::Candidates | Arrows::Swallow => Polled::default(),
