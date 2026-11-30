@@ -66,6 +66,8 @@ pub(crate) struct Content {
     pub doc: Arc<Document>,
     /// What each unit's text element shows, for the units where that isn't the model's text.
     shown: Vec<Option<Shown>>,
+    /// Indices of the widest text/code units, measured for unwrapped horizontal scroll width.
+    pub widest: Vec<usize>,
     /// Ctrl+A selected the whole document, and nothing has changed the selection since.
     pub all: Cell<bool>,
     /// Active keyboard selection `(lo, hi)` when `lo < hi`.
@@ -77,8 +79,11 @@ pub(crate) struct Content {
 
 impl Content {
     fn new(key: String, doc: Arc<Document>) -> Content {
+        let shown: Vec<Option<Shown>> = doc.units.iter().map(shown_for).collect();
+        let widest = super::render::widest_units(&doc.units, &shown);
         Content {
-            shown: doc.units.iter().map(shown_for).collect(),
+            shown,
+            widest,
             key,
             scroll_gen: NEXT_CONTENT_GEN.fetch_add(1, Ordering::Relaxed),
             doc,
@@ -172,6 +177,7 @@ pub struct DocumentState {
     pub(crate) copied: Option<(usize, f64)>,
     pub(crate) position: Position,
     pub(crate) position_sync: PositionSync,
+    pub(crate) sideways: Bar,
     colourable: Vec<bool>,
     /// The host's clock at its last poll ([`DocumentState::tick`]).
     now: f64,
@@ -207,6 +213,7 @@ impl DocumentState {
             copied: None,
             position: Position::default(),
             position_sync: PositionSync::default(),
+            sideways: Bar::new(),
             colourable: Vec::new(),
             now: 0.0,
             last_link: None,
@@ -263,6 +270,7 @@ impl DocumentState {
         self.pending.retain(|r| *r == Request::Clear);
         self.position.reset();
         self.position_sync.reset_content();
+        self.sideways.release();
     }
 
     pub fn document(&self) -> &Arc<Document> {
@@ -284,11 +292,25 @@ impl DocumentState {
     }
 
     pub fn set_wrap(&mut self, wrap: Option<bool>) {
+        let was_wrapping = self.wraps();
         self.wrap = wrap;
+        if self.wraps() != was_wrapping {
+            self.sideways.release();
+            self.position.reset();
+        }
     }
 
     pub(crate) fn wraps(&self) -> bool {
         self.wrap.unwrap_or(true)
+    }
+
+    pub(crate) fn widest_units(&self) -> &[usize] {
+        &self.content.widest
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sideways_bar(&self) -> &Bar {
+        &self.sideways
     }
 
     /// The pixels for media unit `unit`, as they arrive (or fail).
@@ -619,12 +641,7 @@ impl DocumentState {
     }
 
     fn text_selector(&self, unit: usize) -> String {
-        let row = self.row_key(unit);
-        if self.wraps() {
-            format!("{row}/t")
-        } else {
-            format!("{row}/wide/t")
-        }
+        format!("{}/t", self.row_key(unit))
     }
 
     fn cell_selector(&self, unit: usize, dr: usize, col: usize) -> String {

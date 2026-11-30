@@ -255,7 +255,7 @@ fn find_selects_and_copies_multi_unit_match_when_unwrapped() {
     assert_eq!(
         rt.selected_text().as_deref(),
         Some("UNWRAPPED_"),
-        "native Rune selection must resolve through the unwrapped `wide` container"
+        "native Rune selection must resolve when unwrapped"
     );
     assert_eq!(rt.state.doc.unit_highlight(1), Some(0.."SPLIT_MATCH".len()));
 
