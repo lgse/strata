@@ -1,7 +1,7 @@
 ---
 id: PRV-31
 title: "WebP EXIF orientation 5-8 reports stored dimensions while displaying rotated"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -48,3 +48,7 @@ This existing `main` bug (known gap `#191` in `features/preview/preview-panel/sa
 
 1. In `crates/strata-preview/src/sandbox_helper/raster.rs:128-130` (`read_webp_dimensions`), construct `let mut decoder = WebPDecoder::new(reader).ok()?;`, read `(w, h) = decoder_dimensions(&decoder)?`, inspect `decoder.orientation()`, and swap `(h, w)` when `orientation` transposes axes (`Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH`).
 2. Add a unit test in `crates/strata-preview/src/sandbox_helper/` constructing or decoding a WebP with EXIF orientation 6 and 8 and asserting `image_dimensions` returns swapped `(height, width)` matching the rendered orientation.
+
+## Resolution
+
+Updated `read_webp_dimensions` in `crates/strata-preview/src/sandbox_helper/raster.rs` to inspect `WebPDecoder::orientation()` and transpose `(width, height)` for EXIF orientations 5–8 (`Rotate90`, `Rotate270`, `Rotate90FlipH`, `Rotate270FlipH`), matching `render_webp` and animated WebP orientation handling. Added behavioral unit tests in `crates/strata-preview/src/sandbox_helper/raster/tests.rs` covering EXIF orientations 1–8 as well as missing and malformed EXIF chunks across `read_webp_dimensions`, `image_dimensions`, `render_webp`, and `browser_render`.
