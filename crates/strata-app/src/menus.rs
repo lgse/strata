@@ -22,6 +22,7 @@ use crate::{
     App,
     commands::{self, Action, Holds, On},
     rename, shell,
+    sidebar::PinState,
     slots::{Frame, Part, Place, Setup},
 };
 
@@ -160,6 +161,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
+        pin_state: app.sidebar.pin_state(&entry.location),
         typing: Hints::of(shell::preferences(app)),
     });
     let has_native_parent = app
@@ -727,6 +729,8 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
+    /// Whether the target folder can be pinned to the sidebar.
+    pub(crate) pin_state: PinState,
     /// "Type to search" takes plain keys, so their hints are hidden; 10xer mode has its own.
     pub(crate) typing: Hints,
 }
@@ -792,6 +796,33 @@ fn creation(typing: Hints) -> Section {
     Section::new([NEW_FOLDER.item(typing), NEW_FILE.item(typing)])
 }
 
+fn organize_rows(target: &EntryTarget<'_>) -> Section {
+    let (entry, typing) = (target.entry, target.typing);
+    let mut rows = Vec::new();
+    let show_pin = entry.is_directory()
+        && !crate::clipboard::paths::is_trash(&entry.location)
+        && !entry.location.is_recent_location();
+    if show_pin {
+        rows.push(
+            PIN.item(typing)
+                .enabled(target.pin_state == PinState::Available),
+        );
+    }
+    rows.extend(
+        section(
+            &[
+                (CUSTOMIZE, true),
+                (COPY_PATH, true),
+                (COPY_NAME, true),
+                (PROPERTIES, true),
+            ],
+            typing,
+        )
+        .items,
+    );
+    Section::new(rows)
+}
+
 /// One entry's menu: `SingleOpenOptions` and `SingleEditOptions`.
 fn single(target: &EntryTarget<'_>) -> MenuModel {
     let (entry, typing) = (target.entry, target.typing);
@@ -828,16 +859,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
         ))
         .section(section(&[(MOVE_TO, true), (COPY_TO, true)], typing))
         .section(section(&[(COMPRESS, true)], typing))
-        .section(section(
-            &[
-                (PIN, folder),
-                (CUSTOMIZE, true),
-                (COPY_PATH, true),
-                (COPY_NAME, true),
-                (PROPERTIES, true),
-            ],
-            typing,
-        ))
+        .section(organize_rows(target))
         .section(delete_rows(target))
 }
 

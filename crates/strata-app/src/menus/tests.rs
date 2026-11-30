@@ -14,6 +14,7 @@ use crate::{
     App, commands,
     host::offscreen::Offscreen,
     shell,
+    sidebar::PinState,
     slots::{Entry, Place, View},
     test_support::{PATIENCE, fixture, hosted, hosted_after, hosted_over, idle_view, send_key},
 };
@@ -66,6 +67,7 @@ fn of(entry: &FileEntry, entries: &[FileEntry], typing: bool) -> EntryTarget<'st
         can_create: true,
         can_trash: None,
         can_delete: None,
+        pin_state: PinState::Available,
         typing: Hints::default_map(typing),
     }
 }
@@ -258,6 +260,37 @@ fn a_folder_that_cannot_trash_or_delete_loses_those_rows() {
     assert!(!hit_labels.contains(&"New Folder with Selection"));
 }
 
+#[test]
+fn pin_to_sidebar_is_gated_by_pin_state_and_hidden_in_trash_and_recent() {
+    let documents = directory("documents");
+    for (state, expected_enabled) in [
+        (PinState::Available, true),
+        (PinState::Pinned, false),
+        (PinState::Unavailable, false),
+    ] {
+        let menu = entry(&EntryTarget {
+            pin_state: state,
+            ..one(&documents, false)
+        });
+        let pin = items(&menu)
+            .find(|item| item.label == "Pin to sidebar")
+            .expect("Pin to sidebar row");
+        assert_eq!(pin.enabled, expected_enabled, "pin_state={state:?}");
+    }
+
+    for uri in ["trash:///archive", "trash:///archive/sub", "recent:///"] {
+        let virtual_dir = FileEntry {
+            location: Location::uri(uri),
+            ..directory("archive")
+        };
+        let menu = entry(&one(&virtual_dir, false));
+        assert!(
+            !labels(&menu).contains(&"Pin to sidebar"),
+            "Pin to sidebar must be hidden for {uri}"
+        );
+    }
+}
+
 /// The hints `entry-menu-named-actions` reads as each row's description.
 #[test]
 fn hints_are_the_bindings_and_a_typed_one_shows_only_with_type_to_search_off() {
@@ -415,6 +448,7 @@ fn the_rows_with_a_command_act_and_the_rest_are_inert() {
                     "move-to",
                     "copy-to",
                     "compress",
+                    "pin",
                     "customize",
                     "copy-path",
                     "copy-name",

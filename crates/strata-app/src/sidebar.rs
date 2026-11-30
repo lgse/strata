@@ -31,6 +31,7 @@ mod drops;
 mod header;
 mod keys;
 mod menu;
+mod pin;
 mod places;
 mod reorder;
 mod trash;
@@ -108,6 +109,7 @@ impl Part for Sidebar {
     });
 
     const COMMANDS: &'static [Action<App>] = &[
+        pin::ACTION,
         width::TOGGLE,
         keys::FOCUS,
         keys::TO_LEFT,
