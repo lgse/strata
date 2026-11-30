@@ -1543,5 +1543,9 @@
   "Loading release notes…": "Kiadási megjegyzések betöltése…",
   "No release notes were provided for this release.": "Ehhez a kiadáshoz nem adtak meg kiadási megjegyzéseket.",
   "Release notes are unavailable because this version's tag was not found.": "A kiadási megjegyzések nem érhetők el, mert a verzió címkéje nem található.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Nem sikerült betölteni a kiadási megjegyzéseket, mert a kérés váratlanul megszakadt."
+  "Couldn't load release notes because the request ended unexpectedly.": "Nem sikerült betölteni a kiadási megjegyzéseket, mert a kérés váratlanul megszakadt.",
+  "Programs using the volume": "A kötetet használó programok",
+  "PID": "PID",
+  "End process": "Folyamat leállítása",
+  "Unknown process": "Ismeretlen folyamat"
 }

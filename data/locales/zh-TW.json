@@ -1543,5 +1543,9 @@
   "Loading release notes…": "載入版本資訊…",
   "No release notes were provided for this release.": "此版本未提供版本資訊。",
   "Release notes are unavailable because this version's tag was not found.": "找不到此版本的標籤，因此無法取得發行說明。",
-  "Couldn't load release notes because the request ended unexpectedly.": "無法載入發行說明，因為請求意外結束。"
+  "Couldn't load release notes because the request ended unexpectedly.": "無法載入發行說明，因為請求意外結束。",
+  "Programs using the volume": "正在使用此磁碟區的程式",
+  "PID": "PID",
+  "End process": "結束程序",
+  "Unknown process": "未知程序"
 }

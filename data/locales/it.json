@@ -1543,5 +1543,9 @@
   "Loading release notes…": "Caricamento delle note di rilascio…",
   "No release notes were provided for this release.": "Non sono state fornite note di rilascio per questa versione.",
   "Release notes are unavailable because this version's tag was not found.": "Le note di rilascio non sono disponibili perché il tag di questa versione non è stato trovato.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Impossibile caricare le note di rilascio perché la richiesta è terminata in modo imprevisto."
+  "Couldn't load release notes because the request ended unexpectedly.": "Impossibile caricare le note di rilascio perché la richiesta è terminata in modo imprevisto.",
+  "Programs using the volume": "Programmi che usano il volume",
+  "PID": "PID",
+  "End process": "Termina processo",
+  "Unknown process": "Processo sconosciuto"
 }

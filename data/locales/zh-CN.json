@@ -1543,5 +1543,9 @@
   "Loading release notes…": "正在加载发行说明…",
   "No release notes were provided for this release.": "此版本未提供发行说明。",
   "Release notes are unavailable because this version's tag was not found.": "找不到此版本的标签，无法显示发行说明。",
-  "Couldn't load release notes because the request ended unexpectedly.": "请求意外中断，无法加载发行说明。"
+  "Couldn't load release notes because the request ended unexpectedly.": "请求意外中断，无法加载发行说明。",
+  "Programs using the volume": "正在使用此卷的程序",
+  "PID": "PID",
+  "End process": "结束进程",
+  "Unknown process": "未知进程"
 }
