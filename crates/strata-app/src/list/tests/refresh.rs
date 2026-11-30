@@ -391,3 +391,53 @@ fn remote_relist_preserves_scroll_across_batches_and_deleted_selection() {
         },
     );
 }
+
+#[test]
+fn reloading_underlying_folder_while_recursive_filter_hits_show_keeps_hits_scroll() {
+    hosted_in(
+        MODULE,
+        "list",
+        "refresh::reloading_underlying_folder_while_recursive_filter_hits_show_keeps_hits_scroll",
+        |mut host| {
+            let folder = tall_folder(70);
+            open(&mut host, LIST, folder.path());
+
+            press(&mut host, Key::Home, Mods::default());
+            wheel(&mut host, -40.0, 3);
+
+            press(&mut host, Key::Text("f".to_owned()), ctrl());
+            for ch in "entry-".chars() {
+                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+            }
+            let hits_shown = host.run_until(PATIENCE, |host| {
+                host.app().filter.pane.shows() && host.app().filter.pane.source().len() == 70
+            });
+            assert!(hits_shown, "recursive Ctrl+F results populated");
+            idle(&mut host);
+
+            // Move focus into the recursive filter results and scroll them to a distinct offset.
+            press(&mut host, Key::Down, Mods::default());
+            wheel(&mut host, -40.0, 8);
+            let before_hits = host.app().filter.pane.collection().scroll_offset();
+            assert!(
+                before_hits >= 250.0,
+                "expected filter results scrolled >= 250.0, got {before_hits}"
+            );
+
+            let copied = host.app().rows_copied();
+            press(&mut host, Key::Function(5), Mods::default());
+            wait_reload(&mut host, copied, 70);
+
+            assert!(host.app().filter.pane.shows(), "filter results remain open");
+            assert!(
+                !host.app().list.single.pane.collection().restore_pending(),
+                "hidden pane has no pending restore while filter results show"
+            );
+            let after_hits = host.app().filter.pane.collection().scroll_offset();
+            assert!(
+                (after_hits - before_hits).abs() < 1.0,
+                "reloading hidden folder must not touch recursive filter-results scroll ({before_hits} -> {after_hits})"
+            );
+        },
+    );
+}

@@ -510,6 +510,7 @@ pub(crate) fn listen<V: SinglePane>(setup: &Setup<'_>) -> Option<Listener<App>> 
 
 /// Applies one change the listener read, or a rebuild's.
 pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -> bool {
+    let shows_hits = app.filter.pane.shows();
     let layout = V::layout_key(app);
     let memory = shell::restore_memory(app).clone();
     let transient = matches!(
@@ -520,10 +521,26 @@ pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -
                 ..
             }
     );
+    let navigates = matches!(
+        change,
+        Change::Reset | Change::Truncated { .. } | Change::Added(_)
+    );
     let single = V::single_mut(app);
+    if shows_hits && !navigates {
+        single.pane.cancel_restore();
+        if matches!(change, Change::Reloading { .. }) {
+            return true;
+        }
+    }
     single.pane.set_layout_key(layout);
     single.pane.share_memory(&memory);
-    let applied = single.pane.apply(change, tx);
+    let mut hidden = Tx::default();
+    let apply_tx = if shows_hits && !navigates {
+        &mut hidden
+    } else {
+        &mut *tx
+    };
+    let applied = single.pane.apply(change, apply_tx);
     let relocated = single.pane.take_relocated_thumbnails();
     // A folder back at its remembered position arms no first visit.
     single.first_visit.follow(applied, &single.pane);

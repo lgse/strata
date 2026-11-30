@@ -710,6 +710,10 @@ impl Pane {
     pub(crate) fn keyboard_moved(&mut self) {
         self.collection.keyboard_moved();
     }
+
+    pub(crate) fn cancel_restore(&mut self) {
+        self.collection.cancel_restore();
+    }
 }
 
 #[cfg(test)]

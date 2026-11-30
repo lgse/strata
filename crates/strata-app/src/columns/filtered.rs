@@ -97,10 +97,11 @@ impl Columns {
         }
         let revealed = self.relocate_hit(depth, &update);
         self.listings.show_hits(depth, update.hits);
-        if update.clear
-            && let Some(state) = self.state.column_mut(depth)
-        {
-            let _ = state.collection.selection.clear();
+        if let Some(state) = self.state.column_mut(depth) {
+            state.collection.cancel_restore();
+            if update.clear {
+                let _ = state.collection.selection.clear();
+            }
         }
         self.sync(depth, tx);
         self.note(depth);
