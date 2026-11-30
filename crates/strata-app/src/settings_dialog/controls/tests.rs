@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use rune::{Key, Mods};
+use serde_json::Value;
 use strata_core::{i18n::tr, model::SortKey};
 use strata_desktop::{
     services::{ManagedInstall, UpdateMethod},
@@ -10,12 +12,18 @@ use strata_desktop::{
 
 use super::DISABLED_OPACITY;
 use crate::{
-    folder_views,
+    App, folder_views,
     host::offscreen::Offscreen,
     launch,
-    settings_dialog::{responsive::ResponsiveLayout, tests::click},
+    settings_dialog::{
+        responsive::ResponsiveLayout,
+        tests::{click, has_state, press},
+    },
     shell,
-    test_support::{PATIENCE, hosted, hosted_after, view::idle},
+    test_support::{
+        PATIENCE, hosted, hosted_after,
+        view::{self, idle},
+    },
 };
 
 const MODULE: &str = "settings_dialog::controls::tests";
@@ -244,6 +252,135 @@ fn disabled_omarchy_variant_and_transparency_rows_dim_once() {
                 DISABLED_OPACITY,
                 "disabled Background transparency title",
             );
+        },
+    );
+}
+
+fn assert_single_dropdown_button(tree: &Value, id: &str, title: &str) {
+    let want_title = tr(title);
+    let wrapper_key = format!("settings-choice-{id}");
+    let toggle_key = format!("settings-choice-{id}-toggle");
+    let wrapper_nodes = view::all(tree, &|node| node["key"] == wrapper_key);
+    assert!(
+        wrapper_nodes.is_empty(),
+        "dropdown {id} must not expose a duplicate wrapper node {wrapper_key:?}"
+    );
+    let buttons = view::all(tree, &|node| {
+        node["role"] == "button" && view::text(node, "name") == want_title
+    });
+    assert_eq!(
+        buttons.len(),
+        1,
+        "dropdown {id} ({want_title}) must expose exactly one button node, found {}",
+        buttons.len()
+    );
+    let button = buttons[0];
+    assert_eq!(button["key"], toggle_key);
+    assert!(
+        !view::text(button, "description").is_empty(),
+        "dropdown {id} must expose its current value as description"
+    );
+    assert!(
+        has_state(button, "checked") || has_state(button, "unchecked"),
+        "dropdown {id} must expose toggle button checked/unchecked state"
+    );
+    let nested_buttons = view::all(button, &|node| {
+        node["role"] == "button" && node["key"] != toggle_key
+    });
+    assert!(
+        nested_buttons.is_empty(),
+        "dropdown {id} must not nest another button role inside {toggle_key}"
+    );
+}
+
+fn assert_dropdowns(host: &Offscreen, dropdowns: &[(&str, &str)]) {
+    let tree = host.tree();
+    for &(id, title) in dropdowns {
+        assert_single_dropdown_button(&tree, id, title);
+    }
+}
+
+fn exercise_date_format_keyboard_and_pointer(host: &mut Offscreen) {
+    let toggle_key = "settings-choice-date-format-toggle";
+    let menu_key = "settings-choice-date-format-menu";
+    host.runtime()
+        .update(move |_: &mut App, tx| tx.focus(toggle_key, true));
+    idle(host);
+
+    press(host, Key::Enter, Mods::default());
+    let tree = host.tree();
+    assert_eq!(view::all(&tree, &|n| n["key"] == menu_key).len(), 1);
+    assert_single_dropdown_button(&tree, "date-format", "Modified date format");
+    let toggle = view::all(&tree, &|n| n["key"] == toggle_key)[0];
+    assert!(has_state(toggle, "checked"));
+
+    press(host, Key::Escape, Mods::default());
+    let tree = host.tree();
+    assert!(view::all(&tree, &|n| n["key"] == menu_key).is_empty());
+    let toggle = view::all(&tree, &|n| n["key"] == toggle_key)[0];
+    assert!(has_state(toggle, "unchecked"));
+    assert!(has_state(toggle, "focused"));
+
+    click(host, toggle_key);
+    click(host, "settings-choice-date-format-opt-1");
+    let tree = host.tree();
+    assert!(view::all(&tree, &|n| n["key"] == menu_key).is_empty());
+    let toggle = view::all(&tree, &|n| n["key"] == toggle_key)[0];
+    assert_eq!(view::text(toggle, "description"), tr("ISO 8601"));
+}
+
+#[test]
+fn settings_dropdowns_expose_single_button_role_and_preserve_interaction() {
+    hosted_after(
+        MODULE,
+        "settings_dropdowns_expose_single_button_role_and_preserve_interaction",
+        seed_omarchy_theme,
+        |mut host| {
+            host.app_mut()
+                .settings_dialog
+                .updates
+                .set_test_install(UpdateMethod::InPlace, None);
+            idle(&mut host);
+
+            click(&mut host, "header-settings");
+            assert_dropdowns(
+                &host,
+                &[
+                    ("language", "Language"),
+                    ("default-sort-key", "Default sort"),
+                    ("default-sort-dir", "Default sort direction"),
+                    ("search-time-limit", "Search time limit"),
+                    ("search-entry-limit", "Search entry limit"),
+                    ("cross-volume-drop", "Drag & drop to another device"),
+                    ("date-format", "Modified date format"),
+                    ("video-backend", "Video preview hardware backend"),
+                ],
+            );
+            exercise_date_format_keyboard_and_pointer(&mut host);
+
+            click(&mut host, "settings-nav-theme");
+            assert_dropdowns(
+                &host,
+                &[
+                    ("interface-font", "Interface font"),
+                    ("file-icon-colors", "File icon colors"),
+                    ("omarchy-variant", "Omarchy variant"),
+                ],
+            );
+
+            click(&mut host, "settings-nav-updates");
+            let updates_dropdowns = [
+                ("release-channel", "Release channel"),
+                ("release-picker", "Install a specific release"),
+            ];
+            assert_dropdowns(&host, &updates_dropdowns);
+
+            // Compact/stacked layout must also emit a single button role per dropdown.
+            host.runtime().set_system_text_scale(1.5);
+            assert!(host.run_until(PATIENCE, |h| {
+                ResponsiveLayout::for_app(h.app()).compact_content
+            }));
+            assert_dropdowns(&host, &updates_dropdowns);
         },
     );
 }

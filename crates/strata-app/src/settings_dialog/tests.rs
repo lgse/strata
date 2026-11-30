@@ -150,14 +150,11 @@ fn choice_buttons_describe_value_and_picking_date_format_updates_live_format() {
             click(&mut host, "header-settings");
             let tree = host.tree();
             let date_btns = view::all(&tree, &|node| {
-                node["key"] == "settings-choice-date-format"
-                    || node["key"] == "settings-choice-date-format-toggle"
+                node["role"] == "button" && view::text(node, "name") == "Modified date format"
             });
-            assert_eq!(date_btns.len(), 2);
-            for node in &date_btns {
-                assert_eq!(view::text(node, "name"), "Modified date format");
-                assert_eq!(view::text(node, "description"), "Relative");
-            }
+            assert_eq!(date_btns.len(), 1);
+            assert_eq!(date_btns[0]["key"], "settings-choice-date-format-toggle");
+            assert_eq!(view::text(date_btns[0], "description"), "Relative");
 
             click(&mut host, "settings-choice-date-format-toggle");
             let tree = host.tree();

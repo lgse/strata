@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-10
 title: "Every Settings dropdown wraps an interactive `toggle button` inside a duplicate `button` role with identical label and bounds"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass2
@@ -67,3 +67,7 @@ Every Settings dropdown built via `choice_menu()` (`Language`, `Default sort`, `
 1. Change the outer `wrapper` in `choice_menu()` (`crates/strata-app/src/settings_dialog/controls.rs:486-497`) to a neutral container (`.role("none")` without duplicate `.label`/`.description`/`.disabled`), or remove the wrapper altogether when `compact` sizing can live directly on `inner` (`buttons::on_return(toggle_key, toggle)`).
 2. Check existing QA/unit tests that reference `settings-choice-{id}` vs `settings-choice-{id}-toggle` so key stability is preserved without duplicating the accessibility button role.
 3. Add an accessibility tree test asserting each `choice_menu` emits exactly one interactive button node.
+
+## Resolution
+
+Removed the redundant non-focusable `role("button")` wrapper `el()` from `choice_menu()`, `font_picker::build()`, and `release_picker::build_control()` so each Settings dropdown returns its single interactive `toggle` button (`buttons::on_return(toggle_key, toggle)`) directly, preserving compact full-width sizing, accessible name, current-value description, toggle checked state, disabled state, and Return/Escape/click menu behavior. Updated the affected Settings unit tests and QA scenarios (`settings-choice-buttons-expose-value`, `settings-choice-options-expose-chosen`, `language-selection-after-relaunch`) to target the single `toggle button` node directly, and added an accessibility regression test covering all Settings dropdowns across inline and compact layouts.

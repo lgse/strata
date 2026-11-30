@@ -32,7 +32,6 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-pub(super) const WRAPPER_KEY: &str = "settings-choice-interface-font";
 pub(super) const TOGGLE_KEY: &str = "settings-choice-interface-font-toggle";
 pub(super) const POPOVER_KEY: &str = "settings-choice-interface-font-menu";
 pub(super) const SEARCH_KEY: &str = "settings-choice-interface-font-search";
@@ -365,21 +364,10 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
     let current_font = shell::preferences(app).interface_font.as_deref();
     let current_label = current_font.map_or_else(|| tr("Default"), str::to_owned);
     let toggle = toggle_button(&app.look, (&title, &current_label), (compact, is_open));
-    let inner = buttons::on_return(TOGGLE_KEY, toggle);
     if is_open {
         build_popover(app, &title, current_font, menu_layer);
     }
-    let mut wrapper = el()
-        .key(WRAPPER_KEY)
-        .role("button")
-        .label(title)
-        .description(current_label)
-        .focusable(false)
-        .child(inner);
-    if compact {
-        wrapper = wrapper.w_full().min_w(0.0);
-    }
-    wrapper
+    buttons::on_return(TOGGLE_KEY, toggle)
 }
 
 fn toggle_button(
