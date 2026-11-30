@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use strata_core::model::{Location, SortDirection, SortKey, SortOptions};
 use strata_desktop::settings::{
+    FolderViewStore,
     folder_views::{FolderViews, key_for_location},
     folder_views_path,
 };
@@ -358,6 +359,109 @@ fn remember_folder_views_and_per_folder_sorts_propagate_across_windows_and_parke
                         && parked_listed(h) == ["a.txt", "b.txt", "c.txt"]
                 }),
                 "per-folder sort change propagates live to active and parked tabs in sibling window"
+            );
+        },
+    );
+}
+
+#[test]
+fn forget_all_clears_unmerged_entries_on_disk_when_in_memory_views_are_empty() {
+    let size_down = (SortKey::Size, SortDirection::Descending, Default::default());
+    hosted(
+        "folder_views::tests",
+        "forget_all_clears_unmerged_entries_on_disk_when_in_memory_views_are_empty",
+        |mut host| {
+            let outside = tempfile::tempdir().expect("external folder");
+            let outside_key = key_for_location(&Location::local(outside.path())).expect("a key");
+            assert!(
+                super::views(host.app()).is_empty(),
+                "store starts empty in memory"
+            );
+
+            // Simulate another Strata process saving a folder view before this process merges it.
+            let mut external = FolderViews::default();
+            external.update(&outside_key, |view| {
+                view.sort = Some(size_down);
+                view.icons_size = Some(128);
+            });
+            let path = folder_views_path();
+            std::fs::create_dir_all(path.parent().expect("state directory"))
+                .expect("state directory");
+            std::fs::write(&path, external.to_toml().expect("toml"))
+                .expect("external folder views");
+
+            let on_disk = FolderViews::parse(&std::fs::read_to_string(&path).expect("saved toml"))
+                .expect("valid toml")
+                .0;
+            assert!(!on_disk.is_empty(), "external entry exists on disk");
+            assert!(
+                super::views(host.app()).is_empty(),
+                "external entry is not yet merged into memory"
+            );
+
+            host.runtime().update(super::forget_all);
+            assert!(
+                host.app().window.folder_views().timer.due.is_some(),
+                "forget_all must schedule a disk write even when in-memory views are empty"
+            );
+
+            let saved = host.run_until(PATIENCE, |host| !super::views(host.app()).has_unsaved());
+            assert!(saved, "scheduled forget_all write completed");
+
+            assert!(
+                super::views(host.app()).is_empty(),
+                "external entry was not merged back into memory"
+            );
+            let reloaded = FolderViewStore::load();
+            assert!(
+                reloaded.views().is_empty(),
+                "subsequent loads see zero saved folder views on disk"
+            );
+        },
+    );
+}
+
+#[test]
+fn forget_all_clears_in_memory_and_saved_views_when_non_empty() {
+    let size_down = (SortKey::Size, SortDirection::Descending, Default::default());
+    hosted_after(
+        "folder_views::tests",
+        "forget_all_clears_in_memory_and_saved_views_when_non_empty",
+        || {
+            make_sorted_folder();
+            seed_folder_sort(&sorted_folder(), size_down);
+        },
+        |mut host| {
+            host.app().open(Location::local(sorted_folder()));
+            assert!(
+                host.run_until(PATIENCE, |h| listed(h, 0) == ["c.txt", "b.txt", "a.txt"]),
+                "folder opens with saved per-folder sort"
+            );
+            assert!(super::has_saved(host.app()));
+            assert_eq!(folder_sort_saved(&sorted_folder()), Some(Some(size_down)));
+
+            host.runtime().update(super::forget_all);
+            assert!(
+                super::views(host.app()).is_empty(),
+                "in-memory views are cleared immediately"
+            );
+            assert!(
+                host.app().window.folder_views().timer.due.is_some(),
+                "disk write is scheduled"
+            );
+
+            let cleared = host.run_until(PATIENCE, |h| {
+                !super::views(h.app()).has_unsaved() && listed(h, 0) == ["a.txt", "b.txt", "c.txt"]
+            });
+            assert!(
+                cleared,
+                "saved file cleared and open column returned to default sort"
+            );
+
+            assert!(super::views(host.app()).is_empty());
+            assert!(
+                FolderViewStore::load().views().is_empty(),
+                "subsequent loads see zero saved folder views on disk"
             );
         },
     );
