@@ -30,6 +30,7 @@ use crate::{App, location::labels::with_keys, shell, slots::Later};
 mod audio_details;
 mod cache;
 mod details;
+mod ease_in;
 mod history;
 mod peaks;
 mod positions;
@@ -189,8 +190,15 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         .take()
         .filter(|stepped| stepped.to == entry.location && family.is_some());
     let handed_off = app.preview.handed_off.as_ref() == Some(&entry.location);
-    let wants_play = !handed_off
-        && (opening.autoplay || stepped.as_ref().is_some_and(|stepped| stepped.playing));
+    let continuing = stepped.as_ref().is_some_and(|stepped| stepped.playing);
+    let wants_play = !handed_off && (opening.autoplay || continuing);
+    if !handed_off
+        && opening.autoplay
+        && !continuing
+        && let Some(ramp) = ease_in::ramp_for(family)
+    {
+        stream.arm_ease_in(ramp);
+    }
     let resume_on_unsuspend = wants_play && suspended;
     if wants_play && !suspended {
         stream.play(now);
@@ -601,6 +609,11 @@ impl MediaViewer {
     }
 
     #[cfg(test)]
+    pub(super) fn is_easing_in(&self) -> bool {
+        self.stream.is_easing_in()
+    }
+
+    #[cfg(test)]
     pub(super) fn viewer_id(&self) -> u64 {
         self.id
     }
@@ -679,8 +692,14 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
         return false;
     };
     match intent {
-        MediaIntent::Play if suspended => media.resume_on_unsuspend = true,
-        MediaIntent::Play => media.stream.play(tx.clock()),
+        MediaIntent::Play if suspended => {
+            media.stream.end_ease_in();
+            media.resume_on_unsuspend = true;
+        }
+        MediaIntent::Play => {
+            media.stream.end_ease_in();
+            media.stream.play(tx.clock());
+        }
         MediaIntent::Pause => {
             media.resume_on_unsuspend = false;
             media.stream.pause(tx.clock());
@@ -688,6 +707,7 @@ fn apply(app: &mut App, intent: MediaIntent, tx: &mut Tx) -> bool {
         MediaIntent::Seek(to) => media.stream.seek(to, tx.clock()),
         MediaIntent::SetVolume { volume, muted } => {
             let _ = media.sync_audio(volume, muted);
+            media.stream.end_ease_in();
         }
         MediaIntent::DecodeSize(size) => media.stream.resize(size, tx.clock()),
         MediaIntent::StoryboardWanted => media.start_storyboard(later, tx),

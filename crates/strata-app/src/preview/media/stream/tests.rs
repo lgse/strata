@@ -21,7 +21,7 @@ use strata_preview::{
 
 use super::{
     AUDIO_HEARD_US, AUDIO_STUCK_TIMEOUT, MAX_STALL_RECOVERIES, PAUSED_IDLE, PROGRESS_TIMEOUT,
-    START, Start,
+    START, Start, ease_in,
 };
 use crate::{
     App,
@@ -826,6 +826,525 @@ fn pause_and_seek_during_recovery_clear_watchdog_and_retry_state() {
                 "seek completes cleanly after clearing recovery state",
             );
             assert!(viewer(&host).expect("media viewer").state.error().is_none());
+        },
+    );
+}
+
+fn fifteen_second_video_with_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    record_spawn(start_tick);
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: true,
+        duration_us: 15_000_000,
+        start_tick,
+    })
+}
+
+fn short_video_with_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    record_spawn(start_tick);
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: true,
+        duration_us: 5_000_000,
+        start_tick,
+    })
+}
+
+fn almost_ten_second_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    record_spawn(start_tick);
+    fixtures::stream(Header {
+        width: 0,
+        height: 0,
+        audio: true,
+        duration_us: ease_in::MIN_DURATION_US - 1,
+        start_tick,
+    })
+}
+
+fn unknown_duration_video_with_audio(
+    _: SandboxedMedia,
+    start_tick: u32,
+) -> Result<Session, String> {
+    record_spawn(start_tick);
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: true,
+        duration_us: media::MAX_DURATION_US,
+        start_tick,
+    })
+}
+
+fn open_media_with_audio_prefs(
+    host: &mut Offscreen,
+    name: &str,
+    content_type: &str,
+    autoplay: bool,
+    volume: f64,
+    muted: bool,
+) -> tempfile::TempDir {
+    host.runtime().update(move |app: &mut App, _: &mut Tx| {
+        crate::shell::saved(app).change(|prefs| {
+            prefs.preview_volume = volume;
+            prefs.preview_muted = muted;
+        });
+    });
+    open_media(host, name, content_type, autoplay)
+}
+
+fn send_media_command(host: &mut Offscreen, cmd: MediaCommand) {
+    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+        assert!(command(app, cmd, tx));
+    });
+    host.turn();
+}
+
+#[test]
+fn autoplay_fades_in_audio_gain_for_video_and_audio_while_keeping_ui_volume_at_target() {
+    let cases: [(&str, &str, Start, f64); 2] = [
+        (
+            "clip.mp4",
+            "video/mp4",
+            fifteen_second_video_with_audio,
+            1.0,
+        ),
+        ("track.flac", "audio/flac", ten_second_audio, 0.5),
+    ];
+    for (name, mime, decoder, ramp_secs) in cases {
+        hosted(
+            MODULE,
+            "autoplay_fades_in_audio_gain_for_video_and_audio_while_keeping_ui_volume_at_target",
+            |mut host| {
+                let _decoder = DecoderGuard::install(decoder);
+                let _clock = AudioClockGuard::set(0);
+                let target = 0.8_f32;
+                let _dir = open_media_with_audio_prefs(
+                    &mut host,
+                    name,
+                    mime,
+                    true,
+                    f64::from(target),
+                    false,
+                );
+                wait_until(
+                    &mut host,
+                    |media| media.stream.first_frame && media.stream.audio.is_some(),
+                    "first frame ready with live audio output",
+                );
+
+                let media = viewer(&host).expect("media viewer");
+                assert!(
+                    media.stream.is_easing_in(),
+                    "{name}: ease-in must be active"
+                );
+                let started_at = media
+                    .stream
+                    .ease_in
+                    .started_at()
+                    .expect("ramp started on first frame");
+                let (initial_vol, initial_muted) = media.audio_levels().expect("live audio output");
+                assert!(!initial_muted);
+                assert!(
+                    initial_vol < 0.02,
+                    "{name}: expected near-silent start, got {initial_vol}"
+                );
+                assert!((media.state.volume() - target).abs() < 1e-4);
+
+                let mut previous = initial_vol;
+                for fraction in [0.25, 0.5, 0.75] {
+                    step_to(&mut host, started_at + ramp_secs * fraction);
+                    let media = viewer(&host).expect("media viewer");
+                    let (actual, muted) = media.audio_levels().expect("live audio output");
+                    let expected = target * ease_in::gain(fraction) as f32;
+                    assert!(!muted);
+                    assert!(
+                        media.stream.is_easing_in(),
+                        "{name}: ramp stays active at {fraction}"
+                    );
+                    assert!(
+                        (actual - expected).abs() < 1e-3,
+                        "{name}: at {fraction} expected {expected}, got {actual}"
+                    );
+                    assert!(
+                        actual > previous,
+                        "{name}: gain must rise monotonically ({previous} -> {actual})"
+                    );
+                    assert!(
+                        (media.state.volume() - target).abs() < 1e-4,
+                        "{name}: UI slider volume must stay at target {target}"
+                    );
+                    assert!(
+                        (crate::shell::preferences(host.app()).preview_volume - f64::from(target))
+                            .abs()
+                            < 1e-4,
+                        "{name}: saved volume preference must stay untouched"
+                    );
+                    previous = actual;
+                }
+
+                step_to(&mut host, started_at + ramp_secs);
+                let media = viewer(&host).expect("media viewer");
+                let (final_vol, muted) = media.audio_levels().expect("live audio output");
+                assert!(!muted);
+                assert!(
+                    (final_vol - target).abs() < 1e-4,
+                    "{name}: expected target volume {target} at end of ramp, got {final_vol}"
+                );
+                assert!(
+                    !media.stream.is_easing_in(),
+                    "{name}: ramp must complete after {ramp_secs} s"
+                );
+                assert!((media.state.volume() - target).abs() < 1e-4);
+            },
+        );
+    }
+}
+
+#[test]
+fn autoplay_ease_in_bypasses_short_muted_and_manual_play_but_eases_unknown_duration() {
+    hosted(
+        MODULE,
+        "autoplay_ease_in_bypasses_short_muted_and_manual_play_but_eases_unknown_duration",
+        |mut host| {
+            let target = 0.8_f32;
+            let _clock = AudioClockGuard::set(0);
+
+            // Clips shorter than 10 s play at full target volume immediately.
+            for (name, mime, decoder) in [
+                ("short.mp4", "video/mp4", short_video_with_audio as Start),
+                ("short.flac", "audio/flac", almost_ten_second_audio as Start),
+            ] {
+                let _decoder = DecoderGuard::install(decoder);
+                let _dir = open_media_with_audio_prefs(
+                    &mut host,
+                    name,
+                    mime,
+                    true,
+                    f64::from(target),
+                    false,
+                );
+                wait_until(
+                    &mut host,
+                    |media| media.stream.first_frame && media.stream.audio.is_some(),
+                    "short clip ready",
+                );
+                let media = viewer(&host).expect("media viewer");
+                assert!(
+                    !media.stream.is_easing_in(),
+                    "{name}: short clip bypasses ramp"
+                );
+                let (vol, muted) = media.audio_levels().expect("live audio");
+                assert!(!muted);
+                assert!(
+                    (vol - target).abs() < 1e-4,
+                    "{name}: expected immediate full gain {target}, got {vol}"
+                );
+            }
+
+            // Muted autoplay does not arm a ramp; unmuting immediately plays at full gain.
+            {
+                let _decoder = DecoderGuard::install(fifteen_second_video_with_audio);
+                let _dir = open_media_with_audio_prefs(
+                    &mut host,
+                    "muted.mp4",
+                    "video/mp4",
+                    true,
+                    f64::from(target),
+                    true,
+                );
+                wait_until(
+                    &mut host,
+                    |media| media.stream.first_frame && media.stream.audio.is_some(),
+                    "muted clip ready",
+                );
+                let media = viewer(&host).expect("media viewer");
+                assert!(!media.stream.is_easing_in(), "muted autoplay skips ramp");
+                let (vol, muted) = media.audio_levels().expect("live audio");
+                assert!(muted);
+                assert!((vol - target).abs() < 1e-4);
+
+                send_media_command(&mut host, MediaCommand::Mute);
+                let media = viewer(&host).expect("media viewer");
+                let (vol, muted) = media.audio_levels().expect("live audio");
+                assert!(!muted);
+                assert!((vol - target).abs() < 1e-4);
+                assert!(!media.stream.is_easing_in());
+            }
+
+            // Manual Play (autoplay off) starts immediately at full target gain.
+            {
+                let _decoder = DecoderGuard::install(fifteen_second_video_with_audio);
+                let _dir = open_media_with_audio_prefs(
+                    &mut host,
+                    "manual.mp4",
+                    "video/mp4",
+                    false,
+                    f64::from(target),
+                    false,
+                );
+                wait_until(
+                    &mut host,
+                    |media| media.stream.first_frame && media.stream.audio.is_some(),
+                    "paused manual clip ready",
+                );
+                toggle_play_pause(&mut host);
+                let media = viewer(&host).expect("media viewer");
+                assert!(media.stream.playing);
+                assert!(
+                    !media.stream.is_easing_in(),
+                    "manual play must not arm ramp"
+                );
+                let (vol, muted) = media.audio_levels().expect("live audio");
+                assert!(!muted);
+                assert!((vol - target).abs() < 1e-4);
+            }
+
+            // Unknown duration (MAX_DURATION_US) still eases in on autoplay, matching main.
+            {
+                let _decoder = DecoderGuard::install(unknown_duration_video_with_audio);
+                let _dir = open_media_with_audio_prefs(
+                    &mut host,
+                    "stream.mp4",
+                    "video/mp4",
+                    true,
+                    f64::from(target),
+                    false,
+                );
+                wait_until(
+                    &mut host,
+                    |media| media.stream.first_frame && media.stream.audio.is_some(),
+                    "unknown-duration clip ready",
+                );
+                let started_at = viewer(&host)
+                    .expect("media viewer")
+                    .stream
+                    .ease_in
+                    .started_at()
+                    .expect("unknown duration eases in");
+                step_to(&mut host, started_at + 0.5);
+                let (mid, _) = viewer(&host)
+                    .expect("media viewer")
+                    .audio_levels()
+                    .expect("live audio");
+                assert!((mid - target * ease_in::gain(0.5) as f32).abs() < 1e-3);
+                step_to(&mut host, started_at + 1.0);
+                let media = viewer(&host).expect("media viewer");
+                assert!(!media.stream.is_easing_in());
+                assert!((media.audio_levels().expect("live audio").0 - target).abs() < 1e-4);
+            }
+        },
+    );
+}
+
+#[test]
+fn manual_seek_pause_and_volume_or_mute_edit_immediately_cancel_ease_in() {
+    hosted(
+        MODULE,
+        "manual_seek_pause_and_volume_or_mute_edit_immediately_cancel_ease_in",
+        |mut host| {
+            let _decoder = DecoderGuard::install(fifteen_second_video_with_audio);
+            let _clock = AudioClockGuard::set(0);
+            let target = 0.8_f32;
+
+            // 1. Manual seek cancels ease-in and snaps output gain to target immediately.
+            let _dir1 = open_media_with_audio_prefs(
+                &mut host,
+                "seek.mp4",
+                "video/mp4",
+                true,
+                f64::from(target),
+                false,
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.audio.is_some(),
+                "seek clip ready",
+            );
+            let started_at = viewer(&host)
+                .expect("media viewer")
+                .stream
+                .ease_in
+                .started_at()
+                .expect("ramp active before seek");
+            step_to(&mut host, started_at + 0.25);
+            assert!(
+                viewer(&host)
+                    .expect("media viewer")
+                    .audio_levels()
+                    .unwrap()
+                    .0
+                    < 0.2
+            );
+
+            send_media_command(
+                &mut host,
+                MediaCommand::Seek(Seek::Forward(Duration::from_secs(3))),
+            );
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in(), "seek cancels ease-in");
+            assert!(
+                (media.audio_levels().expect("live audio").0 - target).abs() < 1e-4,
+                "seek snaps output gain immediately to target"
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.position_us >= 3_000_000,
+                "post-seek playback ready",
+            );
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in());
+            assert!((media.audio_levels().expect("live audio").0 - target).abs() < 1e-4);
+
+            // 2. Manual pause/play cancels ease-in and resumes at full target gain.
+            let _dir2 = open_media_with_audio_prefs(
+                &mut host,
+                "pause.mp4",
+                "video/mp4",
+                true,
+                f64::from(target),
+                false,
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.audio.is_some(),
+                "pause clip ready",
+            );
+            assert!(viewer(&host).expect("media viewer").stream.is_easing_in());
+            toggle_play_pause(&mut host);
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.playing);
+            assert!(!media.stream.is_easing_in(), "pause cancels ease-in");
+            assert!((media.audio_levels().expect("live audio").0 - target).abs() < 1e-4);
+
+            toggle_play_pause(&mut host);
+            let media = viewer(&host).expect("media viewer");
+            assert!(media.stream.playing);
+            assert!(
+                !media.stream.is_easing_in(),
+                "resuming does not re-arm ease-in"
+            );
+            assert!((media.audio_levels().expect("live audio").0 - target).abs() < 1e-4);
+
+            // 3. Explicit volume step mid-ramp cancels ease-in and snaps to new target.
+            let _dir3 = open_media_with_audio_prefs(
+                &mut host,
+                "volume.mp4",
+                "video/mp4",
+                true,
+                f64::from(target),
+                false,
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.audio.is_some(),
+                "volume clip ready",
+            );
+            assert!(viewer(&host).expect("media viewer").stream.is_easing_in());
+            send_media_command(&mut host, MediaCommand::VolumeDown);
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in(), "volume edit cancels ease-in");
+            assert!((media.state.volume() - 0.7).abs() < 1e-4);
+            assert!((media.audio_levels().expect("live audio").0 - 0.7).abs() < 1e-4);
+
+            // 4. Explicit mute toggle mid-ramp cancels ease-in; unmuting plays at full gain.
+            let _dir4 = open_media_with_audio_prefs(
+                &mut host,
+                "mute-toggle.mp4",
+                "video/mp4",
+                true,
+                f64::from(target),
+                false,
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.audio.is_some(),
+                "mute-toggle clip ready",
+            );
+            assert!(viewer(&host).expect("media viewer").stream.is_easing_in());
+            send_media_command(&mut host, MediaCommand::Mute);
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in(), "mute toggle cancels ease-in");
+            assert_eq!(media.audio_levels(), Some((target, true)));
+
+            send_media_command(&mut host, MediaCommand::Mute);
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in());
+            assert_eq!(media.audio_levels(), Some((target, false)));
+        },
+    );
+}
+
+#[test]
+fn stall_recovery_does_not_rearm_or_linger_on_autoplay_ease_in() {
+    hosted(
+        MODULE,
+        "stall_recovery_does_not_rearm_or_linger_on_autoplay_ease_in",
+        |mut host| {
+            let _decoder = DecoderGuard::install(fifteen_second_video_with_audio);
+            let clock = AudioClockGuard::set(0);
+            let target = 0.8_f32;
+            let _dir = open_media_with_audio_prefs(
+                &mut host,
+                "recover.mp4",
+                "video/mp4",
+                true,
+                f64::from(target),
+                false,
+            );
+            wait_until(
+                &mut host,
+                |media| media.stream.first_frame && media.stream.audio.is_some(),
+                "initial playback started",
+            );
+
+            // Trigger a mid-play failure while still inside the autoplay fade-in window.
+            let started_at = viewer(&host)
+                .expect("media viewer")
+                .stream
+                .ease_in
+                .started_at()
+                .expect("initial ease-in active");
+            step_to(&mut host, started_at + 0.25);
+            assert!(viewer(&host).expect("media viewer").stream.is_easing_in());
+            clock.update(250_000);
+            host.step_virtual(0.016);
+            inject_failed_event(&mut host, "worker crashed mid-fade");
+
+            wait_until(
+                &mut host,
+                |media| {
+                    SPAWNS.get() == 2 && media.stream.first_frame && media.stream.audio.is_some()
+                },
+                "mid-fade stall recovery reaches first frame",
+            );
+            let media = viewer(&host).expect("media viewer");
+            assert!(
+                !media.stream.is_easing_in(),
+                "stall recovery must cancel active fade-in and never re-arm it"
+            );
+            let (vol, muted) = media.audio_levels().expect("reopened audio output");
+            assert!(!muted);
+            assert!(
+                (vol - target).abs() < 1e-4,
+                "recovered audio output must open at full target volume {target}, got {vol}"
+            );
+
+            // A second recovery after normal playback also keeps full gain without re-arming.
+            clock.update(1_000_000);
+            host.step_virtual(0.016);
+            inject_failed_event(&mut host, "second transient crash");
+            wait_until(
+                &mut host,
+                |media| {
+                    SPAWNS.get() == 3 && media.stream.first_frame && media.stream.audio.is_some()
+                },
+                "post-ramp stall recovery reaches first frame",
+            );
+            let media = viewer(&host).expect("media viewer");
+            assert!(!media.stream.is_easing_in());
+            assert!((media.audio_levels().expect("reopened audio output").0 - target).abs() < 1e-4);
         },
     );
 }
