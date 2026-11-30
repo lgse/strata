@@ -509,3 +509,90 @@ fn camera_scan_background_selection_keeps_scroll_in_columns_view() {
         "camera_scan_background_selection_keeps_scroll_in_columns_view",
     );
 }
+
+struct ResponsiveSource {
+    responsiveness: Rc<Cell<strata_fs::services::Responsiveness>>,
+}
+
+impl FileSource for ResponsiveSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+
+    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        emit(DirectoryEvent::Batch {
+            request_id: request.id,
+            entries: vec![stub_entry(&request.location, "note.txt")],
+        });
+        emit(DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: false,
+            can_trash: Some(true),
+            can_delete: Some(true),
+        });
+        LoadHandle::new(|| {})
+    }
+
+    fn responsiveness(&self, _: &Location) -> strata_fs::services::Responsiveness {
+        self.responsiveness.get()
+    }
+}
+
+#[test]
+fn column_not_responding_event_and_replay_carry_stalled_state() {
+    use strata_fs::services::Responsiveness;
+
+    let responsiveness = Rc::new(Cell::new(Responsiveness::Answering));
+    let browser = Browser::new(Rc::new(ResponsiveSource {
+        responsiveness: responsiveness.clone(),
+    }));
+    let ids = Ids::default();
+
+    browser.navigate(Location::local("/net/share"));
+    let stalled_event = read(
+        &BrowserEvent::ColumnNotResponding {
+            depth: 0,
+            not_responding: true,
+        },
+        &browser,
+        &ids,
+    );
+    assert!(matches!(
+        stalled_event.changes.as_slice(),
+        [Change::NotResponding {
+            depth: 0,
+            stalled: true
+        }]
+    ));
+
+    responsiveness.set(Responsiveness::NotResponding);
+    browser.follow_responsiveness();
+    let replayed = replay(&browser, &ids);
+    let added_stalled: Vec<bool> = replayed
+        .changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Added(added) => Some(added.not_responding),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(added_stalled, vec![true]);
+
+    responsiveness.set(Responsiveness::Answering);
+    browser.follow_responsiveness();
+    let recovered = read(
+        &BrowserEvent::ColumnNotResponding {
+            depth: 0,
+            not_responding: false,
+        },
+        &browser,
+        &ids,
+    );
+    assert!(matches!(
+        recovered.changes.as_slice(),
+        [Change::NotResponding {
+            depth: 0,
+            stalled: false
+        }]
+    ));
+}

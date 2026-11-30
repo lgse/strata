@@ -410,6 +410,7 @@ fn return_into_a_mirrored_column_still_loading_keeps_its_first_entry_across_empt
                         active: false,
                         grouping: None,
                         reveal: false,
+                        not_responding: false,
                     }),
                     &mut hands,
                 );

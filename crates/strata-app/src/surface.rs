@@ -2,10 +2,11 @@
 
 use std::{borrow::Cow, time::Duration};
 
-use rune::{El, Tx, col, text};
+use rune::{El, LiveRegion, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::contract::EntrySource;
 use strata_core::{i18n::tr, model::Location};
+use strata_kit::{icons::IconName, look::Look};
 
 use crate::{
     App, buttons,
@@ -28,6 +29,7 @@ pub(crate) struct Surface {
     loading: String,
     retry: String,
     administrator: String,
+    not_responding: String,
     readings: Vec<Reading>,
 }
 
@@ -72,6 +74,7 @@ impl Surface {
             loading: tr("Loading"),
             retry: tr("Retry"),
             administrator: tr("Open as Administrator"),
+            not_responding: tr("Not responding. This list may be out of date."),
             readings: Vec::new(),
         }
     }
@@ -156,6 +159,71 @@ pub(crate) fn drawn(app: &App, surface: &Surface, said: &str, failed: Option<usi
 
 pub(crate) fn failed(listing: &Column, depth: usize) -> Option<usize> {
     matches!(listing.load(), Load::Failed(_)).then_some(depth)
+}
+
+/// A status or informational notice banner placed above a listing.
+pub(crate) struct Notice<'a> {
+    pub(crate) key: String,
+    pub(crate) glyph: IconName,
+    pub(crate) text: &'a str,
+    pub(crate) live: bool,
+}
+
+/// Renders one listing notice banner using semantic accent-tint and border tokens.
+pub(crate) fn notice_banner(look: &Look, notice: Notice<'_>) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let body = col().grow(1.0).min_w(0.0).child(
+        text(notice.text.to_owned())
+            .font(kit.ty.small)
+            .color(c.text_base)
+            .wrap_anywhere()
+            .w_full()
+            .a11y_hidden(),
+    );
+    let mut banner = row()
+        .key(notice.key)
+        .role("status")
+        .label(notice.text.to_owned())
+        .w_full()
+        .min_w(0.0)
+        .px(look.space.lg)
+        .py(look.space.sm)
+        .gap(look.space.md)
+        .items_start()
+        .fill(kit.alpha(c.bg_accent, 0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], kit.alpha(c.std_border, 0.5))
+        .child(
+            icon(look.icon(notice.glyph), look.icon_size.md)
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        )
+        .child(body);
+    if notice.live {
+        banner = banner.live_region(LiveRegion::Polite);
+    }
+    banner
+}
+
+/// Listing notices stacked above a column's entries (such as stalled-mount warnings).
+pub(crate) fn notices(look: &Look, surface: &Surface, scope: &str, listing: &Column) -> Option<El> {
+    let mut banners = Vec::new();
+    if listing.not_responding() && !matches!(listing.load(), Load::Failed(_)) {
+        banners.push(notice_banner(
+            look,
+            Notice {
+                key: format!("{scope}-not-responding"),
+                glyph: IconName::Warning,
+                text: &surface.not_responding,
+                live: true,
+            },
+        ));
+    }
+    match banners.len() {
+        0 => None,
+        1 => banners.pop(),
+        _ => Some(col().w_full().min_w(0.0).children(banners)),
+    }
 }
 
 fn administrator(app: &App, depth: usize) -> Option<Location> {

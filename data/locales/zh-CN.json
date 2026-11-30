@@ -1555,5 +1555,6 @@
   "This installation is managed by pacman. Install it through a full system update.": "已安装的 Strata 由 pacman 管理。请通过完整系统更新安装此更新。",
   "Channel": "渠道",
   "Tag": "标签",
-  "Published": "发布时间"
+  "Published": "发布时间",
+  "Not responding. This list may be out of date.": "无响应。此列表可能不是最新的。"
 }

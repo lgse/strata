@@ -1555,5 +1555,6 @@
   "This installation is managed by pacman. Install it through a full system update.": "Ezt a telepítést a pacman kezeli. Teljes rendszerfrissítésen keresztül telepítse.",
   "Channel": "Csatorna",
   "Tag": "Címke",
-  "Published": "Közzétéve"
+  "Published": "Közzétéve",
+  "Not responding. This list may be out of date.": "Nem válaszol. Ez a lista elavult lehet."
 }

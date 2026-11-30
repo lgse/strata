@@ -6,7 +6,7 @@ use strata_components::contract::{EntryKind, EntrySource};
 use strata_core::model::{EntryKind as Kind, FileEntry, Location, MetadataValue, ViewPreferences};
 use strata_fs::{app::compare_type_groups, services::entry_type};
 
-use super::{Column, Edit, Row, TypeGroup};
+use super::{Column, Edit, Load, Row, TypeGroup};
 use crate::slots::Ids;
 
 const FOLDER: &str = "/listing";
@@ -452,4 +452,30 @@ fn incremental_grouped_appends_match_full_replace() {
         assert_eq!(staged.index_of(id), Some(index));
         assert_eq!(staged.group_at(index), replaced.group_at(index));
     }
+}
+
+#[test]
+fn not_responding_clears_on_failure_and_preserves_kept_listing_loads() {
+    let mut column = Column::new(Location::local(FOLDER), false, None);
+    assert!(!column.not_responding());
+
+    column.set_not_responding(true);
+    assert!(column.not_responding());
+
+    // A kept-listing refresh emits Load::Listed while the mount may still be stalled.
+    column.set_load(Load::Listed);
+    assert!(column.not_responding());
+
+    // Failing the column clears the stalled flag and rejects new stalled notices while failed.
+    column.set_load(Load::Failed("Host unreachable".to_owned()));
+    assert!(!column.not_responding());
+    column.set_not_responding(true);
+    assert!(!column.not_responding());
+
+    // Reloading moves out of Failed so subsequent stalled notices apply again.
+    column.set_load(Load::Loading);
+    column.set_not_responding(true);
+    assert!(column.not_responding());
+    column.set_not_responding(false);
+    assert!(!column.not_responding());
 }

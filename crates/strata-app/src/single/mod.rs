@@ -376,6 +376,12 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
             ))
             .children(filter_band);
     }
+    if let Some(notices) = pane::<V>(app)
+        .listing()
+        .and_then(|listing| surface::notices(&app.look, &V::single(app).surface, V::KEY, listing))
+    {
+        group = group.child(col().w_full().fill(app.look.kit.c.bg_base).child(notices));
+    }
     // What is left under the header: the component fills its parent's height.
     group.child(body::<V>(app).child(component))
 }

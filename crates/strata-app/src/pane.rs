@@ -298,6 +298,11 @@ impl Pane {
                     column.set_busy(busy);
                 }
             }
+            Change::NotResponding { depth, stalled } => {
+                if let Some(column) = self.columns.get_mut(depth) {
+                    column.set_not_responding(stalled);
+                }
+            }
             Change::Hidden { show_hidden, marks } => {
                 for column in &mut self.columns {
                     column.set_show_hidden(show_hidden);
@@ -348,6 +353,7 @@ impl Pane {
             active,
             grouping,
             reveal,
+            not_responding,
         } = added;
         self.columns.truncate(depth);
         // The browser adds columns in order, each after the last.
@@ -356,6 +362,7 @@ impl Pane {
         }
         let mut column = Column::new(location, show_hidden, None).with_worn(self.worn.clone());
         column.set_grouping(grouping);
+        column.set_not_responding(not_responding);
         self.columns.push(column);
         if active || self.shown == Some(depth) {
             self.show(Some(depth), reveal, tx);
@@ -369,6 +376,7 @@ impl Pane {
             };
             column.relocate(moved.location, None);
             column.set_grouping(moved.grouping);
+            column.set_not_responding(moved.not_responding);
             column.apply(Edit::Replace(moved.rows));
             self.settle_at(depth, &moved.marks, tx);
         }
