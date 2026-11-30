@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+mod find;
 mod keyboard;
 mod perf;
 mod selection_perf;

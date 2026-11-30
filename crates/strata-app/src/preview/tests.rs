@@ -19,6 +19,7 @@ const MODULE: &str = "preview::tests";
 
 mod chooser;
 mod document_media_colors;
+mod find;
 mod follow;
 mod held_operation;
 mod media;

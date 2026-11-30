@@ -1,7 +1,7 @@
 ---
 id: PRV-14
 title: "Find in DocumentView truncates selection when a match spans multiple split units"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -61,3 +61,7 @@ Long paragraphs in `DocumentView` are split into virtualized units at the 2 KiB 
 1. Extend `Request::Select` (and `DocumentState`'s active selection state, coordinated with `PRV-04`) to support multi-unit ranges `((start_unit, start_offset), (end_unit, end_offset))` across `DocumentView`'s `selection_group` (e.g. via Rune's multi-node `Tx::set_text_selection` / range selection across mounted unit rows, and falling back to `DocumentContent` for copying when endpoints span virtualized rows).
 2. Update `DocumentState::select_current` (`crates/strata-components/src/document_view/state.rs:466-480`) to select the full match span from `m.start` to `m.end`.
 3. Add a unit test in `crates/strata-components/src/document_view/` searching for a phrase crossing a 2 KiB unit split and asserting `Escape` → `Ctrl+C` copies the complete matched string.
+
+## Resolution
+
+Updated `DocumentState`'s Find selection pipeline (`Request::Select(DocPos, DocPos)`, `select_current`, and `flush`) in `crates/strata-components/src/document_view/state.rs` to apply the full `(m.start, m.end)` document range through `DocumentState::apply_caret`. Multi-unit Find matches now drive Rune's native text selection on the first non-empty unit (resolving `/t` or `/wide/t` based on wrap state), paint selection highlights across continuation units without double-blending, preserve the full multi-unit selection across `Escape` / `find_end`, copy the complete matched text (including virtualized rows) on `Ctrl+C`, and support `Shift+Arrow` extension and `Enter` / `Shift+Enter` match stepping cleanly. Added behavioral regression tests in `crates/strata-components/src/document_view/tests/find.rs` and `crates/strata-app/src/preview/tests/find.rs`.
