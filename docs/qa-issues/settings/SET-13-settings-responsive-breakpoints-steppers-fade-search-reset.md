@@ -1,7 +1,7 @@
 ---
 id: SET-13
 title: "Settings responsive breakpoints, stepper stacking, fade animation, and search-on-close diverge from `main`"
-status: open
+status: fixed
 severity: P2
 area: settings
 source_pass: pass1
@@ -77,3 +77,11 @@ Four Settings dialog layout and interaction details diverge from `main`: `COMPAC
 3. Remove `.fade_only()` (use instant open/close on `DialogShell`) in `crates/strata-app/src/settings_dialog/mod.rs:685`.
 4. Preserve `state.search` across `close_settings()` (`mod.rs:519`) so reopening Settings retains the user's non-empty search query (clearing only via Escape-in-search or Clear button).
 5. Add unit/offscreen tests verifying stepper inline layout at 800 px, Deutsch/Magyar layout at 1100 px, and query preservation across close/reopen.
+
+## Resolution
+
+- Restored `COMPACT_CONTENT_BREAKPOINT` to `DIALOG_WIDTH` (`1250.0`) in `crates/strata-app/src/settings_dialog/responsive.rs`.
+- Added `option_row_narrow` (stacking only at `ctx.layout.narrow_controls`, `< 620.0`) in `crates/strata-app/src/settings_dialog/controls.rs` and switched all four numeric stepper rows (`Video preview start`, `Thumbnail workers`, `Text size`, and `Corner roundness`) to use it.
+- Added `DialogShell::instant()` in `crates/strata-components/src/dialog/shell.rs` and switched Settings from `.fade_only()` to `.instant()` so Settings opens and closes immediately without an opacity transition.
+- Preserved `state.search` across `close_settings()` (clearing only field focus), refreshing search matches and page/focus targets on reopen in `open_settings_tx()` so non-empty queries survive close/reopen while Escape-in-search and Clear still empty them.
+- Added behavioral regression tests in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-app/src/settings_dialog/{responsive,controls}/tests.rs` and `crates/strata-app/src/settings_dialog/tests.rs`.

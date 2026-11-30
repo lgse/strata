@@ -12,7 +12,7 @@ pub(super) const RAIL_WIDTH: f32 = 240.0;
 pub(super) const COMPACT_RAIL_WIDTH: f32 = 56.0;
 
 pub(super) const COMPACT_NAV_BREAKPOINT: f32 = 900.0;
-pub(super) const COMPACT_CONTENT_BREAKPOINT: f32 = 1000.0;
+pub(super) const COMPACT_CONTENT_BREAKPOINT: f32 = DIALOG_WIDTH;
 pub(super) const NARROW_CONTROLS_BREAKPOINT: f32 = 620.0;
 
 const CONTENT_PAD_X: f32 = 48.0;

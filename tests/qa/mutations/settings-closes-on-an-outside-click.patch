@@ -8,4 +8,4 @@ diff --git a/crates/strata-app/src/settings_dialog/mod.rs b/crates/strata-app/sr
 +        .blocking(true)
          .open(true)
          .stacked(stacked)
-         .fade_only()
+         .instant()

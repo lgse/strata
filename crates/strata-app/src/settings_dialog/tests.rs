@@ -1458,3 +1458,171 @@ fn theme_catalog_shows_empty_state_when_search_has_no_matches() {
         },
     );
 }
+
+#[test]
+fn settings_dialog_opens_and_closes_instantly_without_fade_transition() {
+    hosted(
+        MODULE,
+        "settings_dialog_opens_and_closes_instantly_without_fade_transition",
+        |mut host| {
+            assert!(
+                host.app().look.animations,
+                "test requires interface animations enabled"
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text(",".into()),
+                    mods: Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            host.runtime().frame(1.0 / 60.0);
+            assert!(host.app().settings_dialog.is_open());
+
+            for key in ["settings-layer", strata_components::dialog::BACKDROP_KEY] {
+                let opacity = host
+                    .elements()
+                    .into_iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("expected {key} mounted on first open frame"))
+                    .layer_opacity;
+                assert!(
+                    (opacity - 1.0).abs() < 1e-4,
+                    "{key} must open at full opacity without fade, got {opacity}"
+                );
+            }
+
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            host.runtime().frame(1.0 / 60.0);
+            assert!(!host.app().settings_dialog.is_open());
+
+            let exiting_settings = host.elements().into_iter().any(|el| {
+                el.exiting
+                    && matches!(
+                        el.key.as_deref(),
+                        Some(
+                            "settings-layer"
+                                | "settings-dialog"
+                                | strata_components::dialog::BACKDROP_KEY
+                        )
+                    )
+            });
+            assert!(
+                !exiting_settings,
+                "closing Settings must unmount immediately without a fade-out exit transition"
+            );
+        },
+    );
+}
+
+#[test]
+fn settings_search_query_persists_across_close_reopen_refreshes_and_clears_explicitly() {
+    hosted(
+        MODULE,
+        "settings_search_query_persists_across_close_reopen_refreshes_and_clears_explicitly",
+        |mut host| {
+            let ctrl_comma = |host: &mut Offscreen| {
+                press(
+                    host,
+                    Key::Text(",".into()),
+                    Mods {
+                        ctrl: true,
+                        ..Mods::default()
+                    },
+                );
+            };
+
+            ctrl_comma(&mut host);
+            click(&mut host, "settings-search-field");
+            type_text(&mut host, "units");
+            assert_eq!(host.app().settings_dialog.search.text(), "units");
+            assert!(is_mounted(&host, "settings-units"));
+            assert!(!is_mounted(&host, "settings-switch-peeking"));
+
+            // Closing Settings while focus is outside search preserves query and filtered rows.
+            click(&mut host, "settings-nav-general");
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().settings_dialog.is_open());
+
+            ctrl_comma(&mut host);
+            assert!(host.app().settings_dialog.is_open());
+            assert_eq!(host.app().settings_dialog.search.text(), "units");
+            assert!(host.app().settings_dialog.search.searching());
+            assert!(is_mounted(&host, "settings-units"));
+            assert!(!is_mounted(&host, "settings-switch-peeking"));
+
+            // Closing via Close button while search input has focus clears focus but retains query.
+            click(&mut host, "settings-search-field");
+            click_chrome(&mut host, "settings-close");
+            assert!(!host.app().settings_dialog.is_open());
+            assert!(!host.app().settings_dialog.search.edit().focused);
+            ctrl_comma(&mut host);
+            assert_eq!(host.app().settings_dialog.search.text(), "units");
+            assert!(is_mounted(&host, "settings-units"));
+
+            // Escape while search input is focused clears the query without closing Settings.
+            click(&mut host, "settings-search-field");
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.app().settings_dialog.is_open());
+            assert!(host.app().settings_dialog.search.text().is_empty());
+            assert!(is_mounted(&host, "settings-switch-peeking"));
+
+            // Reopening with a no-results query preserves it and focuses the search field rather
+            // than an unmounted nav button.
+            type_text(&mut host, "zzzzzz");
+            assert!(host.app().settings_dialog.search.no_results());
+            click_chrome(&mut host, "settings-close");
+            assert!(!host.app().settings_dialog.is_open());
+
+            ctrl_comma(&mut host);
+            assert_eq!(host.app().settings_dialog.search.text(), "zzzzzz");
+            assert!(host.app().settings_dialog.search.no_results());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-search-field"),
+                "reopening with no matching nav entries focuses the search input"
+            );
+
+            // Clear button still empties the query cleanly.
+            click(&mut host, "settings-search-clear");
+            assert!(host.app().settings_dialog.search.text().is_empty());
+            assert!(!host.app().settings_dialog.search.no_results());
+
+            // Changing the search index while closed (rebinding a shortcut) refreshes hits on reopen.
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::RENAME};
+            click(&mut host, "settings-search-field");
+            type_text(&mut host, "F12");
+            assert!(host.app().settings_dialog.search.no_results());
+            click_chrome(&mut host, "settings-close");
+
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        RENAME,
+                        vec![Binding::plain(DesktopKey::F12)],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            ctrl_comma(&mut host);
+            assert_eq!(host.app().settings_dialog.search.text(), "F12");
+            assert!(
+                !host.app().settings_dialog.search.no_results(),
+                "reopening Settings refreshes preserved search matches against updated keymap"
+            );
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+        },
+    );
+}

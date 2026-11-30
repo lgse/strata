@@ -10,6 +10,14 @@ use strata_kit::look::Look;
 use super::keys::{self, Route};
 use super::{BACKDROP_BLUR, BACKDROP_KEY, ENTRANCE_SCALE, MOTION_SECONDS, PANEL_RADIUS, WIDTH};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ShellMotion {
+    #[default]
+    Scale,
+    FadeOnly,
+    Instant,
+}
+
 pub struct DialogShell<S> {
     key: String,
     label: String,
@@ -23,7 +31,7 @@ pub struct DialogShell<S> {
     margin: Option<f32>,
     fill: Option<Color>,
     panel_radius: Option<f32>,
-    fade_only: bool,
+    motion: ShellMotion,
     reduced_motion: bool,
     return_focus: Option<String>,
     footer: Vec<String>,
@@ -52,7 +60,7 @@ impl<S: 'static> DialogShell<S> {
             margin: None,
             fill: None,
             panel_radius: None,
-            fade_only: false,
+            motion: ShellMotion::Scale,
             reduced_motion: false,
             return_focus: None,
             footer: Vec::new(),
@@ -126,9 +134,15 @@ impl<S: 'static> DialogShell<S> {
         self
     }
 
-    /// Opens and closes with a fade alone, no scale: Settings' layer.
+    /// Opens and closes with a fade alone, no scale.
     pub fn fade_only(mut self) -> Self {
-        self.fade_only = true;
+        self.motion = ShellMotion::FadeOnly;
+        self
+    }
+
+    /// Opens and closes immediately with no panel or backdrop transition: Settings' layer.
+    pub fn instant(mut self) -> Self {
+        self.motion = ShellMotion::Instant;
         self
     }
 
@@ -153,7 +167,7 @@ impl<S: 'static> DialogShell<S> {
         }
         let kit = &look.kit;
         let animate = look.animations && !self.reduced_motion;
-        let (panel_motion, backdrop_motion) = motion(animate, self.fade_only);
+        let (panel_motion, backdrop_motion) = motion(animate, self.motion);
         if !self.stacked {
             layer.push(backdrop(kit, backdrop_motion));
         }
@@ -265,16 +279,16 @@ fn send(tx: &mut Tx, key: Key, shift: bool) -> bool {
     true
 }
 
-fn motion(animations: bool, fade_only: bool) -> (Transition, Transition) {
-    if !animations {
+fn motion(animations: bool, style: ShellMotion) -> (Transition, Transition) {
+    if !animations || style == ShellMotion::Instant {
         return (Transition::none(), Transition::none());
     }
     let spring = Spring::new(MOTION_SECONDS, 0.0);
     let springs = SpringPair::new(spring, spring);
-    let panel = if fade_only {
-        Transition::opacity()
-    } else {
-        Transition::scale(ENTRANCE_SCALE)
+    let panel = match style {
+        ShellMotion::FadeOnly => Transition::opacity(),
+        ShellMotion::Scale => Transition::scale(ENTRANCE_SCALE),
+        ShellMotion::Instant => return (Transition::none(), Transition::none()),
     };
     (
         panel.springs(springs),

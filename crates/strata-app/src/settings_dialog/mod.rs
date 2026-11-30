@@ -472,6 +472,17 @@ fn open_command(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> CommandOutcome {
     CommandOutcome::Ran
 }
 
+fn initial_focus_key(app: &App) -> String {
+    let search = controls::search_handle();
+    if search.shows_page(app, app.settings_dialog.page.key()) {
+        app.settings_dialog.page.nav_key()
+    } else if ResponsiveLayout::for_app(app).compact_nav {
+        COMPACT_SEARCH_KEY.to_owned()
+    } else {
+        search.field_key()
+    }
+}
+
 pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     if app.settings_dialog.open {
         return;
@@ -481,6 +492,9 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
         updates::ensure_method_detected(app);
     }
     sync_search_index(app);
+    controls::search_handle().refresh(app, tx);
+    follow_visible_search_page(app, tx);
+    keyboard::follow_search(app, false);
     let prefs = shell::preferences(app).clone();
     let transparency = shell::transparency(app);
     let state = &mut app.settings_dialog;
@@ -492,7 +506,6 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.font_picker.close();
     state.updates.close_release_picker();
     state.search_popover_open = false;
-    let nav_key = state.page.nav_key();
     let on_integrations = state.page == PageId::Integrations;
     let on_updates = state.page == PageId::Updates;
     if on_integrations {
@@ -505,7 +518,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     if on_updates {
         updates::on_updates_page_shown(app);
     }
-    tx.focus_when_shown(nav_key, tx.focus_visible() || tx.by_keys());
+    tx.focus_when_shown(initial_focus_key(app), tx.focus_visible() || tx.by_keys());
 }
 
 pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
@@ -524,7 +537,7 @@ pub(super) fn close_settings(app: &mut App) {
     state.search_popover_open = false;
     state.release_bars();
     state.hold_number_fields(false);
-    state.search = SettingsSearchState::new();
+    state.search.edit_mut().focused = false;
     state.theme_query.replace_text("");
     state.theme_filter = appearance_page::ThemeFilter::All;
     state.exclusions.closed();
@@ -752,7 +765,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .on_dismiss_tx(dismiss_settings_or_notice)
         .open(true)
         .stacked(stacked)
-        .fade_only()
+        .instant()
         .reduced_motion(frame.cx.is_reduced_motion())
         .width(DIALOG_WIDTH)
         .height(DIALOG_HEIGHT)

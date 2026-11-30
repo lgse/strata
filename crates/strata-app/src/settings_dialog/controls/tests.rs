@@ -18,7 +18,7 @@ use crate::{
     launch,
     settings_dialog::{
         responsive::ResponsiveLayout,
-        tests::{click, has_state, press, type_text},
+        tests::{click, has_state, press, resize_window, type_text},
     },
     shell,
     test_support::{
@@ -788,6 +788,151 @@ fn settings_search_fields_embed_clear_button_inside_constant_width_frame() {
                 ResponsiveLayout::for_app(h.app()).compact_content
             }));
             assert_embedded_search_behavior(&mut host, &theme_spec, "Search themes compact");
+        },
+    );
+}
+
+fn row_title_element(host: &Offscreen, row_id: &str, title: &str) -> ElementInfo {
+    let row_segment = format!("settings-search-row-{row_id}/");
+    let want = tr(title);
+    host.elements()
+        .into_iter()
+        .find(|el| {
+            !el.exiting
+                && el.path.contains(&row_segment)
+                && el.text.as_deref() == Some(want.as_str())
+        })
+        .unwrap_or_else(|| panic!("missing row title {want:?} inside {row_segment:?}"))
+}
+
+fn assert_row_layout(
+    host: &mut Offscreen,
+    row_id: &str,
+    title: &str,
+    control_key: &str,
+    expect_stacked: bool,
+    context: &str,
+) {
+    scroll_row_into_view(host, row_id);
+    let title_el = row_title_element(host, row_id, title);
+    let control_el = mounted_element(host, control_key);
+    let stacked = control_el.rect[1] >= title_el.rect[1] + title_el.rect[3] - 0.5;
+    let inline = control_el.rect[0] >= title_el.rect[0] + title_el.rect[2] - 0.5
+        && control_el.rect[1] < title_el.rect[1] + title_el.rect[3];
+    if expect_stacked {
+        assert!(
+            stacked,
+            "{context}: expected {row_id} ({control_key}) stacked below title (title={:?}, control={:?})",
+            title_el.rect, control_el.rect
+        );
+    } else {
+        assert!(
+            inline,
+            "{context}: expected {row_id} ({control_key}) inline beside title (title={:?}, control={:?})",
+            title_el.rect, control_el.rect
+        );
+    }
+}
+
+#[test]
+fn numeric_stepper_rows_stay_inline_at_800px_and_stack_only_below_narrow_controls() {
+    hosted(
+        MODULE,
+        "numeric_stepper_rows_stay_inline_at_800px_and_stack_only_below_narrow_controls",
+        |mut host| {
+            click(&mut host, "header-settings");
+
+            let general_steppers = [
+                (
+                    "preview-video-start",
+                    "Video preview start",
+                    "settings-video-start",
+                ),
+                (
+                    "thumbnail-workers",
+                    "Thumbnail workers",
+                    "settings-thumbnail-workers",
+                ),
+            ];
+            let appearance_steppers = [
+                ("text", "Text size", "settings-text-size"),
+                ("roundness", "Corner roundness", "settings-corner-roundness"),
+            ];
+
+            // 800 px window (752 px dialog): compact_content is true, narrow_controls is false.
+            resize_window(&mut host, (800.0, 760.0));
+            let at_800 = ResponsiveLayout::for_app(host.app());
+            assert!(at_800.compact_content && !at_800.narrow_controls);
+
+            for (row_id, title, key) in general_steppers {
+                assert_row_layout(&mut host, row_id, title, key, false, "800px General");
+            }
+            click(&mut host, "settings-nav-theme");
+            for (row_id, title, key) in appearance_steppers {
+                assert_row_layout(&mut host, row_id, title, key, false, "800px Appearance");
+            }
+
+            // 600 px window (552 px dialog): narrow_controls is true -> all four steppers stack.
+            resize_window(&mut host, (600.0, 760.0));
+            let at_600 = ResponsiveLayout::for_app(host.app());
+            assert!(at_600.narrow_controls);
+
+            for (row_id, title, key) in appearance_steppers {
+                assert_row_layout(&mut host, row_id, title, key, true, "600px Appearance");
+            }
+            click(&mut host, "settings-nav-general");
+            for (row_id, title, key) in general_steppers {
+                assert_row_layout(&mut host, row_id, title, key, true, "600px General");
+            }
+        },
+    );
+}
+
+#[test]
+fn wide_option_rows_stack_below_1250px_breakpoint_in_deutsch_and_magyar() {
+    hosted(
+        MODULE,
+        "wide_option_rows_stack_below_1250px_breakpoint_in_deutsch_and_magyar",
+        |mut host| {
+            click(&mut host, "header-settings");
+
+            for locale in ["de", "hu"] {
+                rust_i18n::set_locale(locale);
+                idle(&mut host);
+
+                // 1100 px window (1052 px dialog < 1250 px): wide controls stack below copy.
+                resize_window(&mut host, (1100.0, 760.0));
+                let compact = ResponsiveLayout::for_app(host.app());
+                assert!(
+                    compact.compact_content && !compact.compact_nav && !compact.narrow_controls,
+                    "{locale} at 1100px should be compact_content only: {compact:?}"
+                );
+                assert_row_layout(
+                    &mut host,
+                    "units",
+                    "Units",
+                    "settings-units",
+                    true,
+                    &format!("{locale} 1100px"),
+                );
+
+                // 1300 px window (1250 px dialog == 1250 px): wide controls stay inline.
+                resize_window(&mut host, (1300.0, 760.0));
+                let wide = ResponsiveLayout::for_app(host.app());
+                assert!(
+                    !wide.compact_content,
+                    "{locale} at 1300px should be inline: {wide:?}"
+                );
+                assert_row_layout(
+                    &mut host,
+                    "units",
+                    "Units",
+                    "settings-units",
+                    false,
+                    &format!("{locale} 1300px"),
+                );
+            }
+            rust_i18n::set_locale("en");
         },
     );
 }

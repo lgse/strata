@@ -294,6 +294,15 @@ pub(super) fn option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Op
     }
 }
 
+/// Option row for compact numeric controls that stay inline until `narrow_controls`.
+pub(super) fn option_row_narrow(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Option<El> {
+    if ctx.layout.narrow_controls {
+        stacked_option_row(ctx, spec, control)
+    } else {
+        inline_option_row(ctx, spec, control)
+    }
+}
+
 fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
     let look = &ctx.app.look;
     let c = &look.kit.c;
