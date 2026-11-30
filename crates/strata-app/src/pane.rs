@@ -15,7 +15,7 @@ use strata_fs::app::Browser;
 use crate::{
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving, Shown},
-    listing::{Column, Edit, Load, RowFilter},
+    listing::{Column, Edit, Load, PendingName, RowFilter},
     slots::Worn,
 };
 
@@ -62,6 +62,8 @@ pub(crate) struct Pane {
     columns: Vec<Column>,
     /// The window's saved item colours and icons, indexed by [`EntryId`].
     worn: Rc<Worn>,
+    /// Optimistic label override for an in-flight or awaiting-refresh plain rename.
+    pending_rename: Option<PendingName>,
     /// The browser's column shown: its active one, once it has one.
     shown: Option<usize>,
     /// Moves with every folder shown, so two folders of one length never share a version.
@@ -106,6 +108,7 @@ impl Pane {
             scope,
             columns: Vec::new(),
             worn: Worn::empty(),
+            pending_rename: None,
             shown: None,
             generation: 0,
             held: Held::of(&collection),
@@ -127,6 +130,13 @@ impl Pane {
         self.worn = worn.clone();
         for column in &mut self.columns {
             column.set_worn(worn);
+        }
+    }
+
+    pub(crate) fn set_pending_rename(&mut self, pending: Option<PendingName>) {
+        self.pending_rename = pending.clone();
+        for column in &mut self.columns {
+            column.set_pending_rename(pending.clone());
         }
     }
 
@@ -360,7 +370,9 @@ impl Pane {
         if self.columns.len() != depth {
             return;
         }
-        let mut column = Column::new(location, show_hidden, None).with_worn(self.worn.clone());
+        let mut column = Column::new(location, show_hidden, None)
+            .with_worn(self.worn.clone())
+            .with_pending_rename(self.pending_rename.clone());
         column.set_grouping(grouping);
         column.set_not_responding(not_responding);
         self.columns.push(column);

@@ -16,13 +16,19 @@ use strata_components::{
 };
 
 use super::{hits::HitsUpdate, place::Where};
-use crate::{App, handover, listing::Column, menus, shell, slots::Worn};
+use crate::{
+    App, handover,
+    listing::{Column, PendingName},
+    menus, shell,
+    slots::Worn,
+};
 
 pub(crate) const SEARCH_RESULTS: &str = "Search results";
 
 /// The results a pane shows in the place of its listing, while it shows them.
 pub(crate) struct PaneHits {
     hits: Option<Column>,
+    pending_rename: Option<PendingName>,
     collection: CollectionState,
     pub(crate) keys_handle: KeyHandle,
     /// The Icons results' grid.
@@ -68,6 +74,7 @@ impl PaneHits {
     pub(crate) fn new() -> Self {
         Self {
             hits: None,
+            pending_rename: None,
             collection: CollectionState::new(),
             keys_handle: KeyHandle::new(),
             grid: IconsGridState::new(),
@@ -142,10 +149,18 @@ impl PaneHits {
         }
     }
 
-    pub(crate) fn show(&mut self, place: Where, update: HitsUpdate, tx: &mut Tx) {
+    pub(crate) fn set_pending_rename(&mut self, pending: Option<PendingName>) {
+        self.pending_rename = pending.clone();
+        if let Some(hits) = &mut self.hits {
+            hits.set_pending_rename(pending);
+        }
+    }
+
+    pub(crate) fn show(&mut self, place: Where, mut update: HitsUpdate, tx: &mut Tx) {
         let scope = place.view_key();
         let first = self.hits.is_none();
         let revealed = (!first).then(|| self.relocate_before(&update)).flatten();
+        update.hits.set_pending_rename(self.pending_rename.clone());
         self.swaps = self.swaps.wrapping_add(1);
         let hits = self.hits.insert(update.hits);
         if first {

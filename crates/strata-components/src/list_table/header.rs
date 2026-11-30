@@ -352,7 +352,10 @@ pub(super) fn fit<S: 'static>(shared: &Shared<S>, resolved: &Resolved, s: &S, de
         let entry = src.entry(index);
         let w = match &column.cell {
             None => {
-                look.icon_size.md + look.space.sm + measure(entry.name, kit.ty.ui_compact) + pad
+                look.icon_size.md
+                    + look.space.sm
+                    + measure(entry.shown_name(), kit.ty.ui_compact)
+                    + pad
             }
             Some(f) => {
                 let rcx = RowCx {

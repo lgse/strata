@@ -117,7 +117,7 @@ fn kind(app: &App, rcx: &RowCx<'_>) -> Cell {
         Some(details::type_cell(
             listing.location(),
             row.entry_kind(),
-            row.name(),
+            rcx.entry.shown_name(),
         ))
     });
     Cell::text(text.unwrap_or_default())
@@ -160,7 +160,7 @@ pub(super) fn row_tooltip(
 ) -> Option<String> {
     let include_date = !app.list.layout.is_visible(&id(ListColumnId::Modified));
     let facts = row(app, rcx).map(Row::facts);
-    details::entry_tooltip(rcx.entry.name, facts, include_date, truncated)
+    details::entry_tooltip(rcx.entry.shown_name(), facts, include_date, truncated)
 }
 
 fn build_column(column: ListColumnId, title: String) -> TableColumn<App> {

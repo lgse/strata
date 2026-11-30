@@ -22,7 +22,7 @@ pub(super) fn label<S: 'static>() -> Slot<S> {
     Slot::pure(|_: &S, rcx: &RowCx<'_>| {
         let kit = &rcx.look.kit;
         let spans = rcx.state.marks.name_matches.spans(rcx.look);
-        text(rcx.entry.name.to_owned())
+        text(rcx.entry.shown_name().to_owned())
             .spans(spans)
             .key(LABEL)
             .a11y_hidden()
@@ -91,15 +91,16 @@ impl Fonts {
         (s, rcx): (&S, &RowCx<'_>),
     ) -> Option<String> {
         let provide = shared.tooltip.as_ref()?;
+        let shown_name = rcx.entry.shown_name();
         if rcx.state.renaming
             || rcx.state.marks.dragging
             || rcx.state.marks.peek_anchor
-            || rcx.entry.name.is_empty()
+            || shown_name.is_empty()
         {
             return None;
         }
         let room = (width - rcx.look.icon_size.md - self.gap - self.pad).max(0.0);
-        let truncated = || rune::text::advance(rcx.entry.name, self.text) > room + 0.5;
+        let truncated = || rune::text::advance(shown_name, self.text) > room + 0.5;
         provide(s, rcx, &truncated).filter(|tip| !tip.is_empty())
     }
 }

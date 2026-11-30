@@ -283,7 +283,7 @@ fn default_region<S: 'static>(
 ) -> Region {
     let look = (cfg.look)(s);
     let entry = src.entry(index);
-    let (label_w, _) = rune::text::measure(entry.name, &[], look.kit.ty.ui_compact, None);
+    let (label_w, _) = rune::text::measure(entry.shown_name(), &[], look.kit.ty.ui_compact, None);
     let left = strata_kit::slots::collection::row_inset(look) + look.space.xs;
     let name = left + look.icon_size.md + look.space.sm;
     if local.x >= name && local.x < name + label_w {

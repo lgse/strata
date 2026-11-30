@@ -203,10 +203,11 @@ pub(super) fn label_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S
         move |s: &S, rcx: &RowCx<'_>| {
             let m = &b.m;
             let look = rcx.look;
-            let cut = b.cut(&build_shared, s, rcx.entry.name);
+            let shown_name = rcx.entry.shown_name();
+            let cut = b.cut(&build_shared, s, shown_name);
             let (fill, color, hover) = name_look(rcx);
             let matches = rcx.state.marks.name_matches;
-            let spans = matches.onto(rcx.entry.name, &cut.text).spans(look);
+            let spans = matches.onto(shown_name, &cut.text).spans(look);
             let mut name = text(cut.text.to_string())
                 .spans(spans)
                 .key(LABEL)
@@ -240,17 +241,18 @@ pub(super) fn details_of<S>(shared: &Shared<S>, s: &S, rcx: &RowCx<'_>) -> Optio
 
 /// The hover tooltip text for a tile, none while it renames, drags, or anchors a folder peek.
 fn tile_help<S>(shared: &Shared<S>, b: &Built, s: &S, rcx: &RowCx<'_>) -> Option<String> {
+    let shown_name = rcx.entry.shown_name();
     if rcx.state.renaming
         || rcx.state.marks.peek_anchor
         || rcx.state.marks.dragging
-        || rcx.entry.name.is_empty()
+        || shown_name.is_empty()
     {
         return None;
     }
-    let truncated = b.cut(shared, s, rcx.entry.name).cut;
+    let truncated = b.cut(shared, s, shown_name).cut;
     match &shared.tooltip {
         Some((_, text)) => text(s, rcx, truncated).filter(|t| !t.is_empty()),
-        None => truncated.then(|| rcx.entry.name.to_owned()),
+        None => truncated.then(|| shown_name.to_owned()),
     }
 }
 

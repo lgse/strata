@@ -47,6 +47,12 @@ pub(crate) fn listing_marks(
 
 /// `marks` with result `id`'s highlight (`highlight_hit_name`): the find's, else its query's.
 pub(crate) fn hit_marks(app: &App, id: EntryId, mut marks: RowMarks) -> RowMarks {
+    if let Some(pending) = crate::rename::pending_name(app, id) {
+        if let Some(query) = find(app) {
+            marks.name_matches = within_reach(pending, match_ranges(pending, query));
+        }
+        return marks;
+    }
     let Some(name) = crate::filter::tenxer::hit_name(app, id) else {
         return marks;
     };

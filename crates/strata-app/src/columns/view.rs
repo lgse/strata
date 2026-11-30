@@ -169,13 +169,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
     } else if let Some(column) = app.columns.listing(depth)
         && (highlight::has_find(app) || column.has_filter())
     {
-        let row = column.row_of(id);
-        highlight::listing_marks(
-            app,
-            row.map(crate::listing::Row::name),
-            column.filter(),
-            marks,
-        )
+        highlight::listing_marks(app, column.displayed_name_of(id), column.filter(), marks)
     } else {
         marks
     };

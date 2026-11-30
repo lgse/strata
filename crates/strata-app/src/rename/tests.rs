@@ -376,4 +376,5 @@ fn local_new_item_still_allows_typed_paths() {
     );
 }
 
+mod optimistic;
 mod reveal;

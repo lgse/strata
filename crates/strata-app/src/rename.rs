@@ -79,6 +79,8 @@ pub(crate) struct Rename {
     pub(crate) state: RenameState,
     editing: Option<Editing>,
     asked: Option<Asked>,
+    /// Optimistic label override for a committed plain rename ([`optimistic`]).
+    optimistic: Option<optimistic::Pending>,
     /// A completed rename whose row waits to be shown ([`shown`]).
     shown: Option<shown::Pending>,
     label: String,
@@ -96,6 +98,7 @@ impl Rename {
             state: RenameState::new(),
             editing: None,
             asked: None,
+            optimistic: None,
             shown: None,
             label: tr("Rename"),
         }
@@ -194,6 +197,11 @@ pub(crate) fn can_rename(entry: &FileEntry) -> bool {
         .is_some_and(|uri| uri.starts_with("trash:"))
 }
 
+/// The optimistic display name shown for `id` while its plain inline rename settles.
+pub(crate) fn pending_name(app: &App, id: EntryId) -> Option<&str> {
+    optimistic::name(app, id)
+}
+
 /// The view the editor edits in: the rows it opens on and moves between.
 fn host(app: &App) -> Option<&'static View<App>> {
     shell::shown_view(app)
@@ -218,6 +226,7 @@ fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut 
         return false;
     };
     let id = shell::id_of(app, &entry.location);
+    optimistic::clear_for(app, id);
     // An edit still open ends for this one, and keeps its name: nothing to act on.
     let Some(_ended) = (view.editing.begin)(app, (depth, id), tx) else {
         return false;
@@ -328,13 +337,19 @@ fn ask(app: &mut App, editing: Editing, typed: String) {
         app.browser.clear_group_folder();
         return;
     };
-    let renamed = match &wanted {
-        Wanted::Name(name) => editing
-            .entry
-            .location
-            .parent()
-            .and_then(|folder| folder.child(OsStr::new(name))),
-        Wanted::Path(_) => None,
+    let parent = editing.entry.location.parent();
+    let request_at_ask = parent
+        .as_ref()
+        .and_then(|folder| app.browser.open_depth(folder))
+        .and_then(|depth| app.browser.column_request_id(depth));
+    let (plain_name, renamed) = match &wanted {
+        Wanted::Name(name) => (
+            Some(name.clone()),
+            parent
+                .as_ref()
+                .and_then(|folder| folder.child(OsStr::new(name))),
+        ),
+        Wanted::Path(_) => (None, None),
     };
     let entry = editing.entry.clone();
     let new_item = editing.naming == Naming::NewItem;
@@ -348,6 +363,11 @@ fn ask(app: &mut App, editing: Editing, typed: String) {
     };
     if request.is_some() {
         crate::filter::follow_renamed(app, &editing.entry.location, renamed.as_ref());
+        if let Some(name) = plain_name {
+            optimistic::start(app, editing.id, parent, name, request_at_ask);
+        } else {
+            optimistic::clear(app);
+        }
     }
     app.rename.asked = Some(Asked {
         request,
@@ -435,7 +455,7 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     for intent in polled.intents {
         heard(app, intent, tx);
     }
-    polled.changed | shown::tick(app, tx)
+    polled.changed | shown::tick(app, tx) | optimistic::tick(app, tx)
 }
 
 pub(crate) fn commit(app: &mut App, tx: &mut Tx) {
@@ -470,6 +490,7 @@ fn completed(app: &mut App, asked: &Asked, tx: &mut Tx) {
 }
 
 fn failed(app: &mut App, asked: &Asked, message: String, tx: &mut Tx) {
+    optimistic::clear_for(app, asked.editing.id);
     crate::filter::forget_renamed(app, &asked.editing.entry.location, asked.renamed.as_ref());
     app.browser
         .clear_group_folder_for(&asked.editing.entry.location);
@@ -492,11 +513,13 @@ fn answered(app: &mut App, answer: Answer, tx: &mut Tx) {
     match answer {
         Answer::Completed(request) => {
             if let Some(asked) = asked_for(app, Some(request)) {
+                optimistic::mark_completed(app, asked.editing.id, tx);
                 completed(app, &asked, tx);
             }
         }
         Answer::Abandoned(request) => {
             if let Some(asked) = asked_for(app, Some(request)) {
+                optimistic::clear_for(app, asked.editing.id);
                 crate::filter::forget_renamed(
                     app,
                     &asked.editing.entry.location,
@@ -513,6 +536,7 @@ fn answered(app: &mut App, answer: Answer, tx: &mut Tx) {
     }
 }
 
+mod optimistic;
 mod shown;
 
 #[cfg(test)]

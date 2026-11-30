@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-17
 title: "Committed inline rename does not display optimistically while the listing refreshes"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -47,3 +47,7 @@ After pressing `Enter` (or clicking away) to commit a valid inline rename, `stra
 - Expose `rename::pending_name(app, depth, id) -> Option<&str>` for in-flight plain renames (`Wanted::Name`) on `app.rename.asked` (and `app.rename.shown` until the renamed entry replaces the old one), clearing on `Answer::Completed` (once the new row lands), `Answer::Failed`, `Answer::Abandoned`, or a new rename.
 - Apply this override when projecting entry labels into Columns, List, and Icons row data (including bumping the listing version when `asked` starts/clears so views repaint immediately).
 - Add an offscreen regression test in `crates/strata-app/src/rename/tests.rs` using a delayed rename operation asserting the row renders the submitted name immediately on `Enter` and reverts to the original name on `Answer::Failed`.
+
+## Resolution
+
+Added optimistic pending display-name tracking in `crates/strata-app/src/rename/optimistic.rs` wired through `Column` (`listing::PendingName`) and `strata_components::contract::Entry::display_name` so plain inline renames (`Wanted::Name`) immediately display the submitted name across Columns, List, Icons, and filtered views without revert flicker while the rename and listing refresh are in flight. The override stays visual (preserving the committed `Entry::name` accessible identity until the listing refreshes) and clears cleanly once the refreshed listing replaces the old entry, on `Answer::Failed` / `Answer::Abandoned`, on navigation away, or when another rename supersedes it. Added offscreen behavioral tests in `crates/strata-app/src/rename/tests/optimistic.rs`.
