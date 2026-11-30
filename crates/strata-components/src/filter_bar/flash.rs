@@ -68,6 +68,8 @@ pub fn flash(look: &Look, key: &str, state: &Flash) -> Option<El> {
             .label(words.to_owned())
             .live_region(LiveRegion::Polite)
             .center_y()
+            .shrink()
+            .min_w(0.0)
             .child(
                 text(words.to_owned())
                     .font(look.kit.ty.small)

@@ -175,15 +175,13 @@ impl<S: 'static> Footer<S> {
 
     pub fn build(self, s: &S, look: &Look) -> Option<El> {
         let k = &look.kit;
-        let key = self.key.clone();
         let base = row()
-            .key(key.clone())
+            .key(self.key.clone())
             .w_full()
             .h(look.frame.control + 2.0 * look.space.xs)
             .py(look.space.xs)
             .pl(look.space.xs)
             .pr(look.space.lg)
-            .gap(look.space.lg)
             .items_center()
             .fill(k.c.bg_deep)
             .border_sides(
@@ -193,17 +191,42 @@ impl<S: 'static> Footer<S> {
         if let Some(prompt) = self.prompt {
             return Some(base.child(prompt));
         }
-        let button = self.shortcuts.map(|(get, get_mut)| {
-            button(
+        let left = self.build_left(s, look);
+        let has_left = !left.is_empty();
+        let right = self.build_right(look);
+        if !has_left && right.is_empty() {
+            return None;
+        }
+        let gap = look.space.lg;
+        Some(
+            base.children(space_items(left, gap, false))
+                .child(el().grow(1.0).min_w(0.0))
+                .children(space_items(right, gap, has_left)),
+        )
+    }
+
+    fn build_left(&self, s: &S, look: &Look) -> Vec<El> {
+        let mut left = Vec::new();
+        if let Some((get, get_mut)) = self.shortcuts {
+            left.push(button(
                 look,
                 self.shortcuts_key(),
                 &self.labels,
                 get(s).is_open(),
                 get_mut,
-            )
-        });
+            ));
+        }
+        if let Some(path) = self.hit.as_deref() {
+            left.push(marks::hit(look, format!("{}-hit", self.key), path));
+        }
+        left
+    }
+
+    fn build_right(self, look: &Look) -> Vec<El> {
+        let k = &look.kit;
+        let key = &self.key;
         let labels = &self.labels;
-        let mut right: Vec<El> = Vec::new();
+        let mut right = Vec::new();
         if self.clipboard {
             right.push(marks::clipboard(
                 look,
@@ -257,20 +280,18 @@ impl<S: 'static> Footer<S> {
                 &labels.tenxer_caveat,
             ));
         }
-        let hit = self
-            .hit
-            .as_deref()
-            .map(|p| marks::hit(look, format!("{key}-hit"), p));
-        if button.is_none() && hit.is_none() && right.is_empty() {
-            return None;
-        }
-        Some(
-            base.children(button)
-                .children(hit)
-                .child(el().grow(1.0).min_w(0.0))
-                .children(right),
-        )
+        right
     }
+}
+
+fn space_items(items: Vec<El>, gap: f32, lead_first: bool) -> impl Iterator<Item = El> {
+    items.into_iter().enumerate().map(move |(i, item)| {
+        if i > 0 || lead_first {
+            item.ml(gap)
+        } else {
+            item
+        }
+    })
 }
 
 /// The F1 Shortcuts toggle button.
@@ -293,6 +314,8 @@ fn button<S: 'static>(
         .h(look.frame.control)
         .px(look.space.sm)
         .items_center()
+        .shrink()
+        .min_w(0.0)
         .radius(look.round(BUTTON_RADIUS))
         .border(
             1.0,
@@ -311,6 +334,7 @@ fn button<S: 'static>(
             text(labels.shortcuts.clone())
                 .font(k.ty.small)
                 .color(k.c.text_base)
+                .truncate()
                 .a11y_hidden(),
         );
     if open {
