@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "缺少：%{names}",
   "Strata labels hold at most 255 characters.": "Strata 標籤最多 255 個字元。",
   "The drive was formatted successfully.": "磁碟機已成功格式化。",
-  "Unable to update %{display_name}": "無法更新 %{display_name}"
+  "Unable to update %{display_name}": "無法更新 %{display_name}",
+  "Delete %{name}": "刪除 %{name}",
+  "Duplicate %{name}": "建立 %{name} 的複本",
+  "Edit %{name}": "編輯 %{name}",
+  "Export %{name}": "匯出 %{name}"
 }

@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "누락: %{names}",
   "Strata labels hold at most 255 characters.": "Strata 레이블은 최대 255자입니다.",
   "The drive was formatted successfully.": "드라이브를 성공적으로 포맷했습니다.",
-  "Unable to update %{display_name}": "%{display_name}을(를) 업데이트할 수 없습니다"
+  "Unable to update %{display_name}": "%{display_name}을(를) 업데이트할 수 없습니다",
+  "Delete %{name}": "%{name} 삭제",
+  "Duplicate %{name}": "%{name} 복제",
+  "Edit %{name}": "%{name} 편집",
+  "Export %{name}": "%{name} 내보내기"
 }

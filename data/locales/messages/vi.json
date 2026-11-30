@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "Thiếu: %{names}",
   "Strata labels hold at most 255 characters.": "Nhãn Strata chứa tối đa 255 ký tự.",
   "The drive was formatted successfully.": "Ổ đĩa đã được định dạng thành công.",
-  "Unable to update %{display_name}": "Không thể cập nhật %{display_name}"
+  "Unable to update %{display_name}": "Không thể cập nhật %{display_name}",
+  "Delete %{name}": "Xóa %{name}",
+  "Duplicate %{name}": "Nhân bản %{name}",
+  "Edit %{name}": "Sửa %{name}",
+  "Export %{name}": "Xuất %{name}"
 }

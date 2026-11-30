@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "缺少：%{names}",
   "Strata labels hold at most 255 characters.": "Strata 显示名称最多 255 个字符。",
   "The drive was formatted successfully.": "驱动器格式化完成。",
-  "Unable to update %{display_name}": "无法更新 %{display_name}"
+  "Unable to update %{display_name}": "无法更新 %{display_name}",
+  "Delete %{name}": "删除 %{name}",
+  "Duplicate %{name}": "为 %{name} 创建副本",
+  "Edit %{name}": "编辑 %{name}",
+  "Export %{name}": "导出 %{name}"
 }

@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "Отсутствуют: %{names}",
   "Strata labels hold at most 255 characters.": "Метки Strata могут содержать не более 255 символов.",
   "The drive was formatted successfully.": "Диск успешно отформатирован.",
-  "Unable to update %{display_name}": "Не удалось обновить %{display_name}"
+  "Unable to update %{display_name}": "Не удалось обновить %{display_name}",
+  "Delete %{name}": "Удалить %{name}",
+  "Duplicate %{name}": "Создать копию %{name}",
+  "Edit %{name}": "Изменить %{name}",
+  "Export %{name}": "Экспортировать %{name}"
 }

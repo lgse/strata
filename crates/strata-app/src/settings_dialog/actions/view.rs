@@ -157,7 +157,7 @@ fn action_row(look: &Look, action: &Rc<ActionHandle>, compact: bool) -> El {
     let enabled = action.definition.enabled;
     let toggle_id = id.clone();
     let enabled_switch = Switch::new(enabled)
-        .label(tr("Enabled"))
+        .label(rust_i18n::t!("Enable %{name}", name = name).into_owned())
         .on_toggle_tx(move |app: &mut App, _: &mut Tx| {
             set_enabled(app, toggle_id.clone(), !enabled);
         })
@@ -239,24 +239,34 @@ fn compact_action_row(
 
 fn action_row_buttons(look: &Look, id: &str, name: &str) -> El {
     let specs = [
-        ("edit", "Edit", IconName::Rename, false, RowActionKind::Edit),
+        (
+            "edit",
+            tr("Edit"),
+            rust_i18n::t!("Edit %{name}", name = name).into_owned(),
+            IconName::Rename,
+            false,
+            RowActionKind::Edit,
+        ),
         (
             "duplicate",
-            "Duplicate",
+            tr("Duplicate"),
+            rust_i18n::t!("Duplicate %{name}", name = name).into_owned(),
             IconName::Copy,
             false,
             RowActionKind::Duplicate,
         ),
         (
             "export",
-            "Export…",
+            tr("Export…"),
+            rust_i18n::t!("Export %{name}", name = name).into_owned(),
             IconName::Downloads,
             false,
             RowActionKind::Export,
         ),
         (
             "delete",
-            "Delete",
+            tr("Delete"),
+            rust_i18n::t!("Delete %{name}", name = name).into_owned(),
             IconName::Trash,
             true,
             RowActionKind::Delete,
@@ -264,12 +274,13 @@ fn action_row_buttons(look: &Look, id: &str, name: &str) -> El {
     ];
     let buttons: Vec<El> = specs
         .into_iter()
-        .map(|(slug, label, glyph, danger, kind)| {
+        .map(|(slug, tooltip, accessible, glyph, danger, kind)| {
             row_icon_button(
                 look,
                 RowButtonSpec {
                     key: format!("settings-action-{slug}-{id}"),
-                    label: tr(label),
+                    tooltip,
+                    accessible,
                     glyph,
                     danger,
                     action_id: id.to_owned(),
@@ -292,7 +303,8 @@ enum RowActionKind {
 
 struct RowButtonSpec {
     key: String,
-    label: String,
+    tooltip: String,
+    accessible: String,
     glyph: IconName,
     danger: bool,
     action_id: String,
@@ -325,8 +337,8 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
     let kind = spec.kind;
     let btn = row()
         .role("button")
-        .label(spec.label.clone())
-        .help(spec.label)
+        .label(spec.accessible)
+        .help(spec.tooltip)
         .size(28.0, 28.0)
         .center()
         .radius(look.round(5.0))

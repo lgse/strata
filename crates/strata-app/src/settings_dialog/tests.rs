@@ -897,7 +897,7 @@ fn click_chrome(host: &mut Offscreen, key: &str) {
     click_at(host, rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
 }
 
-fn element_help(host: &Offscreen, key: &str) -> Option<String> {
+pub(super) fn element_help(host: &Offscreen, key: &str) -> Option<String> {
     host.elements()
         .into_iter()
         .find(|el| !el.exiting && el.key.as_deref() == Some(key))

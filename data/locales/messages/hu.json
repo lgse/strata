@@ -1151,5 +1151,9 @@
   "Missing: %{names}": "Hiányzik: %{names}",
   "Strata labels hold at most 255 characters.": "A Strata-címkék legfeljebb 255 karaktert tartalmazhatnak.",
   "The drive was formatted successfully.": "A meghajtó formázása sikeresen befejeződött.",
-  "Unable to update %{display_name}": "Nem sikerült frissíteni a következőt: %{display_name}"
+  "Unable to update %{display_name}": "Nem sikerült frissíteni a következőt: %{display_name}",
+  "Delete %{name}": "%{name} törlése",
+  "Duplicate %{name}": "%{name} kettőzése",
+  "Edit %{name}": "%{name} szerkesztése",
+  "Export %{name}": "%{name} exportálása"
 }
