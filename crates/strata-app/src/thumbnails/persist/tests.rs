@@ -258,9 +258,21 @@ fn blocked_disk_persistence_does_not_delay_delivery_or_hold_render_slots() {
 
             gate.release();
             assert!(wait_idle(PATIENCE), "persist worker drained after release");
+            let delivered_paths: Vec<PathBuf> = delivered
+                .borrow()
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect();
             let persisted: Vec<PathBuf> =
                 gate.stored().into_iter().map(|(path, _, _)| path).collect();
-            assert_eq!(persisted, paths);
+            assert_eq!(
+                persisted, delivered_paths,
+                "single-worker renders persist in delivery order"
+            );
+            let mut sorted_persisted = persisted;
+            sorted_persisted.sort();
+            paths.sort();
+            assert_eq!(sorted_persisted, paths);
         },
     );
 }

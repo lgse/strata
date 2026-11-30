@@ -1,11 +1,11 @@
 diff --git a/crates/strata-app/src/thumbnails/mod.rs b/crates/strata-app/src/thumbnails/mod.rs
 --- a/crates/strata-app/src/thumbnails/mod.rs
 +++ b/crates/strata-app/src/thumbnails/mod.rs
-@@ -411,7 +411,6 @@ async fn render_file(request: FileRender) -> Made {
-             return Outcome::Stopped.into();
-         }
-         if let (Ok(rendered), Some(mtime)) = (&rendered, modified) {
--            thumbnail_cache::store(&path, mtime, &rendered.png);
-         }
-         made(rendered, edge)
-     })
+@@ -450,7 +450,6 @@ fn finish_file_render(
+             if matches!(outcome, Outcome::Ready { .. })
+                 && let Some(mtime) = modified
+             {
+-                persist::enqueue(path, mtime, rendered.png);
+             }
+             Made {
+                 outcome,
