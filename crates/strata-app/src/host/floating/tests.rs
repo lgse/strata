@@ -10,7 +10,10 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, Waker},
     thread,
     time::{Duration, Instant},
@@ -20,7 +23,7 @@ use rune::{Display, WindowPlacement};
 
 use super::{
     BrowserHost, PREPARING, PendingOpen, build_chooser_window, close_with_browser,
-    resolved_chooser_size, schedule_open_with,
+    resolved_chooser_size, schedule_open_into, schedule_open_with,
 };
 use crate::{
     App,
@@ -223,28 +226,28 @@ fn floating_chooser_prepares_hyprland_placement_before_opening_window() {
             fs::create_dir_all(socket_path.parent().expect("socket dir"))
                 .expect("create hypr socket dir");
             let listener = UnixListener::bind(&socket_path).expect("bind mock Hyprland socket");
-            let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
-            let (reply_tx, reply_rx) = mpsc::channel::<()>();
+            let presented_flag = Arc::new(AtomicBool::new(false));
+            let server_flag = Arc::clone(&presented_flag);
             let server = thread::spawn(move || {
                 let (mut stream, _) = listener.accept().expect("accept Hyprland client");
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).expect("read Hyprland command");
-                cmd_tx
-                    .send(String::from_utf8_lossy(&buf[..n]).into_owned())
-                    .expect("send received command");
-                reply_rx.recv().expect("wait to reply");
+                let command = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let presented_during_ipc = server_flag.load(Ordering::SeqCst);
                 stream.write_all(b"ok").expect("write ok reply");
+                (command, presented_during_ipc)
             });
 
             let (pending, completions) = pending_open(ui, 42, "floating-1", folder.path());
             let presented = Rc::new(RefCell::new(None::<(u64, String, (f32, f32))>));
             let presented_sink = Rc::clone(&presented);
-            schedule_open_with(
+            let present_flag = Arc::clone(&presented_flag);
+            schedule_open_into(
                 pending,
-                window_geometry::prepare_chooser_placement(),
                 |id| id == 42,
                 move |pending| {
+                    present_flag.store(true, Ordering::SeqCst);
                     let size = pending.browser.size;
                     let (browser_id, chooser_id, spec) = build_chooser_window(pending);
                     queues::forget(chooser_id);
@@ -252,37 +255,22 @@ fn floating_chooser_prepares_hyprland_placement_before_opening_window() {
                 },
             );
 
-            let received = Rc::new(RefCell::new(None::<String>));
-            let received_ref = Rc::clone(&received);
-            assert!(
-                pump_glib_until(PATIENCE, || {
-                    if let Ok(cmd) = cmd_rx.try_recv() {
-                        *received_ref.borrow_mut() = Some(cmd);
-                        true
-                    } else {
-                        false
-                    }
-                }),
-                "prepare_chooser_placement must contact the Hyprland IPC socket off the UI thread"
-            );
-            assert!(
-                presented.borrow().is_none(),
-                "floating chooser window must not open until Hyprland placement preparation completes"
-            );
-            let expected_class = format!("^{}$", CHOOSER_APPLICATION_ID.replace('.', "[.]"));
-            let command = received.borrow().clone().expect("Hyprland command");
-            assert!(
-                command.contains("strata-file-chooser-center") && command.contains(&expected_class),
-                "placement rule must target CHOOSER_APPLICATION_ID ({expected_class}), got: {command}"
-            );
-
-            reply_tx.send(()).expect("release Hyprland reply");
             assert!(
                 pump_glib_until(PATIENCE, || presented.borrow().is_some()),
                 "floating chooser must open once placement preparation completes"
             );
-            server.join().expect("mock Hyprland server exits cleanly");
+            let (command, presented_during_ipc) =
+                server.join().expect("mock Hyprland server exits cleanly");
 
+            assert!(
+                !presented_during_ipc,
+                "floating chooser window must not open before Hyprland placement preparation replies"
+            );
+            let expected_class = format!("^{}$", CHOOSER_APPLICATION_ID.replace('.', "[.]"));
+            assert!(
+                command.contains("strata-file-chooser-center") && command.contains(&expected_class),
+                "placement rule must target CHOOSER_APPLICATION_ID ({expected_class}), got: {command}"
+            );
             assert_eq!(
                 *presented.borrow(),
                 Some((42, "floating-1".to_owned(), (920.0, 580.0)))

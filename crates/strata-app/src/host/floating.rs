@@ -171,11 +171,23 @@ fn cancel_preparing(browser: u64, reason: &str) {
 }
 
 fn schedule_open(pending: PendingOpen) {
+    schedule_open_into(
+        pending,
+        |browser_id| super::windowed::handle_of(browser_id).is_some(),
+        open,
+    );
+}
+
+fn schedule_open_into(
+    pending: PendingOpen,
+    is_browser_alive: impl FnOnce(u64) -> bool + 'static,
+    present: impl FnOnce(PendingOpen) + 'static,
+) {
     schedule_open_with(
         pending,
         window_geometry::prepare_chooser_placement(),
-        |browser_id| super::windowed::handle_of(browser_id).is_some(),
-        open,
+        is_browser_alive,
+        present,
     );
 }
 
