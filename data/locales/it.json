@@ -1556,5 +1556,6 @@
   "Channel": "Canale",
   "Tag": "Tag",
   "Published": "Data di pubblicazione",
-  "Not responding. This list may be out of date.": "Non risponde. Questo elenco potrebbe non essere aggiornato."
+  "Not responding. This list may be out of date.": "Non risponde. Questo elenco potrebbe non essere aggiornato.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Navigazione come amministratore. I nuovi elementi appartengono a root e quelli eliminati non passano dal cestino."
 }

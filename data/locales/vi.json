@@ -1556,5 +1556,6 @@
   "Channel": "Kênh",
   "Tag": "Thẻ",
   "Published": "Ngày phát hành",
-  "Not responding. This list may be out of date.": "Không phản hồi. Danh sách này có thể đã lỗi thời."
+  "Not responding. This list may be out of date.": "Không phản hồi. Danh sách này có thể đã lỗi thời.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Đang duyệt với quyền quản trị viên. Mục mới thuộc về root và mục bị xóa sẽ không vào Thùng rác."
 }

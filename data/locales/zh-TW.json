@@ -1556,5 +1556,6 @@
   "Channel": "頻道",
   "Tag": "標籤",
   "Published": "已發布",
-  "Not responding. This list may be out of date.": "沒有回應。此清單可能已過時。"
+  "Not responding. This list may be out of date.": "沒有回應。此清單可能已過時。",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "正在以管理員身分瀏覽。新項目歸 root 所有，刪除的項目不會移至回收桶。"
 }

@@ -1556,5 +1556,6 @@
   "Channel": "Csatorna",
   "Tag": "Címke",
   "Published": "Közzétéve",
-  "Not responding. This list may be out of date.": "Nem válaszol. Ez a lista elavult lehet."
+  "Not responding. This list may be out of date.": "Nem válaszol. Ez a lista elavult lehet.",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "Böngészés rendszergazdaként. Az új elemek a root tulajdonába kerülnek, a törölt elemek pedig kihagyják a Kukát."
 }

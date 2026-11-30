@@ -30,6 +30,7 @@ pub(crate) struct Surface {
     retry: String,
     administrator: String,
     not_responding: String,
+    administrator_notice: String,
     readings: Vec<Reading>,
 }
 
@@ -75,6 +76,9 @@ impl Surface {
             retry: tr("Retry"),
             administrator: tr("Open as Administrator"),
             not_responding: tr("Not responding. This list may be out of date."),
+            administrator_notice: tr(
+                "Browsing as administrator. New items belong to root, and deleted items skip Trash.",
+            ),
             readings: Vec::new(),
         }
     }
@@ -205,17 +209,35 @@ pub(crate) fn notice_banner(look: &Look, notice: Notice<'_>) -> El {
     banner
 }
 
-/// Listing notices stacked above a column's entries (such as stalled-mount warnings).
-pub(crate) fn notices(look: &Look, surface: &Surface, scope: &str, listing: &Column) -> Option<El> {
+/// Where listing notices are placed for a column.
+pub(crate) struct NoticeSlot<'a> {
+    pub(crate) scope: &'a str,
+    pub(crate) listing: &'a Column,
+    pub(crate) administrator: bool,
+}
+
+/// Listing notices stacked above a column's entries (stalled-mount and administrator warnings).
+pub(crate) fn notices(look: &Look, surface: &Surface, slot: NoticeSlot<'_>) -> Option<El> {
     let mut banners = Vec::new();
-    if listing.not_responding() && !matches!(listing.load(), Load::Failed(_)) {
+    if slot.listing.not_responding() && !matches!(slot.listing.load(), Load::Failed(_)) {
         banners.push(notice_banner(
             look,
             Notice {
-                key: format!("{scope}-not-responding"),
+                key: format!("{}-not-responding", slot.scope),
                 glyph: IconName::Warning,
                 text: &surface.not_responding,
                 live: true,
+            },
+        ));
+    }
+    if slot.administrator && slot.listing.location().is_administrator() {
+        banners.push(notice_banner(
+            look,
+            Notice {
+                key: format!("{}-administrator", slot.scope),
+                glyph: IconName::Lock,
+                text: &surface.administrator_notice,
+                live: false,
             },
         ));
     }

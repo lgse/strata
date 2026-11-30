@@ -1556,5 +1556,6 @@
   "Channel": "チャンネル",
   "Tag": "タグ",
   "Published": "公開日",
-  "Not responding. This list may be out of date.": "応答がありません。この一覧は最新ではない可能性があります。"
+  "Not responding. This list may be out of date.": "応答がありません。この一覧は最新ではない可能性があります。",
+  "Browsing as administrator. New items belong to root, and deleted items skip Trash.": "管理者として表示しています。新しい項目の所有者は root になり、削除した項目はゴミ箱に移動しません。"
 }
