@@ -155,6 +155,19 @@ fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
         .child(size)
 }
 
+/// Keep at least one item row visible when the dialog shrinks under tight height or large text.
+pub(super) fn list_min_height(look: &strata_kit::look::Look, has_items: bool) -> f32 {
+    if !has_items {
+        return 0.0;
+    }
+    let row_height = look
+        .frame
+        .control
+        .max(look.icon_size.md)
+        .max(strata_kit::typography::line_of(look.kit.ty.ui));
+    (row_height + 2.0 * look.space.md).min(LIST_MAX_HEIGHT)
+}
+
 /// The listed items in a bounded scrollable container, and a line for those past the first 50.
 fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
     let look = &app.look;
@@ -177,11 +190,12 @@ fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
     }
     let radius = look.round(LIST_RADIUS);
     let fill = kit.alpha(look.fill.highlight, look.fill.highlight.a * LIST_FILL_ALPHA);
+    let min_height = list_min_height(look, !confirm.entries.is_empty());
     let viewport = rune::col()
         .key(key)
         .w_full()
         .shrink()
-        .min_h(0.0)
+        .min_h(min_height)
         .max_h(LIST_MAX_HEIGHT)
         .radius(radius)
         .clip_rounded(radius)
@@ -215,7 +229,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .icon(IconName::Trash)
         .tone(tone)
         .loading(loading)
-        .body_scroll(false)
+        .flex_body(true)
         .child(item_list(app, confirm, format!("{key}-items")));
     for paragraph in confirm.paragraphs() {
         dialog = dialog.message(paragraph);

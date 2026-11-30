@@ -5,7 +5,7 @@ use std::path::Path;
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use strata_core::model::{FileEntry, Location};
 
-use super::{Kind, LIST_MAX_HEIGHT};
+use super::{Kind, LIST_MAX_HEIGHT, list_min_height};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -388,6 +388,95 @@ fn single_item_stays_compact_and_trash_unavailable_keeps_all_warnings_visible() 
                     &format!("TrashUnavailable warning {label:?} at 440x420"),
                 );
             }
+        },
+    );
+}
+
+fn apply_text_size(host: &mut Offscreen, px: u32) {
+    let size = strata_desktop::settings::TextSize::new(px);
+    host.runtime().update(move |app: &mut App, _| {
+        crate::shell::saved(app).change(|settings| settings.text_size = size);
+    });
+    while host.turn() {}
+    for _ in 0..4 {
+        let _ = host.step_virtual(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn large_text_sizes_keep_item_list_visible_and_clip_body_above_buttons() {
+    hosted(
+        MODULE,
+        "large_text_sizes_keep_item_list_visible_and_clip_body_above_buttons",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            seed_many_items(folder.path());
+            open_folder(&mut host, folder.path(), 27);
+            open_permanent_delete_all(&mut host);
+
+            for (text_px, viewport) in [(48u32, (1200.0, 760.0)), (24u32, (440.0, 420.0))] {
+                apply_text_size(&mut host, text_px);
+                set_viewport(&mut host, viewport);
+
+                let min_h = list_min_height(&host.app().look, true);
+                let elements = host.runtime().elements();
+                let dialog = find_el(&elements, "delete-confirm-1-dialog");
+                let body = find_el(&elements, "delete-confirm-1-body");
+                let items = find_el(&elements, "delete-confirm-1-items");
+                let warning = find_labeled(&elements, PLURAL_WARNING);
+                let cancel = find_el(&elements, "delete-confirm-1-secondary");
+                let confirm = find_el(&elements, "delete-confirm-1-primary");
+
+                assert!(
+                    body.clips && body.scroll_axes == [false, true],
+                    "text_size={text_px} vp={viewport:?}: body must clip and scroll overflow"
+                );
+                assert!(
+                    items.rect[3] >= min_h - 0.5 && items.rect[3] <= LIST_MAX_HEIGHT + 0.5,
+                    "text_size={text_px} vp={viewport:?}: item list height {:.1} collapsed below floor {min_h:.1}",
+                    items.rect[3]
+                );
+
+                let footer_top = cancel.rect[1].min(confirm.rect[1]);
+                assert!(
+                    body.rect[1] + body.rect[3] <= footer_top + 0.5,
+                    "text_size={text_px} vp={viewport:?}: body {:?} overlaps footer top {footer_top:.1}",
+                    body.rect
+                );
+                if warning.visible[3] > 0.0 {
+                    assert!(
+                        warning.visible[1] + warning.visible[3] <= footer_top + 0.5,
+                        "text_size={text_px} vp={viewport:?}: visible warning {:?} paints over footer top {footer_top:.1}",
+                        warning.visible
+                    );
+                }
+
+                assert_fully_visible_inside(
+                    &cancel,
+                    dialog.rect,
+                    &format!("text_size={text_px} vp={viewport:?} cancel"),
+                );
+                assert_fully_visible_inside(
+                    &confirm,
+                    dialog.rect,
+                    &format!("text_size={text_px} vp={viewport:?} confirm"),
+                );
+            }
+
+            // Clicking Cancel at text_size=24 and 440x420 dismisses cleanly without deleting files.
+            let elements = host.runtime().elements();
+            let cancel = find_el(&elements, "delete-confirm-1-secondary");
+            let cx = cancel.visible[0] + cancel.visible[2] * 0.5;
+            let cy = cancel.visible[1] + cancel.visible[3] * 0.5;
+            host.runtime().pointer_move(cx, cy);
+            host.runtime().pointer_down(cx, cy);
+            let _ = host.step_virtual(1.0 / 60.0);
+            host.runtime().pointer_up(cx, cy);
+            wait_for_dialog_closed(&mut host, "delete-confirm-1-dialog");
+            assert!(
+                folder.path().join(LONG_FILENAME).exists(),
+                "Cancel at text_size=24 leaves files untouched"
+            );
         },
     );
 }
