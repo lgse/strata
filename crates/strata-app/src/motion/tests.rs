@@ -864,3 +864,221 @@ fn manual_restore_while_viewing_trash_plays_release_flight_and_shakes_trash_icon
         },
     );
 }
+
+#[test]
+fn fast_docked_deletion_finish_reports_dirty_and_mounts_dissolve_without_row_splice() {
+    hosted(
+        MODULE,
+        "fast_docked_deletion_finish_reports_dirty_and_mounts_dissolve_without_row_splice",
+        |mut host| {
+            let folder = open_folder(&mut host, &["solo.txt"]);
+            let solo = Location::local(folder.path().join("solo.txt"));
+            let held = install_held_ops(&mut host);
+            select_entry(&mut host, 0, &solo);
+
+            // 1) Directly verify `dock::on_removal_finished` returns `true` for an unrevealed
+            //    docked deletion when motion starts a dissolve (even though `dock.complete` is false).
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Delete, shift);
+            confirm_delete_dialog(&mut host);
+            let req_id = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("permanent delete started");
+            assert_eq!(host.app().motion.pending_count(), 1);
+
+            let tab = shell::tabs::shown_tab(host.app());
+            let mut reported_dirty = false;
+            host.runtime().update(|app: &mut App, tx| {
+                reported_dirty =
+                    crate::transfer::finish_removal_for_test(app, tab, Some(req_id), true, tx);
+            });
+            assert!(
+                reported_dirty,
+                "on_removal_finished must return true so shell::poll rebuilds view for MotionLayer"
+            );
+            assert!(host.app().motion.is_dissolving());
+            host.runtime().frame(DT);
+            assert!(
+                has_element_prefix(&host, "c23-dissolve-"),
+                "dissolve fragments mounted on next frame"
+            );
+            step_until_idle(&mut host, 1.5);
+            assert!(!host.app().motion.is_playing());
+
+            // 2) End-to-end: fast docked Move to Trash completing with `locations: []` (no
+            //    `EntriesSpliced` dirtying the same poll) still mounts and plays its flight.
+            select_entry(&mut host, 0, &solo);
+            press(&mut host, Key::Delete, Mods::default());
+            let req_trash = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("move to trash started");
+            assert_eq!(host.app().motion.pending_count(), 1);
+
+            held.emit(
+                req_trash,
+                OperationEvent::Deleted {
+                    request_id: req_trash,
+                    locations: Vec::new(),
+                },
+            );
+            host.runtime().frame(DT);
+            host.runtime().frame(DT);
+            assert!(
+                host.app().motion.is_playing(),
+                "flight stays active instead of aborting at ticks == 3"
+            );
+            assert!(
+                has_element_prefix(&host, "c23-flyer-") || has_element_prefix(&host, "c23-launch-"),
+                "flight icon mounted in MotionLayer without unrelated row splice"
+            );
+            step_until_idle(&mut host, 1.5);
+            assert!(!host.app().motion.is_playing());
+        },
+    );
+}
+
+#[test]
+fn unrelated_foreground_none_discard_preserves_concurrent_docked_trash_flight() {
+    hosted(
+        MODULE,
+        "unrelated_foreground_none_discard_preserves_concurrent_docked_trash_flight",
+        |mut host| {
+            let folder = open_folder(&mut host, &["a.txt", "b.txt"]);
+            let a = Location::local(folder.path().join("a.txt"));
+            let held = install_held_ops(&mut host);
+            select_entry(&mut host, 0, &a);
+
+            press(&mut host, Key::Delete, Mods::default());
+            let req_trash = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("docked move to trash started");
+            assert_eq!(host.app().motion.pending_count(), 1);
+
+            // A foreground follow-up with `request_id: None` must NOT wipe the docked flight.
+            let tab = shell::tabs::shown_tab(host.app());
+            host.runtime().update(|app: &mut App, tx| {
+                assert!(!discard_for_op(app, tab, None));
+                assert!(!on_removal_finished(app, tab, None, false, false, tx));
+            });
+            assert_eq!(
+                host.app().motion.pending_count(),
+                1,
+                "concurrent docked flight stays pending"
+            );
+
+            // Completing the docked Move to Trash still plays its flight cleanly.
+            held.emit(
+                req_trash,
+                OperationEvent::Deleted {
+                    request_id: req_trash,
+                    locations: vec![a],
+                },
+            );
+            host.runtime().frame(DT);
+            host.runtime().frame(DT);
+            assert!(
+                host.app().motion.is_playing(),
+                "docked trash flight still plays after unrelated foreground None event"
+            );
+            step_until_idle(&mut host, 1.5);
+            assert!(!host.app().motion.is_playing());
+        },
+    );
+}
+
+#[test]
+fn switching_view_modes_settles_active_effects_and_discards_stale_captured_animations() {
+    hosted(
+        MODULE,
+        "switching_view_modes_settles_active_effects_and_discards_stale_captured_animations",
+        |mut host| {
+            let folder = open_folder(&mut host, &["only.txt"]);
+            let only = Location::local(folder.path().join("only.txt"));
+            let held = install_held_ops(&mut host);
+            select_entry(&mut host, 0, &only);
+
+            // 1) Active dissolve + empty-state deferral in Columns is settled on switch to List.
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Delete, shift);
+            confirm_delete_dialog(&mut host);
+            let req_dissolve = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("permanent delete started");
+            held.emit(
+                req_dissolve,
+                OperationEvent::Deleted {
+                    request_id: req_dissolve,
+                    locations: vec![only],
+                },
+            );
+            host.runtime().frame(DT);
+            host.runtime().frame(DT);
+            assert!(host.app().motion.is_dissolving());
+            assert!(defers_empty_state(host.app(), Some(0)));
+
+            host.runtime().update(|app: &mut App, tx| {
+                shell::show_view(app, "list", tx);
+            });
+            idle(&mut host);
+            assert!(
+                !host.app().motion.is_playing(),
+                "view switch settles active dissolve"
+            );
+            assert!(!host.app().motion.is_dissolving());
+            assert!(
+                !defers_empty_state(host.app(), Some(0)),
+                "view switch clears empty-state deferral from old view"
+            );
+
+            // 2) Pending pre-captured flight in List is discarded on switch to Icons.
+            let folder2 = open_folder(&mut host, &["stay.txt", "move.txt"]);
+            let to_trash = Location::local(folder2.path().join("move.txt"));
+            select_entry(&mut host, 0, &to_trash);
+            press(&mut host, Key::Delete, Mods::default());
+            let req_trash = host
+                .app()
+                .browser()
+                .last_started_operation()
+                .expect("move to trash started");
+            assert_eq!(host.app().motion.pending_count(), 1);
+
+            host.runtime().update(|app: &mut App, tx| {
+                shell::show_view(app, "icons", tx);
+            });
+            idle(&mut host);
+            assert_eq!(
+                host.app().motion.pending_count(),
+                0,
+                "view switch discards pending pre-captured rects from old view"
+            );
+
+            held.emit(
+                req_trash,
+                OperationEvent::Deleted {
+                    request_id: req_trash,
+                    locations: vec![to_trash],
+                },
+            );
+            host.runtime().frame(DT);
+            host.runtime().frame(DT);
+            assert!(
+                !host.app().motion.is_playing(),
+                "stale rects from List do not play after switching to Icons"
+            );
+        },
+    );
+}

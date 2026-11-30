@@ -1019,16 +1019,18 @@ pub(super) fn on_removal_finished(
             .op(op.op_id)
             .is_some_and(|shown| shown.revealed())
     });
-    crate::motion::on_removal_finished(app, tab, request_id, succeeded, revealed, tx);
+    let motion_changed =
+        crate::motion::on_removal_finished(app, tab, request_id, succeeded, revealed, tx);
     let Some(tracked) = tracked else {
-        return false;
+        return motion_changed;
     };
     if succeeded && tracked.docked && !tracked.restoring {
         return app
             .progress_dock
             .ops
             .dock
-            .complete(tracked.op_id, tr("Deletion complete"), tx);
+            .complete(tracked.op_id, tr("Deletion complete"), tx)
+            || motion_changed;
     }
     app.progress_dock.ops.dock.remove(tracked.op_id);
     true
@@ -1203,11 +1205,10 @@ pub(super) fn on_operation_completed_with_errors(app: &mut App, tab: TabKey) -> 
     clear_tab_transfer_follow_ups(app, tab);
     app.progress_dock.ops.finished_send_to.remove(&tab);
     if let Some(tracked) = app.progress_dock.ops.take_tracked(tab, None) {
-        crate::motion::discard_for_op(app, tab, tracked.request_id);
+        let _ = crate::motion::discard_for_op(app, tab, tracked.request_id);
         app.progress_dock.ops.dock.remove(tracked.op_id);
         return true;
     }
-    crate::motion::discard_for_op(app, tab, None);
     false
 }
 
@@ -1353,8 +1354,8 @@ fn on_background_outcome(
             if let Some(tracked) = app.progress_dock.ops.take_tracked(tab, Some(request_id)) {
                 app.progress_dock.ops.dock.remove(tracked.op_id);
             }
-            crate::motion::discard_for_op(app, tab, Some(request_id));
-            crate::trash::delete_error::background_completed_with_errors(
+            let motion_changed = crate::motion::discard_for_op(app, tab, Some(request_id));
+            let shown = crate::trash::delete_error::background_completed_with_errors(
                 app,
                 tab,
                 request_id,
@@ -1364,7 +1365,8 @@ fn on_background_outcome(
                     others_failed: has_non_retryable_failures,
                     blocker,
                 },
-            )
+            );
+            shown || motion_changed
         }
         BrowserEvent::OperationCancelled {
             completed,

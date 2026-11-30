@@ -58,6 +58,15 @@ impl PendingAnimation {
     fn defers_empty_at(&self, tab: TabKey, depth: Option<usize>) -> bool {
         self.tab == tab && matches!(&self.kind, PendingKind::Dissolve(src) if src.depth == depth)
     }
+
+    fn has_captured_rects(&self) -> bool {
+        matches!(
+            self.kind,
+            PendingKind::Dissolve(_)
+                | PendingKind::InboundFlight(_)
+                | PendingKind::ReleaseFlight(_)
+        )
+    }
 }
 
 struct ActiveDissolve {
@@ -140,6 +149,14 @@ impl Part for Motion {
     fn tab_hidden(app: &mut App, _tx: &mut Tx) {
         settle_active(app);
         app.motion.awaiting_outbound = None;
+    }
+
+    fn switched(app: &mut App, _tx: &mut Tx) {
+        settle_active(app);
+        let tab = shell::tabs::shown_tab(app);
+        app.motion
+            .pending
+            .retain(|&(owner, _), pending| owner != tab || !pending.has_captured_rects());
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -273,6 +290,8 @@ pub(crate) fn prepare_undo_trash_flight(
 }
 
 /// Starts or discards a prepared animation when its delete/restore operation finishes.
+/// Returns `true` when the view needs a rebuild (an effect started, an outbound wait armed,
+/// or a pending dissolve's empty-state deferral was cleared).
 pub(crate) fn on_removal_finished(
     app: &mut App,
     tab: TabKey,
@@ -280,19 +299,15 @@ pub(crate) fn on_removal_finished(
     succeeded: bool,
     revealed: bool,
     tx: &mut Tx,
-) {
-    let key = match request_id {
-        Some(id) => (tab, id),
-        None => {
-            discard_for_op(app, tab, None);
-            return;
-        }
+) -> bool {
+    let Some(id) = request_id else {
+        return false;
     };
+    let key = (tab, id);
     let playable =
         succeeded && !revealed && tab == shell::tabs::shown_tab(app) && app.look.animations;
     if !playable {
-        app.motion.pending.remove(&key);
-        return;
+        return discard_for_op(app, tab, Some(id));
     }
     if app
         .motion
@@ -303,23 +318,30 @@ pub(crate) fn on_removal_finished(
         if let Some(pending) = app.motion.pending.get_mut(&key) {
             pending.ready_to_play = true;
         }
-        return;
+        return false;
     }
     if let Some(pending) = app.motion.pending.remove(&key) {
-        play_pending(app, pending, tx);
+        let was_dissolve = matches!(pending.kind, PendingKind::Dissolve(_));
+        return play_pending(app, pending, tx) || was_dissolve;
     }
+    false
 }
 
 /// Discards a prepared animation when its progress card/dialog reveals, or it fails or cancels.
-pub(crate) fn discard_for_op(app: &mut App, tab: TabKey, request_id: Option<OperationRequestId>) {
-    match request_id {
-        Some(id) => {
-            app.motion.pending.remove(&(tab, id));
-        }
-        None => {
-            app.motion.pending.retain(|&(owner, _), _| owner != tab);
-        }
-    }
+/// Returns `true` when removing it cleared an active empty-state deferral on the shown tab.
+pub(crate) fn discard_for_op(
+    app: &mut App,
+    tab: TabKey,
+    request_id: Option<OperationRequestId>,
+) -> bool {
+    let Some(id) = request_id else {
+        return false;
+    };
+    let removed = app.motion.pending.remove(&(tab, id));
+    let shown = shell::tabs::shown_tab(app);
+    removed.is_some_and(|pending| {
+        pending.tab == shown && matches!(pending.kind, PendingKind::Dissolve(_))
+    })
 }
 
 /// Drops all pending and active motion state owned by a closing tab.
@@ -425,13 +447,13 @@ fn finish_read(
         && pending.ready_to_play
         && let Some(pending) = app.motion.pending.remove(&key)
     {
-        play_pending(app, pending, tx);
+        let _ = play_pending(app, pending, tx);
     }
 }
 
-fn play_pending(app: &mut App, pending: PendingAnimation, tx: &mut Tx) {
+fn play_pending(app: &mut App, pending: PendingAnimation, tx: &mut Tx) -> bool {
     if !app.look.animations || pending.tab != shell::tabs::shown_tab(app) {
-        return;
+        return false;
     }
     match pending.kind {
         PendingKind::Dissolve(captured) => start_dissolve(app, pending.tab, captured, tx),
@@ -447,11 +469,12 @@ fn play_pending(app: &mut App, pending: PendingAnimation, tx: &mut Tx) {
                 });
                 tx.wake_after(Duration::from_secs_f64(OUTBOUND_WAIT_SECS));
             }
+            true
         }
     }
 }
 
-fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut Tx) {
+fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut Tx) -> bool {
     let mut rects = Vec::new();
     let mut ghosts = HashMap::new();
     for row in captured.rows {
@@ -470,7 +493,7 @@ fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut
         );
     }
     if rects.is_empty() {
-        return;
+        return false;
     }
     let mut dissolve = Dissolve::rects(rects);
     dissolve = match captured.viewport_rect {
@@ -484,10 +507,17 @@ fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut
             depth: captured.depth,
             ghosts,
         });
+        return true;
     }
+    false
 }
 
-fn start_captured_flight(app: &mut App, captured: CapturedSource, release: bool, tx: &mut Tx) {
+fn start_captured_flight(
+    app: &mut App,
+    captured: CapturedSource,
+    release: bool,
+    tx: &mut Tx,
+) -> bool {
     let look = &app.look;
     let legs: Vec<([f32; 4], &'static rune::Icon)> = captured
         .rows
@@ -495,7 +525,7 @@ fn start_captured_flight(app: &mut App, captured: CapturedSource, release: bool,
         .filter_map(|row| Some((row.rect?, capture::resolve_icon(look, row.icon))))
         .collect();
     if legs.is_empty() {
-        return;
+        return false;
     }
     let target = sidebar::trash_target();
     let mut flight = if release {
@@ -508,7 +538,7 @@ fn start_captured_flight(app: &mut App, captured: CapturedSource, release: bool,
         Some(clip) => flight.rows_clip(clip),
         None => flight.rows_in(captured.viewport_key),
     };
-    let _ = app.motion.fx.fly(flight, &app.look, tx);
+    app.motion.fx.fly(flight, &app.look, tx).is_some()
 }
 
 fn try_play_outbound(app: &mut App, tab: TabKey, locations: &[Location], tx: &mut Tx) -> bool {
