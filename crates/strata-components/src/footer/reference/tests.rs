@@ -498,6 +498,7 @@ fn super_with_a_letter_is_taken() {
 struct ScrollHost {
     reference: ReferenceState,
     data: ShortcutData,
+    keys: ReferenceKeys,
     look: Look,
     views: Cell<usize>,
     passed_keys: Vec<KeyEvent>,
@@ -538,17 +539,23 @@ fn scroll_host_view(s: &ScrollHost, _cx: &mut Cx<ScrollHost>) -> El {
         |s: &mut ScrollHost| &mut s.reference,
         |s: &ScrollHost| &s.data,
     )
+    .keys(s.keys.clone())
     .reduced_motion(true)
     .build(s, &s.look, &mut layer);
     rune_kit::root(col().size(1200.0, 800.0), layer)
 }
 
 fn mounted_reference() -> Runtime<ScrollHost> {
+    mounted_reference_with_keys(ReferenceKeys::default())
+}
+
+fn mounted_reference_with_keys(keys: ReferenceKeys) -> Runtime<ScrollHost> {
     let mut reference = ReferenceState::new();
     reference.open();
     let state = ScrollHost {
         reference,
         data: long_data(),
+        keys,
         look: Look::fallback(false),
         views: Cell::new(0),
         passed_keys: Vec::new(),
@@ -752,4 +759,81 @@ fn ctrl_space_passes_through_reference_search_without_inserting_space() {
         "Ctrl+Space must not insert a literal space into the search query"
     );
     assert!(rt.state.reference.is_open());
+}
+
+#[test]
+fn composing_in_search_yields_escape_tilde_and_scroll_until_composition_ends() {
+    let mut rt = mounted_reference_with_keys(ReferenceKeys::tenxer());
+    rt.check_live_only(false);
+
+    rt.ime(rune::Ime::Preedit("か".into(), None, Vec::new()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "IME preedit activates composition in the search field"
+    );
+
+    // All 80 rows are visible here, so Down would scroll if composition did not yield.
+    rt.key(key(Key::Down, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.scroll_offset(),
+        0.0,
+        "Down during IME composition must not scroll the results list"
+    );
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "Down leaves composition active"
+    );
+
+    rt.key(key(Key::Escape, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.is_open(),
+        "Escape during IME composition must not close the reference"
+    );
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "Escape leaves composition active until the IME cancels it"
+    );
+
+    rt.key(key(Key::Text("~".into()), shift()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.is_open(),
+        "~ during IME composition must not close the reference"
+    );
+
+    rt.ime(rune::Ime::Commit("action".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.search.is_composing(),
+        "committing IME text ends composition"
+    );
+    rt.state.reference.set_query("action");
+    rt.frame(1.0 / 60.0);
+
+    rt.key(key(Key::Down, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.scroll_offset() > 0.0,
+        "Down resumes scrolling the results list once composition ends"
+    );
+
+    rt.key(key(Key::Text("~".into()), shift()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.is_open(),
+        "~ closes the reference again once composition ends"
+    );
+
+    rt.update(|s, _| s.reference.open());
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Escape, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.is_open(),
+        "Escape closes the reference again once composition ends"
+    );
 }

@@ -192,6 +192,15 @@ fn has_non_shift_mod(m: Mods) -> bool {
     m.cmd || m.ctrl || m.alt || m.logo
 }
 
+fn extra_command_mod(m: Mods) -> bool {
+    m.alt
+        || if cfg!(target_os = "macos") {
+            m.ctrl
+        } else {
+            m.logo
+        }
+}
+
 fn scroll_action(ev: &KeyEvent, results: bool) -> Option<ScrollAction> {
     if has_non_shift_mod(ev.mods) {
         return None;
@@ -225,7 +234,14 @@ pub(super) fn edits(ev: &KeyEvent) -> bool {
         // Alt+Space (window menu), Ctrl+Alt+Space (media), and Super+Space taken.
         Key::Text(t) if t == " " => !m.alt && !m.logo,
         Key::Text(_) => !(m.cmd || m.ctrl || m.logo),
-        Key::Command(c) => !m.alt && !m.logo && (*c == 'z' || (!m.shift && "acvxy".contains(*c))),
+        Key::Command(c) => {
+            let allowed = if cfg!(target_os = "macos") {
+                "acvx"
+            } else {
+                "acvxy"
+            };
+            !extra_command_mod(m) && (*c == 'z' || (!m.shift && allowed.contains(*c)))
+        }
         Key::Insert => !cfg!(target_os = "macos") && m.shift && !has_non_shift_mod(m),
         Key::Left | Key::Right | Key::Home | Key::End | Key::Backspace | Key::Delete => {
             !m.alt && !m.logo
