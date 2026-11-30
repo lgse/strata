@@ -1,7 +1,7 @@
 ---
 id: SET-08
 title: "Portal FileChooser and D-Bus service synchronously block up to 500 ms on `org.freedesktop.portal.Settings` when `mode = \"system\"`"
-status: open
+status: fixed
 severity: P1
 area: settings
 source_pass: pass1
@@ -53,3 +53,10 @@ When `mode = "system"` is saved in `settings.toml`, `Saved::system_appearance()`
 1. Pass a startup context (`async_only: bool`, true for `App::new_chooser` and `--gapplication-service` launches) through `ThemeEngine::load()` into `Saved::system_appearance()`.
 2. When `async_only` is `true`, always select `StartupMode::AsyncOnly` regardless of `preferences.mode`.
 3. Add unit tests verifying `SystemAppearance::startup_mode()` chooses `WaitForInitial` only for interactive browser launches under `mode = "system"`, and `AsyncOnly` for `--portal` chooser and `--gapplication-service` launches.
+
+## Resolution
+
+- Added an `async_only` launch context through `WindowServices::load()`, `ThemeEngine::load()`, `Saved::system_appearance()`, and `StartupMode::from_saved_mode()`.
+- `App::over_browser()` passes `browser.is_chooser_mode()` as `async_only` so all `--portal` and floating chooser windows (`App::new_chooser`) always initialize `SystemAppearance` with `StartupMode::AsyncOnly`.
+- `launch::open()` marks the shared `Saved` store with `set_async_system_appearance()` when `service` is `true` (`--gapplication-service`), keeping both the first window and any later D-Bus-activated windows non-blocking while preserving `StartupMode::WaitForInitial` for interactive browser launches under `mode = "system"`.
+- Added behavioral offscreen tests in `crates/strata-app/src/theme/tests.rs` covering chooser, service, and interactive startup modes as well as live async probe and `SettingChanged` propagation.
