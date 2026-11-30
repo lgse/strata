@@ -16,7 +16,7 @@ use strata_desktop::keys::{
 use strata_fs::{
     adapters::{TransferTargetCollision, gio_file_for_location, transfer_targets},
     app::{Browser, BrowserEvent},
-    services::ShownName,
+    services::{OperationRequestId, ShownName},
 };
 
 use crate::{
@@ -42,6 +42,7 @@ mod tests;
 mod words;
 
 pub(crate) use chosen::transfer_to_chosen;
+pub(crate) use dock::PreparingRow;
 pub(crate) use report::{outcome_detail, present_report, reported};
 pub(crate) use send_to::{
     SendToTransferContext, send_to, send_to_display_name, send_to_recent_destination,
@@ -123,11 +124,13 @@ fn cancel_preparing(app: &mut App, op_id: OpId) -> bool {
     let Some(owner) = app.progress_dock.ops.preparing_owner(op_id) else {
         return false;
     };
-    let task =
+    if let Some(task) =
         shell::tabs::with_tab_transfer(app, owner, |_, transfer| transfer.take_preparing(op_id))
-            .flatten();
-    if let Some(task) = task {
+            .flatten()
+    {
         task.cancellable.cancel();
+    } else {
+        crate::undo::cancel_checking(app, owner, op_id);
     }
     app.progress_dock.ops.dismiss_preparing(op_id);
     true
@@ -136,7 +139,7 @@ fn cancel_preparing(app: &mut App, op_id: OpId) -> bool {
 /// Cleans up preparing tasks and active operation tracking belonging to a closing tab.
 /// Completed and pinned dock cards remain in the window dock.
 pub(crate) fn on_tab_closed(app: &mut App, tab: TabKey) {
-    let preparing_ops: Vec<OpId> = shell::tabs::with_tab_transfer(app, tab, |_, transfer| {
+    let mut preparing_ops: Vec<OpId> = shell::tabs::with_tab_transfer(app, tab, |_, transfer| {
         let ids = transfer
             .preparing
             .drain(..)
@@ -149,6 +152,7 @@ pub(crate) fn on_tab_closed(app: &mut App, tab: TabKey) {
         ids
     })
     .unwrap_or_default();
+    preparing_ops.extend(crate::undo::on_tab_closed(app, tab));
     app.progress_dock.ops.clear_tab(tab, &preparing_ops);
     crate::motion::on_tab_closed(app, tab);
 }
@@ -904,8 +908,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         &mut app.progress_dock.ops,
         origin_tab,
         key.move_sources,
-        info,
-        &key.destination,
+        PreparingRow::for_folder(info, &key.destination),
     );
     let task = PreparingTask {
         key,
@@ -977,7 +980,32 @@ async fn prepare_transfer_targets(
     }
 }
 
-fn dismiss_preparing(app: &mut App, op_id: OpId) {
+/// Starts a modal `"Preparing items…"` dialog entry for a tab and schedules a poll so
+/// its reveal delay timer arms immediately.
+pub(crate) fn start_preparing_dialog(app: &mut App, tab: TabKey, row: PreparingRow) -> OpId {
+    let op_id = dock::start_preparing(&mut app.progress_dock.ops, tab, true, row);
+    let later = shell::window_later(app);
+    later.then(|_, tx| {
+        tx.wake_after(std::time::Duration::ZERO);
+        false
+    });
+    crate::host::queues::wake_pending();
+    op_id
+}
+
+/// Hands off a preparing dialog entry to a newly started browser transfer operation.
+pub(crate) fn handoff_preparing(
+    app: &mut App,
+    tab: TabKey,
+    request_id: OperationRequestId,
+    op_id: OpId,
+) {
+    app.progress_dock
+        .ops
+        .set_preparing_handoff(tab, request_id, op_id);
+}
+
+pub(crate) fn dismiss_preparing(app: &mut App, op_id: OpId) {
     app.progress_dock.ops.dismiss_preparing(op_id);
 }
 

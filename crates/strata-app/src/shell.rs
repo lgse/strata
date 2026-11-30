@@ -417,6 +417,7 @@ impl App {
         window.title = title;
         let app = Self::assemble(look, browser, window, built);
         siblings::register_tab_activity(app.window.id, app.transfer.preparing_count());
+        siblings::register_tab_activity(app.window.id, app.undo.checking_count());
         siblings::register_tab_activity(app.window.id, app.trash.emptying_count());
         app
     }

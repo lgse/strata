@@ -12,7 +12,7 @@ use strata_core::{
     model::Location,
 };
 use strata_fs::{
-    app::{Browser, BrowserEvent, folder_destination_texts},
+    app::{Browser, BrowserEvent, folder_destination_texts, trash_destination_texts},
     services::{OperationRequestId, PasswordFailure, TransferReport},
 };
 use strata_kit::icons::IconName;
@@ -463,15 +463,34 @@ fn transfer_op_spec(spec: TransferSpec) -> OpSpec {
     op
 }
 
-pub(super) fn start_preparing(
-    ops: &mut Ops,
-    tab: TabKey,
-    moving: bool,
+pub(crate) struct PreparingRow {
     info: String,
-    destination: &Location,
-) -> OpId {
+    destination_description: String,
+    destination_label: String,
+}
+
+impl PreparingRow {
+    pub(crate) fn for_folder(info: String, destination: &Location) -> Self {
+        let (destination_description, destination_label) = folder_destination_texts(destination);
+        Self {
+            info,
+            destination_description,
+            destination_label,
+        }
+    }
+
+    pub(crate) fn for_trash(info: String) -> Self {
+        let (destination_description, destination_label) = trash_destination_texts();
+        Self {
+            info,
+            destination_description,
+            destination_label,
+        }
+    }
+}
+
+pub(super) fn start_preparing(ops: &mut Ops, tab: TabKey, moving: bool, row: PreparingRow) -> OpId {
     let op_id = ops.allocate_id();
-    let (destination_description, destination_label) = folder_destination_texts(destination);
     let placement = if moving {
         Placement::Dialog
     } else {
@@ -479,9 +498,9 @@ pub(super) fn start_preparing(
     };
     let spec = transfer_op_spec(TransferSpec {
         moving,
-        info,
-        destination: destination_label,
-        destination_description,
+        info: row.info,
+        destination: row.destination_label,
+        destination_description: row.destination_description,
         placement,
         reveal_after: REVEAL_DELAY,
     });

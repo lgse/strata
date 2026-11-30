@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-19
 title: "Slow-destination undo/redo presence-check preparation dialog and cancellation are missing"
-status: open
+status: fixed
 severity: P2
 area: operations
 source_pass: pass1
@@ -46,3 +46,7 @@ When undoing (`Ctrl+Z`) or redoing (`Ctrl+Shift+Z`) an operation whose endpoints
 - Share the cancellable `"Preparing items…"` modal preparation dialog lifecycle proposed in `OPS-XFR-05` with `undo::check` (`crates/strata-app/src/undo.rs:127-148`).
 - Store the `gio::Cancellable` alongside the active `Replay` entry in `app.undo.checking`, cancel it when the user clicks Cancel or closes the tab/window, remove the cancelled entry from `app.undo.checking`, and skip invoking `resume` when cancelled.
 - Add a slow-probe cancellation test in `crates/strata-app/src/undo/tests.rs`.
+
+## Resolution
+
+Shared the modal `"Preparing items…"` progress dialog lifecycle from `transfer` (`transfer::start_preparing_dialog`, `transfer::handoff_preparing`, `transfer::dismiss_preparing`) with `undo::check` across undo and redo presence checks. Each in-flight check now stores its `OpId` and `gio::Cancellable` in `Undo::checking`, marks the tab busy, cancels cleanly on **Cancel**, **Escape**, tab close, or window drop (removing the entry from `checking`, restoring listing focus, and skipping `resume`), and hands off seamlessly to move replays without flashing on fast local checks. Added behavioral regression tests in `crates/strata-app/src/undo/tests.rs`.
