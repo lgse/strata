@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+mod caret;
 mod copy;
 mod find;
 mod lang;
@@ -25,6 +26,7 @@ use crate::scroll::position::{
     PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
 };
 
+pub use caret::DocPos;
 pub(crate) use find::Folded;
 pub use find::{Match, Point};
 pub use lang::grammar_token;
@@ -59,6 +61,7 @@ pub struct DocumentView<S> {
     blocks: Option<CodeBlocks>,
     labels: Rc<DocumentLabels>,
     intent: Option<IntentFn<S>>,
+    document_home_end: bool,
 }
 
 impl<S: 'static> DocumentView<S> {
@@ -70,6 +73,7 @@ impl<S: 'static> DocumentView<S> {
             blocks: None,
             labels: Rc::new(DocumentLabels::default()),
             intent: None,
+            document_home_end: false,
         }
     }
 
@@ -88,6 +92,12 @@ impl<S: 'static> DocumentView<S> {
         self
     }
 
+    /// Whether plain `Home` / `End` scroll to document edges instead of moving to line edges.
+    pub fn document_home_end(mut self, on: bool) -> Self {
+        self.document_home_end = on;
+        self
+    }
+
     pub fn build(self, s: &S, look: &Look, cx: &mut Cx<S>) -> El {
         let DocumentView {
             get,
@@ -95,6 +105,7 @@ impl<S: 'static> DocumentView<S> {
             blocks,
             labels,
             intent,
+            document_home_end,
         } = self;
         let st = get(s);
         let paint = Paint::from_look(look);
@@ -143,6 +154,11 @@ impl<S: 'static> DocumentView<S> {
             )
             .virtual_rows_version((key.as_str(), st.revision()))
             .on_visible_rows(move |s: &mut S, r| get_mut(s).set_visible(r))
+            .on_selection_change(move |s: &mut S, change, tx: &mut Tx| {
+                if !get_mut(s).on_selection_change(change.selection()) {
+                    tx.live_only();
+                }
+            })
             .selection_copy(move |sel| Some(content.copy(sel)));
         let (pos, pos_vp) = (st.position.clone(), st.position.clone());
         let viewport = col()
@@ -158,8 +174,9 @@ impl<S: 'static> DocumentView<S> {
                 pos_vp.viewport(rect);
             })
             .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
-                get_mut(s).clear_all_selected();
-                tx.live_only();
+                if !get_mut(s).on_pointer_press() {
+                    tx.live_only();
+                }
             })
             .press_on_down()
             .child(list);
@@ -185,6 +202,11 @@ impl<S: 'static> DocumentView<S> {
             ));
         }
         let menu_intent = intent.clone();
+        let key_ctx = KeyCtx {
+            get_mut,
+            intent,
+            document_home_end,
+        };
         let mut root = col()
             .key(key)
             .role("document")
@@ -194,9 +216,7 @@ impl<S: 'static> DocumentView<S> {
             .min_h(0.0)
             .focusable(true)
             .no_focus_ring()
-            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                key_in(s, ev, tx, get_mut, &intent)
-            });
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key_in(s, ev, tx, &key_ctx));
         if let Some(emit) = menu_intent {
             root = root.on_secondary_press(move |s: &mut S, p: PointerPress, tx: &mut Tx| {
                 emit(
@@ -213,8 +233,9 @@ impl<S: 'static> DocumentView<S> {
                     .px(look.space.lg)
                     .pt(look.space.md)
                     .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        get_mut(s).clear_all_selected();
-                        tx.live_only();
+                        if !get_mut(s).on_pointer_press() {
+                            tx.live_only();
+                        }
                     })
                     .press_on_down()
                     .child(
@@ -244,49 +265,49 @@ impl<S: 'static> DocumentView<S> {
 /// Vertical line-scroll step in points for arrow-key scrolling.
 const SCROLL_STEP: f32 = 40.0;
 
-fn key_in<S: 'static>(
-    s: &mut S,
-    ev: &KeyEvent,
-    tx: &mut Tx,
+struct KeyCtx<S> {
     get_mut: fn(&mut S) -> &mut DocumentState,
-    intent: &Option<IntentFn<S>>,
-) -> bool {
+    intent: Option<IntentFn<S>>,
+    document_home_end: bool,
+}
+
+fn key_in<S: 'static>(s: &mut S, ev: &KeyEvent, tx: &mut Tx, ctx: &KeyCtx<S>) -> bool {
     let m = ev.mods;
     // Rune's plain chord: with Shift or Alt added, Ctrl+A and Ctrl+C are the app's.
     let plain = !m.shift && !m.alt;
-    let st = get_mut(s);
+    let st = (ctx.get_mut)(s);
     if ev.is_command('a') && plain {
         st.select_all_text(tx);
         return true;
     }
-    if ev.is_command('c') && plain && st.all_selected() {
-        if tx.text_selection().is_some_and(|sel| st.reads_whole(sel)) {
-            tx.copy(st.copy_all());
-            return true;
+    if copy_shortcut(st, ev, plain, tx) {
+        return true;
+    }
+    if is_plain_left(ev)
+        && let Some(f) = ctx.intent.clone()
+    {
+        f(s, DocumentIntent::Leave, tx);
+        return true;
+    }
+    if scroll_key_in(st, ev, ctx.document_home_end, tx) {
+        return true;
+    }
+    if caret::handles_key(ev) {
+        st.sync_caret_from_selection(tx.text_selection());
+        if let Some(handled) = caret::on_key(st, ev, tx) {
+            return handled;
         }
-        st.clear_all_selected();
     }
-    let ctrl = m.ctrl || m.cmd;
-    if ev.key == Key::Left && !ctrl && !m.shift && !m.alt {
-        return match intent.clone() {
-            Some(f) => {
-                f(s, DocumentIntent::Leave, tx);
-                true
-            }
-            None => false,
-        };
-    }
-    scroll_key_in(st, ev, tx)
+    false
 }
 
-fn scroll_key_in(st: &DocumentState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+fn scroll_key_in(st: &DocumentState, ev: &KeyEvent, document_home_end: bool, tx: &mut Tx) -> bool {
     let m = ev.mods;
-    let ctrl = m.ctrl || m.cmd;
-    if m.alt || m.shift {
+    if m.ctrl || m.cmd || m.shift || m.alt {
         return false;
     }
     match ev.key {
-        Key::Up | Key::Down if !ctrl => {
+        Key::Up | Key::Down => {
             let delta = if ev.key == Key::Up {
                 -SCROLL_STEP
             } else {
@@ -295,22 +316,37 @@ fn scroll_key_in(st: &DocumentState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.scroll_to_y(st.scroll_key(), (st.scroll_offset() + delta).max(0.0));
             true
         }
-        Key::PageUp | Key::PageDown if !ctrl => {
+        Key::PageUp | Key::PageDown => {
             tx.scroll_page(st.scroll_key(), if ev.key == Key::PageUp { -1 } else { 1 });
             true
         }
-        Key::Home | Key::End => {
-            if ctrl {
-                let n = st.document().units.len();
-                if n > 0 {
-                    let i = if ev.key == Key::Home { 0 } else { n - 1 };
-                    tx.scroll_into_view(st.row_key(i));
-                }
-            } else {
-                st.scroll_to_edge(ev.key == Key::End, tx);
-            }
+        Key::Home | Key::End if document_home_end => {
+            st.scroll_to_edge(ev.key == Key::End, tx);
             true
         }
         _ => false,
     }
+}
+
+fn copy_shortcut(st: &mut DocumentState, ev: &KeyEvent, plain: bool, tx: &mut Tx) -> bool {
+    if !(ev.is_command('c') && plain) {
+        return false;
+    }
+    if st.all_selected() {
+        if tx.text_selection().is_some_and(|sel| st.reads_whole(sel)) {
+            tx.copy(st.copy_all());
+            return true;
+        }
+        st.sync_caret_from_selection(tx.text_selection());
+    }
+    if let Some(text) = st.copy_keyboard_if_valid(tx.text_selection()) {
+        tx.copy(text);
+        return true;
+    }
+    false
+}
+
+fn is_plain_left(ev: &KeyEvent) -> bool {
+    let m = ev.mods;
+    ev.key == Key::Left && !(m.ctrl || m.cmd || m.shift || m.alt)
 }

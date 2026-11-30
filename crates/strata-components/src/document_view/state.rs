@@ -12,6 +12,7 @@ use std::time::Duration;
 use rune::{Pixels, TextSelection, Tx};
 use rune_kit::SortDir;
 
+use super::caret::{self, DocPos};
 use super::copy;
 use super::find::{Index, Match};
 use super::model::{Document, Unit, UnitKind};
@@ -48,6 +49,14 @@ pub(crate) enum Request {
     Reveal(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExpectedSelect {
+    /// Text unit selection `(unit, start, end)` on `{key}-u{unit}/t`.
+    Unit(usize, usize, usize),
+    /// Table cell selection `(unit, display_row, col, start, end)` on `{key}-u{unit}/r{dr}c{c}`.
+    Cell(usize, usize, usize, usize, usize),
+}
+
 static NEXT_CONTENT_GEN: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
@@ -59,6 +68,9 @@ pub(crate) struct Content {
     shown: Vec<Option<Shown>>,
     /// Ctrl+A selected the whole document, and nothing has changed the selection since.
     pub all: Cell<bool>,
+    /// Active keyboard selection `(lo, hi)` when `lo < hi`.
+    pub keyboard_range: Cell<Option<(DocPos, DocPos)>>,
+    pub expected_select: Cell<Option<ExpectedSelect>>,
     /// Interactive state for each table unit, keyed by unit index; cleared on `set_document`.
     pub tables: RefCell<HashMap<usize, TableState>>,
 }
@@ -71,6 +83,8 @@ impl Content {
             scroll_gen: NEXT_CONTENT_GEN.fetch_add(1, Ordering::Relaxed),
             doc,
             all: Cell::new(false),
+            keyboard_range: Cell::new(None),
+            expected_select: Cell::new(None),
             tables: RefCell::new(HashMap::new()),
         }
     }
@@ -129,6 +143,11 @@ impl Content {
         if self.all.get() && copy::reads_whole(self, sel) {
             return self.copy_all();
         }
+        if copy::matches_expected(self, Some(sel))
+            && let Some((lo, hi)) = self.keyboard_range.get()
+        {
+            return copy::copy_range(self, lo, hi);
+        }
         copy::copy(self, sel)
     }
 }
@@ -147,6 +166,8 @@ pub struct DocumentState {
     current: Option<usize>,
     pending: Vec<Request>,
     pub(crate) visible: Range<usize>,
+    /// Read-only keyboard caret `(anchor, head)` in document unit coordinates.
+    caret: Option<(DocPos, DocPos)>,
     /// The code block (or diagram, equation) whose Copy button was pressed, and when.
     pub(crate) copied: Option<(usize, f64)>,
     pub(crate) position: Position,
@@ -182,6 +203,7 @@ impl DocumentState {
             current: None,
             pending: Vec::new(),
             visible: 0..0,
+            caret: None,
             copied: None,
             position: Position::default(),
             position_sync: PositionSync::default(),
@@ -235,6 +257,7 @@ impl DocumentState {
         self.media.clear();
         self.failed_text.clear();
         self.copied = None;
+        self.caret = None;
         self.matches = self.run_find();
         self.current = None;
         self.pending.retain(|r| *r == Request::Clear);
@@ -317,10 +340,6 @@ impl DocumentState {
         self.content.all.get()
     }
 
-    pub(crate) fn clear_all_selected(&mut self) {
-        self.content.all.set(false);
-    }
-
     pub(crate) fn reads_whole(&self, sel: &TextSelection) -> bool {
         copy::reads_whole(&self.content, sel)
     }
@@ -359,7 +378,7 @@ impl DocumentState {
 
     /// A Copy button on `unit` was pressed: it shows its check from the host's last poll.
     pub(crate) fn mark_copied(&mut self, unit: usize) {
-        self.content.all.set(false);
+        self.on_pointer_press();
         self.copied = Some((unit, self.now));
     }
 
@@ -410,6 +429,12 @@ impl DocumentState {
             let text = self.copy_all();
             return (!text.is_empty()).then_some(text);
         }
+        if copy::matches_expected(&self.content, sel)
+            && let Some(text) = self.copy_keyboard()
+            && !text.is_empty()
+        {
+            return Some(text);
+        }
         let sel = sel?;
         if !copy::has_selection_in(&self.content, sel) {
             return None;
@@ -423,10 +448,257 @@ impl DocumentState {
         sel.is_some_and(|s| copy::reads_whole(&self.content, s))
     }
 
+    /// Active keyboard selection range `(lo, hi)`, if any.
+    pub fn keyboard_selection(&self) -> Option<(DocPos, DocPos)> {
+        self.content.keyboard_range.get()
+    }
+
+    /// Active keyboard selection range `(lo, hi)` when `sel` still matches Rune's selection.
+    pub fn keyboard_selection_for(&self, sel: Option<&TextSelection>) -> Option<(DocPos, DocPos)> {
+        copy::matches_expected(&self.content, sel)
+            .then(|| self.content.keyboard_range.get())
+            .flatten()
+    }
+
+    /// Restores a previously saved keyboard selection range, ignoring invalid endpoints.
+    pub fn restore_selection_range(&mut self, lo: DocPos, hi: DocPos, tx: &mut Tx) {
+        let Some(lo) = caret::clamp_pos(&self.content, lo) else {
+            return;
+        };
+        let Some(hi) = caret::clamp_pos(&self.content, hi) else {
+            return;
+        };
+        if lo < hi {
+            self.apply_caret(lo, hi, tx);
+        }
+    }
+
     /// Selects the entire document in Rune and arms model-backed whole-document copying.
     pub fn select_all_text(&mut self, tx: &mut Tx) {
         self.content.all.set(self.has_text());
+        self.content.keyboard_range.set(None);
+        self.content.expected_select.set(None);
+        self.caret = caret::doc_bounds(&self.content);
         tx.select_all_text(self.list_key());
+    }
+
+    /// Clears model-backed keyboard and select-all state on pointer interaction.
+    /// Returns `true` when an active keyboard selection highlight was cleared.
+    pub(crate) fn on_pointer_press(&mut self) -> bool {
+        let had_keyboard = self.content.keyboard_range.get().is_some();
+        self.content.all.set(false);
+        self.content.keyboard_range.set(None);
+        self.content.expected_select.set(None);
+        self.caret = None;
+        had_keyboard
+    }
+
+    /// Reconciles model-backed keyboard selection when Rune's selection changes externally.
+    /// Returns `true` when visible keyboard selection highlights were cleared and need a commit.
+    pub(crate) fn on_selection_change(&mut self, sel: Option<&TextSelection>) -> bool {
+        if self.content.keyboard_range.get().is_some() {
+            if copy::matches_expected(&self.content, sel) {
+                return false;
+            }
+            self.clear_stale_keyboard_selection(sel);
+            return true;
+        }
+        if self.content.all.get() && !sel.is_some_and(|s| copy::reads_whole(&self.content, s)) {
+            self.content.all.set(false);
+            self.caret = sel.and_then(|s| copy::span(&self.content, s));
+        }
+        false
+    }
+
+    fn clear_stale_keyboard_selection(&mut self, sel: Option<&TextSelection>) {
+        self.content.keyboard_range.set(None);
+        self.content.expected_select.set(None);
+        self.caret = sel.and_then(|s| copy::span(&self.content, s));
+    }
+
+    pub(crate) fn sync_caret_from_selection(&mut self, sel: Option<&TextSelection>) {
+        if self.content.all.get() {
+            if sel.is_some_and(|s| copy::reads_whole(&self.content, s)) {
+                return;
+            }
+            self.content.all.set(false);
+            self.caret = sel.and_then(|s| copy::span(&self.content, s));
+            return;
+        }
+        if self.content.keyboard_range.get().is_some() {
+            if copy::matches_expected(&self.content, sel) {
+                return;
+            }
+            self.clear_stale_keyboard_selection(sel);
+            return;
+        }
+        if let Some(span) = sel.and_then(|s| copy::span(&self.content, s)) {
+            self.caret = Some(span);
+        }
+    }
+
+    pub(crate) fn caret(&self) -> Option<(DocPos, DocPos)> {
+        self.caret
+    }
+
+    pub(crate) fn caret_or_selection(
+        &self,
+        sel: Option<&TextSelection>,
+    ) -> Option<(DocPos, DocPos)> {
+        if let Some(pair) = self.caret {
+            return Some(pair);
+        }
+        if let Some(span) = sel.and_then(|s| copy::span(&self.content, s)) {
+            return Some(span);
+        }
+        let (start, _) = caret::doc_bounds(&self.content)?;
+        Some((start, start))
+    }
+
+    /// Returns the active non-empty selection endpoints `(anchor, head)` from keyboard,
+    /// select-all, or pointer drag selection.
+    pub(crate) fn active_selection(&self, sel: Option<&TextSelection>) -> Option<(DocPos, DocPos)> {
+        if let Some((lo, hi)) = self.content.keyboard_range.get()
+            && lo < hi
+        {
+            return Some((lo, hi));
+        }
+        if let Some((anchor, head)) = self.caret
+            && anchor != head
+        {
+            return Some((anchor, head));
+        }
+        sel.and_then(|s| copy::span(&self.content, s))
+            .filter(|(a, b)| a < b)
+    }
+
+    pub(crate) fn apply_caret(&mut self, anchor: DocPos, head: DocPos, tx: &mut Tx) {
+        let (Some(anchor), Some(head)) = (
+            caret::clamp_pos(&self.content, anchor),
+            caret::clamp_pos(&self.content, head),
+        ) else {
+            self.on_pointer_press();
+            tx.clear_text_selection();
+            return;
+        };
+        self.caret = Some((anchor, head));
+        self.content.all.set(false);
+        let (lo, hi) = if anchor <= head {
+            (anchor, head)
+        } else {
+            (head, anchor)
+        };
+        if lo < hi {
+            self.apply_nonempty_range(lo, hi, tx);
+        } else {
+            self.content.keyboard_range.set(None);
+            self.content.expected_select.set(None);
+            tx.clear_text_selection();
+        }
+    }
+
+    fn apply_nonempty_range(&mut self, lo: DocPos, hi: DocPos, tx: &mut Tx) {
+        let prev_expected = self.content.expected_select.get();
+        let already_synced = copy::matches_expected(&self.content, tx.text_selection());
+        self.content.keyboard_range.set(Some((lo, hi)));
+        if let Some((next, selector, range)) = self.first_nonempty_rune_select(lo, hi) {
+            self.content.expected_select.set(Some(next));
+            if !(already_synced && prev_expected == Some(next)) {
+                tx.select_text(selector, range);
+            }
+        } else {
+            self.content.expected_select.set(None);
+            if !(already_synced && prev_expected.is_none()) {
+                tx.clear_text_selection();
+            }
+        }
+    }
+
+    fn text_selector(&self, unit: usize) -> String {
+        let row = self.row_key(unit);
+        if self.wraps() {
+            format!("{row}/t")
+        } else {
+            format!("{row}/wide/t")
+        }
+    }
+
+    fn cell_selector(&self, unit: usize, dr: usize, col: usize) -> String {
+        let row = self.row_key(unit);
+        format!(
+            "{row}/{row}-table/{row}-tscroll-{}/r{dr}c{col}",
+            self.content.scroll_gen
+        )
+    }
+
+    fn first_nonempty_rune_select(
+        &self,
+        lo: DocPos,
+        hi: DocPos,
+    ) -> Option<(ExpectedSelect, String, Range<usize>)> {
+        let last = hi.unit.min(self.content.doc.units.len().saturating_sub(1));
+        for unit in lo.unit..=last {
+            if let Some(r) = caret::unit_local_range(&self.content, lo, hi, unit) {
+                let expected = ExpectedSelect::Unit(unit, r.start, r.end);
+                return Some((expected, self.text_selector(unit), r));
+            }
+            if caret::is_table_selected(lo, hi, unit)
+                && let Some((dr, c, len)) = copy::first_table_cell(&self.content, unit)
+            {
+                let expected = ExpectedSelect::Cell(unit, dr, c, 0, len);
+                return Some((expected, self.cell_selector(unit, dr, c), 0..len));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn copy_keyboard(&self) -> Option<String> {
+        let (lo, hi) = self.content.keyboard_range.get()?;
+        if lo >= hi {
+            return None;
+        }
+        let text = copy::copy_range(&self.content, lo, hi);
+        (!text.is_empty()).then_some(text)
+    }
+
+    pub(crate) fn copy_keyboard_if_valid(&mut self, sel: Option<&TextSelection>) -> Option<String> {
+        self.content.keyboard_range.get()?;
+        if copy::matches_expected(&self.content, sel) {
+            return self.copy_keyboard();
+        }
+        self.clear_stale_keyboard_selection(sel);
+        None
+    }
+
+    /// Paint-only highlight range for text unit `unit` when part of a multi-unit keyboard
+    /// selection (omitting the unit that Rune natively highlights to avoid double-blending).
+    pub(crate) fn unit_highlight(&self, unit: usize) -> Option<Range<usize>> {
+        let (lo, hi) = self.content.keyboard_range.get()?;
+        let r = caret::unit_local_range(&self.content, lo, hi, unit)?;
+        if self.content.expected_select.get() == Some(ExpectedSelect::Unit(unit, r.start, r.end)) {
+            return None;
+        }
+        Some(r)
+    }
+
+    /// Paint-only highlight range for a table body cell when part of a keyboard selection.
+    pub(crate) fn cell_highlight(
+        &self,
+        unit: usize,
+        (dr, col): (usize, usize),
+        len: usize,
+    ) -> Option<Range<usize>> {
+        if len == 0 {
+            return None;
+        }
+        let (lo, hi) = self.content.keyboard_range.get()?;
+        if !caret::is_table_selected(lo, hi, unit) {
+            return None;
+        }
+        if self.content.expected_select.get() == Some(ExpectedSelect::Cell(unit, dr, col, 0, len)) {
+            return None;
+        }
+        Some(0..len)
     }
 
     /// Scrolls the document viewport to the top (`end == false`) or bottom (`end == true`).
@@ -554,11 +826,11 @@ impl DocumentState {
             table.click_header(rows, column, shift);
         }
         tx.clear_text_selection();
-        self.content.all.set(false);
+        self.on_pointer_press();
     }
 
     pub(crate) fn begin_table_resize(&mut self, unit: usize, column: usize) -> f32 {
-        self.content.all.set(false);
+        self.on_pointer_press();
         let Some(UnitKind::Table { rows, .. }) = self.content.doc.units.get(unit).map(|u| &u.kind)
         else {
             return table::MIN_WIDTH;
@@ -679,7 +951,7 @@ impl HostedPreview for DocumentState {
         self.current = (!self.matches.is_empty()).then_some(0);
         // Each edit to the query clears the selection; the first match then takes it.
         self.pending.push(Request::Clear);
-        self.content.all.set(false);
+        self.on_pointer_press();
         self.select_current();
     }
 
@@ -693,7 +965,7 @@ impl HostedPreview for DocumentState {
             Some(c) => (c + n - 1) % n,
             None => 0,
         });
-        self.content.all.set(false);
+        self.on_pointer_press();
         self.select_current();
     }
 

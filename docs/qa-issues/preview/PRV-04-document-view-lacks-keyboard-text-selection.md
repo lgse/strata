@@ -1,7 +1,7 @@
 ---
 id: PRV-04
 title: "Rendered DocumentView lacks keyboard text selection and Right collapse"
-status: open
+status: fixed
 severity: P1
 area: preview
 source_pass: pass1
@@ -49,3 +49,9 @@ Rendered document previews (`Markdown`, `DOCX`, `ODT`, `RTF`, `HTML`) do not sup
 1. Add a document-unit caret and selection model `(anchor: DocPos, head: DocPos)` across virtualized text units to `DocumentState` (or integrate Rune's `El::caret_browsing(true)` / `selection_group(true)` with cross-virtual-row selection tracking, sharing logic with `PRV-14` for multi-unit selection).
 2. Handle `Shift+Up/Down/Left/Right`, `Shift+Home/End`, `Ctrl+Shift+Left/Right` (using grapheme-cluster stepping), and `Right` collapsing an active selection in `crates/strata-components/src/document_view/mod.rs::key_in`.
 3. Add component tests in `crates/strata-components/src/document_view/` extending selection across multiple virtualized rows (including scrolled-out rows), collapsing with `Right`, and copying via `Ctrl+C`.
+
+## Resolution
+
+- Added a document-unit caret and selection model (`DocPos`, `caret.rs`) to `DocumentView` / `DocumentState` supporting `Shift+Left/Right` (extended grapheme cluster stepping via `unicode-segmentation`), `Ctrl+Shift+Left/Right` (grapheme-safe word stepping), `Shift+Up/Down` (line and cross-unit stepping preserving grapheme column), `Home`/`End` (line-edge movement in default mode, document-edge scroll in 10xer `document_home_end` mode), `Ctrl+Home`/`Ctrl+End` and `Ctrl+Shift+Home`/`Ctrl+Shift+End` (document-edge movement and scrolling), `Right` collapsing keyboard, pointer drag, and `Ctrl+A` selections (or advancing an active caret), `Left` collapsing standalone selections or emitting `DocumentIntent::Leave` when hosted, and model-backed `Ctrl+C` copying across scrolled-out virtual rows, inline math, code blocks, and embedded tables.
+- Rendered non-anchor multi-unit selection highlights using semantic `Kit::selection()` tokens via `TextHighlight` without double-blending the Rune-selected anchor unit, kept the moving head scrolled into view, reconciled external selection clears via `on_selection_change`, and wired `document_home_end` and context-menu selection restoration in `strata-app`.
+- Added component tests in `crates/strata-components/src/document_view/tests/keyboard.rs` and an end-to-end `strata-app` test in `crates/strata-app/src/preview/tests/text_polish.rs` covering both default and 10xer modes.

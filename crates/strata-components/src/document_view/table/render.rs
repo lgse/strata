@@ -14,6 +14,7 @@ use crate::scroll::{Bar, anchor};
 /// Snapshot of a table's resolved layout and sort state for one build pass.
 struct TableBuild<'a, S> {
     ctx: &'a Rc<Ctx<S>>,
+    st: &'a DocumentState,
     unit: usize,
     scroll_gen: u64,
     row_key: String,
@@ -78,6 +79,7 @@ pub(crate) fn build<S: 'static>(
     }
     let tb = TableBuild {
         ctx,
+        st,
         unit,
         scroll_gen: snap.scroll_gen,
         row_key: st.row_key(unit),
@@ -236,7 +238,8 @@ fn body_row<S: 'static>(tb: &TableBuild<'_, S>, dr: usize, src: usize, cells: &[
     for (c, &w) in tb.widths.iter().enumerate() {
         let cell = cells.get(c);
         let content = cell.map_or_else(String::new, |c| c.text.clone());
-        let st = styled(cell.map_or(&[][..], |c| &c.spans[..]), p);
+        let mut st = styled(cell.map_or(&[][..], |c| &c.spans[..]), p);
+        st.highlight = tb.st.cell_highlight(tb.unit, (dr, c), content.len());
         let is_header = cell.is_some_and(|c| c.header);
         let (style, color) = if is_header {
             (tb.header_font(), p.accent)

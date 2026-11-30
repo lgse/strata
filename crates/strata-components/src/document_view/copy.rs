@@ -5,8 +5,9 @@ use std::ops::Range;
 
 use rune::{SelectedText, TextSelection};
 
+use super::caret::{DocPos, clamp_char_boundary, is_table_selected, is_text_unit};
 use super::model::UnitKind;
-use super::state::Content;
+use super::state::{Content, ExpectedSelect};
 
 /// Which text of a unit a selected text is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -196,4 +197,139 @@ pub(crate) fn reads_whole(state: &Content, sel: &TextSelection) -> bool {
         return false;
     }
     last == Some(Some(doc_last)) || sel.truncated()
+}
+
+/// The first non-empty displayed body cell of table unit `unit`: `(display_row, col, text_len)`.
+pub(crate) fn first_table_cell(state: &Content, unit: usize) -> Option<(usize, usize, usize)> {
+    let UnitKind::Table { rows, .. } = &state.doc.units.get(unit)?.kind else {
+        return None;
+    };
+    let body = state.table_body_rows(unit);
+    for (dr, src) in body.into_iter().enumerate() {
+        let Some(row) = rows.get(src) else { continue };
+        for (c, cell) in row.iter().enumerate() {
+            if !cell.text.is_empty() {
+                return Some((dr, c, cell.text.len()));
+            }
+        }
+    }
+    None
+}
+
+fn part_bounds(state: &Content, t: &SelectedText) -> Option<(DocPos, DocPos)> {
+    if !t.is_selected() {
+        return None;
+    }
+    let (unit, part) = locate(&state.key, t.path())?;
+    if unit >= state.doc.units.len() {
+        return None;
+    }
+    match part {
+        Part::Text if is_text_unit(state, unit) => {
+            let text = state.shown(unit).0;
+            let r = t.range();
+            Some((
+                DocPos::new(unit, clamp_char_boundary(text, r.start)),
+                DocPos::new(unit, clamp_char_boundary(text, r.end)),
+            ))
+        }
+        Part::Cell(_, _) => Some((DocPos::new(unit, 0), DocPos::new(unit, 1))),
+        _ => None,
+    }
+}
+
+pub(crate) fn span(state: &Content, sel: &TextSelection) -> Option<(DocPos, DocPos)> {
+    let mut bounds: Option<(DocPos, DocPos)> = None;
+    for t in sel.texts() {
+        let Some((a, b)) = part_bounds(state, t) else {
+            continue;
+        };
+        bounds = Some(match bounds {
+            Some((lo, hi)) => (lo.min(a), hi.max(b)),
+            None => (a, b),
+        });
+    }
+    bounds
+}
+
+fn single_selected(sel: Option<&TextSelection>) -> Option<&SelectedText> {
+    let mut selected = sel?.texts().iter().filter(|t| t.is_selected());
+    let first = selected.next()?;
+    selected.next().is_none().then_some(first)
+}
+
+pub(crate) fn matches_expected(state: &Content, sel: Option<&TextSelection>) -> bool {
+    if state.keyboard_range.get().is_none() {
+        return false;
+    }
+    match state.expected_select.get() {
+        None => sel.is_none_or(|s| span(state, s).is_none()),
+        Some(ExpectedSelect::Unit(unit, a, b)) => single_selected(sel).is_some_and(|first| {
+            locate(&state.key, first.path()) == Some((unit, Part::Text)) && first.range() == (a..b)
+        }),
+        Some(ExpectedSelect::Cell(unit, dr, col, a, b)) => {
+            single_selected(sel).is_some_and(|first| {
+                locate(&state.key, first.path()) == Some((unit, Part::Cell(dr, col)))
+                    && first.range() == (a..b)
+            })
+        }
+    }
+}
+
+/// Copies the document text between normalized positions `lo` and `hi`.
+pub(crate) fn copy_range(state: &Content, lo: DocPos, hi: DocPos) -> String {
+    let units = &state.doc.units;
+    if lo >= hi || lo.unit >= units.len() {
+        return String::new();
+    }
+    let last = hi.unit.min(units.len() - 1);
+    let mut out = String::new();
+    for (i, unit) in units.iter().enumerate().take(last + 1).skip(lo.unit) {
+        if i > lo.unit && i < last {
+            out.push_str(&state.unit_copy_text(i));
+            continue;
+        }
+        match &unit.kind {
+            UnitKind::Table { .. } => {
+                if is_table_selected(lo, hi, i) {
+                    out.push_str(&state.unit_copy_text(i));
+                }
+            }
+            _ if is_text_unit(state, i) => {
+                copy_text_slice(state, i, (lo, DocPos::new(last, hi.offset)), &mut out);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn copy_text_slice(state: &Content, i: usize, (lo, hi): (DocPos, DocPos), out: &mut String) {
+    let unit = &state.doc.units[i];
+    let shown_text = state.shown(i).0;
+    let len = shown_text.len();
+    let from = if i == lo.unit {
+        clamp_char_boundary(shown_text, lo.offset)
+    } else {
+        0
+    };
+    let to = if i == hi.unit {
+        clamp_char_boundary(shown_text, hi.offset)
+    } else {
+        len
+    };
+    if from >= to {
+        return;
+    }
+    if from == 0 && to >= len {
+        out.push_str(&unit.copy_text);
+        return;
+    }
+    match state.shown_of(i) {
+        Some(shown) => out.push_str(&shown.copy(from..to)),
+        None => out.push_str(&unit.text[from..to]),
+    }
+    if to >= len && i < hi.unit && unit.copy_text.ends_with('\n') {
+        out.push('\n');
+    }
 }
