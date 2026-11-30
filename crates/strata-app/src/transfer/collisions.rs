@@ -206,9 +206,7 @@ pub(super) fn start_resolved_transfer(
 ) {
     if accepted.is_empty() {
         if let Some(op_id) = preparing_op {
-            shell::tabs::with_tab_transfer(app, plan.origin_tab, |_, transfer| {
-                transfer.ops.dismiss_preparing(op_id);
-            });
+            app.progress_dock.ops.dismiss_preparing(op_id);
         }
         return;
     }
@@ -218,26 +216,32 @@ pub(super) fn start_resolved_transfer(
         device_name: ctx.device_name,
         item_count: accepted.len(),
     });
-    shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
+    let started = shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
         let before = browser.last_started_operation();
         browser.transfer(destination, accepted, plan.move_sources, plan.reveal);
         let started = browser.last_started_operation();
         if started != before {
             transfer.pending_navigate = pending_navigate;
-            if let Some(request_id) = started {
-                if let Some(completion) = send_to {
-                    transfer.ops.set_pending_send_to(request_id, completion);
-                }
-                if let Some(op_id) = preparing_op {
-                    transfer.ops.set_preparing_handoff(request_id, op_id);
-                }
-            } else if let Some(op_id) = preparing_op {
-                transfer.ops.dismiss_preparing(op_id);
-            }
-        } else if let Some(op_id) = preparing_op {
-            transfer.ops.dismiss_preparing(op_id);
+            started
+        } else {
+            None
         }
-    });
+    })
+    .flatten();
+    if let Some(request_id) = started {
+        if let Some(completion) = send_to {
+            app.progress_dock
+                .ops
+                .set_pending_send_to(plan.origin_tab, request_id, completion);
+        }
+        if let Some(op_id) = preparing_op {
+            app.progress_dock
+                .ops
+                .set_preparing_handoff(plan.origin_tab, request_id, op_id);
+        }
+    } else if let Some(op_id) = preparing_op {
+        app.progress_dock.ops.dismiss_preparing(op_id);
+    }
 }
 
 pub(super) fn resolve(

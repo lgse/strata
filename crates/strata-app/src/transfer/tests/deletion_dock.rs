@@ -15,6 +15,7 @@ use super::{dir_entry, dock};
 use crate::{
     error_dialog,
     host::offscreen::Offscreen,
+    shell,
     test_support::{hosted, send_key},
 };
 
@@ -75,11 +76,12 @@ fn start_delete(
         .last_started_operation()
         .expect("deletion started");
     host.step_virtual(0.0);
+    let tab = shell::tabs::shown_tab(host.app());
     let op_id = host
         .app()
-        .transfer
+        .progress_dock
         .ops
-        .dock_op_for_request(req_id)
+        .dock_op_for_request(tab, req_id)
         .expect("docked deletion op");
     (req_id, op_id)
 }
@@ -88,7 +90,7 @@ fn assert_complete_card(host: &mut Offscreen, op_id: OpId) {
     let card_key = format!("dock-card-{op_id}");
     let op = host
         .app()
-        .transfer
+        .progress_dock
         .ops
         .dock
         .op(op_id)
@@ -135,7 +137,13 @@ fn docked_multi_item_deletion_shows_destination_empty_footer_and_complete_card()
                 let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
                 let (req_id, op_id) = start_delete(&mut host, route, entries);
 
-                let op = host.app().transfer.ops.dock.op(op_id).expect("dock op");
+                let op = host
+                    .app()
+                    .progress_dock
+                    .ops
+                    .dock
+                    .op(op_id)
+                    .expect("dock op");
                 assert_eq!(op.spec.placement, Placement::Dock);
                 assert_eq!(op.spec.destination.as_deref(), Some(expected_dest));
                 assert_eq!(
@@ -167,7 +175,13 @@ fn docked_multi_item_deletion_shows_destination_empty_footer_and_complete_card()
                     },
                 );
                 host.step_virtual(0.3);
-                let op = host.app().transfer.ops.dock.op(op_id).expect("dock op");
+                let op = host
+                    .app()
+                    .progress_dock
+                    .ops
+                    .dock
+                    .op(op_id)
+                    .expect("dock op");
                 assert_eq!(&*op.live.meta.get(), "", "footer left stays empty");
                 assert_eq!(&*op.live.percent.get(), "25%");
                 assert_eq!(op.shown.fraction, Some(0.25));
@@ -186,7 +200,13 @@ fn docked_multi_item_deletion_shows_destination_empty_footer_and_complete_card()
                     },
                 );
                 host.step_virtual(0.3);
-                let op = host.app().transfer.ops.dock.op(op_id).expect("dock op");
+                let op = host
+                    .app()
+                    .progress_dock
+                    .ops
+                    .dock
+                    .op(op_id)
+                    .expect("dock op");
                 assert_eq!(&*op.live.meta.get(), "");
                 assert_eq!(&*op.live.percent.get(), "25%");
                 assert_eq!(op.shown.fraction, Some(0.25));
@@ -204,7 +224,7 @@ fn docked_multi_item_deletion_shows_destination_empty_footer_and_complete_card()
                 host.step_virtual(0.0);
                 host.step_virtual(5.1);
                 host.step_virtual(0.5);
-                assert!(host.app().transfer.ops.dock.op(op_id).is_none());
+                assert!(host.app().progress_dock.ops.dock.op(op_id).is_none());
             }
         },
     );
@@ -225,7 +245,7 @@ fn docked_single_item_deletion_shows_entries_removed_and_completes() {
             host.step_virtual(0.4);
             assert!(
                 host.app()
-                    .transfer
+                    .progress_dock
                     .ops
                     .dock
                     .op(op_id)
@@ -241,7 +261,13 @@ fn docked_single_item_deletion_shows_entries_removed_and_completes() {
                 },
             );
             host.step_virtual(0.0);
-            let op = host.app().transfer.ops.dock.op(op_id).expect("dock op");
+            let op = host
+                .app()
+                .progress_dock
+                .ops
+                .dock
+                .op(op_id)
+                .expect("dock op");
             assert_eq!(op.spec.destination.as_deref(), Some("Permanent deletion"));
             assert_eq!(&*op.live.meta.get(), "1,234 items deleted");
             assert_eq!(&*op.live.percent.get(), "…");
@@ -289,7 +315,7 @@ fn cancelled_single_item_deletion_ignores_further_entries_removed_and_removes_ca
             assert_eq!(
                 &*host
                     .app()
-                    .transfer
+                    .progress_dock
                     .ops
                     .dock
                     .op(op_id)
@@ -301,7 +327,7 @@ fn cancelled_single_item_deletion_ignores_further_entries_removed_and_removes_ca
             );
 
             host.runtime().update(move |app, tx| {
-                assert!(app.transfer.ops.dock.cancel(op_id, tx));
+                assert!(app.progress_dock.ops.dock.cancel(op_id, tx));
                 dock::cancel_op(app, op_id);
             });
             host.step_virtual(0.0);
@@ -317,7 +343,7 @@ fn cancelled_single_item_deletion_ignores_further_entries_removed_and_removes_ca
             assert_eq!(
                 &*host
                     .app()
-                    .transfer
+                    .progress_dock
                     .ops
                     .dock
                     .op(op_id)
@@ -342,7 +368,7 @@ fn cancelled_single_item_deletion_ignores_further_entries_removed_and_removes_ca
                 },
             );
             host.step_virtual(0.0);
-            assert!(host.app().transfer.ops.dock.op(op_id).is_none());
+            assert!(host.app().progress_dock.ops.dock.op(op_id).is_none());
             assert_eq!(
                 error_dialog::shown_details(host.app()).map(|d| d.2),
                 Some("Operation cancelled")
@@ -367,7 +393,7 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
             assert!(
                 !host
                     .app()
-                    .transfer
+                    .progress_dock
                     .ops
                     .dock
                     .op(fast_op)
@@ -382,8 +408,8 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 },
             );
             host.step_virtual(0.0);
-            assert!(host.app().transfer.ops.dock.op(fast_op).is_none());
-            assert!(host.app().transfer.ops.dock.is_empty());
+            assert!(host.app().progress_dock.ops.dock.op(fast_op).is_none());
+            assert!(host.app().progress_dock.ops.dock.is_empty());
 
             // 2. Failed docked deletion removes its card and shows the error dialog.
             let (fail_req, fail_op) = start_delete(
@@ -400,7 +426,7 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 },
             );
             host.step_virtual(0.0);
-            assert!(host.app().transfer.ops.dock.op(fail_op).is_none());
+            assert!(host.app().progress_dock.ops.dock.op(fail_op).is_none());
             assert_eq!(
                 error_dialog::shown_details(host.app()).map(|d| d.2),
                 Some("Unable to complete operation")
@@ -415,10 +441,17 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 file_entries(temp.path(), IMMEDIATE_ITEMS),
             );
             host.runtime().update(move |app, tx| {
-                assert!(dock::on_removal_finished(app, Some(unsuc_req), false, tx));
+                let tab = shell::tabs::shown_tab(app);
+                assert!(dock::on_removal_finished(
+                    app,
+                    tab,
+                    Some(unsuc_req),
+                    false,
+                    tx
+                ));
             });
             host.step_virtual(0.0);
-            assert!(host.app().transfer.ops.dock.op(unsuc_op).is_none());
+            assert!(host.app().progress_dock.ops.dock.op(unsuc_op).is_none());
 
             // 4. Trash restoration runs in a dialog with no destination and removes on finish.
             let restore_items: Vec<RestoreTrashItem> = file_entries(temp.path(), IMMEDIATE_ITEMS)
@@ -440,13 +473,20 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 .last_started_operation()
                 .expect("restore started");
             host.step_virtual(0.0);
+            let tab = shell::tabs::shown_tab(host.app());
             let restore_op = host
                 .app()
-                .transfer
+                .progress_dock
                 .ops
-                .foreground_op_id()
+                .foreground_op_id(tab)
                 .expect("foreground restore op");
-            let op = host.app().transfer.ops.dock.op(restore_op).expect("op");
+            let op = host
+                .app()
+                .progress_dock
+                .ops
+                .dock
+                .op(restore_op)
+                .expect("op");
             assert_eq!(op.spec.placement, Placement::Dialog);
             assert_eq!(op.spec.destination, None);
             assert_eq!(op.spec.destination_description, None);
@@ -460,7 +500,13 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 },
             );
             host.step_virtual(0.3);
-            let op = host.app().transfer.ops.dock.op(restore_op).expect("op");
+            let op = host
+                .app()
+                .progress_dock
+                .ops
+                .dock
+                .op(restore_op)
+                .expect("op");
             assert_eq!(&*op.live.status.get(), "25%");
             assert_eq!(&*op.live.meta.get(), "");
 
@@ -473,8 +519,8 @@ fn fast_failed_unsuccessful_and_restoration_removals_never_show_deletion_complet
                 },
             );
             host.step_virtual(0.0);
-            assert!(host.app().transfer.ops.dock.op(restore_op).is_none());
-            assert!(host.app().transfer.ops.dock.is_empty());
+            assert!(host.app().progress_dock.ops.dock.op(restore_op).is_none());
+            assert!(host.app().progress_dock.ops.dock.is_empty());
         },
     );
 }

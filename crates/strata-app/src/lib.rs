@@ -121,6 +121,7 @@ slots::parts! {
     peek: peek::Peek,
     clipboard: clipboard::Clipboard,
     transfer: transfer::Transfer,
+    progress_dock: transfer::ProgressDock,
     transfer_dialog: transfer::TransferDialog,
     conflict_dialog: conflict_dialog::ConflictDialog,
     archive: archive::Archive,

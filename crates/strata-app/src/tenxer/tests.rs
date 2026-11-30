@@ -758,7 +758,10 @@ fn extract_chords_take_several_archives_here_but_one_archive_to_a_folder() {
             tap(&mut host, char_key(";"), Mods::default());
             tap(&mut host, char_key("e"), Mods::default());
             assert_eq!(held.asked(), 1);
-            assert_eq!(archive::batch_position(host.app()), Some((1, 2)));
+            assert_eq!(
+                archive::batch_position(host.app(), crate::shell::tabs::shown_tab(host.app())),
+                Some((1, 2))
+            );
         },
     );
 }

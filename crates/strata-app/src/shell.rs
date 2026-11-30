@@ -162,6 +162,7 @@ fn attach(
     });
     let queue = ctx.events.later();
     browser.observe(move |event| follow_item_customizations(event, &queue));
+    crate::transfer::observe_tab_operations(browser, key, ctx.events.later());
     ctx.folder_views.follow_sorts(browser, setup.settings);
     sync_browser_freshness(
         browser,

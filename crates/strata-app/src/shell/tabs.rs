@@ -357,6 +357,39 @@ pub(crate) fn with_tab_trash<R>(
     Some(f(&parked.browser, trash))
 }
 
+/// Runs `f` on tab `key`'s `Browser` and `Archive`, whether `key` is shown or parked.
+/// Returns `None` if `key` has been closed.
+pub(crate) fn with_tab_archive<R>(
+    app: &mut App,
+    key: TabKey,
+    f: impl FnOnce(&Rc<Browser>, &mut crate::archive::Archive) -> R,
+) -> Option<R> {
+    if key == app.window.here.key {
+        return Some(f(&app.browser, &mut app.archive));
+    }
+    let parked = app.window.tabs.parked_mut(key)?;
+    let archive = parked.parts.archive.as_mut()?;
+    Some(f(&parked.browser, archive))
+}
+
+/// The `Archive` part of tab `key`, shown or parked.
+pub(crate) fn tab_archive(app: &App, key: TabKey) -> Option<&crate::archive::Archive> {
+    if key == app.window.here.key {
+        return Some(&app.archive);
+    }
+    app.window
+        .tabs
+        .parked
+        .iter()
+        .find(|(parked, _)| *parked == key)
+        .and_then(|(_, parked)| parked.parts.archive.as_ref())
+}
+
+/// A tab-scoped [`Later`] handle targeting `key` (held while `key` is parked).
+pub(crate) fn later_for(app: &App, key: TabKey) -> crate::slots::Later<App> {
+    app.window.events.later_for(Some(key))
+}
+
 pub(crate) fn operations_active(app: &mut App) {
     let error = crate::error_dialog::Error::new(
         tr("File operations are still active"),
@@ -550,6 +583,7 @@ pub(crate) fn close(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     {
         show(app, next, tx);
     }
+    crate::transfer::on_tab_closed(app, key);
     drop(app.window.tabs.take(key));
     super::ids_prune::prune_if_needed(app);
     session::persist_session(app);

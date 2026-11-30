@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-07
 title: "Progress dock is tab-scoped instead of window-scoped"
-status: open
+status: fixed
 severity: P1
 area: operations
 source_pass: pass1
@@ -53,3 +53,7 @@ The Progress Dock (`Transfer` part) is declared with `Scope::Tab` instead of `Sc
 1. Split window-level dock presentation and background `TrackedOp` tracking out of `Scope::Tab` `Transfer` into a `Scope::Window` part (keying background operations by `(TabKey, OperationRequestId)` so Cancel, completion, and `Show in Folder` / reveal route to the right tab or active tab).
 2. Keep foreground modal progress / tab-local reveal state tab-aware while delivering background `BackgroundOperationEvent` progress, completions, and errors directly to the window dock even while the originating tab is parked.
 3. Add offscreen multi-tab tests verifying: (a) running and pinned cards stay visible across `Ctrl+T` / tab switches, (b) cards from two tabs stack in one dock, and (c) a docked deletion error with `Show in Folder` opens immediately while another tab is active.
+
+## Resolution
+
+Split window-level progress dock and dialog presentation (`ProgressDock` and `TransferDialog` with `Scope::Window`) out of tab-scoped `Transfer`, keyed tracked background/preparing/foreground operations by `TabKey` and `(TabKey, OperationRequestId)`, and wired tab browsers to route operation progress, completions, notices, and errors directly to the window dock and dialog host while keeping reveal state tab-scoped. Added multi-tab offscreen tests in `crates/strata-app/src/transfer/tests/window_dock.rs`.

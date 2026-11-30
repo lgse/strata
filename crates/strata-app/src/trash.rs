@@ -14,7 +14,7 @@ use crate::{
     App,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
     filter, shell,
-    slots::{At, Heard, Later, Listener, Part, Place, Setup},
+    slots::{At, Heard, Later, Listener, Part, Place, Setup, TabKey},
 };
 
 pub(crate) mod delete_error;
@@ -127,16 +127,6 @@ impl Part for Trash {
                 if let Some(request_id) = browser.last_started_operation() {
                     forget_foreground_trashing(request_id, heard);
                 }
-            }
-            BrowserEvent::BackgroundOperation { request_id, event }
-                if matches!(
-                    event.as_ref(),
-                    BrowserEvent::DeletionFinished { succeeded: true }
-                        | BrowserEvent::OperationFailed { .. }
-                        | BrowserEvent::OperationCancelled { .. }
-                ) =>
-            {
-                forget_docked_trashing(*request_id, heard);
             }
             _ => {}
         }))
@@ -384,14 +374,15 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> Outcome {
     Outcome::Ran
 }
 
-pub(crate) fn dock_trashing(app: &mut App, request_id: OperationRequestId) {
-    if let Some((_, entries)) = app
-        .trash
-        .foreground_trashing
-        .take_if(|(id, _)| *id == request_id)
-    {
-        app.trash.docked_trashing.insert(request_id, entries);
-    }
+pub(crate) fn dock_trashing(app: &mut App, tab: TabKey, request_id: OperationRequestId) {
+    shell::tabs::with_tab_trash(app, tab, |_, trash| {
+        if let Some((_, entries)) = trash
+            .foreground_trashing
+            .take_if(|(id, _)| *id == request_id)
+        {
+            trash.docked_trashing.insert(request_id, entries);
+        }
+    });
 }
 
 fn forget_foreground_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
@@ -403,10 +394,9 @@ fn forget_foreground_trashing(request_id: OperationRequestId, heard: &mut Heard<
     });
 }
 
-fn forget_docked_trashing(request_id: OperationRequestId, heard: &mut Heard<'_, App>) {
-    heard.then(move |app: &mut App, _: &mut Tx| {
-        app.trash.docked_trashing.remove(&request_id);
-        false
+pub(crate) fn forget_docked_trashing(app: &mut App, tab: TabKey, request_id: OperationRequestId) {
+    shell::tabs::with_tab_trash(app, tab, |_, trash| {
+        trash.docked_trashing.remove(&request_id);
     });
 }
 

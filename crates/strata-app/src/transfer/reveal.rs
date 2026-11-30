@@ -30,7 +30,7 @@ pub(crate) fn apply(
     mut locations: Vec<Location>,
     tx: &mut Tx,
 ) {
-    super::chosen::forget_navigation(app);
+    super::chosen::forget_navigation(app, shell::tabs::shown_tab(app));
     if locations.len() > MAX_BULK_REVEAL_SELECTION {
         locations.truncate(1);
     }

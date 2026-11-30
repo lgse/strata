@@ -20,7 +20,7 @@ use crate::{
     commands::{Action, Call, Holds, On, Outcome},
     error_dialog::{self, Error},
     menus, shell,
-    slots::{Heard, Listener, Part, Place, Scope, Setup},
+    slots::{Heard, Listener, Part, Place, Scope, Setup, TabKey},
 };
 
 struct PasswordTarget {
@@ -227,44 +227,58 @@ pub(crate) fn prepare_compression(app: &mut App, destination: Location) {
     app.archive.pending_select.clear();
 }
 
-pub(crate) fn take_pending_destination(app: &mut App) -> Option<Location> {
-    app.archive.pending_navigate = None;
-    app.archive.pending_destination.take()
+pub(crate) fn take_pending_destination(app: &mut App, tab: TabKey) -> Option<Location> {
+    shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_navigate = None;
+        archive.pending_destination.take()
+    })
+    .flatten()
 }
 
 /// Drops what a cancelled operation left pending, returning what its batch had still to report.
-pub(crate) fn abandon_follow_ups(app: &mut App) -> Option<String> {
-    let archive = &mut app.archive;
-    archive.pending_destination = None;
-    archive.pending_select.clear();
-    archive.extract_destination = None;
-    archive.pending_extract_retry = None;
-    archive.pending_navigate = None;
-    archive.batch.take().and_then(|batch| batch.detail())
+pub(crate) fn abandon_follow_ups(app: &mut App, tab: TabKey) -> Option<String> {
+    shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_destination = None;
+        archive.pending_select.clear();
+        archive.extract_destination = None;
+        archive.pending_extract_retry = None;
+        archive.pending_navigate = None;
+        archive.batch.take().and_then(|batch| batch.detail())
+    })
+    .flatten()
 }
 
 /// The archive being extracted and how many "Extract here" took together.
-pub(crate) fn batch_position(app: &App) -> Option<(usize, usize)> {
-    app.archive.batch.as_ref().map(batch::Batch::position)
+pub(crate) fn batch_position(app: &App, tab: TabKey) -> Option<(usize, usize)> {
+    shell::tabs::tab_archive(app, tab)?
+        .batch
+        .as_ref()
+        .map(batch::Batch::position)
 }
 
 /// Whether a batch has an archive extracting, so its progress stays up between archives.
-pub(crate) fn batch_extracting(app: &App) -> bool {
-    app.archive
-        .batch
-        .as_ref()
+pub(crate) fn batch_extracting(app: &App, tab: TabKey) -> bool {
+    shell::tabs::tab_archive(app, tab)
+        .and_then(|archive| archive.batch.as_ref())
         .is_some_and(batch::Batch::extracting)
 }
 
+/// Whether `tab` has a password retry or batch extraction follow-up for a foreground failure.
+pub(crate) fn has_foreground_follow_up(app: &App, tab: TabKey) -> bool {
+    shell::tabs::tab_archive(app, tab)
+        .is_some_and(|archive| archive.pending_extract_retry.is_some() || archive.batch.is_some())
+}
+
 /// Keeps a batch archive's report for the batch's end; `false` outside a batch.
-pub(crate) fn defer_report(app: &mut App, report: &TransferReport) -> bool {
-    match &mut app.archive.batch {
+pub(crate) fn defer_report(app: &mut App, tab: TabKey, report: &TransferReport) -> bool {
+    shell::tabs::with_tab_archive(app, tab, |_, archive| match &mut archive.batch {
         Some(batch) => {
             batch.absorb(report.clone());
             true
         }
         None => false,
-    }
+    })
+    .unwrap_or(false)
 }
 
 /// What a failed foreground operation still needs: `detail` is shown when this returns `false`.
