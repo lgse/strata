@@ -181,16 +181,18 @@ impl<S: 'static> DockView<S> {
                 });
             header = header.child(pin);
         }
-        header = header.child(
-            self.card_close_button(op, dock, look)
-                .build(&accent_kit)
-                .key(format!("{key}-cancel"))
-                .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
-                    if !get_mut(s).focus_control(id, 2, focused, tx) {
-                        tx.live_only();
-                    }
-                }),
-        );
+        if ended.is_some() || op.spec.cancellable {
+            header = header.child(
+                self.card_close_button(op, dock, look)
+                    .build(&accent_kit)
+                    .key(format!("{key}-cancel"))
+                    .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
+                        if !get_mut(s).focus_control(id, 2, focused, tx) {
+                            tx.live_only();
+                        }
+                    }),
+            );
+        }
 
         let mut details = row().w_full().gap(space.md).items_start().child(
             text(shown.info.clone())

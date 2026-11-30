@@ -38,12 +38,12 @@ use super::{
     },
 };
 use crate::{
-    App, properties, shell,
+    App, drive_dialogs, shell,
     sidebar::{
         keys::DEVICES_HEADING,
         menu::{
-            DISCONNECT, EJECT, LOCK, MOUNT, MenuRow, OPEN_IN_TAB, PROPERTIES, UNLOCK, UNMOUNT,
-            device_rows,
+            DISCONNECT, EJECT, FORMAT, LOCK, MOUNT, MenuRow, OPEN_IN_TAB, PROPERTIES, SET_LABEL,
+            UNLOCK, UNMOUNT, device_rows,
         },
     },
     slots::Inbox,
@@ -88,6 +88,8 @@ fn synthetic_device(
         release,
         lock,
         can_mount,
+        can_format: false,
+        has_properties: !network,
         network,
         source: Source::Synthetic,
     }
@@ -558,7 +560,7 @@ fn release_decisions_and_key_matching_cover_safe_to_remove_and_progress_errors()
 fn device_context_menu_sections_match_every_device_state() {
     let mounted_root = Some(Location::local("/media/vault"));
 
-    // 1. Locked encrypted removable volume (unmounted): Unlock + Eject.
+    // 1. Locked encrypted removable volume (unmounted): Unlock, Eject, Format…, Set label…, Properties.
     let locked = device_rows(
         &DeviceMenuInfo {
             id: "luks".into(),
@@ -566,14 +568,20 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: Some(LockState::Locked),
             release: Some(MediaRelease::EjectVolume),
             can_mount: true,
+            can_format: true,
+            can_label: true,
+            has_properties: true,
             network: false,
             pending: false,
         },
         false,
     );
-    assert_eq!(locked, vec![vec![UNLOCK, EJECT]]);
+    assert_eq!(
+        locked,
+        vec![vec![UNLOCK, EJECT, FORMAT, SET_LABEL, PROPERTIES]]
+    );
 
-    // 2. Unlocked encrypted mounted volume: Open in New Tab | Lock, Eject, Properties.
+    // 2. Unlocked encrypted mounted removable volume: Open in New Tab | Lock, Eject, Format…, Set label…, Properties.
     let unlocked_mounted = device_rows(
         &DeviceMenuInfo {
             id: "luks".into(),
@@ -581,6 +589,9 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: Some(LockState::Unlocked),
             release: Some(MediaRelease::EjectVolume),
             can_mount: false,
+            can_format: true,
+            can_label: true,
+            has_properties: true,
             network: false,
             pending: false,
         },
@@ -588,10 +599,13 @@ fn device_context_menu_sections_match_every_device_state() {
     );
     assert_eq!(
         unlocked_mounted,
-        vec![vec![OPEN_IN_TAB], vec![LOCK, EJECT, PROPERTIES]]
+        vec![
+            vec![OPEN_IN_TAB],
+            vec![LOCK, EJECT, FORMAT, SET_LABEL, PROPERTIES]
+        ]
     );
 
-    // 3. Unlocked encrypted unmounted volume: Lock, Eject, Mount.
+    // 3. Unlocked encrypted unmounted removable volume: Lock, Eject, Mount, Format…, Properties (no label id).
     let unlocked_unmounted = device_rows(
         &DeviceMenuInfo {
             id: "luks".into(),
@@ -599,14 +613,20 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: Some(LockState::Unlocked),
             release: Some(MediaRelease::EjectVolume),
             can_mount: true,
+            can_format: true,
+            can_label: false,
+            has_properties: true,
             network: false,
             pending: false,
         },
         false,
     );
-    assert_eq!(unlocked_unmounted, vec![vec![LOCK, EJECT, MOUNT]]);
+    assert_eq!(
+        unlocked_unmounted,
+        vec![vec![LOCK, EJECT, MOUNT, FORMAT, PROPERTIES]]
+    );
 
-    // 4. Plain unmounted partition: Mount.
+    // 4. Unmounted removable partition: Mount, Format…, Set label…, Properties.
     let plain_unmounted = device_rows(
         &DeviceMenuInfo {
             id: "part".into(),
@@ -614,14 +634,20 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: None,
             release: None,
             can_mount: true,
+            can_format: true,
+            can_label: true,
+            has_properties: true,
             network: false,
             pending: false,
         },
         false,
     );
-    assert_eq!(plain_unmounted, vec![vec![MOUNT]]);
+    assert_eq!(
+        plain_unmounted,
+        vec![vec![MOUNT, FORMAT, SET_LABEL, PROPERTIES]]
+    );
 
-    // 5. Plain mounted non-ejectable volume: Open in New Tab | Unmount, Properties.
+    // 5. Mounted non-removable internal volume: Open in New Tab | Unmount, Set label…, Properties (no Format…).
     let plain_mounted = device_rows(
         &DeviceMenuInfo {
             id: "part".into(),
@@ -629,6 +655,9 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: None,
             release: Some(MediaRelease::UnmountMount),
             can_mount: false,
+            can_format: false,
+            can_label: true,
+            has_properties: true,
             network: false,
             pending: false,
         },
@@ -636,10 +665,46 @@ fn device_context_menu_sections_match_every_device_state() {
     );
     assert_eq!(
         plain_mounted,
-        vec![vec![OPEN_IN_TAB], vec![UNMOUNT, PROPERTIES]]
+        vec![vec![OPEN_IN_TAB], vec![UNMOUNT, SET_LABEL, PROPERTIES]]
     );
 
-    // 6. Network share: Open in New Tab | Properties | Disconnect (danger).
+    // 6. Unmounted non-removable internal volume without label id: Properties only (no Format…, no Mount).
+    let internal_unmounted = device_rows(
+        &DeviceMenuInfo {
+            id: "nvme".into(),
+            root: None,
+            lock: None,
+            release: None,
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: true,
+            network: false,
+            pending: false,
+        },
+        false,
+    );
+    assert_eq!(internal_unmounted, vec![vec![PROPERTIES]]);
+
+    // 7. Orphaned password-start drive (no volume): Unlock, Eject only (no Properties/Set label/Format).
+    let password_drive = device_rows(
+        &DeviceMenuInfo {
+            id: "drive:hw".into(),
+            root: None,
+            lock: Some(LockState::Locked),
+            release: Some(MediaRelease::EjectVolume),
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
+            network: false,
+            pending: false,
+        },
+        false,
+    );
+    assert_eq!(password_drive, vec![vec![UNLOCK, EJECT]]);
+
+    // 8. Network share: Open in New Tab | Properties | Disconnect (danger). No Format… or Set label….
     let share = device_rows(
         &DeviceMenuInfo {
             id: "smb".into(),
@@ -647,6 +712,9 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: None,
             release: None,
             can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
             network: true,
             pending: false,
         },
@@ -657,7 +725,7 @@ fn device_context_menu_sections_match_every_device_state() {
         vec![vec![OPEN_IN_TAB], vec![PROPERTIES], vec![DISCONNECT]]
     );
 
-    // 7. Chooser mode omits Open in New Tab.
+    // 9. Chooser mode omits Open in New Tab.
     let chooser_share = device_rows(
         &DeviceMenuInfo {
             id: "smb".into(),
@@ -665,6 +733,9 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: None,
             release: None,
             can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
             network: true,
             pending: false,
         },
@@ -672,7 +743,7 @@ fn device_context_menu_sections_match_every_device_state() {
     );
     assert_eq!(chooser_share, vec![vec![PROPERTIES], vec![DISCONNECT]]);
 
-    // 8. Pending release shows no menu.
+    // 10. Pending release shows no menu.
     let pending: Vec<Vec<MenuRow>> = device_rows(
         &DeviceMenuInfo {
             id: "part".into(),
@@ -680,6 +751,9 @@ fn device_context_menu_sections_match_every_device_state() {
             lock: Some(LockState::Unlocked),
             release: Some(MediaRelease::EjectVolume),
             can_mount: false,
+            can_format: true,
+            can_label: true,
+            has_properties: true,
             network: false,
             pending: true,
         },
@@ -813,11 +887,15 @@ fn encrypted_rows_ghost_stand_in_and_device_context_menus_work_in_hosted_sidebar
             host.turn();
             host.runtime().pointer_up(px + pw / 2.0, py + ph / 2.0);
             idle(&mut host);
-            assert_eq!(properties::shown_location(host.app()), Some(&mounted));
+            assert!(
+                drive_dialogs::is_open(host.app()),
+                "device Properties opens Drive Properties"
+            );
 
-            // Close Properties, focus the locked encrypted volume row, and open its menu via Menu key.
+            // Close Drive Properties, focus the locked encrypted volume row, and open its menu via Menu key.
             press(&mut host, Key::Escape, Mods::default());
             idle(&mut host);
+            assert!(!drive_dialogs::is_open(host.app()));
             host.runtime().update(|_, tx| {
                 tx.focus("sidebar-device-vault-locked", true);
             });
@@ -833,7 +911,7 @@ fn encrypted_rows_ghost_stand_in_and_device_context_menus_work_in_hosted_sidebar
             .into_iter()
             .map(|n| text(n, "name"))
             .collect();
-            assert_eq!(locked_items, ["Unlock", "Eject"]);
+            assert_eq!(locked_items, ["Unlock", "Eject", "Properties"]);
 
             clear_pending_for_test();
         },
@@ -1069,6 +1147,8 @@ fn cloned_volume_row(
                 .map(ToOwned::to_owned),
         },
         can_mount: root.is_none(),
+        can_format: true,
+        has_properties: true,
         root,
         release: Some(MediaRelease::EjectVolume),
         lock: None,
@@ -1362,7 +1442,10 @@ fn duplicate_uuid_devices_route_clicks_eject_menus_and_pending_state_independent
 
             // Right-clicking Row 2 -> Properties inspects usb2, not usb1.
             right_click_and_pick_properties(&mut host, &format!("sidebar-device-{id2}"));
-            assert_eq!(properties::shown_location(host.app()), Some(&usb2));
+            assert_eq!(
+                drive_dialogs::shown_properties_mount_path(host.app()).as_deref(),
+                usb2.native_path()
+            );
             press(&mut host, Key::Escape, Mods::default());
             idle(&mut host);
 

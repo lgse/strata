@@ -120,6 +120,8 @@ pub struct OpSpec {
     pub destination_description: Option<String>,
     /// The Cancel buttons' accessible name: "Cancel copying".
     pub cancel_label: String,
+    /// Whether the operation can be cancelled while running.
+    pub cancellable: bool,
     /// A copy or a move: Cancel warns that the device may still be writing, and stalls.
     pub transfer: bool,
     pub placement: Placement,
@@ -135,6 +137,7 @@ impl OpSpec {
         OpSpec {
             icon,
             cancel_label: "Cancel operation".into(),
+            cancellable: true,
             title,
             subtitle: None,
             info: info.into(),
@@ -499,6 +502,20 @@ impl Dock {
         self.end(id, EndKind::Complete, title.into(), None, COMPLETE_FOR, tx)
     }
 
+    /// Completes `id` with `title` and replaces its info line while preserving its destination.
+    pub fn complete_with_info(
+        &mut self,
+        id: OpId,
+        title: impl Into<String>,
+        info: impl Into<String>,
+        tx: &mut Tx,
+    ) -> bool {
+        if let Some(op) = self.op_mut(id) {
+            op.spec.info = info.into();
+        }
+        self.end(id, EndKind::Complete, title.into(), None, COMPLETE_FOR, tx)
+    }
+
     pub fn close_as_notice(
         &mut self,
         id: OpId,
@@ -626,7 +643,7 @@ impl Dock {
         let Some(op) = self.op_mut(id) else {
             return false;
         };
-        if op.phase != Phase::Running {
+        if op.phase != Phase::Running || !op.spec.cancellable {
             return false;
         }
         op.phase = Phase::Cancelling {

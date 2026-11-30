@@ -61,6 +61,7 @@ type Handler<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 struct Action<S> {
     key: String,
     label: String,
+    danger: bool,
     on_press: Option<Handler<S>>,
 }
 
@@ -257,6 +258,7 @@ impl<S: 'static> StrataDialog<S> {
         self.primary = Some(Action {
             key: format!("{}-primary", self.key),
             label: label.into(),
+            danger: false,
             on_press: Some(Rc::new(on_press)),
         });
         self
@@ -286,6 +288,7 @@ impl<S: 'static> StrataDialog<S> {
         self.secondary = Some(Action {
             key: format!("{}-secondary", self.key),
             label: label.into(),
+            danger: false,
             on_press: Some(Rc::new(on_press)),
         });
         self
@@ -302,9 +305,29 @@ impl<S: 'static> StrataDialog<S> {
 
     /// [`StrataDialog::action`] with the press's `Tx`.
     pub fn action_tx(
+        self,
+        id: &str,
+        label: impl Into<String>,
+        on_press: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        self.push_action(id, label, false, on_press)
+    }
+
+    /// An extra footer action styled with the danger variant (e.g. Format in Drive Properties).
+    pub fn danger_action_tx(
+        self,
+        id: &str,
+        label: impl Into<String>,
+        on_press: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        self.push_action(id, label, true, on_press)
+    }
+
+    fn push_action(
         mut self,
         id: &str,
         label: impl Into<String>,
+        danger: bool,
         on_press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> Self {
         debug_assert!(
@@ -321,6 +344,7 @@ impl<S: 'static> StrataDialog<S> {
         self.actions.push(Action {
             key: format!("{}-{id}", self.key),
             label: label.into(),
+            danger,
             on_press: Some(Rc::new(on_press)),
         });
         self
@@ -424,7 +448,12 @@ impl<S: 'static> StrataDialog<S> {
         // The footer in document order: extra actions, the secondary, the primary.
         let mut footer: Vec<(&Action<S>, ButtonVariant, rune::Color)> = Vec::new();
         for a in self.actions.iter().chain(&self.secondary) {
-            footer.push((a, ButtonVariant::Neutral, accent_ring));
+            let (variant, ring) = if a.danger {
+                (ButtonVariant::Danger, kit.c.danger.fg)
+            } else {
+                (ButtonVariant::Neutral, accent_ring)
+            };
+            footer.push((a, variant, ring));
         }
         let has_primary = self.primary.is_some();
         if let Some(a) = &self.primary {

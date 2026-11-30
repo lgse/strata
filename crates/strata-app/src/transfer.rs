@@ -1090,3 +1090,46 @@ pub(crate) fn show_notice_card(
     ops.dock.notice_card(op_id, card, tx);
     op_id
 }
+
+/// Starts a non-cancellable docked progress card for a drive formatting operation.
+pub(crate) fn start_drive_format(app: &mut App, display_name: &str, tx: &mut Tx) -> OpId {
+    use strata_components::progress_dock::{OpSpec, Placement, Progress, Sample};
+    use strata_kit::icons::IconName;
+
+    let ops = &mut app.progress_dock.ops;
+    let op_id = ops.allocate_id();
+    let mut spec = OpSpec::new(
+        IconName::Shredder,
+        tr("Formatting drive"),
+        tr("Do not unplug until formatting finishes."),
+    );
+    spec.destination =
+        Some(rust_i18n::t!("Drive: %{display_name}", display_name = display_name).into_owned());
+    spec.cancellable = false;
+    spec.placement = Placement::Dock;
+    spec.reveal_after = 0.0;
+    let now = tx.clock();
+    ops.dock.start(op_id, spec, tx);
+    ops.dock.progress(
+        op_id,
+        Sample::new(Progress::Unknown).status(tr("Formatting…")),
+        now,
+        tx,
+    );
+    op_id
+}
+
+/// Transitions an active drive formatting dock card to `"Format complete"`.
+pub(crate) fn complete_drive_format(app: &mut App, op_id: OpId, tx: &mut Tx) -> bool {
+    app.progress_dock.ops.dock.complete_with_info(
+        op_id,
+        tr("Format complete"),
+        tr("The drive was formatted successfully."),
+        tx,
+    )
+}
+
+/// Removes an active drive formatting dock card (on error or cancellation).
+pub(crate) fn remove_drive_format(app: &mut App, op_id: OpId) {
+    app.progress_dock.ops.dock.remove(op_id);
+}

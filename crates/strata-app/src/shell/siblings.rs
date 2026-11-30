@@ -20,6 +20,7 @@ struct RegisteredWindow {
     later: WeakLater<App>,
     browsers: Vec<Weak<Browser>>,
     activity: Vec<Weak<Cell<usize>>>,
+    formatting: Vec<Weak<Cell<usize>>>,
 }
 
 impl RegisteredWindow {
@@ -36,6 +37,13 @@ impl RegisteredWindow {
             .iter()
             .any(|held| held.upgrade().is_some_and(|count| count.get() > 0));
         browser_busy || activity_busy
+    }
+
+    fn is_formatting(&mut self) -> bool {
+        self.formatting.retain(|held| held.strong_count() > 0);
+        self.formatting
+            .iter()
+            .any(|held| held.upgrade().is_some_and(|count| count.get() > 0))
     }
 }
 
@@ -78,6 +86,7 @@ pub(super) fn register(id: u64, later: &Later<App>, browser: &Rc<Browser>) {
             later: later.downgrade(),
             browsers: vec![Rc::downgrade(browser)],
             activity: Vec::new(),
+            formatting: Vec::new(),
         });
     });
 }
@@ -105,6 +114,10 @@ pub(super) fn register_tab_activity(id: u64, count: &Rc<Cell<usize>>) {
     with_window(id, |window| push_weak(&mut window.activity, count));
 }
 
+pub(crate) fn register_formatting(id: u64, count: &Rc<Cell<usize>>) {
+    with_window(id, |window| push_weak(&mut window.formatting, count));
+}
+
 pub(super) fn unregister(id: u64) {
     let _ = OPEN.try_with(|open| {
         let Ok(mut open) = open.try_borrow_mut() else {
@@ -124,6 +137,16 @@ pub(super) fn any_other_window_busy(except_id: u64) -> bool {
         open.iter_mut()
             .filter(|window| window.id != except_id)
             .any(RegisteredWindow::is_busy)
+    })
+}
+
+pub(super) fn any_other_window_formatting(except_id: u64) -> bool {
+    OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        open.iter_mut()
+            .filter(|window| window.id != except_id)
+            .any(RegisteredWindow::is_formatting)
     })
 }
 

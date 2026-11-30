@@ -48,6 +48,8 @@ pub(super) struct Seen {
     pub(super) release: Option<MediaRelease>,
     pub(super) lock: Option<LockState>,
     pub(super) can_mount: bool,
+    pub(super) can_format: bool,
+    pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) ids: DeviceIds,
     pub(super) source: Source,
@@ -133,14 +135,14 @@ fn volume_row(volume: &gio::Volume) -> Seen {
     } else {
         LockState::Unlocked
     });
-    let removable = volume
-        .drive()
-        .is_some_and(|drive| drive.is_removable() || drive.is_media_removable());
+    let removable = crate::drive_ops::is_eligible(Some(volume));
     Seen {
         id: row_id_for_volume_with_mount(volume, mount.as_ref()),
         name: volume.name().to_string(),
         label_id: label_identity(uuid.as_deref(), uri.as_deref()),
         can_mount: removable && root.is_none() && volume.can_mount(),
+        can_format: removable,
+        has_properties: true,
         root,
         description,
         release: release_action(volume.can_eject(), mount_can_eject, mount_can_unmount),
@@ -162,6 +164,8 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
         release: release_action(drive.can_eject(), false, false),
         lock: Some(LockState::Locked),
         can_mount: false,
+        can_format: false,
+        has_properties: false,
         network: false,
         ids: ids_for_drive(&drive),
         source: Source::PasswordDrive(drive),
@@ -175,6 +179,7 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         .then(|| release_action(false, mount.can_eject(), mount.can_unmount()))
         .flatten();
     let lock = (!network && gio_mount_is_encrypted(&mount)).then_some(LockState::Unlocked);
+    let can_format = !network && crate::drive_ops::is_eligible(mount.volume().as_ref());
     Seen {
         id: uri.to_string(),
         name: mount.name().to_string(),
@@ -184,6 +189,8 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         release,
         lock,
         can_mount: false,
+        can_format,
+        has_properties: !network,
         network,
         ids: ids_for_mount(&mount),
         source: Source::Mount(mount),
