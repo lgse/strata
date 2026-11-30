@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune_kit::Radius;
+use rune_kit::{ButtonMetrics, BySize, Kit, Radius};
 
 use crate::look::{Families, Look};
 use crate::transparency::{self, TransparencyParams};
@@ -106,20 +106,55 @@ impl Default for LookParams {
     }
 }
 
+fn scaled_button_metrics(kit: &Kit, text_factor: f32) -> Option<BySize<ButtonMetrics>> {
+    if (text_factor - 1.0).abs() < f32::EPSILON {
+        return None;
+    }
+    let base = ButtonMetrics::kit(kit);
+    // Horizontal padding scales modestly so buttons stay compact at large text sizes.
+    let pad_factor = text_factor.clamp(0.75, 2.0);
+    let scale = |m: ButtonMetrics| ButtonMetrics {
+        height: (m.height * text_factor).round().max(1.0),
+        padding_x: (m.padding_x * pad_factor).round().max(1.0),
+        radius: m.radius,
+        icon: (m.icon * text_factor).round().max(1.0),
+    };
+    Some(BySize {
+        mini: scale(base.mini),
+        small: scale(base.small),
+        regular: scale(base.regular),
+        large: scale(base.large),
+        extra_large: scale(base.extra_large),
+    })
+}
+
+pub(crate) fn sync_button_radii(look: &mut Look) {
+    if let Some(button) = &mut look.kit.metrics.button {
+        let r = look.kit.radius;
+        button.mini.radius = r.sm;
+        button.small.radius = r.sm;
+        button.regular.radius = r.md;
+        button.large.radius = r.lg;
+        button.extra_large.radius = r.xl;
+    }
+}
+
 impl Look {
     pub fn apply_params(&mut self, params: &LookParams) {
         let root = typography::root_px(params.text_size, params.text_scale);
+        let text_factor = typography::factor(root);
         typography::apply(self, root, params.font.as_deref(), &params.app_families);
         // Rows are sized from the scaled ramp and icons, so this follows the type step.
         density::apply(
             self,
             params.frame_density,
             params.content_density,
-            typography::factor(root),
+            text_factor,
         );
         let factor = factor(params.roundness);
         self.roundness = factor;
         self.kit.radius = scale_radii(BASE_RADIUS, factor);
+        self.kit.metrics.button = scaled_button_metrics(&self.kit, text_factor);
         self.glow.on = params.element_glow;
         self.animations = params.animations;
         transparency::apply(self, params.transparency);

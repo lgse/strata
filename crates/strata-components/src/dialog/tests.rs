@@ -2,6 +2,9 @@
 
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TextEdit, col, text_input};
 use rune_kit::{Button, Kit};
+use strata_kit::icons::IconName;
+use strata_kit::look::{Look, LookParams};
+use strata_kit::typography;
 
 use super::keys::{Route, route};
 use super::text::korean_word_ranges;
@@ -662,4 +665,237 @@ fn initial_focus_ring_skips_later_pointer_focus_and_repromotes_on_reopen() {
         primary.focused && primary.focus_visible,
         "reopening the same dialog key must promote focus_visible again"
     );
+}
+
+struct ScaleState {
+    look: Look,
+    primary_label: &'static str,
+    secondary_label: &'static str,
+    extra_label: Option<&'static str>,
+    pressed: Vec<&'static str>,
+}
+
+fn scale_view(s: &ScaleState, _cx: &mut Cx<ScaleState>) -> El {
+    let mut layer = Vec::new();
+    let mut dialog =
+        super::StrataDialog::new("d", "Permanently delete 1 item?", |_: &mut ScaleState| {})
+            .open(true)
+            .close_label("Close")
+            .width(super::MESSAGE_WIDTH)
+            .icon(IconName::Trash)
+            .tone(super::Tone::Danger)
+            .subtitle("1 item · 12 B will be permanently deleted")
+            .secondary(s.secondary_label, |s: &mut ScaleState| {
+                s.pressed.push("secondary");
+            })
+            .primary(s.primary_label, |s: &mut ScaleState| {
+                s.pressed.push("primary");
+            })
+            .initial_focus(super::Focus::Primary);
+    if let Some(extra) = s.extra_label {
+        dialog = dialog.action("reveal", extra, |s: &mut ScaleState| {
+            s.pressed.push("reveal");
+        });
+    }
+    dialog.build(&s.look, &mut layer);
+    rune_kit::root(col(), layer)
+}
+
+fn find_scale_el(rt: &Runtime<ScaleState>, key_name: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key_name))
+        .unwrap_or_else(|| panic!("expected element {key_name}"))
+}
+
+fn click_el_center(rt: &mut Runtime<ScaleState>, key_name: &str) {
+    let info = find_scale_el(rt, key_name);
+    let cx = info.rect[0] + info.rect[2] * 0.5;
+    let cy = info.rect[1] + info.rect[3] * 0.5;
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+fn assert_header_icon_bezel(
+    rt: &Runtime<ScaleState>,
+    look: &Look,
+    dialog: &rune::ElementInfo,
+    title: &rune::ElementInfo,
+    label: &str,
+) {
+    let expected_bezel = super::action::icon_box_side(look);
+    assert!(
+        expected_bezel >= look.icon_size.lg + 2.0 * look.space.md - 0.5
+            && expected_bezel >= super::ICON_BOX,
+        "{label}: bezel {expected_bezel} must enclose icon {}",
+        look.icon_size.lg
+    );
+    let title_offset = title.rect[0] - dialog.rect[0];
+    assert!(
+        title_offset >= look.space.xl + expected_bezel + look.space.lg - 1.0,
+        "{label}: title x offset {title_offset:.1} collides with bezel {expected_bezel:.1}"
+    );
+    let bezel = rt
+        .instances
+        .iter()
+        .find(|inst| {
+            (inst.rect[2] - expected_bezel).abs() <= 1.5
+                && (inst.rect[3] - expected_bezel).abs() <= 1.5
+                && inst.rect[0] >= dialog.rect[0]
+                && inst.rect[0] + inst.rect[2] <= title.rect[0] + 0.5
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{label}: expected rendered icon bezel of size {expected_bezel:.1} left of title {:?} in dialog {:?}",
+                title.rect, dialog.rect
+            )
+        });
+    let icon_inside_bezel = rt.instances.iter().any(|inst| {
+        (inst.rect[2] - look.icon_size.lg).abs() <= 1.5
+            && (inst.rect[3] - look.icon_size.lg).abs() <= 1.5
+            && inst.rect[0] >= bezel.rect[0]
+            && inst.rect[1] >= bezel.rect[1]
+            && inst.rect[0] + inst.rect[2] <= bezel.rect[0] + bezel.rect[2] + 0.5
+            && inst.rect[1] + inst.rect[3] <= bezel.rect[1] + bezel.rect[3] + 0.5
+    });
+    assert!(
+        icon_inside_bezel,
+        "{label}: scaled icon ({}) must sit inside bezel {:?}",
+        look.icon_size.lg, bezel.rect
+    );
+}
+
+fn assert_buttons_contained_and_disjoint(
+    buttons: &[(&str, rune::ElementInfo)],
+    dialog: &rune::ElementInfo,
+    look: &Look,
+    label: &str,
+) {
+    let font_size = look.kit.ty.ui_medium.size;
+    let line_height = typography::line_of(look.kit.ty.ui_medium);
+    for (name, btn) in buttons {
+        assert!(
+            btn.rect[0] >= dialog.rect[0] - 0.5
+                && btn.rect[0] + btn.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5,
+            "{label}: {name} ({:?}) overflows dialog ({:?})",
+            btn.rect,
+            dialog.rect
+        );
+        assert!(
+            btn.rect[3] >= font_size && btn.rect[3] >= line_height,
+            "{label}: {name} height {:.1} smaller than font {font_size:.1} / line {line_height:.1}",
+            btn.rect[3]
+        );
+        assert!(
+            btn.visible[2] >= btn.rect[2] - 1.0 && btn.visible[3] >= btn.rect[3] - 1.0,
+            "{label}: {name} clipped: visible {:?} vs rect {:?}",
+            btn.visible,
+            btn.rect
+        );
+    }
+    for i in 0..buttons.len() {
+        for j in (i + 1)..buttons.len() {
+            let (na, a) = &buttons[i];
+            let (nb, b) = &buttons[j];
+            let horiz_sep = a.rect[0] + a.rect[2] <= b.rect[0] + 0.5
+                || b.rect[0] + b.rect[2] <= a.rect[0] + 0.5;
+            let vert_sep = a.rect[1] + a.rect[3] + look.space.md - 0.5 <= b.rect[1]
+                || b.rect[1] + b.rect[3] + look.space.md - 0.5 <= a.rect[1];
+            assert!(
+                horiz_sep || vert_sep,
+                "{label}: {na} ({:?}) overlaps {nb} ({:?})",
+                a.rect,
+                b.rect
+            );
+        }
+    }
+}
+
+fn verify_dialog_scale_case(
+    look: &Look,
+    viewport: (f32, f32),
+    extra_label: Option<&'static str>,
+    label: &str,
+) -> f32 {
+    let state = ScaleState {
+        look: look.clone(),
+        primary_label: "Permanently delete 1 item",
+        secondary_label: "Cancel",
+        extra_label,
+        pressed: Vec::new(),
+    };
+    let mut rt = Runtime::new(state, scale_view, viewport, Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let dialog = find_scale_el(&rt, "d-dialog");
+    let title = find_scale_el(&rt, "d-title");
+    assert_header_icon_bezel(&rt, look, &dialog, &title, label);
+
+    let mut buttons = vec![
+        ("d-secondary", find_scale_el(&rt, "d-secondary")),
+        ("d-primary", find_scale_el(&rt, "d-primary")),
+    ];
+    if extra_label.is_some() {
+        buttons.push(("d-reveal", find_scale_el(&rt, "d-reveal")));
+    }
+    assert_buttons_contained_and_disjoint(&buttons, &dialog, look, label);
+    let short_h = buttons[0].1.rect[3];
+
+    click_el_center(&mut rt, "d-secondary");
+    click_el_center(&mut rt, "d-primary");
+    if extra_label.is_some() {
+        click_el_center(&mut rt, "d-reveal");
+        assert_eq!(rt.state.pressed, ["secondary", "primary", "reveal"]);
+    } else {
+        assert_eq!(rt.state.pressed, ["secondary", "primary"]);
+    }
+
+    rt.state.pressed.clear();
+    rt.update(|_, tx| tx.focus("d-primary", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Enter));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.pressed,
+        ["secondary"],
+        "{label}: keyboard Left+Enter activates secondary"
+    );
+    short_h
+}
+
+#[test]
+fn dialog_buttons_and_header_icon_scale_and_stay_contained_across_text_sizes() {
+    let extra_long =
+        "Show \"very_long_filename_without_any_spaces_1234567890_report.txt\" in Folder";
+    let mut prev_short_height = 0.0f32;
+
+    for text_size in [13u16, 14, 24, 32, 48] {
+        let look = Look::fallback(false).with_params(&LookParams {
+            text_size,
+            animations: false,
+            ..LookParams::default()
+        });
+        for (viewport, extra_label) in [
+            ((1200.0, 900.0), None),
+            ((1200.0, 900.0), Some(extra_long)),
+            ((420.0, 900.0), Some(extra_long)),
+        ] {
+            let label = format!("text_size={text_size} vp={viewport:?}");
+            let short_h = verify_dialog_scale_case(&look, viewport, extra_label, &label);
+            if extra_label.is_none() && viewport.0 > 1000.0 {
+                assert!(
+                    short_h > prev_short_height,
+                    "{label}: button height {short_h:.1} should grow past {prev_short_height:.1}"
+                );
+                prev_short_height = short_h;
+            }
+        }
+    }
 }

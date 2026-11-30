@@ -4,10 +4,11 @@
 
 use std::rc::Rc;
 
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::typography;
 
 use super::shell::DialogShell;
 use super::text::keep_words_whole;
@@ -63,9 +64,24 @@ struct Action<S> {
     on_press: Option<Handler<S>>,
 }
 
+/// Cap wrapped button labels at two lines so very long names never blow up the dialog footer.
+const BUTTON_MAX_LINES: usize = 2;
+
 impl<S: 'static> Action<S> {
     fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color) -> El {
-        let mut b = Button::new(self.label.clone()).variant(variant);
+        let label = self.label.clone();
+        let mut b = Button::new(label.clone())
+            .variant(variant)
+            .label_with(move |font, ink| {
+                text(keep_words_whole(&label))
+                    .key("label")
+                    .font(font)
+                    .color(ink)
+                    .align(Align::Center)
+                    .wrap_anywhere()
+                    .max_lines(BUTTON_MAX_LINES)
+                    .shrink()
+            });
         b = match &self.on_press {
             Some(f) => {
                 let f = f.clone();
@@ -73,12 +89,28 @@ impl<S: 'static> Action<S> {
             }
             None => b.disabled(true),
         };
-        b.build(&look.kit).key(self.key.clone()).focus_ring(
-            FOCUS_RING_WIDTH,
-            0.0,
-            ring.alpha(FOCUS_RING_ALPHA),
-        )
+        let (min_h, pad_y) = button_vertical_metrics(look);
+        b.build(&look.kit)
+            .h_fit()
+            .min_h(min_h)
+            .py(pad_y)
+            .shrink()
+            .key(self.key.clone())
+            .focus_ring(FOCUS_RING_WIDTH, 0.0, ring.alpha(FOCUS_RING_ALPHA))
     }
+}
+
+fn button_vertical_metrics(look: &Look) -> (f32, f32) {
+    let line_h = typography::line_of(look.kit.ty.ui_medium);
+    let regular_h = look
+        .kit
+        .metrics
+        .button
+        .map_or(24.0, |m| m.regular.height)
+        .max(look.frame.control);
+    let min_h = regular_h.max(line_h + 2.0 * look.space.xxs);
+    let pad_y = ((min_h - line_h) * 0.5).floor().max(look.space.xxs);
+    (min_h, pad_y)
 }
 
 fn autofocus_button<S: 'static>(el: El, key: &str, show_ring: bool) -> El {
@@ -526,6 +558,10 @@ impl<S: 'static> StrataDialog<S> {
     }
 }
 
+pub(super) fn icon_box_side(look: &Look) -> f32 {
+    (look.icon_size.lg + 2.0 * look.space.md).max(ICON_BOX)
+}
+
 fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -538,7 +574,8 @@ fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
             c.icon_accent,
         )
     };
-    el().size(ICON_BOX, ICON_BOX)
+    let side = icon_box_side(look);
+    el().size(side, side)
         .radius(look.round(ICON_BOX_RADIUS))
         .fill(fill)
         .border(1.0, border)
