@@ -4,15 +4,18 @@ use std::{
     cell::Cell,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
 use rune::{Key, KeyEvent, Mods};
+use strata_components::dialog::BACKDROP_KEY;
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_fs::app::BrowserEvent;
 
 use super::{
-    dialog_open, is_running, observed_progress, progress_status, set_test_empty_delay, shown,
-    use_test_root,
+    dialog_open, is_running, observed_progress, progress_status, set_test_empty_delay,
+    set_test_measure_delay, shown, use_test_root,
 };
 use crate::{
     App,
@@ -43,6 +46,21 @@ impl EmptyDelayGuard {
 impl Drop for EmptyDelayGuard {
     fn drop(&mut self) {
         set_test_empty_delay(None);
+    }
+}
+
+struct MeasureDelayGuard;
+
+impl MeasureDelayGuard {
+    fn hold() -> Self {
+        set_test_measure_delay(Some(Duration::from_secs(30)));
+        Self
+    }
+}
+
+impl Drop for MeasureDelayGuard {
+    fn drop(&mut self) {
+        set_test_measure_delay(None);
     }
 }
 
@@ -421,6 +439,217 @@ fn sibling_window_refuses_application_restart_while_emptying_trash() {
                 None,
                 "cancelling Empty Trash must clear sibling restart guard"
             );
+        },
+    );
+}
+
+fn click_backdrop_outside_dialog(host: &mut Offscreen) {
+    let elements = host.runtime().elements();
+    let backdrop = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(BACKDROP_KEY))
+        .expect("modal backdrop must be drawn");
+    let panel = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("empty-trash-") && key.ends_with("-dialog"))
+        })
+        .expect("empty-trash dialog panel must be drawn");
+    let (x, y) = (backdrop.visible[0] + 4.0, backdrop.visible[1] + 4.0);
+    let inside_panel = x >= panel.rect[0]
+        && x <= panel.rect[0] + panel.rect[2]
+        && y >= panel.rect[1]
+        && y <= panel.rect[1] + panel.rect[3];
+    assert!(
+        !inside_panel,
+        "backdrop click ({x}, {y}) must land outside dialog panel {:?}",
+        panel.rect
+    );
+    host.runtime().pointer_move(x, y);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_up(x, y);
+    host.turn();
+}
+
+#[test]
+fn measuring_blocks_backdrop_clicks_while_cancel_and_escape_still_dismiss() {
+    hosted_after(
+        MODULE,
+        "measuring_blocks_backdrop_clicks_while_cancel_and_escape_still_dismiss",
+        || {
+            seeded_trash(2);
+        },
+        |mut host| {
+            let trash = home().join("seeded-trash");
+            {
+                let _hold = MeasureDelayGuard::hold();
+
+                trigger_empty_trash(&mut host);
+                wait_for_dialog_title(&mut host, "Measuring Trash…");
+                assert_eq!(shown(host.app()), Some((true, "measuring")));
+
+                click_backdrop_outside_dialog(&mut host);
+                while host.turn() {}
+                assert_eq!(
+                    shown(host.app()),
+                    Some((true, "measuring")),
+                    "clicking the dimmed backdrop must not dismiss Measuring Trash…"
+                );
+                let (title, _, _, _) = dialog_info(&host)
+                    .expect("Measuring Trash… must stay open after backdrop click");
+                assert_eq!(title, "Measuring Trash…");
+
+                click_dialog_button(&mut host, "Cancel");
+                wait_for_no_dialog(&mut host);
+
+                trigger_empty_trash(&mut host);
+                wait_for_dialog_title(&mut host, "Measuring Trash…");
+                press(&mut host, Key::Escape);
+                wait_for_no_dialog(&mut host);
+            }
+
+            // Once measurement completes, the non-blocking confirmation dialog still dismisses on backdrop click.
+            trigger_empty_trash(&mut host);
+            wait_for_dialog_title(&mut host, "Empty Trash?");
+            click_backdrop_outside_dialog(&mut host);
+            wait_for_no_dialog(&mut host);
+            assert_eq!(remaining(&trash), 2);
+        },
+    );
+}
+
+#[test]
+fn confirm_dialog_supports_hl_button_focus_in_tenxer_mode() {
+    hosted_after(
+        MODULE,
+        "confirm_dialog_supports_hl_button_focus_in_tenxer_mode",
+        || {
+            seeded_trash(2);
+        },
+        |mut host| {
+            let trash = home().join("seeded-trash");
+            let focused_button = |host: &mut Offscreen, suffix: &str| {
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|el| {
+                        !el.exiting
+                            && el.key.as_deref().is_some_and(|key| {
+                                key.starts_with("empty-trash-") && key.ends_with(suffix)
+                            })
+                    })
+                    .unwrap_or_else(|| panic!("expected empty-trash button ending with {suffix}"))
+            };
+
+            // Enable 10xer mode: 'h' moves focus to Cancel, 'l' moves it back to Empty Trash.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = true);
+            });
+            while host.turn() {}
+
+            trigger_empty_trash(&mut host);
+            let (focused, _) = wait_for_dialog_title(&mut host, "Empty Trash?");
+            assert_eq!(focused.as_deref(), Some("Empty Trash"));
+
+            press(&mut host, Key::Text("h".into()));
+            let secondary = focused_button(&mut host, "-secondary");
+            let primary = focused_button(&mut host, "-primary");
+            assert!(
+                secondary.focused && secondary.focus_visible,
+                "'h' must focus Cancel with visible focus ring"
+            );
+            assert!(!primary.focused && !primary.focus_visible);
+
+            press(&mut host, Key::Text("l".into()));
+            let secondary = focused_button(&mut host, "-secondary");
+            let primary = focused_button(&mut host, "-primary");
+            assert!(
+                primary.focused && primary.focus_visible,
+                "'l' must move focus back to Empty Trash with visible focus ring"
+            );
+            assert!(!secondary.focused && !secondary.focus_visible);
+
+            // Moving to Cancel with 'h' and pressing Enter cancels without deleting items.
+            press(&mut host, Key::Text("h".into()));
+            press(&mut host, Key::Enter);
+            wait_for_no_dialog(&mut host);
+            assert_eq!(
+                remaining(&trash),
+                2,
+                "pressing Enter after 'h' focused Cancel must leave Trash untouched"
+            );
+        },
+    );
+}
+
+#[test]
+fn cancelling_emptying_refreshes_open_trash_listing() {
+    hosted_after(
+        MODULE,
+        "cancelling_emptying_refreshes_open_trash_listing",
+        || {
+            seeded_trash(4);
+        },
+        |mut host| {
+            let trash = home().join("seeded-trash");
+            host.app().open(Location::local(&trash));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .browser()
+                        .column_entry_counts(0)
+                        .is_some_and(|counts| counts.total == 4)
+                }),
+                "Trash folder should list all 4 seeded items"
+            );
+            while host.turn() {}
+
+            let reloads_started = Rc::new(Cell::new(0_usize));
+            let reloads_finished = Rc::new(Cell::new(0_usize));
+            let started = reloads_started.clone();
+            let finished = reloads_finished.clone();
+            host.app().browser().observe(move |event| match event {
+                BrowserEvent::ColumnReloading { depth: 0 } => {
+                    started.set(started.get() + 1);
+                }
+                BrowserEvent::LoadFinished { depth: 0, .. } => {
+                    finished.set(finished.get() + 1);
+                }
+                _ => {}
+            });
+
+            let _hold = EmptyDelayGuard::hold();
+            trigger_empty_trash(&mut host);
+            wait_for_dialog_title(&mut host, "Empty Trash?");
+            press(&mut host, Key::Enter);
+            wait_for_dialog_title(&mut host, "Emptying Trash");
+
+            reloads_started.set(0);
+            reloads_finished.set(0);
+            fs::remove_file(trash.join("item-0.txt")).expect("simulate already-deleted item");
+
+            press(&mut host, Key::Escape);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    !is_running(h.app())
+                        && reloads_started.get() > 0
+                        && reloads_finished.get() > 0
+                        && h.app()
+                            .browser()
+                            .column_entry_counts(0)
+                            .is_some_and(|counts| counts.total == 3)
+                }),
+                "cancelling Empty Trash must immediately refresh the open Trash column (started={}, finished={}, counts={:?})",
+                reloads_started.get(),
+                reloads_finished.get(),
+                host.app().browser().column_entry_counts(0)
+            );
+            wait_for_no_dialog(&mut host);
         },
     );
 }
