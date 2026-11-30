@@ -445,3 +445,219 @@ fn icons_leaving_tenxer_mode_closes_an_open_keyboard_peek() {
         "icons_leaving_tenxer_mode_closes_an_open_keyboard_peek",
     );
 }
+
+fn encode_test_png() -> Vec<u8> {
+    let mut png = Vec::new();
+    let image = image::RgbaImage::from_pixel(32, 24, image::Rgba([40, 160, 210, 255]));
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode png");
+    png
+}
+
+fn seed_cached_thumbnail(path: &std::path::Path, png: &[u8]) {
+    use std::os::unix::fs::MetadataExt;
+    let mtime = std::fs::metadata(path).expect("metadata").mtime();
+    let path = path.to_path_buf();
+    let cached = png.to_vec();
+    std::thread::spawn(move || strata_fs::adapters::thumbnail_cache::store(&path, mtime, &cached))
+        .join()
+        .expect("store cached thumbnail");
+}
+
+fn peek_row_has_thumb(host: &Offscreen, id: strata_components::contract::EntryId) -> bool {
+    let needle = format!("/peek-row-{}/", id.get());
+    host.elements().iter().any(|el| {
+        !el.exiting
+            && el.key.as_deref() == Some(strata_components::thumbnails::THUMB)
+            && el.path.contains(&needle)
+    })
+}
+
+fn peek_row_thumb_key(
+    host: &Offscreen,
+    name: &str,
+) -> (
+    strata_components::contract::EntryId,
+    Option<strata_components::contract::ThumbKey>,
+) {
+    use strata_components::contract::EntrySource;
+    let rows = &host.app().peek.rows;
+    let index = (0..rows.len())
+        .find(|i| rows.entry(*i).name == name)
+        .unwrap_or_else(|| panic!("peek row {name:?} missing"));
+    let entry = rows.entry(index);
+    (entry.id, entry.thumbnail)
+}
+
+#[test]
+fn folder_peek_renders_thumbnails_honors_preferences_and_cleans_up_viewer() {
+    use strata_components::thumbnails::State;
+
+    in_mode(
+        "list",
+        "folder_peek_renders_thumbnails_honors_preferences_and_cleans_up_viewer",
+        |mut host| {
+            let root = tempfile::tempdir().expect("folder");
+            let media = root.path().join("media");
+            std::fs::create_dir(&media).expect("media folder");
+            let png = encode_test_png();
+            let sample_png = media.join("sample.png");
+            let model_stl = media.join("part.stl");
+            let notes_txt = media.join("notes.txt");
+            let broken_png = media.join("broken.png");
+            std::fs::write(&sample_png, &png).expect("write png");
+            std::fs::write(&model_stl, "solid empty\nendsolid empty\n").expect("write stl");
+            std::fs::write(&notes_txt, "hello").expect("write txt");
+            std::os::unix::fs::symlink(media.join("missing.png"), &broken_png)
+                .expect("write broken symlink");
+            seed_cached_thumbnail(&sample_png, &png);
+            seed_cached_thumbnail(&model_stl, &png);
+
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                let view = shell::view_focus(app).expect("a view").to_owned();
+                tx.focus(view, true);
+            });
+            while host.turn() {}
+            select(&mut host, root.path(), "media");
+
+            letter(&mut host, "i");
+            assert!(open(&host) && peek_shown(&host), "i opens the folder peek");
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().peek.entries.len() == 4),
+                "all four entries arrive in peek"
+            );
+
+            let (png_id, png_key) = peek_row_thumb_key(&host, "sample.png");
+            let png_key = png_key.expect("image row has a thumbnail key");
+            let (stl_id, stl_key_off) = peek_row_thumb_key(&host, "part.stl");
+            let (txt_id, txt_key) = peek_row_thumb_key(&host, "notes.txt");
+            let (_, broken_key) = peek_row_thumb_key(&host, "broken.png");
+            let broken_key = broken_key.expect("broken image symlink is classified");
+
+            assert!(
+                stl_key_off.is_none(),
+                "STL stays on icon while stl_thumbnails = false"
+            );
+            assert!(txt_key.is_none(), "plain text file never gets a thumbnail");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        shell::thumbnails(h.app()).state(png_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "sample.png thumbnail decodes to State::Ready in folder peek"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        shell::thumbnails(h.app()).state(broken_key),
+                        State::Failed { .. }
+                    )
+                }),
+                "broken symlink fails cleanly without crashing"
+            );
+            assert!(
+                host.app().peek.thumbs.id().is_some(),
+                "open peek holds a thumbnail viewer registration"
+            );
+            assert!(
+                peek_row_has_thumb(&host, png_id),
+                "sample.png mounts a thumbnail element in folder peek"
+            );
+            assert_eq!(
+                shell::thumbnails(host.app())
+                    .thumb(png_key)
+                    .icon_alpha()
+                    .get(),
+                0.0,
+                "decoded thumbnail hides placeholder icon"
+            );
+            assert!(
+                !peek_row_has_thumb(&host, stl_id),
+                "part.stl has no thumbnail element while stl_thumbnails = false"
+            );
+            assert!(
+                !peek_row_has_thumb(&host, txt_id),
+                "notes.txt has no thumbnail element"
+            );
+
+            // Turning stl_thumbnails on live enables STL thumbnails inside the open peek.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|saved| saved.stl_thumbnails = true);
+                shell::refresh_worn(app);
+            });
+            while host.turn() {}
+            let (_, stl_key_on) = peek_row_thumb_key(&host, "part.stl");
+            let stl_key = stl_key_on.expect("STL gets a thumbnail key when stl_thumbnails = true");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        shell::thumbnails(h.app()).state(stl_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "part.stl decodes to State::Ready when stl_thumbnails = true"
+            );
+            assert!(
+                peek_row_has_thumb(&host, stl_id),
+                "part.stl mounts a thumbnail element when stl_thumbnails = true"
+            );
+
+            // Turning stl_thumbnails back off reverts STL to its file-type icon.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|saved| saved.stl_thumbnails = false);
+                shell::refresh_worn(app);
+            });
+            while host.turn() {}
+            assert!(
+                peek_row_thumb_key(&host, "part.stl").1.is_none(),
+                "STL loses thumbnail key when stl_thumbnails = false"
+            );
+            assert!(
+                !peek_row_has_thumb(&host, stl_id),
+                "part.stl reverts to icon when stl_thumbnails = false"
+            );
+            assert!(
+                peek_row_has_thumb(&host, png_id),
+                "sample.png keeps its thumbnail while show_thumbnails = true"
+            );
+
+            // Turning show_thumbnails off reverts all peek rows to generic file-type icons.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|saved| saved.show_thumbnails = false);
+                let _ = app.window.thumbnails_mut().set_enabled(false);
+            });
+            while host.turn() {}
+            assert!(
+                !peek_row_has_thumb(&host, png_id),
+                "sample.png reverts to file-type icon when show_thumbnails = false"
+            );
+
+            // Re-enabling show_thumbnails restores the image thumbnail while the peek stays open.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app).change(|saved| saved.show_thumbnails = true);
+                let _ = app.window.thumbnails_mut().set_enabled(true);
+            });
+            while host.turn() {}
+            assert!(
+                peek_row_has_thumb(&host, png_id),
+                "sample.png restores its thumbnail when show_thumbnails = true again"
+            );
+
+            // Closing the peek cleans up its viewer registration.
+            press(&mut host, Key::Escape);
+            assert!(!open(&host), "Escape closes the folder peek");
+            assert!(
+                host.app().peek.thumbs.id().is_none(),
+                "closing folder peek drops its thumbnail viewer registration"
+            );
+        },
+    );
+}

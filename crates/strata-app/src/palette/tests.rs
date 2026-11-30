@@ -451,3 +451,217 @@ fn palette_escape_after_unmounted_opener_restores_listing_focus() {
         },
     );
 }
+
+fn encode_test_png() -> Vec<u8> {
+    let mut png = Vec::new();
+    let image = image::RgbaImage::from_pixel(32, 24, image::Rgba([210, 120, 40, 255]));
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode png");
+    png
+}
+
+fn seed_cached_thumbnail(path: &std::path::Path, png: &[u8]) {
+    use std::os::unix::fs::MetadataExt;
+    let mtime = std::fs::metadata(path).expect("metadata").mtime();
+    let path = path.to_path_buf();
+    let cached = png.to_vec();
+    std::thread::spawn(move || strata_fs::adapters::thumbnail_cache::store(&path, mtime, &cached))
+        .join()
+        .expect("store cached thumbnail");
+}
+
+fn palette_item_index_and_thumb(
+    host: &Offscreen,
+    name: &str,
+) -> (usize, Option<strata_components::contract::ThumbKey>) {
+    let items = host.app().palette.state.items();
+    let index = items
+        .iter()
+        .position(|item| item.label == name)
+        .unwrap_or_else(|| panic!("palette result {name:?} missing from {items:?}"));
+    (index, items[index].thumb)
+}
+
+fn palette_row_has_thumb(host: &Offscreen, index: usize) -> bool {
+    let needle = format!("/palette-option-{index}/");
+    host.elements().iter().any(|el| {
+        !el.exiting
+            && el.key.as_deref() == Some(strata_components::thumbnails::THUMB)
+            && el.path.contains(&needle)
+    })
+}
+
+#[test]
+fn search_palette_renders_thumbnails_honors_preferences_and_cleans_up_viewer() {
+    use strata_components::thumbnails::State;
+
+    hosted_in(
+        MODULE,
+        "columns",
+        "search_palette_renders_thumbnails_honors_preferences_and_cleans_up_viewer",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let dir = crate::launch::home_directory().join("thumb-probe");
+            std::fs::create_dir_all(&dir).expect("probe directory");
+            let png = encode_test_png();
+            let sample_png = dir.join("thumb-probe-image.png");
+            let model_stl = dir.join("thumb-probe-model.stl");
+            let notes_txt = dir.join("thumb-probe-notes.txt");
+            let broken_png = dir.join("thumb-probe-broken.png");
+            std::fs::write(&sample_png, &png).expect("write png");
+            std::fs::write(&model_stl, "solid empty\nendsolid empty\n").expect("write stl");
+            std::fs::write(&notes_txt, "hello").expect("write txt");
+            std::os::unix::fs::symlink(dir.join("missing.png"), &broken_png)
+                .expect("write broken symlink");
+            seed_cached_thumbnail(&sample_png, &png);
+            seed_cached_thumbnail(&model_stl, &png);
+
+            press(&mut host, Key::Text("k".to_owned()), ctrl());
+            assert!(host.app().palette.state.is_open(), "Ctrl+K opened palette");
+            for character in "thumb-probe-".chars() {
+                press(&mut host, Key::Text(character.to_string()), Mods::default());
+            }
+            let found = host.run_until(PATIENCE, |host| {
+                let state = &host.app().palette.state;
+                state.items().len() == 4 && !state.busy()
+            });
+            assert!(
+                found,
+                "expected 4 search results, got {:?}",
+                host.app().palette.state.items()
+            );
+            idle(&mut host);
+
+            let (png_idx, png_key) = palette_item_index_and_thumb(&host, "thumb-probe-image.png");
+            let png_key = png_key.expect("image search result has a thumbnail key");
+            let (stl_idx, stl_key_off) =
+                palette_item_index_and_thumb(&host, "thumb-probe-model.stl");
+            let (txt_idx, txt_key) = palette_item_index_and_thumb(&host, "thumb-probe-notes.txt");
+            let (_, broken_key) = palette_item_index_and_thumb(&host, "thumb-probe-broken.png");
+            let broken_key = broken_key.expect("broken image symlink is classified");
+
+            assert!(
+                stl_key_off.is_none(),
+                "STL stays on icon while stl_thumbnails = false"
+            );
+            assert!(txt_key.is_none(), "plain text result has no thumbnail key");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        crate::shell::thumbnails(h.app()).state(png_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "image result decodes to State::Ready in Ctrl+K search palette"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        crate::shell::thumbnails(h.app()).state(broken_key),
+                        State::Failed { .. }
+                    )
+                }),
+                "broken symlink fails cleanly without crashing"
+            );
+            assert!(
+                host.app().palette.thumbs.has_viewer(),
+                "open search palette holds a thumbnail viewer registration"
+            );
+            assert!(
+                palette_row_has_thumb(&host, png_idx),
+                "image result mounts a thumbnail element"
+            );
+            assert_eq!(
+                crate::shell::thumbnails(host.app())
+                    .thumb(png_key)
+                    .icon_alpha()
+                    .get(),
+                0.0,
+                "decoded thumbnail hides placeholder icon"
+            );
+            assert!(
+                !palette_row_has_thumb(&host, stl_idx),
+                "STL result has no thumbnail element while stl_thumbnails = false"
+            );
+            assert!(
+                !palette_row_has_thumb(&host, txt_idx),
+                "plain text result has no thumbnail element"
+            );
+
+            // Turning stl_thumbnails on live enables STL thumbnails in the open search palette.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.stl_thumbnails = true);
+                crate::shell::refresh_worn(app);
+            });
+            idle(&mut host);
+            let (stl_idx, stl_key_on) =
+                palette_item_index_and_thumb(&host, "thumb-probe-model.stl");
+            let stl_key = stl_key_on.expect("STL gets a thumbnail key when stl_thumbnails = true");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        crate::shell::thumbnails(h.app()).state(stl_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "STL result decodes to State::Ready when stl_thumbnails = true"
+            );
+            assert!(
+                palette_row_has_thumb(&host, stl_idx),
+                "STL result mounts a thumbnail element when stl_thumbnails = true"
+            );
+
+            // Turning stl_thumbnails back off reverts STL to its file-type icon.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.stl_thumbnails = false);
+                crate::shell::refresh_worn(app);
+            });
+            idle(&mut host);
+            let (stl_idx, stl_key_back_off) =
+                palette_item_index_and_thumb(&host, "thumb-probe-model.stl");
+            assert!(
+                stl_key_back_off.is_none(),
+                "STL loses thumbnail key when stl_thumbnails = false"
+            );
+            assert!(
+                !palette_row_has_thumb(&host, stl_idx),
+                "STL reverts to icon when stl_thumbnails = false"
+            );
+
+            // Turning show_thumbnails off reverts all palette rows to generic file-type icons.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.show_thumbnails = false);
+                let _ = app.window.thumbnails_mut().set_enabled(false);
+            });
+            idle(&mut host);
+            let (png_idx, _) = palette_item_index_and_thumb(&host, "thumb-probe-image.png");
+            assert!(
+                !palette_row_has_thumb(&host, png_idx),
+                "image result reverts to icon when show_thumbnails = false"
+            );
+
+            // Re-enabling show_thumbnails restores the image thumbnail while the palette stays open.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::saved(app).change(|saved| saved.show_thumbnails = true);
+                let _ = app.window.thumbnails_mut().set_enabled(true);
+            });
+            idle(&mut host);
+            let (png_idx, _) = palette_item_index_and_thumb(&host, "thumb-probe-image.png");
+            assert!(
+                palette_row_has_thumb(&host, png_idx),
+                "image result restores its thumbnail when show_thumbnails = true again"
+            );
+
+            // Closing the search palette cleans up its viewer registration.
+            press(&mut host, Key::Escape, Mods::default());
+            let closed = host.run_until(PATIENCE, |host| !host.app().palette.state.is_open());
+            assert!(closed, "Escape closed palette");
+            idle(&mut host);
+            assert!(
+                !host.app().palette.thumbs.has_viewer(),
+                "closing search palette drops its thumbnail viewer registration"
+            );
+        },
+    );
+}

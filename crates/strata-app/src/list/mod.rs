@@ -129,6 +129,17 @@ impl List {
     pub(crate) fn is_relative_dates(&self) -> bool {
         self.relative_dates
     }
+
+    pub(crate) fn cancel_thumbnails(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
+        self.thumbs.cancel(tickets);
+    }
+}
+
+pub(crate) fn locate_thumbnail(
+    app: &App,
+    id: strata_components::contract::EntryId,
+) -> Option<(usize, usize)> {
+    thumbs::locate(app, id)
 }
 
 pub(crate) fn customize_columns(app: &mut App, tx: &mut Tx) {

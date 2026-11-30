@@ -304,6 +304,59 @@ fn a_viewer_fitted_to_fewer_parts_leaves_none_behind() {
     }
 }
 
+#[test]
+fn clearing_one_viewer_cancels_only_its_unique_requests() {
+    let inbox = Inbox::new();
+    let mut main_view = Viewer::new(inbox.later(), |_, _| None);
+    let mut overlay = Viewer::new(inbox.later(), |_, _| None);
+    let mut store = ThumbnailStore::new(Settings::default());
+    let step = Step::new(32);
+
+    main_view.fit(&mut store, 1);
+    overlay.fit(&mut store, 1);
+    store.sync(
+        main_view.id().expect("main viewer"),
+        &photo_at(1),
+        Viewport::new(0..1, step),
+    );
+    store.sync(
+        overlay.id().expect("overlay viewer"),
+        &photo_at(2),
+        Viewport::new(0..1, step),
+    );
+    let mut tokens = Vec::new();
+    for request in main_view.take_requests(&mut store, 0.0) {
+        let cancel = Cancellation::default();
+        tokens.push((request.key, cancel.clone()));
+        main_view.pending.insert(request.ticket, cancel);
+    }
+    assert_eq!(tokens.len(), 2, "both viewers' thumbnails requested");
+
+    // Clearing the overlay viewer cancels only key 2, even though main_view pumped both.
+    let cancelled = overlay.clear(&mut store);
+    main_view.cancel(&cancelled);
+    assert_eq!(overlay.id(), None, "overlay viewer registration dropped");
+    assert_eq!(store.stats().requested, 1, "main viewer request remains");
+    assert!(
+        !tokens
+            .iter()
+            .find(|(k, _)| *k == ThumbKey::new(1))
+            .unwrap()
+            .1
+            .is_cancelled(),
+        "main viewer request stays active"
+    );
+    assert!(
+        tokens
+            .iter()
+            .find(|(k, _)| *k == ThumbKey::new(2))
+            .unwrap()
+            .1
+            .is_cancelled(),
+        "overlay viewer request was cancelled immediately"
+    );
+}
+
 fn photos(filled: bool, ids: &crate::slots::Ids) -> Vec<crate::listing::Row> {
     use strata_core::model::{EntryKind as Kind, FileEntry, Location, MetadataValue};
     (0..3)

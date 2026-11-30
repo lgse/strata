@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use rune::{El, Tx};
 use strata_components::{
     collection::element::{Collection, RowMarks},
-    contract::{EntryId, Rect},
+    contract::{EntryId, EntrySource, Rect},
     folder_peek::{
-        Change, FolderPeek, More, Origin, PeekContents, PeekLabels, PeekState, PeekStatus,
+        Change, FolderPeek, More, Origin, PeekBehavior, PeekContents, PeekLabels, PeekState,
+        PeekStatus,
     },
+    thumbnails::{Step, ThumbnailStore, Ticket, Viewport},
 };
 use strata_core::{
     i18n::tr,
@@ -25,6 +30,7 @@ use crate::{
     shell,
     single::SinglePane,
     slots::{Frame, Ids, Listener, Part, Place, Setup},
+    thumbnails::{self, Viewer},
 };
 
 #[cfg(test)]
@@ -39,6 +45,9 @@ pub(crate) struct Peek {
     entries: Vec<FileEntry>,
     rows: Column,
     ids: Ids,
+    thumbs: Viewer,
+    scale: Cell<f32>,
+    synced: Option<(u64, usize, Step)>,
 }
 
 impl Part for Peek {
@@ -51,8 +60,11 @@ impl Part for Peek {
             title: String::new(),
             status: PeekStatus::Loading,
             entries: Vec::new(),
-            rows: Column::new(Location::local("/"), true, None),
+            rows: Column::new(Location::local("/"), true, None).with_worn(setup.worn.clone()),
             ids: setup.ids.clone(),
+            thumbs: Viewer::new(setup.later.clone(), |_, _| None),
+            scale: Cell::new(1.0),
+            synced: None,
         }
     }
 
@@ -69,6 +81,11 @@ impl Part for Peek {
         }))
     }
 
+    fn customized(app: &mut App) {
+        let worn = shell::worn(app).clone();
+        app.peek.rows.set_worn(&worn);
+    }
+
     fn publish(app: &mut App) {
         close_once_moved(app);
         follow_preference(app);
@@ -82,12 +99,70 @@ impl Part for Peek {
     fn tab_hidden(app: &mut App, _: &mut Tx) {
         close(app);
     }
+
+    fn tab_shown(app: &mut App, _: &mut Tx) {
+        let worn = shell::worn(app).clone();
+        app.peek.rows.set_worn(&worn);
+    }
+
+    fn poll(app: &mut App, clock: f64, _: &mut Tx) -> bool {
+        poll_thumbnails(app, clock)
+    }
 }
 
 impl Peek {
     pub(crate) fn collect_ids(&self, out: &mut impl Extend<strata_components::contract::EntryId>) {
         self.rows.collect_ids(out);
     }
+
+    pub(crate) fn cancel_thumbnails(&mut self, tickets: &[Ticket]) {
+        self.thumbs.cancel(tickets);
+    }
+}
+
+/// The peeked folder's entry for `id`, for thumbnails of rows inside an open folder peek.
+pub(crate) fn entry(app: &App, id: EntryId) -> Option<&FileEntry> {
+    app.peek.state.target()?;
+    let index = app.peek.rows.index_of(id)?;
+    app.peek.entries.get(index)
+}
+
+fn thumb_parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
+    (&mut app.peek.thumbs, app.window.thumbnails_mut())
+}
+
+fn clear_thumbnails(app: &mut App) {
+    app.peek.synced = None;
+    if app.peek.thumbs.id().is_some() {
+        thumbnails::drop_viewer(app, thumb_parts);
+    }
+}
+
+fn poll_thumbnails(app: &mut App, clock: f64) -> bool {
+    if app.peek.state.target().is_none() {
+        if app.peek.thumbs.id().is_some() || app.peek.synced.is_some() {
+            clear_thumbnails(app);
+        }
+        return false;
+    }
+    let step = Step::for_tile(&app.look, app.look.icon_size.md, app.peek.scale.get());
+    let shown = app.peek.rows.len().min(PeekBehavior::STRATA.rows);
+    let version = app.peek.rows.thumb_version();
+    let store = app.window.thumbnails_mut();
+    app.peek.thumbs.fit(store, 1);
+    let mut pruned = false;
+    if let Some(id) = app.peek.thumbs.id()
+        && app.peek.synced != Some((version, shown, step))
+    {
+        app.peek.synced = Some((version, shown, step));
+        pruned = store.sync(
+            id,
+            &app.peek.rows,
+            Viewport::new(0..shown, step).listing(version),
+        );
+    }
+    Viewer::pump(app, thumb_parts, clock);
+    pruned
 }
 
 #[derive(Clone, Copy)]
@@ -160,6 +235,7 @@ fn close_once_moved(app: &mut App) -> bool {
 
 fn ended(app: &mut App) {
     app.peek.opened = None;
+    clear_thumbnails(app);
     let on = pointer_peeking(app);
     app.peek.state.set_enabled(on);
 }
@@ -182,6 +258,7 @@ fn follow_preference(app: &mut App) {
     if app.peek.state.set_enabled(on) {
         app.browser.close_peek();
         app.peek.opened = None;
+        clear_thumbnails(app);
     }
     hold_rest(app);
 }
@@ -302,6 +379,7 @@ fn peek() -> FolderPeek<App> {
         |app: &App| &app.look,
     )
     .labels(labels())
+    .thumbnails(shell::thumbnails)
     .on_change(|app: &mut App, change, _| match change {
         Change::Closed => {
             app.browser.close_peek();
@@ -318,6 +396,10 @@ fn peek() -> FolderPeek<App> {
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+    let scale = frame.cx.env().scale;
+    if scale.is_finite() && scale > 0.0 {
+        app.peek.scale.set(scale);
+    }
     peek().card(app, frame.layer);
     None
 }
@@ -379,7 +461,9 @@ fn listen_to(app: &mut App, depth: usize, entry: FileEntry) {
     app.peek.title = entry.display_name.clone();
     app.peek.status = PeekStatus::Loading;
     app.peek.entries.clear();
-    app.peek.rows = Column::new(entry.location.clone(), true, None);
+    app.peek.rows =
+        Column::new(entry.location.clone(), true, None).with_worn(shell::worn(app).clone());
+    app.peek.synced = None;
     app.browser.begin_peek(depth, entry.location);
 }
 

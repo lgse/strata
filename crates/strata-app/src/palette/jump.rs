@@ -36,6 +36,7 @@ pub(super) fn is_open(app: &App) -> bool {
 }
 
 pub(super) fn asked(app: &mut App, query: &PaletteQuery, tx: &mut Tx) {
+    super::thumbs::clear(app);
     let palette = &mut app.palette;
     let found = palette.history.search(&query.text);
     palette.found = found

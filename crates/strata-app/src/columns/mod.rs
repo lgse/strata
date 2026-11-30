@@ -160,6 +160,10 @@ impl Columns {
         self.listings.set_worn(worn);
     }
 
+    pub(crate) fn cancel_thumbnails(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
+        self.thumbs.cancel(tickets);
+    }
+
     pub(crate) fn show_sizes(&mut self, show: bool) {
         self.fills.show_sizes(show);
     }

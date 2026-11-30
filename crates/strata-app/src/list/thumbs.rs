@@ -65,10 +65,13 @@ impl Thumbs {
             )
             .into()
     }
+    pub(super) fn cancel(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
+        self.viewer.cancel(tickets);
+    }
 }
 
 /// Where entry `id` of the folder shown is in the browser.
-fn locate(app: &App, id: EntryId) -> Option<(usize, usize)> {
+pub(crate) fn locate(app: &App, id: EntryId) -> Option<(usize, usize)> {
     let pane = &app.list.single.pane;
     let depth = pane.depth()?;
     Some((depth, pane.position(depth, id)?))
