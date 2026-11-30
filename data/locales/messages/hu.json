@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · közzétéve: %{date}",
   "Release notes unavailable for this build": "Ehhez az összeállításhoz nem érhetők el a kiadási megjegyzések",
   "Couldn't load release notes": "Nem sikerült betölteni a kiadási megjegyzéseket",
-  "Couldn't load release notes: %{message}": "Nem sikerült betölteni a kiadási megjegyzéseket: %{message}"
+  "Couldn't load release notes: %{message}": "Nem sikerült betölteni a kiadási megjegyzéseket: %{message}",
+  "Strata v%{value1} is available": "Elérhető a Strata v%{value1}",
+  "Installed v%{value1}  →  Available v%{value2}": "Telepítve: v%{value1}  →  Elérhető: v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Telepítve: v%{value1}  →  Kiválasztva: v%{value2}",
+  "View release on GitHub": "Kiadás megtekintése a GitHubon",
+  "Review the release notes before downloading the update.": "Tekintse át a kiadási megjegyzéseket a frissítés letöltése előtt.",
+  "Review the release notes before installing this release.": "Tekintse át a kiadási megjegyzéseket a kiadás telepítése előtt.",
+  "This build is no longer offered on your update channel — check for updates again.": "Ez az összeállítás már nem érhető el a frissítési csatornáján — ellenőrizze újra a frissítéseket.",
+  "Starting download…": "Letöltés indítása…",
+  "Release installed — restart to apply": "Kiadás telepítve — indítsa újra a Strata fájlkezelőt a használatbavételhez",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Letöltés… %{value1}%  (%{value2} / %{value3} MB)",
+  "Downloading… %{value1} MB": "Letöltés… %{value1} MB"
 }

@@ -30,7 +30,12 @@ pub(super) struct InstallLock;
 
 impl InstallLock {
     pub(super) fn try_acquire() -> Option<Self> {
-        INSTALL_RUNNING.with(|running| (!running.replace(true)).then_some(Self))
+        INSTALL_RUNNING.with(|running| (!running.replace(true)).then(|| Self))
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_locked() -> bool {
+        INSTALL_RUNNING.with(Cell::get)
     }
 }
 
@@ -114,21 +119,35 @@ pub(super) fn aur_update_action_label(managed: Option<&ManagedInstall>) -> &'sta
 
 pub(super) fn launch_managed_update(app: &mut App, method: UpdateMethod) {
     let generation = app.settings_dialog.updates.generation;
+    spawn_managed_update_for(app, method, move |app, outcome| {
+        let text = outcome.unwrap_or_else(|error| error);
+        set_managed_status(app, generation, text)
+    });
+}
+
+pub(super) fn spawn_managed_update_for(
+    app: &mut App,
+    method: UpdateMethod,
+    on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
+) {
     #[cfg(test)]
     if let Some(hook) = app.settings_dialog.updates.managed_launch_hook.clone() {
-        let text = hook(method).unwrap_or_else(|error| error);
-        set_managed_status(app, generation, text);
+        let outcome = hook(method);
+        let _ = on_done(app, outcome);
         return;
     }
 
     match method {
-        UpdateMethod::Aur => launch_aur_update(app, generation),
-        UpdateMethod::Omarchy => launch_omarchy_update(app, generation),
+        UpdateMethod::Aur => launch_aur_update(app, on_done),
+        UpdateMethod::Omarchy => launch_omarchy_update(app, on_done),
         UpdateMethod::InPlace | UpdateMethod::Pacman => {}
     }
 }
 
-fn launch_aur_update(app: &mut App, generation: u64) {
+fn launch_aur_update(
+    app: &mut App,
+    on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
+) {
     let managed = app.settings_dialog.updates.managed().cloned();
     let Some(managed) = managed else {
         let error = rust_i18n::t!(
@@ -136,7 +155,7 @@ fn launch_aur_update(app: &mut App, generation: u64) {
             error = tr("missing package metadata")
         )
         .into_owned();
-        set_managed_status(app, generation, error);
+        let _ = on_done(app, Err(error));
         return;
     };
     if let Some((helper, package)) = managed.aur_update_target() {
@@ -153,14 +172,15 @@ fn launch_aur_update(app: &mut App, generation: u64) {
                     .map_err(|error| terminal.launch_failure(&error))
             },
             move |app, outcome| {
-                let text = match outcome {
-                    Ok(()) => tr("AUR update opened in your terminal."),
-                    Err(error) => {
-                        rust_i18n::t!("Couldn't open AUR update: %{error}", error = error)
-                            .into_owned()
-                    }
+                let result = match outcome {
+                    Ok(()) => Ok(tr("AUR update opened in your terminal.")),
+                    Err(error) => Err(rust_i18n::t!(
+                        "Couldn't open AUR update: %{error}",
+                        error = error
+                    )
+                    .into_owned()),
                 };
-                set_managed_status(app, generation, text)
+                on_done(app, result)
             },
         );
         return;
@@ -171,20 +191,23 @@ fn launch_aur_update(app: &mut App, generation: u64) {
             error = tr("missing AUR package name")
         )
         .into_owned();
-        set_managed_status(app, generation, error);
+        let _ = on_done(app, Err(error));
         return;
     };
     let uri = format!("https://aur.archlinux.org/packages/{package}");
-    let text = match super::open_uri(app, &uri) {
-        Ok(()) => tr("AUR package page opened."),
+    let result = match super::open_uri(app, &uri) {
+        Ok(()) => Ok(tr("AUR package page opened.")),
         Err(error) => {
-            rust_i18n::t!("Couldn't open AUR update: %{error}", error = error).into_owned()
+            Err(rust_i18n::t!("Couldn't open AUR update: %{error}", error = error).into_owned())
         }
     };
-    set_managed_status(app, generation, text);
+    let _ = on_done(app, result);
 }
 
-fn launch_omarchy_update(app: &mut App, generation: u64) {
+fn launch_omarchy_update(
+    app: &mut App,
+    on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
+) {
     let weak = app.settings_dialog.later.downgrade();
     install_command::spawn_reaped(
         weak,
@@ -196,14 +219,15 @@ fn launch_omarchy_update(app: &mut App, generation: u64) {
                 .map_err(|error| terminal.launch_failure(&error))
         },
         move |app, outcome| {
-            let text = match outcome {
-                Ok(()) => tr("Omarchy Update opened in your terminal."),
-                Err(error) => {
-                    rust_i18n::t!("Couldn't open Omarchy Update: %{error}", error = error)
-                        .into_owned()
-                }
+            let result = match outcome {
+                Ok(()) => Ok(tr("Omarchy Update opened in your terminal.")),
+                Err(error) => Err(rust_i18n::t!(
+                    "Couldn't open Omarchy Update: %{error}",
+                    error = error
+                )
+                .into_owned()),
             };
-            set_managed_status(app, generation, text)
+            on_done(app, result)
         },
     );
 }

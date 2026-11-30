@@ -1,7 +1,7 @@
 ---
 id: APP-02
 title: "Standalone Update Dialog is missing (sidebar notice jumps to Settings)"
-status: open
+status: fixed
 severity: P1
 area: app
 source_pass: pass1
@@ -47,3 +47,7 @@ The dedicated modal Update Dialog (`"Strata vX is available"` / `"Install Strata
 - Port `main`'s `src/ui/settings/update_dialog.rs` onto `StrataDialog` (e.g., `crates/strata-app/src/settings_dialog/updates/dialog.rs`), supporting version transition header, prerelease/picked-release identity rows, formatted release notes (`APP-03`), `"View release on GitHub"`, live progress/cancellation, `.blocking(true)` while finalizing, and live channel-withdrawal handling.
 - Wire `crates/strata-app/src/sidebar/update_notice.rs:59` and the release picker (`APP-01`) to open the standalone Update Dialog.
 - Add unit tests mirroring `main`'s `src/ui/settings/tests/update_dialog.rs`.
+
+## Resolution
+
+Ported `main`'s standalone Update Dialog onto `StrataDialog` under `crates/strata-app/src/settings_dialog/updates/dialog/` (`mod.rs`, `view.rs`, `tests.rs`), hosted in `Place::Dialogs` so it opens directly from the sidebar update notice without opening Settings and stacks cleanly above Settings when opened for a chosen release (`APP-01`). Wired `crates/strata-app/src/sidebar/update_notice.rs` to open the dialog directly with focus restoration to `sidebar-update-notice`, ported missing translations across all 13 locale catalogs, fixed `InstallLock::try_acquire` so a rejected acquisition does not drop and release the held lock, and added behavioral offscreen tests covering notes/links, metadata rows, dismiss-to-cancel, finalizing lock, package-managed instructions/retry, and live channel withdrawal.

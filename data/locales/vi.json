@@ -1543,5 +1543,13 @@
   "Loading release notes…": "Đang tải ghi chú phát hành…",
   "No release notes were provided for this release.": "Bản phát hành này không có ghi chú phát hành.",
   "Release notes are unavailable because this version's tag was not found.": "Không có ghi chú phát hành vì không tìm thấy thẻ của phiên bản này.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Không thể tải ghi chú phát hành vì yêu cầu kết thúc bất ngờ."
+  "Couldn't load release notes because the request ended unexpectedly.": "Không thể tải ghi chú phát hành vì yêu cầu kết thúc bất ngờ.",
+  "Download update": "Tải bản cập nhật",
+  "Install release": "Cài đặt bản phát hành",
+  "What's new": "Có gì mới",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Bản cài đặt này do Omarchy quản lý. Hãy chạy “omarchy update” để cài đặt.",
+  "This installation is managed by pacman. Install it through a full system update.": "Bản cài đặt này do pacman quản lý. Hãy cài đặt thông qua cập nhật toàn bộ hệ thống.",
+  "Channel": "Kênh",
+  "Tag": "Thẻ",
+  "Published": "Ngày phát hành"
 }

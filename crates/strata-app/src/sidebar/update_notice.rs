@@ -56,7 +56,9 @@ fn notice_button_base(look: &Look, description: String) -> El {
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| settings_dialog::open_updates_page_tx(app, tx))
+        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+            settings_dialog::open_update_dialog_tx(app, Some(KEY.to_owned()), tx);
+        })
 }
 
 fn notice_icon(look: &Look) -> El {

@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · published %{date}",
   "Release notes unavailable for this build": "Release notes unavailable for this build",
   "Couldn't load release notes": "Couldn't load release notes",
-  "Couldn't load release notes: %{message}": "Couldn't load release notes: %{message}"
+  "Couldn't load release notes: %{message}": "Couldn't load release notes: %{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} is available",
+  "Installed v%{value1}  →  Available v%{value2}": "Installed v%{value1}  →  Available v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Installed v%{value1}  →  Selected v%{value2}",
+  "View release on GitHub": "View release on GitHub",
+  "Review the release notes before downloading the update.": "Review the release notes before downloading the update.",
+  "Review the release notes before installing this release.": "Review the release notes before installing this release.",
+  "This build is no longer offered on your update channel — check for updates again.": "This build is no longer offered on your update channel — check for updates again.",
+  "Starting download…": "Starting download…",
+  "Release installed — restart to apply": "Release installed — restart to apply",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Downloading… %{value1}%  (%{value2} of %{value3} MB)",
+  "Downloading… %{value1} MB": "Downloading… %{value1} MB"
 }

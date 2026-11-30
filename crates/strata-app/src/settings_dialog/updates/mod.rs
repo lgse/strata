@@ -3,6 +3,7 @@
 //! Live update checks, channel/auto-update wiring, and in-place install flow.
 
 mod coordinator;
+pub(in crate::settings_dialog) mod dialog;
 mod install;
 mod messages;
 mod release_notes;
@@ -125,6 +126,7 @@ pub(super) struct UpdatesState {
     current_notes: CurrentNotesState,
     current_notes_expanded: bool,
     current_notes_generation: u64,
+    dialog: dialog::UpdateDialogState,
     #[cfg(test)]
     pub(super) check_hook: Option<CheckHook>,
     #[cfg(test)]
@@ -155,6 +157,7 @@ impl UpdatesState {
             current_notes: CurrentNotesState::Idle,
             current_notes_expanded: false,
             current_notes_generation: 0,
+            dialog: dialog::UpdateDialogState::default(),
             #[cfg(test)]
             check_hook: None,
             #[cfg(test)]
@@ -186,6 +189,10 @@ impl UpdatesState {
 
     pub(super) fn is_installing(&self) -> bool {
         matches!(self.phase, UpdatePhase::Installing { .. })
+    }
+
+    pub(in crate::settings_dialog) fn dialog_open(&self) -> bool {
+        self.dialog.is_open()
     }
 
     pub(super) fn has_release_picker(&self) -> bool {
@@ -273,6 +280,7 @@ pub(super) fn sync_observed_preferences(app: &mut App) -> bool {
     let current = shell::live_update_preferences(app);
     let previous = app.settings_dialog.updates.observed_prefs;
     app.settings_dialog.updates.observed_prefs = current;
+    let withdrawn = dialog::sync_channel_eligibility(app);
     let transition = coordinator::observe_preferences(current);
     if matches!(transition, coordinator::ObservedTransition::AutoDisabled) {
         reset_if_not_installing(&mut app.settings_dialog.updates);
@@ -281,7 +289,9 @@ pub(super) fn sync_observed_preferences(app: &mut App) -> bool {
     if previous.1 != current.1 {
         reset_if_channel_mismatched(&mut app.settings_dialog.updates, current.1);
     }
-    !matches!(transition, coordinator::ObservedTransition::Unchanged) || current != previous
+    withdrawn
+        || !matches!(transition, coordinator::ObservedTransition::Unchanged)
+        || current != previous
 }
 
 fn reset_if_not_installing(state: &mut UpdatesState) {
@@ -311,17 +321,18 @@ fn reset_if_channel_mismatched(state: &mut UpdatesState, channel: Channel) {
 }
 
 pub(super) fn sync_from_coordinator(app: &mut App) -> bool {
+    let withdrawn = dialog::sync_channel_eligibility(app);
     let rev = coordinator::revision();
     let selected = shell::live_update_preferences(app).1;
     let state = &mut app.settings_dialog.updates;
     if state.synced_revision == rev {
-        return false;
+        return withdrawn;
     }
     if state.is_install_underway() || matches!(state.phase, UpdatePhase::Checking { .. }) {
-        return false;
+        return withdrawn;
     }
     state.synced_revision = rev;
-    apply_coordinator_snapshot(state, selected, coordinator::current())
+    apply_coordinator_snapshot(state, selected, coordinator::current()) || withdrawn
 }
 
 fn apply_coordinator_snapshot(
@@ -349,6 +360,7 @@ fn apply_coordinator_snapshot(
 pub(super) fn poll_background(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = sync_observed_preferences(app);
     changed |= sync_from_coordinator(app);
+    changed |= dialog::poll(app, tx);
     if app.settings_dialog.updates.is_installing() {
         changed |= poll(app, tx);
     }
@@ -365,8 +377,9 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
         _ => false,
     };
     changed |= poll_current_notes(state);
+    changed |= dialog::poll(app, tx);
     changed |= sync_from_coordinator(app);
-    if app.settings_dialog.updates.is_polling() {
+    if app.settings_dialog.updates.is_polling() || app.settings_dialog.updates.dialog.is_polling() {
         tx.wake_after(POLL_INTERVAL);
     }
     changed
@@ -737,6 +750,7 @@ pub(super) fn on_channel_changed(app: &mut App, tx: &mut Tx) {
     app.settings_dialog.updates.observed_prefs = current;
     coordinator::record_observed_preferences(current);
     coordinator::clear_for_channel(current.1);
+    dialog::sync_channel_eligibility(app);
     if app.settings_dialog.updates.is_install_underway() {
         return;
     }

@@ -1543,5 +1543,13 @@
   "Loading release notes…": "リリースノートを読み込み中…",
   "No release notes were provided for this release.": "このリリースにはリリースノートがありません。",
   "Release notes are unavailable because this version's tag was not found.": "このバージョンのタグが見つからないため、リリースノートを表示できません。",
-  "Couldn't load release notes because the request ended unexpectedly.": "リクエストが予期せず終了したため、リリースノートを読み込めませんでした。"
+  "Couldn't load release notes because the request ended unexpectedly.": "リクエストが予期せず終了したため、リリースノートを読み込めませんでした。",
+  "Download update": "更新をダウンロード",
+  "Install release": "リリースをインストール",
+  "What's new": "新機能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "このインストールは Omarchy によって管理されています。インストールするには「omarchy update」を実行してください。",
+  "This installation is managed by pacman. Install it through a full system update.": "このインストールは pacman によって管理されています。システム全体の更新でインストールしてください。",
+  "Channel": "チャンネル",
+  "Tag": "タグ",
+  "Published": "公開日"
 }

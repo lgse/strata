@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · veröffentlicht am %{date}",
   "Release notes unavailable for this build": "Versionshinweise für diesen Build nicht verfügbar",
   "Couldn't load release notes": "Versionshinweise konnten nicht geladen werden",
-  "Couldn't load release notes: %{message}": "Versionshinweise konnten nicht geladen werden: %{message}"
+  "Couldn't load release notes: %{message}": "Versionshinweise konnten nicht geladen werden: %{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} ist verfügbar",
+  "Installed v%{value1}  →  Available v%{value2}": "Installiert v%{value1}  →  Verfügbar v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Installiert v%{value1}  →  Ausgewählt v%{value2}",
+  "View release on GitHub": "Version auf GitHub ansehen",
+  "Review the release notes before downloading the update.": "Lesen Sie vor dem Herunterladen des Updates die Versionshinweise.",
+  "Review the release notes before installing this release.": "Lesen Sie vor dem Installieren dieser Version die Versionshinweise.",
+  "This build is no longer offered on your update channel — check for updates again.": "Dieser Build wird auf Ihrem Update-Kanal nicht mehr angeboten — suchen Sie erneut nach Updates.",
+  "Starting download…": "Download wird gestartet…",
+  "Release installed — restart to apply": "Version installiert — zum Anwenden neu starten",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Wird heruntergeladen… %{value1} %  (%{value2} von %{value3} MB)",
+  "Downloading… %{value1} MB": "Wird heruntergeladen… %{value1} MB"
 }

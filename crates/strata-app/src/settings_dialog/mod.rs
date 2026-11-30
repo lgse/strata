@@ -346,9 +346,9 @@ impl SettingsDialog {
         self.open
     }
 
-    /// Whether either the Settings dialog or its standalone save-failure notice is open.
+    /// Whether Settings, its save-failure notice, or the standalone update dialog is open.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.open || self.notice.is_open()
+        self.open || self.notice.is_open() || self.updates.dialog_open()
     }
 
     pub(super) fn select_page(&mut self, page: PageId, tenxer_mode: bool) -> bool {
@@ -495,22 +495,11 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     tx.focus_when_shown(nav_key, tx.focus_visible() || tx.by_keys());
 }
 
-pub(crate) fn open_updates_page_tx(app: &mut App, tx: &mut Tx) {
+pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
     if !updater_enabled() {
         return;
     }
-    let tenxer_mode = shell::preferences(app).tenxer_mode;
-    let changed = app
-        .settings_dialog
-        .select_page(PageId::Updates, tenxer_mode);
-    if !app.settings_dialog.open {
-        open_settings_tx(app, tx);
-        return;
-    }
-    if changed {
-        tx.scroll_to_instant(controls::PAGE_SCROLL, 0.0, 0.0);
-    }
-    updates::on_updates_page_shown(app);
+    updates::dialog::open_available_tx(app, opener, tx);
 }
 
 pub(super) fn close_settings(app: &mut App) {
@@ -572,8 +561,11 @@ impl Part for SettingsDialog {
 
     fn keyboard(app: &App) -> Option<Holds> {
         let dialog = &app.settings_dialog;
-        if !dialog.open && !dialog.notice.is_open() {
+        if !dialog.open && !dialog.notice.is_open() && !dialog.updates.dialog_open() {
             return None;
+        }
+        if dialog.updates.dialog_open() {
+            return Some(Holds::Modal { field: false });
         }
         if dialog.popover_open() {
             return Some(Holds::Popover);
@@ -688,6 +680,7 @@ fn sync_open_settings(app: &mut App) -> bool {
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if !app.settings_dialog.open {
         notice::standalone_dialog(app, frame);
+        updates::dialog::build(app, frame);
         return None;
     }
     let layout = ResponsiveLayout::for_app(app);
@@ -741,6 +734,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     shell.build(&app.look, frame.layer);
     frame.layer.extend(menu_layer);
     actions::build_overlays(app, frame.layer);
+    updates::dialog::build(app, frame);
     None
 }
 

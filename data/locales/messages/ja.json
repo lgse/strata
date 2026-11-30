@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · %{date}公開",
   "Release notes unavailable for this build": "このビルドのリリースノートは利用できません",
   "Couldn't load release notes": "リリースノートを読み込めませんでした",
-  "Couldn't load release notes: %{message}": "リリースノートを読み込めませんでした: %{message}"
+  "Couldn't load release notes: %{message}": "リリースノートを読み込めませんでした: %{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} を利用できます",
+  "Installed v%{value1}  →  Available v%{value2}": "インストール済み v%{value1}  →  利用可能 v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "インストール済み v%{value1}  →  選択 v%{value2}",
+  "View release on GitHub": "GitHub でリリースを表示",
+  "Review the release notes before downloading the update.": "更新をダウンロードする前にリリースノートを確認してください。",
+  "Review the release notes before installing this release.": "このリリースをインストールする前にリリースノートを確認してください。",
+  "This build is no longer offered on your update channel — check for updates again.": "このビルドは更新チャンネルで提供されなくなりました。もう一度更新を確認してください。",
+  "Starting download…": "ダウンロードを開始中…",
+  "Release installed — restart to apply": "リリースをインストールしました。適用するには再起動してください",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "ダウンロード中… %{value1}%（%{value3} MB 中 %{value2} MB）",
+  "Downloading… %{value1} MB": "ダウンロード中… %{value1} MB"
 }

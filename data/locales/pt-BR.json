@@ -1543,5 +1543,13 @@
   "Loading release notes…": "Carregando as notas da versão…",
   "No release notes were provided for this release.": "Nenhuma nota foi fornecida para esta versão.",
   "Release notes are unavailable because this version's tag was not found.": "As notas da versão não estão disponíveis porque a tag desta versão não foi encontrada.",
-  "Couldn't load release notes because the request ended unexpectedly.": "Não foi possível carregar as notas da versão porque a solicitação terminou inesperadamente."
+  "Couldn't load release notes because the request ended unexpectedly.": "Não foi possível carregar as notas da versão porque a solicitação terminou inesperadamente.",
+  "Download update": "Baixar atualização",
+  "Install release": "Instalar versão",
+  "What's new": "Novidades",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "Esta instalação é gerenciada pelo Omarchy. Execute “omarchy update” para instalá-la.",
+  "This installation is managed by pacman. Install it through a full system update.": "Esta instalação é gerenciada pelo pacman. Instale-a por meio de uma atualização completa do sistema.",
+  "Channel": "Canal",
+  "Tag": "Tag",
+  "Published": "Publicada em"
 }

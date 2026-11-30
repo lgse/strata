@@ -1543,5 +1543,13 @@
   "Loading release notes…": "正在加载发行说明…",
   "No release notes were provided for this release.": "此版本未提供发行说明。",
   "Release notes are unavailable because this version's tag was not found.": "找不到此版本的标签，无法显示发行说明。",
-  "Couldn't load release notes because the request ended unexpectedly.": "请求意外中断，无法加载发行说明。"
+  "Couldn't load release notes because the request ended unexpectedly.": "请求意外中断，无法加载发行说明。",
+  "Download update": "下载更新",
+  "Install release": "安装版本",
+  "What's new": "新功能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "已安装的 Strata 由 Omarchy 管理。请运行“omarchy update”安装此更新。",
+  "This installation is managed by pacman. Install it through a full system update.": "已安装的 Strata 由 pacman 管理。请通过完整系统更新安装此更新。",
+  "Channel": "渠道",
+  "Tag": "标签",
+  "Published": "发布时间"
 }

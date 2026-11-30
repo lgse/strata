@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · опубликовано %{date}",
   "Release notes unavailable for this build": "Примечания к выпуску недоступны для этой сборки",
   "Couldn't load release notes": "Не удалось загрузить примечания к выпуску",
-  "Couldn't load release notes: %{message}": "Не удалось загрузить примечания к выпуску: %{message}"
+  "Couldn't load release notes: %{message}": "Не удалось загрузить примечания к выпуску: %{message}",
+  "Strata v%{value1} is available": "Доступна Strata v%{value1}",
+  "Installed v%{value1}  →  Available v%{value2}": "Установлена v%{value1}  →  Доступна v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "Установлено v%{value1}  →  Выбрано v%{value2}",
+  "View release on GitHub": "Посмотреть выпуск на GitHub",
+  "Review the release notes before downloading the update.": "Просмотрите примечания к выпуску перед загрузкой обновления.",
+  "Review the release notes before installing this release.": "Просмотрите примечания к выпуску перед установкой этого выпуска.",
+  "This build is no longer offered on your update channel — check for updates again.": "Эта сборка больше не предлагается в вашем канале обновлений — проверьте обновления снова.",
+  "Starting download…": "Начало загрузки…",
+  "Release installed — restart to apply": "Выпуск установлен — перезапустите для применения",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "Загрузка… %{value1}%  (%{value2} из %{value3} МБ)",
+  "Downloading… %{value1} MB": "Загрузка… %{value1} МБ"
 }

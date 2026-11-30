@@ -1118,5 +1118,16 @@
   "%{changes} · published %{date}": "%{changes} · %{date} 게시",
   "Release notes unavailable for this build": "이 빌드의 릴리스 정보를 사용할 수 없음",
   "Couldn't load release notes": "릴리스 정보를 불러올 수 없습니다",
-  "Couldn't load release notes: %{message}": "릴리스 정보를 불러올 수 없습니다: %{message}"
+  "Couldn't load release notes: %{message}": "릴리스 정보를 불러올 수 없습니다: %{message}",
+  "Strata v%{value1} is available": "Strata v%{value1} 사용 가능",
+  "Installed v%{value1}  →  Available v%{value2}": "설치됨 v%{value1}  →  사용 가능 v%{value2}",
+  "Installed v%{value1}  →  Selected v%{value2}": "설치됨 v%{value1}  →  선택됨 v%{value2}",
+  "View release on GitHub": "GitHub에서 릴리스 보기",
+  "Review the release notes before downloading the update.": "업데이트를 다운로드하기 전에 릴리스 정보를 검토하세요.",
+  "Review the release notes before installing this release.": "이 릴리스를 설치하기 전에 릴리스 정보를 검토하세요.",
+  "This build is no longer offered on your update channel — check for updates again.": "이 빌드는 업데이트 채널에서 더 이상 제공되지 않습니다. 업데이트를 다시 확인하세요.",
+  "Starting download…": "다운로드 시작 중…",
+  "Release installed — restart to apply": "릴리스 설치됨 — 적용하려면 다시 시작하세요",
+  "Downloading… %{value1}%  (%{value2} of %{value3} MB)": "다운로드 중… %{value1}%  (%{value3} MB 중 %{value2} MB)",
+  "Downloading… %{value1} MB": "다운로드 중… %{value1} MB"
 }

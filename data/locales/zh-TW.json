@@ -1543,5 +1543,13 @@
   "Loading release notes…": "載入版本資訊…",
   "No release notes were provided for this release.": "此版本未提供版本資訊。",
   "Release notes are unavailable because this version's tag was not found.": "找不到此版本的標籤，因此無法取得發行說明。",
-  "Couldn't load release notes because the request ended unexpectedly.": "無法載入發行說明，因為請求意外結束。"
+  "Couldn't load release notes because the request ended unexpectedly.": "無法載入發行說明，因為請求意外結束。",
+  "Download update": "下載更新",
+  "Install release": "安裝版本",
+  "What's new": "新功能",
+  "This installation is managed by Omarchy. Run “omarchy update” to install it.": "此安裝由 Omarchy 管理。請執行 “omarchy update” 以安裝。",
+  "This installation is managed by pacman. Install it through a full system update.": "此安裝由 pacman 管理。請透過完整系統更新安裝。",
+  "Channel": "頻道",
+  "Tag": "標籤",
+  "Published": "已發布"
 }
