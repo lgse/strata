@@ -102,30 +102,40 @@ fn publish_column_width_cap(app: &mut App, split_width: f32) {
     app.columns.set_width_cap(Some(cap));
 }
 
-fn sync_sidebar_rail(app: &mut App, content_width: f32) -> bool {
-    if !app.sidebar.is_started() || app.chooser.is_confined() {
-        return false;
+fn columns_files_need(app: &App, rules: &DrawerRules) -> f32 {
+    let focused = crate::columns::view(app).fit(app, rules).keep_focused;
+    if focused > 0.0 {
+        focused.min(rules.files_min)
+    } else {
+        rules.files_min
     }
-    if app.preview.drawer.is_dragging() || app.columns.is_resizing() {
+}
+
+fn sidebar_needs(app: &App, rules: &DrawerRules, preview: bool) -> f32 {
+    if !preview {
+        return rules.files_min;
+    }
+    let files_need = if session::browsing_columns(app) {
+        columns_files_need(app, rules)
+    } else {
+        rules.files_min
+    };
+    files_need + rules.line + app.preview.drawer.demand(rules)
+}
+
+fn sync_sidebar_rail(app: &mut App, content_width: f32) -> bool {
+    if !app.sidebar.is_started()
+        || app.chooser.is_confined()
+        || app.preview.drawer.is_dragging()
+        || app.columns.is_resizing()
+    {
         return false;
     }
     let rules = &DrawerRules::STRATA;
     let room_after_full_sidebar = content_width - app.sidebar.full_width();
     let preview = app.preview.preview_present(app);
-    let needs = if preview {
-        let files_need = if session::browsing_columns(app) {
-            crate::columns::view(app)
-                .fit(app, rules)
-                .keep_focused_standard
-                .max(rules.files_min)
-        } else {
-            rules.files_min
-        };
-        files_need + rules.line + app.preview.drawer.demand(rules)
-    } else {
-        rules.files_min
-    };
-    let margin = if app.sidebar.is_auto_railed() {
+    let needs = sidebar_needs(app, rules, preview);
+    let margin = if preview && app.sidebar.is_auto_railed() {
         RAIL_RELEASE_MARGIN
     } else {
         0.0

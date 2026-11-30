@@ -1,7 +1,7 @@
 ---
 id: PRV-10
 title: "Automatic sidebar rail is level-triggered (overrides explicit Full choice), misapplies 24 px margin without preview, and clamps narrow Columns width"
-status: open
+status: fixed
 severity: P2
 area: preview
 source_pass: pass1
@@ -72,3 +72,10 @@ Automatic sidebar collapsing (`auto_rail`) in `strata-app/src/preview/layout.rs`
 2. In `crates/strata-app/src/preview/layout.rs:97-101`, apply `RAIL_RELEASE_MARGIN` only when `app.sidebar.is_auto_railed() && app.preview.preview_present(app)`.
 3. In `crates/strata-app/src/preview/layout.rs:85-89`, match `main`'s `preview_standard_navigation_width()` (count the focused column's actual width up to 300 px rather than `.max(rules.files_min)`).
 4. Add unit tests mirroring `main`'s `layout/sidebar` suite verifying: manual `Ctrl+B` override to Full survives relayouts in narrow windows, closing the preview releases auto-rail without the 24 px margin, and narrow Columns widths are not floored to 300 px.
+
+## Resolution
+
+- Edge-triggered `Sidebar::observe_fit` (`SidebarFit { fits, preview }`) in `crates/strata-app/src/sidebar.rs` (landed in `1e0190c4a`) keeps explicit `Ctrl+B` Full overrides across subsequent layout passes in narrow windows.
+- `crates/strata-app/src/preview/layout.rs` now applies `RAIL_RELEASE_MARGIN` only when `preview && app.sidebar.is_auto_railed()`, so closing a preview or widening without a preview releases auto-rail without the 24 px hysteresis band.
+- `crates/strata-app/src/preview/layout.rs` now computes Columns mode's focused-column navigation width as `focused.min(rules.files_min)` (with `rules.files_min` fallback when no columns are open) instead of flooring narrow columns upward to `rules.files_min`.
+- Added behavioral regression coverage in `crates/strata-app/src/preview/layout/tests.rs` for narrow-window `Ctrl+B` persistence, preview-gated release hysteresis, and narrow/widened Columns focused-column thresholds.
