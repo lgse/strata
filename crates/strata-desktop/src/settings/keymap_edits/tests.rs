@@ -6,7 +6,7 @@ use super::report_keymap_conflicts;
 use crate::{
     keys::{
         Binding, Key, Map, Xkb,
-        bindings::{COPY, REFRESH, RENAME},
+        bindings::{COPY, REFRESH, RENAME, TERMINAL},
         conflicts::{self, Policy, Severity},
         install,
     },
@@ -86,6 +86,19 @@ fn conflict_check_and_log_work_through_xkb_backend() {
             conflicts::check(&keymap, Map::Default, RENAME, Binding::ctrl(Key::c), policy);
         assert!(findings.iter().any(|finding| {
             finding.severity == Severity::Error && finding.kind == conflicts::Kind::Duplicate(COPY)
+        }));
+
+        assert_eq!(TERMINAL.defaults(Map::Default), [Binding::ctrl_alt(Key::t)]);
+        assert_eq!(TERMINAL.defaults(Map::Tenxer), []);
+        let tenxer_terminal = conflicts::check(
+            &keymap,
+            Map::Tenxer,
+            TERMINAL,
+            Binding::ctrl_alt(Key::t),
+            policy,
+        );
+        assert!(tenxer_terminal.iter().any(|finding| {
+            finding.severity == Severity::Error && finding.kind == conflicts::Kind::NoPath
         }));
 
         let file = Path::new("/settings/settings.toml");

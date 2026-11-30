@@ -16,7 +16,7 @@ use strata_core::{
     model::{FileEntry, Location},
 };
 use strata_desktop::keys::{
-    Map, Modifiers,
+    Map,
     bindings::{ACTIONS_TERMINAL, TERMINAL},
 };
 
@@ -50,11 +50,9 @@ impl Part for Terminal {
         Action::new("terminal", open_terminal)
             .command(TERMINAL)
             .keys(&[
-                Keys::at(
-                    Stage::FileCommands,
-                    &[TERMINAL.ignoring(Modifiers::empty())],
-                ),
-                Keys::at(Stage::AfterYield, &[TERMINAL.ignoring(Modifiers::empty())])
+                Keys::at(Stage::FileCommands, &[TERMINAL.in_map(Map::Default)])
+                    .when(|app, _| !shell::preferences(app).tenxer_mode),
+                Keys::at(Stage::AfterYield, &[TERMINAL.in_map(Map::Default)])
                     .when(|app, _| reaches_window_actions(app)),
             ]),
         Action::new("actions-terminal", open_focused_action)

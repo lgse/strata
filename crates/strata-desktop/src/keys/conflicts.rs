@@ -479,7 +479,6 @@ const TENXER_PASSES: &[Command] = &[
     REFRESH,
     SEARCH,
     SETTINGS,
-    TERMINAL,
     UNDO,
     REDO,
     FOCUS_NEXT,

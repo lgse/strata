@@ -7,7 +7,7 @@ use strata_desktop::keys::{
     Active, Binding, Command, Map,
     bindings::{
         ACTIONS_FOLDER, COPY, DUPLICATE, FILTER_SLASH, FIND, GO, GO_HOME, RENAME,
-        SCROLL_PREVIEW_DOWN, SEARCH_SUBFOLDERS, SORT_BY_NAME, TENXER_MODE, UP, YANK,
+        SCROLL_PREVIEW_DOWN, SEARCH_SUBFOLDERS, SORT_BY_NAME, TENXER_MODE, TERMINAL, UP, YANK,
     },
     registry,
 };
@@ -287,6 +287,11 @@ fn tables_list_only_what_their_map_can_run() {
     );
     assert!(has(Map::Default, SORT_BY_NAME) && has(Map::Default, SEARCH_SUBFOLDERS));
     assert!(!has(Map::Tenxer, FILTER_SLASH), "a default-map key");
+    assert!(has(Map::Default, TERMINAL));
+    assert!(
+        !has(Map::Tenxer, TERMINAL),
+        "10xer mode replaces Ctrl+Alt+T with ; t"
+    );
     assert!(
         has(Map::Tenxer, FIND) && has(Map::Tenxer, GO_HOME) && has(Map::Tenxer, ACTIONS_FOLDER)
     );
