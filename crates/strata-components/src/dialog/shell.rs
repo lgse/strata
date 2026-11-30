@@ -75,6 +75,10 @@ impl<S: 'static> DialogShell<S> {
         self.open
     }
 
+    pub(super) fn panel_width(&self) -> f32 {
+        self.width
+    }
+
     /// What assistive technology reads after the name: the subtitle.
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());

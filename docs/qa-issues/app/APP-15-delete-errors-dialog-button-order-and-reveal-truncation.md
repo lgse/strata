@@ -1,7 +1,7 @@
 ---
 id: APP-15
 title: '"Completed with errors" dialog swaps button order, omits reveal truncation, and wraps instead of stacking'
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -62,3 +62,10 @@ When a `"Completed with errors"` delete dialog offers both a reveal action (`Sho
 - Cap and middle-ellipsize the visible reveal label around ~36 characters (while setting `.label(full_label)` for assistive technology) and constrain action button width within the dialog card.
 - Update `crates/strata-components/src/dialog/action.rs:387-393` to stack footer action buttons full-width vertically when constrained on narrow windows.
 - Add unit tests in `crates/strata-app/src/trash/delete_error/tests.rs` and `crates/strata-components/src/dialog/` asserting `[Reveal, Done, Retry]` order, ~36-char middle ellipsizing, and narrow stacking.
+
+## Resolution
+
+- Fixed delete-failure footer button order in `crates/strata-app/src/error_dialog.rs` so offering both reveal and retry registers `reveal` as `.action_tx("reveal", ...)` and `Done` as `.secondary(...)`, producing `[Reveal, Done, Retry]` with `Retry` primary and focused (matching `main`), while keeping `[Reveal, Close]` and `[Done, Retry]` for the single-action variants.
+- Added `action_accessible_label` and `secondary_accessible_label` on `StrataDialog` (and `ErrorAction::accessible_label`) so `crates/strata-app/src/trash/delete_error.rs` keeps the ~36-character middle-ellipsized visible reveal label while preserving the full untruncated blocker name as the button's accessible name.
+- Replaced `.flex_wrap()` on `StrataDialog`'s footer in `crates/strata-components/src/dialog/action.rs` with width-aware stacking: when multiple footer buttons would exceed the dialog's inner footer width (narrow window or long labels), the footer switches to a vertical `col()` with full-width buttons in document order, and returns to a horizontal right-aligned row when space permits.
+- Added behavioral regression tests in `crates/strata-app/src/error_dialog/tests.rs`, `crates/strata-app/src/trash/delete_error/tests.rs`, and `crates/strata-components/src/dialog/tests.rs`.

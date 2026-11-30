@@ -46,6 +46,7 @@ impl Offer {
 #[derive(Clone)]
 pub(crate) struct ErrorAction {
     label: String,
+    accessible_label: Option<String>,
     run: RunTx,
 }
 
@@ -53,8 +54,14 @@ impl ErrorAction {
     pub(crate) fn new(label: impl Into<String>, run: impl Fn(&mut App, &mut Tx) + 'static) -> Self {
         Self {
             label: label.into(),
+            accessible_label: None,
             run: Rc::new(run),
         }
+    }
+
+    pub(crate) fn accessible_label(mut self, label: impl Into<String>) -> Self {
+        self.accessible_label = Some(label.into());
+        self
     }
 }
 
@@ -274,22 +281,45 @@ fn apply_buttons(built: StrataDialog<App>, error: &Error, labels: &Labels) -> St
             .tone(Tone::Accent)
             .secondary(labels.close.clone(), close)
             .primary_tx(offer.label.clone(), act),
-        Buttons::DeleteFailure { retry, reveal } => {
-            let built = built.icon(error.icon).tone(error.tone);
-            match (retry, reveal) {
-                (Some(retry), Some(reveal)) => built
-                    .action("done", labels.done.clone(), close)
-                    .secondary_tx(reveal.label.clone(), act_delete_reveal)
-                    .primary_tx(retry.label.clone(), act_delete_retry),
-                (Some(retry), None) => built
-                    .secondary(labels.done.clone(), close)
-                    .primary_tx(retry.label.clone(), act_delete_retry),
-                (None, Some(reveal)) => built
-                    .secondary_tx(reveal.label.clone(), act_delete_reveal)
-                    .primary(labels.close.clone(), close),
-                (None, None) => built.primary(labels.close.clone(), close),
+        Buttons::DeleteFailure { retry, reveal } => apply_delete_failure_buttons(
+            built.icon(error.icon).tone(error.tone),
+            retry,
+            reveal,
+            labels,
+        ),
+    }
+}
+
+fn apply_delete_failure_buttons(
+    built: StrataDialog<App>,
+    retry: &Option<ErrorAction>,
+    reveal: &Option<ErrorAction>,
+    labels: &Labels,
+) -> StrataDialog<App> {
+    match (retry, reveal) {
+        (Some(retry), Some(reveal)) => {
+            let built = built
+                .action_tx("reveal", reveal.label.clone(), act_delete_reveal)
+                .secondary(labels.done.clone(), close)
+                .primary_tx(retry.label.clone(), act_delete_retry);
+            match &reveal.accessible_label {
+                Some(a11y) => built.action_accessible_label("reveal", a11y.clone()),
+                None => built,
             }
         }
+        (Some(retry), None) => built
+            .secondary(labels.done.clone(), close)
+            .primary_tx(retry.label.clone(), act_delete_retry),
+        (None, Some(reveal)) => {
+            let built = built
+                .secondary_tx(reveal.label.clone(), act_delete_reveal)
+                .primary(labels.close.clone(), close);
+            match &reveal.accessible_label {
+                Some(a11y) => built.secondary_accessible_label(a11y.clone()),
+                None => built,
+            }
+        }
+        (None, None) => built.primary(labels.close.clone(), close),
     }
 }
 
