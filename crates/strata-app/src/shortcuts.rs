@@ -20,6 +20,7 @@ mod tenxer;
 
 pub(crate) use contents::CUSTOM_ACTION;
 use contents::{ChooserRequest, ChooserScope, Mode};
+pub(crate) use data::chord as binding_chord;
 pub(crate) use sections::command_sections;
 
 /// The reference's key: its dialog is `shortcuts-dialog`, its search field `shortcuts-search`.
