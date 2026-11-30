@@ -315,12 +315,19 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     };
     let now = tx.clock();
     let frame = media.stream.receive(session, events, now);
+    let promoted = media.family == Some(Family::Audio) && media.stream.has_video();
+    if promoted {
+        media.promote_to_video(later.clone(), tx);
+    }
     media.show(frame, now);
     if media.stream.error() == Some(strata_core::file_activity::HELD_FOR_OPERATION) {
         let entry = media.entry.clone();
         if super::load::handle_held_for_operation(app, &entry, tx) {
             return true;
         }
+    }
+    if promoted {
+        refresh_listing(app);
     }
     let Some(media) = shown(app, viewer) else {
         return true;
@@ -353,6 +360,9 @@ fn audio_detailed(app: &mut App, viewer: u64, update: audio_details::Update, tx:
     let Some(media) = shown(app, viewer) else {
         return false;
     };
+    if media.family != Some(Family::Audio) {
+        return false;
+    }
     match update {
         audio_details::Update::Tags(tags) => media.state.set_tags(tags),
         audio_details::Update::Cover(art) => {
@@ -485,6 +495,30 @@ impl MediaViewer {
             .clamp(spectrum_bars::MIN_BARS, spectrum_bars::MAX_BARS);
         let levels = feed.analyze(bands);
         self.state.feed_bands(levels);
+    }
+
+    fn promote_to_video(&mut self, later: Later<App>, tx: &mut Tx) {
+        self.family = Some(Family::Video);
+        self.audio_details = None;
+        self.spectrum = None;
+        self.stream.promote_to_video();
+        self.state.promote_to_video();
+        if let Some((board, complete)) = storyboard::cached(&self.entry) {
+            self.state.set_storyboard(Some(board));
+            self.storyboard_done = complete;
+        }
+        self.details = Some(details::load(
+            &self.entry,
+            self.stream.source(),
+            details::Inlet {
+                later,
+                viewer: self.id,
+                deliver: detailed,
+            },
+        ));
+        if tx.focused() == Some(MEDIA_KEY) {
+            tx.focus_when_shown(format!("{MEDIA_KEY}-frame"), true);
+        }
     }
 
     fn show(&mut self, frame: Option<stream::Shown>, now: f64) {

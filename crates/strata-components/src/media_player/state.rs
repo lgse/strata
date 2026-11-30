@@ -82,6 +82,7 @@ pub(crate) type Bubble<'a> = (Option<(u32, &'a Pixels)>, Duration, Option<&'a Ch
 /// What the built view shows that the state can move: a change commits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
+    kind: MediaKind,
     elapsed: u64,
     target: bool,
     value: u64,
@@ -274,6 +275,27 @@ impl MediaState {
         self.clip.position = position;
         self.clip.has_previous = has_previous;
         self.clip.has_next = has_next;
+    }
+
+    /// Switches an audio-classified clip to the video layout without resetting playback.
+    pub fn promote_to_video(&mut self) {
+        if self.clip.kind != MediaKind::Audio {
+            return;
+        }
+        self.clip.kind = MediaKind::Video;
+        self.art = None;
+        self.disc_offset = DISC_TUCKED;
+        self.tags = AudioTags::default();
+        self.spectrum = Spectrum::default();
+        self.plan = Plan::default();
+        self.details = Details::Loading;
+        self.stand_in = StandIn::Shown;
+        self.live.stand_in.set(1.0);
+        self.asked_storyboard = false;
+        self.decode_loaded = None;
+        self.viewport
+            .set_default_mode(viewport_mode(MediaKind::Video));
+        self.place();
     }
 
     pub fn clip(&self) -> &Clip {
@@ -985,6 +1007,7 @@ impl MediaState {
 
     fn shown(&self) -> Shown {
         Shown {
+            kind: self.clip.kind,
             elapsed: self.shown_time().as_secs(),
             target: self.pointer_time().is_some(),
             value: self.position.as_secs(),

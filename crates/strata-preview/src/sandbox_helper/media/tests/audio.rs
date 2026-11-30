@@ -356,3 +356,87 @@ fn assert_unsuitable_inputs_are_rejected(directory: &Path, output: &Path) {
     tone(&audio, 440, "6", &[]);
     assert!(run_storyboard(&audio, output, 128).is_err());
 }
+
+#[test]
+fn audio_typed_ogg_with_real_video_decodes_frames_while_embedded_cover_art_stays_audio_only() {
+    let directory = tempfile::tempdir().expect("ogg fixtures");
+
+    // Real video + audio inside an audio-typed `.ogg` container survives `audio_only = true`.
+    let ogg_video = directory.path().join("theora.ogg");
+    success(
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=15:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:v",
+                "libtheora",
+                "-c:a",
+                "libvorbis",
+                "-f",
+                "ogg",
+            ])
+            .arg(&ogg_video),
+    );
+    let (header, mut reader) = header_of(&ogg_video, true);
+    assert_eq!(
+        (header.width, header.height, header.audio),
+        (64, 48, true),
+        "Ogg Theora real video stream must report video dimensions under audio_only"
+    );
+    let Packet::Frame(frame) = Decoder::new(header).read(&mut reader).expect("first frame") else {
+        panic!("expected a decoded video frame");
+    };
+    assert_eq!(frame.pixels.len(), 64 * 48 * 4);
+    assert!(cover(&ogg_video, 800).expect("no attached pic").is_empty());
+
+    // Embedded METADATA_BLOCK_PICTURE album art inside `.ogg` stays audio-only under `audio_only = true`.
+    let art = directory.path().join("cover.png");
+    still_image(&art, "blue", "64x48");
+    let png = std::fs::read(&art).expect("cover png");
+    let mime = b"image/png";
+    let mut picture = Vec::new();
+    picture.extend_from_slice(&3_u32.to_be_bytes());
+    picture.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+    picture.extend_from_slice(mime);
+    picture.extend_from_slice(&0_u32.to_be_bytes());
+    for field in [64_u32, 48, 24, 0, png.len() as u32] {
+        picture.extend_from_slice(&field.to_be_bytes());
+    }
+    picture.extend_from_slice(&png);
+    let ogg_art = directory.path().join("album.ogg");
+    success(
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libvorbis",
+                "-metadata:s:a:0",
+            ])
+            .arg(format!(
+                "METADATA_BLOCK_PICTURE={}",
+                glib::base64_encode(&picture)
+            ))
+            .args(["-f", "ogg"])
+            .arg(&ogg_art),
+    );
+    assert_artwork_is_not_decoded(&ogg_art);
+    assert_eq!(
+        crate::sandbox::png_dimensions(&cover(&ogg_art, 800).expect("ogg cover")),
+        Some((64, 48))
+    );
+}

@@ -25,6 +25,7 @@ mod held_operation;
 mod media;
 mod media_audio_sync;
 mod media_handoff;
+mod media_promotion;
 mod media_tenxer;
 mod model;
 mod pdf;
