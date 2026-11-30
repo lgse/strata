@@ -1118,7 +1118,7 @@ impl Op {
             transfer,
             bytes: transfer.then(|| labels.bytes.clone()),
             subtitle,
-            cancel_enabled: self.running(),
+            cancel_enabled: self.running() && self.spec.cancellable,
             cancel_words: if self.running() {
                 words.cancel.clone()
             } else {

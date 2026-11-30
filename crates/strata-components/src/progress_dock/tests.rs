@@ -825,3 +825,35 @@ fn notice_card_pauses_on_focus_and_emits_action_or_dismissed() {
         vec![DockIntent::Action(7), DockIntent::Dismissed(8)]
     );
 }
+
+#[test]
+fn non_cancellable_op_disables_cancel_in_shown_and_refuses_cancel() {
+    let mut dock = Dock::new();
+    let mut tx = Tx::default();
+    let mut spec = OpSpec::new(
+        IconName::Shredder,
+        "Formatting drive",
+        "Do not unplug until formatting finishes.",
+    );
+    spec.cancellable = false;
+    spec.destination = Some("Drive: USB (/dev/sdb1)".into());
+    dock.start(9, spec, &mut tx);
+    let op = dock.op(9).expect("running format op");
+    assert!(!op.shown.cancel_enabled);
+    assert!(!dock.cancel(9, &mut tx));
+    assert!(dock.op(9).expect("still running").running());
+
+    assert!(dock.complete_with_info(
+        9,
+        "Format complete",
+        "The drive was formatted successfully.",
+        &mut tx
+    ));
+    let op = dock.op(9).expect("completed op");
+    assert_eq!(op.shown.title, "Format complete");
+    assert_eq!(op.shown.info, "The drive was formatted successfully.");
+    assert_eq!(
+        op.spec.destination.as_deref(),
+        Some("Drive: USB (/dev/sdb1)")
+    );
+}
