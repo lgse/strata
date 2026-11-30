@@ -6,7 +6,7 @@ pub(crate) mod floating;
 pub(crate) mod geometry;
 pub(crate) mod image_conversion;
 mod keys;
-pub(crate) use keys::{declines_key, refuse_key};
+pub(crate) use keys::{declines_key, handoff_in_view, refuse_key};
 pub(crate) mod options;
 mod select;
 pub(crate) mod source;

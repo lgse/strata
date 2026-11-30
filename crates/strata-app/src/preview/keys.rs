@@ -408,6 +408,14 @@ fn leave_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+pub(super) fn find_keys_for(tenxer: bool, text_focused: bool) -> fn(&KeyEvent) -> bool {
+    if tenxer && text_focused {
+        tenxer_find_key_in_text
+    } else {
+        find_keys_in(tenxer)
+    }
+}
+
 pub(super) fn find_keys_in(tenxer: bool) -> fn(&KeyEvent) -> bool {
     match tenxer {
         false => default_find_key,
@@ -421,4 +429,8 @@ fn default_find_key(ev: &KeyEvent) -> bool {
 
 fn tenxer_find_key(ev: &KeyEvent) -> bool {
     crate::commands::read_pressed_logically(ev).is(FIND_IN_PREVIEW.in_map(Map::Tenxer))
+}
+
+fn tenxer_find_key_in_text(ev: &KeyEvent) -> bool {
+    (ev.mods.ctrl || ev.mods.cmd || ev.mods.alt) && tenxer_find_key(ev)
 }

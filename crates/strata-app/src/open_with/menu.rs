@@ -337,7 +337,7 @@ fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
         );
         return;
     }
-    resolve_and_open(app, entries, tx, None);
+    resolve_and_open(app, entries, None, tx, None);
 }
 
 fn open_folder_menu(app: &mut App, depth: usize) {
@@ -370,6 +370,25 @@ fn open_folder_menu(app: &mut App, depth: usize) {
 pub(crate) type RefusalReport = Rc<dyn Fn(&mut App, &str, &mut Tx)>;
 
 pub(crate) fn open_targets(app: &mut App, tx: &mut Tx, report: Option<RefusalReport>) -> bool {
+    open_targets_with_focus(app, None, tx, report)
+}
+
+/// Like [`open_targets`], guarding against focus leaving the listing view after an in-transaction handoff.
+pub(crate) fn open_targets_in_view(
+    app: &mut App,
+    tx: &mut Tx,
+    report: Option<RefusalReport>,
+) -> bool {
+    let view = shell::view_focus(app);
+    open_targets_with_focus(app, view, tx, report)
+}
+
+fn open_targets_with_focus(
+    app: &mut App,
+    expected_focus: Option<&str>,
+    tx: &mut Tx,
+    report: Option<RefusalReport>,
+) -> bool {
     let entries = focus_entries(app);
     if entries.is_empty() {
         if let Some(report) = report {
@@ -377,13 +396,14 @@ pub(crate) fn open_targets(app: &mut App, tx: &mut Tx, report: Option<RefusalRep
         }
         return false;
     }
-    resolve_and_open(app, entries, tx, report);
+    resolve_and_open(app, entries, expected_focus, tx, report);
     true
 }
 
 fn resolve_and_open(
     app: &mut App,
     entries: Vec<FileEntry>,
+    expected_focus: Option<&str>,
     tx: &mut Tx,
     report: Option<RefusalReport>,
 ) {
@@ -396,7 +416,9 @@ fn resolve_and_open(
     }
     let files: Vec<gio::File> = locations.iter().map(gio_file_for_location).collect();
     let folder = app.browser.active_location();
-    let focus = tx.focused().map(str::to_owned);
+    let focus = expected_focus
+        .map(str::to_owned)
+        .or_else(|| tx.focused().map(str::to_owned));
     let expected = app.open_with.bump_target_generation();
     let generation: Rc<Cell<u64>> = app.open_with.target_generation.clone();
     let later = app.open_with.later.clone();

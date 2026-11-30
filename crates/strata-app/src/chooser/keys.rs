@@ -208,6 +208,48 @@ pub(crate) fn refuse_key(
     Some(Outcome::Ran)
 }
 
+/// Applies chooser-specific refusals and save-mode actions when handing a key from preview to view.
+pub(crate) fn handoff_in_view(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if !app.chooser.is_active() {
+        return None;
+    }
+    if let Some(reason) = refusal_reason(press, app.chooser.allows_multiple(), true) {
+        crate::tenxer::show_flash(app, tr(reason), tx);
+        return Some(Outcome::Ran);
+    }
+    if is_save_chooser(app) && press.is(ENTER) {
+        accept::accept(app, tx);
+        return Some(Outcome::Ran);
+    }
+    if is_save_file_chooser(app) && press.is(RENAME.in_map(Map::Tenxer)) {
+        return Some(edit_name(
+            app,
+            &Call {
+                on: crate::commands::On::Focus,
+                press: Some(press),
+                event: None,
+            },
+            tx,
+        ));
+    }
+    None
+}
+
+fn is_save_chooser(app: &App) -> bool {
+    app.chooser.active.as_ref().is_some_and(|active| {
+        matches!(
+            active.request.kind,
+            ChooserKind::SaveFile { .. } | ChooserKind::SaveFiles { .. }
+        )
+    })
+}
+
+fn is_save_file_chooser(app: &App) -> bool {
+    app.chooser.active.as_ref().is_some_and(|active| {
+        active.has_name && matches!(active.request.kind, ChooserKind::SaveFile { .. })
+    })
+}
+
 fn is_chooser_outside_text(app: &App, at: &Situation) -> bool {
     app.chooser.is_active() && !at.text()
 }

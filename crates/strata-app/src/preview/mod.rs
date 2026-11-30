@@ -167,6 +167,113 @@ impl Preview {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn find_query_for_test(app: &App) -> &str {
+    app.preview.drawer.find_query()
+}
+
+#[cfg(test)]
+pub(crate) fn is_find_focused_for_test(app: &App) -> bool {
+    app.preview.drawer.is_find_focused()
+}
+
+#[cfg(test)]
+pub(crate) fn show_image_for_test(app: &mut App, png: Vec<u8>, tx: &mut Tx) {
+    let (_, _, entry) = app.browser.focused_item().expect("selected image");
+    app.preview.current = Some(entry.clone());
+    app.preview.current_depth = Some(0);
+    app.preview.enabled = true;
+    app.preview.drawer.open(&app.look, tx);
+    load::render_ready(
+        app,
+        strata_fs::services::Preview {
+            request_id: strata_fs::services::PreviewRequestId(1),
+            entry,
+            content_type: "image/png".to_owned(),
+            content: strata_fs::services::PreviewContent::Rasterized { png },
+        },
+        tx,
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn show_archive_for_test(app: &mut App, tx: &mut Tx) {
+    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
+    let (_, _, entry) = app.browser.focused_item().expect("selected archive");
+    app.preview.current = Some(entry.clone());
+    app.preview.current_depth = Some(0);
+    app.preview.enabled = true;
+    app.preview.drawer.open(&app.look, tx);
+    load::render_ready(
+        app,
+        strata_fs::services::Preview {
+            request_id: strata_fs::services::PreviewRequestId(2),
+            entry,
+            content_type: "application/zip".to_owned(),
+            content: strata_fs::services::PreviewContent::Archive {
+                tree: ArchivePreviewTree {
+                    root: ArchiveDirectory {
+                        name: String::new(),
+                        children: vec![ArchiveNode::File {
+                            name: "inside.txt".to_owned(),
+                            size: 2,
+                        }],
+                    },
+                    file_count: 1,
+                },
+            },
+        },
+        tx,
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn show_archive_prompt_for_test(app: &mut App, tx: &mut Tx) {
+    let mut prompt = strata_components::viewers::archive::PromptState::default();
+    prompt.focus();
+    app.preview.viewer = Viewer::ArchivePrompt(Box::new(prompt));
+    tx.focus_when_shown(archive::PROMPT_FIELD_KEY, true);
+    arm_focus_handoff(app, tx);
+}
+
+#[cfg(test)]
+pub(crate) fn archive_prompt_text_for_test(app: &App) -> Option<&str> {
+    match &app.preview.viewer {
+        Viewer::ArchivePrompt(prompt) => Some(&prompt.edit.text),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn show_pdf_for_test(app: &mut App, png: &[u8]) {
+    let entry = app.preview.current.clone().expect("a previewed file");
+    app.preview.viewer = pdf::viewer(entry, (png, 0, 5), None);
+}
+
+#[cfg(test)]
+pub(crate) fn pdf_page_input_key_for_test(app: &App) -> Option<String> {
+    match &app.preview.viewer {
+        Viewer::Pdf(pdf) => Some(pdf.state.page_input_key()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn show_message_for_test(app: &mut App, can_open: bool, tx: &mut Tx) {
+    app.preview.viewer = Viewer::Message {
+        title: "No visual preview".to_owned(),
+        detail: None,
+        can_open,
+    };
+    if !can_open {
+        app.preview.content_focus = ContentFocus::Pending;
+        tx.focus_when_shown(viewer::MESSAGE_KEY, true);
+    } else {
+        tx.focus_when_shown("preview-open-external", true);
+    }
+    arm_focus_handoff(app, tx);
+}
+
 pub(crate) fn refresh_header(app: &mut App) {
     if let Some((entry, content_type)) = &app.preview.header_source {
         app.preview.header = load::identity_for(&app.look, entry, content_type.as_deref());
@@ -450,6 +557,8 @@ fn is_drawer_focus_key(key: &str) -> bool {
 fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
     let files_key = shell::view_focus(app).unwrap_or("columns");
     let tenxer = shell::preferences(app).tenxer_mode;
+    let text_focused =
+        app.preview.viewer.is_page_input_focused() || app.preview.viewer.is_prompt_focused();
     let mut drawer =
         PreviewDrawer::new(&app.preview.drawer, |app: &mut App| &mut app.preview.drawer)
             .arrangement(layout::arrangement(app))
@@ -458,7 +567,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             .open_allowed(!app.browser.is_chooser_mode())
             .files_key(files_key)
             .focused(owns_focus(app))
-            .find_keys(keys::find_keys_in(tenxer))
+            .find_keys(keys::find_keys_for(tenxer, text_focused))
             .hosted(&app.preview.viewer, |app: &mut App| &mut app.preview.viewer)
             .on_background_drag(on_background_drag)
             .on_intent(on_intent);
@@ -727,6 +836,38 @@ fn focused_in_document_body(at: &Situation) -> bool {
         || at.focused() == Some(strata_components::preview_drawer::BODY_KEY)
 }
 
+/// Whether the open preview supports in-preview find (code, documents, sheets, and loaded PDFs).
+pub(crate) fn is_searchable(app: &App) -> bool {
+    app.preview.enabled && app.preview.viewer.searchable()
+}
+
+/// Element keys of viewer body surfaces (as opposed to interactive buttons, sliders, or links).
+const BODY_KEYS: &[&str] = &[
+    viewer::CODE_KEY,
+    document::DOCUMENT_KEY,
+    sheet::SHEET_KEY,
+    pdf::PDF_KEY,
+    image::IMAGE_KEY,
+    "preview-image-picture",
+    model::MODEL_KEY,
+    "preview-model-picture",
+    route::ROUTE_KEY,
+    "preview-route-picture",
+    media::MEDIA_KEY,
+    "preview-media-frame",
+    archive::ARCHIVE_KEY,
+    viewer::MESSAGE_KEY,
+    strata_components::preview_drawer::BODY_KEY,
+    "preview-loading",
+    "preview-awaiting",
+];
+
+/// Whether keyboard focus is on an interactive preview control (button, slider, link, divider)
+/// rather than a viewer's main body surface.
+pub(crate) fn is_control_focus(at: &Situation) -> bool {
+    at.focused().is_some_and(|key| !BODY_KEYS.contains(&key))
+}
+
 /// Whether the open preview is showing a media player (whose own transport owns `J`/`K`).
 pub(crate) fn is_media_preview(app: &App) -> bool {
     app.preview.enabled && matches!(app.preview.viewer, Viewer::Media(_))
@@ -863,6 +1004,16 @@ pub(crate) fn dismiss_text_menu(
 pub(crate) fn return_to_files(app: &mut App) {
     clear_focus_handoff(app);
     app.preview.drawer.focus_files();
+}
+
+/// Immediately focuses the listing view while keeping the preview drawer open.
+pub(crate) fn return_to_files_now(app: &mut App, tx: &mut Tx) {
+    clear_focus_handoff(app);
+    app.preview.content_focus = ContentFocus::None;
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+    tx.wake_after(std::time::Duration::ZERO);
 }
 
 pub(crate) fn toggle_entry(

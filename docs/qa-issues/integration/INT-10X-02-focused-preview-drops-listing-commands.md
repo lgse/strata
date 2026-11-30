@@ -1,7 +1,7 @@
 ---
 id: INT-10X-02
 title: "Listing commands from a focused preview are dropped instead of handing keys back to the file list"
-status: open
+status: fixed
 severity: P1
 area: integration
 source_pass: pass1
@@ -53,3 +53,13 @@ When a preview drawer owns keyboard focus in 10xer mode, pressing file-listing c
 - When a listing command is matched while focused in a non-text-input preview surface, call `preview::return_to_files(app)` (leaving the preview drawer open), focus `shell::view_focus(app)`, and dispatch into `listing_keys(app, press, tx)`.
 - Preserve preview text-entry isolation: never hand off keys while Preview Find, archive password prompt, or PDF page-number input has focus, and preserve `Enter` on focused preview controls/buttons.
 - Add offscreen tests covering `d`, `y`, `r`, `f`, `s`, `,`, `;`, `O`, `.`, and `/` from focused code/document, image, archive, and media previews.
+
+## Resolution
+
+Ported `main`'s `passes_through_preview` and `reaches_listing` handoff logic into `crates/strata-app/src/tenxer/preview_keys.rs`:
+
+- Listing commands (verbs, prompts, chords, sort/actions, hidden toggle, navigation, and `Enter` on preview bodies) now return keyboard focus immediately to the listing view via `preview::return_to_files_now` while keeping the preview drawer open, and execute via `listing_keys` / `commands::run` (respecting active keymap overrides and chooser refusals).
+- `/` hands off to listing `find ›` whenever `!preview::is_searchable(app)` while keeping Preview Find on searchable previews; `g` hands off to listing `Go` whenever `!preview::has_top(app)` or focus is on a preview control while keeping `PreviewTop` on scrollable document/archive bodies.
+- Preserved preview text-input isolation (Preview Find, archive password prompt, and PDF page-number input, including guarding `/` from opening Preview Find while a viewer text input is focused) and preserved `Enter` on focused preview controls/buttons.
+- Updated `open_with::open_targets_in_view` so `O` handed off from a focused preview guards against leaving the listing view rather than the pre-handoff preview focus.
+- Added offscreen behavioral tests in `crates/strata-app/src/tenxer/preview_keys/tests.rs`.
