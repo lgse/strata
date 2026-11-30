@@ -219,9 +219,20 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
     for (k, m) in [
         (Key::Text("a".into()), Mods::default()),
         (Key::Text("A".into()), shift()),
+        (Key::Text(" ".into()), Mods::default()),
+        (Key::Text(" ".into()), ctrl()),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                shift: true,
+                ..ctrl()
+            },
+        ),
         (Key::Command('a'), ctrl()),
         (Key::Command('c'), ctrl()),
+        (Key::Command('v'), ctrl()),
         (Key::Command('x'), ctrl()),
+        (Key::Command('y'), ctrl()),
         (
             Key::Command('z'),
             Mods {
@@ -229,6 +240,7 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
                 ..ctrl()
             },
         ),
+        (Key::Insert, shift()),
         (Key::Left, ctrl()),
         (Key::Backspace, ctrl()),
         (Key::Delete, Mods::default()),
@@ -238,10 +250,22 @@ fn the_search_field_keeps_its_editing_keys_and_takes_the_rest() {
     }
     for (k, m) in [
         (Key::Command(','), ctrl()),
-        (Key::Command('v'), ctrl()),
         (Key::Command('1'), ctrl()),
         (Key::Command('k'), ctrl()),
-        (Key::Text(" ".into()), ctrl()),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                alt: true,
+                ..ctrl()
+            },
+        ),
+        (
+            Key::Text(" ".into()),
+            Mods {
+                logo: true,
+                ..Mods::default()
+            },
+        ),
         (
             Key::Left,
             Mods {
@@ -474,8 +498,10 @@ fn super_with_a_letter_is_taken() {
 struct ScrollHost {
     reference: ReferenceState,
     data: ShortcutData,
+    keys: ReferenceKeys,
     look: Look,
     views: Cell<usize>,
+    passed_keys: Vec<KeyEvent>,
 }
 
 fn long_data() -> ShortcutData {
@@ -513,19 +539,26 @@ fn scroll_host_view(s: &ScrollHost, _cx: &mut Cx<ScrollHost>) -> El {
         |s: &mut ScrollHost| &mut s.reference,
         |s: &ScrollHost| &s.data,
     )
+    .keys(s.keys.clone())
     .reduced_motion(true)
     .build(s, &s.look, &mut layer);
     rune_kit::root(col().size(1200.0, 800.0), layer)
 }
 
 fn mounted_reference() -> Runtime<ScrollHost> {
+    mounted_reference_with_keys(ReferenceKeys::default())
+}
+
+fn mounted_reference_with_keys(keys: ReferenceKeys) -> Runtime<ScrollHost> {
     let mut reference = ReferenceState::new();
     reference.open();
     let state = ScrollHost {
         reference,
         data: long_data(),
+        keys,
         look: Look::fallback(false),
         views: Cell::new(0),
+        passed_keys: Vec::new(),
     };
     let mut rt = Runtime::new(
         state,
@@ -662,5 +695,145 @@ fn scroll_keys_pass_rune_live_only_check_and_category_change_resets_scroll() {
         rt.state.reference.scroll_offset(),
         0.0,
         "switching category resets scroll offset to top"
+    );
+}
+
+#[test]
+fn ctrl_v_and_shift_insert_paste_clipboard_into_reference_search() {
+    let mut rt = mounted_reference();
+    rt.on_key = Some(|s, ev, _| {
+        s.passed_keys.push(ev.clone());
+        false
+    });
+    let board = rune::clipboard::memory();
+    board.set_text("pasted_text");
+    rt.use_clipboard(&board);
+
+    rt.key(key(Key::Command('v'), ctrl()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.query(),
+        "pasted_text",
+        "Ctrl+V must paste clipboard text into the reference search field"
+    );
+
+    board.set_text(" more");
+    rt.key(key(Key::Insert, shift()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.query(),
+        "pasted_text more",
+        "Shift+Insert must paste clipboard text into the reference search field"
+    );
+    assert!(
+        rt.state.passed_keys.is_empty(),
+        "paste chords consumed by the search field must not leak to the host: {:?}",
+        rt.state.passed_keys
+    );
+}
+
+#[test]
+fn ctrl_space_passes_through_reference_search_without_inserting_space() {
+    let mut rt = mounted_reference();
+    rt.state.reference.set_query("copy");
+    rt.frame(1.0 / 60.0);
+    rt.on_key = Some(|s, ev, _| {
+        s.passed_keys.push(ev.clone());
+        false
+    });
+
+    rt.key(key(Key::Text(" ".into()), ctrl()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .passed_keys
+            .iter()
+            .any(|ev| matches!(&ev.key, Key::Text(t) if t == " ") && ev.mods.ctrl && !ev.mods.alt),
+        "Ctrl+Space must not be swallowed by the search field key handler"
+    );
+    assert_eq!(
+        rt.state.reference.query(),
+        "copy",
+        "Ctrl+Space must not insert a literal space into the search query"
+    );
+    assert!(rt.state.reference.is_open());
+}
+
+#[test]
+fn composing_in_search_yields_escape_tilde_and_scroll_until_composition_ends() {
+    let mut rt = mounted_reference_with_keys(ReferenceKeys::tenxer());
+    rt.check_live_only(false);
+
+    rt.ime(rune::Ime::Preedit("か".into(), None, Vec::new()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "IME preedit activates composition in the search field"
+    );
+
+    // All 80 rows are visible here, so Down would scroll if composition did not yield.
+    rt.key(key(Key::Down, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.reference.scroll_offset(),
+        0.0,
+        "Down during IME composition must not scroll the results list"
+    );
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "Down leaves composition active"
+    );
+
+    rt.key(key(Key::Escape, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.is_open(),
+        "Escape during IME composition must not close the reference"
+    );
+    assert!(
+        rt.state.reference.search.is_composing(),
+        "Escape leaves composition active until the IME cancels it"
+    );
+
+    rt.key(key(Key::Text("~".into()), shift()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.is_open(),
+        "~ during IME composition must not close the reference"
+    );
+
+    rt.ime(rune::Ime::Commit("action".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.search.is_composing(),
+        "committing IME text ends composition"
+    );
+    rt.state.reference.set_query("action");
+    rt.frame(1.0 / 60.0);
+
+    rt.key(key(Key::Down, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.reference.scroll_offset() > 0.0,
+        "Down resumes scrolling the results list once composition ends"
+    );
+
+    rt.key(key(Key::Text("~".into()), shift()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.is_open(),
+        "~ closes the reference again once composition ends"
+    );
+
+    rt.update(|s, _| s.reference.open());
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Escape, Mods::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.state.reference.is_open(),
+        "Escape closes the reference again once composition ends"
     );
 }

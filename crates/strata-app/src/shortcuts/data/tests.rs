@@ -213,3 +213,44 @@ fn the_panel_answers_the_keymaps_keys() {
         Some(Chord::new(ChordKey::Function(1)))
     );
 }
+
+#[test]
+fn tenxer_panel_keys_follow_reference_unbinds_and_rebinds() {
+    library();
+
+    // Default 10xer keymap keeps F1, ~, and the US Shift+` layout fallback.
+    let _defaults = use_keymap(Keymap::defaults());
+    let default_tenxer = panel_keys(true);
+    assert_eq!(
+        default_tenxer.toggle,
+        [
+            Chord::new(ChordKey::Function(1)),
+            Chord::new(ChordKey::Char('~')),
+            strata_components::footer::reference::tilde(),
+        ]
+    );
+    drop(_defaults);
+
+    // Unbinding ~ in 10xer mode removes both ~ and its Shift+` fallback.
+    let no_tilde = Keymap::defaults().with(Map::Tenxer, REFERENCE, vec![Binding::plain(Key::F1)]);
+    let _no_tilde = use_keymap(no_tilde);
+    assert_eq!(panel_keys(true).toggle, [Chord::new(ChordKey::Function(1))]);
+    drop(_no_tilde);
+
+    // Unbinding REFERENCE completely leaves no hardcoded F1 or ~ toggle.
+    let unbound = Keymap::defaults().with(Map::Tenxer, REFERENCE, vec![]);
+    let _unbound = use_keymap(unbound);
+    assert!(panel_keys(true).toggle.is_empty());
+    drop(_unbound);
+
+    // Rebinding REFERENCE in 10xer mode carries only the rebound chord.
+    let rebound =
+        Keymap::defaults().with(Map::Tenxer, REFERENCE, vec![Binding::ctrl_shift(Key::h)]);
+    let _rebound = use_keymap(rebound);
+    assert_eq!(
+        panel_keys(true).toggle,
+        [Chord::new(ChordKey::Char('h'))
+            .with(ChordMod::Ctrl)
+            .with(ChordMod::Shift)]
+    );
+}
