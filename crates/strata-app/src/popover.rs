@@ -78,22 +78,24 @@ impl Plain {
         frame
             .layer
             .push(scrim(self.key, listing, viewports, closes));
-        let (close, stops, own_arrows, kind) = (self.close, self.stops, self.own_arrows, self.kind);
+        let (surface_key, close, stops, own_arrows, kind) =
+            (self.key, self.close, self.stops, self.own_arrows, self.kind);
         let role = match kind {
             Kind::Dialog => "dialog",
             Kind::Menu => "menu",
         };
         let scroll = scroll_bar(
             kit,
-            &format!("{}-scroll-area", self.key),
+            &format!("{surface_key}-scroll-area"),
             "scroll",
             popover::fit_scroll(body),
         )
         .w_full()
         .shrink()
-        .min_h(0.0);
+        .min_h(0.0)
+        .clip_rounded(kit.radius.lg);
         let mut frame_body = col()
-            .key(self.key)
+            .key(surface_key)
             .role(role)
             .label(self.label)
             .min_h(0.0)
@@ -102,8 +104,27 @@ impl Plain {
             .focus_return(self.anchor.clone())
             .on_key(
                 move |app: &mut App, event: &KeyEvent, tx: &mut Tx| match kind {
-                    Kind::Dialog => keyed(app, event, tx, (close, &stops, own_arrows)),
-                    Kind::Menu => menu_keyed(app, event, tx, (close, &stops)),
+                    Kind::Dialog => keyed(
+                        app,
+                        event,
+                        tx,
+                        DialogKeys {
+                            surface: surface_key,
+                            close,
+                            stops: &stops,
+                            own_arrows,
+                        },
+                    ),
+                    Kind::Menu => menu_keyed(
+                        app,
+                        event,
+                        tx,
+                        MenuKeys {
+                            surface: surface_key,
+                            close,
+                            stops: &stops,
+                        },
+                    ),
                 },
             )
             .preserve_focus_on_press(true)
@@ -194,22 +215,32 @@ pub(crate) fn focus_left(tx: &Tx, anchor: &str, stops: &[&str], child: &[&str]) 
     })
 }
 
-fn keyed(
-    app: &mut App,
-    event: &KeyEvent,
-    tx: &mut Tx,
-    (close, stops, own_arrows): (fn(&mut App), &[&'static str], &[&'static str]),
-) -> bool {
+struct DialogKeys<'a> {
+    surface: &'static str,
+    close: fn(&mut App),
+    stops: &'a [&'static str],
+    own_arrows: &'static [&'static str],
+}
+
+struct MenuKeys<'a> {
+    surface: &'static str,
+    close: fn(&mut App),
+    stops: &'a [&'static str],
+}
+
+fn keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: DialogKeys<'_>) -> bool {
     let at_ctx = Situation::of(app, tx);
     let press = commands::read(app, event, &at_ctx, tx).untyped();
     if press.is(ESCAPE_ANY) {
-        close(app);
+        (keys.close)(app);
         return true;
     }
-    let Some(next) = dialog_next_stop(&press, tx.focused(), stops, own_arrows) else {
+    let Some(next) = dialog_next_stop(&press, tx.focused(), keys.stops, keys.own_arrows) else {
         return false;
     };
-    tx.focus(stops[next], true);
+    let target = keys.stops[next];
+    tx.focus(target, true);
+    tx.scroll_into_view_in(keys.surface, target);
     true
 }
 
@@ -258,34 +289,31 @@ fn clamp_arrow_stop(press: &KeyPress, at: usize, last: usize) -> Option<usize> {
     }
 }
 
-fn menu_keyed(
-    app: &mut App,
-    event: &KeyEvent,
-    tx: &mut Tx,
-    (close, stops): (fn(&mut App), &[&'static str]),
-) -> bool {
+fn menu_keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: MenuKeys<'_>) -> bool {
     let at_ctx = Situation::of(app, tx);
     let press = commands::read(app, event, &at_ctx, tx).untyped();
     if press.is(ESCAPE_ANY) {
-        close(app);
+        (keys.close)(app);
         return true;
     }
     let Some(step) = menu_step(&press) else {
         return false;
     };
-    let Some(last) = stops.len().checked_sub(1) else {
+    let Some(last) = keys.stops.len().checked_sub(1) else {
         return true;
     };
     let at = tx
         .focused()
-        .and_then(|focused| stops.iter().position(|stop| *stop == focused));
+        .and_then(|focused| keys.stops.iter().position(|stop| *stop == focused));
     let next = match step {
         MenuStep::First => 0,
         MenuStep::Last => last,
         MenuStep::Next => wrap_stop(at, last, false),
         MenuStep::Back => wrap_stop(at, last, true),
     };
-    tx.focus(stops[next], true);
+    let target = keys.stops[next];
+    tx.focus(target, true);
+    tx.scroll_into_view_in(keys.surface, target);
     true
 }
 
