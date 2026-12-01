@@ -651,11 +651,20 @@ impl<S: 'static> Collection<S> {
                 }
             })
             .on_layout_tx(move |s: &mut S, r, tx| route::on_layout(&layout_cfg, s, r, tx));
-        let viewport = match cfg.on_wheel.clone() {
-            Some(f) => viewport.on_wheel(move |s: &mut S, e, tx| f(s, e, tx)),
-            None => viewport,
-        }
-        .child(rows);
+        let wheel_cfg = cfg.clone();
+        let viewport = viewport
+            .on_wheel(move |s: &mut S, e, tx| {
+                if let Some(f) = &wheel_cfg.on_wheel
+                    && f(s, e, tx)
+                {
+                    return true;
+                }
+                if (wheel_cfg.get_mut)(s).1.suppress_hover() {
+                    tx.invalidate_memos_by_prefix(&*wheel_cfg.key);
+                }
+                false
+            })
+            .child(rows);
 
         let drag_cfg = cfg.clone();
         let secondary_cfg = cfg.clone();

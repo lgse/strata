@@ -239,10 +239,11 @@ pub(super) fn details_of<S>(shared: &Shared<S>, s: &S, rcx: &RowCx<'_>) -> Optio
     f(s, rcx).map(|d| d.to_string())
 }
 
-/// The hover tooltip text for a tile, none while it renames, drags, or anchors a folder peek.
+/// The hover tooltip text for a tile, none while hover is suppressed or while it renames, drags, or anchors a folder peek.
 fn tile_help<S>(shared: &Shared<S>, b: &Built, s: &S, rcx: &RowCx<'_>) -> Option<String> {
     let shown_name = rcx.entry.shown_name();
-    if rcx.state.renaming
+    if !rcx.hover_live
+        || rcx.state.renaming
         || rcx.state.marks.peek_anchor
         || rcx.state.marks.dragging
         || shown_name.is_empty()

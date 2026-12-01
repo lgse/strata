@@ -99,7 +99,8 @@ fn with_detail(label: El, detail: Option<&str>, look: &Look) -> El {
 }
 
 fn shows_tooltip(rcx: &RowCx<'_>) -> bool {
-    !rcx.state.renaming
+    rcx.hover_live
+        && !rcx.state.renaming
         && !rcx.state.marks.dragging
         && !rcx.state.marks.peek_anchor
         && !rcx.entry.shown_name().is_empty()
@@ -161,10 +162,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), look);
             let mut middle = row().grow(1.0).h_full().min_w(0.0).center_y().child(label);
             let shown = shown_text_in(&p, depth, rcx, (b.show_sizes)(s));
-            let live = shown.is_some()
-                && depth
-                    .and_then(|d| p.state.column(d))
-                    .is_none_or(|c| c.collection.row_hover());
+            let live = shown.is_some() && rcx.hover_live;
             if let Some(t) = &shown {
                 middle = middle.child(chip(look, t, rcx, live));
             }

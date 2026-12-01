@@ -493,9 +493,19 @@ impl ColumnsState {
         }
         self.drop_from(len);
         self.columns.truncate(len);
+        self.suppress_hover();
         let active = self.active.min(len - 1);
         self.set_active_quiet(active);
         self.reveal(look, tx);
+    }
+
+    /// Turns row hover (and entry hover tooltips) off across every open column until the pointer moves.
+    pub(super) fn suppress_hover(&mut self) -> bool {
+        let mut changed = false;
+        for c in &mut self.columns {
+            changed |= c.collection.suppress_hover();
+        }
+        changed
     }
 
     /// Reveals the active column in the strip: called when the preview drawer beside it opens, resumes.
@@ -584,6 +594,7 @@ impl ColumnsState {
             return;
         }
         self.truncate(depth + 1, look, tx);
+        self.suppress_hover();
         self.set_active_quiet(depth);
         let key = keys::column(&self.key, self.columns[depth].serial);
         let source = sources.source(depth);
@@ -912,6 +923,7 @@ impl ColumnsState {
         if (target - current).abs() < 0.5 {
             return (current, false);
         }
+        self.suppress_hover();
         let strip = keys::strip(&self.key);
         if look.animations {
             tx.scroll_to_with(strip, target, 0.0, REVEAL);

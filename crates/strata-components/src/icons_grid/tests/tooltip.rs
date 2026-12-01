@@ -142,3 +142,49 @@ fn icons_tile_without_date_shows_tooltip_only_when_caption_is_truncated() {
         Some(LONG_NAME)
     );
 }
+
+#[test]
+fn icons_tile_suppresses_tooltip_on_keyboard_and_wheel_until_pointer_moves() {
+    let mut rt = runtime(Some("2026-11-12 09:00"));
+    assert_eq!(
+        hover_tile_icon(&mut rt, "row-1").as_deref(),
+        Some("note.txt\n2026-11-12 09:00")
+    );
+
+    rt.update(|s, _| s.coll.keyboard_moved());
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    // Accessible name stays intact while hover tooltips are suppressed.
+    let tree = rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("note.txt")),
+        "tile accessible name must remain intact while hover tooltips are suppressed"
+    );
+
+    assert_eq!(
+        hover_tile_icon(&mut rt, "row-2").as_deref(),
+        Some(format!("{LONG_NAME}\n2026-11-12 09:00")).as_deref()
+    );
+
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.ends_with("row-2/icon"))
+        .expect("row-2 icon")
+        .rect;
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -60.0).at(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5),
+    );
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    assert_eq!(
+        hover_tile_icon(&mut rt, "row-1").as_deref(),
+        Some("note.txt\n2026-11-12 09:00")
+    );
+}

@@ -97,10 +97,19 @@ pub(super) fn dispatch<S: 'static>(
     let (changed, effects, repaint) = cx.finish();
     let moved = before != st.selection.cursor();
     let mode_was = (st.keyboard, st.hover_live);
+    let key_suppresses = from == Source::Key && flow == Flow::Handled;
+    if key_suppresses {
+        st.hover_live = false;
+    }
     let mode = effects.iter().fold(mode_was, |mode, e| match e {
         Effect::KeyboardMode(on) => (*on, !*on),
         _ => mode,
     });
+    let mode = if key_suppresses {
+        (mode.0, false)
+    } else {
+        mode
+    };
     let shows = changed.any()
         || repaint
         || mode != mode_was
@@ -610,6 +619,7 @@ pub(super) fn on_key<S: 'static>(
     if let Some(before) = &cfg.before_keys
         && before(s, event, tx)
     {
+        (cfg.get_mut)(s).1.suppress_hover();
         return KeyTaken::ByHost;
     }
     let keys = tx.clone();

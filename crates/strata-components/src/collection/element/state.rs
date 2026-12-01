@@ -206,7 +206,8 @@ impl CollectionState {
         self.keyboard && self.active && self.focused
     }
 
-    /// Whether rows draw hover now: off after keyboard navigation until the pointer moves.
+    /// Whether rows draw hover and attach entry tooltips now: off after keyboard navigation,
+    /// scrolling, or folder entry until the pointer moves.
     pub fn row_hover(&self) -> bool {
         self.hover_live
     }
@@ -277,6 +278,11 @@ impl CollectionState {
     pub fn keyboard_moved(&mut self) {
         self.keyboard = true;
         self.hover_live = false;
+    }
+
+    /// Suppresses row hover and entry hover tooltips until the pointer next moves over the collection.
+    pub fn suppress_hover(&mut self) -> bool {
+        std::mem::replace(&mut self.hover_live, false)
     }
 
     /// Takes the selection's current state as the one the live status line reads out.
@@ -440,7 +446,8 @@ impl CollectionState {
         self.deferred = None;
         self.origin_press = None;
         self.keyboard = false;
-        self.hover_live = true;
+        // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
+        self.hover_live = false;
         let changed = match position {
             Some(position) if listing == Listing::Loading => {
                 self.pending = Some(position.clone());
