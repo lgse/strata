@@ -898,6 +898,7 @@
   "missing AUR package name": "缺少 AUR 套件名稱",
   "missing package metadata": "缺少套件中繼資料",
   "open": "開啟",
+  "select": "選取",
   "package is not available in the configured repositories": "套件在已設定的儲存庫中無法取得",
   "package repository returned an invalid version": "套件儲存庫回傳了無效的版本",
   "package repository version has no matching stable release": "套件儲存庫版本沒有對應的穩定發佈",

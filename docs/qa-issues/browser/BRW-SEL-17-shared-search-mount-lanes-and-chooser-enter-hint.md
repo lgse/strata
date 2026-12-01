@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-17
 title: "Shared search/filter bugs still present in Rune: walk bypasses mount lanes and chooser Ctrl+K footer says \"open\""
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -56,3 +56,10 @@ Of the four known `main` search/filter bugs audited for `strata-next`, two GTK-s
 1. Pass `is_chooser_mode()` into `palette/search.rs::mode` / `hints()` and show the appropriate chooser verb (e.g., `"select"` / `"show in folder"`, matching the `lgse/strata#2802` decision) when in portal file chooser mode.
 2. Coordinate mount-lane awareness or dead-mount exclusion in `crates/strata-fs/src/services/search/walk.rs` as part of `lgse/strata#1729`.
 3. Add a unit test in `crates/strata-app/src/palette/tests.rs` asserting the chooser footer `Enter` hint text.
+
+## Resolution
+
+- Passed `app.browser.is_chooser_mode()` into `palette::search::mode` and `palette::search::hints` (`crates/strata-app/src/palette/{mod,search,jump}.rs`) so the `Ctrl+K` footer `Enter` hint renders localized `"select"` in portal file chooser mode while keeping `"open"` in normal browser mode, and localized `"select"` across all 13 `data/locales/messages/*.json` catalogs.
+- Routed search directory walks (`crates/strata-fs/src/services/search/{walk,directory,mount_lane}.rs`) through `mount_lanes` (`Class::Interactive`), keeping local walks on a single reused lane admission with zero per-directory overhead while dropping parent lane tickets before entering nested or sibling mounts so stalled mounts are skipped immediately without tripping healthy parents.
+- Isolated remote/FUSE directory slices onto a single lazily-spawned reusable worker bounded by `mount_lanes::STALLED_AFTER` without progress so a newly stalling network mount marks its lane `Stalled`, prevents follow-up worker pile-up, reports `SearchCoverage.unreadable`, and lets the walk continue indexing healthy local folders; also routed symlink target stats through `mount_lanes::Progress::reach` with a stalled-target precheck.
+- Added behavioral regression tests in `crates/strata-app/src/palette/tests.rs` and `crates/strata-fs/src/services/search/tests/mount_lanes.rs`.

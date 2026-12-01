@@ -932,6 +932,7 @@
   "missing AUR package name": "hiányzó AUR-csomagnév",
   "missing package metadata": "hiányzó csomagmetaadatok",
   "open": "megnyitás",
+  "select": "kiválasztás",
   "package is not available in the configured repositories": "a csomag nem érhető el a beállított csomagtárolókban",
   "package repository returned an invalid version": "a csomagtároló érvénytelen verziót adott vissza",
   "package repository version has no matching stable release": "a csomagtároló verziójához nincs egyező stabil kiadás",

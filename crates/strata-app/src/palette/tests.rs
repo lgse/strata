@@ -1436,3 +1436,89 @@ fn ctrl_shift_k_is_blocked_over_open_context_menus_and_opens_after_close() {
         },
     );
 }
+
+#[test]
+fn chooser_ctrl_k_footer_enter_hint_says_select_while_browser_says_open() {
+    crate::test_support::in_own_process(
+        &format!("{MODULE}::chooser_ctrl_k_footer_enter_hint_says_select_while_browser_says_open"),
+        &[],
+        || {
+            use crate::portal::{ChooserKind, ChooserRequest};
+            use crate::startup::{UiThread, load_settings};
+            use strata_components::search_palette::Hint;
+            use strata_core::i18n::tr;
+            use strata_kit::icons::IconName;
+
+            let enter_hint = |host: &Offscreen| -> Hint {
+                host.app()
+                    .palette
+                    .state
+                    .mode()
+                    .expect("palette mode")
+                    .hints
+                    .iter()
+                    .find(|hint| hint.icon == Some(IconName::Enter))
+                    .expect("Enter footer hint")
+                    .clone()
+            };
+
+            let folder = fixture();
+            let mut browser =
+                Offscreen::new(UiThread::claim().expect("UI thread"), load_settings());
+            browser
+                .app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(browser.run_until(PATIENCE, |h| h.app().columns.listed(0)));
+            press(&mut browser, Key::Command('k'), ctrl());
+            assert!(browser.app().palette.state.is_open());
+            assert_eq!(
+                enter_hint(&browser),
+                Hint::icon(IconName::Enter, tr("open"))
+            );
+            drop(browser);
+
+            let ui = UiThread::claim().expect("UI thread");
+            let request = ChooserRequest {
+                token: "palette-chooser-hint-test".into(),
+                title: "Choose".into(),
+                accept_label: "Open".into(),
+                modal: true,
+                parent: None,
+                parent_size_hint: None,
+                initial_directory: folder.path().to_path_buf(),
+                kind: ChooserKind::Open {
+                    multiple: false,
+                    directory: false,
+                },
+                filters: Vec::new(),
+                current_filter: None,
+                choices: Vec::new(),
+            };
+            let app = App::new_chooser(
+                &ui,
+                load_settings(),
+                (
+                    request,
+                    crate::chooser::source::ChooserFileSource::new(None),
+                    None,
+                    Box::new(|_| {}),
+                ),
+            );
+            let mut chooser = Offscreen::from_app(ui, app, (960.0, 640.0));
+            chooser
+                .app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(chooser.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            idle(&mut chooser);
+            assert!(chooser.app().browser().is_chooser_mode());
+            press(&mut chooser, Key::Command('k'), ctrl());
+            assert!(chooser.app().palette.state.is_open());
+            assert_eq!(
+                enter_hint(&chooser),
+                Hint::icon(IconName::Enter, tr("select"))
+            );
+        },
+    );
+}

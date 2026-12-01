@@ -932,6 +932,7 @@
   "missing AUR package name": "AUR 패키지 이름이 없습니다",
   "missing package metadata": "패키지 메타데이터가 없습니다",
   "open": "열기",
+  "select": "선택",
   "package is not available in the configured repositories": "구성된 저장소에 패키지가 없습니다",
   "package repository returned an invalid version": "패키지 저장소가 잘못된 버전을 반환했습니다",
   "package repository version has no matching stable release": "패키지 저장소 버전과 일치하는 안정 릴리스가 없습니다",
