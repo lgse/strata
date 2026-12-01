@@ -1433,6 +1433,8 @@
   "Blank": "Trống",
   "Show password": "Hiển thị mật khẩu",
   "Hide password": "Ẩn mật khẩu",
+  "Show passphrase": "Hiển thị cụm mật khẩu",
+  "Hide passphrase": "Ẩn cụm mật khẩu",
   "Document": "Tài liệu",
   "Sheets": "Trang tính",
   "Table": "Bảng",

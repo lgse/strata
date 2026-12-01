@@ -1433,6 +1433,8 @@
   "Blank": "Vuota",
   "Show password": "Mostra password",
   "Hide password": "Nascondi password",
+  "Show passphrase": "Mostra passphrase",
+  "Hide passphrase": "Nascondi passphrase",
   "Document": "Documento",
   "Sheets": "Fogli",
   "Table": "Tabella",

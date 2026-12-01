@@ -1433,6 +1433,8 @@
   "Blank": "空行",
   "Show password": "顯示密碼",
   "Hide password": "隱藏密碼",
+  "Show passphrase": "顯示通關密語",
+  "Hide passphrase": "隱藏通關密語",
   "Document": "文件",
   "Sheets": "工作表",
   "Table": "表格",

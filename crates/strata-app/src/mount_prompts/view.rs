@@ -101,8 +101,8 @@ fn translated_labels() -> MountLabels {
         forever: tr("Forever"),
         show_password: tr("Show password"),
         hide_password: tr("Hide password"),
-        show_passphrase: tr("Show password"),
-        hide_passphrase: tr("Hide password"),
+        show_passphrase: tr("Show passphrase"),
+        hide_passphrase: tr("Hide passphrase"),
         host_key_title: tr("Verify server identity"),
         host_key_subtitle: tr(
             "Only continue after verifying the SSH host key through a trusted source.",

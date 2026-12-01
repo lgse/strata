@@ -1433,6 +1433,8 @@
   "Blank": "Пустая",
   "Show password": "Показать пароль",
   "Hide password": "Скрыть пароль",
+  "Show passphrase": "Показать парольную фразу",
+  "Hide passphrase": "Скрыть парольную фразу",
   "Document": "Документ",
   "Sheets": "Листы",
   "Table": "Таблица",
