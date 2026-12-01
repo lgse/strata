@@ -6,6 +6,9 @@ use strata_kit::look::Look;
 /// The widest the content draws, in points: Strata's `MAX_CONTENT_WIDTH`.
 pub const MAX_CONTENT_WIDTH: f32 = 1280.0;
 
+/// The largest automatic enlargement for still images, animations, and videos: Strata's `MAX_UPSCALE`.
+pub const MAX_UPSCALE: f32 = 2.0;
+
 /// The narrowest the rows under the content are, in points: Strata's `PANEL_MIN`.
 pub const PANEL_MIN: f32 = 200.0;
 

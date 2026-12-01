@@ -49,12 +49,17 @@ impl Default for ViewportState {
     }
 }
 
+fn normalize_default(mode: Mode) -> Mode {
+    match mode {
+        Mode::Free => Mode::Fit,
+        Mode::FitMax(max) if !max.is_finite() || max <= 0.0 => Mode::Fit,
+        m => m,
+    }
+}
+
 impl ViewportState {
     pub fn new(default_mode: Mode) -> ViewportState {
-        let default_mode = match default_mode {
-            Mode::Free => Mode::Fit,
-            m => m,
-        };
+        let default_mode = normalize_default(default_mode);
         let steps = default_steps();
         ViewportState {
             default_mode,
@@ -185,10 +190,7 @@ impl ViewportState {
     }
 
     pub fn set_default_mode(&mut self, default_mode: Mode) -> Option<ZoomReport> {
-        self.default_mode = match default_mode {
-            Mode::Free => Mode::Fit,
-            m => m,
-        };
+        self.default_mode = normalize_default(default_mode);
         self.reset()
     }
 

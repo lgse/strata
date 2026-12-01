@@ -277,6 +277,40 @@ mod element {
     }
 
     #[test]
+    fn gcode_embedded_thumbnail_stays_capped_at_one_to_one_in_large_viewport() {
+        let mut model = ModelState::default();
+        model.open(crate::viewers::model::ModelFile {
+            name: "benchy.gcode".into(),
+            extension: "gcode".into(),
+            position: None,
+            kind: crate::viewers::model::ModelKind::Embedded,
+        });
+        model.image([200.0, 200.0], None);
+        let pixels = Pixels::new();
+        pixels.set(8, 8, vec![200; 8 * 8 * 4]);
+        let app = App {
+            model,
+            pixels,
+            look: Look::fallback(false),
+        };
+        let mut rt = Runtime::new(app, view, (1000.0, 1000.0), Env::new(false, 1.0));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.model.viewport.mode(),
+            crate::viewers::viewport::Mode::ScaleDown
+        );
+        let level = rt.state.model.viewport.level().expect("laid-out level");
+        let drawn = rt.state.model.viewport.drawn().expect("drawn size");
+        assert!((level - 1.0).abs() < 1e-4, "expected 1x cap, got {level}");
+        assert!(
+            (drawn[0] - 200.0).abs() < 0.1 && (drawn[1] - 200.0).abs() < 0.1,
+            "expected 200x200 drawn size, got {drawn:?}"
+        );
+    }
+
+    #[test]
     fn the_picture_is_marked_busy_while_loading_or_rendering() {
         let mut model = ModelState::default();
         model.open(super::stl());

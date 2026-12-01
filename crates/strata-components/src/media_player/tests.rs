@@ -1036,86 +1036,102 @@ fn video_ambient_glow_lights_on_frames_respects_switches_and_clears_on_reset() {
 }
 
 #[test]
-fn animation_clips_use_scale_down_while_videos_keep_fit() {
-    use crate::viewers::viewport::Mode;
+fn animation_and_video_clips_cap_fit_at_2x_and_scale_down_when_oversized() {
+    use crate::viewers::{layout::MAX_UPSCALE, viewport::Mode};
 
-    let anim = MediaState::new(Clip {
-        kind: MediaKind::Animation,
-        name: "sticker.gif".into(),
-        ..Clip::default()
-    });
-    assert_eq!(anim.viewport.default_mode(), Mode::ScaleDown);
-    assert_eq!(anim.viewport.mode(), Mode::ScaleDown);
-
-    let video = MediaState::new(Clip {
-        kind: MediaKind::Video,
-        name: "clip.mp4".into(),
-        ..Clip::default()
-    });
-    assert_eq!(video.viewport.default_mode(), Mode::Fit);
-    assert_eq!(video.viewport.mode(), Mode::Fit);
+    let expected = Mode::FitMax(MAX_UPSCALE);
+    for (kind, name) in [
+        (MediaKind::Animation, "sticker.gif"),
+        (MediaKind::Video, "clip.mp4"),
+        (MediaKind::Plain, "anim.webp"),
+    ] {
+        let state = MediaState::new(Clip {
+            kind,
+            name: name.into(),
+            ..Clip::default()
+        });
+        assert_eq!(state.viewport.default_mode(), expected, "{kind:?}");
+        assert_eq!(state.viewport.mode(), expected, "{kind:?}");
+    }
 
     let mut rt = host::mount();
-    // Small 128x128 animation inside the larger mounted viewport caps at 100% (level == 1.0).
-    rt.state.media.set_clip(Clip {
-        kind: MediaKind::Animation,
-        name: "sticker.gif".into(),
+    rt.set_viewport((1000.0, 1000.0), 1.0);
+    rt.frame(host::DT);
+
+    for (kind, name) in [
+        (MediaKind::Animation, "sticker.gif"),
+        (MediaKind::Animation, "loop.webp"),
+        (MediaKind::Video, "clip.mp4"),
+    ] {
+        // Small 200x200 media inside a 1000x1000 viewport caps at 2x (400x400).
+        rt.state.media.set_clip(Clip {
+            kind,
+            name: name.into(),
+            ..Clip::default()
+        });
+        rt.state.media.set_frame(Some([200, 200]));
+        rt.invalidate();
+        rt.frame(host::DT);
+        rt.frame(host::DT);
+        assert_eq!(rt.state.media.viewport.default_mode(), expected, "{name}");
+        assert_eq!(rt.state.media.viewport.mode(), expected, "{name}");
+        let small_level = rt
+            .state
+            .media
+            .viewport
+            .level()
+            .expect("laid-out small media level");
+        let small_drawn = rt
+            .state
+            .media
+            .viewport
+            .drawn()
+            .expect("laid-out small media drawn size");
+        assert!(
+            (small_level - MAX_UPSCALE).abs() < 1e-4,
+            "{name}: small 200x200 clip caps at 2x, got {small_level}"
+        );
+        assert!(
+            (small_drawn[0] - 400.0).abs() < 0.1 && (small_drawn[1] - 400.0).abs() < 0.1,
+            "{name}: small 200x200 clip draws at 400x400, got {small_drawn:?}"
+        );
+
+        // Oversized 2000x2000 media scales down below 100% to fit the viewport.
+        rt.state.media.set_frame(Some([2000, 2000]));
+        rt.invalidate();
+        rt.frame(host::DT);
+        let large_level = rt
+            .state
+            .media
+            .viewport
+            .level()
+            .expect("oversized media level");
+        let large_drawn = rt
+            .state
+            .media
+            .viewport
+            .drawn()
+            .expect("oversized media drawn size");
+        let frame = rt.state.media.viewport.frame().expect("frame size");
+        assert!(
+            large_level < 1.0,
+            "{name}: oversized 2000x2000 clip scales down below 100%, got {large_level}"
+        );
+        assert!(
+            large_drawn[0] <= frame[0] + 0.1 && large_drawn[1] <= frame[1] + 0.1,
+            "{name}: oversized clip fits viewport {frame:?}, got {large_drawn:?}"
+        );
+    }
+
+    // Promoting an audio clip with video switches its viewport to FitMax(2.0).
+    let mut audio = MediaState::new(Clip {
+        kind: MediaKind::Audio,
+        name: "container.webm".into(),
         ..Clip::default()
     });
-    rt.state.media.set_frame(Some([128, 128]));
-    rt.invalidate();
-    rt.frame(host::DT);
-    rt.frame(host::DT);
-    assert_eq!(rt.state.media.viewport.default_mode(), Mode::ScaleDown);
-    assert_eq!(rt.state.media.viewport.mode(), Mode::ScaleDown);
-    let small_anim_level = rt
-        .state
-        .media
-        .viewport
-        .level()
-        .expect("laid-out animation level");
-    assert!(
-        (small_anim_level - 1.0).abs() < 1e-4,
-        "small animation caps at 100%, got {small_anim_level}"
-    );
-
-    // Oversized animation scales down below 100%.
-    rt.state.media.set_frame(Some([2000, 1500]));
-    rt.invalidate();
-    rt.frame(host::DT);
-    let large_anim_level = rt
-        .state
-        .media
-        .viewport
-        .level()
-        .expect("oversized animation level");
-    assert!(
-        large_anim_level < 1.0,
-        "oversized animation scales down below 100%, got {large_anim_level}"
-    );
-
-    // Switching back to Video restores Mode::Fit and allows upscaling small frames to fit.
-    rt.state.media.set_clip(Clip {
-        kind: MediaKind::Video,
-        name: "clip.mp4".into(),
-        ..Clip::default()
-    });
-    rt.state.media.set_frame(Some([128, 128]));
-    rt.invalidate();
-    rt.frame(host::DT);
-    rt.frame(host::DT);
-    assert_eq!(rt.state.media.viewport.default_mode(), Mode::Fit);
-    assert_eq!(rt.state.media.viewport.mode(), Mode::Fit);
-    let small_video_level = rt
-        .state
-        .media
-        .viewport
-        .level()
-        .expect("laid-out video level");
-    assert!(
-        small_video_level > 1.0,
-        "small video fits the pane above 100%, got {small_video_level}"
-    );
+    audio.promote_to_video();
+    assert_eq!(audio.viewport.default_mode(), expected);
+    assert_eq!(audio.viewport.mode(), expected);
 }
 
 #[test]

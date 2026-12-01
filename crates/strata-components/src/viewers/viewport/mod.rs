@@ -273,7 +273,7 @@ impl<'a, S: 'static> Viewport<'a, S> {
                     frame = frame.a11y_value((labels.level)(level));
                 }
             }
-            None if matches!(st.mode(), Mode::Fit | Mode::ScaleDown) => {
+            None if st.mode().is_fit() => {
                 if let (Some(px), Some(content)) = (pixels, st.content()) {
                     let mut stand_in = el()
                         .key(format!("{key}-content"))
@@ -281,8 +281,11 @@ impl<'a, S: 'static> Viewport<'a, S> {
                         .w_full()
                         .h_full()
                         .pixels_fit(px, SurfaceFit::Fit);
-                    if st.mode() == Mode::ScaleDown {
-                        stand_in = stand_in.max_w(content[0] / scale).max_h(content[1] / scale);
+                    if let Some(cap) = st.mode().fit_cap() {
+                        let scale = scale.max(f32::EPSILON);
+                        stand_in = stand_in
+                            .max_w(content[0] * cap / scale)
+                            .max_h(content[1] * cap / scale);
                     }
                     frame = frame.child(stand_in);
                 }

@@ -5,6 +5,7 @@
 use rune::{Cx, El, ImageCache, Pixels};
 use strata_components::viewers::{
     image::ImageView,
+    layout::MAX_UPSCALE,
     viewport::{Mode, ViewportState},
 };
 use strata_core::{
@@ -54,7 +55,7 @@ impl ImageViewer {
         let pixels = Pixels::new();
         shell::upload_rgba(cache, &pixels, tex_w, tex_h, rgba.into_raw());
 
-        let mut viewport = ViewportState::new(Mode::ScaleDown);
+        let mut viewport = ViewportState::new(viewport_mode(entry));
         viewport.set_content(Some([decoded_w as f32, decoded_h as f32]));
 
         let entry_size = match entry.image_dimensions {
@@ -75,6 +76,16 @@ impl ImageViewer {
 
     pub(super) fn reset(&mut self) {
         let _ = self.viewport.reset();
+    }
+}
+
+fn viewport_mode(entry: &FileEntry) -> Mode {
+    if strata_fs::services::ModelFormat::for_name(&entry.native_name)
+        == Some(strata_fs::services::ModelFormat::Gcode)
+    {
+        Mode::ScaleDown
+    } else {
+        Mode::FitMax(MAX_UPSCALE)
     }
 }
 

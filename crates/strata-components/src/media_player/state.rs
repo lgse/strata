@@ -170,8 +170,10 @@ impl Default for MediaState {
 
 fn viewport_mode(kind: MediaKind) -> Mode {
     match kind {
-        MediaKind::Animation => Mode::ScaleDown,
-        MediaKind::Video | MediaKind::Audio | MediaKind::Plain => Mode::Fit,
+        MediaKind::Video | MediaKind::Animation | MediaKind::Plain => {
+            Mode::FitMax(crate::viewers::layout::MAX_UPSCALE)
+        }
+        MediaKind::Audio => Mode::Fit,
     }
 }
 

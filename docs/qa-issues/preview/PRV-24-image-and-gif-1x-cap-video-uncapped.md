@@ -1,7 +1,7 @@
 ---
 id: PRV-24
 title: "Still images and animated GIFs/WebPs cap at 1x native size instead of 2x (and video has no 2x cap)"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass1
@@ -57,3 +57,7 @@ consolidated_ids: []
 1. Add a bounded-fit variant (e.g., `Mode::FitMax(f32)` or `Mode::ScaleUpTo(f32)`) in `crates/strata-components/src/viewers/viewport/zoom.rs` computing `ratio(f32::min).min(max_scale)`.
 2. Use `2.0` max scale for regular still images (`preview/image.rs`, keeping `1.0` for G-code thumbnails), animated GIFs/WebPs, and videos (`media_player/state.rs`).
 3. Add unit tests in `viewers/viewport` and `preview` verifying a `200×200` PNG, GIF, and video each fit at `400×400` in a `1000×1000` viewport while a `200×200` G-code thumbnail stays `200×200`.
+
+## Resolution
+
+Added `Mode::FitMax(f32)` to `strata_components::viewers::viewport::Mode` (with pre-layout stand-in sizing and invalid-cap normalization to `Mode::Fit`) and `layout::MAX_UPSCALE` (`2.0`) matching `main`. Updated still-image previews (`crates/strata-app/src/preview/image.rs`, keeping `Mode::ScaleDown` for G-code thumbnails) and video/animation/plain media previews (`crates/strata-components/src/media_player/state.rs`) to use `Mode::FitMax(MAX_UPSCALE)`, while embedded G-code model thumbnails remain on `Mode::ScaleDown`. Added behavioral unit tests in `viewers::viewport`, `viewers::model`, `media_player`, and `preview::image`.
