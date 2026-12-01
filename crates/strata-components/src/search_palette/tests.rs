@@ -1217,3 +1217,41 @@ fn palette_rows_render_custom_color_bundled_icon_emoji_and_refresh_on_update_ite
         "update_items invalidates row memo and renders updated emoji"
     );
 }
+
+#[test]
+fn partial_results_indicator_exposes_a11y_label_and_description_without_hover_tooltip() {
+    let causes = "Unreadable: ~/secret";
+    let mode = strata_search_mode();
+    let expected_label = mode.partial.clone();
+    let mut rt = mount_palette_with_text_size((1200.0, 760.0), 13, mode, Some(causes));
+    let partial = element_by_key(&rt, "p-partial");
+    let [x, y, w, h] = partial.visible;
+    assert!(w > 0.0 && h > 0.0, "partial-results indicator is visible");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    let delay = rt.help_delay;
+    rt.frame(delay + 0.1);
+    assert_eq!(
+        rt.help_tooltip(),
+        None,
+        "hovering the labelled partial-results indicator must not open a tooltip"
+    );
+    assert_eq!(
+        partial.help, None,
+        "labelled partial-results indicator must not attach a tooltip"
+    );
+
+    let mut stack = vec![rt.accessibility_json()];
+    let mut node = None;
+    while let Some(v) = stack.pop() {
+        if v["key"] == "p-partial" {
+            node = Some(v);
+            break;
+        }
+        stack.extend(v["children"].as_array().into_iter().flatten().cloned());
+    }
+    let node = node.expect("p-partial accessibility node");
+    assert_eq!(node["role"], "note");
+    assert_eq!(node["name"], expected_label);
+    assert_eq!(node["description"], causes);
+}

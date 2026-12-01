@@ -1,7 +1,7 @@
 ---
 id: APP-19
 title: "Tooltips attached to labelled status indicators violate Strata's tooltip rule"
-status: open
+status: fixed
 severity: P3
 area: app
 source_pass: pass1
@@ -48,3 +48,7 @@ Two labelled status indicators in `strata-next` attach `.help(...)` tooltips —
 - Remove `.help(detail.clone())` from `crates/strata-app/src/settings_dialog/actions/readiness.rs:176` (retaining `.description(detail)`).
 - Remove `.help(causes.to_owned())` from `crates/strata-components/src/search_palette/view.rs:627` (retaining `.description(causes.to_owned())`).
 - Add a regression test or extend `accessibility` tests verifying neither status indicator attaches a hover tooltip.
+
+## Resolution
+
+Removed `.help(detail.clone())` from the labelled `settings-action-readiness` row in `crates/strata-app/src/settings_dialog/actions/readiness.rs` and `.help(causes.to_owned())` from the labelled `{key}-partial` note in `crates/strata-components/src/search_palette/view.rs`, retaining their accessible `.label(...)` and `.description(...)` attributes for assistive technology. Added behavioral hover-tooltip and accessibility regression tests in `crates/strata-app/src/settings_dialog/actions/tests.rs` and `crates/strata-components/src/search_palette/tests.rs`.

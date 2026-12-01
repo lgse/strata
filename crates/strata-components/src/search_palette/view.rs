@@ -634,7 +634,6 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
                 .role("note")
                 .label(mode.partial.clone())
                 .description(causes.to_owned())
-                .help(causes.to_owned())
                 .gap(HINT_GAP)
                 .items_center()
                 .min_w(0.0)
