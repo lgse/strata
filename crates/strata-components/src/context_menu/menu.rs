@@ -17,6 +17,7 @@ pub struct ContextMenu<S> {
     get_mut: fn(&mut S) -> &mut ContextMenuState,
     name: String,
     min_width: f32,
+    max_height: Option<f32>,
     keeps_text_selection: bool,
     before_keys: Option<KeyHook<S>>,
     emit: Option<Emit<S>>,
@@ -35,6 +36,7 @@ impl<S: 'static> ContextMenu<S> {
             get_mut,
             name: String::new(),
             min_width: MIN_WIDTH,
+            max_height: None,
             keeps_text_selection: false,
             before_keys: None,
             emit: None,
@@ -50,6 +52,12 @@ impl<S: 'static> ContextMenu<S> {
     /// The least width the top-level menu opens at, in window points (floored at 160 pt).
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// The greatest height the top-level menu grows to before scrolling, in window points.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = (height.is_finite() && height > 0.0).then_some(height);
         self
     }
 
@@ -101,6 +109,7 @@ impl<S: 'static> ContextMenu<S> {
             sections: &model.sections,
             open,
             top_width,
+            max_height: self.max_height,
             keeps_text_selection: self.keeps_text_selection,
             scroll_bars,
             look,

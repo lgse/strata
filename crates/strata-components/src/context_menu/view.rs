@@ -74,6 +74,8 @@ pub(super) struct Render<'a, S> {
     pub open: &'a [usize],
     /// The top-level menu's width, in window points.
     pub top_width: f32,
+    /// Optional height cap for the top-level menu, in window points.
+    pub max_height: Option<f32>,
     /// Keeps underlying selectable text non-inert while open (omits Rune's modal trap).
     pub keeps_text_selection: bool,
     pub scroll_bars: Vec<Bar>,
@@ -110,6 +112,7 @@ struct SurfaceSpec<'a> {
     path: &'a [usize],
     open: &'a [usize],
     width: f32,
+    max_height: Option<f32>,
 }
 
 /// Per-row parameters passed while building a single menu item and its press handler.
@@ -318,6 +321,7 @@ impl<S: 'static> Render<'_, S> {
             path: &[],
             open: self.open,
             width: self.top_width,
+            max_height: self.max_height,
         };
         let top = self.build_surface(&top_spec, &rows, &mut subs);
         let top = if self.keeps_text_selection {
@@ -341,7 +345,8 @@ impl<S: 'static> Render<'_, S> {
     fn build_surface(&self, spec: &SurfaceSpec<'_>, rows: &Rc<Vec<Row>>, subs: &mut Vec<El>) -> El {
         let look = self.look;
         let kit = &look.kit;
-        let list = self.build_list(spec, rows, subs);
+        let has_body = spec.sections.iter().any(|s| !s.items.is_empty());
+        let list = self.build_list(spec, has_body, rows, subs);
         let bar = self
             .scroll_bars
             .get(spec.depth)
@@ -349,13 +354,16 @@ impl<S: 'static> Render<'_, S> {
             .unwrap_or_else(super::state::menu_bar);
         let body = scroll_body::<S>(spec.prefix, &bar, look, list);
 
-        let frame = col()
+        let mut frame = col()
             .key(format!("{}-menu", spec.prefix))
             .role("menu")
             .focus_group()
             .min_w(spec.width)
             .w(spec.width)
             .items_stretch();
+        if let Some(max_h) = spec.max_height {
+            frame = frame.max_h(max_h);
+        }
         let mut surface = kit
             .elevate(
                 frame.radius(look.round(RADIUS)).fill(kit.c.layer_01),
@@ -364,8 +372,11 @@ impl<S: 'static> Render<'_, S> {
             .border(1.0, look.transparency.frosted_border(kit.c.border_base))
             .label(spec.name.to_owned())
             .keeps_text_selection()
-            .child(surface_shield(spec.prefix))
-            .child(body);
+            .child(surface_shield(spec.prefix));
+        if let Some(header) = header_section(look, spec.prefix, spec.header, has_body) {
+            surface = surface.child(header);
+        }
+        surface = surface.child(body);
         if look.transparency.frosted_glass {
             surface = surface.backdrop_blur(look.transparency.backdrop_blur);
         }
@@ -405,15 +416,18 @@ impl<S: 'static> Render<'_, S> {
     }
 
     /// Builds the rows, labels, and separators of one menu surface.
-    fn build_list(&self, spec: &SurfaceSpec<'_>, rows: &Rc<Vec<Row>>, subs: &mut Vec<El>) -> El {
-        let has_body = spec.sections.iter().any(|s| !s.items.is_empty());
+    fn build_list(
+        &self,
+        spec: &SurfaceSpec<'_>,
+        has_body: bool,
+        rows: &Rc<Vec<Row>>,
+        subs: &mut Vec<El>,
+    ) -> El {
         let has_icons = super::model::items(spec.sections).any(|i| i.icon.is_some());
-        let header_els = header_entries(self.look, spec.prefix, spec.header, has_body);
-        let mut list = col()
-            .key("rows")
-            .items_stretch()
-            .padding(LIST_PAD)
-            .children(header_els);
+        let mut list = col().key("rows").items_stretch();
+        if has_body || spec.header.is_empty() {
+            list = list.padding(LIST_PAD);
+        }
         let mut item_index = 0usize;
         let mut section_tokens = UniqueTokens::default();
         let mut item_tokens = UniqueTokens::default();
@@ -480,6 +494,7 @@ impl<S: 'static> Render<'_, S> {
             path: mount.row.path,
             open: &mount.parent.open[1..],
             width: width(self.look, &[], sub),
+            max_height: None,
         };
         let mut deeper = Vec::new();
         let sub_surface = self.build_surface(&sub_spec, mount.rows, &mut deeper);
@@ -571,20 +586,40 @@ fn surface_shield(prefix: &str) -> El {
         .on_press_tx_any(|tx| tx.live_only())
 }
 
-fn header_entries(look: &Look, prefix: &str, header: &[String], has_body: bool) -> Vec<El> {
-    let mut out = Vec::with_capacity(header.len() + 1);
+/// Pinned non-scrolling header block rendered above the menu's scroll viewport.
+fn header_section(look: &Look, prefix: &str, header: &[String], has_body: bool) -> Option<El> {
+    if header.is_empty() {
+        return None;
+    }
+    let mut lines = col()
+        .key(format!("{prefix}-header-lines"))
+        .items_stretch()
+        .pt(LIST_PAD)
+        .px(LIST_PAD)
+        .pb(LIST_PAD);
     for (index, line) in header.iter().enumerate() {
-        out.push(label_row(
+        lines = lines.child(label_row(
             look,
             format!("{prefix}-header-{index}"),
             shown(line).into_owned(),
             None,
         ));
     }
-    if !header.is_empty() && has_body {
-        out.push(separator_row(look, format!("{prefix}-sep-header")));
+    let mut block = col()
+        .key(format!("{prefix}-header"))
+        .items_stretch()
+        .child(lines);
+    if has_body {
+        block = block.child(header_separator(look, format!("{prefix}-sep-header")));
     }
-    out
+    Some(block)
+}
+
+fn header_separator(look: &Look, key: String) -> El {
+    el().key(key)
+        .h(1.0)
+        .fill(look.kit.c.border_muted)
+        .a11y_hidden()
 }
 
 fn item_role(item: &Item) -> &'static str {

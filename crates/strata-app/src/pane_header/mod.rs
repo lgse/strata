@@ -324,6 +324,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         |app: &mut App| &mut app.pane_header.menu,
     )
     .name(tr("Back history"))
+    .max_height(history::MAX_HEIGHT)
     .before_keys(history_menu_key)
     .on_intent(chosen)
     .on_dismiss(|app: &mut App, _| closed(app))

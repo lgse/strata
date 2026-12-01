@@ -780,3 +780,80 @@ fn back_history_menu_supports_vim_focus_keys_and_backspace_dismiss() {
         }
     });
 }
+
+fn live_element(host: &mut Offscreen, key: &str) -> rune::runtime::ElementInfo {
+    host.runtime()
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected live element {key}"))
+}
+
+#[test]
+fn back_history_menu_caps_height_pins_header_above_scrollbar_and_abbreviates_home() {
+    let name = "back_history_menu_caps_height_pins_header_above_scrollbar_and_abbreviates_home";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let folder = fixture();
+        let home = Location::local(glib::home_dir());
+        host.app().open(home.clone());
+        shows(&mut host, &home, "home");
+
+        for i in 1..=20 {
+            let sub = folder.path().join(format!("d{i:02}"));
+            std::fs::create_dir(&sub).expect("create history folder");
+            let loc = Location::local(sub);
+            host.app().open(loc.clone());
+            shows(&mut host, &loc, "subfolder");
+        }
+
+        // Right-click Back to open the 20-entry back-history menu (index 19 is Home).
+        right_click(&mut host, "list-back");
+        assert!(
+            host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+            "right-click on Back opened history menu"
+        );
+        idle(&mut host);
+
+        let menu = live_element(&mut host, "pane-history-menu");
+        let header_before = live_element(&mut host, "pane-history-header");
+        let sep = live_element(&mut host, "pane-history-sep-header");
+        let bar = live_element(&mut host, "pane-history-scrollbar");
+        let sep_bottom = sep.rect[1] + sep.rect[3];
+
+        assert!(
+            menu.rect[3] <= super::history::MAX_HEIGHT + 0.5,
+            "back-history menu must respect {} px cap, got {}",
+            super::history::MAX_HEIGHT,
+            menu.rect[3]
+        );
+        assert!(
+            bar.opacity > 0.5,
+            "overflowing back-history menu shows scrollbar: opacity={}",
+            bar.opacity
+        );
+        assert!(
+            bar.rect[1] >= sep_bottom - 0.5,
+            "scrollbar top ({}) must start below header divider bottom ({sep_bottom})",
+            bar.rect[1]
+        );
+
+        // End scrolls to the oldest entry (Home) while the BACK TO header remains pinned.
+        send_plain(&mut host, Key::End);
+        let header_after = live_element(&mut host, "pane-history-header");
+        assert!(
+            (header_after.rect[1] - header_before.rect[1]).abs() < 0.5,
+            "BACK TO header must stay pinned on scroll ({} vs {})",
+            header_before.rect[1],
+            header_after.rect[1]
+        );
+
+        let tree = host.tree();
+        let home_item = node(&tree, "pane-history-item-back-19").expect("Home history entry");
+        assert_eq!(home_item["name"], "~");
+        assert_eq!(home_item["description"], "~");
+
+        send_plain(&mut host, Key::Enter);
+        assert!(!host.app().pane_header.menu.is_open());
+        shows(&mut host, &home, "jumping back to Home from history menu");
+    });
+}

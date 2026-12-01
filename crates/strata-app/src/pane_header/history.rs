@@ -8,6 +8,9 @@ use strata_core::model::Location;
 /// Entries listed; older ones stay reachable with Back (`HISTORY_MENU_MAX_ENTRIES`).
 pub(super) const MOST: usize = 50;
 
+/// Roughly eight two-line entries; longer histories scroll (`HISTORY_MENU_MAX_HEIGHT`).
+pub(super) const MAX_HEIGHT: f32 = 400.0;
+
 pub(super) const HOLD: f64 = 0.5;
 
 /// The action id of history entry `index`, counted from the most recent.
@@ -39,6 +42,7 @@ pub(super) fn model(heading: &str, back: &[Location], home: &Path) -> MenuModel 
 
 fn abbreviate(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
     }
