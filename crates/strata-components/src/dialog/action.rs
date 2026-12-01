@@ -322,6 +322,7 @@ pub struct StrataDialog<S> {
     initial: Focus,
     initial_focus_ring: Option<bool>,
     primary_enabled: bool,
+    secondary_enabled: bool,
     default_button: bool,
     expose_subtitle: bool,
     loading: Option<String>,
@@ -358,6 +359,7 @@ impl<S: 'static> StrataDialog<S> {
             initial: Focus::First,
             initial_focus_ring: None,
             primary_enabled: true,
+            secondary_enabled: true,
             default_button: true,
             expose_subtitle: false,
             loading: None,
@@ -484,6 +486,11 @@ impl<S: 'static> StrataDialog<S> {
             danger: false,
             on_press: Some(Rc::new(on_press)),
         });
+        self
+    }
+
+    pub fn secondary_enabled(mut self, enabled: bool) -> Self {
+        self.secondary_enabled = enabled;
         self
     }
 
@@ -665,6 +672,11 @@ impl<S: 'static> StrataDialog<S> {
             && let Some(p) = &mut self.primary
         {
             p.on_press = None;
+        }
+        if !self.secondary_enabled
+            && let Some(s) = &mut self.secondary
+        {
+            s.on_press = None;
         }
         let kit = &look.kit;
         let space = look.space;

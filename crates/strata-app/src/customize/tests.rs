@@ -836,3 +836,110 @@ fn trash_restore_and_delete_customized(
     idle(host);
     assert_eq!(saved(host, moved), (None, None));
 }
+
+fn a11y_disabled(host: &mut Offscreen, key: &str) -> bool {
+    host.runtime()
+        .accessibility_tree()
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key))
+        .unwrap_or_else(|| panic!("missing a11y node for {key}"))
+        .1
+        .is_disabled()
+}
+
+fn focused_key(host: &mut Offscreen) -> Option<String> {
+    host.runtime()
+        .elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.focused)
+        .and_then(|element| element.key)
+}
+
+fn open_customize(host: &mut Offscreen, place: Location) {
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        commands::run(app, "customize", On::Place(place), tx);
+    });
+    idle(host);
+}
+
+fn assert_cleared_to_done(host: &mut Offscreen, target: &Path) {
+    assert_eq!(saved(host, target), (None, None));
+    assert!(
+        a11y_disabled(host, "customize-1-secondary"),
+        "Clear disables again once customizations are cleared"
+    );
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some("customize-1-primary"),
+        "focus moves to Done after Clear disables itself"
+    );
+}
+
+#[test]
+fn clear_button_tracks_customization_state_and_moves_focus_when_disabled() {
+    hosted(
+        MODULE,
+        "clear_button_tracks_customization_state_and_moves_focus_when_disabled",
+        |mut host| {
+            let folder = fixture();
+            let target = folder.path().join("pictures");
+            let place = Location::local(&target);
+
+            // Uncustomized item: Clear starts disabled, and Left from Done stays on Done.
+            open_customize(&mut host, place.clone());
+            assert!(a11y_disabled(&mut host, "customize-1-secondary"));
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("customize-1-primary")
+            );
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("customize-1-primary")
+            );
+
+            // Picking a color enables Clear; toggling the active color back off disables it.
+            click(&mut host, "customize-color-red");
+            assert!(!a11y_disabled(&mut host, "customize-1-secondary"));
+            click(&mut host, "customize-color-red");
+            assert_eq!(saved(&host, &target), (None, None));
+            assert!(a11y_disabled(&mut host, "customize-1-secondary"));
+
+            // Picking an icon enables Clear; keyboard Left + Enter clears and moves focus to Done.
+            click(&mut host, "customize-icon-2");
+            assert!(!a11y_disabled(&mut host, "customize-1-secondary"));
+            host.runtime()
+                .update(|_, tx| tx.focus("customize-1-primary", true));
+            idle(&mut host);
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("customize-1-secondary")
+            );
+            press(&mut host, Key::Enter, Mods::default());
+            idle(&mut host);
+            assert_cleared_to_done(&mut host, &target);
+
+            // Picking an emoji enables Clear; clicking Clear disables it and keeps valid focus.
+            click(&mut host, "customize-emoji-button");
+            press(
+                &mut host,
+                Key::Text("astronaut".to_owned()),
+                Mods::default(),
+            );
+            press(&mut host, Key::Enter, Mods::default());
+            idle(&mut host);
+            assert!(!a11y_disabled(&mut host, "customize-1-secondary"));
+            click(&mut host, "customize-1-secondary");
+            assert_cleared_to_done(&mut host, &target);
+
+            // Reopening on an already-customized item starts with Clear enabled.
+            click(&mut host, "customize-color-blue");
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+            open_customize(&mut host, place);
+            assert!(!a11y_disabled(&mut host, "customize-2-secondary"));
+        },
+    );
+}
