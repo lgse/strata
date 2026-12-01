@@ -9,12 +9,13 @@ use std::{
 use rustix::io::Errno;
 
 use super::copy::{
-    copy_new as copy, copy_new_with as copy_with, dirs, paste_item, paste_req, q_after, q_before,
-    q_fail, q_mt, set_mode,
+    copy_new as copy, copy_new_with as copy_with, dirs, fq_at, gf, paste_item, paste_req, q_after,
+    q_before, q_fail, q_mt, qd, set_mode,
 };
-use super::fs_quirks::{Call, NameOpens, Op, Racer, Support, TmpfileLink};
+use super::fs_quirks::{Call, NameOpens, Op, Racer, Support, TmpfileLink, evict};
 use super::*;
 use crate::adapters::volume::{XattrNamespace, mount_capabilities};
+use crate::test_support::PrivateContext;
 
 struct Mounts {
     _root: tempfile::TempDir,
@@ -27,8 +28,8 @@ struct Mounts {
 fn mounts(src: Quirks, dst: impl FnOnce(&Path) -> Quirks) -> Result<Mounts, Box<dyn Error>> {
     let (root, sources, destination) = dirs()?;
     Ok(Mounts {
-        source_scope: FsQuirks::install(&sources, src),
-        destination_scope: FsQuirks::install(&destination, dst(&destination)),
+        source_scope: fq_at(&sources, src),
+        destination_scope: fq_at(&destination, dst(&destination)),
         _root: root,
         sources,
         destination,
@@ -87,12 +88,12 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
     let _serial = serial()?;
     // 1. Invisibility while copying (tmpfile, tmpfile refused, NFS).
     for (base, emulated) in [
-        (Quirks::default(), None),
+        (qd(), None),
         (no_tmpfile(), Some((1, Some(false)))),
         (Quirks::nfs42(), Some((0, None))),
     ] {
         let seen = Arc::new(Mutex::new(None));
-        let m = mounts(Quirks::default(), |dst| {
+        let m = mounts(qd(), |dst| {
             let (d, s) = (dst.to_path_buf(), seen.clone());
             q_before(base, Op::Write, "*", 0, move || {
                 *s.lock().expect("ok") = Some(names(&d).expect("ok"))
@@ -120,7 +121,7 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
     let elsewhere = tempfile::tempdir()?;
     let saved = elsewhere.path().join("saved.bin");
     fs::write(&saved, b"saved by another")?;
-    let m = mounts(Quirks::default(), |dst| {
+    let m = mounts(qd(), |dst| {
         let over = dst.join("target.bin");
         q_after(Quirks::nfs3(), Op::Unlink, ".strata-copy-*", 0, move || {
             fs::rename(&saved, &over).expect("ok")
@@ -137,7 +138,7 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
             (
                 Quirks {
                     tmpfile_link: TmpfileLink::ProcOnly,
-                    ..Quirks::default()
+                    ..qd()
                 },
                 false,
                 [(Op::OpenTmpfile, 1), (Op::LinkFd, 1)],
@@ -145,24 +146,23 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
             (
                 Quirks {
                     tmpfile_link: TmpfileLink::Unavailable,
-                    ..Quirks::default()
+                    ..qd()
                 },
                 true,
                 [(Op::OpenTmpfile, 0), (Op::LinkFd, 0)],
             ),
             (
-                q_fail(Quirks::default(), Op::CopyRange, "*", 0, Errno::NOSYS),
+                q_fail(qd(), Op::CopyRange, "*", 0, Errno::NOSYS),
                 false,
                 [(Op::CopyRange, 0), (Op::LinkFd, 1)],
             ),
         ];
         for (dst_q, staged, learned) in cases {
-            let m = mounts(
-                q_fail(Quirks::default(), Op::Read, "source.bin", 2, Errno::IO),
-                |_| no_reflink(dst_q),
-            )?;
+            let m = mounts(q_fail(qd(), Op::Read, "source.bin", 2, Errno::IO), |_| {
+                no_reflink(dst_q)
+            })?;
             let bystander = tempfile::tempdir()?;
-            let b = FsQuirks::install(bystander.path(), no_reflink(Quirks::default()));
+            let b = fq_at(bystander.path(), no_reflink(qd()));
             fs::write(bystander.path().join("src.bin"), b"contents")?;
             let src = m.source(b"contents")?;
             let src2 = m.sources.join("src2.bin");
@@ -194,9 +194,9 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
         let (src, target) = (root.path().join("src.txt"), root.path().join("dst.txt"));
         fs::write(&src, b"ours")?;
         let taken = target.clone();
-        let scope = FsQuirks::install(
+        let scope = fq_at(
             root.path(),
-            q_before(Quirks::default(), Op::LinkFd, "*", 0, move || {
+            q_before(qd(), Op::LinkFd, "*", 0, move || {
                 fs::write(&taken, b"theirs").expect("ok")
             }),
         );
@@ -211,9 +211,9 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
         let removed = root.path().join("removed");
         fs::create_dir(&removed)?;
         let dir = removed.clone();
-        let scope = FsQuirks::install(
+        let scope = fq_at(
             root.path(),
-            q_before(Quirks::default(), Op::LinkFd, "*", 0, move || {
+            q_before(qd(), Op::LinkFd, "*", 0, move || {
                 fs::remove_dir(&dir).expect("ok")
             }),
         );
@@ -221,7 +221,64 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
         scope.clear_calls();
         copy(&src, &root.path().join("ok.txt"))?;
         assert!(scope.count(Op::OpenTmpfile) == 1 && !scope.used_name(".strata-copy-*"));
+        drop(scope);
+
+        let dir = tempfile::tempdir()?;
+        let src = dir.path().join("src.bin");
+        fs::write(&src, b"contents")?;
+        let alongside = |name: &str| -> Racer {
+            let (s, t) = (src.clone(), dir.path().join(name));
+            Box::new(move || {
+                PrivateContext::new()
+                    .block_on(copy_new_recursively(
+                        gf(&s),
+                        gf(&t),
+                        gio::Cancellable::new(),
+                    ))
+                    .expect("ok");
+            })
+        };
+        let q = Quirks {
+            tmpfile_link: TmpfileLink::Unavailable,
+            before: vec![
+                (Op::OpenTmpfile, "*", 0, alongside("first.bin")),
+                (Op::LinkFd, "second.bin", 0, alongside("third.bin")),
+            ],
+            ..qd()
+        };
+        let scope = fq_at(dir.path(), q);
+        copy(&src, &dir.path().join("second.bin"))?;
+        assert_eq!(scope.count(Op::OpenTmpfile), 2);
+        for n in ["first.bin", "second.bin", "third.bin"] {
+            assert_eq!(fs::read(dir.path().join(n))?, b"contents");
+        }
     }
+
+    // 4. Stage only a held fd distinguishes stays held until published (sshfs).
+    let evicted = Arc::new(Mutex::new(None));
+    let out = evicted.clone();
+    let m = mounts(qd(), move |dst| {
+        let dir = dst.to_path_buf();
+        let base = Quirks {
+            tmpfile: Support::Rejected(Errno::OPNOTSUPP),
+            ..Quirks::sshfs()
+        };
+        q_before(base, Op::Rename, ".strata-copy-*", 0, move || {
+            let st = names(&dir)
+                .expect("ok")
+                .into_iter()
+                .find(|n| n.starts_with(".strata-copy-"))
+                .expect("ok");
+            *out.lock().expect("ok") = Some(evict(&dir.join(st)));
+        })
+    })?;
+    let data = patterned(64 * 1024);
+    copy(&m.source(&data)?, &m.target())?;
+    assert!(
+        *evicted.lock().expect("ok") == Some(false)
+            && names(&m.destination)? == ["target.bin"]
+            && fs::read(m.target())? == data
+    );
     Ok(())
 }
 
@@ -229,23 +286,19 @@ fn staging_visibility_tmpfile_learning_concurrency_and_races() -> Result<(), Box
 fn io_errors_short_io_copy_range_and_virtual_sizes() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     // 1. ENOSPC & close EIO fail cleanly across unnamed and named stages.
-    for base in [Quirks::default(), no_tmpfile()] {
-        let m = mounts(Quirks::default(), |_| {
-            q_fail(base, Op::Write, "*", 1, Errno::NOSPC)
-        })?;
+    for base in [qd(), no_tmpfile()] {
+        let m = mounts(qd(), |_| q_fail(base, Op::Write, "*", 1, Errno::NOSPC))?;
         let err = copy(&m.source(&patterned(3 * 1024 * 1024))?, &m.target()).expect_err("err");
         assert!(err.matches(gio::IOErrorEnum::NoSpace) && names(&m.destination)?.is_empty());
     }
     for (closed, base, needs_tmp) in [
         (".strata-copy-*", Quirks::nfs3(), false),
-        ("#*", Quirks::default(), true),
+        ("#*", qd(), true),
     ] {
         if needs_tmp && !base_offers(&UNNAMED_FILES)? {
             continue;
         }
-        let m = mounts(Quirks::default(), |_| {
-            q_fail(base, Op::Close, closed, 0, Errno::IO)
-        })?;
+        let m = mounts(qd(), |_| q_fail(base, Op::Close, closed, 0, Errno::IO))?;
         assert!(
             copy(&m.source(b"contents")?, &m.target()).is_err()
                 && m.destination_scope.used_name(closed)
@@ -260,18 +313,18 @@ fn io_errors_short_io_copy_range_and_virtual_sizes() -> Result<(), Box<dyn Error
         fs::write(&src, b"contents")?;
         let q = Quirks {
             extra_xattrs: vec![("user.tag", b"v")],
-            ..q_fail(Quirks::default(), op, "*", 0, Errno::NOTCONN)
+            ..q_fail(qd(), op, "*", 0, Errno::NOTCONN)
         };
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         assert!(
             copy(&src, &root.path().join("dst.txt")).is_err() && names(root.path())? == ["src.txt"]
         );
     }
     let root = tempfile::tempdir()?;
     std::os::unix::fs::symlink("elsewhere", root.path().join("link"))?;
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
-        q_fail(Quirks::default(), Op::SetLinkTimes, "*", 0, Errno::IO),
+        q_fail(qd(), Op::SetLinkTimes, "*", 0, Errno::IO),
     );
     assert!(
         copy(&root.path().join("link"), &root.path().join("dst")).is_err()
@@ -281,10 +334,7 @@ fn io_errors_short_io_copy_range_and_virtual_sizes() -> Result<(), Box<dyn Error
 
     let src = root.path().join("src.txt");
     fs::write(&src, b"contents")?;
-    let scope = FsQuirks::install(
-        root.path(),
-        q_fail(Quirks::default(), Op::Clone, "*", 0, Errno::IO),
-    );
+    let scope = fq_at(root.path(), q_fail(qd(), Op::Clone, "*", 0, Errno::IO));
     assert!(
         copy(&src, &root.path().join("dst.txt")).is_err()
             && scope.count(Op::Clone) == 1
@@ -294,7 +344,7 @@ fn io_errors_short_io_copy_range_and_virtual_sizes() -> Result<(), Box<dyn Error
     // 3. Short I/O, early CopyRange EOF, cross-mount fallback, virtual zero-size files.
     let short = || Quirks {
         short_io: Some(4096),
-        ..Quirks::default()
+        ..qd()
     };
     let m = mounts(short(), |_| short())?;
     let data = patterned(100 * 1024);
@@ -307,15 +357,38 @@ fn io_errors_short_io_copy_range_and_virtual_sizes() -> Result<(), Box<dyn Error
     let (s, t) = (root.path().join("s.bin"), root.path().join("t.bin"));
     let data = patterned(2 * 1024 * 1024);
     fs::write(&s, &data)?;
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         root.path(),
         Quirks {
             copy_range_end: Some(1024 * 1024),
-            ..no_reflink(Quirks::default())
+            ..no_reflink(qd())
         },
     );
     copy(&s, &t)?;
     assert!(scope.count(Op::CopyRange) > 0 && fs::read(&t)? == data);
+
+    let m = mounts(qd(), |_| qd())?;
+    let data = patterned(3 * 1024 * 1024);
+    copy(&m.source(&data)?, &m.target())?;
+    let calls: Vec<_> = m.destination_scope.calls().iter().map(|c| c.op).collect();
+    let idx = calls
+        .iter()
+        .position(|op| *op == Op::CopyRange)
+        .ok_or("no copy_range")?;
+    assert!(calls[idx..].contains(&Op::Write) && fs::read(m.target())? == data);
+
+    let root = tempfile::tempdir()?;
+    let (s, t) = (root.path().join("cpuinfo"), root.path().join("copy"));
+    fs::write(&s, b"processor : 0\n")?;
+    let _s = fq_at(
+        root.path(),
+        Quirks {
+            virtual_sizes: true,
+            ..q_mt("fuse.lxcfs", "rw")
+        },
+    );
+    copy(&s, &t)?;
+    assert_eq!(fs::read(&t)?, b"processor : 0\n");
     Ok(())
 }
 
@@ -370,8 +443,8 @@ fn sparse_files_hole_preservation_fallbacks_and_growth_accounting() -> Result<()
         }
         let across = dst_q.is_some();
         let _scopes = match dst_q {
-            None => vec![FsQuirks::install(root.path(), q)],
-            Some(dq) => vec![FsQuirks::install(&sources, q), FsQuirks::install(&dst, dq)],
+            None => vec![fq_at(root.path(), q)],
+            Some(dq) => vec![fq_at(&sources, q), fq_at(&dst, dq)],
         };
         let ev = paste_items(1, &dst, std::slice::from_ref(&src));
         let copied = dst.join("source.img");
@@ -419,7 +492,7 @@ fn sparse_files_hole_preservation_fallbacks_and_growth_accounting() -> Result<()
                     .expect("ok");
             },
         );
-        let _s = [FsQuirks::install(&sources, q), FsQuirks::install(&dst, e())];
+        let _s = [fq_at(&sources, q), fq_at(&dst, e())];
         let ev = paste_items(1, &dst, std::slice::from_ref(&src));
         let new_len = fs::metadata(&src)?.len();
         assert!(
@@ -445,7 +518,7 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
         (Quirks::nfs3(), true, false),
         (reset_sshfs, true, true),
     ] {
-        let m = mounts(Quirks::default(), |_| dst_q)?;
+        let m = mounts(qd(), |_| dst_q)?;
         let src = m.source(b"contents")?;
         fs::File::open(&src)?.set_modified(modified)?;
         copy(&src, &m.target())?;
@@ -462,17 +535,29 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
         );
         assert_eq!(fs::metadata(m.target())?.modified()?, modified);
     }
+    let m = mounts(
+        Quirks {
+            reported_mode: Some(("source.bin", 0o044)),
+            ..qd()
+        },
+        |_| Quirks::nfs42(),
+    )?;
+    let src = m.source(b"contents")?;
+    fs::File::open(&src)?.set_modified(modified)?;
+    copy(&src, &m.target())?;
+    let meta = fs::metadata(m.target())?;
+    assert_eq!((meta.mode() & 0o777, meta.modified()?), (0o044, modified));
 
     // 2. Special bits dropped when owner/group cannot be kept; setgid destination skips chown.
     for (mode, shared) in [(0o4755, false), (0o2755, true)] {
         let m = mounts(
             Quirks {
                 foreign_group: true,
-                ..Quirks::default()
+                ..qd()
             },
             |_| Quirks {
                 chown: Support::Rejected(Errno::PERM),
-                ..Quirks::default()
+                ..qd()
             },
         )?;
         if shared {
@@ -506,12 +591,12 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
             .filter_map(|c| c.names.last().cloned())
             .collect()
     };
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         root.path(),
         Quirks {
             xattrs_refused: vec![("user.", Errno::OPNOTSUPP)],
             extra_xattrs: vec![("user.tag", b"1"), ("security.label", b"2")],
-            ..Quirks::default()
+            ..qd()
         },
     );
     copy(&first, &target.join("1.txt"))?;
@@ -525,7 +610,7 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
     );
     drop(scope);
 
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         root.path(),
         Quirks {
             extra_xattrs: vec![
@@ -533,7 +618,7 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
                 ("$LXMOD", b"\0\0"),
                 ("user.tag", b"k"),
             ],
-            ..Quirks::default()
+            ..qd()
         },
     );
     copy(&first, &target.join("3.txt"))?;
@@ -564,11 +649,11 @@ fn metadata_times_special_bits_xattrs_and_acls() -> Result<(), Box<dyn Error>> {
         &acl,
         XattrFlags::empty(),
     )?;
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
         Quirks {
             acls_listed_first: true,
-            ..Quirks::default()
+            ..qd()
         },
     );
     copy(&acl_src, &acl_dst)?;
@@ -612,7 +697,7 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
         });
         let m = mounts(src_q, |_| Quirks {
             rotational: Some(false),
-            ..Quirks::default()
+            ..qd()
         })?;
         let _ = reader.set(Box::new(m.source_scope.reader()));
         fs::write(m.sources.join("linked-a"), patterned(1 << 20))?;
@@ -651,7 +736,7 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
             fs::rename(&other, name).expect("ok");
         },
     );
-    let m = mounts(src_q, |_| Quirks::default())?;
+    let m = mounts(src_q, |_| qd())?;
     let linked = m.sources.join("linked-b");
     fs::write(m.sources.join("linked-a"), b"linked")?;
     fs::hard_link(m.sources.join("linked-a"), &linked)?;
@@ -678,7 +763,7 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
             deferred_close: Some(("b", SystemTime::UNIX_EPOCH + T0 + dur)),
             ..more
         };
-        let m = mounts(q, |_| Quirks::default())?;
+        let m = mounts(q, |_| qd())?;
         let folder = m.sources.join("folder");
         fs::create_dir(&folder)?;
         fs::write(folder.join("b"), b"just written")?;
@@ -695,11 +780,7 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
         || super::super::copy_engine::clock_for_test().duration_since(SystemTime::UNIX_EPOCH + T0);
 
     for bulk in [false, true] {
-        let (_clk, m, folder) = refused_for(
-            ("cifs", "rw"),
-            Duration::from_millis(1200),
-            Quirks::default(),
-        )?;
+        let (_clk, m, folder) = refused_for(("cifs", "rw"), Duration::from_millis(1200), qd())?;
         let copied = if !bulk {
             copy(&folder.join("b"), &m.target())?;
             m.target()
@@ -716,33 +797,23 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
         assert!(fs::read(copied)? == b"just written" && opens_of_b(&m) > 1);
     }
 
-    let sec = Duration::from_secs(1);
+    let (sec, ms, z) = (
+        Duration::from_secs(1),
+        Duration::from_millis,
+        Duration::ZERO,
+    );
+    let (inv, acc) = (Errno::INVAL, Errno::ACCESS);
     for (mount, errno, dur, expected_wait) in [
-        (("smb3", "rw,closetimeo=5"), Errno::INVAL, 4 * sec, None),
-        (
-            ("cifs", "rw"),
-            Errno::INVAL,
-            60 * sec,
-            Some(Duration::from_millis(1500)),
-        ),
-        (
-            ("cifs", "rw,closetimeo=60"),
-            Errno::INVAL,
-            120 * sec,
-            Some(10 * sec),
-        ),
-        (("ext4", "rw"), Errno::INVAL, sec, Some(Duration::ZERO)),
-        (
-            ("cifs", "rw"),
-            Errno::ACCESS,
-            Duration::ZERO,
-            Some(Duration::ZERO),
-        ),
+        (("smb3", "rw,closetimeo=5"), inv, 4 * sec, None),
+        (("cifs", "rw"), inv, 60 * sec, Some(ms(1500))),
+        (("cifs", "rw,closetimeo=60"), inv, 120 * sec, Some(10 * sec)),
+        (("ext4", "rw"), inv, sec, Some(z)),
+        (("cifs", "rw"), acc, z, Some(z)),
     ] {
         let more = if errno == Errno::INVAL {
-            Quirks::default()
+            qd()
         } else {
-            q_fail(Quirks::default(), Op::OpenSource, "b", 0, errno)
+            q_fail(qd(), Op::OpenSource, "b", 0, errno)
         };
         let (_clk, m, folder) = refused_for(mount, dur, more)?;
         let res = copy(&folder.join("b"), &m.target());
@@ -771,9 +842,7 @@ fn smb_linked_files_swap_detection_and_deferred_close_retries() -> Result<(), Bo
     let (_clk, m, folder) = refused_for(
         ("cifs", "rw"),
         Duration::from_secs(60),
-        q_before(Quirks::default(), Op::OpenSource, "b", 1, move || {
-            c2.cancel()
-        }),
+        q_before(qd(), Op::OpenSource, "b", 1, move || c2.cancel()),
     )?;
     assert!(
         copy_with(&folder.join("b"), &m.target(), c)

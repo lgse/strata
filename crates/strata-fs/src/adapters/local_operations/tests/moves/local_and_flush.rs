@@ -3,16 +3,15 @@
 use super::*;
 
 fn move_native(src: &Path, dst: &Path) -> Result<(), glib::Error> {
-    glib::MainContext::default()
-        .block_on(move_local(
-            gio::File::for_path(src),
-            gio::File::for_path(dst),
-            Taken::Fail,
-            gio::Cancellable::new(),
-            None,
-            NamePolicy::default(),
-        ))
-        .map(drop)
+    block_on(move_local(
+        gf(src),
+        gf(dst),
+        Taken::Fail,
+        gio::Cancellable::new(),
+        None,
+        NamePolicy::default(),
+    ))
+    .map(drop)
 }
 
 fn assert_into_itself(res: Result<(), glib::Error>) {
@@ -31,9 +30,9 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
     fs::create_dir_all(src.join("nested"))?;
     fs::write(src.join("top.txt"), b"top")?;
     fs::write(src.join("nested/child.txt"), b"child")?;
-    glib::MainContext::default().block_on(move_local_with(
-        gio::File::for_path(&src),
-        gio::File::for_path(&dst),
+    block_on(move_local_with(
+        gf(&src),
+        gf(&dst),
         gio::Cancellable::new(),
         always_copy(),
     ))?;
@@ -47,9 +46,9 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
     let (s2, d2) = (root.path().join("s2"), root.path().join("d2"));
     fs::create_dir(&s2)?;
     fs::write(s2.join("top.txt"), b"top")?;
-    let err = glib::MainContext::default().block_on(move_local_with(
-        gio::File::for_path(&s2),
-        gio::File::for_path(&d2),
+    let err = block_on(move_local_with(
+        gf(&s2),
+        gf(&d2),
         gio::Cancellable::new(),
         Rc::new(|_, _, _, _| {
             Box::pin(async {
@@ -66,7 +65,7 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
     let root = tempfile::tempdir()?;
     let (actual, linked) = (root.path().join("actual"), root.path().join("linked"));
     fs::create_dir(&actual)?;
-    std::os::unix::fs::symlink(&actual, &linked)?;
+    symlink(&actual, &linked)?;
     fs::write(actual.join("a.txt"), b"payload")?;
     let mid = root.path().join("mid.txt");
     move_native(&linked.join("a.txt"), &mid)?;
@@ -79,11 +78,8 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
     fs::create_dir_all(docs.join("Backup"))?;
     fs::write(docs.join("top.txt"), b"top")?;
     let link = root.path().join("link");
-    std::os::unix::fs::symlink(&docs, &link)?;
-    let (_o, _n) = (
-        FsQuirks::install(root.path(), Quirks::vboxsf()),
-        FsQuirks::install(&docs.join("Backup"), Quirks::default()),
-    );
+    symlink(&docs, &link)?;
+    let _m = fq_pair(root.path(), Quirks::vboxsf(), &docs.join("Backup"), qd());
     for target in [docs.join("Backup/docs"), link.join("Backup/docs")] {
         assert_into_itself(move_native(&docs, &target));
         assert_eq!(fs::read_dir(docs.join("Backup"))?.count(), 0);
@@ -92,11 +88,11 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
     // 3. Flag-rejecting filesystems & no-noreplace/no-link mounts rename in place; unplaceable copy.
     for rej in [Errno::INVAL, Errno::NOSYS, Errno::OPNOTSUPP] {
         let root = tempfile::tempdir()?;
-        let scope = FsQuirks::install(
+        let scope = fq_at(
             root.path(),
             Quirks {
                 rename_flags: Support::Rejected(rej),
-                ..Quirks::default()
+                ..qd()
             },
         );
         let (f, d, dst) = (
@@ -147,7 +143,7 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
         (Quirks::without_folder_placement(), true, "moved", true),
     ] {
         let root = tempfile::tempdir()?;
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let (src, moved) = (root.path().join("item"), root.path().join(name));
         if folder {
             fs::create_dir(&src)?;
@@ -168,20 +164,20 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
                 invalid_name: Some(has_colon),
                 rename_flags: Support::Rejected(Errno::INVAL),
                 links: Support::Rejected(Errno::PERM),
-                ..Quirks::default()
+                ..qd()
             }
         } else {
             Quirks {
                 invalid_name: Some(has_colon),
-                ..Quirks::default()
+                ..qd()
             }
         };
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let src = root.path().join("source");
         match kind {
             "file" => fs::write(&src, b"kept")?,
             "folder" => fs::create_dir(&src)?,
-            _ => std::os::unix::fs::symlink("elsewhere", &src)?,
+            _ => symlink("elsewhere", &src)?,
         }
         let err = move_native(&src, &root.path().join("a:b")).expect_err("err");
         assert_eq!(
@@ -206,7 +202,7 @@ fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>>
     for conflict in MOVES {
         for flushed in [true, false] {
             let (_r, src_dir, dst) = dirs()?;
-            let (item, inc) = if conflict == TransferConflict::Merge {
+            let (item, inc) = if conflict == TC::Merge {
                 ("folder", "folder/incoming.txt")
             } else {
                 ("notes.txt", "notes.txt")
@@ -214,8 +210,8 @@ fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>>
             fs::create_dir_all(src_dir.join(inc).parent().expect("ok"))?;
             fs::write(src_dir.join(inc), b"incoming")?;
             match conflict {
-                TransferConflict::ReplaceExisting => fs::write(dst.join(item), b"old")?,
-                TransferConflict::Merge => {
+                TC::ReplaceExisting => fs::write(dst.join(item), b"old")?,
+                TC::Merge => {
                     fs::create_dir(dst.join(item))?;
                     fs::write(dst.join("folder/stays.txt"), b"keep")?;
                 }
@@ -230,10 +226,7 @@ fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>>
             if !flushed {
                 dq = q_fail(dq, Op::SyncFs, "*", 0, Errno::IO);
             }
-            let (_s, _d) = (
-                FsQuirks::install(&src_dir, Quirks::default()),
-                FsQuirks::install(&dst, dq),
-            );
+            let _m = fq_pair(&src_dir, qd(), &dst, dq);
             let ev = run_move(&dst, &src, conflict);
             assert!(
                 *during.lock().expect("ok") == [true] && fs::read(dst.join(inc))? == b"incoming"
@@ -257,31 +250,28 @@ fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>>
     }
 
     // 2. Same-filesystem rename (plain & replacing) completes before removable flush starts.
-    for conflict in [
-        TransferConflict::FailIfExists,
-        TransferConflict::ReplaceExisting,
-    ] {
+    for conflict in [TC::FailIfExists, TC::ReplaceExisting] {
         let (root, src_dir, dst) = dirs()?;
         let src = src_dir.join("notes.txt");
         fs::write(&src, b"incoming")?;
-        if conflict == TransferConflict::ReplaceExisting {
+        if conflict == TC::ReplaceExisting {
             fs::write(dst.join("notes.txt"), b"old")?;
         }
         let during = watch_source_during_sync(&src);
         let _guard = RemovableFlushGuard::install(root.path(), Some(io::ErrorKind::Other));
-        let _q = (conflict == TransferConflict::ReplaceExisting).then(|| {
-            FsQuirks::install(
+        let _q = (conflict == TC::ReplaceExisting).then(|| {
+            fq_at(
                 root.path(),
                 Quirks {
                     trash: super::fs_quirks::Trash::Unsupported,
-                    ..Quirks::default()
+                    ..qd()
                 },
             )
         });
         let ev = run_move(&dst, &src, conflict);
         let seen = during.lock().expect("ok");
         assert!(!seen.is_empty() && seen.iter().all(|ex| !ex) && !src.exists());
-        if conflict == TransferConflict::FailIfExists {
+        if conflict == TC::FailIfExists {
             assert!(matches!(
                 terminal_transfer(&ev.borrow()),
                 Some(OperationEvent::TransferFailed { .. })
@@ -289,6 +279,42 @@ fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>>
         } else {
             assert_eq!(fs::read(dst.join("notes.txt"))?, b"incoming");
         }
+    }
+
+    // 3. KeepBoth move renumbers when target name is taken meanwhile (same & cross volume).
+    for across in [false, true] {
+        let (root, sources, dst) = dirs()?;
+        let src = sources.join("report.txt");
+        fs::write(&src, b"incoming")?;
+        fs::write(dst.join("report.txt"), b"existing")?;
+        let taken = dst.join("report (1).txt");
+        let take = |t: PathBuf| -> Racer {
+            Box::new(move || {
+                if fs::symlink_metadata(&t).is_err() {
+                    fs::write(&t, b"taken").expect("ok");
+                }
+            })
+        };
+        let q = Quirks {
+            before: vec![
+                (Op::Rename, "report (1).txt", 0, take(taken.clone())),
+                (Op::LinkFd, "report (1).txt", 0, take(taken.clone())),
+            ],
+            ..qd()
+        };
+        let _scopes = if across {
+            vec![fq_at(&sources, qd()), fq_at(&dst, q)]
+        } else {
+            vec![fq_at(root.path(), q)]
+        };
+        let ev = run_move(&dst, &src, TC::KeepBoth).take();
+        let moved = dst.join("report (2).txt");
+        assert!(
+            item_moves(&ev) == [(Location::local(&src), Location::local(&moved))]
+                && fs::read(&taken)? == b"taken"
+                && fs::read(&moved)? == b"incoming"
+                && !src.exists()
+        );
     }
     Ok(())
 }
@@ -305,7 +331,7 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     let (s_scope, _d_scope) = separate_volumes(&sources, &dst);
     let paths: Vec<_> = ["a.txt", "b.txt", "c.txt"].map(|n| sources.join(n)).into();
     let refs: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
-    let (_op, ev) = paste_moves(96, &dst, &refs, TransferConflict::FailIfExists);
+    let (_op, ev) = paste_moves(96, &dst, &refs, TC::FailIfExists);
     pump_until_transfer(&ev);
     let smb = mount_capabilities(s_scope.key()).family == Some(Family::Smb);
     assert!(
@@ -320,21 +346,17 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     fs::write(folder.join("a.txt"), b"a")?;
     let child = folder.join("ro/child.txt");
     fs::write(&child, b"child")?;
-    let (_s, _d) = (
-        FsQuirks::install(
-            &src_dir,
-            q_fail(Quirks::default(), Op::Unlink, "child.txt", 0, Errno::ACCESS),
-        ),
-        FsQuirks::install(&dst, Quirks::default()),
+    let _m = fq_pair(
+        &src_dir,
+        q_fail(qd(), Op::Unlink, "child.txt", 0, Errno::ACCESS),
+        &dst,
+        qd(),
     );
-    let ev = run_move(&dst, &folder, TransferConflict::FailIfExists);
+    let ev = run_move(&dst, &folder, TC::FailIfExists);
     assert_pasted(&ev, "undeletable");
     assert_eq!(
         reported(&ev).kept,
-        [kept(
-            child,
-            KeptCause::Undeletable(Errno::ACCESS.raw_os_error())
-        )]
+        [kept(child, KC::Undeletable(Errno::ACCESS.raw_os_error()))]
     );
 
     // 2. Sockets & unsupported symlinks stay at source across Fail/Merge/Replace; link moved within cifs share works.
@@ -345,17 +367,17 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
         fs::write(folder.join("notes.txt"), b"n")?;
         fs::write(folder.join("sub/b.txt"), b"b")?;
         let _sock = std::os::unix::net::UnixListener::bind(folder.join("socket"))?;
-        std::os::unix::fs::symlink("notes.txt", folder.join("link"))?;
-        std::os::unix::fs::symlink("../notes.txt", folder.join("sub/inner"))?;
-        let _s = FsQuirks::install(&src_dir, Quirks::default());
-        if conflict == TransferConflict::Merge {
+        symlink("notes.txt", folder.join("link"))?;
+        symlink("../notes.txt", folder.join("sub/inner"))?;
+        let _s = fq_at(&src_dir, qd());
+        if conflict == TC::Merge {
             fs::create_dir(dst.join("folder"))?;
             fs::write(dst.join("folder/link"), b"earlier")?;
-        } else if conflict == TransferConflict::ReplaceExisting {
+        } else if conflict == TC::ReplaceExisting {
             fs::create_dir(dst.join("folder"))?;
             fs::write(dst.join("folder/old.txt"), b"earlier")?;
         }
-        let _d = FsQuirks::install(
+        let _d = fq_at(
             &dst,
             Quirks {
                 trash: super::fs_quirks::Trash::Unsupported,
@@ -364,25 +386,16 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
         );
         let ev = run_move(&dst, &folder, conflict);
         assert_pasted(&ev, "left_out");
-        if conflict == TransferConflict::Merge {
+        if conflict == TC::Merge {
             assert_eq!(fs::read(dst.join("folder/link"))?, b"earlier");
         }
         assert_eq!(names(&folder)?, ["link", "socket", "sub"]);
         assert_eq!(
             kept_in_order(reported(&ev).kept),
             kept_in_order(vec![
-                kept(
-                    folder.join("link"),
-                    KeptCause::Skipped(SpecialKind::Symlink)
-                ),
-                kept(
-                    folder.join("socket"),
-                    KeptCause::Skipped(SpecialKind::Socket)
-                ),
-                kept(
-                    folder.join("sub/inner"),
-                    KeptCause::Skipped(SpecialKind::Symlink)
-                ),
+                kept(folder.join("link"), KC::Skipped(SpecialKind::Symlink)),
+                kept(folder.join("socket"), KC::Skipped(SpecialKind::Socket)),
+                kept(folder.join("sub/inner"), KC::Skipped(SpecialKind::Symlink)),
             ])
         );
     }
@@ -391,15 +404,15 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     for d in [&out, &share.join("from"), &share.join("to")] {
         fs::create_dir_all(d)?;
     }
-    std::os::unix::fs::symlink("target", out.join("refused"))?;
-    std::os::unix::fs::symlink("target", share.join("from/link"))?;
-    let _s = FsQuirks::install(&share, Quirks::cifs());
-    run_move(&share, &out.join("refused"), TransferConflict::FailIfExists);
+    symlink("target", out.join("refused"))?;
+    symlink("target", share.join("from/link"))?;
+    let _s = fq_at(&share, Quirks::cifs());
+    run_move(&share, &out.join("refused"), TC::FailIfExists);
     assert_eq!(names(&share)?, ["from", "to"]);
     let ev = run_move(
         &share.join("to"),
         &share.join("from/link"),
-        TransferConflict::FailIfExists,
+        TC::FailIfExists,
     );
     assert_pasted(&ev, "in share");
     assert!(
@@ -407,22 +420,59 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
             && names(&share.join("from"))?.is_empty()
     );
 
-    // 3. Remote move keeps changed & skipped GIO links.
+    // 3. Cancel while deleting reports kept socket; remote move keeps changed & skipped GIO links.
+    let (_r, src_dir, dst) = dirs()?;
+    let folder = src_dir.join("folder");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("a.txt"), b"a")?;
+    let _sock = std::os::unix::net::UnixListener::bind(folder.join("socket"))?;
+    let c = gio::Cancellable::new();
+    let c2 = c.clone();
+    let _m = fq_pair(
+        &src_dir,
+        q_before(qd(), Op::Unlink, "*", 0, move || c2.cancel()),
+        &dst,
+        qd(),
+    );
+    let (progress, events) = recording_progress();
+    let copying = super::super::super::Copying {
+        progress: Some(progress),
+        names: NamePolicy::default(),
+        ..Default::default()
+    };
+    let res = block_on(super::super::super::move_local_with_progress(
+        gf(&folder),
+        gf(dst.join("folder")),
+        Taken::Fail,
+        c,
+        copying.clone(),
+        super::super::super::attempt_move(None),
+        super::super::super::remote_copy(copying),
+    ));
+    assert!(
+        res.is_err_and(|e| e.matches(gio::IOErrorEnum::Cancelled))
+            && reported(&events).kept
+                == [kept(
+                    folder.join("socket"),
+                    KC::Skipped(SpecialKind::Socket)
+                )]
+    );
+
     let root = tempfile::tempdir()?;
     let (folder, stand_in) = (root.path().join("folder"), root.path().join("remote"));
     fs::create_dir_all(folder.join("sub"))?;
     fs::write(folder.join("a.txt"), b"a")?;
     fs::write(folder.join("b.txt"), b"b")?;
-    std::os::unix::fs::symlink("a.txt", folder.join("link"))?;
+    symlink("a.txt", folder.join("link"))?;
     fs::create_dir(&stand_in)?;
-    let _r = FsQuirks::install(&stand_in, Quirks::vfat());
+    let _r = fq_at(&stand_in, Quirks::vfat());
     let (ch, to) = (folder.join("b.txt"), stand_in.join("folder"));
     let remote: super::super::super::RemoteCopy = Rc::new(move |src, tgt, _, c, left| {
         let (ch, to) = (ch.clone(), to.clone());
         Box::pin(async move {
             super::super::super::copy_recursively_with_progress(
                 src,
-                gio::File::for_path(to),
+                gf(to),
                 super::super::super::CopyInto::New,
                 c,
                 super::super::super::CopyRecord::Nothing,
@@ -435,8 +485,8 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
         })
     });
     let (progress, events) = recording_progress();
-    glib::MainContext::default().block_on(super::super::super::move_local_with_progress(
-        gio::File::for_path(&folder),
+    block_on(super::super::super::move_local_with_progress(
+        gf(&folder),
         gio::File::for_uri("strata-test-remote:///folder"),
         Taken::Fail,
         gio::Cancellable::new(),
@@ -452,11 +502,8 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     assert_eq!(
         kept_in_order(reported(&events).kept),
         kept_in_order(vec![
-            kept(folder.join("b.txt"), KeptCause::Changed),
-            kept(
-                folder.join("link"),
-                KeptCause::Skipped(SpecialKind::Symlink)
-            )
+            kept(folder.join("b.txt"), KC::Changed),
+            kept(folder.join("link"), KC::Skipped(SpecialKind::Symlink))
         ])
     );
     Ok(())

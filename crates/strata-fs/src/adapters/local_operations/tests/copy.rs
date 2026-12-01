@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 use rustix::io::Errno;
 
@@ -22,6 +22,37 @@ pub(super) fn dirs() -> io::Result<(tempfile::TempDir, PathBuf, PathBuf)> {
     fs::create_dir(&src)?;
     fs::create_dir(&dst)?;
     Ok((root, src, dst))
+}
+
+pub(super) fn write_files(root: &Path, files: &[(&str, &str)]) -> io::Result<()> {
+    for (p, data) in files {
+        let p = root.join(p);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(p, data)?;
+    }
+    Ok(())
+}
+
+pub(super) fn qd() -> Quirks {
+    Quirks::default()
+}
+
+pub(super) fn fq_at(p: &Path, q: Quirks) -> FsQuirks {
+    FsQuirks::install(p, q)
+}
+
+pub(super) fn fq_pair(s: &Path, sq: Quirks, d: &Path, dq: Quirks) -> (FsQuirks, FsQuirks) {
+    (FsQuirks::install(s, sq), FsQuirks::install(d, dq))
+}
+
+pub(super) fn gf(p: impl AsRef<Path>) -> gio::File {
+    gio::File::for_path(p)
+}
+
+pub(super) fn block_on<F: Future>(f: F) -> F::Output {
+    glib::MainContext::default().block_on(f)
 }
 
 pub(super) fn q_before(
@@ -67,11 +98,7 @@ pub(super) fn copy_new_with(
     dst: &Path,
     c: gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    glib::MainContext::default().block_on(copy_new_recursively(
-        gio::File::for_path(src),
-        gio::File::for_path(dst),
-        c,
-    ))
+    block_on(copy_new_recursively(gf(src), gf(dst), c))
 }
 
 pub(super) fn copy_rec(src: &Path, dst: &Path, merge: bool) -> Result<(), glib::Error> {
@@ -84,12 +111,7 @@ pub(super) fn copy_rec_with(
     merge: bool,
     c: gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    glib::MainContext::default().block_on(copy_recursively(
-        gio::File::for_path(src),
-        gio::File::for_path(dst),
-        merge,
-        c,
-    ))
+    block_on(copy_recursively(gf(src), gf(dst), merge, c))
 }
 
 pub(super) fn make_fifo(path: &Path, mode: u32) -> io::Result<()> {
@@ -197,7 +219,7 @@ fn gvfs_bridge_backends_isolate_naming_rules_and_learned_refusals() -> Result<()
         fs::write(srv.join(n), n)?;
     }
     fs::write(phone.join("Music/con.mp3"), b"song")?;
-    let _b = FsQuirks::install(&bridge, gvfs());
+    let _b = fq_at(&bridge, gvfs());
     paste_into(&phone, &[srv.join("dir"), srv.join("c:d")]);
     run_paste(paste_req(
         1590,
@@ -235,7 +257,7 @@ fn gvfs_bridge_backends_isolate_naming_rules_and_learned_refusals() -> Result<()
     std::os::unix::fs::symlink("target", src.join("links/link"))?;
     let mut q = q_fail(gvfs(), Op::Symlink, "link", 0, Errno::NOSYS);
     q.invalid_name = Some(|n| (n == "a:b").then_some(Errno::INVAL));
-    let scope = FsQuirks::install(&bridge, q);
+    let scope = fq_at(&bridge, q);
     paste_into(&refusing, &[src.join("one"), src.join("links")]);
     paste_into(&refusing, &[src.join("two")]);
     scope.clear_calls();

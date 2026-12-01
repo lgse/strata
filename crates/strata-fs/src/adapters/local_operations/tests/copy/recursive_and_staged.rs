@@ -7,14 +7,13 @@ use super::*;
 use crate::services::SpecialKind;
 
 fn publish(st: StagedSibling, target: &Path) -> Result<(), glib::Error> {
-    glib::MainContext::default()
-        .block_on(publish_staged_without_replace(
-            st,
-            target.to_path_buf(),
-            false,
-            gio::Cancellable::new(),
-        ))
-        .map(drop)
+    block_on(publish_staged_without_replace(
+        st,
+        target.to_path_buf(),
+        false,
+        gio::Cancellable::new(),
+    ))
+    .map(drop)
 }
 
 #[test]
@@ -36,7 +35,7 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
         workers: Some(2),
         ..Options::default()
     };
-    glib::MainContext::default().block_on(copy_local(
+    block_on(copy_local(
         src,
         Destination::New(target.clone(), Taken::Fail),
         opts,
@@ -55,7 +54,7 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
     fs::write(outside.join("secret.txt"), b"secret")?;
     fs::write(src.join("top.txt"), b"top")?;
     fs::write(src.join("nested/child.txt"), b"child")?;
-    std::os::unix::fs::symlink(&outside, src.join("nested/decoy"))?;
+    symlink(&outside, src.join("nested/decoy"))?;
     copy_rec(&src, &target, false)?;
     assert_files(
         &target,
@@ -75,12 +74,67 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
         ],
         "merge",
     )?;
+    let (actual, alias, top_link) = (
+        root.path().join("actual"),
+        root.path().join("alias"),
+        root.path().join("top-link"),
+    );
+    fs::create_dir(&actual)?;
+    symlink(&actual, &alias)?;
+    symlink(&outside, &top_link)?;
+    fs::write(actual.join("keep.txt"), b"keep")?;
+    copy_rec(&top_link, &alias.join("al"), false)?;
+    copy_new(&alias.join("keep.txt"), &alias.join("new.txt"))?;
+    assert!(
+        fs::read(actual.join("new.txt"))? == b"keep"
+            && fs::read_link(actual.join("al"))? == outside
+    );
 
-    // 3. Lost stage reply adopted/skipped; replaced stage & swapped source dir.
+    // 3. Cancellation (file & recursive dir) removes only staging; lost stage reply; replaced stage & swapped dir.
     let no_tmp = || Quirks {
         tmpfile: Support::Rejected(Errno::OPNOTSUPP),
         ..Quirks::ext4()
     };
+    for dir in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (src, target) = (root.path().join("source"), root.path().join("target"));
+        if dir {
+            fs::create_dir_all(src.join("nested"))?;
+            fs::write(src.join("nested/item.txt"), b"contents")?;
+        } else {
+            fs::write(&src, vec![0x5a; 4 * 1024 * 1024])?;
+        }
+        fs::write(root.path().join("keep.txt"), b"keep")?;
+        let c = gio::Cancellable::new();
+        let (c1, c2) = (c.clone(), c.clone());
+        let q = if dir {
+            q_before(qd(), Op::OpenSource, "item.txt", 0, move || c1.cancel())
+        } else {
+            q_before(
+                q_before(
+                    Quirks {
+                        reflink: Support::Rejected(Errno::OPNOTSUPP),
+                        ..no_tmp()
+                    },
+                    Op::CopyRange,
+                    "*",
+                    0,
+                    move || c1.cancel(),
+                ),
+                Op::Write,
+                "*",
+                0,
+                move || c2.cancel(),
+            )
+        };
+        let _s = fq_at(root.path(), q);
+        assert!(
+            copy_new_with(&src, &target, c)
+                .expect_err("err")
+                .matches(gio::IOErrorEnum::Cancelled)
+                && names(root.path())? == ["keep.txt", "source"]
+        );
+    }
 
     for (op, folder, taken) in [(Op::Create, false, false), (Op::Mkdir, true, true)] {
         let root = tempfile::tempdir()?;
@@ -101,7 +155,7 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
                 fs::write(only_entry(&par, ".strata-copy-").join("theirs"), b"theirs").expect("ok")
             });
         }
-        let scope = FsQuirks::install(root.path(), q);
+        let scope = fq_at(root.path(), q);
         copy_new(&src, &target)?;
         let stages: HashSet<_> = scope
             .calls()
@@ -141,10 +195,7 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
         0,
         Errno::IO,
     );
-    let (_s, _d) = (
-        FsQuirks::install(&src, Quirks::default()),
-        FsQuirks::install(&dst, dq),
-    );
+    let _m = fq_pair(&src, qd(), &dst, dq);
     assert!(
         copy_new(&src.join("s.bin"), &dst.join("t.bin"))
             .expect_err("err")
@@ -158,11 +209,11 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
     fs::write(src.join("nested/in.txt"), b"in")?;
     fs::write(outside.join("secret.txt"), b"secret")?;
     let (nested, moved) = (src.join("nested"), src.join("moved"));
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
-        q_before(Quirks::default(), Op::OpenDir, "nested", 0, move || {
+        q_before(qd(), Op::OpenDir, "nested", 0, move || {
             fs::rename(&nested, &moved).expect("ok");
-            std::os::unix::fs::symlink("../destination", &nested).expect("ok");
+            symlink("../destination", &nested).expect("ok");
         }),
     );
     assert!(
@@ -201,9 +252,9 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
         })
     };
     let run_rem = |src: &Path, dst: &Path, taken, cp, cm| {
-        glib::MainContext::default().block_on(copy_new_remote_file_with(
-            gio::File::for_path(src),
-            gio::File::for_path(dst),
+        block_on(copy_new_remote_file_with(
+            gf(src),
+            gf(dst),
             taken,
             gio::Cancellable::new(),
             cp,
@@ -277,10 +328,7 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
     set_mode(&src.join("00-pipe"), 0o640)?;
     let _sock = std::os::unix::net::UnixListener::bind(src.join("socket"))?;
     set_times(&src.join("00-pipe"), 1_000_000_000, 0)?;
-    let (_s, _d) = (
-        FsQuirks::install(&src, Quirks::default()),
-        FsQuirks::install(&dst, Quirks::default()),
-    );
+    let _m = fq_pair(&src, qd(), &dst, qd());
     let target = dst.join("copy");
     let rep = copy_reporting(&src, &target, None)?;
     let pipe = fs::symlink_metadata(target.join("00-pipe"))?;
@@ -295,7 +343,7 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
     let (_r, src, stick) = dirs()?;
     make_fifo(&src.join("p:ipe"), 0o600)?;
     let _sock = std::os::unix::net::UnixListener::bind(src.join("s:ock"))?;
-    let _s = FsQuirks::install(&stick, Quirks::vfat());
+    let _s = fq_at(&stick, Quirks::vfat());
     let target = stick.join("copy");
     let (copied, rep) = reporting(
         &src,
@@ -323,11 +371,11 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
         let (_r, src, dst) = dirs()?;
         make_fifo(&src.join("pipe"), 0o600)?;
         fs::write(src.join("f.txt"), b"f")?;
-        let _d = FsQuirks::install(
+        let _d = fq_at(
             &dst,
             Quirks {
                 fifos: Support::Rejected(errno),
-                ..Quirks::default()
+                ..qd()
             },
         );
         let res = copy_reporting(&src, &dst.join("copy"), None);
@@ -337,19 +385,56 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
             assert!(res.is_err() && names(&dst)?.is_empty());
         }
     }
-    let (_r, src, dst) = dirs()?;
-    let pipe = src.join("pipe");
-    make_fifo(&pipe, 0o600)?;
-    let _d = FsQuirks::install(&dst, Quirks::vfat());
-    assert_eq!(
-        copy_new(&pipe, &dst.join("pipe"))
-            .expect_err("err")
-            .message(),
-        rust_i18n::t!(
-            "Cannot copy %{name}: it is not a regular file, directory, or symbolic link",
-            name = "pipe"
-        )
-    );
+    for (dq, pipes) in [
+        (qd(), true),
+        (Quirks::without_placement(), true),
+        (Quirks::vfat(), false),
+    ] {
+        let (_r, src, dst) = dirs()?;
+        let pipe = src.join("pipe");
+        make_fifo(&pipe, 0o600)?;
+        let _d = fq_at(&dst, dq);
+        let res = copy_new(&pipe, &dst.join("pipe"));
+        if pipes {
+            res?;
+            assert!(
+                fs::symlink_metadata(dst.join("pipe"))?
+                    .file_type()
+                    .is_fifo()
+            );
+        } else {
+            assert!(
+                res.expect_err("err").message()
+                    == rust_i18n::t!(
+                        "Cannot copy %{name}: it is not a regular file, directory, or symbolic link",
+                        name = "pipe"
+                    )
+                    && names(&dst)?.is_empty()
+            );
+        }
+    }
+    for selected in [true, false] {
+        let (_r, src, dst) = dirs()?;
+        make_fifo(&src.join("pipe"), 0o640)?;
+        fs::write(src.join("a.txt"), b"a")?;
+        let scope = fq_at(
+            &dst,
+            q_fail(
+                Quirks::without_folder_placement(),
+                Op::SetTimes,
+                if selected { ".strata-copy-*" } else { "pipe" },
+                0,
+                Errno::IO,
+            ),
+        );
+        learn_in_place(&scope);
+        let (from, to) = if selected {
+            (src.join("pipe"), dst.join("pipe"))
+        } else {
+            (src, dst.join("copy"))
+        };
+        assert!(copy_new(&from, &to).is_err() && names(&dst)?.is_empty());
+    }
     Ok(())
 }
 
@@ -362,7 +447,7 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
         (Quirks::sshfs(), false),
     ] {
         let root = tempfile::tempdir()?;
-        let _s = FsQuirks::install(root.path(), dq);
+        let _s = fq_at(root.path(), dq);
         let st = stage(root.path(), dir)?;
         let (sp, target) = (root.path().join(&st.name), root.path().join("target"));
         if dir {
@@ -394,7 +479,7 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
         let raced = target.clone();
         let base = Quirks {
             rename_flags: Support::Rejected(Errno::OPNOTSUPP),
-            ..Quirks::default()
+            ..qd()
         };
         let q = q_before(
             base,
@@ -404,10 +489,10 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
             move || match kind {
                 "file" => fs::write(&raced, b"racing").expect("ok"),
                 "directory" => fs::create_dir(&raced).expect("ok"),
-                _ => std::os::unix::fs::symlink("protected", &raced).expect("ok"),
+                _ => symlink("protected", &raced).expect("ok"),
             },
         );
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let st = stage(root.path(), dir)?;
         let sp = root.path().join(&st.name);
         fs::write(root.path().join("protected"), b"protected")?;
@@ -419,13 +504,33 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
         }
     }
 
-    // 3. Fallback dir cancel cleanup and swapped stage protection.
+    // 3. Staged symlink on vboxsf & symlink merge child; fallback dir cancel; swapped stage; read-only xattrs.
+    let root = tempfile::tempdir()?;
+    let _s = fq_at(root.path(), Quirks::vboxsf());
+    let st = staged(root.path(), StageContent::Symlink("missing".into()))?;
+    let sp = root.path().join(&st.name);
+    publish(st, &root.path().join("target"))?;
+    assert!(
+        fs::read_link(root.path().join("target"))? == Path::new("missing")
+            && fs::symlink_metadata(sp).is_err()
+    );
+    drop(_s);
+
+    let (_r, src, target) = dirs()?;
+    symlink("elsewhere", src.join("Link"))?;
+    fs::write(target.join("Link"), b"existing")?;
+    copy_rec(&src, &target, true)?;
+    assert!(
+        fs::read(target.join("Link"))? == b"existing"
+            && fs::read_link(target.join("Link (1)"))? == Path::new("elsewhere")
+    );
+
     let root = tempfile::tempdir()?;
     let target = root.path().join("target");
     let c = gio::Cancellable::new();
     let reserved = Arc::new(AtomicBool::new(false));
     let (seen, made, cancel) = (reserved.clone(), target.clone(), c.clone());
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         root.path(),
         q_before(
             Quirks::without_placement(),
@@ -444,12 +549,7 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
     let st = stage(root.path(), true)?;
     let sp = root.path().join(&st.name);
     fs::File::create(sp.join("large.bin"))?.set_len(64 * 1024 * 1024)?;
-    let res = glib::MainContext::default().block_on(publish_staged_without_replace(
-        st,
-        target.clone(),
-        false,
-        c,
-    ));
+    let res = block_on(publish_staged_without_replace(st, target.clone(), false, c));
     assert!(
         reserved.load(std::sync::atomic::Ordering::Relaxed)
             && res.is_err_and(|e| e.matches(gio::IOErrorEnum::Cancelled))
@@ -473,7 +573,7 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
             no_birth_time: true,
             ..Quirks::without_placement()
         };
-        let _s = FsQuirks::install(
+        let _s = fq_at(
             root.path(),
             q_before(base, op, ".strata-copy-*", skip, move || {
                 let st = only_entry(&dir, ".strata-copy-");
@@ -498,6 +598,33 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
         } else {
             assert!(sp.is_dir() && fs::read(&target)? == b"copied");
         }
+    }
+
+    for (dir, mode) in [(false, 0o444), (true, 0o555)] {
+        let root = tempfile::tempdir()?;
+        let (src, target) = (root.path().join("source"), root.path().join("target"));
+        if dir {
+            fs::create_dir(&src)?;
+            fs::write(src.join("in.txt"), b"c")?;
+        } else {
+            fs::write(&src, b"c")?;
+        }
+        rustix::fs::setxattr(
+            &src,
+            "user.strata-test",
+            b"meta",
+            rustix::fs::XattrFlags::empty(),
+        )?;
+        set_mode(&src, mode)?;
+        let copied = copy_new(&src, &target);
+        let got_mode = fs::metadata(&target).map(|m| m.mode() & 0o7777);
+        let mut buf = [0u8; 32];
+        let xattr = rustix::fs::getxattr(&target, "user.strata-test", &mut buf);
+        for p in [&src, &target].into_iter().filter(|p| p.is_dir()) {
+            set_mode(p, 0o755)?;
+        }
+        copied?;
+        assert!(got_mode? == mode && &buf[..xattr?] == b"meta");
     }
     Ok(())
 }

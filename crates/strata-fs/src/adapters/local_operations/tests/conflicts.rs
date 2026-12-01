@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+use std::os::unix::fs::symlink;
+
 use super::super::transfer_targets::{
     Collision, LOOKUPS_WITHOUT_LISTING, TransferTarget, transfer_targets,
 };
-use super::copy::{dirs, paste_item, paste_req};
+use super::copy::{block_on, dirs, fq_at, gf, paste_item, paste_req, qd};
 use super::*;
-use crate::services::{RenameCause, ShownName};
+use crate::services::{RenameCause, ShownName, TransferConflict as TC};
 use fs_quirks::Op;
 
 fn item_named(source: impl AsRef<Path>, conflict: TransferConflict, shown: &str) -> PasteItem {
@@ -58,8 +60,8 @@ fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(),
         fs::write(p, b)?;
     }
     let items = vec![
-        paste_item(src.join("replace.txt"), TransferConflict::ReplaceExisting),
-        paste_item(src.join("late.txt"), TransferConflict::FailIfExists),
+        paste_item(src.join("replace.txt"), TC::ReplaceExisting),
+        paste_item(src.join("late.txt"), TC::FailIfExists),
     ];
     let ev = paste_settled(paste_req(1, &dst, items, true));
     assert!(
@@ -82,9 +84,9 @@ fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(),
         fs::write(p, b)?;
     }
     let items = vec![
-        paste_item(src.join("new.txt"), TransferConflict::FailIfExists),
-        paste_item(src.join("replace.txt"), TransferConflict::ReplaceExisting),
-        paste_item(src.join("keep.txt"), TransferConflict::KeepBoth),
+        paste_item(src.join("new.txt"), TC::FailIfExists),
+        paste_item(src.join("replace.txt"), TC::ReplaceExisting),
+        paste_item(src.join("keep.txt"), TC::KeepBoth),
     ];
     let ev = paste_settled(paste_req(76, &dst, items, false));
     assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
@@ -98,7 +100,7 @@ fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(),
     );
 
     // 3. Replace and Merge act on the confirmed name even beside a sanitized sibling.
-    let (rep, mrg) = (TransferConflict::ReplaceExisting, TransferConflict::Merge);
+    let (rep, mrg) = (TC::ReplaceExisting, TC::Merge);
     for (dq, confirmed, fixed, conflict) in [
         (Quirks::vfat(), "CON", "CON_", rep),
         (Quirks::ntfs3(), "x:y", "x_y", mrg),
@@ -122,7 +124,7 @@ fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(),
             fs::create_dir(src.join(confirmed))?;
         }
         fs::write(src.join(f(confirmed)), "incoming")?;
-        let _d = FsQuirks::install(&disk, dq);
+        let _d = fq_at(&disk, dq);
         run_paste(paste_req(
             1615,
             &disk,
@@ -147,12 +149,7 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
         let src = src_dir.join("report.txt");
         fs::write(&src, b"incoming")?;
         fs::write(dst.join("report.txt"), b"existing")?;
-        let req = paste_req(
-            74,
-            &dst,
-            vec![paste_item(&src, TransferConflict::KeepBoth)],
-            moving,
-        );
+        let req = paste_req(74, &dst, vec![paste_item(&src, TC::KeepBoth)], moving);
         if moving {
             assert_eq!(
                 item_moves(&run_paste(req)),
@@ -192,7 +189,7 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
         ),
     ] {
         let (root, sources, dst) = dirs()?;
-        let _q = dq.map(|q| FsQuirks::install(root.path(), q));
+        let _q = dq.map(|q| fq_at(root.path(), q));
         let src = sources.join(&name);
         let landed = if is_dir {
             fs::create_dir(&src)?;
@@ -207,7 +204,7 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
         run_paste(paste_req(
             78,
             &dst,
-            vec![paste_item(&src, TransferConflict::KeepBoth)],
+            vec![paste_item(&src, TC::KeepBoth)],
             moving,
         ));
         assert!(fs::read(landed)? == b"incoming" && src.exists() == !moving);
@@ -220,7 +217,7 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
     };
     for (name, first, base) in [
         ("report.txt", "report (1).txt", no_tmp),
-        ("docs", "docs (1)", Quirks::default()),
+        ("docs", "docs (1)", qd()),
     ] {
         let (root, sources, dst) = dirs()?;
         let src = sources.join(name);
@@ -240,11 +237,11 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
             ],
             ..base
         };
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let created: Vec<_> = run_paste_collecting_created(paste_req(
             77,
             &dst,
-            vec![paste_item(&src, TransferConflict::KeepBoth)],
+            vec![paste_item(&src, TC::KeepBoth)],
             false,
         ))?
         .into_iter()
@@ -263,14 +260,36 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
         );
     }
 
-    let check_kind = |name: &str,
-                      kind: u8,
-                      moving: bool,
-                      mut q: Quirks,
-                      taken: &[&str],
-                      racer: Option<(Op, &'static str)>,
-                      expected: &str|
-     -> Result<(), Box<dyn Error>> {
+    let np = Quirks::without_placement;
+    for (name, kind, moving, mut q, taken, racer, expected) in [
+        (
+            "my.photos",
+            1u8,
+            true,
+            qd(),
+            &["my.photos"][..],
+            None,
+            "my.photos (1)",
+        ),
+        (
+            "link",
+            2,
+            false,
+            qd(),
+            &["link", "link (1)"],
+            None,
+            "link (2)",
+        ),
+        (
+            "a.txt",
+            0,
+            false,
+            np(),
+            &["a.txt"],
+            Some((Op::Create, "a (1).txt")),
+            "a (2).txt",
+        ),
+    ] {
         let (root, sources, dst) = dirs()?;
         let src = sources.join(name);
         match kind {
@@ -279,7 +298,7 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
                 fs::create_dir(&src)?;
                 fs::write(src.join("in.txt"), b"in")?;
             }
-            _ => std::os::unix::fs::symlink("in", &src)?,
+            _ => symlink("in", &src)?,
         }
         let mut existing = taken.to_vec();
         for &n in taken {
@@ -289,12 +308,12 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
             existing.push(first);
             q.before = vec![(op, first, 0, taking(&dst.join(first)))];
         }
-        let _sq = (!moving).then(|| FsQuirks::install(&sources, Quirks::default()));
-        let _dq = FsQuirks::install(if moving { root.path() } else { &dst }, q);
+        let _sq = (!moving).then(|| fq_at(&sources, qd()));
+        let _dq = fq_at(if moving { root.path() } else { &dst }, q);
         run_paste(paste_req(
             79,
             &dst,
-            vec![paste_item(&src, TransferConflict::KeepBoth)],
+            vec![paste_item(&src, TC::KeepBoth)],
             moving,
         ));
         existing.push(expected);
@@ -306,58 +325,29 @@ fn keep_both_copy_move_long_names_races_and_entry_kinds() -> Result<(), Box<dyn 
             1 => assert_eq!(fs::read(landed.join("in.txt"))?, b"in"),
             _ => assert_eq!(fs::read_link(landed)?, Path::new("in")),
         }
-        Ok(())
-    };
-    let (def, np) = (Quirks::default, Quirks::without_placement);
-    check_kind(
-        "my.photos",
-        1,
-        true,
-        def(),
-        &["my.photos"],
-        None,
-        "my.photos (1)",
-    )?;
-    check_kind(
-        "link",
-        2,
-        false,
-        def(),
-        &["link", "link (1)"],
-        None,
-        "link (2)",
-    )?;
-    check_kind(
-        "a.txt",
-        0,
-        false,
-        np(),
-        &["a.txt"],
-        Some((Op::Create, "a (1).txt")),
-        "a (2).txt",
-    )?;
+    }
     Ok(())
 }
 
 #[test]
 fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<(), Box<dyn Error>> {
     // 1. Pure path & symlink-alias noop checks.
-    let src = gio::File::for_path("/fixture/source");
+    let src = gf("/fixture/source");
     for (dest, noop) in [
         ("/fixture", true),
         ("/fixture/source", true),
         ("/fixture/source/nested", true),
         ("/elsewhere", false),
     ] {
-        let d = gio::File::for_path(dest);
+        let d = gf(dest);
         assert_eq!(transfer_is_noop(&src, &d, &d.child("source")), noop);
     }
     let root = tempfile::tempdir()?;
     let docs = root.path().join("docs");
     fs::create_dir_all(docs.join("Backup"))?;
     let link = root.path().join("link");
-    std::os::unix::fs::symlink(&docs, &link)?;
-    let (docs_f, link_f) = (gio::File::for_path(&docs), gio::File::for_path(&link));
+    symlink(&docs, &link)?;
+    let (docs_f, link_f) = (gf(&docs), gf(&link));
     let aliased = link_f.child("Backup");
     assert!(
         transfer_is_noop(&docs_f, &aliased, &aliased.child("docs"))
@@ -376,8 +366,8 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         14,
         root.path(),
         vec![
-            paste_item(&file, TransferConflict::FailIfExists),
-            paste_item(&dir, TransferConflict::FailIfExists),
+            paste_item(&file, TC::FailIfExists),
+            paste_item(&dir, TC::FailIfExists),
         ],
         true,
     ));
@@ -386,17 +376,14 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         let created = run_paste_collecting_created(paste_req(
             77,
             dest,
-            vec![paste_item(&dir, TransferConflict::KeepBoth)],
+            vec![paste_item(&dir, TC::KeepBoth)],
             moving,
         ))?;
         assert!(
             created.into_iter().flatten().next().is_none() && fs::read_dir(&nested)?.count() == 0
         );
     }
-    for (conflict, expect_copy) in [
-        (TransferConflict::ReplaceExisting, false),
-        (TransferConflict::KeepBoth, true),
-    ] {
+    for (conflict, expect_copy) in [(TC::ReplaceExisting, false), (TC::KeepBoth, true)] {
         run_paste(paste_req(
             32,
             root.path(),
@@ -443,7 +430,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         {
             fs::write(src.join(n), n)?;
         }
-        std::os::unix::fs::symlink("a:b", src.join("link"))?;
+        symlink("a:b", src.join("link"))?;
         for n in [
             "x_y",
             "folder",
@@ -457,7 +444,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         for n in ["a_b", "photo.JPG", "link", "own.txt", "old.txt"] {
             fs::write(disk.join(n), n)?;
         }
-        let q = FsQuirks::install(&disk, dq);
+        let q = fq_at(&disk, dq);
         let sources: Vec<_> = rows
             .iter()
             .map(|(n, ..)| match *n {
@@ -471,7 +458,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
             })
             .chain(pads.iter().map(|p| Location::local(src.join(p))))
             .collect();
-        let targets = glib::MainContext::default().block_on(transfer_targets(
+        let targets = block_on(transfer_targets(
             &Location::local(&disk),
             &sources,
             false,
@@ -504,22 +491,20 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
 
     // 4. Paste honors prompt-shown target_name; path traversal / NUL shown names fail cleanly.
     use RenameCause::{Alias, Invalid};
-    use TransferConflict::{FailIfExists, KeepBoth, Merge, ReplaceExisting};
+    let (fail, kb, mrg, rep) = (
+        TC::FailIfExists,
+        TC::KeepBoth,
+        TC::Merge,
+        TC::ReplaceExisting,
+    );
     for (it, conflict, shown, moving, landed, cause) in [
-        ("a:b", ReplaceExisting, "a_b", false, "a_b", Invalid),
-        ("a:b", KeepBoth, "a_b", true, "a_b (1)", Invalid),
-        (
-            "b.jpg",
-            FailIfExists,
-            "b (1).jpg",
-            false,
-            "b (1).jpg",
-            Alias,
-        ),
-        ("x:y", Merge, "x_y", false, "x_y", Invalid),
+        ("a:b", rep, "a_b", false, "a_b", Invalid),
+        ("a:b", kb, "a_b", true, "a_b (1)", Invalid),
+        ("b.jpg", fail, "b (1).jpg", false, "b (1).jpg", Alias),
+        ("x:y", mrg, "x_y", false, "x_y", Invalid),
     ] {
         let (_r, src, disk) = dirs()?;
-        let merging = conflict == Merge;
+        let merging = conflict == mrg;
         let f = |n: &str| {
             if merging {
                 format!("{n}/same.txt")
@@ -533,7 +518,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         }
         fs::write(src.join(f(it)), "incoming")?;
         fs::write(disk.join(f(&shown.replace(" (1)", ""))), "old")?;
-        let _d = FsQuirks::install(&disk, Quirks::vfat());
+        let _d = fq_at(&disk, Quirks::vfat());
         let ev = run_paste(paste_req(
             1615,
             &disk,
@@ -553,7 +538,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         let ev = paste_settled(paste_req(
             1615,
             &disk,
-            vec![item_named(src.join("item"), FailIfExists, shown)],
+            vec![item_named(src.join("item"), fail, shown)],
             false,
         ));
         assert!(matches!(ev.last(), Some(OperationEvent::Failed { .. })));

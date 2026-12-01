@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, symlink};
 
 use super::super::transfer_targets::{Collision, TransferTarget, transfer_targets};
-use super::copy::{dirs, paste_item, paste_req, q_before, q_mt};
+use super::copy::{block_on, dirs, fq_at, fq_pair, paste_item, paste_req, q_before, q_mt, qd};
 use super::fs_quirks::{Op, renumbered};
 use super::*;
-use crate::services::{RenameCause, RenamedItem};
+use crate::services::{RenameCause, RenamedItem, TransferConflict as TC};
 
 fn copy_renaming(src: &Path, target: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let mut out: Vec<_> = copy_reporting(src, target, Some(1))?
@@ -79,7 +79,7 @@ fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
 fn paste_of(src: &Path, dst: &Path, items: &[&str], moving: bool) -> PasteRequest {
     let items = items
         .iter()
-        .map(|i| paste_item(src.join(i), TransferConflict::FailIfExists))
+        .map(|i| paste_item(src.join(i), TC::FailIfExists))
         .collect();
     paste_req(1530, dst, items, moving)
 }
@@ -97,7 +97,7 @@ fn targets_in(
     sources: &[Location],
     moving: bool,
 ) -> Result<Vec<TransferTarget>, Box<dyn Error>> {
-    Ok(glib::MainContext::default().block_on(transfer_targets(
+    Ok(block_on(transfer_targets(
         &Location::local(dir),
         sources,
         moving,
@@ -132,12 +132,9 @@ fn copied_folder_case_long_and_hardlink_aliases() -> Result<(), Box<dyn Error>> 
             ],
             "\0",
         )?;
-        std::os::unix::fs::symlink("upper", src.join("Link"))?;
-        std::os::unix::fs::symlink("lower", src.join("link"))?;
-        let (_s, _d) = (
-            FsQuirks::install(&src, Quirks::default()),
-            FsQuirks::install(&dst, dq),
-        );
+        symlink("upper", src.join("Link"))?;
+        symlink("lower", src.join("link"))?;
+        let _m = fq_pair(&src, qd(), &dst, dq);
         let target = dst.join("copy");
         let mut exp_ren = pairs(&[
             ("docs", "docs (1)"),
@@ -175,7 +172,7 @@ fn copied_folder_case_long_and_hardlink_aliases() -> Result<(), Box<dyn Error>> 
     let (_r, src, dst) = dirs()?;
     fs::write(src.join(&upper), "u")?;
     fs::write(src.join(&lower), "l")?;
-    let _d = FsQuirks::install(&dst, ciopfs());
+    let _d = fq_at(&dst, ciopfs());
     let target = dst.join("copy");
     assert_eq!(copy_renaming(&src, &target)?, [(lower, saved.clone())]);
     assert_eq!(names(&target)?, [upper, saved]);
@@ -184,10 +181,7 @@ fn copied_folder_case_long_and_hardlink_aliases() -> Result<(), Box<dyn Error>> 
     fs::write(src.join("a"), b"linked")?;
     fs::hard_link(src.join("a"), src.join("B"))?;
     fs::write(src.join("b"), b"other")?;
-    let (_s, _d) = (
-        FsQuirks::install(&src, Quirks::default()),
-        FsQuirks::install(&dst, casefolded_ext4()),
-    );
+    let _m = fq_pair(&src, qd(), &dst, casefolded_ext4());
     let target = dst.join("copy");
     assert_eq!(copy_renaming(&src, &target)?, pairs(&[("B", "B (1)")]));
     assert_eq!(
@@ -205,19 +199,47 @@ fn duplicate_items_meeting_originals_from_two_or_three_folders() -> Result<(), B
         mergeable: false,
         replaceable: true,
     });
-    let check_two = |q: Quirks,
-                     orig: &str,
-                     moving: bool,
-                     shown: [(&str, Option<Collision>); 2],
-                     listed: &[(&str, &str)]|
-     -> Result<(), Box<dyn Error>> {
+    let c1: &[(&str, &str)] = &[
+        ("notes (1).txt", "one"),
+        ("notes (2).txt", "two"),
+        ("notes.txt", "one"),
+    ];
+    let c2: &[(&str, &str)] = &[
+        ("NOTES (1).TXT", "one"),
+        ("NOTES.TXT", "one"),
+        ("notes (2).txt", "two"),
+    ];
+    let c3: &[(&str, &str)] = &[("notes (1).txt", "two"), ("notes.txt", "one")];
+    for (q, orig, moving, shown, listed) in [
+        (
+            Quirks::ext4(),
+            "notes.txt",
+            false,
+            [("notes.txt", None), ("notes.txt", MEETS)],
+            c1,
+        ),
+        (
+            Quirks::vfat(),
+            "NOTES.TXT",
+            false,
+            [("NOTES.TXT", None), ("notes.txt", MEETS)],
+            c2,
+        ),
+        (
+            Quirks::ext4(),
+            "notes.txt",
+            true,
+            [("notes.txt", None), ("notes (1).txt", None)],
+            c3,
+        ),
+    ] {
         let root = tempfile::tempdir()?;
         let (one, two) = (root.path().join("one"), root.path().join("two"));
         fs::create_dir(&one)?;
         fs::create_dir(&two)?;
         fs::write(one.join(orig), "one")?;
         fs::write(two.join("notes.txt"), "two")?;
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let sources = vec![
             Location::local(one.join(orig)),
             Location::local(two.join("notes.txt")),
@@ -234,9 +256,9 @@ fn duplicate_items_meeting_originals_from_two_or_three_folders() -> Result<(), B
             .map(|(source, t)| PasteItem {
                 source,
                 conflict: if t.collision.is_some() {
-                    TransferConflict::KeepBoth
+                    TC::KeepBoth
                 } else {
-                    TransferConflict::FailIfExists
+                    TC::FailIfExists
                 },
                 target_name: t.name,
             })
@@ -254,96 +276,56 @@ fn duplicate_items_meeting_originals_from_two_or_three_folders() -> Result<(), B
             .into_iter()
             .collect();
         assert_eq!(renamed_beneath(&one, &followed_report(&ev)), exp);
-        Ok(())
-    };
-    check_two(
-        Quirks::ext4(),
-        "notes.txt",
-        false,
-        [("notes.txt", None), ("notes.txt", MEETS)],
-        &[
-            ("notes (1).txt", "one"),
-            ("notes (2).txt", "two"),
-            ("notes.txt", "one"),
-        ],
-    )?;
-    check_two(
-        Quirks::vfat(),
-        "NOTES.TXT",
-        false,
-        [("NOTES.TXT", None), ("notes.txt", MEETS)],
-        &[
-            ("NOTES (1).TXT", "one"),
-            ("NOTES.TXT", "one"),
-            ("notes (2).txt", "two"),
-        ],
-    )?;
-    check_two(
-        Quirks::ext4(),
-        "notes.txt",
-        true,
-        [("notes.txt", None), ("notes (1).txt", None)],
-        &[("notes (1).txt", "two"), ("notes.txt", "one")],
-    )?;
+    }
 
-    // Three folders: KeepBoth, Skip, ReplaceExisting.
-    let check_three =
-        |choice: Option<TransferConflict>, listed: &[(&str, &str)]| -> Result<(), Box<dyn Error>> {
-            let root = tempfile::tempdir()?;
-            for f in ["one", "two", "three"] {
-                fs::create_dir(root.path().join(f))?;
-                fs::write(root.path().join(f).join("notes.txt"), f)?;
-            }
-            let one = root.path().join("one");
-            let sources: Vec<_> = ["one", "two", "three"]
-                .map(|f| Location::local(root.path().join(f).join("notes.txt")))
-                .into();
-            let targets = targets_in(&one, &sources, false)?;
-            let mut items: Vec<_> = sources
-                .into_iter()
-                .zip(targets)
-                .filter_map(|(source, t)| {
-                    Some(PasteItem {
-                        source,
-                        conflict: if t.collision.is_some() {
-                            choice?
-                        } else {
-                            TransferConflict::FailIfExists
-                        },
-                        target_name: t.name,
-                    })
-                })
-                .collect();
-            items.sort_by_key(|i| i.conflict != TransferConflict::FailIfExists);
-            let ev = paste_settled(paste_req(1530, &one, items, false));
-            assert_eq!(held(&one)?, pairs(listed));
-            assert_eq!(
-                renamed_beneath(&one, &followed_report(&ev)),
-                [(
-                    "notes.txt".into(),
-                    "notes (1).txt".into(),
-                    RenameCause::Taken
-                )]
-            );
-            Ok(())
-        };
-    check_three(
-        Some(TransferConflict::KeepBoth),
-        &[
-            ("notes (1).txt", "three"),
-            ("notes (2).txt", "one"),
-            ("notes (3).txt", "two"),
-            ("notes.txt", "one"),
-        ],
-    )?;
-    check_three(
-        Some(TransferConflict::ReplaceExisting),
-        &[
-            ("notes (1).txt", "three"),
-            ("notes (2).txt", "one"),
-            ("notes.txt", "two"),
-        ],
-    )?;
+    // Three folders: KeepBoth & ReplaceExisting.
+    let kb: &[(&str, &str)] = &[
+        ("notes (1).txt", "three"),
+        ("notes (2).txt", "one"),
+        ("notes (3).txt", "two"),
+        ("notes.txt", "one"),
+    ];
+    let rp: &[(&str, &str)] = &[
+        ("notes (1).txt", "three"),
+        ("notes (2).txt", "one"),
+        ("notes.txt", "two"),
+    ];
+    for (choice, listed) in [(TC::KeepBoth, kb), (TC::ReplaceExisting, rp)] {
+        let root = tempfile::tempdir()?;
+        for f in ["one", "two", "three"] {
+            fs::create_dir(root.path().join(f))?;
+            fs::write(root.path().join(f).join("notes.txt"), f)?;
+        }
+        let one = root.path().join("one");
+        let sources: Vec<_> = ["one", "two", "three"]
+            .map(|f| Location::local(root.path().join(f).join("notes.txt")))
+            .into();
+        let targets = targets_in(&one, &sources, false)?;
+        let mut items: Vec<_> = sources
+            .into_iter()
+            .zip(targets)
+            .map(|(source, t)| PasteItem {
+                source,
+                conflict: if t.collision.is_some() {
+                    choice
+                } else {
+                    TC::FailIfExists
+                },
+                target_name: t.name,
+            })
+            .collect();
+        items.sort_by_key(|i| i.conflict != TC::FailIfExists);
+        let ev = paste_settled(paste_req(1530, &one, items, false));
+        assert!(
+            held(&one)? == pairs(listed)
+                && renamed_beneath(&one, &followed_report(&ev))
+                    == [(
+                        "notes.txt".into(),
+                        "notes (1).txt".into(),
+                        RenameCause::Taken
+                    )]
+        );
+    }
     Ok(())
 }
 
@@ -368,10 +350,7 @@ fn listing_case_change_and_preexisting_top_level_names() -> Result<(), Box<dyn E
                 renumbered(&low);
             }
         });
-        let (_s, _d) = (
-            FsQuirks::install(&src, Quirks::default()),
-            FsQuirks::install(&dst, dq),
-        );
+        let _m = fq_pair(&src, qd(), &dst, dq);
         let ev = run_paste(paste_of(&src, &dst, &["folder"], moving));
         let copied = dst.join("folder");
         let rep: Vec<_> = ev
@@ -419,10 +398,7 @@ fn listing_case_change_and_preexisting_top_level_names() -> Result<(), Box<dyn E
                 fs::write(&tk, b"theirs").expect("ok");
             })
         };
-        let (_s, _d) = (
-            FsQuirks::install(&src, Quirks::ext4()),
-            FsQuirks::install(&dst, dq),
-        );
+        let _m = fq_pair(&src, Quirks::ext4(), &dst, dq);
         let refs: Vec<_> = par_pair.iter().map(String::as_str).collect();
         let ev = paste_settled(paste_of(&src, &dst, &refs, false));
         assert!(matches!(
@@ -446,8 +422,8 @@ fn top_level_case_aliases_smb_posix_and_identical_names() -> Result<(), Box<dyn 
         let (_r, src, dst) = dirs()?;
         let items = ["Makefile", "makefile", "Docs", "docs"];
         write_items(&src, &items, "ocs")?;
-        let s_scope = FsQuirks::install(&src, Quirks::ext4());
-        let _d = FsQuirks::install(&dst, dq);
+        let s_scope = fq_at(&src, Quirks::ext4());
+        let _d = fq_at(&dst, dq);
         let ev = run_paste(paste_of(&src, &dst, &items, moving));
         let num = ["docs", "makefile"];
         assert_eq!(
@@ -482,7 +458,7 @@ fn top_level_case_aliases_smb_posix_and_identical_names() -> Result<(), Box<dyn 
             ],
             "ocs",
         )?;
-        let scope = FsQuirks::install(&dst, dq);
+        let scope = fq_at(&dst, dq);
         let ev = run_paste(paste_of(
             &src,
             &dst,
@@ -518,7 +494,7 @@ fn top_level_case_aliases_smb_posix_and_identical_names() -> Result<(), Box<dyn 
             items.extend(["one/docs", "two/docs"]);
         }
         write_items(&src, &items, "docs")?;
-        let _s = FsQuirks::install(
+        let _s = fq_at(
             if one_fs { root.path() } else { dst.as_path() },
             Quirks::ext4(),
         );
@@ -536,7 +512,7 @@ fn top_level_case_aliases_smb_posix_and_identical_names() -> Result<(), Box<dyn 
             .zip(shown)
             .map(|(source, target_name)| PasteItem {
                 source,
-                conflict: TransferConflict::FailIfExists,
+                conflict: TC::FailIfExists,
                 target_name,
             })
             .collect();

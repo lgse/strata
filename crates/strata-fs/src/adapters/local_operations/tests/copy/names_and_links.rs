@@ -9,7 +9,7 @@ use crate::adapters::volume::{NameEncoding, NameProfile, Reserved};
 use crate::services::{
     KeptCause, KeptItem,
     RenameCause::{self, Alias, Invalid, TooLong},
-    SkippedItem, SpecialKind,
+    SkippedItem, SpecialKind, TransferConflict as TC,
 };
 
 type Refusal = fn(&OsStr) -> Option<Errno>;
@@ -54,12 +54,7 @@ type RenameList = Vec<(String, String, RenameCause)>;
 
 fn copy_tree(copy: CopyTree, src: &Path, dst: &Path) -> (Result<(), glib::Error>, RenameList) {
     let (progress, events) = recording_progress();
-    let res = glib::MainContext::default().block_on(copy(
-        gio::File::for_path(src),
-        gio::File::for_path(dst),
-        gio::Cancellable::new(),
-        progress,
-    ));
+    let res = block_on(copy(gf(src), gf(dst), gio::Cancellable::new(), progress));
     (
         res,
         renamed_beneath(dst, &followed_report(&events.borrow())),
@@ -102,9 +97,9 @@ fn symlink_skipping_learning_and_malformed_targets() -> Result<(), Box<dyn Error
         fs::create_dir(src.join("sub"))?;
         fs::write(src.join("a.txt"), b"a")?;
         fs::write(src.join("sub/b.txt"), b"b")?;
-        std::os::unix::fs::symlink("a.txt", src.join("link"))?;
-        std::os::unix::fs::symlink("../a.txt", src.join("sub/link"))?;
-        let scope = FsQuirks::install(&disk, dq);
+        symlink("a.txt", src.join("link"))?;
+        symlink("../a.txt", src.join("sub/link"))?;
+        let scope = fq_at(&disk, dq);
         for (copy, exp_asked) in ["first", "second"].into_iter().zip(asked) {
             let target = disk.join(copy);
             scope.clear_calls();
@@ -154,22 +149,22 @@ fn symlink_skipping_learning_and_malformed_targets() -> Result<(), Box<dyn Error
         let links = ["a-link", "b-link"].map(|n| src.join(n));
         let file = src.join("file.txt");
         for l in &links {
-            std::os::unix::fs::symlink("file.txt", l)?;
+            symlink("file.txt", l)?;
         }
         fs::write(&file, b"file")?;
         if replacing {
             fs::write(disk.join("b-link"), b"earlier")?;
         }
-        let scope = FsQuirks::install(&disk, dq);
+        let scope = fq_at(&disk, dq);
         let rep_c = if replacing {
-            TransferConflict::ReplaceExisting
+            TC::ReplaceExisting
         } else {
-            TransferConflict::FailIfExists
+            TC::FailIfExists
         };
         let items = vec![
-            paste_item(&links[0], TransferConflict::FailIfExists),
+            paste_item(&links[0], TC::FailIfExists),
             paste_item(&links[1], rep_c),
-            paste_item(&file, TransferConflict::FailIfExists),
+            paste_item(&file, TC::FailIfExists),
         ];
         let ev = run_paste(paste_req(1590, &disk, items, moving));
         assert!(
@@ -213,16 +208,16 @@ fn symlink_skipping_learning_and_malformed_targets() -> Result<(), Box<dyn Error
         let folder = src.join("folder");
         fs::create_dir(&folder)?;
         let sel = src.join("bad");
-        std::os::unix::fs::symlink(bad, &sel)?;
-        std::os::unix::fs::symlink(bad, folder.join("bad"))?;
-        std::os::unix::fs::symlink("good", folder.join("good"))?;
-        let scope = FsQuirks::install(&disk, dq);
+        symlink(bad, &sel)?;
+        symlink(bad, folder.join("bad"))?;
+        symlink("good", folder.join("good"))?;
+        let scope = fq_at(&disk, dq);
         let ev = run_paste(paste_req(
             1590,
             &disk,
             vec![
-                paste_item(&folder, TransferConflict::FailIfExists),
-                paste_item(&sel, TransferConflict::FailIfExists),
+                paste_item(&folder, TC::FailIfExists),
+                paste_item(&sel, TC::FailIfExists),
             ],
             moving,
         ));
@@ -235,14 +230,33 @@ fn symlink_skipping_learning_and_malformed_targets() -> Result<(), Box<dyn Error
         }
     }
 
+    let (_r, src, disk) = dirs()?;
+    let link = src.join("link");
+    symlink("file.txt", &link)?;
+    for taken in ["link", "link (1)"] {
+        fs::write(disk.join(taken), b"earlier")?;
+    }
+    let _d = fq_at(&disk, Quirks::sshfs());
+    let ev = run_paste(paste_req(
+        1590,
+        &disk,
+        vec![paste_item(&link, TC::KeepBoth)],
+        false,
+    ));
+    assert!(
+        fs::read(disk.join("link (1)"))? == b"earlier"
+            && fs::read_link(disk.join("link (2)"))? == Path::new("file.txt")
+            && followed_report(&ev).is_empty()
+    );
+
     let (root, src, stick) = dirs()?;
     let link = root.path().join("link");
     fs::create_dir(src.join("photos?"))?;
-    std::os::unix::fs::symlink(&stick, &link)?;
+    symlink(&stick, &link)?;
     fs::write(src.join("a:b"), b"colon")?;
     fs::write(src.join("photos?/x*y.jpg"), b"star")?;
     fs::File::create(src.join("disk.img"))?.set_len(FAT32_MAX_FILE_SIZE + 1)?;
-    let _s = FsQuirks::install(&stick, Quirks::vfat());
+    let _s = fq_at(&stick, Quirks::vfat());
     paste_into(&link, &[src.join("a:b"), src.join("photos?")]);
     assert_files(
         &stick,
@@ -255,10 +269,7 @@ fn symlink_skipping_learning_and_malformed_targets() -> Result<(), Box<dyn Error
         paste_req(
             1590,
             &link,
-            vec![paste_item(
-                src.join("disk.img"),
-                TransferConflict::FailIfExists,
-            )],
+            vec![paste_item(src.join("disk.img"), TC::FailIfExists)],
             false,
         ),
         Rc::new(move |e| em.borrow_mut().push(e)),
@@ -282,13 +293,13 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
     fs::create_dir_all(stick.join("earlier"))?;
     fs::write(src.join("a:b"), "colon")?;
     fs::write(stick.join("earlier/CON"), "device")?;
-    let _s = FsQuirks::install(&stick, Quirks::vfat());
+    let _s = fq_at(&stick, Quirks::vfat());
     paste_into(&stick, &[stick.join("earlier/CON")]);
     assert_eq!(fs::read(stick.join("CON"))?, b"device");
     let target = stick.join("fixed");
-    glib::MainContext::default().block_on(copy_recursively_fixing(
-        gio::File::for_path(&src),
-        gio::File::for_path(&target),
+    block_on(copy_recursively_fixing(
+        gf(&src),
+        gf(&target),
         false,
         gio::Cancellable::new(),
     ))?;
@@ -313,8 +324,8 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
             true,
         ),
     ] {
-        let batches = glib::MainContext::default().block_on(async {
-            let (s, c) = (gio::File::for_path(&src), gio::Cancellable::new());
+        let batches = block_on(async {
+            let (s, c) = (gf(&src), gio::Cancellable::new());
             let en = await_cancellable(&s, &c, |s, c, r| {
                 s.enumerate_children_async(
                     "standard::name,standard::type",
@@ -378,7 +389,7 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
             fs::create_dir(src.join(d))?;
             fs::write(src.join(d).join("photo"), d)?;
         }
-        let _d = FsQuirks::install(&dst, Quirks::vfat());
+        let _d = fq_at(&dst, Quirks::vfat());
         let (res, ren) = copy_tree(copy, &src, &target);
         res?;
         assert_eq!(
@@ -404,7 +415,7 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
     );
     fs::write(src.join(&long), "l")?;
     fs::write(src.join(&short), "s")?;
-    let _d = FsQuirks::install(
+    let _d = fq_at(
         &disk,
         Quirks {
             name_max: Some(64),
@@ -421,30 +432,13 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
     )?;
 
     let (folder, cut) = ("d".repeat(220), "d".repeat(213));
+    let (inv, tl) = (Some(Invalid), Some(TooLong));
     for (dq, name, is_dir, saved, cause) in [
         (Quirks::ext4(), "a?b:c.txt", false, "a?b:c.txt", None),
-        (Quirks::exfat_fuse(), "a:b", false, "a_b", Some(Invalid)),
-        (
-            Quirks::ntfs_3g(),
-            "con.txt",
-            false,
-            "con_.txt",
-            Some(Invalid),
-        ),
-        (
-            Quirks::cifs(),
-            folder.as_str(),
-            true,
-            cut.as_str(),
-            Some(TooLong),
-        ),
-        (
-            Quirks::cifs_nocase(),
-            "😀.txt",
-            false,
-            "_.txt",
-            Some(Invalid),
-        ),
+        (Quirks::exfat_fuse(), "a:b", false, "a_b", inv),
+        (Quirks::ntfs_3g(), "con.txt", false, "con_.txt", inv),
+        (Quirks::cifs(), folder.as_str(), true, cut.as_str(), tl),
+        (Quirks::cifs_nocase(), "😀.txt", false, "_.txt", inv),
     ] {
         let (_r, src, disk) = dirs()?;
         let target = disk.join("target");
@@ -454,7 +448,7 @@ fn mount_name_fixing_fat_family_windows_rules_and_gio_batches() -> Result<(), Bo
         } else {
             fs::write(src.join(name), name)?;
         }
-        let _d = FsQuirks::install(&disk, dq);
+        let _d = fq_at(&disk, dq);
         let (res, ren) = copy_tree(engine_copy, &src, &target);
         res?;
         let exp: Vec<_> = cause
@@ -498,14 +492,35 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
         invalid_name: Some(has_colon),
         ..Quirks::ext4()
     };
-    let check_learn = |q: Quirks,
-                       first: [&str; 2],
-                       later: [&str; 2],
-                       saved0: &str,
-                       saved1: &str,
-                       ref0: &[&str],
-                       ref1: &[&str]|
-     -> Result<(), Box<dyn Error>> {
+    for (q, first, later, s0, s1, r0, r1) in [
+        (
+            fuse,
+            ["a:b", "a_b"],
+            ["e:f", "dot."],
+            "a_b (1)",
+            "dot.",
+            &["a:b"][..],
+            &[][..],
+        ),
+        (
+            ntfs_no_udev,
+            ["aux.c", "aux_.c"],
+            ["com1.log", "dot."],
+            "aux_ (1).c",
+            "dot",
+            &["aux.c"],
+            &[],
+        ),
+        (
+            strict_ext4,
+            ["a:b", "a_b"],
+            ["e:f", "dot."],
+            "a_b (1)",
+            "dot.",
+            &["a:b"],
+            &["e:f"],
+        ),
+    ] {
         let (_r, src, disk) = dirs()?;
         fs::create_dir(src.join("one"))?;
         fs::create_dir(src.join("two"))?;
@@ -516,52 +531,20 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
             fs::write(src.join("two").join(n), n)?;
         }
         let refuser = q.invalid_name.expect("ok");
-        let scope = FsQuirks::install(&disk, q);
+        let scope = fq_at(&disk, q);
         let ev = paste_into(&disk, &[src.join("one")]);
         assert!(
             renamed_beneath(&disk, &followed_report(&ev))
-                == [(
-                    format!("one/{}", first[0]),
-                    format!("one/{saved0}"),
-                    Invalid
-                )]
-                && refused_names(&scope, refuser) == ref0
+                == [(format!("one/{}", first[0]), format!("one/{s0}"), Invalid)]
+                && refused_names(&scope, refuser) == r0
         );
         scope.clear_calls();
         paste_into(&disk, &[src.join("two")]);
         assert!(
-            refused_names(&scope, refuser) == ref1
-                && fs::read(disk.join("two").join(saved1))? == later[1].as_bytes()
+            refused_names(&scope, refuser) == r1
+                && fs::read(disk.join("two").join(s1))? == later[1].as_bytes()
         );
-        Ok(())
-    };
-    check_learn(
-        fuse,
-        ["a:b", "a_b"],
-        ["e:f", "dot."],
-        "a_b (1)",
-        "dot.",
-        &["a:b"],
-        &[],
-    )?;
-    check_learn(
-        ntfs_no_udev,
-        ["aux.c", "aux_.c"],
-        ["com1.log", "dot."],
-        "aux_ (1).c",
-        "dot",
-        &["aux.c"],
-        &[],
-    )?;
-    check_learn(
-        strict_ext4,
-        ["a:b", "a_b"],
-        ["e:f", "dot."],
-        "a_b (1)",
-        "dot.",
-        &["a:b"],
-        &["e:f"],
-    )?;
+    }
 
     // 2. Minimal learned rules affect rename validation; tmpfile kept on after refusal; unfixable error wording.
     for (refuses, first, saved, refused, later, later_saved, block_colon) in [
@@ -591,7 +574,7 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
         for n in later {
             fs::write(src.join("two").join(n), n)?;
         }
-        let scope = FsQuirks::install(
+        let scope = fq_at(
             &disk,
             Quirks {
                 invalid_name: Some(refuses),
@@ -630,7 +613,7 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
             let (_r, src, disk) = dirs()?;
             fs::write(src.join("a:b"), b"c")?;
             fs::write(src.join("plain"), b"p")?;
-            let scope = FsQuirks::install(
+            let scope = fq_at(
                 &disk,
                 Quirks {
                     invalid_name: Some(noent_colon),
@@ -638,9 +621,9 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
                 },
             );
             let cp = |n: &str| {
-                glib::MainContext::default().block_on(copy_new_recursively_on_filesystem(
-                    gio::File::for_path(src.join(n)),
-                    gio::File::for_path(disk.join(n)),
+                block_on(copy_new_recursively_on_filesystem(
+                    gf(src.join(n)),
+                    gf(disk.join(n)),
                     Taken::Fail,
                     gio::Cancellable::new(),
                     None,
@@ -678,11 +661,11 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
     ] {
         let (_r, src, disk) = dirs()?;
         fs::write(src.join("refused"), b"r")?;
-        let _d = FsQuirks::install(
+        let _d = fq_at(
             &disk,
             Quirks {
                 invalid_name: Some(refusal),
-                ..Quirks::default()
+                ..qd()
             },
         );
         let item = if nested {
@@ -693,8 +676,8 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
         let target = disk.join(item.file_name().expect("ok"));
         let err = glib::MainContext::default()
             .block_on(copy_new_recursively_on_filesystem(
-                gio::File::for_path(&item),
-                gio::File::for_path(&target),
+                gf(&item),
+                gf(&target),
                 Taken::Fail,
                 gio::Cancellable::new(),
                 None,
@@ -711,5 +694,33 @@ fn refused_names_stricter_rules_learning_and_diagnostics() -> Result<(), Box<dyn
             )
         );
     }
+
+    // Parallel bulk copy (>8 files) records saved refused name for undo.
+    let (_r, src, disk) = dirs()?;
+    let mut bulk = vec![src.join("a:b")];
+    bulk.extend((0..8).map(|i| src.join(format!("file {i}"))));
+    for p in &bulk {
+        fs::write(p, "bulk")?;
+    }
+    let _d = fq_at(
+        &disk,
+        Quirks {
+            invalid_name: Some(has_colon),
+            ..Quirks::ext4()
+        },
+    );
+    let items = bulk
+        .iter()
+        .map(|s| paste_item(s, TC::FailIfExists))
+        .collect();
+    let mut created: Vec<_> = run_paste_collecting_created(paste_req(1590, &disk, items, false))?
+        .into_iter()
+        .flatten()
+        .map(|l| l.native_path().expect("ok").to_path_buf())
+        .collect();
+    created.sort();
+    let mut exp: Vec<_> = names(&disk)?.into_iter().map(|n| disk.join(n)).collect();
+    exp.sort();
+    assert!(exp.contains(&disk.join("a_b")) && created == exp);
     Ok(())
 }

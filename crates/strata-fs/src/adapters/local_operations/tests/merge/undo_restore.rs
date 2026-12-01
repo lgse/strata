@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::services::{RenameCause, RenamedItem};
 
 fn cancels(c: &gio::Cancellable) -> Racer {
     let c = c.clone();
@@ -25,7 +26,7 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         93,
         (locs(&[&inc]), locs(&[&sh]), HashMap::new()),
         c,
-        staged_lookup(HashMap::new()),
+        no_staged(),
     );
     let [done, _, skip] = cancel_outcome(&ev, "pre");
     assert!(done.is_empty() && skip == locs(&[&sh, &inc]));
@@ -47,20 +48,15 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         let q = match check {
             None => Quirks {
                 before: vec![(Op::Trash, "first.txt", 0, cancels(&c))],
-                ..Quirks::default()
+                ..qd()
             },
             Some(n) => without_trash(Quirks {
                 after: vec![(Op::Stat, "first.txt", n, cancels(&c))],
-                ..Quirks::default()
+                ..qd()
             }),
         };
-        let _s = FsQuirks::install(root.path(), q);
-        let ev = undo_merge(
-            1615,
-            (locs(&[&a, &b]), vec![], placed),
-            c,
-            staged_lookup(HashMap::new()),
-        );
+        let _s = fq_at(root.path(), q);
+        let ev = undo_merge(1615, (locs(&[&a, &b]), vec![], placed), c, no_staged());
         let [done, fail, skip] = cancel_outcome(&ev, row);
         assert!(done.is_empty() && fs::read(&b)? == b"merged");
         if row == "delete" {
@@ -76,15 +72,15 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         fs::write(p, b"merged")?;
     }
     let bad = Location::uri("strata-test-no-backend:///odd.txt");
-    let _s = FsQuirks::install(root.path(), without_trash(Quirks::default()));
+    let _s = fq_at(root.path(), without_trash(qd()));
     let ev = undo_merge_cancelling(
         1615,
         (
-            vec![Location::local(&a), bad.clone(), Location::local(&b)],
+            vec![loc(&a), bad.clone(), loc(&b)],
             vec![],
             placed_now(&[&a, &b]),
         ),
-        (gio::Cancellable::new(), staged_lookup(HashMap::new())),
+        (gio::Cancellable::new(), no_staged()),
         |e| matches!(e, OperationEvent::DeleteProgress { completed: 2, .. }),
     );
     assert!(
@@ -102,16 +98,6 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         if incoming {
             fs::write(&b, b"in")?;
         }
-        let staged = HashMap::from([
-            (
-                a.clone(),
-                staged_trash_fixture(root.path(), "first.bin", &a, b"first orig")?,
-            ),
-            (
-                b.clone(),
-                staged_trash_fixture(root.path(), "second.bin", &b, &orig)?,
-            ),
-        ]);
         let c = gio::Cancellable::new();
         let mut q = Quirks {
             before: vec![
@@ -124,12 +110,15 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         if stuck {
             q = q_fail(q, Op::Unlink, "second.bin", 0, Errno::IO);
         }
-        let _s = FsQuirks::install(root.path(), q);
+        let _s = fq_at(root.path(), q);
         let ev = undo_merge(
             1615,
             (vec![], locs(&[&a, &b]), placed_now(&[&a, &b])),
             c,
-            staged_lookup(staged),
+            staged_map(
+                root.path(),
+                &[("first.bin", &a, b"first orig"), ("second.bin", &b, &orig)],
+            )?,
         );
         assert!(
             cancel_outcome(&ev, "restore") == [locs(&[&a]), locs(&[&b]), vec![]]
@@ -153,11 +142,11 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         let target = if case == "failed" {
             Location::uri("strata-test-no-backend:///second.txt")
         } else {
-            Location::local(&b)
+            loc(&b)
         };
         let entries = RefCell::new(HashMap::from([
             (
-                Location::local(&a),
+                loc(&a),
                 staged_trash_fixture(root.path(), "first.txt", &a, b"first")?,
             ),
             (
@@ -172,7 +161,7 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
         let cancelling = case == "cancelled";
         let ev = undo_merge_cancelling(
             1615,
-            (vec![], vec![Location::local(&a), target], placed_now(&[&a])),
+            (vec![], vec![loc(&a), target], placed_now(&[&a])),
             (gio::Cancellable::new(), lookup),
             move |e| {
                 cancelling && matches!(e, OperationEvent::RestoreProgress { completed: 1, .. })
@@ -203,7 +192,8 @@ fn merge_undo_cancellation_accounting_and_path_checks() -> Result<(), Box<dyn Er
 #[test]
 fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    let run_cancel = |req: PasteRequest, cancel: &CancelFromMain| {
+    let run_merge_cancel = |id, dst: &Path, src: &Path, mv, cancel: &CancelFromMain| {
+        let req = paste_req(id, dst, vec![paste_item(src, TC::Merge)], mv);
         let events = Rc::new(RefCell::new(Vec::new()));
         let em = events.clone();
         let mut op =
@@ -224,12 +214,12 @@ fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>
     // 1. Mid-copy cancel counts merged folder as failed and preserves existing target.
     let (_r, sources, dst) = dirs()?;
     fs::create_dir_all(sources.join("run"))?;
-    fs::create_dir_all(dst.join("run"))?;
+    write_files(&dst, &[("run/old.txt", "old")])?;
     fs::write(sources.join("run/big.bin"), vec![0x5a; 4 * 1024 * 1024])?;
-    fs::write(dst.join("run/old.txt"), b"old")?;
     let cancel = CancelFromMain::default();
-    let _s = FsQuirks::install(&sources, Quirks::default());
-    let _d = FsQuirks::install(
+    let _m = fq_pair(
+        &sources,
+        qd(),
         &dst,
         Quirks {
             before: vec![
@@ -237,36 +227,26 @@ fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>
                 (Op::Write, "*", 0, cancel.racer()),
             ],
             reflink: Support::Rejected(Errno::OPNOTSUPP),
-            ..Quirks::default()
+            ..qd()
         },
     );
-    let ev = run_cancel(
-        paste_req(
-            1615,
-            &dst,
-            vec![paste_item(sources.join("run"), TransferConflict::Merge)],
-            false,
-        ),
-        &cancel,
-    );
-    assert!(cancel.served() && fs::read(dst.join("run/old.txt"))? == b"old");
-    assert_eq!(
-        cancel_outcome(&ev, "mid"),
-        [vec![], vec![Location::local(sources.join("run"))], vec![]]
+    let ev = run_merge_cancel(1615, &dst, &sources.join("run"), false, &cancel);
+    assert!(
+        cancel.served()
+            && fs::read(dst.join("run/old.txt"))? == b"old"
+            && cancel_outcome(&ev, "mid") == [vec![], vec![loc(sources.join("run"))], vec![]]
     );
 
     // 2. Without Trash, cancel after placing puts original back if unchanged, keeps aside if rewritten/renamed over.
     for (moving, mode, base) in [
         (true, 0, Quirks::exfat()),
-        (false, 1, Quirks::default()),
-        (false, 2, Quirks::default()),
+        (false, 1, qd()),
+        (false, 2, qd()),
     ] {
         let (root, sources, dst) = dirs()?;
         let run = dst.join("run");
-        write_files(
-            &sources.join("run"),
-            &[("a.txt", "na"), ("b.txt", "nb"), ("c.txt", "nc")],
-        )?;
+        let inc = [("a.txt", "na"), ("b.txt", "nb"), ("c.txt", "nc")];
+        write_files(&sources.join("run"), &inc)?;
         write_files(&run, &[("a.txt", "oa"), ("b.txt", "ob")])?;
         let cancel = CancelFromMain::default();
         let (placed, theirs, mut c_racer) = (
@@ -274,8 +254,9 @@ fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>
             root.path().join("theirs"),
             cancel.racer(),
         );
-        let _s = FsQuirks::install(&sources, Quirks::default());
-        let _d = FsQuirks::install(
+        let _m = fq_pair(
+            &sources,
+            qd(),
             &dst,
             without_trash(q_after(base, Op::Rename, "a.txt", 1, move || {
                 if mode == 1 {
@@ -287,21 +268,13 @@ fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>
                 c_racer();
             })),
         );
-        let ev = run_cancel(
-            paste_req(
-                1729,
-                &dst,
-                vec![paste_item(sources.join("run"), TransferConflict::Merge)],
-                moving,
-            ),
-            &cancel,
-        );
+        let ev = run_merge_cancel(1729, &dst, &sources.join("run"), moving, &cancel);
         assert!(cancel.served() && fs::read(run.join("b.txt"))? == b"ob");
         if mode == 0 {
             let [done, fail, _] = cancel_outcome(&ev, "put back");
             assert!(
                 done.is_empty()
-                    && fail == [Location::local(sources.join("run"))]
+                    && fail == [loc(sources.join("run"))]
                     && fs::read(run.join("a.txt"))? == b"oa"
                     && names(&run)? == ["a.txt", "b.txt"]
             );
@@ -324,11 +297,7 @@ fn merge_paste_cancellation_and_no_trash_rollback() -> Result<(), Box<dyn Error>
                 "aside",
             )?;
         }
-        assert_files(
-            &sources.join("run"),
-            &[("a.txt", "na"), ("b.txt", "nb"), ("c.txt", "nc")],
-            "src",
-        )?;
+        assert_files(&sources.join("run"), &inc, "src")?;
     }
     Ok(())
 }
@@ -358,7 +327,7 @@ fn check_restore_and_bookmarks() -> Result<(), Box<dyn Error>> {
         target.join("incoming.txt"),
         target.join("stays.txt"),
     );
-    let pin = |p: &Path| format!("{} Pin\n", gio::File::for_path(p).uri());
+    let pin = |p: &Path| format!("{} Pin\n", gf(p).uri());
     let bookmarks = crate::adapters::bookmarks::pinned_places_path();
     fs::create_dir_all(bookmarks.parent().expect("ok"))?;
     fs::write(
@@ -381,7 +350,7 @@ fn check_restore_and_bookmarks() -> Result<(), Box<dyn Error>> {
             && !staged_p.exists()
             && fs::read(&stays)? == b"keep"
     );
-    assert_eq!(trashed_items(&ev), [(Location::local(&inc), inc_id)]);
+    assert_eq!(trashed_items(&ev), [(loc(&inc), inc_id)]);
     crate::storage::writer::settle();
     assert_eq!(
         fs::read_to_string(bookmarks)?,
@@ -391,25 +360,70 @@ fn check_restore_and_bookmarks() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dyn Error>> {
+fn merge_undo_aliases_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // 1. Missing staged original preserves incoming; missing created tolerated.
+    // 1. Numbered aliases on ciopfs undo cleanly; missing staged original preserves incoming; missing created tolerated.
+    let (_r, sources, dst) = dirs()?;
+    let folder = dst.join("folder");
+    write_files(
+        &sources.join("folder"),
+        &[("Makefile", "Makefile"), ("makefile", "makefile")],
+    )?;
+    write_files(&folder, &[("keep.txt", "keep")])?;
+    let _s = fq_at(
+        &dst,
+        without_trash(Quirks {
+            case_insensitive: true,
+            ..q_mt("fuse.ciopfs", "rw")
+        }),
+    );
+    let ev = run_paste(paste_req(
+        94,
+        &dst,
+        vec![paste_item(sources.join("folder"), TC::Merge)],
+        false,
+    ));
+    let saved_as = loc(folder.join("makefile (1)"));
+    assert_eq!(
+        followed_report(&ev).renamed,
+        [RenamedItem {
+            requested: loc(folder.join("makefile")),
+            saved_as: saved_as.clone(),
+            cause: RenameCause::Alias
+        }]
+    );
+    let placed: HashMap<_, _> = ev
+        .into_iter()
+        .filter_map(|e| match e {
+            OperationEvent::Merged { placed, .. } => Some(placed),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let undone = run_undo(
+        (
+            vec![loc(folder.join("Makefile")), saved_as.clone()],
+            vec![],
+            placed.clone(),
+        ),
+        no_staged(),
+    );
+    assert!(
+        placed.contains_key(&saved_as)
+            && matches!(undone.last(), Some(OperationEvent::Restored { .. }))
+            && names(&folder)? == ["keep.txt"]
+    );
+
     let root = tempfile::tempdir()?;
     let sh = root.path().join("shared.txt");
     fs::write(&sh, b"in wins")?;
-    let ev = run_undo(
-        (vec![], locs(&[&sh]), placed_now(&[&sh])),
-        staged_lookup(HashMap::new()),
-    );
+    let ev = run_undo((vec![], locs(&[&sh]), placed_now(&[&sh])), no_staged());
     assert!(
         matches!(ev.last(), Some(OperationEvent::CompletedWithErrors { .. }))
             && fs::read(&sh)? == b"in wins"
     );
     let gone = root.path().join("gone.txt");
-    let ev = run_undo(
-        (locs(&[&gone]), vec![], HashMap::new()),
-        staged_lookup(HashMap::new()),
-    );
+    let ev = run_undo((locs(&[&gone]), vec![], HashMap::new()), no_staged());
     assert!(
         matches!(ev.last(), Some(OperationEvent::Restored { locations, .. }) if locations == &locs(&[&gone]))
     );
@@ -429,13 +443,8 @@ fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dy
         if purged {
             fs::remove_file(&staged[chosen])?;
         }
-        let trash_root = staged[chosen]
-            .parent()
-            .expect("ok")
-            .parent()
-            .expect("ok")
-            .to_owned();
-        let loc = Location::local(&target);
+        let trash_root = trash_in(root.path());
+        let loc = loc(&target);
         let originals = HashMap::from([(loc.clone(), orig_id)]);
         let lookup: StagedOriginalLookup = Rc::new(move |l, c| {
             let (p, tr, origs) = (
@@ -491,7 +500,7 @@ fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dy
             ),
         ] {
             let root = tempfile::tempdir()?;
-            let _q = FsQuirks::install(root.path(), quirks);
+            let _q = fq_at(root.path(), quirks);
             let (trash, orig) = (trash_in(root.path()), root.path().join("report"));
             let mk = |p: &Path, b: &[u8]| {
                 if folder {
@@ -523,7 +532,7 @@ fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dy
             fs::rename(&orig, &trashed)?;
             super::super::super::native_fs::identity_at_path(&trashed).ok_or("seen")?;
             match mode {
-                0 => assert!(super::super::fs_quirks::evict(&trashed)),
+                0 => assert!(fq::evict(&trashed)),
                 1 => {
                     fs::remove_file(&trashed)?;
                     mk(&trashed, b"original")?;
@@ -531,7 +540,7 @@ fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dy
                         .write(true)
                         .open(&trashed)?
                         .set_modified(mtime)?;
-                    super::super::fs_quirks::recreated(&trashed);
+                    fq::recreated(&trashed);
                 }
                 2 => {
                     mk(&trash.join("files/report.2"), b"later")?;
@@ -546,10 +555,9 @@ fn merge_undo_missing_originals_and_trash_identity_lookup() -> Result<(), Box<dy
                 std::slice::from_ref(&trash),
                 &HashSet::from([orig.clone()]),
                 &gio::Cancellable::new(),
-                &HashMap::from([(Location::local(&orig), rec)]),
+                &HashMap::from([(loc(&orig), rec)]),
             );
-            let exp =
-                expected_kind.map(|r| r.map(|n| Location::local(trash.join("files").join(n))));
+            let exp = expected_kind.map(|r| r.map(|n| loc(trash.join("files").join(n))));
             assert_eq!(
                 entries.get(&orig).map(|f| f
                     .as_ref()
@@ -583,7 +591,7 @@ fn check_own_mount_cases() -> Result<(), Box<dyn Error>> {
     ] {
         let root = tempfile::tempdir()?;
         let _q = (mode == 4).then(|| {
-            FsQuirks::install(
+            fq_at(
                 root.path(),
                 Quirks {
                     coarse_clock: Some(SystemTime::now() - Duration::from_secs(1)),
@@ -645,17 +653,14 @@ fn check_own_mount_cases() -> Result<(), Box<dyn Error>> {
             }
             3 => {
                 fs::write(&orig, b"original")?;
-                originals.insert(
-                    Location::local(&orig),
-                    identity_off_main(&orig).ok_or("id")?,
-                );
+                originals.insert(loc(&orig), identity_off_main(&orig).ok_or("id")?);
                 put(&trash, "report.txt", "report.txt", "another", "2099-01-01")?;
                 fs::remove_file(&orig)?;
             }
             _ => {
                 for (p, b) in [(&orig, "original"), (&other, "other")] {
                     fs::write(p, b)?;
-                    originals.insert(Location::local(p), identity_off_main(p).ok_or("id")?);
+                    originals.insert(loc(p), identity_off_main(p).ok_or("id")?);
                     fs::remove_file(p)?;
                 }
                 put(&trash, "report.txt", "report.txt", "original", "2026-01-01")?;
@@ -678,7 +683,7 @@ fn check_own_mount_cases() -> Result<(), Box<dyn Error>> {
                 crate::services::UndoMergeRequest {
                     id: OperationRequestId(1729),
                     created: vec![],
-                    overwritten: vec![Location::local(&orig)],
+                    overwritten: vec![loc(&orig)],
                     originals,
                     placed: placed_now(&[&orig]),
                 },
@@ -722,7 +727,7 @@ fn check_own_mount_cases() -> Result<(), Box<dyn Error>> {
                 }
             }
             4 => {
-                let other_loc = Location::local(&other);
+                let other_loc = loc(&other);
                 assert!(
                     matches!(ev.last(), Some(OperationEvent::RestoreCompletedWithErrors { restored, message, .. }) if restored == &[other_loc] && message.ends_with("• report.txt: More than one item in Trash could be “report.txt”, so they were left there"))
                 );

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 
 use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::Ordering;
 
 use rustix::io::Errno;
 
 use super::super::copy_engine::{Destination, Options};
 use super::copy::{
-    copy_new as copy, copy_new_with, copy_rec_with, dirs, learn_in_place, make_fifo, q_after,
-    q_before, q_fail, q_mt, set_mode,
+    copy_new as copy, copy_new_with, copy_rec_with, dirs, fq_at, learn_in_place, make_fifo,
+    q_after, q_before, q_fail, q_mt, qd, set_mode,
 };
-use super::fs_quirks::{Op, OverEmptyDirectory, Racer, hold};
+use super::fs_quirks::{Op, OverEmptyDirectory, Racer, evict, hold};
 use super::*;
 use crate::{adapters::volume::learn_mount_capability, model::hidden_names::foreign_leftover};
 
@@ -22,14 +23,14 @@ struct Mounts {
 }
 
 fn mounts(destination: Quirks) -> Result<Mounts, Box<dyn Error>> {
-    mounts_both(Quirks::default(), destination)
+    mounts_both(qd(), destination)
 }
 
 fn mounts_both(src: Quirks, dst: Quirks) -> Result<Mounts, Box<dyn Error>> {
     let (root, sources, target) = dirs()?;
     Ok(Mounts {
-        source_scope: FsQuirks::install(&sources, src),
-        destination_scope: FsQuirks::install(&target, dst),
+        source_scope: fq_at(&sources, src),
+        destination_scope: fq_at(&target, dst),
         _root: root,
         sources,
         destination: target,
@@ -182,9 +183,9 @@ fn folder_permissions_times_xattrs_and_setgid_inheritance() -> Result<(), Box<dy
     let m = mounts_both(
         Quirks {
             foreign_group: true,
-            ..Quirks::default()
+            ..qd()
         },
-        Quirks::default(),
+        qd(),
     )?;
     fs::create_dir_all(m.sources.join("project/sub"))?;
     fs::write(m.sources.join("project/file.txt"), b"contents")?;
@@ -308,8 +309,8 @@ fn claiming_lost_replies_evictions_and_pipe_swap_protection() -> Result<(), Box<
     }
     let pipe = Arc::new(std::sync::Mutex::new(None));
     let (d2, p2) = (dst.clone(), pipe.clone());
-    let _s = FsQuirks::install(&sources, Quirks::default());
-    let _d = FsQuirks::install(
+    let _s = fq_at(&sources, qd());
+    let _d = fq_at(
         &dst,
         q_before(Quirks::nfs3(), Op::OpenWrite, "file.bin", 0, move || {
             let claimed = first_entry(&d2).join("file.bin");
@@ -335,6 +336,38 @@ fn claiming_lost_replies_evictions_and_pipe_swap_protection() -> Result<(), Box<
     let res = copy(&sources.join("source"), &dst.join("target"));
     let _ = done.send(());
     assert!(!rescue.join().expect("ok") && res.is_err() && names(&dst)?.is_empty());
+
+    // 4. Evicted claimed file (vfat) & evicted source folder (sshfs) still copy cleanly.
+    let (_r, src, dst) = dirs()?;
+    for f in ["PROGRA~1", "Program Files"] {
+        fs::write(src.join(f), f)?;
+    }
+    let ev = Arc::new(AtomicBool::new(false));
+    let (d2, e2) = (dst.clone(), ev.clone());
+    let _d = fq_at(
+        &dst,
+        q_before(Quirks::vfat(), Op::OpenWrite, "PROGRA~1", 0, move || {
+            e2.store(evict(&first_entry(&d2).join("PROGRA~1")), Ordering::SeqCst);
+        }),
+    );
+    copy(&src, &dst.join("target"))?;
+    assert!(ev.load(Ordering::SeqCst) && fs::read(dst.join("target/PROGRA~1"))? == b"PROGRA~1");
+
+    let (_r, sources, dst) = dirs()?;
+    let folder = sources.join("folder");
+    fs::create_dir_all(folder.join("sub"))?;
+    fs::write(folder.join("sub/a.txt"), b"a")?;
+    let ev = Arc::new(AtomicBool::new(false));
+    let (f2, e2) = (folder.clone(), ev.clone());
+    let _s = fq_at(
+        &sources,
+        q_before(Quirks::sshfs(), Op::OpenDir, "folder", 0, move || {
+            e2.store(evict(&f2), Ordering::SeqCst);
+        }),
+    );
+    let _d = fq_at(&dst, qd());
+    copy(&folder, &dst.join("copy"))?;
+    assert!(ev.load(Ordering::SeqCst) && fs::read(dst.join("copy/sub/a.txt"))? == b"a");
     Ok(())
 }
 
@@ -497,7 +530,7 @@ fn cancellation_in_place_fallback_cleanup_and_read_only_stage_removal() -> Resul
         if stop != Stop::Cancel {
             q = q_fail(q, Op::Close, "*", 0, Errno::IO);
         }
-        let scope = FsQuirks::install(&dst, q);
+        let scope = fq_at(&dst, q);
         learn_in_place(&scope);
         let res = copy_with(&src, &target, false, c);
         assert!(res.is_err());
@@ -536,7 +569,7 @@ fn cancellation_in_place_fallback_cleanup_and_read_only_stage_removal() -> Resul
             }
         })
     };
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         &dst,
         Quirks {
             before: vec![
@@ -553,7 +586,7 @@ fn cancellation_in_place_fallback_cleanup_and_read_only_stage_removal() -> Resul
 
     // 4. Unpublishable stage with read-only folders is removed (default & SMB stale read-only).
     for base in [
-        Quirks::default(),
+        qd(),
         Quirks {
             stale_read_only: true,
             ..q_mt("cifs", "rw")
@@ -565,7 +598,7 @@ fn cancellation_in_place_fallback_cleanup_and_read_only_stage_removal() -> Resul
         set_mode(&src.join("sub"), 0o555)?;
         set_mode(&src, 0o555)?;
         let taken = dst.join("target");
-        let _s = FsQuirks::install(
+        let _s = fq_at(
             &dst,
             q_before(base, Op::Rename, ".strata-copy-*", 0, move || {
                 fs::create_dir(&taken).expect("ok")
@@ -624,7 +657,7 @@ fn hard_links_lost_replies_emlink_and_changed_entry_diagnostics() -> Result<(), 
         );
     }
 
-    // 2. Hard-link probe lost reply and EMLINK fallback.
+    // 2. Hard-link probe lost reply, claim unlink lost reply, and EMLINK fallback.
     let m = mounts(Quirks {
         lost_reply: vec![(Op::Link, ".strata-probe-*", Errno::EXIST)],
         ..Quirks::nfs3()
@@ -640,7 +673,30 @@ fn hard_links_lost_replies_emlink_and_changed_entry_diagnostics() -> Result<(), 
             && fs::metadata(target.join("a"))?.ino() == fs::metadata(target.join("b"))?.ino()
     );
 
-    let m = mounts(q_fail(Quirks::default(), Op::Link, "*", 0, Errno::MLINK))?;
+    let m = mounts(Quirks {
+        lost_reply: vec![
+            (Op::Unlink, "x", Errno::NOENT),
+            (Op::Unlink, "y", Errno::NOENT),
+        ],
+        ..Quirks::nfs3()
+    })?;
+    learn_mount_capability(m.destination_scope.key(), |c| c.hard_links = Some(true));
+    let src = m.sources.join("source");
+    fs::create_dir(&src)?;
+    fs::write(src.join("x"), b"linked")?;
+    fs::hard_link(src.join("x"), src.join("y"))?;
+    for n in ["X", "Y"] {
+        fs::write(src.join(n), n)?;
+    }
+    let target = m.destination.join("target");
+    copy(&src, &target)?;
+    let (x, y) = (
+        fs::metadata(target.join("x"))?,
+        fs::metadata(target.join("y"))?,
+    );
+    assert!((x.ino(), x.nlink()) == (y.ino(), 2));
+
+    let m = mounts(q_fail(qd(), Op::Link, "*", 0, Errno::MLINK))?;
     learn_mount_capability(m.destination_scope.key(), |c| c.hard_links = Some(true));
     let src = m.sources.join("source");
     fs::create_dir(&src)?;
@@ -668,20 +724,55 @@ fn hard_links_lost_replies_emlink_and_changed_entry_diagnostics() -> Result<(), 
     assert!((inos.len(), m.destination_scope.count(Op::Link), read.len()) == (3, 1, 1));
 
     // 3. "changed while being copied" vs "Could not copy" error wording across errno/op combinations.
-    let check_err = |sel: &str,
-                     merge: bool,
-                     smb: bool,
-                     op: Op,
-                     name: &'static str,
-                     errno: Errno,
-                     changed: bool|
-     -> Result<(), Box<dyn Error>> {
-        let base = if smb {
-            q_mt("cifs", "rw")
-        } else {
-            Quirks::default()
-        };
-        let m = mounts_both(q_fail(base, op, name, 0, errno), Quirks::default())?;
+    for (sel, merge, smb, op, name, errno, changed) in [
+        (
+            "folder/keys",
+            false,
+            false,
+            Op::OpenSource,
+            "keys",
+            Errno::ACCESS,
+            false,
+        ),
+        (
+            "folder",
+            true,
+            false,
+            Op::OpenDir,
+            "sub",
+            Errno::ACCESS,
+            false,
+        ),
+        (
+            "folder",
+            false,
+            true,
+            Op::Stat,
+            "keys",
+            Errno::ACCESS,
+            false,
+        ),
+        (
+            "folder",
+            false,
+            false,
+            Op::OpenSource,
+            "keys",
+            Errno::NOENT,
+            true,
+        ),
+        (
+            "folder",
+            false,
+            false,
+            Op::OpenDir,
+            "secrets",
+            Errno::LOOP,
+            true,
+        ),
+    ] {
+        let base = if smb { q_mt("cifs", "rw") } else { qd() };
+        let m = mounts_both(q_fail(base, op, name, 0, errno), qd())?;
         let folder = m.sources.join("folder");
         for d in [
             folder.join("secrets"),
@@ -714,52 +805,6 @@ fn hard_links_lost_replies_emlink_and_changed_entry_diagnostics() -> Result<(), 
             )
         };
         assert_eq!(copied.expect_err("err").message(), expected);
-        Ok(())
-    };
-    check_err(
-        "folder/keys",
-        false,
-        false,
-        Op::OpenSource,
-        "keys",
-        Errno::ACCESS,
-        false,
-    )?;
-    check_err(
-        "folder",
-        true,
-        false,
-        Op::OpenDir,
-        "sub",
-        Errno::ACCESS,
-        false,
-    )?;
-    check_err(
-        "folder",
-        false,
-        true,
-        Op::Stat,
-        "keys",
-        Errno::ACCESS,
-        false,
-    )?;
-    check_err(
-        "folder",
-        false,
-        false,
-        Op::OpenSource,
-        "keys",
-        Errno::NOENT,
-        true,
-    )?;
-    check_err(
-        "folder",
-        false,
-        false,
-        Op::OpenDir,
-        "secrets",
-        Errno::LOOP,
-        true,
-    )?;
+    }
     Ok(())
 }

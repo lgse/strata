@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use super::super::fs_quirks::{Aside, Silly};
 use super::*;
 use crate::app::{Browser, BrowserEvent};
+use fq::{Aside, Silly};
 
 fn aside_folder(target: &Path) -> io::Result<Option<String>> {
     Ok(names(target)?
@@ -17,9 +17,9 @@ fn merge_through_trash(
     copy: CopyStep,
 ) -> (Result<(), glib::Error>, Vec<MergePlan>) {
     let (plans, on_merged) = recorded_plans();
-    let res = glib::MainContext::default().block_on(merge_local_with(
-        gio::File::for_path(src),
-        gio::File::for_path(dst),
+    let res = block_on(merge_local_with(
+        gf(src),
+        gf(dst),
         moving,
         gio::Cancellable::new(),
         None,
@@ -45,12 +45,7 @@ fn reported_kept(events: &[OperationEvent]) -> Vec<KeptItem> {
 }
 
 fn merge_req(id: u64, dest: &Path, src: &Path, moving: bool) -> PasteRequest {
-    paste_req(
-        id,
-        dest,
-        vec![paste_item(src, TransferConflict::Merge)],
-        moving,
-    )
+    paste_req(id, dest, vec![paste_item(src, TC::Merge)], moving)
 }
 
 #[test]
@@ -58,8 +53,8 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
     let _serial = serial()?;
     // 1. Set aside and remove after success across mounts & trash modes.
     for (trash, quirks, moving) in [
-        (Trash::Unsupported, Quirks::default(), false),
-        (Trash::FalseWithoutError, Quirks::default(), false),
+        (Trash::Unsupported, qd(), false),
+        (Trash::FalseWithoutError, qd(), false),
         (Trash::Unsupported, Quirks::without_rename_flags(), true),
     ] {
         let (root, src, dst) = dirs()?;
@@ -79,7 +74,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
                 ("nested/st.txt", "keep"),
             ],
         )?;
-        let scope = FsQuirks::install(root.path(), Quirks { trash, ..quirks });
+        let scope = fq_at(root.path(), Quirks { trash, ..quirks });
         let (res, plans) = merge_through_trash(&src, &dst, moving, real_copy());
         res?;
         assert!(scope.used_name(".strata-merge-*") && src.exists() == !moving);
@@ -99,7 +94,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
                     == if moving {
                         vec![]
                     } else {
-                        vec![Location::local(dst.join("in.txt"))]
+                        vec![loc(dst.join("in.txt"))]
                     }
         );
     }
@@ -110,7 +105,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         fs::create_dir(&src)?;
         write_files(&dst, &[("x", "original"), ("y", "kept")])?;
         let moving = row == "kept at source";
-        let mut sq = Quirks::default();
+        let mut sq = qd();
         let _sock = if !moving {
             Some(std::os::unix::net::UnixListener::bind(src.join("x"))?)
         } else {
@@ -127,7 +122,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
             );
             None
         };
-        let mut dq = without_trash(Quirks::default());
+        let mut dq = without_trash(qd());
         if row == "put back fails" {
             dq = q_fail(dq, Op::Rename, "x", 1, Errno::IO);
         } else if row == "name taken" {
@@ -136,7 +131,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
                 fs::write(&p, b"theirs").expect("ok")
             });
         }
-        let (_s, _d) = (FsQuirks::install(&src, sq), FsQuirks::install(&dst, dq));
+        let _m = fq_pair(&src, sq, &dst, dq);
         let (res, _) = merge_through_trash(&src, &dst, moving, real_copy());
         if matches!(row, "put back fails" | "name taken") {
             let aside = aside_folder(&dst)?.ok_or("aside")?;
@@ -181,9 +176,9 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
             None
         };
         let sq = if copy_fails {
-            q_fail(Quirks::default(), Op::OpenSource, "x", 0, Errno::IO)
+            q_fail(qd(), Op::OpenSource, "x", 0, Errno::IO)
         } else {
-            Quirks::default()
+            qd()
         };
         let listed = !matches!(
             dq.silly_rename,
@@ -195,15 +190,14 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let linked_back =
             matches!(dq.links, Support::Supported) && base_links_keep_their_number(root.path())?;
         let holder_val = holder.map(|h| crate::services::Holder::Program(h.into()));
-        let (_s, _d) = (
-            FsQuirks::install(&sources, sq),
-            FsQuirks::install(
-                &dst,
-                without_trash(Quirks {
-                    holder: holder_val.clone(),
-                    ..dq
-                }),
-            ),
+        let _m = fq_pair(
+            &sources,
+            sq,
+            &dst,
+            without_trash(Quirks {
+                holder: holder_val.clone(),
+                ..dq
+            }),
         );
         let _clk = ClockGuard::set(SystemTime::now());
         let _held = hold(&target.join(orig));
@@ -224,14 +218,14 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let mut exp: Vec<_> = folder
             .as_deref()
             .map(|f| KeptItem {
-                location: Location::local(target.join(f)),
+                location: loc(target.join(f)),
                 cause,
             })
             .into_iter()
             .collect();
         if left_out {
             exp.push(KeptItem {
-                location: Location::local(src.join(orig)),
+                location: loc(src.join(orig)),
                 cause: KeptCause::Skipped(crate::services::SpecialKind::Socket),
             });
         }
@@ -264,7 +258,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
             ("stays.txt", "keep"),
         ],
     )?;
-    let _s = FsQuirks::install(root.path(), without_trash(Quirks::default()));
+    let _s = fq_at(root.path(), without_trash(qd()));
     let step: CopyStep = Rc::new(|_, t, _, _| {
         Box::pin(async move {
             fs::write(t.path().expect("ok").join("a.txt"), b"partial").map_err(io_error)?;
@@ -301,9 +295,9 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let q = if case == "no placement" {
             Quirks::without_placement()
         } else {
-            q_fail(Quirks::default(), Op::Rename, "*", 1, Errno::IO)
+            q_fail(qd(), Op::Rename, "*", 1, Errno::IO)
         };
-        let scope = FsQuirks::install(root.path(), without_trash(q));
+        let scope = fq_at(root.path(), without_trash(q));
         if case == "second aside fails" {
             let nr = probe(
                 &System,
@@ -344,7 +338,7 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let target = dst.join("target");
         write_files(&src, &[("nested/a.txt", "in")])?;
         fs::create_dir_all(target.join("nested"))?;
-        let mut q = without_trash(Quirks::default());
+        let mut q = without_trash(qd());
         if missing.ends_with("(1).txt") {
             let taken = target.join("nested/a.txt");
             q = q_before(q, Op::Rename, "a.txt", 0, move || {
@@ -362,12 +356,12 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
                 fs::remove_file(&gone).expect("ok");
             }
         });
-        let _q = FsQuirks::install(root.path(), q);
+        let _q = fq_at(root.path(), q);
         let ev = run_paste(merge_req(1619, &dst, &src, true));
         assert!(
             reported_kept(&ev)
                 == [KeptItem {
-                    location: Location::local(&src),
+                    location: loc(&src),
                     cause: KeptCause::CopyGone
                 }]
                 && fs::read(src.join("nested/a.txt"))? == b"in"
@@ -379,24 +373,18 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
     let seen = Arc::new(AtomicBool::new(false));
     let (s2, d2) = (seen.clone(), dst.clone());
     let q = q_fail(
-        q_before(
-            without_trash(Quirks::default()),
-            Op::SyncFs,
-            "*",
-            0,
-            move || {
-                s2.store(
-                    aside_folder(&d2).is_ok_and(|f| f.is_some()),
-                    Ordering::Release,
-                )
-            },
-        ),
+        q_before(without_trash(qd()), Op::SyncFs, "*", 0, move || {
+            s2.store(
+                aside_folder(&d2).is_ok_and(|f| f.is_some()),
+                Ordering::Release,
+            )
+        }),
         Op::SyncFs,
         "*",
         0,
         Errno::IO,
     );
-    let _q = FsQuirks::install(root.path(), q);
+    let _q = fq_at(root.path(), q);
     let (res, _) = merge_through_trash(&src, &dst, true, real_copy());
     let aside = aside_folder(&dst)?.ok_or("aside")?;
     let err = res.expect_err("err");
@@ -450,17 +438,13 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
             }
             _ => {}
         }
-        let staged = HashMap::from([
-            (
-                a.clone(),
-                staged_trash_fixture(root.path(), "a.txt", &a, b"old a")?,
-            ),
-            (
-                b.clone(),
-                staged_trash_fixture(root.path(), "b.txt", &b, b"old b")?,
-            ),
-        ]);
-        let ev = run_undo(undo_parts(plans.take()), staged_lookup(staged));
+        let ev = run_undo(
+            undo_parts(plans.take()),
+            staged_map(
+                root.path(),
+                &[("a.txt", &a, b"old a"), ("b.txt", &b, b"old b")],
+            )?,
+        );
         assert_files(
             &dst,
             &[("docs/b.txt", "old b"), ("docs/stays.txt", "keep")],
@@ -476,7 +460,7 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
                     } else {
                         b"in a"
                     }
-                    && restored(&ev) == Some(vec![Location::local(&b)])
+                    && restored(&ev) == Some(vec![loc(&b)])
             );
             assert_kept_in_trash(&ev, (&trash_in(root.path()), "a.txt"), &a);
         }
@@ -499,9 +483,9 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
             fs::write(&dst, b"old")?;
         }
         let replaced = RefCell::new(None);
-        glib::MainContext::default().block_on(replace_local_with(
-            gio::File::for_path(&src),
-            gio::File::for_path(&dst),
+        block_on(replace_local_with(
+            gf(&src),
+            gf(&dst),
             false,
             gio::Cancellable::new(),
             None,
@@ -522,11 +506,11 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
             staged_trash_fixture(root.path(), "target", &dst, b"old")?
         };
         let _uq = match change {
-            "undeletable" => Some(FsQuirks::install(
+            "undeletable" => Some(fq_at(
                 root.path(),
-                q_fail(Quirks::default(), Op::Unlink, "a.txt", 0, Errno::ACCESS),
+                q_fail(qd(), Op::Unlink, "a.txt", 0, Errno::ACCESS),
             )),
-            "still open" => Some(FsQuirks::install(
+            "still open" => Some(fq_at(
                 root.path(),
                 Quirks {
                     silly_rename: Some(Silly::nfs()),
@@ -538,7 +522,7 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
         };
         let _clk = (change == "still open").then(|| ClockGuard::set(SystemTime::now()));
         let _held = (change == "still open").then(|| hold(&dst.join("sub/b.txt")));
-        let (loc, trash) = (Location::local(&dst), trash_in(root.path()));
+        let (loc, trash) = (loc(&dst), trash_in(root.path()));
         let undo = || {
             run_undo(
                 (
@@ -621,18 +605,17 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
         let merged = root.path().join("merged.txt");
         fs::write(&merged, b"merged")?;
         set_times(&merged, sec, 0)?;
-        let _s = FsQuirks::install(root.path(), quirks);
+        let _s = fq_at(root.path(), quirks);
         let placed = placed_now(&[&merged]);
         if change == "evicted" {
-            super::super::fs_quirks::renumbered(&merged);
+            fq::renumbered(&merged);
         } else if change == "rewritten" {
             fs::write(&merged, b"MERGED")?;
             set_times(&merged, sec, 0)?;
         }
-        let orig = staged_trash_fixture(root.path(), "merged.txt", &merged, b"original")?;
         let ev = run_undo(
-            (vec![], vec![Location::local(&merged)], placed),
-            staged_lookup(HashMap::from([(merged.clone(), orig)])),
+            (vec![], vec![loc(&merged)], placed),
+            staged_map(root.path(), &[("merged.txt", &merged, b"original")])?,
         );
         assert!(restored(&ev).is_some());
         if undone {
@@ -644,17 +627,14 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
     }
     let _clk = ClockGuard::set(epoch + Duration::from_secs(sec) + Duration::from_millis(500));
     let root = tempfile::tempdir()?;
-    let (merged, edited) = (
-        root.path().join("merged.txt"),
-        root.path().join("edited.txt"),
-    );
+    let [merged, edited] = ["merged.txt", "edited.txt"].map(|n| root.path().join(n));
     for p in [&merged, &edited] {
         fs::write(p, b"merged")?;
         set_times(p, sec, 0)?;
     }
     let c = gio::Cancellable::new();
     let c2 = c.clone();
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
         q_before(coarse(), Op::OpenSource, "merged.txt", 1, move || {
             c2.cancel()
@@ -662,33 +642,20 @@ fn merge_and_replace_undo_comparison_coarse_ticks_and_cancellation() -> Result<(
     );
     let placed = placed_now(&[&merged, &edited]);
     fs::write(&edited, b"edited")?;
-    let staged = HashMap::from([
-        (
-            edited.clone(),
-            staged_trash_fixture(root.path(), "edited.txt", &edited, b"original")?,
-        ),
-        (
-            merged.clone(),
-            staged_trash_fixture(root.path(), "merged.txt", &merged, b"original")?,
-        ),
-    ]);
     let ev = undo_merge(
         1616,
-        (
-            vec![],
-            vec![Location::local(&edited), Location::local(&merged)],
-            placed,
-        ),
+        (vec![], vec![loc(&edited), loc(&merged)], placed),
         c,
-        staged_lookup(staged),
+        staged_map(
+            root.path(),
+            &[
+                ("edited.txt", &edited, b"original"),
+                ("merged.txt", &merged, b"original"),
+            ],
+        )?,
     );
     assert!(
-        cancel_outcome(&ev, "compare")
-            == [
-                vec![Location::local(&edited)],
-                vec![],
-                vec![Location::local(&merged)]
-            ]
+        cancel_outcome(&ev, "compare") == [vec![loc(&edited)], vec![], vec![loc(&merged)]]
             && fs::read(&merged)? == b"merged"
     );
     Ok(())
@@ -714,13 +681,7 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
             ],
         )?;
         write_files(&dst, &[("docs/stays.txt", "keep")])?;
-        let _scope = FsQuirks::install(
-            root.path(),
-            Quirks {
-                trash,
-                ..Quirks::default()
-            },
-        );
+        let _scope = fq_at(root.path(), Quirks { trash, ..qd() });
         let (merged, plans) = merge_through_trash(&src, &dst, false, real_copy());
         merged?;
         let (file, folder) = (dst.join("docs/new.txt"), dst.join("docs/sub"));
@@ -730,7 +691,7 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
         } else if change == "added" {
             fs::write(folder.join("c.txt"), b"add")?;
         }
-        let ev = run_undo(undo_parts(plans), staged_lookup(HashMap::new()));
+        let ev = run_undo(undo_parts(plans), no_staged());
         let kept_exp: Vec<&Path> = match (change, trash) {
             (_, Trash::Supported) | ("untouched", _) => vec![],
             ("added", _) => vec![&folder],
@@ -774,7 +735,7 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
     write_files(&dst, &[("docs/stays.txt", "keep"), ("keep.txt", "orig k")])?;
     let mut q = without_trash(Quirks {
         tmpfile: Support::Rejected(Errno::OPNOTSUPP),
-        ..Quirks::default()
+        ..qd()
     });
     for (name, rel) in [("notes.txt", "notes.txt"), ("plain", "plain/a.txt")] {
         let over = dst.join(rel);
@@ -782,12 +743,12 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
             fs::write(&over, b"concurrent").expect("ok")
         });
     }
-    let _s = FsQuirks::install(root.path(), q);
+    let _s = fq_at(root.path(), q);
     let items = [
-        ("notes.txt", TransferConflict::FailIfExists),
-        ("docs", TransferConflict::Merge),
-        ("keep.txt", TransferConflict::KeepBoth),
-        ("plain", TransferConflict::FailIfExists),
+        ("notes.txt", TC::FailIfExists),
+        ("docs", TC::Merge),
+        ("keep.txt", TC::KeepBoth),
+        ("plain", TC::FailIfExists),
     ]
     .map(|(n, c)| paste_item(sources.join(n), c))
     .into();
@@ -806,37 +767,26 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
             _ => {}
         }
     }
-    let undone = run_undo(parts, staged_lookup(HashMap::new()));
+    let undone = run_undo(parts, no_staged());
     let mut got_kept = kept_items(&undone);
     got_kept.sort_by_key(Location::display_name);
     assert!(
         names(&dst)? == ["docs", "keep.txt", "notes.txt", "plain"]
             && names(&dst.join("docs"))? == ["stays.txt"]
-            && got_kept
-                == [
-                    Location::local(dst.join("notes.txt")),
-                    Location::local(dst.join("plain"))
-                ]
+            && got_kept == [loc(dst.join("notes.txt")), loc(dst.join("plain"))]
     );
     let root = tempfile::tempdir()?;
     let folder = root.path().join("sub");
     write_files(&folder, &[("a.txt", "a"), ("b.txt", "b")])?;
     let placed = placed_now(&[&folder]);
     let added = folder.join("c.txt");
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
-        q_after(
-            without_trash(Quirks::default()),
-            Op::Unlink,
-            "a.txt",
-            0,
-            move || fs::write(&added, b"c").expect("ok"),
-        ),
+        q_after(without_trash(qd()), Op::Unlink, "a.txt", 0, move || {
+            fs::write(&added, b"c").expect("ok")
+        }),
     );
-    let ev = run_undo(
-        (vec![Location::local(&folder)], vec![], placed),
-        staged_lookup(HashMap::new()),
-    );
+    let ev = run_undo((vec![loc(&folder)], vec![], placed), no_staged());
     let Some(OperationEvent::CompletedWithErrors {
         deleted_locations,
         message,
@@ -879,14 +829,14 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
         2,
         move || r2.store(true, Ordering::Release),
     );
-    let _s = FsQuirks::install(root.path(), q);
+    let _s = fq_at(root.path(), q);
     let placed = placed_now(&[&arch]);
     assert!(!read_on.load(Ordering::Acquire));
     fs::write(&arch, b"0123XXXX89abcdef")?;
     set_times(&arch, sec, 0)?;
     let orig = staged_trash_fixture(root.path(), "archive.zip", &arch, b"original")?;
     let ev = run_undo(
-        (vec![], vec![Location::local(&arch)], placed),
+        (vec![], vec![loc(&arch)], placed),
         staged_lookup(HashMap::from([(arch.clone(), orig)])),
     );
     assert!(fs::read(&arch)? == b"0123XXXX89abcdef" && !kept_in_trash(&ev).is_empty());
@@ -896,22 +846,22 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
     write_files(&p, &[("a.txt", "a"), ("sub/b.txt", "b")])?;
     let c = gio::Cancellable::new();
     let c2 = c.clone();
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         root.path(),
-        q_before(Quirks::default(), Op::Stat, "sub", 0, move || c2.cancel()),
+        q_before(qd(), Op::Stat, "sub", 0, move || c2.cancel()),
     );
-    let rec = glib::MainContext::default().block_on(super::super::super::copy_engine::placed(
+    let rec = block_on(super::super::super::copy_engine::placed(
         p.clone(),
         super::super::super::copy_engine::placed_budget(),
         &c,
     ));
-    let loc = Location::local(&p);
+    let p_loc = loc(&p);
     let orig = staged_trash_fixture(root.path(), "placed", &p, b"original")?;
     let ev = run_undo(
         (
             vec![],
-            vec![loc.clone()],
-            rec.map(|r| HashMap::from([(loc, r)])).unwrap_or_default(),
+            vec![p_loc.clone()],
+            rec.map(|r| HashMap::from([(p_loc, r)])).unwrap_or_default(),
         ),
         staged_lookup(HashMap::from([(p.clone(), orig)])),
     );
@@ -931,57 +881,108 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
         ],
     )?;
     write_files(&dst, &[("stays.txt", "keep")])?;
-    let _s = FsQuirks::install(root2.path(), without_trash(Quirks::default()));
+    let _s = fq_at(root2.path(), without_trash(qd()));
     let (m, plans) = merge_through_trash(&src, &dst, false, real_copy());
     m?;
     let parts = undo_parts(plans);
     assert_eq!(placed_paths(&parts.2), [dst.join("z.txt")]);
-    let ev = run_undo(parts, staged_lookup(HashMap::new()));
-    assert!(!dst.join("z.txt").exists() && kept_items(&ev) == [Location::local(dst.join("big"))]);
+    let ev = run_undo(parts, no_staged());
+    assert!(!dst.join("z.txt").exists() && kept_items(&ev) == [loc(dst.join("big"))]);
+    for overwrites in [true, false] {
+        let (root3, src, dst) = dirs()?;
+        write_files(
+            &src,
+            &[
+                ("big/1.txt", "1"),
+                ("big/2.txt", "2"),
+                ("big/3.txt", "3"),
+                ("z.txt", "in z"),
+            ],
+        )?;
+        write_files(&dst, &[("stays.txt", "keep")])?;
+        let z = dst.join("z.txt");
+        if overwrites {
+            fs::write(&z, b"old z")?;
+        }
+        let _s = (!overwrites).then(|| {
+            fq_at(
+                root3.path(),
+                Quirks {
+                    trash: Trash::Refused,
+                    ..qd()
+                },
+            )
+        });
+        let (stage, _) = rename_stage(root3.path().join("staging"));
+        let (plans, on_merged) = recorded_plans();
+        merge_staged(&src, &dst, stage, &on_merged)?;
+        let parts = undo_parts(plans.take());
+        assert_eq!(
+            placed_paths(&parts.2),
+            if overwrites { vec![z] } else { vec![] }
+        );
+    }
+    drop(_lim);
+
+    let _lim = PlacedEntriesGuard::set(1);
+    let (root3, sources, dst) = dirs()?;
+    write_files(&sources, &[("a/first.txt", "1"), ("b/second.txt", "2")])?;
+    write_files(&dst, &[("a/stays.txt", "k"), ("b/stays.txt", "k")])?;
+    let _s = fq_at(root3.path(), without_trash(qd()));
+    let items = ["a", "b"]
+        .map(|n| paste_item(sources.join(n), TC::Merge))
+        .into();
+    let placed: HashMap<_, _> = run_paste(paste_req(1618, &dst, items, false))
+        .into_iter()
+        .filter_map(|e| match e {
+            OperationEvent::Merged { placed, .. } => Some(placed),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(placed_paths(&placed), [dst.join("a/first.txt")]);
     Ok(())
 }
 
-struct Listing {
-    watched: bool,
-}
+struct Listing(bool);
 
 impl crate::services::FileSource for Listing {
     fn validate_location(
         &self,
-        loc: &Location,
+        l: &Location,
     ) -> Result<(), crate::services::LocationValidationError> {
-        crate::adapters::LocalFileSource.validate_location(loc)
+        crate::adapters::LocalFileSource.validate_location(l)
     }
     fn validate_location_async(
         &self,
-        loc: Location,
-        emit: Rc<dyn Fn(Result<(), crate::services::LocationValidationError>)>,
-    ) -> crate::services::LoadHandle {
-        crate::adapters::LocalFileSource.validate_location_async(loc, emit)
+        l: Location,
+        e: Rc<dyn Fn(Result<(), crate::services::LocationValidationError>)>,
+    ) -> LoadHandle {
+        crate::adapters::LocalFileSource.validate_location_async(l, e)
     }
     fn enumerate(
         &self,
-        req: crate::services::DirectoryRequest,
-        emit: Rc<dyn Fn(crate::services::DirectoryEvent)>,
-    ) -> crate::services::LoadHandle {
-        crate::adapters::LocalFileSource.enumerate(req, emit)
+        r: crate::services::DirectoryRequest,
+        e: Rc<dyn Fn(crate::services::DirectoryEvent)>,
+    ) -> LoadHandle {
+        crate::adapters::LocalFileSource.enumerate(r, e)
     }
     fn start_watch(
         &self,
-        req: crate::services::WatchRequest,
-        notify: Rc<dyn Fn(crate::services::DirectoryChange)>,
-        report: Rc<dyn Fn(crate::services::Watching)>,
-    ) -> crate::services::LoadHandle {
-        if self.watched {
-            crate::adapters::LocalFileSource.start_watch(req, notify, report)
+        r: crate::services::WatchRequest,
+        n: Rc<dyn Fn(crate::services::DirectoryChange)>,
+        rep: Rc<dyn Fn(crate::services::Watching)>,
+    ) -> LoadHandle {
+        if self.0 {
+            crate::adapters::LocalFileSource.start_watch(r, n, rep)
         } else {
-            report(crate::services::Watching::Unavailable);
-            crate::services::LoadHandle::new(|| {})
+            rep(crate::services::Watching::Unavailable);
+            LoadHandle::new(|| {})
         }
     }
 }
 
-fn pump_until(what: &str, done: &dyn Fn() -> bool) -> Result<(), String> {
+fn pump_until(what: &str, done: impl Fn() -> bool) -> Result<(), String> {
     let (ctx, deadline) = (
         glib::MainContext::default(),
         Instant::now() + Duration::from_secs(10),
@@ -996,8 +997,16 @@ fn pump_until(what: &str, done: &dyn Fn() -> bool) -> Result<(), String> {
     Ok(())
 }
 
+fn wait_ev(
+    ev: &RefCell<Vec<BrowserEvent>>,
+    what: &str,
+    pred: impl Fn(&BrowserEvent) -> bool,
+) -> Result<(), String> {
+    pump_until(what, || ev.borrow().iter().any(&pred))
+}
+
 fn observed_browser(watched: bool) -> (Rc<Browser>, Rc<RefCell<Vec<BrowserEvent>>>) {
-    let browser = Browser::new(Rc::new(Listing { watched }));
+    let browser = Browser::new(Rc::new(Listing(watched)));
     browser.set_operation_provider(Rc::new(LocalOperationProvider));
     let events = Rc::new(RefCell::new(Vec::new()));
     let obs = events.clone();
@@ -1034,69 +1043,59 @@ fn check_viewed_undo_cases() -> Result<(), Box<dyn Error>> {
         .parent()
         .ok_or("data dir")?
         .to_path_buf();
-    for (failing, background, watched) in [(false, false, false), (true, true, true)] {
+    for (failing, bg, watched) in [(false, false, false), (true, true, true)] {
         let root = tempfile::tempdir_in(glib::home_dir())?;
         let (src, folder) = (
             root.path().join("source"),
             root.path().join("destination/folder"),
         );
-        write_files(
-            &src,
-            &[
-                ("folder/a.txt", "in a"),
-                ("folder/b.txt", "in b"),
-                ("folder/c.txt", "in c"),
-                ("folder/d.txt", "in d"),
-                ("folder/new.txt", "new"),
-            ],
-        )?;
-        write_files(
-            &folder,
-            &[
-                ("a.txt", "orig a"),
-                ("b.txt", "orig b"),
-                ("c.txt", "orig c"),
-                ("d.txt", "orig d"),
-            ],
-        )?;
+        let inc = [
+            ("folder/a.txt", "in a"),
+            ("folder/b.txt", "in b"),
+            ("folder/c.txt", "in c"),
+            ("folder/d.txt", "in d"),
+            ("folder/new.txt", "new"),
+        ];
+        let orig = [
+            ("a.txt", "orig a"),
+            ("b.txt", "orig b"),
+            ("c.txt", "orig c"),
+            ("d.txt", "orig d"),
+        ];
+        write_files(&src, &inc)?;
+        write_files(&folder, &orig)?;
         let q = if failing {
-            q_fail(Quirks::default(), Op::Unlink, "c.txt", 0, Errno::ACCESS)
+            q_fail(qd(), Op::Unlink, "c.txt", 0, Errno::ACCESS)
         } else {
-            Quirks::default()
+            qd()
         };
-        let _s = FsQuirks::install(&sandbox, q);
+        let _s = fq_at(&sandbox, q);
         let (browser, events) = observed_browser(watched);
         browser.transfer(
-            Location::local(folder.parent().expect("ok")),
-            vec![paste_item(src.join("folder"), TransferConflict::Merge)],
+            loc(folder.parent().expect("ok")),
+            vec![paste_item(src.join("folder"), TC::Merge)],
             false,
             false,
         );
-        if background {
+        if bg {
             assert!(
                 browser.background_file_operation(browser.last_started_operation().ok_or("op")?)
             );
         }
-        pump_until("merge", &|| {
-            events
-                .borrow()
-                .iter()
-                .any(|e| matches!(e, BrowserEvent::TransferCompleted))
+        wait_ev(&events, "merge", |e| {
+            matches!(e, BrowserEvent::TransferCompleted)
         })?;
         fs::write(folder.join("b.txt"), "edited")?;
         fs::remove_file(folder.join("d.txt"))?;
-        browser.navigate(Location::local(&folder));
-        pump_until("list", &|| {
+        browser.navigate(loc(&folder));
+        pump_until("list", || {
             listed_names(&browser) == ["a.txt", "b.txt", "c.txt", "new.txt"]
         })?;
         let (generation, created, over) = browser.pending_undo_merge().ok_or("undo")?;
         events.borrow_mut().clear();
         assert!(browser.undo_merge(generation, created, over));
-        pump_until("undo", &|| {
-            events
-                .borrow()
-                .iter()
-                .any(|e| matches!(e, BrowserEvent::RestorationFinished { .. }))
+        wait_ev(&events, "undo", |e| {
+            matches!(e, BrowserEvent::RestorationFinished { .. })
         })?;
         assert_eq!(
             events
@@ -1105,23 +1104,20 @@ fn check_viewed_undo_cases() -> Result<(), Box<dyn Error>> {
                 .any(|e| matches!(e, BrowserEvent::OperationCompletedWithErrors { .. })),
             failing
         );
-        assert_files(
-            &folder,
-            &[
-                ("a.txt", "orig a"),
-                ("b.txt", "edited"),
-                ("c.txt", if failing { "in c" } else { "orig c" }),
-                ("d.txt", "orig d"),
-            ],
-            "view",
-        )?;
+        let after = [
+            ("a.txt", "orig a"),
+            ("b.txt", "edited"),
+            ("c.txt", if failing { "in c" } else { "orig c" }),
+            ("d.txt", "orig d"),
+        ];
+        assert_files(&folder, &after, "view")?;
         assert!(!folder.join("new.txt").exists());
-        pump_until("view updated", &|| {
+        pump_until("view", || {
             listed_names(&browser) == ["a.txt", "b.txt", "c.txt", "d.txt"]
         })?;
         assert_eq!(
             browser.pending_undo_merge().map(|(_, c, o)| (c, o)),
-            failing.then(|| (vec![], vec![Location::local(folder.join("c.txt"))]))
+            failing.then(|| (vec![], vec![loc(folder.join("c.txt"))]))
         );
     }
     Ok(())
@@ -1144,11 +1140,8 @@ fn check_never_brings_back_later_trashed() -> Result<(), Box<dyn Error>> {
         let (browser, events) = observed_browser(false);
         if !merge {
             browser.delete(vec![file_entry(&target)], false);
-            pump_until("del", &|| {
-                events
-                    .borrow()
-                    .iter()
-                    .any(|e| matches!(e, BrowserEvent::DeletionFinished { .. }))
+            wait_ev(&events, "del", |e| {
+                matches!(e, BrowserEvent::DeletionFinished { .. })
             })?;
         } else {
             write_files(
@@ -1156,19 +1149,13 @@ fn check_never_brings_back_later_trashed() -> Result<(), Box<dyn Error>> {
                 &[("folder/report.txt", "incoming")],
             )?;
             browser.transfer(
-                Location::local(root.path()),
-                vec![paste_item(
-                    root.path().join("incoming/folder"),
-                    TransferConflict::Merge,
-                )],
+                loc(root.path()),
+                vec![paste_item(root.path().join("incoming/folder"), TC::Merge)],
                 false,
                 false,
             );
-            pump_until("paste", &|| {
-                events
-                    .borrow()
-                    .iter()
-                    .any(|e| matches!(e, BrowserEvent::TransferCompleted))
+            wait_ev(&events, "paste", |e| {
+                matches!(e, BrowserEvent::TransferCompleted)
             })?;
         }
         let trash = glib::user_data_dir().join("Trash");
@@ -1186,18 +1173,17 @@ fn check_never_brings_back_later_trashed() -> Result<(), Box<dyn Error>> {
                     == Some(target.as_path())
             })
             .ok_or("trashinfo")?;
-        let text = fs::read_to_string(&ours)?;
-        let rewritten: Vec<_> = text
+        let text: Vec<_> = fs::read_to_string(&ours)?
             .lines()
             .map(|l| {
                 if l.starts_with("DeletionDate=") {
-                    "DeletionDate=2000-01-01T00:00:00"
+                    "DeletionDate=2000-01-01T00:00:00".into()
                 } else {
-                    l
+                    l.to_owned()
                 }
             })
             .collect();
-        fs::write(&ours, rewritten.join("\n"))?;
+        fs::write(&ours, text.join("\n"))?;
         let later = trash.join("files/report.later.txt");
         fs::write(&later, "trashed later")?;
         fs::write(
@@ -1214,11 +1200,8 @@ fn check_never_brings_back_later_trashed() -> Result<(), Box<dyn Error>> {
             let (g, c, o) = browser.pending_undo_merge().ok_or("undo")?;
             assert!(browser.undo_merge(g, c, o));
         }
-        pump_until("restore", &|| {
-            events
-                .borrow()
-                .iter()
-                .any(|e| matches!(e, BrowserEvent::RestorationFinished { .. }))
+        wait_ev(&events, "restore", |e| {
+            matches!(e, BrowserEvent::RestorationFinished { .. })
         })?;
         assert!(
             fs::read_to_string(&target)? == "original"

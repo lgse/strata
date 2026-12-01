@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
 
 #[test]
@@ -15,13 +17,13 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         let out = src_dir.join("outside");
         fs::write(&out, b"outside")?;
         fs::hard_link(&out, folder.join("c"))?;
-        std::os::unix::fs::symlink("../a", folder.join("sub/link"))?;
+        symlink("../a", folder.join("sub/link"))?;
         make_fifo(&folder.join("sub/pipe"))?;
-        std::os::unix::fs::symlink("folder/a", src_dir.join("link"))?;
+        symlink("folder/a", src_dir.join("link"))?;
         make_fifo(&src_dir.join("pipe"))?;
         let _v = separate_volumes(&src_dir, &dst);
         let src = src_dir.join(selected);
-        let ev = run_move(&dst, &src, TransferConflict::FailIfExists);
+        let ev = run_move(&dst, &src, TC::FailIfExists);
         assert_pasted(&ev, selected);
         assert!(fs::symlink_metadata(&src).is_err() && reported(&ev) == TransferReport::default());
         let moved = dst.join(selected);
@@ -46,9 +48,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         let _k = KernelGuard::set(Some(kernel));
         let tick = SystemTime::now() - Duration::from_secs(1);
         let _c = ClockGuard::set(tick);
-        let root = tempfile::tempdir()?;
-        let folder = root.path().join("source/folder");
-        fs::create_dir_all(&folder)?;
+        let (_r, folder) = mk_folder()?;
         let db = folder.join("db");
         fs::write(&db, b"first")?;
         let (q, exp): (Quirks, &[u8]) = if row == "same size" {
@@ -94,9 +94,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
             assert_eq!(last, Some(5));
         }
     }
-    let root = tempfile::tempdir()?;
-    let folder = root.path().join("source/folder");
-    fs::create_dir_all(&folder)?;
+    let (_r, folder) = mk_folder()?;
     let file = folder.join("cpuinfo");
     fs::write(&file, b"processor : 0\n")?;
     set_times(&file, an_hour_ago()?, 0)?;
@@ -113,17 +111,10 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
             && fs::read(moved.join("cpuinfo"))? == b"processor : 0\n"
     );
 
-    let root = tempfile::tempdir()?;
-    let folder = root.path().join("source/folder");
-    fs::create_dir_all(folder.join("sub"))?;
-    fs::write(folder.join("a.txt"), b"a")?;
-    fs::write(folder.join("sub/b.txt"), b"b")?;
-    for (a, b, c) in [
-        ("x", "sub/y", "x"),
-        ("m", "sub/n", "m"),
-        ("p", "sub/q", "p"),
-    ] {
-        fs::write(folder.join(a), c)?;
+    let (_r, folder) = mk_folder()?;
+    write_files(&folder, &[("a.txt", "a"), ("sub/b.txt", "b")])?;
+    for (a, b) in [("x", "sub/y"), ("m", "sub/n"), ("p", "sub/q")] {
+        fs::write(folder.join(a), a)?;
         fs::hard_link(folder.join(a), folder.join(b))?;
     }
     let hour = an_hour_ago()?;
@@ -131,6 +122,18 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         set_times(&folder.join(f), hour, 0)?;
     }
     let f2 = folder.clone();
+    let rels = [
+        "",
+        "a.txt",
+        "sub",
+        "sub/b.txt",
+        "x",
+        "sub/y",
+        "m",
+        "sub/n",
+        "p",
+        "sub/q",
+    ];
     let (moved, rep, _, _) = move_across(
         &folder,
         q_before(
@@ -145,19 +148,8 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
                 let b = fs::metadata(&p).expect("ok");
                 fs::write(&p, b"longer").expect("ok");
                 put_times_back(&p, &b).expect("ok");
-                for rel in [
-                    "",
-                    "a.txt",
-                    "sub",
-                    "sub/b.txt",
-                    "x",
-                    "sub/y",
-                    "m",
-                    "sub/n",
-                    "p",
-                    "sub/q",
-                ] {
-                    super::super::fs_quirks::renumbered(&f2.join(rel));
+                for rel in rels {
+                    fq::renumbered(&f2.join(rel));
                 }
             },
         ),
@@ -165,24 +157,18 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
     assert_files(&moved, &[("sub/b.txt", "b"), ("sub/y", "x")], "unstable")?;
     assert_eq!(
         kept_in_order(rep.kept),
-        ["m", "p", "sub/b.txt", "sub/n", "sub/q"].map(|p| kept(folder.join(p), KeptCause::Changed))
+        ["m", "p", "sub/b.txt", "sub/n", "sub/q"].map(|p| kept(folder.join(p), KC::Changed))
     );
 
     // 3. Entries changed/added after copy kept across Fail/Merge/Replace; rewritten during move; linked/same-size/swapped.
     for conflict in MOVES {
-        let root = tempfile::tempdir()?;
-        let (src_dir, folder) = (
-            root.path().join("source"),
-            root.path().join("source/folder"),
-        );
-        fs::create_dir_all(folder.join("sub"))?;
-        fs::write(folder.join("a.txt"), b"a")?;
-        fs::write(folder.join("sub/b.txt"), b"b")?;
+        let (root, folder) = mk_folder()?;
+        write_files(&folder, &[("a.txt", "a"), ("sub/b.txt", "b")])?;
         let (ch, add) = (folder.join("sub/b.txt"), folder.join("added.txt"));
         let (c2, a2) = (ch.clone(), add.clone());
-        let _s = FsQuirks::install(
-            &src_dir,
-            q_before(Quirks::default(), Op::OpenDir, "folder", 1, move || {
+        let _s = fq_at(
+            &root.path().join("source"),
+            q_before(qd(), Op::OpenDir, "folder", 1, move || {
                 fs::write(&c2, b"rewritten").expect("ok");
                 fs::write(&a2, b"added").expect("ok");
             }),
@@ -192,16 +178,13 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         assert_pasted(&ev, "changed");
         assert_eq!(
             reported(&ev).kept,
-            [
-                kept(ch, KeptCause::Changed),
-                kept(folder, KeptCause::Changed)
-            ]
+            [kept(ch, KC::Changed), kept(folder, KC::Changed)]
         );
     }
     for (kind, rewrites, dq) in [
-        ("folder", 1, Quirks::default()),
+        ("folder", 1, qd()),
         ("linked", 2, Quirks::nfs3()),
-        ("selected", 2, Quirks::default()),
+        ("selected", 2, qd()),
     ] {
         let (_r, src_dir, dst) = dirs()?;
         let folder = src_dir.join("folder");
@@ -219,20 +202,11 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         if rewrites == 2 {
             before.push((Op::Read, reads, 1, rewrite(&db, b"third")));
         }
-        let (_s, _d) = (
-            FsQuirks::install(
-                &src_dir,
-                Quirks {
-                    before,
-                    ..Quirks::default()
-                },
-            ),
-            FsQuirks::install(&dst, dq),
-        );
+        let _m = fq_pair(&src_dir, Quirks { before, ..qd() }, &dst, dq);
         let ev = run_move(
             &dst,
             if kind == "selected" { &db } else { &folder },
-            TransferConflict::FailIfExists,
+            TC::FailIfExists,
         );
         if kind == "selected" {
             assert!(matches!(
@@ -247,19 +221,110 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
             assert_eq!(fs::read(&db)?, b"third");
             assert_eq!(
                 kept_in_order(reported(&ev).kept),
-                ["DB", "db"].map(|n| kept(folder.join(n), KeptCause::Changed))
+                ["DB", "db"].map(|n| kept(folder.join(n), KC::Changed))
             );
         }
     }
 
+    // Linked file second name changed after first removed (cifs serverino off + evicted).
+    let root = tempfile::tempdir()?;
+    let (src_dir, folder) = (
+        root.path().join("source"),
+        root.path().join("source/folder"),
+    );
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("a"), b"linked")?;
+    let hour = an_hour_ago()?;
+    set_times(&folder.join("a"), hour, 0)?;
+    if hard_linked(&folder.join("a"), &folder.join("b"))?
+        && a_later_change_time(&folder.join("b"), &folder.join("a"), hour)?
+    {
+        let (deleting, checked, went) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (d2, w2, links) = (
+            deleting.clone(),
+            went.clone(),
+            [folder.join("a"), folder.join("b")],
+        );
+        let (w3, at) = (went.clone(), src_dir.clone());
+        let mut q = q_before(
+            q_before(
+                Quirks {
+                    mount_type: Quirks::cifs().mount_type,
+                    ..qd()
+                },
+                Op::OpenDir,
+                "folder",
+                1,
+                move || {
+                    w2.fetch_and(links.iter().all(|p| fq::evict(p)), Ordering::AcqRel);
+                    d2.store(true, Ordering::Release);
+                },
+            ),
+            Op::Stat,
+            "folder",
+            0,
+            move || w3.store(fq::autodisable_serverino(&at), Ordering::Release),
+        );
+        for name in ["a", "b", "a", "b"] {
+            let (d, c, p, probe) = (
+                deleting.clone(),
+                checked.clone(),
+                folder.join(name),
+                root.path().join("probe"),
+            );
+            q = q_before(q, Op::Stat, name, 0, move || {
+                if d.load(Ordering::Acquire) && c.fetch_add(1, Ordering::SeqCst) == 1 {
+                    let b = fs::metadata(&p).expect("ok");
+                    wait_later_ctime(&probe, &b);
+                    fs::write(&p, b"LINKED").expect("ok");
+                    set_times(&p, hour, 0).expect("ok");
+                }
+            });
+        }
+        let (moved, rep, _, _) = move_across(&folder, q)?;
+        assert!(went.load(Ordering::Acquire));
+        assert_files(&moved, &[("a", "linked"), ("b", "linked")], "linked")?;
+        let left = names(&folder)?;
+        assert!(left.len() == 1 && rep.kept == [kept(folder.join(&left[0]), KC::Changed)]);
+    }
+
+    // Same-size-same-time rewrite on cifs.
+    let (root, folder) = mk_folder()?;
+    let ch = folder.join("b.txt");
+    fs::write(&ch, b"b1")?;
+    let (c2, probe) = (ch.clone(), root.path().join("probe"));
+    let (moved, rep, _, _) = move_across(
+        &folder,
+        q_before(
+            q_mt("cifs", "rw,vers=3.1.1"),
+            Op::OpenDir,
+            "folder",
+            1,
+            move || {
+                let b = fs::metadata(&c2).expect("ok");
+                wait_later_ctime(&probe, &b);
+                fs::write(&c2, b"B2").expect("ok");
+                put_times_back(&c2, &b).expect("ok");
+            },
+        ),
+    )?;
+    assert!(
+        fs::read(moved.join("b.txt"))? == b"b1"
+            && fs::read(&ch)? == b"B2"
+            && rep.kept == [kept(ch, KC::Changed)]
+    );
+
     for (row, base) in [
-        ("swapped", Quirks::default()),
-        ("removed", Quirks::default()),
+        ("swapped", qd()),
+        ("removed", qd()),
         ("put back", q_mt("vfat", "rw")),
     ] {
-        let root = tempfile::tempdir()?;
-        let folder = root.path().join("source/folder");
-        fs::create_dir_all(folder.join("sub"))?;
+        let (_r, folder) = mk_folder()?;
+        fs::create_dir(folder.join("sub"))?;
         fs::write(folder.join("a.txt"), b"a")?;
         fs::write(folder.join("sub/b.txt"), b"b")?;
         let at = folder.clone();
@@ -279,9 +344,9 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
         let (moved, rep, _, _) = move_across(&folder, q)?;
         assert_eq!(fs::read(moved.join("sub/b.txt"))?, b"b");
         match row {
-            "swapped" => assert_eq!(rep.kept, [kept(folder.join("sub"), KeptCause::Changed)]),
+            "swapped" => assert_eq!(rep.kept, [kept(folder.join("sub"), KC::Changed)]),
             "removed" => assert!(!folder.exists() && rep == TransferReport::default()),
-            _ => assert_eq!(rep.kept, [kept(folder, KeptCause::Changed)]),
+            _ => assert_eq!(rep.kept, [kept(folder, KC::Changed)]),
         }
     }
     Ok(())
@@ -298,18 +363,15 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
         InPlace,
         InTickNtfs,
     }
+    let (f, r) = (TC::FailIfExists, TC::ReplaceExisting);
     for (conflict, pub_op, rep) in [
-        (TransferConflict::FailIfExists, None, Rep::No),
-        (TransferConflict::FailIfExists, None, Rep::Yes),
-        (TransferConflict::FailIfExists, Some(Op::LinkFd), Rep::Yes),
-        (TransferConflict::FailIfExists, Some(Op::Rename), Rep::Yes),
-        (
-            TransferConflict::ReplaceExisting,
-            Some(Op::Exchange),
-            Rep::Yes,
-        ),
-        (TransferConflict::FailIfExists, None, Rep::InPlace),
-        (TransferConflict::FailIfExists, None, Rep::InTickNtfs),
+        (f, None, Rep::No),
+        (f, None, Rep::Yes),
+        (f, Some(Op::LinkFd), Rep::Yes),
+        (f, Some(Op::Rename), Rep::Yes),
+        (r, Some(Op::Exchange), Rep::Yes),
+        (f, None, Rep::InPlace),
+        (f, None, Rep::InTickNtfs),
     ] {
         if pub_op == Some(Op::LinkFd) && !base_offers(&UNNAMED_FILES)? {
             continue;
@@ -325,7 +387,7 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
         if rep == Rep::InPlace {
             set_times(&src, an_hour_ago()?, 0)?;
         }
-        if conflict == TransferConflict::ReplaceExisting {
+        if conflict == TC::ReplaceExisting {
             fs::write(dst.join("notes.txt"), b"old")?;
         }
         let copy_p = dst.join("notes.txt");
@@ -355,21 +417,18 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
                 }
             }
         }
-        let (_s, _d) = (
-            FsQuirks::install(
-                &sources,
-                Quirks {
-                    coarse_clock: cc,
-                    ..Quirks::ext4()
-                },
-            ),
-            FsQuirks::install(&dst, dq),
+        let _m = fq_pair(
+            &sources,
+            Quirks {
+                coarse_clock: cc,
+                ..Quirks::ext4()
+            },
+            &dst,
+            dq,
         );
         let ev = run_move(&dst, &src, conflict);
         assert_pasted(&ev, "copy_gone");
-        assert!(
-            fs::read(&src)? == b"notes" && reported(&ev).kept == [kept(src, KeptCause::CopyGone)]
-        );
+        assert!(fs::read(&src)? == b"notes" && reported(&ev).kept == [kept(src, KC::CopyGone)]);
     }
 
     // 2. Restamped at close deletes source; copy replaced before times settled keeps source; special identity & vboxsf.
@@ -387,17 +446,16 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
         if !recent {
             set_times(&src, an_hour_ago()?, 0)?;
         }
-        let (_s, _d) = (
-            FsQuirks::install(
-                &sources,
-                Quirks {
-                    reported_mode: mode.map(|m| ("notes.txt", m)),
-                    ..Quirks::default()
-                },
-            ),
-            FsQuirks::install(&dst, dq),
+        let _m = fq_pair(
+            &sources,
+            Quirks {
+                reported_mode: mode.map(|m| ("notes.txt", m)),
+                ..qd()
+            },
+            &dst,
+            dq,
         );
-        let ev = run_move(&dst, &src, TransferConflict::FailIfExists);
+        let ev = run_move(&dst, &src, TC::FailIfExists);
         let moved = dst.join("notes.txt");
         assert!(!src.exists(), "{:?}", reported(&ev).kept);
         set_mode(&moved, 0o644)?;
@@ -411,28 +469,27 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
     set_times(&notes, an_hour_ago()?, 500_000_000)?;
     let rep = Arc::new(AtomicBool::new(false));
     let (r2, d2) = (rep.clone(), dst.clone());
-    let (_s, _d) = (
-        FsQuirks::install(&sources, Quirks::ext4()),
-        FsQuirks::install(
-            &dst,
-            q_after(Quirks::sshfs(), Op::Close, "notes.txt", 0, move || {
-                for e in fs::read_dir(&d2).expect("ok") {
-                    let p = e.expect("ok").path().join("notes.txt");
-                    if p.exists() {
-                        fs::write(&p, b"another program's file").expect("ok");
-                        set_mode(&p, 0o044).expect("ok");
-                        r2.store(true, Ordering::Release);
-                        return;
-                    }
+    let _m = fq_pair(
+        &sources,
+        Quirks::ext4(),
+        &dst,
+        q_after(Quirks::sshfs(), Op::Close, "notes.txt", 0, move || {
+            for e in fs::read_dir(&d2).expect("ok") {
+                let p = e.expect("ok").path().join("notes.txt");
+                if p.exists() {
+                    fs::write(&p, b"another program's file").expect("ok");
+                    set_mode(&p, 0o044).expect("ok");
+                    r2.store(true, Ordering::Release);
+                    return;
                 }
-            }),
-        ),
+            }
+        }),
     );
-    let ev = run_move(&dst, &src, TransferConflict::FailIfExists);
+    let ev = run_move(&dst, &src, TC::FailIfExists);
     assert!(
         rep.load(Ordering::Acquire)
             && fs::read(&notes)? == b"notes"
-            && reported(&ev).kept == [kept(src, KeptCause::CopyGone)]
+            && reported(&ev).kept == [kept(src, KC::CopyGone)]
     );
 
     for (pipe, can_place, replace) in [
@@ -445,7 +502,7 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
         if pipe {
             make_fifo(&src)?;
         } else {
-            std::os::unix::fs::symlink("orig", &src)?;
+            symlink("orig", &src)?;
         }
         let arrival = root.path().join("arrival");
         fs::write(&arrival, b"other")?;
@@ -470,15 +527,12 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
             })
             .collect();
         let base = if can_place {
-            Quirks::default()
+            qd()
         } else {
             Quirks::without_placement()
         };
-        let (_s, _d) = (
-            FsQuirks::install(&sources, Quirks::default()),
-            FsQuirks::install(&dst, Quirks { after, ..base }),
-        );
-        let ev = run_move(&dst, &src, TransferConflict::FailIfExists);
+        let _m = fq_pair(&sources, qd(), &dst, Quirks { after, ..base });
+        let ev = run_move(&dst, &src, TC::FailIfExists);
         let proven = !pipe && !replace;
         assert!(
             rep.load(Ordering::Acquire) == replace && fs::symlink_metadata(&src).is_ok() == !proven
@@ -486,7 +540,7 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
         if replace {
             assert_eq!(fs::read(&pub_p)?, b"other");
         } else if !proven {
-            assert_eq!(reported(&ev).kept, [kept(src, KeptCause::CopyGone)]);
+            assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
         }
     }
     let (_r, sources, dst) = dirs()?;
@@ -495,15 +549,15 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
     fs::create_dir(dst.join("folder"))?;
     fs::write(src.join("notes.txt"), b"notes")?;
     fs::write(dst.join("folder/old.txt"), b"old")?;
-    let _s = FsQuirks::install(&sources, Quirks::default());
-    let d_scope = FsQuirks::install(
+    let _s = fq_at(&sources, qd());
+    let d_scope = fq_at(
         &dst,
         Quirks {
-            exchange: super::super::fs_quirks::Exchange::Rejected,
+            exchange: fq::Exchange::Rejected,
             ..Quirks::vboxsf()
         },
     );
-    let ev = run_move(&dst, &src, TransferConflict::ReplaceExisting);
+    let ev = run_move(&dst, &src, TC::ReplaceExisting);
     assert_pasted(&ev, "vboxsf");
     assert!(
         d_scope
@@ -560,7 +614,7 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
             }
             _ => {}
         }
-        let _s = FsQuirks::install(&src_dir, sq);
+        let _s = fq_at(&src_dir, sq);
         *held.lock().expect("ok") = Some(hold(&folder.join("open.txt")));
         if matches!(mode, Open::DelBefore(_)) {
             let dir = open_local_parent_directory(&folder)?;
@@ -569,18 +623,18 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
                 rustix::fs::AtFlags::empty(),
             )?;
         }
-        let _d = FsQuirks::install(&dst, Quirks::default());
-        let ev = run_move(&dst, &folder, TransferConflict::FailIfExists);
+        let _d = fq_at(&dst, qd());
+        let ev = run_move(&dst, &folder, TC::FailIfExists);
         assert_pasted(&ev, mount);
         let rep = reported(&ev);
         match mode {
             Open::Closes | Open::DelBefore(true) => {
                 assert!(!folder.exists() && rep.kept.is_empty())
             }
-            Open::Swapped => assert_eq!(rep.kept, [kept(folder, KeptCause::Changed)]),
+            Open::Swapped => assert_eq!(rep.kept, [kept(folder, KC::Changed)]),
             Open::DelBefore(false) => {
                 assert!(
-                    rep.kept == [kept(folder.clone(), KeptCause::StillOpen(None))]
+                    rep.kept == [kept(folder.clone(), KC::StillOpen(None))]
                         && crate::model::hidden_names::foreign_leftover(OsStr::new(
                             &names(&folder)?[0]
                         ))
@@ -589,9 +643,9 @@ fn copy_gone_close_restamp_special_identity_and_still_open() -> Result<(), Box<d
             }
             Open::Stays(_) => {
                 let cause = if mount == "cifs-posix" && holder.is_none() {
-                    KeptCause::Undeletable(Errno::ACCESS.raw_os_error())
+                    KC::Undeletable(Errno::ACCESS.raw_os_error())
                 } else {
-                    KeptCause::StillOpen(holder)
+                    KC::StillOpen(holder)
                 };
                 assert_eq!(rep.kept, [kept(folder, cause)]);
             }
@@ -649,9 +703,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         (sshfs_c(), -3_600_000, Rw::Never, true),
         (Quirks::ext4(), 500, Rw::Never, false),
     ] {
-        let root = tempfile::tempdir()?;
-        let folder = root.path().join("source/folder");
-        fs::create_dir_all(&folder)?;
+        let (_r, folder) = mk_folder()?;
         let file = folder.join("a.txt");
         fs::write(&file, b"original")?;
         let frac = match base.mount_type {
@@ -727,7 +779,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         if rw == Rw::Never {
             assert!(!item.exists() && rep.kept.is_empty());
         } else {
-            assert_eq!(rep.kept, [kept(file.clone(), KeptCause::Changed)]);
+            assert_eq!(rep.kept, [kept(file.clone(), KC::Changed)]);
         }
         let reopened = calls
             .iter()
@@ -752,9 +804,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         let _k = KernelGuard::set(Some(kernel));
         let tick = SystemTime::now() - Duration::from_secs(1);
         let _c = ClockGuard::set(tick + Duration::from_millis(after_ms));
-        let root = tempfile::tempdir()?;
-        let folder = root.path().join("source/folder");
-        fs::create_dir_all(&folder)?;
+        let (_r, folder) = mk_folder()?;
         let file = folder.join("a.txt");
         fs::write(&file, b"original")?;
         let q = Quirks {
@@ -778,9 +828,69 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         );
     }
 
-    let root = tempfile::tempdir()?;
-    let folder = root.path().join("source/folder");
-    fs::create_dir_all(&folder)?;
+    let _k = KernelGuard::set(Some((6, 12, 0)));
+    let (_r, folder) = mk_folder()?;
+    fs::create_dir(folder.join("sub"))?;
+    fs::write(folder.join("a"), b"linked")?;
+    set_times(&folder.join("a"), an_hour_ago()?, 0)?;
+    fs::hard_link(folder.join("a"), folder.join("sub/b"))?;
+    fs::hard_link(folder.join("a"), folder.join("sub/c"))?;
+    let (moved, rep, _, _) = move_across(
+        &folder,
+        Quirks {
+            name_opens: NameOpens::FirstOnly,
+            ..q_mt("cifs", "rw")
+        },
+    )?;
+    assert!(rep == TransferReport::default() && fs::metadata(moved.join("a"))?.nlink() == 3);
+
+    for (base, later_kept) in [
+        (Quirks::ext4(), false),
+        (
+            Quirks {
+                name_opens: NameOpens::OneAtATime,
+                ..q_mt("cifs", "rw")
+            },
+            true,
+        ),
+    ] {
+        let tick = SystemTime::now() - Duration::from_secs(1);
+        let _clk = ClockGuard::set(tick);
+        let (_r, folder) = mk_folder()?;
+        fs::create_dir(folder.join("sub"))?;
+        for (a, b) in [("x", "sub/y"), ("m", "sub/n")] {
+            fs::write(folder.join(a), a)?;
+            fs::hard_link(folder.join(a), folder.join(b))?;
+        }
+        let rw = folder.join("m");
+        let (moved, rep, _, _) = move_across(
+            &folder,
+            Quirks {
+                before: vec![(Op::OpenDir, "folder", 1, rewrite(&rw, b"M"))],
+                coarse_clock: Some(tick),
+                ..base
+            },
+        )?;
+        assert_eq!(fs::read(moved.join("sub/n"))?, b"m");
+        let left = kept_in_order(rep.kept);
+        let pair = [folder.join("x"), folder.join("sub/y")];
+        let later: Vec<_> = pair
+            .iter()
+            .filter(|n| left.iter().any(|i| i.location == Location::local(n)))
+            .collect();
+        let mut exp = vec![
+            kept(folder.join("m"), KC::Changed),
+            kept(folder.join("sub/n"), KC::Changed),
+        ];
+        exp.extend(later.iter().map(|n| kept((*n).clone(), KC::Changed)));
+        assert!(
+            later.len() == usize::from(later_kept)
+                && left == kept_in_order(exp)
+                && pair.iter().all(|n| n.exists() == later.contains(&n))
+        );
+    }
+
+    let (_r, folder) = mk_folder()?;
     let f = folder.join("a.txt");
     fs::write(&f, b"original")?;
     let f2 = f.clone();
@@ -797,14 +907,12 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             fs::write(&o, b"newfile!").expect("ok");
             put_times_back(&o, &b).expect("ok");
             fs::rename(&o, &f2).expect("ok");
-            super::super::fs_quirks::recreated(&f2);
+            fq::recreated(&f2);
         }),
     )?;
-    assert_eq!(rep.kept, [kept(f, KeptCause::Changed)]);
+    assert_eq!(rep.kept, [kept(f, KC::Changed)]);
 
-    let root = tempfile::tempdir()?;
-    let folder = root.path().join("source/folder");
-    fs::create_dir_all(&folder)?;
+    let (_r, folder) = mk_folder()?;
     let fg = folder.join("a.txt");
     fs::write(&fg, b"original")?;
     set_times(&fg, sec, 0)?;
@@ -829,7 +937,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         .expect("ok")
         .0;
     assert!(
-        rep.kept == [kept(fg, KeptCause::Changed)]
+        rep.kept == [kept(fg, KC::Changed)]
             && calls[idx..]
                 .iter()
                 .filter(|c| c.op == Op::Read && c.names == ["a.txt"])
@@ -847,7 +955,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
     set_times(&fi, sec, 500_000_000)?;
     let _c2 = ClockGuard::set(epoch + Duration::new(sec, 500_000_000) + Duration::from_millis(500));
     let fi2 = fi.clone();
-    let outer = FsQuirks::install(
+    let outer = fq_at(
         &s4,
         q_before(Quirks::ext4(), Op::OpenDir, "folder", 1, move || {
             fs::write(&fi2, b"ORIGINAL").expect("ok");
@@ -861,7 +969,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         no_birth_time: true,
         ..q_mt("fuseblk", "rw")
     };
-    let _inner = FsQuirks::install(
+    let _inner = fq_at(
         &inner,
         q_before(inner_base, Op::OpenSource, "a.txt", 0, move || {
             let t0 = Instant::now();
@@ -874,16 +982,16 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             }
         }),
     );
-    let _d4 = FsQuirks::install(&dst4, Quirks::default());
+    let _d4 = fq_at(&dst4, qd());
     assert_eq!(
-        reported(&run_move(&dst4, &f4, TransferConflict::FailIfExists)).kept,
-        [kept(fi, KeptCause::Changed)]
+        reported(&run_move(&dst4, &f4, TC::FailIfExists)).kept,
+        [kept(fi, KC::Changed)]
     );
 
     // 3. Inode number comparisons (sshfs, cifs with/without serverino autodisable, replaced-alike).
     let cifs_q = || Quirks {
         mount_type: Quirks::cifs().mount_type,
-        ..Quirks::default()
+        ..qd()
     };
     for (q, turned_off, replaced, kept_rel) in [
         (Quirks::sshfs(), false, false, None),
@@ -920,19 +1028,19 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             folder.join("a.txt"),
             arrival.clone(),
         );
-        let (mut sq, mut dq) = (q, Quirks::default());
+        let (mut sq, mut dq) = (q, qd());
         if !replaced && !turned_off {
             sq = q_before(sq, Op::OpenDir, "folder", 1, move || {
                 for p in &evicted {
-                    super::super::fs_quirks::renumbered(p);
+                    fq::renumbered(p);
                 }
                 sw2.store(true, Ordering::Release);
             });
         } else {
             dq = q_after(dq, Op::Rename, "folder", 0, move || {
-                let ok = (!turned_off || super::super::fs_quirks::autodisable_serverino(&at))
+                let ok = (!turned_off || fq::autodisable_serverino(&at))
                     && if !replaced {
-                        evicted.iter().all(|p| super::super::fs_quirks::evict(p))
+                        evicted.iter().all(|p| fq::evict(p))
                     } else {
                         let b = fs::metadata(&file).expect("ok");
                         wait_later_ctime(&probe, &b);
@@ -941,11 +1049,11 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
                 sw2.store(ok, Ordering::Release);
             });
         }
-        let (_s, _d) = (FsQuirks::install(&src_dir, sq), FsQuirks::install(&dst, dq));
-        let ev = run_move(&dst, &folder, TransferConflict::FailIfExists);
+        let _m = fq_pair(&src_dir, sq, &dst, dq);
+        let ev = run_move(&dst, &folder, TC::FailIfExists);
         assert_pasted(&ev, "inodes");
         let exp: Vec<_> = kept_rel
-            .map(|r| kept(src_dir.join(r), KeptCause::Changed))
+            .map(|r| kept(src_dir.join(r), KC::Changed))
             .into_iter()
             .collect();
         assert!(switched.load(Ordering::Acquire) && reported(&ev).kept == exp);
@@ -953,8 +1061,8 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
 
     // 4. Copies & symlinks renumbered afresh at destination.
     let _k = KernelGuard::set(Some((6, 13, 0)));
-    let fail = TransferConflict::FailIfExists;
-    let merge = TransferConflict::Merge;
+    let fail = TC::FailIfExists;
+    let merge = TC::Merge;
     // change: 0=None, 1=Rewritten, 2=ReplacedWithinTick, 3=ReplacedAlike, 4=FolderReplaced
     for (base, item, conflict, change, deleted) in [
         (Quirks::sshfs(), "notes.txt", fail, 0, false),
@@ -978,7 +1086,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         } else {
             src.clone()
         };
-        if conflict == TransferConflict::Merge {
+        if conflict == TC::Merge {
             fs::create_dir(&copy)?;
             fs::write(copy.join("stays.txt"), b"stays")?;
         }
@@ -1013,11 +1121,7 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
                 ..base
             },
             Op::Rename,
-            if conflict == TransferConflict::Merge {
-                "sub"
-            } else {
-                item
-            },
+            if conflict == TC::Merge { "sub" } else { item },
             0,
             move || {
                 match change {
@@ -1030,25 +1134,24 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
                     _ => {}
                 }
                 for p in &copied {
-                    super::super::fs_quirks::renumbered(p);
+                    fq::renumbered(p);
                 }
             },
         );
-        let (_s, _d) = (
-            FsQuirks::install(
-                &sources,
-                Quirks {
-                    coarse_clock: cc,
-                    ..Quirks::ext4()
-                },
-            ),
-            FsQuirks::install(&dst, dq),
+        let _m = fq_pair(
+            &sources,
+            Quirks {
+                coarse_clock: cc,
+                ..Quirks::ext4()
+            },
+            &dst,
+            dq,
         );
         let ev = run_move(&dst, &src, conflict);
         assert_pasted(&ev, "afresh");
         assert_eq!(!src.exists(), deleted);
         if !deleted {
-            assert_eq!(reported(&ev).kept, [kept(src, KeptCause::CopyGone)]);
+            assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
         }
     }
 
@@ -1059,9 +1162,9 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
     for (base, replaced) in [(sshfs_ren, true), (Quirks::sshfs(), false)] {
         let (root, sources, dst) = dirs()?;
         let (src, copy) = (sources.join("link"), dst.join("link"));
-        std::os::unix::fs::symlink("orig", &src)?;
+        symlink("orig", &src)?;
         let arrival = root.path().join("arrival");
-        std::os::unix::fs::symlink("other", &arrival)?;
+        symlink("other", &arrival)?;
         let op = if matches!(base.rename_flags, Support::Rejected(_)) {
             Op::Symlink
         } else {
@@ -1080,16 +1183,13 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
                 if replaced {
                     fs::rename(&arrival, &c2).expect("ok");
                 }
-                super::super::fs_quirks::renumbered(&c2);
+                fq::renumbered(&c2);
             },
         );
-        let (_s, _d) = (
-            FsQuirks::install(&sources, Quirks::ext4()),
-            FsQuirks::install(&dst, dq),
-        );
+        let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
         let ev = run_move(&dst, &src, fail);
         if replaced {
-            assert_eq!(reported(&ev).kept, [kept(src, KeptCause::CopyGone)]);
+            assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
         } else {
             assert!(
                 fs::symlink_metadata(&src).is_err() && fs::read_link(&copy)? == Path::new("orig")

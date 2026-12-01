@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, symlink},
     sync::atomic::Ordering,
 };
 
 use rustix::io::Errno;
 
 use super::copy::{
-    assert_files, dirs, make_fifo as fifo, paste_item, paste_req, q_after, q_before, q_fail, q_mt,
-    set_mode,
+    assert_files, block_on, dirs, fq_at, fq_pair, gf, make_fifo as fifo, paste_item, paste_req,
+    q_after, q_before, q_fail, q_mt, qd, set_mode, write_files,
 };
-use super::fs_quirks::{Call, Op, Racer, Support, hold};
+use super::fs_quirks::{self as fq, Call, NameOpens, Op, Racer, Support, hold};
 use super::*;
 use crate::adapters::volume::{Family, mount_capabilities};
-use crate::services::{Holder, KeptCause, KeptItem, SpecialKind, TransferReport};
+use crate::services::{
+    Holder, KeptCause as KC, KeptItem, SpecialKind, TransferConflict as TC, TransferReport,
+};
 
 mod local_and_flush;
 mod safety_and_ticks;
@@ -65,7 +67,14 @@ fn reported(events: &RefCell<Vec<OperationEvent>>) -> TransferReport {
     rep
 }
 
-fn kept(loc: PathBuf, cause: KeptCause) -> KeptItem {
+fn mk_folder() -> io::Result<(tempfile::TempDir, PathBuf)> {
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("source/folder");
+    fs::create_dir_all(&folder)?;
+    Ok((root, folder))
+}
+
+fn kept(loc: PathBuf, cause: KC) -> KeptItem {
     KeptItem {
         location: Location::local(loc),
         cause,
@@ -86,7 +95,7 @@ fn destination_for(
         }
         _ => {}
     }
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         &dst,
         Quirks {
             trash: super::fs_quirks::Trash::Unsupported,
@@ -102,8 +111,8 @@ fn move_across(folder: &Path, quirks: Quirks) -> Result<CrossMove, Box<dyn Error
     let src_dir = folder.parent().ok_or("no parent")?;
     let dst = src_dir.with_file_name("destination");
     fs::create_dir_all(&dst)?;
-    let src_scope = FsQuirks::install(src_dir, quirks);
-    let _dst = FsQuirks::install(&dst, Quirks::default());
+    let src_scope = fq_at(src_dir, quirks);
+    let _dst = fq_at(&dst, Quirks::default());
     let ev = run_move(&dst, folder, TransferConflict::FailIfExists);
     assert_pasted(&ev, "move_across");
     let rep = reported(&ev);

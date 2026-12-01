@@ -35,11 +35,7 @@ fn merge_fixing(
     stage: StageOverwrite,
     on_merged: &dyn Fn(MergePlan),
 ) -> Result<(), glib::Error> {
-    merge_hooked(
-        gio::File::for_path(src),
-        dst,
-        hooks(fixing(), copy, stage, on_merged),
-    )
+    merge_hooked(gf(src), dst, hooks(fixing(), copy, stage, on_merged))
 }
 
 fn visible_names(dir: &Path) -> io::Result<Vec<String>> {
@@ -74,15 +70,13 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
         ],
     )?;
     let listed = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let q = ["source", "nested"]
-        .into_iter()
-        .fold(Quirks::default(), |q, name| {
-            let l = listed.clone();
-            q_before(q, Op::ListChunks, name, 0, move || {
-                l.lock().expect("ok").push((name, thread::current().id()))
-            })
-        });
-    let _s = FsQuirks::install(root.path(), q);
+    let q = ["source", "nested"].into_iter().fold(qd(), |q, name| {
+        let l = listed.clone();
+        q_before(q, Op::ListChunks, name, 0, move || {
+            l.lock().expect("ok").push((name, thread::current().id()))
+        })
+    });
+    let _s = fq_at(root.path(), q);
     let (stage, staged) = rename_stage(root.path().join("staging"));
     let (plans, on_merged) = recorded_plans();
     merge_staged(&src, &dst, stage, &on_merged)?;
@@ -109,10 +103,7 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
     st.sort_by_key(Location::display_name);
     assert_eq!(
         st,
-        [
-            Location::local(dst.join("nested/sh.txt")),
-            Location::local(dst.join("sh.txt"))
-        ]
+        [loc(dst.join("nested/sh.txt")), loc(dst.join("sh.txt"))]
     );
     assert_eq!(
         placed_paths(&plans.borrow()[1].placed),
@@ -123,13 +114,12 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
     let (root, src, dst) = dirs()?;
     write_files(&src, &[("sub/deep/in.txt", "new")])?;
     fs::create_dir(&dst)?;
-    let _s = FsQuirks::install(root.path(), without_trash(Quirks::default()));
+    let _s = fq_at(root.path(), without_trash(qd()));
     let (plans, on_merged) = recorded_plans();
     merge_into(&src, &dst, &on_merged)?;
     let p = plans.borrow();
     assert!(
-        p[0].created == [Location::local(dst.join("sub"))]
-            && placed_paths(&p[1].placed) == [dst.join("sub")]
+        p[0].created == [loc(dst.join("sub"))] && placed_paths(&p[1].placed) == [dst.join("sub")]
     );
 
     for (code, msg) in [
@@ -174,9 +164,9 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
     let (_r, src, dst) = dirs()?;
     write_files(&src, &[("in.txt", "new")])?;
     write_files(&dst, &[("stays.txt", "keep")])?;
-    glib::MainContext::default().block_on(merge_local(
-        gio::File::for_path(&src),
-        gio::File::for_path(&dst),
+    block_on(merge_local(
+        gf(&src),
+        gf(&dst),
         true,
         gio::Cancellable::new(),
         &no_plan,
@@ -189,7 +179,7 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
     let created = run_paste_collecting_created(paste_req(
         81,
         &dst,
-        vec![paste_item(sources.join("folder"), TransferConflict::Merge)],
+        vec![paste_item(sources.join("folder"), TC::Merge)],
         false,
     ))?;
     assert!(created.into_iter().flatten().next().is_none());
@@ -233,7 +223,7 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
     });
     assert!(
         merge_hooked(
-            gio::File::for_path(root.path().join("sd")),
+            gf(root.path().join("sd")),
             &root.path().join("td"),
             hooks(
                 NamePolicy::default(),
@@ -279,11 +269,11 @@ fn non_native_resource_merge_claims_no_provenance_and_keeps_unproven_copies_on_u
         hooks(NamePolicy::default(), real_copy(), stage, &on_merged),
     )?;
     let (_, staged, placed) = undo_parts(plans.take());
-    assert!(fs::read(&over)? != b"old" && staged == [Location::local(&over)] && placed.is_empty());
+    assert!(fs::read(&over)? != b"old" && staged == [loc(&over)] && placed.is_empty());
 
     let scalable = root.path().join("scalable");
     write_files(&scalable, &[("stays.txt", "keep")])?;
-    let _s = FsQuirks::install(root.path(), without_trash(Quirks::default()));
+    let _s = fq_at(root.path(), without_trash(qd()));
     let (plans, on_merged) = recorded_plans();
     merge_file_into(
         gio::File::for_uri("resource:///io/github/lgse/Strata/icons/scalable"),
@@ -296,7 +286,7 @@ fn non_native_resource_merge_claims_no_provenance_and_keeps_unproven_copies_on_u
         .ok_or("icon")??
         .path();
     fs::write(&edited, b"edited")?;
-    let ev = run_undo(parts, staged_lookup(HashMap::new()));
+    let ev = run_undo(parts, no_staged());
     let mut kept = kept_items(&ev);
     kept.sort_by_key(Location::display_name);
     assert!(
@@ -304,10 +294,7 @@ fn non_native_resource_merge_claims_no_provenance_and_keeps_unproven_copies_on_u
     );
     assert_eq!(
         kept,
-        [
-            Location::local(scalable.join("actions")),
-            Location::local(scalable.join("apps"))
-        ]
+        [loc(scalable.join("actions")), loc(scalable.join("apps"))]
     );
     Ok(())
 }
@@ -321,7 +308,7 @@ fn merge_name_fixing_nested_mounts_symlinks_and_cut_names() -> Result<(), Box<dy
         write_files(&src, &[("a.txt", "a")])?;
         std::os::unix::fs::symlink("a.txt", src.join("link"))?;
         write_files(&dst, &[("link", "earlier")])?;
-        let _t = FsQuirks::install(&dst, dq);
+        let _t = fq_at(&dst, dq);
         let (stage, staged) = rename_stage(root.path().join("staging"));
         merge_fixing(&src, &dst, engine_copy(fixing()), stage, &no_plan)?;
         assert_eq!(staged.borrow().len(), usize::from(links));
@@ -353,10 +340,7 @@ fn merge_name_fixing_nested_mounts_symlinks_and_cut_names() -> Result<(), Box<dy
             &dst.join("nested_"),
             &[("a_.txt", "oa"), ("b_.txt", "ob"), ("b_ (1).txt", "ob1")],
         )?;
-        let (_s, _t) = (
-            FsQuirks::install(&src, Quirks::default()),
-            FsQuirks::install(&dst, Quirks::vfat()),
-        );
+        let _m = fq_pair(&src, qd(), &dst, Quirks::vfat());
         let (stage, staged) = rename_stage(root.path().join("staging"));
         let (plans, on_merged) = recorded_plans();
         merge_fixing(&src, &dst, mk_copy(), stage, &on_merged)?;
@@ -388,15 +372,14 @@ fn merge_name_fixing_nested_mounts_symlinks_and_cut_names() -> Result<(), Box<dy
         let disk = stick.join("disk");
         write_files(&src, &[("x:y", "top"), ("disk/a:b", "col")])?;
         write_files(&disk, &[("a_b", "orig")])?;
-        let (_s, _d) = (
-            FsQuirks::install(&stick, Quirks::vfat()),
-            FsQuirks::install(
-                &disk,
-                Quirks {
-                    own_device,
-                    ..Quirks::ext4()
-                },
-            ),
+        let _m = fq_pair(
+            &stick,
+            Quirks::vfat(),
+            &disk,
+            Quirks {
+                own_device,
+                ..Quirks::ext4()
+            },
         );
         let (stage, staged) = rename_stage(root.path().join("staging"));
         merge_fixing(&src, &stick, engine_copy(fixing()), stage, &no_plan)?;
@@ -419,7 +402,7 @@ fn merge_name_fixing_nested_mounts_symlinks_and_cut_names() -> Result<(), Box<dy
     fs::create_dir(&disk)?;
     fs::write(src.join(format!("A{}", "b".repeat(70))), "long")?;
     fs::write(src.join(format!("a{}", "b".repeat(63))), "short")?;
-    let _d = FsQuirks::install(
+    let _d = fq_at(
         &disk,
         Quirks {
             name_max: Some(64),
@@ -431,7 +414,7 @@ fn merge_name_fixing_nested_mounts_symlinks_and_cut_names() -> Result<(), Box<dy
     merge_fixing(&src, &disk, engine_copy(fixing()), stage, &on_merged)?;
     let made: HashSet<_> = names(&disk)?
         .into_iter()
-        .map(|n| Location::local(disk.join(n)))
+        .map(|n| loc(disk.join(n)))
         .collect();
     assert!(
         made.len() == 2
@@ -459,9 +442,9 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
     }
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (s2, d2) = (seen.clone(), dst.clone());
-    let scope = FsQuirks::install(
+    let scope = fq_at(
         &dst,
-        q_before(Quirks::default(), Op::Link, "*", 0, move || {
+        q_before(qd(), Op::Link, "*", 0, move || {
             s2.lock()
                 .expect("ok")
                 .extend(visible_names(&d2).expect("ok"));
@@ -480,6 +463,34 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
             && b.0 != a.0
     );
 
+    let (_r, src, dst) = dirs()?;
+    fs::create_dir(&src)?;
+    fs::create_dir(&dst)?;
+    fs::write(src.join("a"), b"linked")?;
+    fs::hard_link(src.join("a"), src.join("a2"))?;
+    let live = dst.clone();
+    let scope = fq_at(
+        &dst,
+        q_before(qd(), Op::Link, "*", 0, move || {
+            if let Some(st) = names(&live)
+                .expect("ok")
+                .into_iter()
+                .find(|n| n.starts_with(".strata-copy-"))
+            {
+                for n in ["a", "a2"] {
+                    let p = live.join(&st).join(n);
+                    if p.exists() {
+                        let o = live.join("other");
+                        fs::write(&o, b"other").expect("ok");
+                        fs::rename(&o, &p).expect("ok");
+                    }
+                }
+            }
+        }),
+    );
+    learn_mount_capability(scope.key(), |c| c.hard_links = Some(true));
+    assert!(merge_into(&src, &dst, &no_plan).is_err() && names(&dst)?.is_empty());
+
     // 2. Racing entry during merge is numbered; stopped merge reports only placed; unconfirmed rename keeps stage.
     let (_r, src, dst) = dirs()?;
     write_files(
@@ -492,7 +503,7 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
     )?;
     fs::create_dir(&dst)?;
     let live = dst.clone();
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         &dst,
         q_before(Quirks::vfat(), Op::Rename, "photos", 0, move || {
             fs::write(live.join("photos"), b"racer").expect("ok")
@@ -529,7 +540,7 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
         0,
         Errno::IO,
     );
-    let _s = FsQuirks::install(&dst, q);
+    let _s = fq_at(&dst, q);
     let (merged, report) = merge_reporting(&src, &dst, None);
     assert!(
         merged.is_err()
@@ -544,9 +555,9 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
     let live = dst.clone();
     let base = Quirks {
         lost_reply: vec![(Op::Rename, "leaf", Errno::IO)],
-        ..Quirks::default()
+        ..qd()
     };
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         &dst,
         q_after(base, Op::Rename, "leaf", 0, move || {
             let st = names(&live)
@@ -563,9 +574,9 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
 
     // 3. Item saved/edited over placed name right after placing survives undo; invisibility; symlink swap refused.
     for (base, placed_op, desc, in_place) in [
-        (Quirks::default(), Op::Rename, None, false),
+        (qd(), Op::Rename, None, false),
         (Quirks::without_rename_flags(), Op::Unlink, None, false),
-        (Quirks::default(), Op::Rename, Some("original"), true),
+        (qd(), Op::Rename, Some("original"), true),
     ] {
         let (root, src, dst) = dirs()?;
         fs::create_dir(&dst)?;
@@ -589,7 +600,7 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
         fs::write(&saved, body)?;
         let over = desc.map_or_else(|| dst.join("a.txt"), |c| dst.join("a.txt").join(c));
         let over2 = over.clone();
-        let _s = FsQuirks::install(
+        let _s = fq_at(
             &dst,
             without_trash(q_after(base, placed_op, "a.txt", 0, move || {
                 if !in_place {
@@ -605,9 +616,66 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
         );
         let (plans, on_merged) = recorded_plans();
         merge_into(&src, &dst, &on_merged)?;
-        let ev = run_undo(undo_parts(plans.take()), staged_lookup(HashMap::new()));
+        let ev = run_undo(undo_parts(plans.take()), no_staged());
         assert!(restored(&ev).is_none_or(|v| v.is_empty()) && fs::read(&over)? == body);
     }
+
+    for base in [qd(), Quirks::without_placement()] {
+        let (_r, sources, dst) = dirs()?;
+        let (src, target) = (sources.join("folder"), dst.join("folder"));
+        fs::create_dir_all(src.join("new"))?;
+        fs::create_dir_all(&target)?;
+        fs::write(src.join("incoming.bin"), vec![0x5a; 128 * 1024])?;
+        fs::write(target.join("stays.txt"), b"keep")?;
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (s2, t2) = (seen.clone(), target.clone());
+        let _m = fq_pair(
+            &sources,
+            qd(),
+            &dst,
+            q_before(base, Op::Write, "*", 0, move || {
+                s2.lock()
+                    .expect("ok")
+                    .extend(visible_names(&t2).expect("ok"))
+            }),
+        );
+        merge_into(&src, &target, &no_plan)?;
+        assert!(
+            *seen.lock().expect("ok") == ["stays.txt"]
+                && names(&target)? == ["incoming.bin", "new", "stays.txt"]
+        );
+    }
+
+    let (_r, src, target) = dirs()?;
+    fs::create_dir_all(src.join("new"))?;
+    for n in ["Makefile", "makefile"] {
+        fs::write(src.join("new").join(n), n)?;
+    }
+    write_files(&target, &[("new", "taken")])?;
+    let scope = fq_at(
+        &target,
+        Quirks {
+            mount_type: Some(("ext4", "rw")),
+            case_insensitive: true,
+            ..Quirks::without_folder_placement()
+        },
+    );
+    learn_in_place(&scope);
+    let (merged, rep) = merge_reporting(&src, &target, Some(1));
+    merged?;
+    assert!(
+        names(&target)? == ["new", "new (1)"]
+            && !scope.used_name(".strata-*")
+            && renamed_beneath(&target, &rep)
+                == [
+                    ("new".into(), "new (1)".into(), RenameCause::Taken),
+                    (
+                        "new (1)/Makefile".into(),
+                        "new (1)/Makefile (1)".into(),
+                        RenameCause::Alias
+                    ),
+                ]
+    );
 
     let (root, src, dst) = dirs()?;
     let out = root.path().join("outside");
@@ -615,9 +683,9 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
     write_files(&dst, &[("sub/old.txt", "old")])?;
     fs::create_dir(&out)?;
     let (live, o2) = (dst.clone(), out.clone());
-    let _s = FsQuirks::install(
+    let _s = fq_at(
         &dst,
-        q_before(Quirks::default(), Op::OpenDir, "sub", 0, move || {
+        q_before(qd(), Op::OpenDir, "sub", 0, move || {
             fs::rename(live.join("sub"), live.join("moved")).expect("ok");
             std::os::unix::fs::symlink(&o2, live.join("sub")).expect("ok");
         }),
@@ -636,20 +704,20 @@ fn merge_races_invisibility_hard_links_and_read_only_folders() -> Result<(), Box
         for d in ["incoming/inner", "incoming"] {
             set_mode(&src.join(d), 0o555)?;
         }
-        let _m = FsQuirks::install(root.path(), without_trash(Quirks::default()));
+        let _m = fq_at(root.path(), without_trash(qd()));
         let (plans, on_merged) = recorded_plans();
         let merged = merge_into(&src, &dst, &on_merged);
         let (inc, inner) = (dst.join("incoming"), dst.join("incoming/inner"));
         let placed_mode = fs::metadata(&inc)?.mode() & 0o7777;
-        let mut q = without_trash(Quirks::default());
+        let mut q = without_trash(qd());
         if refilled {
             let refill = inner.join("theirs.txt");
             q = q_before(q, Op::Unlink, "file.txt", 0, move || {
                 drop(fs::write(&refill, b"theirs"))
             });
         }
-        let _u = FsQuirks::install(root.path(), q);
-        let ev = run_undo(undo_parts(plans.take()), staged_lookup(HashMap::new()));
+        let _u = fq_at(root.path(), q);
+        let ev = run_undo(undo_parts(plans.take()), no_staged());
         let mode_of = |p: &Path| fs::metadata(p).ok().map(|m| m.mode() & 0o7777);
         let (modes, left) = (
             [mode_of(&inc), mode_of(&inner)],

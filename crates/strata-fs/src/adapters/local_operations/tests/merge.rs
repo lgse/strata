@@ -5,9 +5,13 @@ use std::{os::unix::fs::MetadataExt, sync::atomic::Ordering};
 use rustix::io::Errno;
 
 use super::super::{fs_ops::System, placement::probe};
-use super::copy::{assert_files, paste_item, paste_req, q_after, q_before, q_fail, q_mt, set_mode};
-use super::fs_quirks::{Op, Racer, Support, Trash, hold};
+use super::copy::{
+    assert_files, block_on, fq_at, fq_pair, gf, learn_in_place, paste_item, paste_req, q_after,
+    q_before, q_fail, q_mt, qd, set_mode, write_files,
+};
+use super::fs_quirks::{self as fq, Op, Racer, Support, Trash, hold};
 use super::*;
+use crate::services::TransferConflict as TC;
 use crate::{
     adapters::volume::learn_mount_capability,
     services::{KeptCause, KeptItem, PlacedSnapshot, ReplacedOriginal},
@@ -165,7 +169,7 @@ fn undo_merge_cancelling(
         }
         emitted.borrow_mut().push(ev);
     });
-    glib::MainContext::default().block_on(run_merge_undo(
+    block_on(run_merge_undo(
         OperationRequestId(id),
         parts,
         emit,
@@ -214,24 +218,35 @@ fn trash_in(root: &Path) -> PathBuf {
     root.join(format!(".Trash-{}", rustix::process::getuid().as_raw()))
 }
 
+fn loc(p: impl AsRef<Path>) -> Location {
+    Location::local(p.as_ref())
+}
+
+fn staged_map(
+    root: &Path,
+    items: &[(&str, &Path, &[u8])],
+) -> Result<StagedOriginalLookup, Box<dyn Error>> {
+    let mut map = HashMap::new();
+    for &(name, orig, data) in items {
+        map.insert(
+            orig.to_path_buf(),
+            staged_trash_fixture(root, name, orig, data)?,
+        );
+    }
+    Ok(staged_lookup(map))
+}
+
+fn no_staged() -> StagedOriginalLookup {
+    staged_lookup(HashMap::new())
+}
+
 fn without_trash(mut q: Quirks) -> Quirks {
     q.trash = Trash::Unsupported;
     q
 }
 
-fn write_files(root: &Path, files: &[(&str, &str)]) -> io::Result<()> {
-    for (p, data) in files {
-        let p = root.join(p);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(p, data)?;
-    }
-    Ok(())
-}
-
 fn merge_into(src: &Path, dst: &Path, on_merged: &dyn Fn(MergePlan)) -> Result<(), glib::Error> {
-    merge_file_into(gio::File::for_path(src), dst, on_merged)
+    merge_file_into(gf(src), dst, on_merged)
 }
 
 fn merge_file_into(
@@ -239,9 +254,9 @@ fn merge_file_into(
     dst: &Path,
     on_merged: &dyn Fn(MergePlan),
 ) -> Result<(), glib::Error> {
-    glib::MainContext::default().block_on(merge_local(
+    block_on(merge_local(
         src,
-        gio::File::for_path(dst),
+        gf(dst),
         false,
         gio::Cancellable::new(),
         on_merged,
@@ -249,9 +264,9 @@ fn merge_file_into(
 }
 
 fn merge_hooked(src: gio::File, dst: &Path, hooks: MergeHooks<'_>) -> Result<(), glib::Error> {
-    glib::MainContext::default().block_on(merge_local_with(
+    block_on(merge_local_with(
         src,
-        gio::File::for_path(dst),
+        gf(dst),
         false,
         gio::Cancellable::new(),
         None,
@@ -281,7 +296,7 @@ fn merge_staged(
     on_merged: &dyn Fn(MergePlan),
 ) -> Result<(), glib::Error> {
     merge_hooked(
-        gio::File::for_path(src),
+        gf(src),
         dst,
         hooks(NamePolicy::default(), real_copy(), stage, on_merged),
     )
