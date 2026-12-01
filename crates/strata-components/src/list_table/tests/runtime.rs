@@ -928,3 +928,81 @@ fn columns_menu_wheel_handoff_scrolls_rows_without_scrolling_overflowing_sidebar
     );
     assert_eq!(SIDEBAR_Y.with(Cell::get), 0.0, "sidebar remains unmoved");
 }
+
+#[test]
+fn columns_button_and_menus_accessibility_and_idle_status() {
+    use rune::accesskit::Role;
+
+    fn view_with_button(s: &Host, _: &mut Cx<Host>) -> El {
+        let mut layer = Vec::new();
+        let labels = ListTableLabels {
+            button: "Spalten".to_owned(),
+            ..ListTableLabels::default()
+        };
+        let t = table(0).labels(labels);
+        let button = t.columns_button(s, &mut layer);
+        let page = col()
+            .size(W, H)
+            .child(
+                rune::row()
+                    .w_full()
+                    .justify_end()
+                    .padding(8.0)
+                    .child(button),
+            )
+            .child(t.build(s, base(0), &mut layer));
+        rune_kit::root(page, layer)
+    }
+
+    let find_a11y = |rt: &Runtime<Host>, id: &str| {
+        rt.accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.author_id() == Some(id))
+            .map(|(_, n)| {
+                (
+                    n.role(),
+                    n.label().map(str::to_owned),
+                    n.description().map(str::to_owned),
+                )
+            })
+    };
+
+    let mut rt = Runtime::new(
+        Host::new(1, Look::fallback(false)),
+        view_with_button,
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    settle(&mut rt);
+
+    // Trigger exposes the translated label as name without duplicating it into description, while keeping tooltip.
+    assert_eq!(
+        find_a11y(&rt, "t0-columns-button"),
+        Some((Role::Button, Some("Spalten".to_owned()), None))
+    );
+    let btn = rect(&rt, "t0-columns-button");
+    rt.pointer_move(btn[0] + btn[2] * 0.5, btn[1] + btn[3] * 0.5);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("Spalten"));
+
+    // Idle list omits any empty status node from the accessibility tree.
+    assert_eq!(find_a11y(&rt, crate::collection::element::STATUS), None);
+
+    // Button-anchored and heading-anchored Columns menus both expose role=Menu and the translated name.
+    rt.update(|s, _| s.panes[0].table.open_columns_menu(MenuAt::Button));
+    settle(&mut rt);
+    assert_eq!(
+        find_a11y(&rt, "t0-columns-menu-menu"),
+        Some((Role::Menu, Some("Spalten".to_owned()), None))
+    );
+
+    rt.update(|s, _| s.panes[0].table.open_columns_menu(MenuAt::Headings(None)));
+    settle(&mut rt);
+    assert_eq!(
+        find_a11y(&rt, "t0-headings-menu-menu"),
+        Some((Role::Menu, Some("Spalten".to_owned()), None))
+    );
+}

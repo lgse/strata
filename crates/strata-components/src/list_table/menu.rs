@@ -460,7 +460,6 @@ pub(super) fn button<S: 'static>(shared: &Rc<Shared<S>>, s: &S, layer: &mut Vec<
     let return_key = btn_key.clone();
     let trigger = IconButton::new(look.icon(IconName::ViewColumns))
         .variant(IconButtonVariant::Ghost)
-        .label(shared.labels.button.clone())
         .help(shared.labels.button.clone())
         .on_press_tx(move |s: &mut S, tx: &mut Tx| {
             if (open_shared.parts)(s).table.menu == Some(MenuAt::Button) {
