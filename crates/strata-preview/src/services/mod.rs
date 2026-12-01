@@ -32,6 +32,6 @@ pub use preview::{
     guess_content_type, has_plain_text_extension, is_animated_webp_sample,
     is_extensionless_dotfile, is_image_path, is_media_path, is_model,
     is_non_executable_extensionless_dotfile, is_raw_video_stream, looks_like_text, model_format,
-    normalize_preview_text, read_head_sample, read_supports_named_family, reconcile_with_sample,
-    refine_reported_content_type, split_archive_name, supports_remote_video,
+    normalize_preview_text, raw_video_stream_sample, read_head_sample, read_supports_named_family,
+    reconcile_with_sample, refine_reported_content_type, split_archive_name, supports_remote_video,
 };

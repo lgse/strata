@@ -113,6 +113,7 @@ fn scripted_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String>
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     };
     match outcome {
         ScriptedOutcome::HealthyVideo => fixtures::stream(header),
@@ -131,6 +132,19 @@ fn ten_second_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
+    })
+}
+
+fn ten_second_raw_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
+    record_spawn(start_tick);
+    fixtures::stream(Header {
+        width: 16,
+        height: 16,
+        audio: false,
+        duration_us: 10_000_000,
+        start_tick,
+        raw_video: true,
     })
 }
 
@@ -142,6 +156,7 @@ fn ten_second_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: true,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -153,6 +168,7 @@ fn brief_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
         audio: false,
         duration_us: 200_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -863,6 +879,7 @@ fn fifteen_second_video_with_audio(_: SandboxedMedia, start_tick: u32) -> Result
         audio: true,
         duration_us: 15_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -874,6 +891,7 @@ fn short_video_with_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session,
         audio: true,
         duration_us: 5_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -885,6 +903,7 @@ fn almost_ten_second_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session
         audio: true,
         duration_us: ease_in::MIN_DURATION_US - 1,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -899,6 +918,7 @@ fn unknown_duration_video_with_audio(
         audio: true,
         duration_us: media::MAX_DURATION_US,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -1534,6 +1554,61 @@ fn closing_prepared_media_updates_or_forgets_resume_position() {
                 close_media(&mut host);
             }
             assert_eq!(positions::recall(&track), None);
+        },
+    );
+}
+
+#[test]
+fn raw_video_streams_start_at_zero_regardless_of_name_while_containers_honor_video_start() {
+    hosted(
+        MODULE,
+        "raw_video_streams_start_at_zero_regardless_of_name_while_containers_honor_video_start",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("temp dir for media fixture");
+            let (disguised, _disguised_guard) = media_fixture(&dir, "disguised.mp4");
+            let (extensionless, _extensionless_guard) = media_fixture(&dir, "renamed-stream");
+            let (container, _container_guard) = media_fixture(&dir, "container.mp4");
+            set_video_start(&mut host, 25);
+
+            // A raw elementary stream arriving with a container MIME still starts at 0% once
+            // Event::Prepared reports raw_video = true, even with a known finite duration.
+            for (path, content_type) in [
+                (&disguised, "video/mp4"),
+                (&extensionless, "application/octet-stream"),
+            ] {
+                let _decoder = DecoderGuard::install(ten_second_raw_video);
+                open_media_at(&mut host, path.clone(), content_type, false);
+                wait_until(&mut host, |m| m.stream.first_frame, "raw stream ready");
+                assert_eq!(start_ticks(), [0], "{path:?} must not restart at 25%");
+                assert_eq!(
+                    viewer(&host).expect("raw viewer").stream.position_us,
+                    0,
+                    "{path:?} must stay at 0:00"
+                );
+                close_media(&mut host);
+                assert_eq!(
+                    positions::recall(path),
+                    None,
+                    "raw stream skipping start_percent does not record a 0 marker"
+                );
+            }
+
+            // A normal seekable container video honors preview_video_start = 25%.
+            {
+                let _decoder = DecoderGuard::install(ten_second_video);
+                open_media_at(&mut host, container.clone(), "video/mp4", false);
+                wait_until(
+                    &mut host,
+                    |m| m.stream.first_frame && m.stream.position_us >= 2_400_000,
+                    "container opens at configured 25% start",
+                );
+                assert_eq!(
+                    start_ticks(),
+                    [0, media::seek_tick(2_500_000, 10_000_000)],
+                    "container restarts at 25% of duration"
+                );
+                close_media(&mut host);
+            }
         },
     );
 }

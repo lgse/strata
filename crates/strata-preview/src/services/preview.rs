@@ -357,6 +357,183 @@ pub fn is_animated_webp_sample(sample: &[u8]) -> bool {
         && (sample[20] & VP8X_ANIMATION_FLAG) != 0
 }
 
+const MAX_ANNEX_B_NALS: usize = 32;
+
+struct AnnexBNals<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    seen: usize,
+}
+
+impl<'a> AnnexBNals<'a> {
+    fn new(sample: &'a [u8]) -> Option<Self> {
+        let offset = if sample.starts_with(&[0, 0, 0, 1]) {
+            4
+        } else if sample.starts_with(&[0, 0, 1]) {
+            3
+        } else {
+            return None;
+        };
+        Some(Self {
+            bytes: sample,
+            offset,
+            seen: 0,
+        })
+    }
+
+    fn next_nal(&mut self) -> Option<(&'a [u8], bool)> {
+        if self.offset >= self.bytes.len() || self.seen >= MAX_ANNEX_B_NALS {
+            return None;
+        }
+        self.seen += 1;
+        let rest = &self.bytes[self.offset..];
+        let Some(next_start) = rest.windows(3).position(|window| window == [0, 0, 1]) else {
+            self.offset = self.bytes.len();
+            return Some((rest, true));
+        };
+        let mut nal_end = next_start;
+        while nal_end > 0 && rest[nal_end - 1] == 0 {
+            nal_end -= 1;
+        }
+        self.offset += next_start + 3;
+        Some((&rest[..nal_end], false))
+    }
+}
+
+fn is_h264_profile_idc(profile_idc: u8) -> bool {
+    matches!(
+        profile_idc,
+        44 | 66
+            | 77
+            | 83
+            | 86
+            | 88
+            | 100
+            | 110
+            | 118
+            | 122
+            | 128
+            | 134
+            | 135
+            | 138
+            | 139
+            | 144
+            | 244
+    )
+}
+
+fn check_h264_nal(nal: &[u8], truncated: bool, saw_sps: &mut bool, saw_pps: &mut bool) -> bool {
+    let Some(&header) = nal.first() else {
+        return false;
+    };
+    let ref_idc = (header >> 5) & 0x03;
+    let nal_type = header & 0x1F;
+    if header & 0x80 != 0 || !matches!(nal_type, 1..=15 | 19..=20) {
+        return false;
+    }
+    match nal_type {
+        5 => ref_idc != 0,
+        7 => {
+            if ref_idc == 0 {
+                return false;
+            }
+            if nal.len() < 4 {
+                return truncated;
+            }
+            if !is_h264_profile_idc(nal[1]) || nal[2] & 0x03 != 0 {
+                return false;
+            }
+            *saw_sps = true;
+            true
+        }
+        8 => {
+            if ref_idc == 0 {
+                return false;
+            }
+            if nal.len() < 2 {
+                return truncated;
+            }
+            *saw_pps = true;
+            true
+        }
+        _ => true,
+    }
+}
+
+fn is_annex_b_h264(sample: &[u8]) -> bool {
+    let Some(mut nals) = AnnexBNals::new(sample) else {
+        return false;
+    };
+    let (mut saw_sps, mut saw_pps) = (false, false);
+    while let Some((nal, truncated)) = nals.next_nal() {
+        if !check_h264_nal(nal, truncated, &mut saw_sps, &mut saw_pps) {
+            return false;
+        }
+    }
+    saw_sps && saw_pps
+}
+
+fn check_hevc_nal(nal: &[u8], truncated: bool, saw_sps: &mut bool, saw_pps: &mut bool) -> bool {
+    if nal.len() < 2 {
+        return truncated;
+    }
+    let nal_type = (nal[0] >> 1) & 0x3F;
+    let temporal_id_plus1 = nal[1] & 0x07;
+    if nal[0] & 0x80 != 0
+        || temporal_id_plus1 == 0
+        || !matches!(nal_type, 0..=9 | 16..=21 | 32..=40)
+    {
+        return false;
+    }
+    match nal_type {
+        32 => temporal_id_plus1 == 1 && (nal.len() >= 6 || truncated),
+        33 => {
+            if temporal_id_plus1 != 1 {
+                return false;
+            }
+            if nal.len() >= 6 {
+                *saw_sps = true;
+                true
+            } else {
+                truncated
+            }
+        }
+        34 => {
+            if nal.len() >= 3 {
+                *saw_pps = true;
+                true
+            } else {
+                truncated
+            }
+        }
+        _ => true,
+    }
+}
+
+fn is_annex_b_hevc(sample: &[u8]) -> bool {
+    let Some(mut nals) = AnnexBNals::new(sample) else {
+        return false;
+    };
+    let (mut saw_sps, mut saw_pps) = (false, false);
+    while let Some((nal, truncated)) = nals.next_nal() {
+        if !check_hevc_nal(nal, truncated, &mut saw_sps, &mut saw_pps) {
+            return false;
+        }
+    }
+    saw_sps && saw_pps
+}
+
+/// Sniffs raw Annex-B H.264 or HEVC elementary streams from leading file bytes.
+pub fn raw_video_stream_sample(sample: &[u8]) -> Option<&'static str> {
+    if is_annex_b_h264(sample) {
+        Some("video/h264")
+    } else if is_annex_b_hevc(sample) {
+        Some("video/h265")
+    } else {
+        None
+    }
+}
+
 fn content_type_from_bytes(sample: &[u8]) -> (String, bool) {
     let (content_type, uncertain) = gio::content_type_guess(None::<&Path>, Some(sample));
     (content_type.to_string(), uncertain)
@@ -414,6 +591,9 @@ pub fn reconcile_with_sample(
     }
     if matches!(content, PreviewContent::Image) && is_animated_webp_sample(sample) {
         *content_type = "image/webp".to_owned();
+        *content = PreviewContent::Media;
+    } else if let Some(raw_type) = raw_video_stream_sample(sample) {
+        *content_type = raw_type.to_owned();
         *content = PreviewContent::Media;
     }
 }

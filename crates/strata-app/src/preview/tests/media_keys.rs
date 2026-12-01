@@ -49,6 +49,7 @@ fn sixty_second_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, Str
         audio: false,
         duration_us: DURATION_SECS * 1_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

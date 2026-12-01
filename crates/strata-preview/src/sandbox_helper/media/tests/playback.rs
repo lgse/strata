@@ -160,8 +160,8 @@ fn assert_raw_probe_seeks(path: &Path) {
 fn assert_raw_frames_seek(path: &Path) {
     let (header, frames, end) = decoded(path, "520x800", 0);
     assert_eq!(
-        (header.duration_us, frames.len(), end),
-        (media::MAX_DURATION_US, 60, 2_000_000)
+        (header.raw_video, header.duration_us, frames.len(), end),
+        (true, media::MAX_DURATION_US, 60, 2_000_000)
     );
     assert_ne!(frames[0].pixels, frames[30].pixels);
     for start in [30_u32, 20, 58] {
@@ -218,19 +218,36 @@ fn raw_h264_and_hevc_preview_seek_and_report_the_real_end() {
     let renamed = directory.path().join("renamed-stream");
     std::fs::copy(&h264, &renamed).expect("rename raw stream");
     let renamed_info = probe(&renamed, MediaPreviewSize::new(520, 800), 20).expect("renamed probe");
-    assert!(renamed_info.raw_video);
+    assert!(renamed_info.raw_video && renamed_info.header.raw_video);
     assert_output_seek(
         &command_args(&renamed, &renamed_info, &Backend::Software, Track::Video),
         "0.666666",
+    );
+
+    let disguised = directory.path().join("disguised.mp4");
+    std::fs::copy(&h264, &disguised).expect("disguise raw stream as mp4");
+    let disguised_info =
+        probe(&disguised, MediaPreviewSize::new(520, 800), 0).expect("disguised probe");
+    assert!(disguised_info.raw_video && disguised_info.header.raw_video);
+    let h264_head = crate::services::read_head_sample(&disguised).expect("h264 head sample");
+    assert_eq!(
+        crate::services::raw_video_stream_sample(&h264_head),
+        Some("video/h264")
     );
 
     let mp4 = directory.path().join("clip.mp4");
     encoded_video(&mp4, "mp4", "libx264");
     let mp4_info = probe(&mp4, MediaPreviewSize::new(520, 800), 30).expect("mp4 probe");
     assert_eq!(
-        (mp4_info.raw_video, mp4_info.header.duration_us),
-        (false, 2_000_000)
+        (
+            mp4_info.raw_video,
+            mp4_info.header.raw_video,
+            mp4_info.header.duration_us
+        ),
+        (false, false, 2_000_000)
     );
+    let mp4_head = crate::services::read_head_sample(&mp4).expect("mp4 head sample");
+    assert_eq!(crate::services::raw_video_stream_sample(&mp4_head), None);
     assert_input_seek(
         &command_args(&mp4, &mp4_info, &Backend::Software, Track::Video),
         "1.000000",
@@ -239,6 +256,11 @@ fn raw_h264_and_hevc_preview_seek_and_report_the_real_end() {
     let hevc = directory.path().join("clip.hevc");
     encoded_video(&hevc, "hevc", "libx265");
     assert_elementary_playback(&hevc);
+    let hevc_head = crate::services::read_head_sample(&hevc).expect("hevc head sample");
+    assert_eq!(
+        crate::services::raw_video_stream_sample(&hevc_head),
+        Some("video/h265")
+    );
 }
 
 fn variable_rate_clip(path: &Path) {
