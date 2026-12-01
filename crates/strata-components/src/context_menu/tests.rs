@@ -1476,7 +1476,7 @@ fn stale_submenu_scroll_bars_are_drained_on_sibling_switch_and_model_truncation(
     assert!(st.submenu().is_empty());
     assert_eq!(st.scroll_bar_count(), 1);
     // Top-level bar stays the same instance until the menu closes.
-    assert_eq!(format!("{:?}", st.scroll_bar(0)), format!("{:?}", top_bar));
+    assert!(st.scroll_bar(0).same_handle(&top_bar));
 }
 
 #[test]
@@ -3705,4 +3705,191 @@ fn wheel_handoff_scrolls_only_handoff_viewports_while_plain_context_menu_stays_o
         listing_before,
         "standard context menu blocks outside wheel scrolling"
     );
+}
+
+fn wheel_scroll_down(rt: &mut Runtime<Host>, scroll_key: &str) {
+    use rune::{GesturePhase, WheelEvent};
+
+    let viewport =
+        live(rt, scroll_key).unwrap_or_else(|| panic!("scroll viewport {scroll_key} not mounted"));
+    let [x, y, w, h] = viewport.rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    rt.wheel_event(
+        WheelEvent::new(0.0, -100.0)
+            .at(cx, cy)
+            .phase(GesturePhase::Began),
+    );
+    rt.wheel_event(
+        WheelEvent::new(0.0, 0.0)
+            .at(cx, cy)
+            .phase(GesturePhase::Ended),
+    );
+    step(rt);
+}
+
+fn tall_submenu_items(prefix: &str, count: usize, child: Option<Item>) -> Vec<Item> {
+    let mut items: Vec<Item> = (0..count)
+        .map(|i| Item::new(format!("{prefix}-{i}"), format!("App {prefix} {i}")))
+        .collect();
+    if let Some(child) = child {
+        items.push(child);
+    }
+    items
+}
+
+#[test]
+fn update_model_preserves_submenu_scroll_offset_and_bar_across_section_shifts() {
+    let initial = MenuModel::new()
+        .section(Section::new([Item::new("open", "Open")]))
+        .section(Section::new([Item::submenu(
+            "open-with",
+            "Open With…",
+            [Section::new(tall_submenu_items("app", 12, None))],
+        )]));
+    let mut rt = runtime_sized(480.0, 160.0);
+    open_at(&mut rt, Point::new(20.0, 20.0), initial);
+    tap(&mut rt, "m-item-open-with");
+    assert_eq!(rt.state.menu.submenu(), [1]);
+
+    wheel_scroll_down(&mut rt, "m-item-open-with-sub-scroll");
+    let offset_before = scroll_y(&rt, "m-item-open-with-sub-scroll");
+    assert!(
+        offset_before > 10.0,
+        "submenu must scroll before model update, got {offset_before}"
+    );
+    let bar_before = rt.state.menu.scroll_bar(1);
+
+    // Insert a provider section before Open With… (shifting its index 1 -> 3) and update its items.
+    let updated = MenuModel::new()
+        .section(Section::new([Item::new("open", "Open")]))
+        .section(
+            Section::new([
+                Item::new("provider:0:sync", "Sync Now"),
+                Item::new("provider:0:pin", "Pin Offline"),
+            ])
+            .labelled("Cloud"),
+        )
+        .section(Section::new([Item::submenu(
+            "open-with",
+            "Open With…",
+            [Section::new(tall_submenu_items("app", 13, None))],
+        )]));
+    rt.update(|s, _| s.menu.update_model(updated));
+    step(&mut rt);
+
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [3],
+        "open submenu index tracks section insertion before it"
+    );
+    assert!(
+        bar_before.same_handle(&rt.state.menu.scroll_bar(1)),
+        "surviving submenu must keep its existing scroll Bar handle"
+    );
+    let offset_after = scroll_y(&rt, "m-item-open-with-sub-scroll");
+    assert!(
+        (offset_after - offset_before).abs() < 1.0,
+        "submenu scroll offset must be preserved across model update: before={offset_before} after={offset_after}"
+    );
+
+    // Disabling an open submenu closes it cleanly and drains its scroll bar.
+    let disabled = MenuModel::new().section(Section::new([Item::submenu(
+        "open-with",
+        "Open With…",
+        [Section::new(tall_submenu_items("app", 13, None))],
+    )
+    .enabled(false)]));
+    rt.update(|s, _| s.menu.update_model(disabled));
+    step(&mut rt);
+    assert!(rt.state.menu.submenu().is_empty());
+    assert_eq!(rt.state.menu.scroll_bar_count(), 1);
+    assert!(live(&rt, "m-item-open-with-sub-menu").is_none());
+}
+
+#[test]
+fn update_model_truncates_only_missing_child_preserving_parent_submenu_scroll() {
+    let child = Item::submenu(
+        "details",
+        "Details",
+        [Section::new([Item::new("info", "Inspect")])],
+    );
+    let initial = MenuModel::new().section(Section::new([Item::submenu(
+        "availability",
+        "Offline availability",
+        [Section::new(tall_submenu_items("opt", 12, Some(child)))],
+    )]));
+    let mut rt = runtime_sized(520.0, 160.0);
+    open_at(&mut rt, Point::new(20.0, 20.0), initial);
+    tap(&mut rt, "m-item-availability");
+    wheel_scroll_down(&mut rt, "m-item-availability-sub-scroll");
+    let parent_offset_before = scroll_y(&rt, "m-item-availability-sub-scroll");
+    assert!(parent_offset_before > 10.0);
+
+    rt.update(|s, _| assert!(s.menu.open_submenu(&[0, 12])));
+    step(&mut rt);
+    assert_eq!(rt.state.menu.submenu(), [0, 12]);
+    assert_eq!(rt.state.menu.scroll_bar_count(), 3);
+    let parent_bar = rt.state.menu.scroll_bar(1);
+
+    // Shift parent down by inserting a leading item and drop only the nested child branch.
+    let updated = MenuModel::new().section(Section::new([
+        Item::new("lead", "Leading"),
+        Item::submenu(
+            "availability",
+            "Cloud availability",
+            [Section::new(tall_submenu_items("opt", 12, None))],
+        ),
+    ]));
+    rt.update(|s, _| s.menu.update_model(updated));
+    step(&mut rt);
+
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [1],
+        "only the missing deep child truncates while the parent submenu stays open"
+    );
+    assert_eq!(
+        rt.state.menu.scroll_bar_count(),
+        2,
+        "only the removed child scroll bar is drained"
+    );
+    assert!(parent_bar.same_handle(&rt.state.menu.scroll_bar(1)));
+    let parent_offset_after = scroll_y(&rt, "m-item-availability-sub-scroll");
+    assert!(
+        (parent_offset_after - parent_offset_before).abs() < 1.0,
+        "parent submenu scroll offset stays intact: before={parent_offset_before} after={parent_offset_after}"
+    );
+    assert!(live(&rt, "m-item-availability-sub-item-details-sub-menu").is_none());
+}
+
+#[test]
+fn update_model_remaps_anonymous_submenus_by_label_without_crossing_bars() {
+    let initial = MenuModel::new().section(Section::new([
+        Item::submenu("", "First", [Section::new([Item::new("a", "A")])]),
+        Item::submenu("", "Second", [Section::new([Item::new("b", "B")])]),
+    ]));
+    let mut st = ContextMenuState::new();
+    st.open(MenuTarget::Background, Point::default(), initial);
+    assert!(st.open_submenu(&[1]));
+    let second_bar = st.scroll_bar(1);
+
+    // Removing "First" keeps "Second" open with its original scroll bar handle.
+    let kept = MenuModel::new().section(Section::new([Item::submenu(
+        "",
+        "Second",
+        [Section::new([Item::new("b", "B")])],
+    )]));
+    st.update_model(kept);
+    assert_eq!(st.submenu(), [0]);
+    assert!(second_bar.same_handle(&st.scroll_bar(1)));
+
+    // Replacing "Second" with a differently labelled anonymous submenu closes it cleanly.
+    let replaced = MenuModel::new().section(Section::new([Item::submenu(
+        "",
+        "Third",
+        [Section::new([Item::new("c", "C")])],
+    )]));
+    st.update_model(replaced);
+    assert!(st.submenu().is_empty());
+    assert_eq!(st.scroll_bar_count(), 1);
 }

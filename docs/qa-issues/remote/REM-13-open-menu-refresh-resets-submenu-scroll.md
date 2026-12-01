@@ -1,7 +1,7 @@
 ---
 id: REM-13
 title: "OpenMenu::refresh unconditionally closes and reopens submenus, resetting submenu scroll offsets"
-status: open
+status: fixed
 severity: P3
 area: remote
 source_pass: pass1
@@ -62,3 +62,9 @@ Whenever an asynchronous external file provider menu reply or `invalidate` refre
 1. In `crates/strata-app/src/file_providers/menus.rs:70-79`, let `state.update_model(model)` handle submenu path remapping directly (or only adjust submenu state when `state.submenu() != reopened.as_slice()`, never calling `close_submenu(0)` when the branch path matches).
 2. Verify `remap_submenu_path` in `crates/strata-components/src/context_menu/state.rs` matches by `item.action` (equivalent to `open_branch_ids` / `resolve_branch_ids`) so provider section insertions before a submenu keep the submenu index accurate without dropping its `Bar`.
 3. Add a unit test in `crates/strata-app/src/file_providers/tests.rs` verifying that `OpenMenu::refresh` preserves open submenu state and scroll bar handles when the open branch still exists after provider sections arrive or change.
+
+## Resolution
+
+- `OpenMenu::refresh_with_send_to` (`crates/strata-app/src/file_providers/menus.rs`) delegates submenu path remapping directly to `ContextMenuState::update_model(model)` without calling `close_submenu(0)` or `open_submenu`, keeping surviving submenu `Bar` handles and scroll offsets intact when provider sections arrive or change.
+- Hardened `remap_submenu_path` (`crates/strata-components/src/context_menu/state.rs`) and `item_row_key` (`crates/strata-components/src/context_menu/view.rs`) to close submenus that become disabled, reject non-submenu items before pushing, and fall back to label matching when a submenu item has an empty `action` id.
+- Added behavioral regression tests in `crates/strata-app/src/file_providers/tests.rs` and `crates/strata-components/src/context_menu/tests.rs` covering scroll-offset and `Bar`-handle preservation across provider section splices before/after an open submenu, deep-child truncation preserving parent submenu scroll, disabled/removed submenus, and anonymous submenus.

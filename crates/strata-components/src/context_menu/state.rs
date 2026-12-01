@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
-use super::model::{ActionId, MenuModel, Section, items};
+use super::model::{ActionId, Item, MenuModel, Section, items};
 use crate::contract::{EntryId, Point};
 use crate::scroll::{Bar, BarMode};
 
@@ -276,6 +276,15 @@ impl ContextMenuState {
     }
 }
 
+fn matches_submenu(candidate: &Item, target: &Item) -> bool {
+    candidate.submenu.is_some()
+        && if target.action.is_empty() {
+            candidate.action.is_empty() && candidate.label == target.label
+        } else {
+            candidate.action == target.action
+        }
+}
+
 fn remap_submenu_path(
     mut old_sections: &[Section],
     mut new_sections: &[Section],
@@ -286,23 +295,27 @@ fn remap_submenu_path(
         let Some(old_item) = items(old_sections).nth(old_index) else {
             break;
         };
+        let Some(old_sub) = old_item.submenu.as_deref() else {
+            break;
+        };
         let occurrence = items(old_sections)
             .take(old_index)
-            .filter(|i| i.submenu.is_some() && i.action == old_item.action)
+            .filter(|i| matches_submenu(i, old_item))
             .count();
         let found = items(new_sections)
             .enumerate()
-            .filter(|(_, i)| i.submenu.is_some() && i.action == old_item.action)
+            .filter(|(_, i)| matches_submenu(i, old_item))
             .nth(occurrence);
         let Some((new_index, new_item)) = found else {
             break;
         };
-        remapped.push(new_index);
-        let (Some(old_sub), Some(new_sub)) =
-            (old_item.submenu.as_deref(), new_item.submenu.as_deref())
-        else {
+        let Some(new_sub) = new_item.submenu.as_deref() else {
             break;
         };
+        if !new_item.enabled {
+            break;
+        }
+        remapped.push(new_index);
         old_sections = old_sub;
         new_sections = new_sub;
     }
