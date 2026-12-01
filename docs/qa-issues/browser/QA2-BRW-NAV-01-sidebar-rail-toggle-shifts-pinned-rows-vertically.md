@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-01
 title: "Toggling `Ctrl+B` between Full sidebar and Icon Rail shifts `PINNED` (and `DEVICES`) rows vertically by 13 px"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -65,3 +65,7 @@ Stepping between Full sidebar and Icon Rail via `Ctrl+B` (or the sidebar toggle 
 
 1. Remove the extra vertical layout height introduced exclusively in Rail mode in `crates/strata-components/src/sidebar/build.rs:366-368, 489-491` (either match the Full section's exact top spacing in both modes, or draw the Rail divider inside the same vertical spacing slot shared by Full and Rail without changing section Y offsets).
 2. Add a layout test in `crates/strata-components/src/sidebar/tests.rs` asserting that the Y coordinates of every place, `PINNED` heading, pin row, `DEVICES` heading, and device row are identical between Full and Rail modes.
+
+## Resolution
+
+Updated `crates/strata-components/src/sidebar/build.rs` so `PINNED` and `DEVICES` always mount their keyed section `separator` whenever content precedes them (matching `upstream/main`'s `#2062` `.sidebar-section-separator` layout), using `Color::TRANSPARENT` in Full mode and `slot::divider_color(look)` in Rail mode. Added regression tests in `crates/strata-components/src/sidebar/tests.rs` verifying zero vertical shift across Full/Rail toggles (including mid-transition frames, collapsed sections, zero-pin/zero-place combinations, and scaled text sizes).

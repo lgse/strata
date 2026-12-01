@@ -224,10 +224,12 @@ fn build_list<S: 'static>(
         .w_full()
         .padding(ctx.look.space.xs)
         .child(places(ctx, data, trash_hook));
-    if let Some(pinned) = pinned(ctx, data) {
+    let mut has_above = !data.places.is_empty();
+    if let Some(pinned) = pinned(ctx, data, has_above) {
         list = list.child(pinned);
+        has_above = true;
     }
-    if let Some(devices) = devices(ctx, data) {
+    if let Some(devices) = devices(ctx, data, has_above) {
         list = list.child(devices);
     }
     list
@@ -359,7 +361,7 @@ fn places<S: 'static>(
     block
 }
 
-fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
+fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool) -> Option<El> {
     let look = ctx.look;
     let pins = data.pins;
     let n = pins.len();
@@ -373,8 +375,8 @@ fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
         .role("group")
         .w_full()
         .motion(look.kit.motion.disclosure);
-    if ctx.rail {
-        section = section.child(separator(ctx));
+    if has_above {
+        section = section.child(separator(ctx, Section::Pinned));
     }
     section = section.child(heading(ctx, Section::Pinned, n, collapsed));
     let shown: Vec<usize> = if collapsed {
@@ -484,7 +486,7 @@ fn gap<S: 'static>(
     g.child(band)
 }
 
-fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
+fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool) -> Option<El> {
     let look = ctx.look;
     let n = data.devices.len();
     if n == 0 {
@@ -497,8 +499,8 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Option<El> {
         .w_full()
         .gap(slot::row_gap(look))
         .motion(look.kit.motion.disclosure);
-    if ctx.rail {
-        section = section.child(separator(ctx));
+    if has_above {
+        section = section.child(separator(ctx, Section::Devices));
     }
     section = section.child(heading(ctx, Section::Devices, n, collapsed));
     if collapsed {
@@ -588,13 +590,20 @@ fn drive_divider<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
         .a11y_hidden()
 }
 
-/// The rail's separator above a section, which the full sidebar's heading rule replaces.
-fn separator<S>(ctx: &Ctx<'_, S>) -> El {
+/// Section separator above PINNED and DEVICES: reserves the same vertical slot in
+/// both modes and paints a hairline only in the rail, where headings hide their rule.
+fn separator<S>(ctx: &Ctx<'_, S>, section: Section) -> El {
     let look = ctx.look;
-    el().h(1.0)
+    let fill = if ctx.rail {
+        slot::divider_color(look)
+    } else {
+        rune::Color::TRANSPARENT
+    };
+    el().key(format!("{}-separator-{}", ctx.key, section.id()))
+        .h(1.0)
         .w_full()
         .my(look.space.sm)
-        .fill(slot::divider_color(look))
+        .fill(fill)
         .a11y_hidden()
 }
 

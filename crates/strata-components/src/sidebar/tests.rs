@@ -2215,3 +2215,229 @@ fn pending_device_row_replaces_icon_with_spinner_and_updates_tooltip_in_rail_mod
         .expect("busy rail row without releasing label");
     assert_eq!(busy_info.help.as_deref(), Some("Slow USB"));
 }
+
+fn assert_full_rail_y_invariant(
+    rt: &mut rune::Runtime<MountedHost>,
+    keys: &[&str],
+    separators: &[&str],
+    context: &str,
+) {
+    let capture = |rt: &rune::Runtime<MountedHost>| -> Vec<(&str, [f32; 4])> {
+        keys.iter()
+            .map(|&key| (key, element_rect(rt, key)))
+            .collect()
+    };
+
+    let full = capture(rt);
+    for &sep in separators {
+        let rect = element_rect(rt, sep);
+        assert!(
+            !has_filled_rect(rt, rect),
+            "{context}: {sep} must stay transparent in full mode ({rect:?})"
+        );
+    }
+
+    rt.update(|h, _| h.sidebar.width.choose(Step::Rail));
+    rt.frame(1.0 / 60.0);
+    let mid_rail = capture(rt);
+    settle_frames(rt, 40);
+    let rail = capture(rt);
+    for &sep in separators {
+        let rect = element_rect(rt, sep);
+        assert!(
+            has_filled_rect(rt, rect),
+            "{context}: {sep} must paint its hairline in rail mode ({rect:?})"
+        );
+    }
+
+    for ((key, full_rect), ((_, mid_rect), (_, rail_rect))) in
+        full.iter().zip(mid_rail.iter().zip(&rail))
+    {
+        assert!(
+            (full_rect[1] - mid_rect[1]).abs() <= 0.01
+                && (full_rect[3] - mid_rect[3]).abs() <= 0.01,
+            "{context} {key}: vertical layout bounced mid-transition ({full_rect:?} vs {mid_rect:?})"
+        );
+        assert!(
+            (full_rect[1] - rail_rect[1]).abs() <= 0.01
+                && (full_rect[3] - rail_rect[3]).abs() <= 0.01,
+            "{context} {key}: vertical layout shifted between full ({full_rect:?}) and rail ({rail_rect:?})"
+        );
+    }
+
+    rt.update(|h, _| h.sidebar.width.choose(Step::Full));
+    settle_frames(rt, 40);
+    let restored = capture(rt);
+    for ((key, full_rect), (_, back_rect)) in full.iter().zip(&restored) {
+        assert!(
+            (full_rect[1] - back_rect[1]).abs() <= 0.01,
+            "{context} {key}: full Y drifted after round-trip ({full_rect:?} vs {back_rect:?})"
+        );
+    }
+    for &sep in separators {
+        let rect = element_rect(rt, sep);
+        assert!(
+            !has_filled_rect(rt, rect),
+            "{context}: {sep} must return to transparent in full mode ({rect:?})"
+        );
+    }
+}
+
+#[test]
+fn toggling_full_and_rail_preserves_vertical_positions_across_sections_and_text_sizes() {
+    let all_keys = [
+        "places-place-home",
+        "places-place-trash",
+        "places-heading-pinned",
+        "places-pin-archive",
+        "places-pin-documents",
+        "places-heading-devices",
+        "places-device-sdd1",
+        "places-device-sdc1",
+        "places-device-busy",
+    ];
+    let separators = ["places-separator-pinned", "places-separator-devices"];
+
+    for text_size in [8, 13, 25, 48] {
+        let look = look_at_text_size(text_size);
+        let mut sidebar = SidebarState::new(&look);
+        if text_size >= 48 {
+            sidebar.width.pane.set_width(320.0);
+        }
+        let host = MountedHost {
+            sidebar,
+            look,
+            places: vec![
+                Place::folder("home", "Home", IconName::Home),
+                Place::trash("Trash", true),
+            ],
+            pins: vec![
+                Pin::new("archive", "archive"),
+                Pin::new("documents", "documents"),
+            ],
+            devices: vec![
+                dev("sdd1")
+                    .mounted(true)
+                    .lock(LockState::Unlocked)
+                    .release(Release::Eject),
+                dev("sdc1")
+                    .mounted(true)
+                    .divider_before(true)
+                    .release(Release::Eject),
+                dev("busy").mounted(true).pending(true),
+            ],
+            intents: Vec::new(),
+        };
+        let mut rt = rune::Runtime::new(
+            host,
+            scaled_split_view,
+            (420.0, 1200.0),
+            rune::Env::default(),
+        );
+        settle_frames(&mut rt, 6);
+        assert_full_rail_y_invariant(
+            &mut rt,
+            &all_keys,
+            &separators,
+            &format!("expanded text_size={text_size}"),
+        );
+    }
+
+    // Collapsed sections also keep their heading positions invariant between Full and Rail.
+    let look = look_at_text_size(13);
+    let mut sidebar = SidebarState::new(&look);
+    sidebar.pinned_collapsed = true;
+    sidebar.devices_collapsed = true;
+    let host = MountedHost {
+        sidebar,
+        look,
+        places: vec![Place::folder("home", "Home", IconName::Home)],
+        pins: vec![Pin::new("archive", "archive")],
+        devices: vec![dev("sdd1").mounted(true)],
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 600.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 6);
+    assert_full_rail_y_invariant(
+        &mut rt,
+        &[
+            "places-place-home",
+            "places-heading-pinned",
+            "places-heading-devices",
+        ],
+        &separators,
+        "collapsed sections",
+    );
+}
+
+#[test]
+fn toggling_full_and_rail_preserves_vertical_positions_with_zero_pins_or_no_places() {
+    // Zero pins + devices: only the DEVICES separator mounts, with zero Y shift across modes.
+    let look = look_at_text_size(13);
+    let host = MountedHost {
+        sidebar: SidebarState::new(&look),
+        look,
+        places: vec![
+            Place::folder("home", "Home", IconName::Home),
+            Place::trash("Trash", false),
+        ],
+        pins: Vec::new(),
+        devices: vec![dev("usb1").mounted(true), dev("usb2").mounted(false)],
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 600.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 6);
+    assert!(!mounted_key(&rt, "places-separator-pinned"));
+    assert_full_rail_y_invariant(
+        &mut rt,
+        &[
+            "places-place-home",
+            "places-place-trash",
+            "places-heading-devices",
+            "places-device-usb1",
+            "places-device-usb2",
+        ],
+        &["places-separator-devices"],
+        "zero pins + devices",
+    );
+
+    // Zero places + pins + devices: no leading separator above PINNED, separator before DEVICES.
+    let look = look_at_text_size(13);
+    let host = MountedHost {
+        sidebar: SidebarState::new(&look),
+        look,
+        places: Vec::new(),
+        pins: vec![Pin::new("archive", "archive")],
+        devices: vec![dev("usb1").mounted(true)],
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 600.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 6);
+    assert!(!mounted_key(&rt, "places-separator-pinned"));
+    assert_full_rail_y_invariant(
+        &mut rt,
+        &[
+            "places-heading-pinned",
+            "places-pin-archive",
+            "places-heading-devices",
+            "places-device-usb1",
+        ],
+        &["places-separator-devices"],
+        "zero places + pins + devices",
+    );
+}
