@@ -356,12 +356,14 @@ fn keyboard_navigation_header_roundtrip_width_toggle_and_scoped_arrows() {
                 host.run_until(PATIENCE, |_| saved_w() == (true, true))
                     && host.app().sidebar.state.width.shown() == Step::Rail
             );
+            act(&mut host, |_, tx| tx.focus("sidebar-place-home", true));
             press(&mut host, Key::Command('b'), ctrl());
             assert!(
                 host.run_until(PATIENCE, |_| saved_w() == (false, true))
                     && host.app().sidebar.state.width.shown() == Step::Hidden
             );
-            assert!(press_until(&mut host, Key::Tab, TOGGLE, 4));
+            assert!(host.run_until(PATIENCE, |h| focused(&h.tree()).as_deref() == Some(view)));
+            act(&mut host, |_, tx| tx.focus(TOGGLE, true));
             press(&mut host, Key::Down, Mods::default());
             assert_eq!(focused(&host.tree()).as_deref(), Some(view));
             click_key(&mut host, TOGGLE, false);
@@ -419,6 +421,10 @@ fn persisted_collapsed_rail_french_headings_and_remembered_header_return() {
             assert_eq!(
                 text(&heading, "description"),
                 rust_i18n::t!("counts.items.one", locale = "fr", count = 1).as_ref()
+            );
+            assert_eq!(
+                text(keyed(&host.tree(), "sidebar-list").unwrap(), "name"),
+                ""
             );
 
             open_local(&mut host, &home().join("work"));

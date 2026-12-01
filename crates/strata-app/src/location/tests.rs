@@ -291,6 +291,11 @@ fn remote_reveal_errors_credentials_and_mount_lifecycle() {
                 (focused(&mut host), reopened(&mut host)),
                 (view_key, share_uri.into())
             );
+            submit(&mut host, "smb://alice:secret@nas.example/share");
+            assert!(
+                !open_failed::has_pending_credentials(host.app())
+                    && !reopened(&mut host).contains("secret")
+            );
 
             // In-flight mount, replacement, cancel, transport failure, and password prompt Escape cancel.
             host.app().open(local_loc.clone());
@@ -305,11 +310,17 @@ fn remote_reveal_errors_credentials_and_mount_lifecycle() {
 
             submit(&mut host, "smb://alice:secret@slow-one.example/share");
             assert!(host.run_until(PATIENCE, |_| started.get() == 1));
+            act(&mut host, |a, _| a.browser.select(0, 1));
             assert_eq!(reopened(&mut host), "smb://alice@slow-one.example/share");
             assert_eq!(reopened(&mut host), folder_path);
 
             submit(&mut host, "smb://bob:pw@slow-two.example/share");
             assert!(host.run_until(PATIENCE, |_| started.get() == 2));
+            idle(&mut host);
+            assert_eq!(
+                host.app().location.typed.as_deref(),
+                Some("smb://bob@slow-two.example/share")
+            );
             act(&mut host, |a, _| open_failed::cancel_active_mount(a));
             assert_eq!(reopened(&mut host), folder_path);
 
