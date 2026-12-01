@@ -140,16 +140,9 @@ fn an_enumeration_failure_preserves_bytes_already_reported() {
         .block_on(enumerate_children(&file))
         .expect("enumerator");
     let closed_enumerator = enumerator.clone();
-    let budget = Rc::new(MeasurementBudget {
-        deadline: Instant::now() + TIME_BUDGET,
-        max_depth: MAX_DEPTH,
-        total: Cell::default(),
-        reported: Cell::default(),
-        stopped: Default::default(),
-        on_progress: Box::new(move |_| {
-            let (closed, error) = closed_enumerator.close(gio::Cancellable::NONE);
-            assert!(closed, "close enumerator: {error:?}");
-        }),
+    let budget = MeasurementBudget::for_test(move |_| {
+        let (closed, error) = closed_enumerator.close(gio::Cancellable::NONE);
+        assert!(closed, "close enumerator: {error:?}");
     });
     let summary = context
         .block_on(measure_children(

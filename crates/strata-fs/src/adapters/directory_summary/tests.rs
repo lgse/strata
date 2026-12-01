@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 
 mod bounds;
+mod mount_lanes;
 mod progress;
 
 use super::*;
 use crate::test_support::PrivateContext;
-use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 async fn summarize_directory_with_budget(
     root: &gio::File,
@@ -139,14 +139,7 @@ fn directory_summary_treats_a_directory_removed_before_measurement_as_truncated_
         info,
         0,
         false,
-        Rc::new(MeasurementBudget {
-            deadline: Instant::now() + TIME_BUDGET,
-            max_depth: MAX_DEPTH,
-            total: Cell::default(),
-            reported: Cell::default(),
-            stopped: Default::default(),
-            on_progress: Box::new(|_| {}),
-        }),
+        MeasurementBudget::for_test(|_| {}),
     ));
     std::fs::remove_dir_all(&root).expect("the directory fixture root should be removed");
 
@@ -183,14 +176,7 @@ fn aborting_a_directory_measurement_stops_it_mid_flight() {
                 ))
                 .expect("querying the fixture directory's info should succeed");
 
-            let budget = Rc::new(MeasurementBudget {
-                deadline: Instant::now() + TIME_BUDGET,
-                max_depth: MAX_DEPTH,
-                total: Cell::default(),
-                reported: Cell::default(),
-                stopped: Default::default(),
-                on_progress: Box::new(|_| {}),
-            });
+            let budget = MeasurementBudget::for_test(|_| {});
             let task = context.spawn_local(measure_entry(
                 gio::File::for_path(&root),
                 info,
@@ -321,14 +307,7 @@ fn measure_entry_reads_no_unset_optional_attributes() {
                 info,
                 0,
                 false,
-                Rc::new(MeasurementBudget {
-                    deadline: Instant::now() + TIME_BUDGET,
-                    max_depth: MAX_DEPTH,
-                    total: Cell::default(),
-                    reported: Cell::default(),
-                    stopped: Default::default(),
-                    on_progress: Box::new(|_| {}),
-                }),
+                MeasurementBudget::for_test(|_| {}),
             ))
             .expect("an entry without optional attributes should be measured")
     };

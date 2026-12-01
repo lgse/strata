@@ -551,6 +551,14 @@ impl Admitted {
         self.calling.set(false);
         answer
     }
+
+    pub(crate) fn withdraw(&self) {
+        if !self.calling.replace(true)
+            && let Some(ticket) = self.progress.ticket
+        {
+            lanes().withdraw(ticket);
+        }
+    }
 }
 
 impl Drop for Admitted {

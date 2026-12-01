@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-12
 title: "Recursive folder and multi-selection size measurement still bypasses mount request lanes"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -45,3 +45,10 @@ The recursive folder and multi-selection size walker in `crates/strata-fs/src/ad
 ## Proposed Fix
 
 Route remote/network directory-summary walks in `crates/strata-fs/src/adapters/directory_summary.rs` through `mount_lanes` (with cooperative cancellation/timeout handling) so stalled mounts surface as incomplete warnings rather than hanging worker threads indefinitely, and add a `strata-fs` unit test with a stalling mock mount.
+
+## Resolution
+
+- Routed `crates/strata-fs/src/adapters/directory_summary.rs` through `mount_lanes` (`Class::Interactive`) for both native mount paths (including nested mount points discovered under `mount_watch::latest()`) and non-native GVfs URI authorities, keeping local filesystem walks on a single lane admission with zero per-directory overhead.
+- Bounded every GIO enumeration and batch-read call with `mount_lanes::NOT_RESPONDING_AFTER` (capped by the overall measurement time budget), retaining the lane ticket in the async completion callback until the GIO worker returns so stalled mounts mark their lane and block follow-up worker pile-up, while withdrawing abandoned remote walks on caller cancellation.
+- Surfaced root-level stalled mounts as `IOErrorEnum::TimedOut` and mid-walk or nested-mount stalls as incomplete (`MeasurementIssues.unreadable = true`), stopping further traversal on the stalled mount without tripping healthy parent or sibling mounts.
+- Added behavioral unit tests in `crates/strata-fs/src/adapters/directory_summary/tests/mount_lanes.rs` covering stalled remote mounts and worker pile-up prevention, partial progress preservation on stalled subdirectories, skipped stalled nested mounts inside local directories, and prompt cancellation.
