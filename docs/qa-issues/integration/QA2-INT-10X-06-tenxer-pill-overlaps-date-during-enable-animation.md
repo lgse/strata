@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-10X-06
 title: "10X footer pill briefly overlaps right-aligned item date text during enable splash animation"
-status: open
+status: fixed
 severity: P3
 area: integration
 source_pass: pass2
@@ -56,3 +56,8 @@ When toggling 10xer mode ON with animations enabled, the newly inserted `10X` fo
 
 - Add `.instant_changes()` on the footer `row()` in `crates/strata-components/src/footer/bar.rs:179` (so toggling status pills snaps sibling positions cleanly without text-on-pill collisions), or animate `footer-tenxer`'s entrance in lockstep with the sibling layout shift.
 - Add a headless animation-step test toggling `tenxer(true)` with animations enabled and asserting `footer-count.right() <= footer-tenxer.left()` on every intermediate frame.
+
+## Resolution
+
+- Added `.instant_changes()` to the footer bar `row()` in `crates/strata-components/src/footer/bar.rs` so Rune snaps child layout shifts and pill mount/unmount inside the footer (inherited by keyed children such as `footer-count` and `footer-tenxer`, while preserving button color springs and the separate 10xer splash overlay).
+- Added headless animation-step regression test `footer::tests::bar_layout::toggling_tenxer_pill_with_animations_never_overlaps_footer_count` in `crates/strata-components/src/footer/tests.rs` stepping across both enable and disable animated commits and verifying zero overlap on every frame.
