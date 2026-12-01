@@ -594,12 +594,16 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
     let mut hints = row()
         .key(format!("{}-footer", cx.key))
         .w_full()
-        .h(FOOTER_HEIGHT)
+        .min_h(FOOTER_HEIGHT)
         .px(PAD_X)
-        .gap(FOOTER_GAP)
+        .py(look.space.sm)
+        .gaps(look.space.sm, FOOTER_GAP)
         .items_center()
+        .flex_wrap()
         .fill(k.c.surface_weak);
     for hint in &mode.hints {
+        // Under flex-wrap, each hint wraps onto its own line at natural width before shrinking;
+        // `.shrink()` only caps a single hint wider than the entire footer row.
         let mut h = row().gap(HINT_GAP).items_center().min_w(0.0).shrink();
         if let Some(name) = hint.icon {
             h = h.child(
@@ -627,6 +631,8 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
                 .help(causes.to_owned())
                 .gap(HINT_GAP)
                 .items_center()
+                .min_w(0.0)
+                .shrink()
                 .child(
                     icon(look.icon(IconName::Warning), HINT_ICON + 1.0)
                         .color(k.c.text_accent)
@@ -636,6 +642,7 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
                     text(mode.partial.clone())
                         .font(k.ty.small)
                         .color(k.c.text_accent)
+                        .truncate()
                         .a11y_hidden(),
                 ),
         );

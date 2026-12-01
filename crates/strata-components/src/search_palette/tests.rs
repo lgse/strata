@@ -686,3 +686,354 @@ fn return_focus_on_open_waits_until_a_newly_mounted_view_shows() {
     rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
     assert_eq!(focused.as_deref(), Some("files"));
 }
+
+fn strata_search_mode() -> PaletteMode {
+    use strata_kit::icons::IconName;
+    let mut mode = search();
+    mode.hints = vec![
+        Hint::text("↑ / ↓  navigate"),
+        Hint::icon(IconName::Enter, "open"),
+        Hint::icon(IconName::FolderOpen, "Alt+Enter  open containing folder"),
+    ];
+    mode
+}
+
+fn mount_palette_with_text_size(
+    size: (f32, f32),
+    text_size: u16,
+    mode: PaletteMode,
+    partial: Option<&str>,
+) -> Runtime<Host> {
+    let mut palette = PaletteState::new();
+    let _ = palette.open(mode);
+    let g = query(&palette.set_query("strata")).generation;
+    let mut answer = Answer::new(
+        g,
+        items(&["strata-docs", "strata-notes", "strata-plan", "strata-spec"]),
+    )
+    .done();
+    if let Some(causes) = partial {
+        answer = answer.partial(causes);
+    }
+    let _ = palette.deliver(answer, &mut Tx::default());
+    let params = strata_kit::look::LookParams {
+        text_size,
+        ..strata_kit::look::LookParams::default()
+    };
+    let host = Host {
+        look: Look::fallback(false).with_params(&params),
+        palette,
+    };
+    let mut rt = Runtime::new(host, host_view, size, Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn element_by_key(rt: &Runtime<Host>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element with key {key:?}"))
+}
+
+fn footer_hint_texts(rt: &Runtime<Host>) -> Vec<rune::ElementInfo> {
+    let elements = rt.elements();
+    let footer = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("p-footer"))
+        .expect("footer");
+    let partial_prefix = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("p-partial"))
+        .map(|e| format!("{}/", e.path));
+    let footer_prefix = format!("{}/", footer.path);
+    elements
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.path.starts_with(&footer_prefix)
+                && partial_prefix
+                    .as_deref()
+                    .is_none_or(|p| !e.path.starts_with(p))
+                && e.text.is_some()
+        })
+        .collect()
+}
+
+fn assert_contained(inner: [f32; 4], outer: [f32; 4], label: &str) {
+    assert!(
+        inner[0] >= outer[0] - 0.5
+            && inner[1] >= outer[1] - 0.5
+            && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+            && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5,
+        "{label}: {inner:?} escaped {outer:?}"
+    );
+}
+
+fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] + a[2] > b[0] + 0.5
+        && b[0] + b[2] > a[0] + 0.5
+        && a[1] + a[3] > b[1] + 0.5
+        && b[1] + b[3] > a[1] + 0.5
+}
+
+fn assert_hints_untruncated_and_contained(
+    rt: &Runtime<Host>,
+    wide_hints: &[rune::ElementInfo],
+    tag: &str,
+) -> (Vec<rune::ElementInfo>, [f32; 4], [f32; 4]) {
+    let dialog = element_by_key(rt, "p-dialog").rect;
+    let footer = element_by_key(rt, "p-footer").rect;
+    let results = element_by_key(rt, &results_key("p")).rect;
+    let hints = footer_hint_texts(rt);
+    assert_eq!(hints.len(), wide_hints.len(), "{tag}: hint count");
+    for (wide_h, narrow_h) in wide_hints.iter().zip(&hints) {
+        assert_eq!(wide_h.text, narrow_h.text);
+        assert!(
+            !narrow_h.text_cut,
+            "{tag}: hint {:?} must not truncate (wide_w={}, narrow_w={})",
+            narrow_h.text, wide_h.rect[2], narrow_h.rect[2]
+        );
+        assert!(
+            narrow_h.rect[2] + 0.5 >= wide_h.rect[2],
+            "{tag}: hint {:?} shrunk below natural width: {} < {}",
+            narrow_h.text,
+            narrow_h.rect[2],
+            wide_h.rect[2]
+        );
+        assert_contained(narrow_h.rect, footer, &format!("{tag} hint in footer"));
+        assert_contained(narrow_h.rect, dialog, &format!("{tag} hint in dialog"));
+    }
+    for i in 0..hints.len() {
+        for j in (i + 1)..hints.len() {
+            assert!(
+                !rects_overlap(hints[i].rect, hints[j].rect),
+                "{tag}: hints {:?} and {:?} overlapped",
+                hints[i].text,
+                hints[j].text
+            );
+        }
+    }
+    assert_contained(footer, dialog, &format!("{tag} footer in dialog"));
+    assert_contained(results, dialog, &format!("{tag} results in dialog"));
+    assert!(
+        results[1] + results[3] <= footer[1] + 0.5,
+        "{tag}: results viewport {results:?} should stay above footer {footer:?}"
+    );
+    assert!(
+        results[3] >= 2.0 * rt.state.look.row.palette,
+        "{tag}: results viewport should keep usable height, got {} (row={})",
+        results[3],
+        rt.state.look.row.palette
+    );
+    (hints, footer, results)
+}
+
+#[test]
+fn footer_hints_wrap_without_truncating_in_narrow_window_and_stay_single_row_when_wide() {
+    let mode = strata_search_mode();
+
+    // At 1200x760, all hints stay on one row at FOOTER_HEIGHT and untruncated.
+    let wide_13 = mount_palette_with_text_size((1200.0, 760.0), 13, mode.clone(), None);
+    let wide_footer = element_by_key(&wide_13, "p-footer").rect;
+    let wide_hints_13 = footer_hint_texts(&wide_13);
+    assert_eq!(wide_hints_13.len(), 3);
+    assert!(
+        (wide_footer[3] - FOOTER_HEIGHT).abs() <= 0.5,
+        "wide footer should stay at FOOTER_HEIGHT ({FOOTER_HEIGHT}), got {}",
+        wide_footer[3]
+    );
+    let wide_y = wide_hints_13[0].rect[1];
+    for hint in &wide_hints_13 {
+        assert!(!hint.text_cut, "wide hint {:?} must not be cut", hint.text);
+        assert!(
+            (hint.rect[1] - wide_y).abs() <= 1.0,
+            "wide hint {:?} should share one row: y={} vs {}",
+            hint.text,
+            hint.rect[1],
+            wide_y
+        );
+    }
+
+    // At 420x300 default Inter text size, hints stay completely untruncated.
+    let narrow_420_13 = mount_palette_with_text_size((420.0, 300.0), 13, mode.clone(), None);
+    assert_hints_untruncated_and_contained(&narrow_420_13, &wide_hints_13, "420x300 text_size=13");
+
+    // When hint advances exceed the narrow row width (e.g. wider system font advances / text_size=15
+    // at 420x300, or a narrower 380x300 window at default text_size=13), hints wrap cleanly onto a
+    // second row instead of shrinking into unreadable stubs.
+    let wide_15 = mount_palette_with_text_size((1200.0, 760.0), 15, mode.clone(), None);
+    let wide_hints_15 = footer_hint_texts(&wide_15);
+    assert!(
+        wide_hints_15
+            .iter()
+            .all(|h| (h.rect[1] - wide_hints_15[0].rect[1]).abs() <= 1.0),
+        "wide text_size=15 hints should still stay on one row"
+    );
+
+    for (tag, size, text_size, baseline) in [
+        (
+            "420x300 text_size=15",
+            (420.0, 300.0),
+            15_u16,
+            &wide_hints_15,
+        ),
+        (
+            "380x300 text_size=13",
+            (380.0, 300.0),
+            13_u16,
+            &wide_hints_13,
+        ),
+    ] {
+        let narrow = mount_palette_with_text_size(size, text_size, mode.clone(), None);
+        let (hints, footer, _) = assert_hints_untruncated_and_contained(&narrow, baseline, tag);
+        assert!(
+            hints
+                .iter()
+                .any(|h| h.rect[1] > hints[0].rect[1] + hints[0].rect[3] * 0.5),
+            "{tag}: narrow hints should wrap onto more than one row: {:?}",
+            hints.iter().map(|h| h.rect).collect::<Vec<_>>()
+        );
+        assert!(
+            footer[3] > FOOTER_HEIGHT,
+            "{tag}: wrapped footer should grow past FOOTER_HEIGHT, got {}",
+            footer[3]
+        );
+    }
+}
+
+#[test]
+fn footer_partial_notice_stays_positioned_and_contained_in_wide_and_narrow_windows() {
+    let mode = strata_search_mode();
+    let wide =
+        mount_palette_with_text_size((1200.0, 760.0), 13, mode.clone(), Some("Unreadable: ~/x"));
+    let wide_footer = element_by_key(&wide, "p-footer").rect;
+    let wide_partial = element_by_key(&wide, "p-partial");
+    let wide_hints = footer_hint_texts(&wide);
+    let last_wide_hint = wide_hints.last().expect("last hint");
+
+    assert!(
+        (wide_footer[3] - FOOTER_HEIGHT).abs() <= 0.5,
+        "wide footer with partial should stay at FOOTER_HEIGHT, got {}",
+        wide_footer[3]
+    );
+    assert!(
+        (wide_partial.rect[1] - wide_hints[0].rect[1]).abs() <= 2.0,
+        "wide partial notice should sit on the same row as hints"
+    );
+    assert!(
+        wide_partial.rect[0] > last_wide_hint.rect[0] + last_wide_hint.rect[2] + FOOTER_GAP,
+        "wide partial notice should be pushed to the trailing end by the spacer"
+    );
+    assert_contained(wide_partial.rect, wide_footer, "wide partial in footer");
+
+    let wide_15 =
+        mount_palette_with_text_size((1200.0, 760.0), 15, mode.clone(), Some("Unreadable: ~/x"));
+    let wide_hints_15 = footer_hint_texts(&wide_15);
+    let wide_partial_15 = element_by_key(&wide_15, "p-partial");
+
+    for (tag, text_size, base_hints, base_partial) in [
+        (
+            "420x300 partial text_size=13",
+            13_u16,
+            &wide_hints,
+            &wide_partial,
+        ),
+        (
+            "420x300 partial text_size=15",
+            15_u16,
+            &wide_hints_15,
+            &wide_partial_15,
+        ),
+    ] {
+        let narrow = mount_palette_with_text_size(
+            (420.0, 300.0),
+            text_size,
+            mode.clone(),
+            Some("Unreadable: ~/x"),
+        );
+        let (hints, footer, _) = assert_hints_untruncated_and_contained(&narrow, base_hints, tag);
+        let partial = element_by_key(&narrow, "p-partial");
+        let dialog = element_by_key(&narrow, "p-dialog").rect;
+        let partial_prefix = format!("{}/", partial.path);
+        let partial_text = narrow
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.starts_with(&partial_prefix) && e.text.is_some())
+            .expect("partial text");
+        assert!(
+            !partial_text.text_cut,
+            "{tag}: narrow partial notice text must not truncate"
+        );
+        assert_contained(partial.rect, footer, &format!("{tag} partial in footer"));
+        assert_contained(partial.rect, dialog, &format!("{tag} partial in dialog"));
+        assert!(
+            partial.rect[2] + 0.5 >= base_partial.rect[2],
+            "{tag}: narrow partial notice shrunk below natural width: {} < {}",
+            partial.rect[2],
+            base_partial.rect[2]
+        );
+        assert!(
+            footer[3] > FOOTER_HEIGHT,
+            "{tag}: wrapped footer with partial should grow past FOOTER_HEIGHT, got {}",
+            footer[3]
+        );
+        for hint in &hints {
+            assert!(
+                !rects_overlap(hint.rect, partial.rect),
+                "{tag}: hint {:?} overlapped partial notice",
+                hint.text
+            );
+        }
+    }
+}
+
+#[test]
+fn oversized_single_footer_hint_caps_to_row_without_shrinking_other_hints() {
+    use strata_kit::icons::IconName;
+    let mut mode = search();
+    mode.hints = vec![
+        Hint::text("↑ / ↓  navigate"),
+        Hint::icon(IconName::Enter, "open"),
+        Hint::icon(
+            IconName::FolderOpen,
+            "Alt+Enter  open containing folder in a brand new dedicated workspace window with details",
+        ),
+    ];
+
+    let wide = mount_palette_with_text_size((1200.0, 760.0), 13, mode.clone(), None);
+    let wide_hints = footer_hint_texts(&wide);
+
+    let narrow = mount_palette_with_text_size((420.0, 300.0), 13, mode, None);
+    let narrow_dialog = element_by_key(&narrow, "p-dialog").rect;
+    let narrow_footer = element_by_key(&narrow, "p-footer").rect;
+    let narrow_hints = footer_hint_texts(&narrow);
+
+    // The first two short hints stay completely untruncated at their natural widths.
+    for i in 0..2 {
+        assert!(!narrow_hints[i].text_cut);
+        assert!(
+            narrow_hints[i].rect[2] + 0.5 >= wide_hints[i].rect[2],
+            "short hint {:?} shrunk: {} < {}",
+            narrow_hints[i].text,
+            narrow_hints[i].rect[2],
+            wide_hints[i].rect[2]
+        );
+        assert_contained(narrow_hints[i].rect, narrow_footer, "short hint in footer");
+    }
+    // Only the oversized hint caps to the footer width and truncates cleanly inside bounds.
+    assert!(
+        narrow_hints[2].text_cut,
+        "hint wider than the entire row should elide instead of overflowing"
+    );
+    assert_contained(
+        narrow_hints[2].rect,
+        narrow_footer,
+        "oversized hint in footer",
+    );
+    assert_contained(
+        narrow_hints[2].rect,
+        narrow_dialog,
+        "oversized hint in dialog",
+    );
+}
