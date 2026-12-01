@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use rune::Tx;
+use rune::{Align, Tx};
 use strata_core::util::DateFormat;
 use strata_fs::app::VisibleDepths;
 
@@ -76,6 +76,7 @@ fn shows(mode: &str) -> bool {
 
 impl SinglePane for Icons {
     const KEY: &'static str = VIEW;
+    const RENAME_ALIGN: Align = Align::Center;
 
     fn single(app: &App) -> &Single {
         &app.icons.single

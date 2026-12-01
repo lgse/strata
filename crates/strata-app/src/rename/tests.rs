@@ -919,6 +919,124 @@ fn new_item_inline_rename_selects_full_name_while_f2_selects_stem_across_views()
     );
 }
 
+fn focused_rename_field(host: &Offscreen) -> rune::ElementInfo {
+    host.elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(strata_components::rename::keys::FIELD) && el.focused)
+        .expect("focused inline rename field")
+}
+
+fn assert_rename_field_alignment(host: &mut Offscreen, context: &str, centered: bool) {
+    press(host, Key::Function(2), Mods::default());
+    assert!(
+        host.app().rename.state.is_open(),
+        "{context}: F2 should open inline rename"
+    );
+    let len = host.app().rename.state.edit.text.len();
+
+    press(host, Key::Home, Mods::default());
+    let at_home = focused_rename_field(host);
+    assert_eq!(at_home.edit_range, Some([0, 0]), "{context}: caret at Home");
+    let home_x = at_home.caret.expect("caret at Home")[0];
+
+    press(host, Key::End, Mods::default());
+    let at_end = focused_rename_field(host);
+    assert_eq!(
+        at_end.edit_range,
+        Some([len, len]),
+        "{context}: caret at End"
+    );
+    let end_x = at_end.caret.expect("caret at End")[0];
+
+    let content_left = at_end.rect[0] + at_end.inset[0];
+    let content_right = at_end.rect[0] + at_end.rect[2] - at_end.inset[2];
+    let left_gap = home_x - content_left;
+    let right_gap = content_right - end_x;
+    assert!(
+        end_x > home_x && left_gap + right_gap > 8.0,
+        "{context}: rename field should leave room to observe alignment (home_x={home_x}, end_x={end_x}, left={content_left}, right={content_right})"
+    );
+    if centered {
+        assert!(
+            left_gap > 2.0 && (left_gap - right_gap).abs() <= 2.0,
+            "{context}: expected centered rename text (left_gap={left_gap}, right_gap={right_gap})"
+        );
+    } else {
+        assert!(
+            left_gap <= 2.0 && right_gap > left_gap + 4.0,
+            "{context}: expected start-aligned rename text (left_gap={left_gap}, right_gap={right_gap})"
+        );
+    }
+
+    // Clicking the horizontal center of the field hits inside the centered filename in Icons
+    // view and past the short start-aligned filename in List and Columns views.
+    let mid_x = (content_left + content_right) * 0.5;
+    let mid_y = at_end.rect[1] + at_end.rect[3] * 0.5;
+    host.runtime().pointer_move(mid_x, mid_y);
+    host.runtime().pointer_down(mid_x, mid_y);
+    host.runtime().pointer_up(mid_x, mid_y);
+    while host.turn() {}
+    let [_, focus] = focused_rename_field(host)
+        .edit_range
+        .expect("edit range after midpoint click");
+    if centered {
+        assert!(
+            focus > 0 && focus < len,
+            "{context}: midpoint click in centered field should hit inside text (focus={focus}, len={len})"
+        );
+    } else {
+        assert_eq!(
+            focus, len,
+            "{context}: midpoint click in wide start-aligned field should land past short filename"
+        );
+    }
+
+    press(host, Key::Escape, Mods::default());
+    idle(host);
+}
+
+#[test]
+fn inline_rename_centers_text_in_icons_and_starts_left_in_list_and_columns() {
+    hosted(
+        MODULE,
+        "inline_rename_centers_text_in_icons_and_starts_left_in_list_and_columns",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join("ab.txt"), b"x").expect("ab.txt");
+
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 1)
+            });
+            assert!(listed, "expected fixture folder to list");
+            idle(&mut host);
+
+            let location = Location::local(folder.path().join("ab.txt"));
+            for (mode, centered) in [("icons", true), ("list", false), ("columns", false)] {
+                host.runtime().update(|app, tx| {
+                    let _ = crate::shell::show_view(app, mode, tx);
+                });
+                idle(&mut host);
+
+                host.app().browser().select(0, 0);
+                idle(&mut host);
+                assert_rename_field_alignment(&mut host, &format!("{mode} normal"), centered);
+
+                filter_with(&mut host, mode, "ab", &location);
+                press(&mut host, Key::Down, Mods::default());
+                idle(&mut host);
+                assert_rename_field_alignment(&mut host, &format!("{mode} filtered"), centered);
+
+                press(&mut host, Key::Escape, Mods::default());
+                idle(&mut host);
+            }
+        },
+    );
+}
+
 mod freshness;
 mod optimistic;
 mod reveal;

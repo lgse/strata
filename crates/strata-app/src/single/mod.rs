@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use rune::{El, Mods, Tx, WheelEvent, col};
+use rune::{Align, El, Mods, Tx, WheelEvent, col};
 use strata_components::{
     collection::{
         element::{Activation, Collection, CollectionState, Describe, Intent, RowMarks},
@@ -143,6 +143,8 @@ pub(crate) fn sync_worn<V: SinglePane>(app: &mut App) {
 /// A view that shows one pane: its key, and where its [`Single`] is in the [`App`].
 pub(crate) trait SinglePane: 'static {
     const KEY: &'static str;
+    /// Horizontal text alignment inside the inline rename editor, matching the view's labels.
+    const RENAME_ALIGN: Align;
 
     fn single(app: &App) -> &Single;
 
@@ -318,7 +320,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     // The editor answers in this view only while its edit names it.
     collection.rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).slot(),
+        rename::editor(app).align(V::RENAME_ALIGN).slot(),
     )
 }
 
@@ -362,7 +364,7 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     .on_selection(|app: &mut App, _| filter::picked(app))
     .rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).slot(),
+        rename::editor(app).align(V::RENAME_ALIGN).slot(),
     );
     match filter::status(app) {
         Some(said) => collection.description(said),

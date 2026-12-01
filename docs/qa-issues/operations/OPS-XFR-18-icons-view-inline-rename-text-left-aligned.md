@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-18
 title: "Inline rename editor text in Icons view is left-aligned instead of centered"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -56,3 +56,7 @@ In Icons view, file captions under each tile are centered, but opening inline re
 
 - Add `const RENAME_ALIGN: Align` (or a method) to `SinglePane` in `crates/strata-app/src/single/mod.rs` (`Align::Center` for Icons, `Align::Start` for List) and call `rename::editor(app).align(V::RENAME_ALIGN).slot()` at `single/mod.rs:275` and `single/mod.rs:319` (keeping `Align::Start` in Columns).
 - Add a unit test in `crates/strata-app/src/single/tests.rs` verifying Icons view configures `Align::Center` on the rename editor while List keeps `Align::Start`.
+
+## Resolution
+
+Added `const RENAME_ALIGN: Align` to `SinglePane` (`Align::Center` for `Icons`, `Align::Start` for `List`) and passed `.align(V::RENAME_ALIGN)` to `rename::editor(app)` in both `single::collection` and `single::results` (keeping `Align::Start` in Columns view). Added a headless behavioral regression test in `crates/strata-app/src/rename/tests.rs` covering normal and filtered rename fields across Icons, List, and Columns views.
