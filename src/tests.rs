@@ -5,10 +5,13 @@ use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::Path};
 use gtk::gio;
 
 use super::{
-    CommandLineAction, LaunchMode, classify_command_line, classify_udiskie_hook,
-    encode_daemon_pids, gio_modules_loaded, gvfs_daemon_pids, gvfs_probe_marker_is_fresh_at,
-    gvfs_probe_marker_path_in, launch_mode, restart_with_local_vfs_if_gvfs_is_unresponsive,
-    run_preview_helper, service_debug_environment, should_select_cairo, version_line,
+    CommandLineAction, LaunchMode, RendererSelection, classify_command_line, classify_udiskie_hook,
+    compatible_blob_is_asahi, drm_has_asahi_driver, encode_daemon_pids, gio_modules_loaded,
+    gtk_environment_restart_required, gvfs_daemon_pids, gvfs_probe_marker_is_fresh_at,
+    gvfs_probe_marker_path_in, is_asahi_platform_at, launch_mode,
+    restart_with_local_vfs_if_gvfs_is_unresponsive, run_preview_helper, select_renderer,
+    service_debug_environment, should_probe_asahi, should_select_cairo, should_select_gl,
+    version_line,
 };
 use crate::ui::preferences::{InterfaceRenderer, PreferenceManager};
 
@@ -70,6 +73,123 @@ fn application_renderer_respects_saved_choice_and_explicit_environment() {
             InterfaceRenderer::Cairo,
         ));
     }
+}
+
+#[test]
+fn application_renderer_selects_gl_only_for_asahi_system_default() {
+    assert!(should_select_gl(None, InterfaceRenderer::System, true));
+    assert!(!should_select_gl(None, InterfaceRenderer::System, false));
+    assert!(!should_select_gl(None, InterfaceRenderer::Cairo, true));
+    for supplied in ["cairo", "gl", ""] {
+        assert!(!should_select_gl(
+            Some(supplied.as_ref()),
+            InterfaceRenderer::System,
+            true,
+        ));
+    }
+}
+
+#[test]
+fn renderer_selection_prefers_cairo_and_explicit_environments() {
+    assert_eq!(
+        select_renderer(None, InterfaceRenderer::Cairo, true),
+        RendererSelection::Cairo
+    );
+    assert_eq!(
+        select_renderer(None, InterfaceRenderer::System, true),
+        RendererSelection::Gl
+    );
+    assert_eq!(
+        select_renderer(None, InterfaceRenderer::System, false),
+        RendererSelection::Keep
+    );
+    assert_eq!(
+        select_renderer(Some("vulkan".as_ref()), InterfaceRenderer::System, true),
+        RendererSelection::Keep
+    );
+}
+
+#[test]
+fn asahi_probe_is_skipped_for_explicit_or_cairo_renderers() {
+    assert!(should_probe_asahi(None, InterfaceRenderer::System));
+    assert!(!should_probe_asahi(None, InterfaceRenderer::Cairo));
+    for supplied in ["cairo", "gl", "vulkan", ""] {
+        assert!(!should_probe_asahi(
+            Some(supplied.as_ref()),
+            InterfaceRenderer::System,
+        ));
+    }
+}
+
+#[test]
+fn any_selected_renderer_restarts_like_theme_and_debug_do() {
+    for renderer in [RendererSelection::Cairo, RendererSelection::Gl] {
+        assert!(gtk_environment_restart_required(renderer, false, false));
+        assert!(gtk_environment_restart_required(renderer, true, false));
+        assert!(gtk_environment_restart_required(renderer, false, true));
+    }
+    assert!(gtk_environment_restart_required(RendererSelection::Keep, true, false));
+    assert!(gtk_environment_restart_required(RendererSelection::Keep, false, true));
+    assert!(!gtk_environment_restart_required(
+        RendererSelection::Keep,
+        false,
+        false
+    ));
+}
+
+#[test]
+fn compatible_blob_matches_apple_entries_only() {
+    assert!(compatible_blob_is_asahi(b"apple,arm64\0apple,t8103\0"));
+    assert!(compatible_blob_is_asahi(b"\0apple,t8103\0"));
+    assert!(!compatible_blob_is_asahi(b"rockchip,rk3588\0"));
+    assert!(!compatible_blob_is_asahi(b"apple\0"));
+    assert!(!compatible_blob_is_asahi(b"notapple,soc\0"));
+    assert!(!compatible_blob_is_asahi(b""));
+}
+
+fn fake_drm_driver(root: &Path, card: &str, driver: &str) {
+    let device = root.join(card).join("device");
+    std::fs::create_dir_all(&device).expect("the fake DRM device should exist");
+    std::os::unix::fs::symlink(
+        format!("../../../bus/platform/drivers/{driver}"),
+        device.join("driver"),
+    )
+    .expect("the fake DRM driver link should exist");
+}
+
+#[test]
+fn drm_driver_detection_reads_the_link_basename() {
+    let root = tempfile::tempdir().expect("a temporary DRM root");
+    fake_drm_driver(root.path(), "card0", "panthor");
+    assert!(!drm_has_asahi_driver(root.path()));
+
+    fake_drm_driver(root.path(), "card1", "asahi");
+    assert!(drm_has_asahi_driver(root.path()));
+    assert!(!drm_has_asahi_driver(&root.path().join("missing")));
+}
+
+#[test]
+fn asahi_platform_detection_uses_compatible_module_or_driver() {
+    let root = tempfile::tempdir().expect("a temporary platform root");
+    let missing = root.path().join("missing");
+    let module = root.path().join("module/asahi");
+    let drm = root.path().join("drm");
+    let compatible = root.path().join("compatible");
+    assert!(!is_asahi_platform_at(&[missing.as_path()], &drm, &module));
+
+    std::fs::create_dir_all(&module).expect("the fake asahi module should exist");
+    assert!(is_asahi_platform_at(&[missing.as_path()], &drm, &module));
+
+    std::fs::remove_dir_all(&module).expect("the fake module should be removed");
+    std::fs::write(&compatible, b"rockchip,rk3588\0").expect("a non-Apple compatible");
+    assert!(!is_asahi_platform_at(&[compatible.as_path()], &drm, &module));
+
+    std::fs::write(&compatible, b"apple,arm64\0").expect("an Apple compatible");
+    assert!(is_asahi_platform_at(&[compatible.as_path()], &drm, &module));
+
+    std::fs::write(&compatible, b"rockchip,rk3588\0").expect("a non-Apple compatible");
+    fake_drm_driver(&drm, "card0", "asahi");
+    assert!(is_asahi_platform_at(&[compatible.as_path()], &drm, &module));
 }
 
 #[test]

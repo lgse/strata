@@ -111,13 +111,20 @@ pub(super) fn restart_waiter(current_exe: &std::path::Path, parent_pid: u32) -> 
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    if std::env::var_os(crate::CAIRO_SELECTED_BY_STRATA).as_deref()
-        == Some(std::ffi::OsStr::new("1"))
-        && std::env::var_os("GSK_RENDERER").as_deref() == Some(std::ffi::OsStr::new("cairo"))
-    {
+    let injected = [
+        (crate::CAIRO_SELECTED_BY_STRATA, "cairo"),
+        (crate::GL_SELECTED_BY_STRATA, "gl"),
+    ]
+    .into_iter()
+    .any(|(marker, renderer)| {
+        std::env::var_os(marker).as_deref() == Some(std::ffi::OsStr::new("1"))
+            && std::env::var_os("GSK_RENDERER").as_deref() == Some(std::ffi::OsStr::new(renderer))
+    });
+    if injected {
         // The next process must read the saved renderer, not inherit our default.
         command.env_remove("GSK_RENDERER");
         command.env_remove(crate::CAIRO_SELECTED_BY_STRATA);
+        command.env_remove(crate::GL_SELECTED_BY_STRATA);
     }
     crate::child_environment::restore_command(&mut command);
     Some(command)

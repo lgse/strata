@@ -378,6 +378,10 @@ If `command -v` fails, add `$HOME/.local/bin` to your shell's `PATH`. Every arch
 
 Download the matching `strata-<version>-<target>.debug` asset from the same release and place it beside the installed `strata` binary, keeping its filename unchanged. Then run `coredumpctl debug strata`; GDB will load its Rust function names and source lines.
 
+#### Asahi Linux / Apple Silicon
+
+On Asahi, Strata should select GTK's GL renderer automatically because the Asahi Vulkan renderer can crash at startup. The fallback covers the application, the `--gapplication-service` service (FileManager1), and the file-chooser portal (`--portal`). Override it with `GSK_RENDERER=gl strata`, `GSK_RENDERER=cairo strata`, or `GSK_RENDERER=vulkan strata`, or choose **Settings → Appearance → Rendering → Cairo**.
+
 #### 3. Update or uninstall
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.

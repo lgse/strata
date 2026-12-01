@@ -388,9 +388,15 @@ Cairo avoids small-text artifacts on some systems but can use more CPU and reduc
 rendering performance. The choice is saved as `interface_renderer = "cairo"` or
 `"system"`. Use **Restart now** after changing the choice, or fully quit and reopen Strata,
 including closing all windows. A caller-supplied `GSK_RENDERER` (even an empty value)
-takes precedence. Cairo selected by Strata is a process environment setting,
+takes precedence. On Asahi Linux/Apple Silicon, when the saved choice is GTK
+default and the environment does not already set a renderer, Strata selects GL
+(`GSK_RENDERER=gl`) to avoid a startup crash in the Asahi Vulkan renderer. An
+explicit `GSK_RENDERER` still wins, and Cairo still wins if the user chose it.
+A renderer selected by Strata is a process environment setting,
 so applications started by Strata may inherit it; it does not change desktop
-or system-wide settings.
+or system-wide settings. The same selection applies to the file-chooser portal
+(`--portal`) and, through the application path, to the `--gapplication-service`
+service that answers FileManager1 requests.
 
 Independently of the renderer choice, Strata switches GTK's `gtk-font-rendering`
 setting to **manual** for its own process. GTK's default automatic mode sizes GPU

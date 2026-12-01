@@ -36,6 +36,7 @@ use ui::UnlockTarget;
 
 const APPLICATION_ID: &str = "io.github.lgse.Strata";
 const CAIRO_SELECTED_BY_STRATA: &str = "STRATA_CAIRO_SELECTED_BY_STRATA";
+const GL_SELECTED_BY_STRATA: &str = "STRATA_GL_SELECTED_BY_STRATA";
 const GVFS_PROBE_ARGUMENT: &str = "--gvfs-probe";
 const GVFS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const GIO_FALLBACK_BACKENDS: [(&str, &str); 2] =
@@ -119,12 +120,19 @@ fn service_debug_environment(
     Some(debug)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RendererSelection {
+    Keep,
+    Cairo,
+    Gl,
+}
+
 /// GTK reads its renderer and theme override during startup. Re-exec before
 /// initializing GTK rather than mutating the environment after libraries may
 /// have started threads. Returns only when the restart fails.
 fn restart_for_gtk_environment(
     arguments: &[OsString],
-    select_cairo: bool,
+    renderer: RendererSelection,
     service_debug: Option<OsString>,
 ) -> gtk::glib::ExitCode {
     let Ok(executable) = std::env::current_exe() else {
@@ -146,10 +154,18 @@ fn restart_for_gtk_environment(
             )
             .env("GDK_DEBUG", debug);
     }
-    if select_cairo {
-        command
-            .env("GSK_RENDERER", "cairo")
-            .env(CAIRO_SELECTED_BY_STRATA, "1");
+    match renderer {
+        RendererSelection::Keep => {}
+        RendererSelection::Cairo => {
+            command
+                .env("GSK_RENDERER", "cairo")
+                .env(CAIRO_SELECTED_BY_STRATA, "1");
+        }
+        RendererSelection::Gl => {
+            command
+                .env("GSK_RENDERER", "gl")
+                .env(GL_SELECTED_BY_STRATA, "1");
+        }
     }
     let error = command.exec();
     eprintln!("Unable to restart Strata: {error}");
@@ -161,6 +177,108 @@ fn should_select_cairo(
     choice: ui::preferences::InterfaceRenderer,
 ) -> bool {
     supplied_renderer.is_none() && choice == ui::preferences::InterfaceRenderer::Cairo
+}
+
+/// Asahi's Vulkan renderer can crash GTK at startup, so the GTK-default choice
+/// falls back to GL there unless the caller supplied a renderer.
+fn should_select_gl(
+    supplied_renderer: Option<&std::ffi::OsStr>,
+    choice: ui::preferences::InterfaceRenderer,
+    asahi: bool,
+) -> bool {
+    supplied_renderer.is_none() && choice == ui::preferences::InterfaceRenderer::System && asahi
+}
+
+fn select_renderer(
+    supplied_renderer: Option<&std::ffi::OsStr>,
+    choice: ui::preferences::InterfaceRenderer,
+    asahi: bool,
+) -> RendererSelection {
+    if should_select_cairo(supplied_renderer, choice) {
+        RendererSelection::Cairo
+    } else if should_select_gl(supplied_renderer, choice, asahi) {
+        RendererSelection::Gl
+    } else {
+        RendererSelection::Keep
+    }
+}
+
+/// An explicit renderer or a saved Cairo choice already decides the outcome, so
+/// only the GTK-default choice without a supplied renderer needs the sysfs probe.
+fn should_probe_asahi(
+    supplied_renderer: Option<&std::ffi::OsStr>,
+    choice: ui::preferences::InterfaceRenderer,
+) -> bool {
+    supplied_renderer.is_none() && choice == ui::preferences::InterfaceRenderer::System
+}
+
+/// The renderer decision shared by the Application (including
+/// `--gapplication-service`) and Portal launch paths, so they cannot drift.
+fn renderer_selection() -> RendererSelection {
+    let supplied_renderer = std::env::var_os("GSK_RENDERER");
+    let choice = ui::preferences::PreferenceManager::shared().interface_renderer();
+    let asahi = should_probe_asahi(supplied_renderer.as_deref(), choice) && is_asahi_platform();
+    let renderer = select_renderer(supplied_renderer.as_deref(), choice, asahi);
+    if renderer == RendererSelection::Gl {
+        logging::initialize();
+        tracing::info!(
+            "Asahi Vulkan GSK renderer avoided; selecting GL. \
+             Set GSK_RENDERER to override this fallback."
+        );
+    }
+    renderer
+}
+
+/// GTK reads its renderer and theme override during startup, so either one, or
+/// the portal service's debug flags, requires a re-exec before GTK initializes.
+fn gtk_environment_restart_required(
+    renderer: RendererSelection,
+    theme_override: bool,
+    service_debug: bool,
+) -> bool {
+    renderer != RendererSelection::Keep || theme_override || service_debug
+}
+
+/// `/proc/device-tree/compatible` and its sysfs mirror hold NUL-separated
+/// strings such as `apple,arm64` and `apple,t8103`.
+fn compatible_blob_is_asahi(blob: &[u8]) -> bool {
+    blob.split(|byte| *byte == 0)
+        .any(|entry| entry.starts_with(b"apple,"))
+}
+
+fn drm_has_asahi_driver(drm_root: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(drm_root) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let driver = entry.path().join("device/driver");
+        std::fs::read_link(driver)
+            .is_ok_and(|target| target.file_name() == Some(std::ffi::OsStr::new("asahi")))
+    })
+}
+
+fn is_asahi_platform_at(
+    compatible_paths: &[&std::path::Path],
+    drm_root: &std::path::Path,
+    asahi_module: &std::path::Path,
+) -> bool {
+    compatible_paths
+        .iter()
+        .any(|path| std::fs::read(path).is_ok_and(|blob| compatible_blob_is_asahi(&blob)))
+        || asahi_module.is_dir()
+        || drm_has_asahi_driver(drm_root)
+}
+
+/// Only Apple Silicon with the Asahi DRM driver counts, never every aarch64.
+fn is_asahi_platform() -> bool {
+    is_asahi_platform_at(
+        &[
+            std::path::Path::new("/sys/firmware/devicetree/base/compatible"),
+            std::path::Path::new("/proc/device-tree/compatible"),
+        ],
+        std::path::Path::new("/sys/class/drm"),
+        std::path::Path::new("/sys/module/asahi"),
+    )
 }
 
 fn version_line() -> String {
@@ -237,10 +355,16 @@ fn main() -> gtk::glib::ExitCode {
         LaunchMode::Portal => {
             let service_debug =
                 service_debug_environment(&arguments, std::env::var_os("GDK_DEBUG").as_deref());
-            if has_desktop_theme_override() || service_debug.is_some() {
-                return restart_for_gtk_environment(&arguments, false, service_debug);
-            }
+            // Loading preferences creates GIO's default VFS, so probe before that.
             restart_with_local_vfs_if_gvfs_is_unresponsive();
+            let renderer = renderer_selection();
+            if gtk_environment_restart_required(
+                renderer,
+                has_desktop_theme_override(),
+                service_debug.is_some(),
+            ) {
+                return restart_for_gtk_environment(&arguments, renderer, service_debug);
+            }
             let _volumes = gio::VolumeMonitor::get();
             adapters::mount_watch::start();
             ui::read_install_facts();
@@ -323,20 +447,21 @@ fn main() -> gtk::glib::ExitCode {
         elapsed_ms = launched.elapsed().as_millis() as u64,
         "startup gvfs probe finished"
     );
-    let select_cairo = should_select_cairo(
-        std::env::var_os("GSK_RENDERER").as_deref(),
-        ui::preferences::PreferenceManager::shared().interface_renderer(),
-    );
+    let renderer = renderer_selection();
     let service_debug =
         service_debug_environment(&arguments, std::env::var_os("GDK_DEBUG").as_deref());
-    if select_cairo || has_desktop_theme_override() || service_debug.is_some() {
+    if gtk_environment_restart_required(
+        renderer,
+        has_desktop_theme_override(),
+        service_debug.is_some(),
+    ) {
         // Replies already own the original stdout, which a restart would lose.
         #[cfg(feature = "qa")]
         if qa_session.is_some() {
             eprintln!("--qa needs GSK_RENDERER set and GTK_THEME unset");
             return gtk::glib::ExitCode::FAILURE;
         }
-        return restart_for_gtk_environment(&arguments, select_cairo, service_debug);
+        return restart_for_gtk_environment(&arguments, renderer, service_debug);
     }
 
     if let Err(error) = portal_setup::refresh_stale_portal() {
