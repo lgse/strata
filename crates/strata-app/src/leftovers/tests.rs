@@ -4,6 +4,7 @@ use std::path::Path;
 
 use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::Value;
+use strata_components::dialog::CLOSING_SHIELD_KEY;
 use strata_core::{
     i18n::tr,
     model::{Location, hidden_names::HiddenName},
@@ -26,6 +27,27 @@ const MODULE: &str = "leftovers::tests";
 fn pump(host: &mut Offscreen) {
     while host.turn_virtual_zero() {}
     host.step_virtual(0.0);
+}
+
+fn has_closing_shield(host: &Offscreen) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|el| el.key.as_deref() == Some(CLOSING_SHIELD_KEY))
+}
+
+fn wait_for_closing_shield_to_clear(host: &mut Offscreen) {
+    assert!(
+        has_closing_shield(host),
+        "closing shield mounts while the dismissed dialog fades out"
+    );
+    for _ in 0..30 {
+        let _ = host.step_virtual(1.0 / 60.0);
+        if !has_closing_shield(host) {
+            return;
+        }
+    }
+    panic!("closing shield did not unmount after the dialog exit fade");
 }
 
 fn open_folder(host: &mut Offscreen, path: &Path) {
@@ -247,6 +269,7 @@ fn originals_folder_posts_once_per_session_dock_card_with_review_action() {
             !host.app().leftovers.open,
             "Escape closes the review dialog"
         );
+        wait_for_closing_shield_to_clear(&mut host);
 
         // Leaving and reopening the same folder in the same session does not post a second card.
         open_folder(&mut host, &elsewhere);
@@ -320,6 +343,7 @@ fn review_dialog_actions_cover_show_delete_flat_restore_and_busy_refusal() {
             },
         );
         pump(&mut host);
+        wait_for_closing_shield_to_clear(&mut host);
 
         // 2. Show reveals the hidden incomplete copy and turns hidden files on.
         click_button(&mut host, &tr("Items left by an interrupted operation"));
@@ -341,6 +365,7 @@ fn review_dialog_actions_cover_show_delete_flat_restore_and_busy_refusal() {
             })
             .expect("stage Show button key");
         click_key(&mut host, &stage_show_key);
+        wait_for_closing_shield_to_clear(&mut host);
         let revealed = host.run_until(PATIENCE, |h| {
             h.app().browser().preferences().show_hidden
                 && h.app()
@@ -379,6 +404,7 @@ fn review_dialog_actions_cover_show_delete_flat_restore_and_busy_refusal() {
             },
         );
         pump(&mut host);
+        wait_for_closing_shield_to_clear(&mut host);
 
         // 4. Restore on flat legacy leftover renames to "Recovered item" and opens inline rename.
         assert!(
