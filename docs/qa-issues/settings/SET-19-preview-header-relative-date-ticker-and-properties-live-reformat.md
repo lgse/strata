@@ -1,7 +1,7 @@
 ---
 id: SET-19
 title: "Open Preview panel header lacks 30 s relative-date refresh, and open Properties dialog does not live-reformat timestamps"
-status: open
+status: fixed
 severity: P3
 area: settings
 source_pass: pass1
@@ -49,3 +49,9 @@ While List view (Modified & Created), Columns tooltips, Icons tooltips, and the 
 1. Add a 30-second `list::dates::Dates` ticker to `Preview::poll` (`crates/strata-app/src/preview/mod.rs`) calling `refresh_header(app)` whenever `app.preview.header_source.is_some()` and `DateFormat::Relative` is active.
 2. Store `modified_unix_seconds: Option<i64>` on `properties::Single` (`crates/strata-app/src/properties.rs`), add a `properties::sync_date_format(app)` helper (and 30 s ticker if Relative is used in Properties), and invoke it from `shell::sync_live_preferences`.
 3. Add unit tests verifying Preview header relative refresh after 30 s and live Properties timestamp reformatting across `Relative` / `ISO` / `Long` switches.
+
+## Resolution
+
+- Added a 30-second `list::dates::Dates` ticker to `Preview::poll` (`crates/strata-app/src/preview/mod.rs`) that refreshes the preview header only when the drawer is open and not suspended, `header_source` has a known modification timestamp, and `DateFormat::Relative` is active, and disarms immediately when closed, suspended, hidden across tabs, or switched away from `Relative`. `preview::refresh_header` now compares the rebuilt `HeaderInfo` before mutating to avoid redundant rebuilds.
+- Stored `modified_unix_seconds: Option<i64>` on `properties::Single` (`crates/strata-app/src/properties.rs`) from both initial entry metadata and async GIO `apply_info` results, added `properties::sync_date_format(app)`, and wired it into `shell::sync_live_preferences` (`crates/strata-app/src/shell/preferences.rs`). Because `Properties` uses `DateDisplay::Full` (which renders an absolute timestamp in all `DateFormat` modes, matching `main`), no 30-second clock ticker is needed on `Properties`.
+- Added behavioral unit tests in `crates/strata-app/src/preview/tests/relative_date.rs`, `crates/strata-app/src/properties/tests.rs`, and `crates/strata-app/src/list/dates/tests.rs`.

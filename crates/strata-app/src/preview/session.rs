@@ -114,7 +114,7 @@ fn refresh_entry_metadata(app: &mut App, entry: FileEntry) {
     app.preview.current = Some(entry.clone());
     if let Some((source, _)) = &mut app.preview.header_source {
         *source = entry;
-        super::refresh_header(app);
+        let _ = super::refresh_header(app);
     }
     super::refresh_listing(app);
 }
@@ -283,6 +283,9 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     app.preview.current = None;
     app.preview.current_depth = None;
     app.preview.header_source = None;
+    if app.preview.dates.disarm() {
+        tx.wake_after(Duration::ZERO);
+    }
     app.preview.content_focus = super::ContentFocus::None;
     super::clear_focus_handoff(app);
     app.preview.viewer.stop();
