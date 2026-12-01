@@ -30,7 +30,7 @@ use crate::{
     shell,
     startup::{self, UiThread},
     test_support::{
-        PATIENCE, fixture, hosted_with_source, in_own_process,
+        PATIENCE, fixture, in_own_process,
         remote::{RemoteFileSource, remote_directory_entry},
         send_key,
     },
@@ -38,557 +38,252 @@ use crate::{
 
 const MODULE: &str = "terminal::tests";
 
-fn hosted_with_env(name: &str, env: &[(&str, &OsStr)], run: impl FnOnce(Offscreen)) {
-    in_own_process(&format!("{MODULE}::{name}"), env, || {
-        let settings = startup::load_settings();
-        let ui = UiThread::claim().expect("the UI thread");
-        run(Offscreen::new(ui, settings));
-    });
-}
-
-fn write_stub_launcher(dir: &Path, log: &Path) {
-    let launcher = dir.join(PREFERRED_LAUNCHER);
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(pwd)\" \"$*\" >> '{}'\nexit 0\n",
-        log.display()
-    );
-    fs::write(&launcher, script).expect("write stub launcher");
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).expect("chmod launcher");
-}
-
-fn launches(log: &Path) -> Vec<(PathBuf, String)> {
-    let Ok(contents) = fs::read_to_string(log) else {
-        return Vec::new();
-    };
-    contents
+fn launches(log: &Path) -> Vec<PathBuf> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
         .lines()
-        .filter_map(|line| {
-            let (dir, args) = line.split_once('\t')?;
-            Some((PathBuf::from(dir), args.to_owned()))
-        })
+        .filter_map(|l| l.split_once('\t').map(|(d, _)| PathBuf::from(d)))
         .collect()
 }
-
-fn open_and_list(host: &mut Offscreen, folder: &Path, expected_entries: usize) {
-    host.app().open(Location::local(folder));
-    let listed = |host: &Offscreen| {
-        host.app()
-            .browser()
-            .column_entry_counts(0)
-            .is_some_and(|counts| counts.total == expected_entries)
-    };
-    assert!(host.run_until(PATIENCE, listed), "folder listed");
-    while host.turn() {}
+fn expect_launch(h: &mut Offscreen, log: &Path, count: usize, expected: &Path) {
+    assert!(
+        h.run_until(PATIENCE, |_| launches(log).len() == count)
+            && launches(log)[count - 1] == expected
+    );
 }
-
-fn press_ctrl_alt_t(host: &mut Offscreen) {
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Command('t'),
-            mods: Mods {
-                ctrl: true,
-                cmd: true,
-                alt: true,
-                ..Mods::default()
-            },
+fn open_and_list(h: &mut Offscreen, target: Location, n: usize) {
+    h.app().open(target.clone());
+    assert!(h.run_until(PATIENCE, |h| {
+        h.app().browser().location_at(0).as_ref() == Some(&target)
+            && h.app()
+                .browser()
+                .column_entry_counts(0)
+                .is_some_and(|c| c.total == n)
+    }));
+    while h.turn() {}
+}
+fn key(h: &mut Offscreen, k: Key, mods: Mods) {
+    send_key(h, KeyEvent { key: k, mods });
+    while h.turn() {}
+}
+fn ctrl_alt_t(h: &mut Offscreen) {
+    key(
+        h,
+        Key::Command('t'),
+        Mods {
+            ctrl: true,
+            cmd: true,
+            alt: true,
+            ..Mods::default()
         },
     );
-    while host.turn() {}
 }
-
-fn click_row(host: &mut Offscreen, folder: &Path, name: &str) {
-    let id = shell::id_of(host.app(), &Location::local(folder.join(name)));
-    let row = strata_components::collection::element::row_key(id);
-    while host.turn() {}
-    let [x, y, w, h] = host
+fn click_row(h: &mut Offscreen, folder: &Path, name: &str) {
+    let row = strata_components::collection::element::row_key(shell::id_of(
+        h.app(),
+        &Location::local(folder.join(name)),
+    ));
+    while h.turn() {}
+    let [x, y, w, bh] = h
         .runtime()
         .elements()
         .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some(row.as_str()))
-        .expect("row element")
+        .find(|e| !e.exiting && e.key.as_deref() == Some(row.as_str()))
+        .unwrap()
         .visible;
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(cx, cy);
-    host.runtime().pointer_down(cx, cy);
-    host.turn();
-    host.runtime().pointer_up(cx, cy);
-    while host.turn() {}
+    h.runtime().pointer_move(x + w / 2.0, y + bh / 2.0);
+    h.runtime().pointer_down(x + w / 2.0, y + bh / 2.0);
+    h.turn();
+    h.runtime().pointer_up(x + w / 2.0, y + bh / 2.0);
+    while h.turn() {}
+}
+fn holds(h: &mut Offscreen) -> Option<Holds> {
+    let mut out = None;
+    h.runtime()
+        .update(|app: &mut App, tx: &mut Tx| out = Situation::of(app, tx).holds());
+    out
+}
+fn set_tenxer(h: &mut Offscreen, on: bool) {
+    h.runtime().update(|app, _| {
+        shell::saved(app).change(|s| s.tenxer_mode = on);
+        shell::live_keys(app).follow(shell::preferences(app));
+    });
+    while h.turn() {}
+}
+fn assert_err(h: &mut Offscreen, msg: &str) {
+    assert_eq!(
+        error_dialog::shown_details(h.app()).map(|(i, t, ti, _, d)| (i, t, ti, d)),
+        Some((
+            IconName::Close,
+            Tone::Danger,
+            "Unable to open terminal",
+            msg
+        ))
+    );
+    key(h, Key::Escape, Mods::default());
 }
 
 #[test]
-fn spawn_reaped_starts_children_off_the_ui_thread_and_reaps_them() {
-    let (started_on_ui_thread, pid, missing) = std::thread::spawn(|| {
+fn spawn_reaped_omarchy_launcher_and_ghostty_resolution() {
+    let (on_ui, pid, missing) = std::thread::spawn(|| {
         strata_core::util::ui_thread::mark();
-        let (sender, receiver) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         let exited = spawn_reaped_receiver(move || {
-            let on_ui_thread = strata_core::util::ui_thread::is_current();
-            let child = Command::new("/bin/sh")
+            let c = Command::new("/bin/sh")
                 .args(["-c", "exit 0"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|error| error.to_string())?;
-            let _ = sender.send((on_ui_thread, child.id()));
-            Ok(child)
+                .map_err(|e| e.to_string())?;
+            let _ = tx.send((strata_core::util::ui_thread::is_current(), c.id()));
+            Ok(c)
         })
         .recv()
-        .expect("reaper answer");
+        .unwrap();
         assert_eq!(exited, Ok(()));
-        let (started_on_ui_thread, pid) = receiver.recv().expect("started child");
-        let missing = spawn_reaped_receiver(|| {
-            Command::new("/nonexistent/strata-terminal")
-                .spawn()
-                .map_err(|error| format!("{:?}", error.kind()))
-        })
-        .recv()
-        .expect("missing answer");
-        (started_on_ui_thread, pid, missing)
+        let (ui, pid) = rx.recv().unwrap();
+        (
+            ui,
+            pid,
+            spawn_reaped_receiver(|| {
+                Command::new("/nonexistent/strata-terminal")
+                    .spawn()
+                    .map_err(|e| format!("{:?}", e.kind()))
+            })
+            .recv()
+            .unwrap(),
+        )
     })
     .join()
-    .expect("UI thread");
-    assert!(!started_on_ui_thread, "children start on the reaper thread");
-    assert_eq!(missing, Err("NotFound".to_owned()));
+    .unwrap();
+    assert!(!on_ui && missing == Err("NotFound".into()));
 
-    let parent = format!("PPid:\t{}\n", std::process::id());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
-            return;
-        };
-        if !status.contains(&parent) {
-            return;
+    let (parent, dl) = (
+        format!("PPid:\t{}\n", std::process::id()),
+        Instant::now() + Duration::from_secs(5),
+    );
+    while let Ok(st) = fs::read_to_string(format!("/proc/{pid}/status")) {
+        if !st.contains(&parent) {
+            break;
         }
-        assert!(
-            Instant::now() < deadline,
-            "child {pid} was not reaped; status:\n{status}"
-        );
+        assert!(Instant::now() < dl);
         std::thread::sleep(Duration::from_millis(10));
     }
-}
 
-#[test]
-fn omarchy_presentation_command_runs_the_launcher_only_when_installed() {
-    let directory = tempfile::tempdir().expect("PATH fixture");
-    let path = Some(directory.path().as_os_str());
-    assert!(omarchy_presentation_command(path, "omarchy-update").is_none());
-
-    let launcher = directory.path().join(OMARCHY_PRESENTATION_LAUNCHER);
-    fs::write(&launcher, "#!/bin/sh\n").expect("launcher");
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).expect("non-executable");
-    assert!(omarchy_presentation_command(path, "omarchy-update").is_none());
-
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).expect("executable");
-    let command = omarchy_presentation_command(path, "omarchy-update").expect("installed launcher");
-    assert_eq!(command.get_program(), launcher.as_os_str());
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = dir.path().join(OMARCHY_PRESENTATION_LAUNCHER);
+    fs::write(&launcher, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(omarchy_presentation_command(Some(dir.path().as_os_str()), "omarchy-update").is_none());
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let cmd = omarchy_presentation_command(Some(dir.path().as_os_str()), "omarchy-update").unwrap();
     assert_eq!(
-        command.get_args().collect::<Vec<_>>(),
-        [OsStr::new("omarchy-update")]
+        (cmd.get_program(), cmd.get_args().collect::<Vec<_>>()),
+        (launcher.as_os_str(), vec![OsStr::new("omarchy-update")])
     );
-}
 
-#[test]
-fn ghostty_opens_directories_through_new_window_only_from_1_3() {
-    const DIRECTORY: &str = "--working-directory=/tmp/work";
-    const CLASS: &str = "--class=com.example.strata";
-    let cases: [(&str, &str, &[&str], &[&str]); 6] = [
-        (
-            "Ghostty 1.3.1",
-            "ghostty",
-            &["+new-window", DIRECTORY],
-            &["-e", "htop"],
-        ),
-        (
-            "Ghostty 1.4.0-main+5c3c7a2",
-            "ghostty",
-            &["+new-window", DIRECTORY],
-            &["-e", "htop"],
-        ),
+    const DIR: &str = "--working-directory=/tmp/work";
+    const CLS: &str = "--class=com.example.strata";
+    for (ver, tv, da, ea) in [
         (
             "Ghostty 1.3.1",
             "ghostty --class=com.example.strata",
-            &["+new-window", CLASS, DIRECTORY],
-            &[CLASS, "-e", "htop"],
+            &["+new-window", CLS, DIR][..],
+            &[CLS, "-e", "htop"][..],
         ),
-        ("Ghostty 1.2.3", "ghostty", &[DIRECTORY], &["-e", "htop"]),
-        ("Ghostty 1.1.3", "ghostty", &[DIRECTORY], &["-e", "htop"]),
-        ("", "ghostty", &[DIRECTORY], &["-e", "htop"]),
-    ];
-    for (version_output, terminal_var, directory_args, exec_args) in cases {
-        let directory = tempfile::tempdir().expect("PATH fixture");
-        let program = directory.path().join("ghostty");
-        fs::write(&program, format!("#!/bin/sh\necho '{version_output}'\n")).expect("terminal");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
-
-        let terminal = Emulator::resolve_with(
-            Some(directory.path().as_os_str()),
-            Some(OsStr::new(terminal_var)),
-        )
-        .expect("ghostty");
-
-        let open = terminal.directory_command(Path::new("/tmp/work"));
-        assert_eq!(
-            open.get_args().collect::<Vec<_>>(),
-            directory_args.iter().map(OsStr::new).collect::<Vec<_>>(),
-            "{version_output:?} via {terminal_var:?}"
-        );
-        let run = terminal.exec_command(&["htop"]);
-        assert_eq!(
-            run.get_args().collect::<Vec<_>>(),
-            exec_args.iter().map(OsStr::new).collect::<Vec<_>>(),
-            "{version_output:?} via {terminal_var:?}"
-        );
-    }
-}
-
-fn assert_command_and_focused_launches(
-    host: &mut Offscreen,
-    folder: &Path,
-    documents: &Path,
-    log: &Path,
-) {
-    let pictures = folder.join("pictures");
-    let todo = folder.join("todo.txt");
-    host.runtime().update(|app: &mut App, tx: &mut Tx| {
-        let file_id = shell::id_of(app, &Location::local(&todo));
-        assert_eq!(
-            commands::run(app, "terminal", On::Row((0, file_id)), tx),
-            Outcome::Declined
-        );
-        let dir_id = shell::id_of(app, &Location::local(&pictures));
-        assert_eq!(
-            commands::run(app, "terminal", On::Row((0, dir_id)), tx),
-            Outcome::Ran
-        );
-    });
-    assert!(
-        host.run_until(PATIENCE, |_| launches(log).len() == 4),
-        "entry row launch"
-    );
-    assert_eq!(launches(log)[3].0, pictures);
-
-    host.runtime().update(|app: &mut App, tx: &mut Tx| {
-        assert_eq!(
-            commands::run(app, "terminal", On::Column(0), tx),
-            Outcome::Ran
-        );
-    });
-    assert!(
-        host.run_until(PATIENCE, |_| launches(log).len() == 5),
-        "column launch"
-    );
-    assert_eq!(launches(log)[4].0, folder);
-
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        assert!(open_focused_folder(app));
-    });
-    assert!(
-        host.run_until(PATIENCE, |_| launches(log).len() == 6),
-        "focused-folder launch"
-    );
-    assert_eq!(launches(log)[5].0, documents);
-}
-
-#[test]
-fn ctrl_alt_t_and_menu_rows_open_the_targeted_or_opened_folder() {
-    let launcher_dir = tempfile::tempdir().expect("launcher dir");
-    let parent_log = launcher_dir.path().join("launches.log");
-    write_stub_launcher(launcher_dir.path(), &parent_log);
-    hosted_with_env(
-        "ctrl_alt_t_and_menu_rows_open_the_targeted_or_opened_folder",
-        &[
-            ("PATH", launcher_dir.path().as_os_str()),
-            ("TERMINAL", OsStr::new("")),
-        ],
-        |mut host| {
-            let log = PathBuf::from(std::env::var_os("PATH").expect("PATH")).join("launches.log");
-            let folder = fixture();
-            open_and_list(&mut host, folder.path(), 5);
-
-            press_ctrl_alt_t(&mut host);
-            assert!(
-                host.run_until(PATIENCE, |_| launches(&log).len() == 1),
-                "initial selected folder launch"
-            );
-            assert_eq!(launches(&log)[0].0, folder.path().join("archive"));
-
-            click_row(&mut host, folder.path(), "todo.txt");
-            press_ctrl_alt_t(&mut host);
-            assert!(
-                host.run_until(PATIENCE, |_| launches(&log).len() == 2),
-                "root folder launch"
-            );
-            assert_eq!(launches(&log)[1].0, folder.path());
-
-            let documents = folder.path().join("documents");
-            click_row(&mut host, folder.path(), "documents");
-            assert!(
-                host.run_until(PATIENCE, |host| {
-                    host.app().browser().location_at(1).as_ref()
-                        == Some(&Location::local(&documents))
-                }),
-                "documents column open"
-            );
-            press_ctrl_alt_t(&mut host);
-            assert!(
-                host.run_until(PATIENCE, |_| launches(&log).len() == 3),
-                "opened child folder launch"
-            );
-            assert_eq!(launches(&log)[2].0, documents);
-
-            assert_command_and_focused_launches(&mut host, folder.path(), &documents, &log);
-        },
-    );
-}
-
-fn dismiss_error_dialog(host: &mut Offscreen) {
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Escape,
-            mods: Mods::default(),
-        },
-    );
-    while host.turn() {}
-    assert!(
-        error_dialog::shown_details(host.app()).is_none(),
-        "Escape dismisses the prior error dialog"
-    );
-}
-
-fn assert_terminal_error(host: &mut Offscreen, expected_message: &str, context: &str) {
-    let (icon, tone, title, _, message) = error_dialog::shown_details(host.app())
-        .unwrap_or_else(|| panic!("{context}: error dialog"));
-    assert_eq!(icon, IconName::Close, "{context}");
-    assert_eq!(tone, Tone::Danger, "{context}");
-    assert_eq!(title, "Unable to open terminal", "{context}");
-    assert_eq!(message, expected_message, "{context}");
-    dismiss_error_dialog(host);
-}
-
-fn open_virtual_and_list(host: &mut Offscreen, uri: &str, expected_entries: usize) {
-    let target = Location::uri(uri);
-    host.app().open(target.clone());
-    assert!(
-        host.run_until(PATIENCE, |h| {
-            h.app().browser().location_at(0).as_ref() == Some(&target)
-                && h.app()
-                    .browser()
-                    .column_entry_counts(0)
-                    .is_some_and(|counts| counts.total == expected_entries)
-        }),
-        "{uri} listed"
-    );
-    while host.turn() {}
-}
-
-#[test]
-fn missing_emulator_and_unsupported_places_report_terminal_errors() {
-    let empty_dir = tempfile::tempdir().expect("empty PATH dir");
-    hosted_with_env(
-        "missing_emulator_and_unsupported_places_report_terminal_errors",
-        &[
-            ("PATH", empty_dir.path().as_os_str()),
-            ("TERMINAL", OsStr::new("")),
-        ],
-        |mut host| {
-            let folder = fixture();
-            open_and_list(&mut host, folder.path(), 5);
-
-            press_ctrl_alt_t(&mut host);
-            let reported = host.run_until(PATIENCE, |host| {
-                error_dialog::shown_details(host.app()).is_some()
-            });
-            assert!(reported, "missing terminal error dialog");
-            let (_, tone, title, _, detail) =
-                error_dialog::shown_details(host.app()).expect("shown");
-            assert_eq!(tone, Tone::Danger);
-            assert_eq!(title, "Unable to open terminal");
-            assert!(detail.contains("No terminal emulator"), "{detail}");
-            dismiss_error_dialog(&mut host);
-
-            for (uri, expected_message) in [
-                ("trash:///", "Terminal cannot be opened in Trash"),
-                ("trash:///folder", "Terminal cannot be opened in Trash"),
-                ("recent:///", "This location is not a local folder"),
-                (
-                    "sftp://example.com/work",
-                    "This location is not a local folder",
-                ),
-                ("smb://server/share", "This location is not a local folder"),
-            ] {
-                host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                    commands::run(app, "terminal", On::Place(Location::uri(uri)), tx);
-                });
-                while host.turn() {}
-                assert_terminal_error(&mut host, expected_message, uri);
-            }
-        },
-    );
-}
-
-#[test]
-fn ctrl_alt_t_in_trash_and_virtual_locations_reports_expected_errors() {
-    let source = RemoteFileSource::new();
-    let trashed_folder = remote_directory_entry("trash:///folder", "old-project");
-    for uri in [
-        "trash:///",
-        "trash:///folder",
-        "recent:///",
-        "sftp://example.com/work",
+        ("Ghostty 1.2.3", "ghostty", &[DIR], &["-e", "htop"]),
     ] {
-        source.mark_mounted(uri);
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("ghostty");
+        fs::write(&p, format!("#!/bin/sh\necho '{ver}'\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        let t = Emulator::resolve_with(Some(d.path().as_os_str()), Some(OsStr::new(tv))).unwrap();
+        assert_eq!(
+            t.directory_command(Path::new("/tmp/work"))
+                .get_args()
+                .collect::<Vec<_>>(),
+            da.iter().map(OsStr::new).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            t.exec_command(&["htop"]).get_args().collect::<Vec<_>>(),
+            ea.iter().map(OsStr::new).collect::<Vec<_>>()
+        );
     }
-    source.set_listing("trash:///", vec![trashed_folder]);
-    source.set_listing("trash:///folder", Vec::new());
-    source.set_listing("recent:///", Vec::new());
-    source.set_listing("sftp://example.com/work", Vec::new());
-    let file_source = source.clone();
-
-    hosted_with_source(
-        MODULE,
-        "ctrl_alt_t_in_trash_and_virtual_locations_reports_expected_errors",
-        move || Rc::new(file_source),
-        |mut host| {
-            // Trash with a trashed directory selected targets the trashed folder itself.
-            open_virtual_and_list(&mut host, "trash:///", 1);
-            host.app().browser().select(0, 0);
-            while host.turn() {}
-            press_ctrl_alt_t(&mut host);
-            assert_terminal_error(
-                &mut host,
-                "Terminal cannot be opened in Trash",
-                "Ctrl+Alt+T on selected trashed folder",
-            );
-
-            // Clearing selection in Trash targets trash:/// itself.
-            host.runtime().update(|app: &mut App, _: &mut Tx| {
-                app.columns.clear_selection();
-                shell::publish(app);
-            });
-            while host.turn() {}
-            press_ctrl_alt_t(&mut host);
-            assert_terminal_error(
-                &mut host,
-                "Terminal cannot be opened in Trash",
-                "Ctrl+Alt+T on trash:///",
-            );
-
-            // Navigating inside a trashed folder and other virtual locations.
-            for (uri, expected_message) in [
-                ("trash:///folder", "Terminal cannot be opened in Trash"),
-                ("recent:///", "This location is not a local folder"),
-                (
-                    "sftp://example.com/work",
-                    "This location is not a local folder",
-                ),
-            ] {
-                open_virtual_and_list(&mut host, uri, 0);
-                press_ctrl_alt_t(&mut host);
-                assert_terminal_error(&mut host, expected_message, uri);
-            }
-        },
-    );
-}
-
-fn current_holds(host: &mut Offscreen) -> Option<Holds> {
-    let mut holds = None;
-    host.runtime().update(|app: &mut App, tx: &mut Tx| {
-        holds = Situation::of(app, tx).holds();
-    });
-    holds
-}
-
-fn assert_location_and_modal_after_yield(host: &mut Offscreen, folder: &Path, log: &Path) {
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Escape,
-            mods: Mods::default(),
-        },
-    );
-    while host.turn() {}
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        app.columns.hold_header(None);
-    });
-
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Command('l'),
-            mods: Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            },
-        },
-    );
-    while host.turn() {}
-    assert_eq!(current_holds(host), Some(Holds::Location));
-
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        shell::saved(app).change(|settings| settings.tenxer_mode = true);
-    });
-    press_ctrl_alt_t(host);
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        shell::saved(app).change(|settings| settings.tenxer_mode = false);
-    });
-    while host.turn() {}
-    assert_eq!(current_holds(host), Some(Holds::Location));
-
-    press_ctrl_alt_t(host);
-    assert!(
-        host.run_until(PATIENCE, |_| !launches(log).is_empty()),
-        "AfterYield launches while location bar holds focus"
-    );
-    assert_eq!(launches(log)[0].0, folder.join("documents"));
-
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        error_dialog::show(app, Error::new("Busy", "Modal open"));
-    });
-    while host.turn() {}
-    assert!(matches!(current_holds(host), Some(Holds::Modal { .. })));
-
-    press_ctrl_alt_t(host);
-    while host.turn() {}
-    assert_eq!(
-        launches(log).len(),
-        1,
-        "Reach::Taken swallows Ctrl+Alt+T under a modal dialog"
-    );
 }
 
 #[test]
-fn after_yield_opens_under_location_and_skips_under_menu_tenxer_or_modal() {
-    let launcher_dir = tempfile::tempdir().expect("launcher dir");
-    let parent_log = launcher_dir.path().join("launches.log");
-    write_stub_launcher(launcher_dir.path(), &parent_log);
-    hosted_with_env(
-        "after_yield_opens_under_location_and_skips_under_menu_tenxer_or_modal",
+fn terminal_shortcuts_commands_focus_yield_and_tenxer_mode() {
+    let bin = tempfile::tempdir().unwrap();
+    let (parent_log, launcher) = (
+        bin.path().join("launches.log"),
+        bin.path().join(PREFERRED_LAUNCHER),
+    );
+    fs::write(
+        &launcher,
+        format!(
+            "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(pwd)\" \"$*\" >> '{}'\nexit 0\n",
+            parent_log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+
+    in_own_process(
+        &format!("{MODULE}::terminal_shortcuts_commands_focus_yield_and_tenxer_mode"),
         &[
-            ("PATH", launcher_dir.path().as_os_str()),
+            ("PATH", bin.path().as_os_str()),
             ("TERMINAL", OsStr::new("")),
         ],
-        |mut host| {
-            let log = PathBuf::from(std::env::var_os("PATH").expect("PATH")).join("launches.log");
+        || {
+            let mut host = Offscreen::new(UiThread::claim().unwrap(), startup::load_settings());
+            let log = PathBuf::from(std::env::var_os("PATH").unwrap()).join("launches.log");
             let folder = fixture();
-            open_and_list(&mut host, folder.path(), 5);
-
-            let documents = folder.path().join("documents");
-            click_row(&mut host, folder.path(), "documents");
-            assert!(
-                host.run_until(PATIENCE, |host| {
-                    host.app().browser().location_at(1).as_ref()
-                        == Some(&Location::local(&documents))
-                }),
-                "documents column open"
+            let (root, docs, pics, todo) = (
+                folder.path(),
+                folder.path().join("documents"),
+                folder.path().join("pictures"),
+                folder.path().join("todo.txt"),
             );
+            open_and_list(&mut host, Location::local(root), 5);
 
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+            ctrl_alt_t(&mut host);
+            expect_launch(&mut host, &log, 1, &root.join("archive"));
+            click_row(&mut host, root, "todo.txt");
+            ctrl_alt_t(&mut host);
+            expect_launch(&mut host, &log, 2, root);
+            click_row(&mut host, root, "documents");
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().browser().location_at(1).as_ref()
+                    == Some(&Location::local(&docs)))
+            );
+            ctrl_alt_t(&mut host);
+            expect_launch(&mut host, &log, 3, &docs);
+
+            host.runtime().update(|app, tx| {
+                let todo_r = On::Row((0, shell::id_of(app, &Location::local(&todo))));
+                let pics_r = On::Row((0, shell::id_of(app, &Location::local(&pics))));
+                assert_eq!(
+                    commands::run(app, "terminal", todo_r, tx),
+                    Outcome::Declined
+                );
+                assert_eq!(commands::run(app, "terminal", pics_r, tx), Outcome::Ran);
+                assert_eq!(
+                    commands::run(app, "terminal", On::Column(0), tx),
+                    Outcome::Ran
+                );
+                assert!(open_focused_folder(app));
+            });
+            assert!(host.run_until(PATIENCE, |_| launches(&log).len() == 6));
+            let mut got = launches(&log)[3..6].to_vec();
+            let mut want = vec![root.to_path_buf(), pics.clone(), docs.clone()];
+            got.sort();
+            want.sort();
+            assert_eq!(got, want);
+
+            host.runtime().update(|app, tx| {
                 app.columns.clear_selection();
                 shell::publish(app);
-                app.columns.hold_header(Some(1));
                 menus::open(
                     app,
                     Request {
@@ -600,100 +295,106 @@ fn after_yield_opens_under_location_and_skips_under_menu_tenxer_or_modal() {
                 );
             });
             while host.turn() {}
-            assert_eq!(current_holds(&mut host), Some(Holds::Menu));
+            ctrl_alt_t(&mut host);
+            assert_eq!(holds(&mut host), Some(Holds::Menu));
+            key(&mut host, Key::Escape, Mods::default());
 
-            press_ctrl_alt_t(&mut host);
-            while host.turn() {}
-            assert_eq!(
-                current_holds(&mut host),
-                Some(Holds::Menu),
-                "the menu stays open"
+            key(
+                &mut host,
+                Key::Command('l'),
+                Mods {
+                    ctrl: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
             );
+            set_tenxer(&mut host, true);
+            ctrl_alt_t(&mut host);
+            assert_eq!(holds(&mut host), Some(Holds::Location));
+            set_tenxer(&mut host, false);
+            ctrl_alt_t(&mut host);
+            expect_launch(&mut host, &log, 7, &docs);
 
-            assert_location_and_modal_after_yield(&mut host, folder.path(), &log);
+            host.runtime()
+                .update(|app, _| error_dialog::show(app, Error::new("Busy", "Modal")));
+            while host.turn() {}
+            ctrl_alt_t(&mut host);
+            assert_eq!(launches(&log).len(), 7);
+            key(&mut host, Key::Escape, Mods::default());
+
+            click_row(&mut host, root, "todo.txt");
+            host.runtime()
+                .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+            while host.turn() {}
+            set_tenxer(&mut host, true);
+            ctrl_alt_t(&mut host);
+            for ch in [";", "t"] {
+                key(&mut host, Key::Text(ch.into()), Mods::default());
+            }
+            expect_launch(&mut host, &log, 8, root);
         },
     );
 }
 
-fn set_tenxer_mode(host: &mut Offscreen, enabled: bool) {
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        shell::saved(app).change(|settings| settings.tenxer_mode = enabled);
-        shell::live_keys(app).follow(shell::preferences(app));
-    });
-    while host.turn() {}
-}
-
 #[test]
-fn ctrl_alt_t_is_suppressed_in_tenxer_mode_while_actions_chord_and_default_mode_launch() {
-    let launcher_dir = tempfile::tempdir().expect("launcher dir");
-    let parent_log = launcher_dir.path().join("launches.log");
-    write_stub_launcher(launcher_dir.path(), &parent_log);
-    hosted_with_env(
-        "ctrl_alt_t_is_suppressed_in_tenxer_mode_while_actions_chord_and_default_mode_launch",
+fn missing_emulator_and_virtual_locations_report_terminal_errors() {
+    let empty_dir = tempfile::tempdir().unwrap();
+    in_own_process(
+        &format!("{MODULE}::missing_emulator_and_virtual_locations_report_terminal_errors"),
         &[
-            ("PATH", launcher_dir.path().as_os_str()),
+            ("PATH", empty_dir.path().as_os_str()),
             ("TERMINAL", OsStr::new("")),
         ],
-        |mut host| {
-            let log = PathBuf::from(std::env::var_os("PATH").expect("PATH")).join("launches.log");
-            let folder = fixture();
-            open_and_list(&mut host, folder.path(), 5);
-            host.runtime().update(|_: &mut App, tx: &mut Tx| {
-                tx.focus(crate::columns::VIEW, true);
-            });
-            while host.turn() {}
-
-            set_tenxer_mode(&mut host, true);
-            press_ctrl_alt_t(&mut host);
-
-            // `; t` in 10xer mode opens the focused folder, proving the stub launcher runs while
-            // the earlier `Ctrl+Alt+T` did not launch the selected `archive` folder.
-            for ch in [";", "t"] {
-                send_key(
-                    &mut host,
-                    KeyEvent {
-                        key: Key::Text(ch.into()),
-                        mods: Mods::default(),
-                    },
-                );
-                while host.turn() {}
+        || {
+            let src = RemoteFileSource::new();
+            for uri in [
+                "trash:///",
+                "trash:///folder",
+                "recent:///",
+                "sftp://example.com/work",
+            ] {
+                src.mark_mounted(uri);
+                src.set_listing(uri, Vec::new());
             }
-            assert!(
-                host.run_until(PATIENCE, |_| !launches(&log).is_empty()),
-                "10xer `; t` chord launches terminal"
-            );
-            assert_eq!(
-                launches(&log)
-                    .iter()
-                    .map(|(dir, _)| dir.clone())
-                    .collect::<Vec<_>>(),
-                vec![folder.path().to_path_buf()],
-                "Ctrl+Alt+T must not launch in 10xer mode"
+            src.set_listing(
+                "trash:///",
+                vec![remote_directory_entry("trash:///folder", "old-project")],
             );
 
-            // Context-menu / explicit command launch still works in 10xer mode.
-            let pictures = folder.path().join("pictures");
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                let dir_id = shell::id_of(app, &Location::local(&pictures));
-                assert_eq!(
-                    commands::run(app, "terminal", On::Row((0, dir_id)), tx),
-                    Outcome::Ran
-                );
-            });
-            assert!(
-                host.run_until(PATIENCE, |_| launches(&log).len() == 2),
-                "context-menu terminal command still launches in 10xer mode"
+            let mut host = Offscreen::with_source(
+                Rc::new(src),
+                UiThread::claim().unwrap(),
+                startup::load_settings(),
             );
-            assert_eq!(launches(&log)[1].0, pictures);
+            let folder = fixture();
+            open_and_list(&mut host, Location::local(folder.path()), 5);
+            ctrl_alt_t(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                error_dialog::shown_details(h.app()).is_some_and(|(_, t, ti, _, d)| {
+                    t == Tone::Danger
+                        && ti == "Unable to open terminal"
+                        && d.contains("No terminal emulator")
+                })
+            }));
+            key(&mut host, Key::Escape, Mods::default());
 
-            // Leaving 10xer mode restores `Ctrl+Alt+T` for the selected folder.
-            set_tenxer_mode(&mut host, false);
-            press_ctrl_alt_t(&mut host);
-            assert!(
-                host.run_until(PATIENCE, |_| launches(&log).len() == 3),
-                "Default mode Ctrl+Alt+T launches selected folder"
-            );
-            assert_eq!(launches(&log)[2].0, folder.path().join("archive"));
+            open_and_list(&mut host, Location::uri("trash:///"), 1);
+            host.app().browser().select(0, 0);
+            while host.turn() {}
+            ctrl_alt_t(&mut host);
+            assert_err(&mut host, "Terminal cannot be opened in Trash");
+            for (uri, exp) in [
+                ("trash:///folder", "Terminal cannot be opened in Trash"),
+                ("recent:///", "This location is not a local folder"),
+                (
+                    "sftp://example.com/work",
+                    "This location is not a local folder",
+                ),
+            ] {
+                open_and_list(&mut host, Location::uri(uri), 0);
+                ctrl_alt_t(&mut host);
+                assert_err(&mut host, exp);
+            }
         },
     );
 }

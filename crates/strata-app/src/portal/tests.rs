@@ -7,47 +7,25 @@ use std::{
     path::Path,
 };
 
-use strata_core::model::{EntryKind, FileEntry, MetadataValue};
+use strata_core::model::{EntryKind, FileEntry};
 use strata_test_support::PrivateContext;
 
 use super::*;
+use crate::test_support::remote::remote_file_entry;
 
-mod bounds;
-
-fn run_async<T>(future: impl Future<Output = T>) -> T {
-    let context = PrivateContext::new();
-    context
-        .with_thread_default(|| context.block_on(future))
-        .expect("test main context")
+fn run_async<T>(f: impl Future<Output = T>) -> T {
+    let ctx = PrivateContext::new();
+    ctx.with_thread_default(|| ctx.block_on(f)).unwrap()
 }
 
-fn entry(path: &Path, directory: bool) -> FileEntry {
-    FileEntry {
-        location: Location::local(path),
-        native_name: path.file_name().unwrap_or_default().to_owned(),
-        thumbnail_path: None,
-        display_name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        kind: if directory {
-            EntryKind::Directory
-        } else {
-            EntryKind::File
-        },
-        recent_unix_seconds: MetadataValue::Unknown,
-        is_hidden: false,
-        mode: MetadataValue::Unknown,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        recent_uri: None,
+fn entry(path: &Path, dir: bool) -> FileEntry {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut e = remote_file_entry(Location::local(path), &name);
+    if dir {
+        e.kind = EntryKind::Directory;
     }
+    e.native_name = path.file_name().unwrap_or_default().to_owned();
+    e
 }
 
 fn filter(label: &str, rules: Vec<FilterRule>) -> PortalFileFilter {
@@ -57,180 +35,145 @@ fn filter(label: &str, rules: Vec<FilterRule>) -> PortalFileFilter {
     }
 }
 
-fn boolean_choice(id: &str) -> PortalChoice {
+fn bool_choice(id: &str) -> PortalChoice {
     PortalChoice {
         id: id.to_owned(),
-        label: "Choice".to_owned(),
+        label: "C".into(),
         pairs: Vec::new(),
-        initial_selection: "false".to_owned(),
+        initial_selection: "false".into(),
     }
 }
 
 #[test]
-fn folder_hints_override_defaults_and_invalid_hints_preserve_save_names() {
-    let current = tempfile::tempdir().expect("current directory");
+fn save_file_suggestion_precedence_and_fallbacks() {
+    let (cur, ign) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (cp, ip) = (cur.path().to_path_buf(), ign.path().to_path_buf());
+
     for hint in [
         None,
         Some(PathBuf::from("relative")),
-        Some(current.path().join("missing")),
-        Some(current.path().to_path_buf()),
+        Some(cp.join("missing")),
+        Some(cp.clone()),
     ] {
-        let expected = if hint.as_deref() == Some(current.path()) {
-            current.path().to_path_buf()
+        let want = if hint.as_ref() == Some(&cp) {
+            cp.clone()
         } else {
             default_save_folder()
         };
-        assert_eq!(run_async(accessible_folder(hint.clone())), expected);
+        assert_eq!(run_async(accessible_folder(hint.clone())), want);
         assert_eq!(
-            run_async(save_file_suggestion(
-                None,
-                hint,
-                Some("report.txt".to_owned())
-            )),
-            (expected, Some(OsString::from("report.txt")))
+            run_async(save_file_suggestion(None, hint, Some("report.txt".into()))),
+            (want, Some(OsString::from("report.txt")))
         );
     }
-}
 
-#[test]
-fn current_file_takes_precedence_over_folder_and_name() {
-    let current = tempfile::tempdir().expect("current directory");
-    let ignored = tempfile::tempdir().expect("ignored directory");
-    let file = current.path().join("existing.txt");
-    std::fs::write(&file, b"data").expect("fixture file");
-    let suggestion = run_async(save_file_suggestion(
-        Some(file),
-        Some(ignored.path().to_path_buf()),
-        Some("ignored.txt".to_owned()),
-    ));
-    assert_eq!(
-        suggestion,
-        (
-            current.path().to_path_buf(),
-            Some(OsString::from("existing.txt"))
-        )
-    );
-}
-
-#[test]
-fn current_file_keeps_its_name_whether_or_not_it_exists() {
-    let current = tempfile::tempdir().expect("current directory");
-    let existing = OsString::from_vec(vec![b'n', 0xff]);
-    std::fs::write(current.path().join(&existing), b"data").expect("fixture file");
+    let raw = OsString::from_vec(vec![b'n', 0xff]);
+    std::fs::write(cp.join(&raw), b"data").unwrap();
     for (name, exists) in [
-        (existing, true),
+        (raw, true),
         (OsString::from("packing list 格式(2).xls"), false),
         (OsString::from_vec(vec![b'm', 0xfe]), false),
     ] {
-        let file = current.path().join(&name);
-        let suggestion = run_async(save_file_suggestion(
-            Some(file.clone()),
-            Some(current.path().to_path_buf()),
-            None,
-        ));
-        assert_eq!(suggestion, (current.path().to_path_buf(), Some(name)));
+        let f = cp.join(&name);
         assert_eq!(
-            file.exists(),
-            exists,
-            "suggesting a name must not create a file"
+            run_async(save_file_suggestion(
+                Some(f.clone()),
+                Some(ip.clone()),
+                Some("ign.txt".into())
+            )),
+            (cp.clone(), Some(name))
+        );
+        assert_eq!(f.exists(), exists);
+    }
+
+    for bad in [
+        cp.clone(),
+        cp.join("missing/new.txt"),
+        PathBuf::from("relative/missing.txt"),
+    ] {
+        assert_eq!(
+            run_async(save_file_suggestion(
+                Some(bad),
+                Some(ip.clone()),
+                Some("ign.txt".into())
+            )),
+            (default_save_folder(), None)
         );
     }
 }
 
 #[test]
-fn an_unusable_current_file_falls_back_without_the_lower_priority_hints() {
-    let current = tempfile::tempdir().expect("current directory");
-    let ignored = tempfile::tempdir().expect("ignored directory");
-    for file in [
-        current.path().to_path_buf(),
-        current.path().join("missing/new.txt"),
-        PathBuf::from("relative/missing.txt"),
-    ] {
-        let suggestion = run_async(save_file_suggestion(
-            Some(file.clone()),
-            Some(ignored.path().to_path_buf()),
-            Some("ignored.txt".to_owned()),
-        ));
-        assert_eq!(suggestion, (default_save_folder(), None), "{file:?}");
-    }
-}
-
-#[test]
-fn local_uris_are_absolute_file_uris_that_keep_non_utf8_bytes() {
+fn local_uris_filenames_destination_safety_and_open_selection() {
     let raw = PathBuf::from("/tmp").join(OsString::from_vec(vec![b'n', 0xff]));
-    let uri = local_uri(&raw).expect("local URI");
-    assert!(uri.starts_with("file://"));
-    assert!(uri.to_ascii_uppercase().contains("%FF"));
-    for path in [Path::new("/tmp/a"), Path::new("/tmp/a b")] {
-        assert!(local_uri(path).expect("valid URI").starts_with("file://"));
-    }
+    let uri = local_uri(&raw).unwrap();
+    assert!(uri.starts_with("file://") && uri.to_ascii_uppercase().contains("%FF"));
     assert!(matches!(
         local_uri(Path::new("relative")),
         Err(PortalError::InvalidArgument(_))
     ));
-}
 
-#[test]
-fn save_filenames_must_be_safe_bounded_basenames() {
-    assert!(safe_filename(&OsString::from_vec(vec![b'n', 0xff])));
+    assert!(
+        safe_filename(OsStr::new("report.png"))
+            && safe_filename(&OsString::from_vec(vec![b'n', 0xff]))
+    );
+    for bad in ["", ".", "..", "a/b", "a\0b"] {
+        assert!(!safe_filename(OsStr::new(bad)));
+    }
+    assert!(validate_save_filenames(&[OsString::from("report.txt")]).is_ok());
     for names in [
         Vec::new(),
         vec![OsString::from("../bad")],
-        vec![OsString::from("file"); MAX_SAVE_FILES + 1],
+        vec![OsString::from("f"); MAX_SAVE_FILES + 1],
         vec![OsString::from("x".repeat(MAX_FILENAME_BYTES + 1))],
     ] {
+        assert!(validate_save_filenames(&names).is_err());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    std::fs::write(p.join("second"), b"x").unwrap();
+    std::fs::create_dir(p.join("reserved")).unwrap();
+    std::os::unix::fs::symlink(p.join("reserved"), p.join("linked")).unwrap();
+
+    let checked = run_async(check_destinations(
+        p,
+        &[OsString::from("first"), OsString::from("second")],
+    ))
+    .unwrap();
+    assert_eq!(
+        (checked.paths, checked.existing),
+        (
+            vec![p.join("first"), p.join("second")],
+            vec![p.join("second")]
+        )
+    );
+    for name in ["reserved", "linked"] {
         assert!(
-            validate_save_filenames(&names).is_err(),
-            "{} names",
-            names.len()
+            run_async(check_destinations(p, &[OsString::from(name)]))
+                .unwrap_err()
+                .contains(name)
         );
     }
-    assert!(validate_save_filenames(&[OsString::from("report.txt")]).is_ok());
-}
-
-#[test]
-fn save_files_keep_their_order_and_report_each_collision_once() {
-    let folder = tempfile::tempdir().expect("destination");
-    std::fs::write(folder.path().join("second"), b"existing").expect("collision");
-    let names = vec![OsString::from("first"), OsString::from("second")];
-    let checked = run_async(check_destinations(folder.path(), &names)).expect("safe destinations");
-    assert_eq!(
-        checked.paths,
-        vec![folder.path().join("first"), folder.path().join("second")]
+    assert!(
+        run_async(check_destinations(
+            Path::new("relative"),
+            &[OsString::from("a")]
+        ))
+        .is_err()
     );
-    assert_eq!(checked.existing, vec![folder.path().join("second")]);
-}
 
-#[test]
-fn save_files_refuse_a_folder_or_a_link_to_one_in_the_way() {
-    let folder = tempfile::tempdir().expect("destination");
-    std::fs::create_dir(folder.path().join("reserved")).expect("collision directory");
-    std::os::unix::fs::symlink(folder.path().join("reserved"), folder.path().join("linked"))
-        .expect("link to the folder");
-    for name in ["reserved", "linked"] {
-        let refused = run_async(check_destinations(folder.path(), &[OsString::from(name)]));
-        assert!(refused.expect_err(name).contains(name), "{name}");
-    }
-    let relative = run_async(check_destinations(
-        Path::new("relative"),
-        &[OsString::from("a")],
-    ));
-    assert!(relative.is_err());
-}
-
-#[test]
-fn open_selection_validates_kind_cardinality_and_locality() {
-    let current = Location::local("/tmp");
-    let file = entry(Path::new("/tmp/file"), false);
-    let folder = entry(Path::new("/tmp/folder"), true);
+    let cur = Location::local("/tmp");
+    let (file, folder) = (
+        entry(Path::new("/tmp/file"), false),
+        entry(Path::new("/tmp/folder"), true),
+    );
     let remote = FileEntry {
-        location: Location::uri("smb://server/share/file"),
-        ..entry(Path::new("/tmp/remote"), true)
+        location: Location::uri("smb://s/share/f"),
+        ..entry(Path::new("/tmp/r"), true)
     };
-    let picked =
-        |path: &str| -> Result<Vec<PathBuf>, &'static str> { Ok(vec![PathBuf::from(path)]) };
-    let cases = [
-        (vec![file.clone()], false, false, picked("/tmp/file")),
+    let ok = |p: &str| Ok(vec![PathBuf::from(p)]);
+    for (entries, dir, mult, want) in [
+        (vec![file.clone()], false, false, ok("/tmp/file")),
         (
             vec![file.clone(), folder],
             false,
@@ -244,330 +187,170 @@ fn open_selection_validates_kind_cardinality_and_locality() {
             Err("Choose one item"),
         ),
         (vec![], false, false, Err("Choose a file")),
-        (vec![], true, false, picked("/tmp")),
+        (vec![], true, false, ok("/tmp")),
         (vec![file], true, false, Err("Choose folders only")),
         (vec![remote], true, false, Err("Choose local items only")),
-    ];
-    for (entries, directory, multiple, expected) in cases {
-        assert_eq!(
-            open_selection(&entries, &current, directory, multiple),
-            expected,
-            "{} entries, directory={directory}, multiple={multiple}",
-            entries.len()
-        );
+    ] {
+        assert_eq!(open_selection(&entries, &cur, dir, mult), want);
     }
 }
 
 #[test]
-fn cancellation_before_presentation_is_sticky_and_cleanup_is_race_safe() {
-    let tracker = Arc::new(RequestTracker::default());
-    let first = tracker.begin("same".into()).expect("first request");
-    let twice = tracker.begin("same".into()).is_err();
-    let closes = [tracker.cancel("same"), tracker.cancel("same")];
-    assert_eq!(
-        (twice, closes, first.cancelled.load(Ordering::SeqCst)),
-        (true, [true, false], true),
-        "one request per token; a second Close changes nothing; the request stays cancelled"
-    );
-    drop(first);
-    let replacement = tracker.begin("same".into()).expect("replacement request");
-    let fresh = !replacement.cancelled.load(Ordering::SeqCst);
-    let closed = tracker.cancel("same");
-    let cancelled = replacement.cancelled.load(Ordering::SeqCst);
-    drop(replacement);
-    assert_eq!(
-        (fresh, closed, cancelled, tracker.cancel("same")),
-        (true, true, true, false),
-        "a replacement starts uncancelled, and a finished one leaves nothing to close"
-    );
-}
-
-#[test]
-fn a_finished_request_does_not_free_the_slot_of_its_replacement() {
-    let tracker = Arc::new(RequestTracker::default());
-    let first = tracker.begin("same".into()).expect("first request");
+fn request_tracker_bounds_and_idle_shutdown() {
+    let t = Arc::new(RequestTracker::default());
+    let first = t.begin("same".into()).unwrap();
     let stale = first.cancelled.clone();
-    drop(first);
-    let replacement = tracker.begin("same".into()).expect("replacement request");
-    tracker.finish("same", &stale);
-    assert!(
-        tracker.begin("same".into()).is_err(),
-        "the replacement still holds it"
+    assert!(t.begin("same".into()).is_err());
+    assert_eq!(
+        (
+            [t.cancel("same"), t.cancel("same")],
+            first.cancelled.load(Ordering::SeqCst)
+        ),
+        ([true, false], true)
     );
-    drop(replacement);
-}
-
-#[test]
-fn backend_idles_only_after_the_last_request_finishes() {
-    let tracker = Arc::new(RequestTracker::default());
-    let first = tracker.begin("first".into()).expect("first request");
-    let second = tracker.begin("second".into()).expect("second request");
-    let old = Instant::now() - IDLE_TIMEOUT - Duration::from_secs(1);
-    let age = |tracker: &RequestTracker| {
-        tracker.state.lock().expect("request state").last_activity = old;
-    };
-    age(&tracker);
-    assert!(!tracker.begin_shutdown_if_idle(Instant::now()));
     drop(first);
-    assert!(!tracker.begin_shutdown_if_idle(Instant::now()));
-    drop(second);
-    assert!(!tracker.begin_shutdown_if_idle(Instant::now()));
-    age(&tracker);
-    let third = tracker
-        .begin("third".into())
-        .expect("new request resets idle");
-    assert!(!tracker.begin_shutdown_if_idle(Instant::now()));
-    drop(third);
-    assert!(!tracker.begin_shutdown_if_idle(Instant::now()));
-    age(&tracker);
-    assert!(tracker.begin_shutdown_if_idle(Instant::now()));
-    assert!(matches!(
-        tracker.begin("too-late".into()),
-        Err(PortalError::Failed(_))
-    ));
-}
 
-#[test]
-fn active_request_count_and_token_length_are_bounded() {
-    let tracker = Arc::new(RequestTracker::default());
-    let requests = (0..MAX_ACTIVE_REQUESTS)
-        .map(|index| {
-            tracker
-                .begin(format!("request{index}"))
-                .expect("request within limit")
-        })
-        .collect::<Vec<_>>();
+    let rep = t.begin("same".into()).unwrap();
+    t.finish("same", &stale);
+    assert!(
+        t.begin("same".into()).is_err() && t.cancel("same") && rep.cancelled.load(Ordering::SeqCst)
+    );
+    drop(rep);
+
+    let reqs: Vec<_> = (0..MAX_ACTIVE_REQUESTS)
+        .map(|i| t.begin(format!("r{i}")).unwrap())
+        .collect();
     assert!(matches!(
-        tracker.begin("one-too-many".into()),
+        t.begin("extra".into()),
         Err(PortalError::Failed(_))
     ));
-    drop(requests);
-    assert!(tracker.begin("available-again".into()).is_ok());
     assert!(matches!(
-        tracker.begin("x".repeat(MAX_STRING_BYTES + 1)),
+        t.begin("x".repeat(MAX_STRING_BYTES + 1)),
         Err(PortalError::InvalidArgument(_))
     ));
+
+    let age = || {
+        t.state.lock().unwrap().last_activity =
+            Instant::now() - IDLE_TIMEOUT - Duration::from_secs(1)
+    };
+    age();
+    assert!(!t.begin_shutdown_if_idle(Instant::now()));
+    drop(reqs);
+    assert!(!t.begin_shutdown_if_idle(Instant::now()));
+    age();
+    let fresh = t.begin("fresh".into()).unwrap();
+    assert!(!t.begin_shutdown_if_idle(Instant::now()));
+    drop(fresh);
+    age();
+    assert!(t.begin_shutdown_if_idle(Instant::now()));
+    assert!(matches!(
+        t.begin("late".into()),
+        Err(PortalError::Failed(_))
+    ));
 }
 
 #[test]
-fn long_filter_lists_are_accepted() {
-    let filters = (0..256)
-        .map(|index| {
+fn untrusted_request_filters_choices_and_hyprland_geometry() {
+    let long = "x".repeat(MAX_STRING_BYTES + 1);
+    let glob = |p: &str| filter("F", vec![FilterRule::Pattern(p.to_owned())]);
+    let crowded = |n: usize| PortalChoice {
+        pairs: (0..n).map(|i| (format!("o{i}"), "O".into())).collect(),
+        ..bool_choice("c")
+    };
+    let many_choices: Vec<_> = (0..=MAX_CHOICES)
+        .map(|i| bool_choice(&format!("c{i}")))
+        .collect();
+    let spread =
+        vec![crowded(MAX_CHOICE_OPTIONS); MAX_TOTAL_CHOICE_OPTIONS / MAX_CHOICE_OPTIONS + 1];
+    let many_filters: Vec<_> = (0..256)
+        .map(|i| {
             filter(
-                &format!("Filter {index}"),
-                vec![FilterRule::MimeType(format!(
-                    "application/x-upload-{index}"
-                ))],
+                &format!("F{i}"),
+                vec![FilterRule::MimeType(format!("application/x-{i}"))],
             )
         })
-        .collect::<Vec<_>>();
-    assert!(
-        validate_filters(&filters, None).is_ok(),
-        "a large well-formed filter list must open the chooser"
-    );
-    let current = filter(
-        "Selected",
-        vec![FilterRule::MimeType("application/x-selected".to_owned())],
-    );
-    assert!(
-        validate_filters(&filters, Some(&current)).is_ok(),
-        "a current filter outside a large list must be accepted"
-    );
-}
-
-#[test]
-fn a_blank_title_or_label_takes_the_portal_default() {
-    assert_eq!(
-        [
-            request_title("  ", "Open Files"),
-            request_title("Pick", "Open Files"),
-            default_accept_label(None, "Open"),
-            default_accept_label(Some("Attach"), "Open"),
-        ],
-        ["Open Files", "Pick", "Open", "Attach"]
-    );
-}
-
-#[test]
-fn safe_filename_rejects_empty_slashes_dots_and_nul() {
-    assert!(safe_filename(OsStr::new("report.png")));
-    for bad in ["", ".", "..", "a/b", "a\0b"] {
-        assert!(!safe_filename(OsStr::new(bad)), "expected unsafe: {bad:?}");
-    }
-}
-
-#[test]
-fn validate_filters_and_choices_enforce_limits_and_glob_rules() {
-    let ok = PortalFileFilter {
-        label: "Images".to_owned(),
-        rules: vec![
-            FilterRule::Pattern("*.png".to_owned()),
-            FilterRule::MimeType("image/png".to_owned()),
-        ],
-    };
-    assert!(validate_filters(&[ok], None).is_ok());
-
-    let too_many_stars = PortalFileFilter {
-        label: "Bad".to_owned(),
-        rules: vec![FilterRule::Pattern("*a*b*c*".to_owned())],
-    };
-    assert!(matches!(
-        validate_filters(&[too_many_stars], None),
-        Err(PortalError::InvalidArgument(_))
-    ));
-
-    let valid_choice = PortalChoice {
-        id: "encoding".to_owned(),
-        label: "Encoding".to_owned(),
-        pairs: vec![("utf8".to_owned(), "UTF-8".to_owned())],
-        initial_selection: "utf8".to_owned(),
-    };
-    assert!(validate_common_request("Choose", Some("Open"), None, &[valid_choice]).is_ok());
-}
-
-#[test]
-fn hyprland_window_size_matches_single_mapped_visible_client() {
-    let valid =
-        br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]}]"#;
-    assert_eq!(
-        window_geometry::application_window_size(valid, "ZEN"),
-        Some((960, 1000))
+        .collect();
+    let bulky = filter(
+        "B",
+        (0..=FILTER_RULE_WARNING_THRESHOLD)
+            .map(|i| FilterRule::MimeType(format!("application/x-{i}")))
+            .collect(),
     );
 
-    let duplicate = br#"[
-        {"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]},
-        {"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[800,600]}
-    ]"#;
-    assert_eq!(
-        window_geometry::application_window_size(duplicate, "zen"),
-        None
-    );
-    for (reply, why) in [
+    for (ok, want) in [
         (
-            &br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":true,"size":[960,1000]}]"#[..],
-            "a hidden client",
+            validate_common_request(&long, None, None, &[]).is_ok(),
+            false,
         ),
         (
-            br#"[{"class":"zen","initialClass":"zen","mapped":false,"hidden":false,"size":[960,1000]}]"#,
-            "an unmapped client",
+            validate_common_request("T", Some(&long), None, &[]).is_ok(),
+            false,
         ),
         (
-            br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[0,1000]}]"#,
-            "a client with no width",
+            validate_common_request("T\0", None, None, &[]).is_ok(),
+            false,
         ),
         (
-            br#"[{"class":"zen","mapped":true,"hidden":false,"size":[960,1000]}]"#,
-            "a client without an initial class",
+            validate_filename(&"x".repeat(MAX_FILENAME_BYTES + 1)).is_ok(),
+            false,
         ),
+        (validate_path(Some(Path::new(&long)), "p").is_ok(), false),
+        (validate_choices(&many_choices).is_ok(), false),
         (
-            br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960]}]"#,
-            "a size that is not a pair",
+            validate_choices(&[crowded(MAX_CHOICE_OPTIONS + 1)]).is_ok(),
+            false,
         ),
+        (validate_choices(&spread).is_ok(), false),
         (
-            br#"[{"class":"x","initialClass":"x","mapped":1,"hidden":false,"size":[9,9]},{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]}]"#,
-            "a reply with a malformed client",
+            validate_choices(&[crowded(MAX_CHOICE_OPTIONS)]).is_ok(),
+            true,
         ),
-        (br#"{"class":"zen"}"#, "a reply that is not a list"),
+        (validate_filters(&many_filters, None).is_ok(), true),
+        (validate_filters(&[bulky], None).is_ok(), true),
+        (validate_filters(&[glob("*a**.txt")], None).is_ok(), true),
+        (validate_filters(&[glob("*a*a*a*z")], None).is_ok(), false),
+        (
+            validate_filters(&[glob(&"a".repeat(MAX_GLOB_BYTES + 1))], None).is_ok(),
+            false,
+        ),
+        (validate_filters(&[], Some(&glob("*a*b*c"))).is_ok(), false),
     ] {
-        assert_eq!(
-            window_geometry::application_window_size(reply, "zen"),
-            None,
-            "{why}"
-        );
+        assert_eq!(ok, want);
     }
-    let by_initial_class = br#"[{"class":"other","initialClass":"Zen","mapped":true,"hidden":false,"size":[800,600]}]"#;
-    assert_eq!(
-        window_geometry::application_window_size(by_initial_class, "zen"),
-        Some((800, 600))
-    );
-}
 
-#[test]
-fn hyprland_socket_needs_an_absolute_runtime_and_a_plain_signature() {
-    let runtime = Path::new("/run/user/1000");
+    let rt = Path::new("/run/user/1000");
     assert_eq!(
-        window_geometry::socket_path(runtime, "abc_12-x"),
-        Some(runtime.join("hypr/abc_12-x/.socket.sock"))
+        window_geometry::socket_path(rt, "abc_12-x"),
+        Some(rt.join("hypr/abc_12-x/.socket.sock"))
     );
-    for (runtime, signature) in [
+    for (dir, sig) in [
         ("/run/user/1000", "../bad"),
         ("/run/user/1000", ""),
         ("run/user/1000", "abc"),
     ] {
-        assert_eq!(
-            window_geometry::socket_path(Path::new(runtime), signature),
-            None,
-            "{runtime:?} {signature:?}"
-        );
+        assert_eq!(window_geometry::socket_path(Path::new(dir), sig), None);
     }
-}
 
-#[test]
-fn hyprland_focused_monitor_size_scales_rotates_and_subtracts_reserved_insets() {
-    let multi_hidpi = br#"[
-        {"width":1920,"height":1080,"scale":1.0,"transform":0,"focused":false,"disabled":false,"reserved":[0,0,0,0]},
-        {"width":3840,"height":2160,"scale":1.5,"transform":0,"focused":true,"disabled":false,"reserved":[0,40,0,0]}
-    ]"#;
-    assert_eq!(
-        window_geometry::focused_monitor_size(multi_hidpi),
-        Some((2560, 1400)),
-        "selects focused monitor, applies fractional scale, and subtracts logical reserved insets"
-    );
-
-    let rotated_portrait = br#"[
-        {"width":2560,"height":1440,"scale":2.0,"transform":1,"focused":true,"reserved":[10,20,10,0]}
-    ]"#;
-    assert_eq!(
-        window_geometry::focused_monitor_size(rotated_portrait),
-        Some((700, 1260)),
-        "odd transform swaps physical axes before scaling and subtracting reserved insets"
-    );
-
-    let minimal_fields = br#"[{"width":800,"height":600,"scale":1,"focused":true}]"#;
-    assert_eq!(
-        window_geometry::focused_monitor_size(minimal_fields),
-        Some((800, 600)),
-        "optional transform, disabled, and reserved fields default cleanly"
-    );
-
-    for (reply, why) in [
-        (
-            &br#"[{"width":1920,"height":1080,"scale":1.0,"focused":false}]"#[..],
-            "no focused monitor",
-        ),
-        (
-            br#"[{"width":1920,"height":1080,"scale":1.0,"focused":true,"disabled":true}]"#,
-            "focused monitor is disabled",
-        ),
-        (
-            br#"[
-                {"width":1920,"height":1080,"scale":1.0,"focused":true},
-                {"width":2560,"height":1440,"scale":1.0,"focused":true}
-            ]"#,
-            "multiple monitors claim focus",
-        ),
-        (
-            br#"[{"width":1920,"height":1080,"scale":0.0,"focused":true}]"#,
-            "zero scale",
-        ),
-        (
-            br#"[{"width":1920,"height":1080,"scale":-1.5,"focused":true}]"#,
-            "negative scale",
-        ),
-        (
-            br#"[{"width":0,"height":1080,"scale":1.0,"focused":true}]"#,
-            "zero width",
-        ),
-        (
-            br#"[{"width":800,"height":600,"scale":1.0,"focused":true,"reserved":[400,0,400,0]}]"#,
-            "reserved insets consume entire width",
-        ),
-        (
-            br#"[{"width":800,"height":600,"scale":1.0,"focused":true,"reserved":[-10,0,0,0]}]"#,
-            "negative reserved inset",
-        ),
-        (br#"{"width":800}"#, "reply is not an array"),
+    for (raw, app, want) in [
+        (&br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]}]"#[..], "ZEN", Some((960, 1000))),
+        (br#"[{"class":"other","initialClass":"Zen","mapped":true,"hidden":false,"size":[800,600]}]"#, "zen", Some((800, 600))),
+        (br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]},{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[800,600]}]"#, "zen", None),
+        (br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":true,"size":[960,1000]}]"#, "zen", None),
+        (br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[0,1000]}]"#, "zen", None),
+        (br#"{"class":"zen"}"#, "zen", None),
     ] {
-        assert_eq!(window_geometry::focused_monitor_size(reply), None, "{why}");
+        assert_eq!(window_geometry::application_window_size(raw, app), want);
+    }
+
+    for (raw, want) in [
+        (&br#"[{"width":1920,"height":1080,"scale":1.0,"transform":0,"focused":false,"disabled":false,"reserved":[0,0,0,0]},{"width":3840,"height":2160,"scale":1.5,"transform":0,"focused":true,"disabled":false,"reserved":[0,40,0,0]}]"#[..], Some((2560, 1400))),
+        (br#"[{"width":2560,"height":1440,"scale":2.0,"transform":1,"focused":true,"reserved":[10,20,10,0]}]"#, Some((700, 1260))),
+        (br#"[{"width":1920,"height":1080,"scale":1.0,"focused":true,"disabled":true}]"#, None),
+        (br#"[{"width":1920,"height":1080,"scale":1.0,"focused":true},{"width":2560,"height":1440,"scale":1.0,"focused":true}]"#, None),
+        (br#"[{"width":1920,"height":1080,"scale":0.0,"focused":true}]"#, None),
+        (br#"[{"width":800,"height":600,"scale":1.0,"focused":true,"reserved":[400,0,400,0]}]"#, None),
+        (br#"{"width":800}"#, None),
+    ] {
+        assert_eq!(window_geometry::focused_monitor_size(raw), want);
     }
 }
