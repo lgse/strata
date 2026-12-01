@@ -176,14 +176,14 @@ fn focus_terminal_location(app: &App) -> Option<Location> {
 }
 
 pub(crate) fn launch_at(app: &mut App, location: &Location) {
-    let Some(path) = location.native_path() else {
-        failed(app, tr("This location is not a local folder"));
-        return;
-    };
     if paths::is_trash(location) {
         failed(app, tr("Terminal cannot be opened in Trash"));
         return;
     }
+    let Some(path) = location.native_path() else {
+        failed(app, tr("This location is not a local folder"));
+        return;
+    };
     let path = path.to_path_buf();
     tracing::debug!(
         location = %location.diagnostic_path(),

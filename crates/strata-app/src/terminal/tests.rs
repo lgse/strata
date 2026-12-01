@@ -6,6 +6,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    rc::Rc,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -28,7 +29,11 @@ use crate::{
     menus::{self, Request},
     shell,
     startup::{self, UiThread},
-    test_support::{PATIENCE, fixture, in_own_process, send_key},
+    test_support::{
+        PATIENCE, fixture, hosted_with_source, in_own_process,
+        remote::{RemoteFileSource, remote_directory_entry},
+        send_key,
+    },
 };
 
 const MODULE: &str = "terminal::tests";
@@ -337,6 +342,47 @@ fn ctrl_alt_t_and_menu_rows_open_the_targeted_or_opened_folder() {
     );
 }
 
+fn dismiss_error_dialog(host: &mut Offscreen) {
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    while host.turn() {}
+    assert!(
+        error_dialog::shown_details(host.app()).is_none(),
+        "Escape dismisses the prior error dialog"
+    );
+}
+
+fn assert_terminal_error(host: &mut Offscreen, expected_message: &str, context: &str) {
+    let (icon, tone, title, _, message) = error_dialog::shown_details(host.app())
+        .unwrap_or_else(|| panic!("{context}: error dialog"));
+    assert_eq!(icon, IconName::Close, "{context}");
+    assert_eq!(tone, Tone::Danger, "{context}");
+    assert_eq!(title, "Unable to open terminal", "{context}");
+    assert_eq!(message, expected_message, "{context}");
+    dismiss_error_dialog(host);
+}
+
+fn open_virtual_and_list(host: &mut Offscreen, uri: &str, expected_entries: usize) {
+    let target = Location::uri(uri);
+    host.app().open(target.clone());
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().browser().location_at(0).as_ref() == Some(&target)
+                && h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total == expected_entries)
+        }),
+        "{uri} listed"
+    );
+    while host.turn() {}
+}
+
 #[test]
 fn missing_emulator_and_unsupported_places_report_terminal_errors() {
     let empty_dir = tempfile::tempdir().expect("empty PATH dir");
@@ -360,34 +406,88 @@ fn missing_emulator_and_unsupported_places_report_terminal_errors() {
             assert_eq!(tone, Tone::Danger);
             assert_eq!(title, "Unable to open terminal");
             assert!(detail.contains("No terminal emulator"), "{detail}");
+            dismiss_error_dialog(&mut host);
 
-            send_key(
-                &mut host,
-                KeyEvent {
-                    key: Key::Escape,
-                    mods: Mods::default(),
-                },
-            );
+            for (uri, expected_message) in [
+                ("trash:///", "Terminal cannot be opened in Trash"),
+                ("trash:///folder", "Terminal cannot be opened in Trash"),
+                ("recent:///", "This location is not a local folder"),
+                (
+                    "sftp://example.com/work",
+                    "This location is not a local folder",
+                ),
+                ("smb://server/share", "This location is not a local folder"),
+            ] {
+                host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                    commands::run(app, "terminal", On::Place(Location::uri(uri)), tx);
+                });
+                while host.turn() {}
+                assert_terminal_error(&mut host, expected_message, uri);
+            }
+        },
+    );
+}
+
+#[test]
+fn ctrl_alt_t_in_trash_and_virtual_locations_reports_expected_errors() {
+    let source = RemoteFileSource::new();
+    let trashed_folder = remote_directory_entry("trash:///folder", "old-project");
+    for uri in [
+        "trash:///",
+        "trash:///folder",
+        "recent:///",
+        "sftp://example.com/work",
+    ] {
+        source.mark_mounted(uri);
+    }
+    source.set_listing("trash:///", vec![trashed_folder]);
+    source.set_listing("trash:///folder", Vec::new());
+    source.set_listing("recent:///", Vec::new());
+    source.set_listing("sftp://example.com/work", Vec::new());
+    let file_source = source.clone();
+
+    hosted_with_source(
+        MODULE,
+        "ctrl_alt_t_in_trash_and_virtual_locations_reports_expected_errors",
+        move || Rc::new(file_source),
+        |mut host| {
+            // Trash with a trashed directory selected targets the trashed folder itself.
+            open_virtual_and_list(&mut host, "trash:///", 1);
+            host.app().browser().select(0, 0);
             while host.turn() {}
-            assert!(
-                error_dialog::shown_details(host.app()).is_none(),
-                "Escape dismisses the prior error dialog"
+            press_ctrl_alt_t(&mut host);
+            assert_terminal_error(
+                &mut host,
+                "Terminal cannot be opened in Trash",
+                "Ctrl+Alt+T on selected trashed folder",
             );
 
-            host.runtime().update(|app: &mut App, tx: &mut Tx| {
-                commands::run(
-                    app,
-                    "terminal",
-                    On::Place(Location::uri("sftp://example.com/work")),
-                    tx,
-                );
+            // Clearing selection in Trash targets trash:/// itself.
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                app.columns.clear_selection();
+                shell::publish(app);
             });
             while host.turn() {}
-            let (icon, _, title, _, message) =
-                error_dialog::shown_details(host.app()).expect("place error");
-            assert_eq!(icon, IconName::Close);
-            assert_eq!(title, "Unable to open terminal");
-            assert_eq!(message, "This location is not a local folder");
+            press_ctrl_alt_t(&mut host);
+            assert_terminal_error(
+                &mut host,
+                "Terminal cannot be opened in Trash",
+                "Ctrl+Alt+T on trash:///",
+            );
+
+            // Navigating inside a trashed folder and other virtual locations.
+            for (uri, expected_message) in [
+                ("trash:///folder", "Terminal cannot be opened in Trash"),
+                ("recent:///", "This location is not a local folder"),
+                (
+                    "sftp://example.com/work",
+                    "This location is not a local folder",
+                ),
+            ] {
+                open_virtual_and_list(&mut host, uri, 0);
+                press_ctrl_alt_t(&mut host);
+                assert_terminal_error(&mut host, expected_message, uri);
+            }
         },
     );
 }
