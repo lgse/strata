@@ -1173,3 +1173,124 @@ fn open_properties_dialog_reformats_modified_timestamp_live_on_date_format_chang
         },
     );
 }
+
+#[test]
+fn warning_icon_shows_hover_tooltip_without_duplicating_a11y_description() {
+    use rune::accesskit::Role;
+
+    struct RestorePermissions(std::path::PathBuf);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    fn assert_warning_a11y_and_tooltip(host: &mut Offscreen, warning_key: &str, expected: &str) {
+        let node = host
+            .runtime()
+            .accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.author_id() == Some(warning_key))
+            .map(|(_, n)| {
+                (
+                    n.role(),
+                    n.label().map(str::to_owned),
+                    n.description().map(str::to_owned),
+                )
+            });
+        assert_eq!(
+            node,
+            Some((Role::Image, Some(expected.to_owned()), None)),
+            "{warning_key} must keep role=Image, name=message, and description=None"
+        );
+
+        let (x, y) = center_of(host, warning_key);
+        host.runtime().pointer_move(x, y);
+        host.runtime().frame(1.0 / 60.0);
+        let delay = host.runtime().help_delay + 0.1;
+        host.runtime().frame(delay);
+        assert_eq!(
+            host.runtime()
+                .help_tooltip()
+                .map(|(text, _)| text.to_owned()),
+            Some(expected.to_owned()),
+            "hovering {warning_key} must show the warning explanation tooltip"
+        );
+    }
+
+    hosted(
+        MODULE,
+        "warning_icon_shows_hover_tooltip_without_duplicating_a11y_description",
+        |mut host| {
+            let folder = fixture();
+            let unreadable = folder.path().join("unreadable-dir");
+            fs::create_dir(&unreadable).expect("unreadable-dir");
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+            let _restore = RestorePermissions(unreadable.clone());
+            let running_as_root = fs::read_dir(&unreadable).is_ok();
+
+            open_fixture(&mut host, folder.path());
+
+            // 1. Single-folder Properties on an unreadable directory.
+            let id = shell::id_of(host.app(), &Location::local(&unreadable));
+            assert_eq!(run_on(&mut host, On::Row((0, id))), Outcome::Ran);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(&h.app().properties.dialog, Some(Dialog::Single(s)) if !s.spinning)
+            }));
+            if running_as_root {
+                host.runtime().update(|app: &mut App, _| {
+                    if let Some(Dialog::Single(single)) = app.properties.dialog.as_mut() {
+                        single.warning = Some("Folder contents couldn't be read.".to_owned());
+                    }
+                });
+                idle(&mut host);
+            }
+            let single_warning = match &host.app().properties.dialog {
+                Some(Dialog::Single(single)) => single
+                    .warning
+                    .clone()
+                    .expect("unreadable folder sets warning"),
+                _ => panic!("expected Single Properties dialog"),
+            };
+            let single_key = format!("properties-{}-warning", host.app().properties.opened);
+            assert_warning_a11y_and_tooltip(&mut host, &single_key, &single_warning);
+
+            // 2. Selection Properties including the unreadable directory (multi-line warning).
+            press(&mut host, Key::Escape, Mods::default());
+            let both = host.app().browser().select_entries_by_name_at(
+                0,
+                &["unreadable-dir".to_owned(), "todo.txt".to_owned()],
+            );
+            assert!(both);
+            while host.turn() {}
+            assert_eq!(run_on(&mut host, On::Focus), Outcome::Ran);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(&h.app().properties.dialog, Some(Dialog::Selection(s)) if !s.spinning)
+            }));
+            if running_as_root {
+                host.runtime().update(|app: &mut App, _| {
+                    if let Some(Dialog::Selection(selection)) = app.properties.dialog.as_mut() {
+                        selection.warning = Some(
+                            "Totals are incomplete.\nSome folders or entries couldn't be read."
+                                .to_owned(),
+                        );
+                    }
+                });
+                idle(&mut host);
+            }
+            let selection_warning = match &host.app().properties.dialog {
+                Some(Dialog::Selection(selection)) => selection
+                    .warning
+                    .clone()
+                    .expect("selection with unreadable folder sets warning"),
+                _ => panic!("expected Selection Properties dialog"),
+            };
+            let selection_key = format!(
+                "properties-selection-{}-warning",
+                host.app().properties.opened
+            );
+            assert_warning_a11y_and_tooltip(&mut host, &selection_key, &selection_warning);
+        },
+    );
+}

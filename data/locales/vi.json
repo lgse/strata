@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Hãy đợi định dạng xong trước khi đóng cửa sổ này. Không rút ổ đĩa.",
   "unknown device": "thiết bị không xác định",
   "unknown size": "không rõ dung lượng",
-  "Discard": "Loại bỏ"
+  "Discard": "Loại bỏ",
+  "Sorted ascending": "Đã sắp xếp tăng dần",
+  "Sorted descending": "Đã sắp xếp giảm dần"
 }

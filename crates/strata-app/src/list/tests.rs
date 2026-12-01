@@ -195,6 +195,79 @@ fn tab_carries_a_rename_over_a_group_boundary_in_the_order_shown() {
     });
 }
 
+#[test]
+fn column_sort_headers_expose_sort_direction_description_in_list_view() {
+    use rune::accesskit::SortDirection;
+
+    let name = "column_sort_headers_expose_sort_direction_description_in_list_view";
+    hosted_with(
+        MODULE,
+        "list",
+        "sort_key = \"name\"\nsort_direction = \"ascending\"\n".to_owned(),
+        name,
+        |mut host| {
+            let folder = mixed();
+            open(&mut host, LIST, folder.path());
+            settle(&mut host);
+
+            let header_state = |host: &mut Offscreen, key: &str| {
+                host.runtime()
+                    .accessibility_tree()
+                    .nodes
+                    .into_iter()
+                    .find(|(_, n)| n.author_id() == Some(key))
+                    .map(|(_, n)| (n.description().map(str::to_owned), n.sort_direction()))
+            };
+
+            let click_header = |host: &mut Offscreen, key: &str| {
+                let rect = host
+                    .elements()
+                    .into_iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                    .expect("mounted header")
+                    .visible;
+                let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+                host.runtime().pointer_move(x, y);
+                host.runtime().pointer_down(x, y);
+                host.turn();
+                host.runtime().pointer_up(x, y);
+                settle(host);
+            };
+
+            // Initial Name ascending sort exposes both AccessKit sort_direction and localized description.
+            assert_eq!(
+                header_state(&mut host, "head-name"),
+                Some((
+                    Some("Sorted ascending".to_owned()),
+                    Some(SortDirection::Ascending)
+                ))
+            );
+            assert_eq!(header_state(&mut host, "head-size"), Some((None, None)));
+
+            // Clicking Name toggles to descending.
+            click_header(&mut host, "head-name");
+            assert_eq!(
+                header_state(&mut host, "head-name"),
+                Some((
+                    Some("Sorted descending".to_owned()),
+                    Some(SortDirection::Descending)
+                ))
+            );
+
+            // Clicking Size moves the active sort description to Size and clears Name.
+            click_header(&mut host, "head-size");
+            assert_eq!(header_state(&mut host, "head-name"), Some((None, None)));
+            assert_eq!(
+                header_state(&mut host, "head-size"),
+                Some((
+                    Some("Sorted ascending".to_owned()),
+                    Some(SortDirection::Ascending)
+                ))
+            );
+        },
+    );
+}
+
 mod menu;
 mod refresh;
 mod saved;

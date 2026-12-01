@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "フォーマットが完了するまでこのウィンドウを閉じないでください。ドライブを取り外さないでください。",
   "unknown device": "不明なデバイス",
   "unknown size": "サイズ不明",
-  "Discard": "破棄"
+  "Discard": "破棄",
+  "Sorted ascending": "昇順で並べ替え済み",
+  "Sorted descending": "降順で並べ替え済み"
 }

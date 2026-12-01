@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Attendez la fin du formatage avant de fermer cette fenêtre. Ne débranchez pas le lecteur.",
   "unknown device": "périphérique inconnu",
   "unknown size": "taille inconnue",
-  "Discard": "Abandonner"
+  "Discard": "Abandonner",
+  "Sorted ascending": "Trié par ordre croissant",
+  "Sorted descending": "Trié par ordre décroissant"
 }

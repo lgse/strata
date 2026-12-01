@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Wait until formatting finishes before closing this window. Do not unplug the drive.",
   "unknown device": "unknown device",
   "unknown size": "unknown size",
-  "Discard": "Discard"
+  "Discard": "Discard",
+  "Sorted ascending": "Sorted ascending",
+  "Sorted descending": "Sorted descending"
 }

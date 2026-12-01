@@ -87,6 +87,8 @@ pub(super) fn menu_labels() -> ListTableLabels {
     labels.heading = tr("COLUMNS");
     labels.fixed = Some(tr("The Name column cannot be hidden"));
     labels.reset = tr("Reset to default columns");
+    labels.sorted_ascending = tr("Sorted ascending");
+    labels.sorted_descending = tr("Sorted descending");
     labels
 }
 

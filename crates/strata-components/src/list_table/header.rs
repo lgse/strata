@@ -136,6 +136,15 @@ fn heading<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>, s: &S, p
         .border_sides([0.0, 1.0, 0.0, 0.0], kit.c.border_muted)
         .child(heading_content(column, look, sorted))
         .on_drag(reorder(shared, resolved, id.clone()));
+    if let Some(dir) = sorted {
+        let description = match dir {
+            SortDir::Ascending => &shared.labels.sorted_ascending,
+            SortDir::Descending => &shared.labels.sorted_descending,
+        };
+        if !description.is_empty() {
+            h = h.description(description.clone());
+        }
+    }
     h = h.cursor(match drag {
         Some(_) => Cursor::Grabbing,
         None if column.sortable => Cursor::Pointer,
