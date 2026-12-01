@@ -114,6 +114,8 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::Help => i::STRATA_KIT_CIRCLE_QUESTION_MARK,
         IconName::Clipboard => i::STRATA_KIT_CLIPBOARD,
         IconName::Settings => i::STRATA_SETTINGS,
+        IconName::Sliders => i::STRATA_SLIDERS_HORIZONTAL,
+        IconName::Stethoscope => i::STRATA_STETHOSCOPE,
         IconName::Globe => i::STRATA_GLOBE,
         IconName::Code => i::STRATA_CODE_XML,
         IconName::Bug => i::STRATA_BUG,

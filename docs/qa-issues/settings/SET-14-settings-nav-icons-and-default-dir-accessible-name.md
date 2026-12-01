@@ -1,7 +1,7 @@
 ---
 id: SET-14
 title: "Settings navigation icons and Default directory button accessible name diverge from `main`"
-status: open
+status: fixed
 severity: P3
 area: settings
 source_pass: pass1
@@ -67,3 +67,9 @@ Five of the eight Settings sidebar navigation entries use different icons from `
 1. Register `Sliders`, `Blocks`, and `Stethoscope` (using `strata-stethoscope.svg` and bundled Lucide assets) in `crates/strata-kit/src/icons.rs` (`IconName`), and update `NAVIGATION` in `crates/strata-app/src/settings_dialog/mod.rs:96-161` to use `Sliders`, `Palette`, `Play`, `Keyboard`, `Blocks`, `Downloads`, `Stethoscope`, and `Info`.
 2. In `crates/strata-app/src/settings_dialog/general_more.rs:345-349`, set `.label(tr("Default directory"))` on the chooser button and place `default_dir_label` (or `"Select default directory — <path>"`) in `.description(...)`.
 3. Add a unit/a11y test checking the accessible name of `settings-default-dir-choose` and uniqueness of all 8 `NAVIGATION` icons.
+
+## Resolution
+
+- Registered `IconName::Sliders` (`strata-sliders-horizontal`) and `IconName::Stethoscope` (`strata-stethoscope`) in `crates/strata-kit/src/icons.rs` and `crates/strata-kit/src/icons/lucide/semantic.rs` (alongside the already-registered `IconName::Blocks` and `IconName::Palette`), and updated `NAVIGATION` in `crates/strata-app/src/settings_dialog/mod.rs` to match `main`: `Sliders`, `Palette`, `Play`, `Keyboard`, `Blocks`, `Downloads`, `Stethoscope`, and `Info`.
+- Updated `button#settings-default-dir-choose` in `crates/strata-app/src/settings_dialog/general_more.rs` to expose accessible name `tr("Default directory")` and accessible description `default_dir_label` while preserving the visible button label and keeping tooltips off the labelled button.
+- Added unit tests in `crates/strata-kit/src/icons/tests.rs`, `crates/strata-app/src/settings_dialog/tests.rs`, and `crates/strata-app/src/settings_dialog/general_more/tests.rs` covering icon resolution, wide/compact rail icon rendering, and Default directory button accessible name/description/visible label behavior.

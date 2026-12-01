@@ -242,6 +242,10 @@ icon_names! {
     Clipboard = "clipboard" => line!(r#"<rect x="3.5" y="3" width="9" height="11" rx="1"/><path d="M6 3V2h4v1"/><path d="M6 7h4M6 9.5h4"/>"#),
     /// Settings.
     Settings = "settings" => line!(r#"<circle cx="8" cy="8" r="2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>"#),
+    /// General settings sliders.
+    Sliders = "sliders" => line!(r#"<path d="M2.5 4h5M10.5 4h3M2.5 8h2.5M8 8h5.5M2.5 12h6.5M12 12h1.5M9 2.5v3M6.5 6.5v3M10.5 10.5v3"/>"#),
+    /// Diagnostics and troubleshooting.
+    Stethoscope = "stethoscope" => line!(r#"<path d="M4.5 2.5v3.5a3 3 0 0 0 6 0V2.5M7.5 9v1.5a3 3 0 0 0 6 0V8.5"/><circle cx="13.5" cy="7.5" r="1"/>"#),
     /// Website or web link.
     Globe = "globe" => line!(r#"<circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.5" ry="5.5"/><path d="M2.5 8h11"/>"#),
     /// Source code repository.

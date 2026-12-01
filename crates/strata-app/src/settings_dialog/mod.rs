@@ -109,7 +109,7 @@ const NAVIGATION: [NavEntry; 8] = [
         label: "General",
         subtitle: "Browsing, search, files",
         accessible: "General",
-        icon: IconName::Settings,
+        icon: IconName::Sliders,
     },
     NavEntry {
         id: PageId::Appearance,
@@ -117,7 +117,7 @@ const NAVIGATION: [NavEntry; 8] = [
         label: "Appearance",
         subtitle: "Theme, text, motion",
         accessible: "Appearance settings",
-        icon: IconName::Eye,
+        icon: IconName::Palette,
     },
     NavEntry {
         id: PageId::Actions,
@@ -141,7 +141,7 @@ const NAVIGATION: [NavEntry; 8] = [
         label: "Integrations",
         subtitle: "Apps and services",
         accessible: "Integrations",
-        icon: IconName::Properties,
+        icon: IconName::Blocks,
     },
     NavEntry {
         id: PageId::Updates,
@@ -157,7 +157,7 @@ const NAVIGATION: [NavEntry; 8] = [
         label: "Diagnostics",
         subtitle: "Troubleshooting",
         accessible: "Diagnostics",
-        icon: IconName::Info,
+        icon: IconName::Stethoscope,
     },
     NavEntry {
         id: PageId::About,
@@ -165,7 +165,7 @@ const NAVIGATION: [NavEntry; 8] = [
         label: "About",
         subtitle: "Version and links",
         accessible: "About",
-        icon: IconName::Help,
+        icon: IconName::Info,
     },
 ];
 

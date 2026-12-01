@@ -277,6 +277,38 @@ fn custom_action_semantic_icons_resolve_and_take_theme_tint() {
     }
 }
 
+#[test]
+fn settings_navigation_icons_resolve_distinctly_and_take_theme_tint() {
+    let expected = [
+        (IconName::Sliders, "strata-sliders-horizontal"),
+        (IconName::Palette, "strata-palette"),
+        (IconName::Play, "strata-play"),
+        (IconName::Keyboard, "strata-keyboard"),
+        (IconName::Blocks, "strata-blocks"),
+        (IconName::Downloads, "strata-download"),
+        (IconName::Stethoscope, "strata-stethoscope"),
+        (IconName::Info, "strata-info"),
+    ];
+    let mut seen_names = BTreeSet::new();
+    let mut seen_bodies = BTreeSet::new();
+    for (name, asset) in expected {
+        let icon = (lucide::SET.icon)(name);
+        assert_eq!(icon.name, asset);
+        assert!(
+            seen_names.insert(icon.name),
+            "settings nav icon {asset} must be unique"
+        );
+        assert!(
+            seen_bodies.insert(icon.body),
+            "settings nav icon {asset} must have a distinct SVG body"
+        );
+        assert!(
+            icon.body.contains("currentColor") && !names_its_colours(icon),
+            "{asset} must tint via currentColor"
+        );
+    }
+}
+
 fn lower_band_mass(icon: &Icon) -> (u32, u32) {
     const PX: u32 = 24;
     let size = PX as usize;
