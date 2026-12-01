@@ -78,22 +78,46 @@ fn without_a_valid_gnome_payload_the_uri_list_and_the_kde_flag_decide() {
         Some(&b"CUT\nfile:///x"[..]),
         Some(b"move\nfile:///x"),
         Some(b"cut"),
+        Some(b"copy\nnot a valid uri"),
+        Some(b"cut\n/plain/path\n://missing\nfile:"),
     ] {
         assert_eq!(
-            Files::decode(gnome, Some(b"file:///a\r\n"), Some(b"1")),
-            Some(Files::new(["file:///a"], true)),
+            Files::decode(gnome, Some(b"file:///tmp/example.txt\r\n"), Some(b"1")),
+            Some(Files::new(["file:///tmp/example.txt"], true)),
             "{gnome:?}"
         );
         assert_eq!(
-            Files::decode(gnome, Some(b"file:///a\r\n"), Some(b"0")),
-            Some(Files::new(["file:///a"], false))
+            Files::decode(gnome, Some(b"file:///tmp/example.txt\r\n"), Some(b"0")),
+            Some(Files::new(["file:///tmp/example.txt"], false))
         );
         assert_eq!(
-            Files::decode(gnome, Some(b"file:///a\r\n"), None),
-            Some(Files::new(["file:///a"], false)),
+            Files::decode(gnome, Some(b"file:///tmp/example.txt\r\n"), None),
+            Some(Files::new(["file:///tmp/example.txt"], false)),
             "no KDE flag is a copy"
         );
     }
+}
+
+#[test]
+fn malformed_gnome_lines_keep_valid_uris_when_mixed() {
+    let gnome =
+        b"copy\nnot a valid uri\nfile:///tmp/a.txt\nsftp://host/b\ntrash:///c\nsmb://host/share/d";
+    assert_eq!(
+        Files::decode(
+            Some(gnome),
+            Some(b"file:///tmp/fallback.txt\r\n"),
+            Some(b"1")
+        ),
+        Some(Files::new(
+            [
+                "file:///tmp/a.txt",
+                "sftp://host/b",
+                "trash:///c",
+                "smb://host/share/d",
+            ],
+            false,
+        ))
+    );
 }
 
 #[test]
@@ -125,6 +149,14 @@ fn nothing_that_names_a_file_is_no_file_list() {
     assert_eq!(Files::decode(None, None, Some(b"1")), None);
     assert_eq!(
         Files::decode(Some(b"copy"), Some(b"# a comment\r\n"), None),
+        None
+    );
+    assert_eq!(
+        Files::decode(
+            Some(b"copy\nnot a valid uri"),
+            Some(b"# a comment\r\nstill not a uri\r\n"),
+            Some(b"1"),
+        ),
         None
     );
 }
