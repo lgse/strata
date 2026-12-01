@@ -349,6 +349,7 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                 ("photo.png", b"p".as_slice()),
                 ("photo.jpg", b"j"),
                 ("bundle.zip", EMPTY_ZIP),
+                ("helper.skill", EMPTY_ZIP),
             ] {
                 std::fs::write(folder.path().join(f), b).unwrap();
             }
@@ -364,15 +365,7 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                 );
                 let (mut h, chosen) = spawn_chooser(ui, "list", "", req, None);
                 focus_name_field(&mut h);
-                h.runtime().update(|a, _| {
-                    a.chooser
-                        .active
-                        .as_mut()
-                        .unwrap()
-                        .name
-                        .replace_text("new-report.md")
-                });
-                idle(&mut h);
+                set_name(&mut h, "new-report.md", false);
                 search_and_wait(&mut h, "report-archive");
                 let enter = h
                     .app()
@@ -449,20 +442,14 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                     initial_selection: "a".into(),
                 }];
                 let (mut h, chosen) = spawn_chooser(ui, "list", "", req, None);
-                click_node_by_key(&mut h, "chooser-filter-trigger");
-                click_node_by_key(&mut h, "option1");
+                pick_filter(&mut h, "option1");
                 assert!(h.run_until(PATIENCE, |h| {
                     let n = crate::test_support::view::drawn(h);
                     n.iter().any(|x| x == "photo.jpg") && !n.iter().any(|x| x == "photo.png")
                 }));
                 click_node_by_key(&mut h, "chooser-choice-0-fmt-trigger");
                 click_node_by_key(&mut h, "option1");
-                h.runtime().update(|a, _| {
-                    let c = a.chooser.active.as_mut().unwrap();
-                    c.name.replace_text("photo.jpg");
-                    c.filename_edited = true;
-                });
-                idle(&mut h);
+                set_name(&mut h, "photo.jpg", true);
                 assert_eq!(
                     accept_uris(&mut h, &chosen),
                     [local_uri(&folder.path().join("photo.jpg")).unwrap()]
@@ -475,7 +462,7 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                 );
             }
 
-            // 4. Columns chooser: Space previews archive, Escape closes preview, Enter accepts archive.
+            // 4. Columns chooser: Ctrl+\ ignored, Space previews archive, Enter accepts .zip & auto-previewed .skill.
             {
                 let (mut h, chosen) = spawn_chooser(
                     ui,
@@ -483,6 +470,15 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                     "single_click_previews = false\n",
                     open_req(folder.path(), false, false),
                     None,
+                );
+                assert!(!crate::shell::preferences(h.app()).arrow_navigation_scoped);
+                press(&mut h, Key::Text("\\".into()), ctrl());
+                assert!(!crate::shell::preferences(h.app()).arrow_navigation_scoped);
+                let cfg = strata_core::storage::config_directory().join("settings.toml");
+                assert!(
+                    !std::fs::read_to_string(cfg)
+                        .unwrap_or_default()
+                        .contains("arrow_navigation_scoped = true")
                 );
                 let arc = folder.path().join("bundle.zip");
                 focus_entry_in_view(&mut h, &arc);
@@ -495,6 +491,20 @@ fn global_search_duplicate_labels_outside_wheel_and_archive_enter() {
                 assert!(crate::preview::current_entry(h.app()).is_none());
                 key(&mut h, Key::Enter);
                 assert_eq!(finish_uris(&mut h, &chosen), [local_uri(&arc).unwrap()]);
+                assert!(!crate::preview::owns_focus(h.app()));
+            }
+            {
+                let (mut h, chosen) = spawn_chooser(
+                    ui,
+                    "columns",
+                    "single_click_previews = true\n",
+                    open_req(folder.path(), false, false),
+                    None,
+                );
+                let skill = folder.path().join("helper.skill");
+                focus_entry_in_view(&mut h, &skill);
+                key(&mut h, Key::Enter);
+                assert_eq!(finish_uris(&mut h, &chosen), [local_uri(&skill).unwrap()]);
                 assert!(!crate::preview::owns_focus(h.app()));
             }
 
@@ -728,14 +738,39 @@ fn escape_order_image_job_cancellation_and_structural_aliases() {
                 focus_name_field(&mut h);
                 set_name(&mut h, "", false);
                 type_text(&mut h, "oj");
-                assert_eq!(active(&h).name.text, "oj");
-                press(&mut h, Key::Escape, ctrl());
-                assert!(chosen.borrow().is_none());
+                assert!(active(&h).name.text == "oj" && chosen.borrow().is_none());
+
+                h.runtime().update(|a, tx| {
+                    a.chooser.active.as_mut().unwrap().name.focused = false;
+                    tx.focus(crate::shell::view_focus(a).unwrap().to_owned(), true);
+                });
+                idle(&mut h);
+                key(&mut h, Key::Home);
+                let cur = |h: &Offscreen| h.app().browser().focused_entry().map(|e| e.display_name);
+                let first = cur(&h);
+                press(&mut h, Key::Command('j'), ctrl());
+                assert_ne!(cur(&h), first);
 
                 click_node_by_key(&mut h, "chooser-filter-trigger");
+                assert!(active(&h).filter_open);
+                let before_opt = h.runtime().presented_focus_key().map(str::to_owned);
                 press(&mut h, Key::Command('j'), ctrl());
+                press(&mut h, Key::Command('j'), ctrl());
+                assert_ne!(
+                    h.runtime().presented_focus_key().map(str::to_owned),
+                    before_opt
+                );
                 press(&mut h, Key::Command('['), ctrl());
-                assert!(!active(&h).filter_open);
+                assert!(!active(&h).filter_open && chosen.borrow().is_none());
+
+                focus_name_field(&mut h);
+                press(&mut h, Key::Escape, ctrl());
+                assert!(chosen.borrow().is_none());
+                press(&mut h, Key::Command('['), ctrl());
+                assert!(matches!(
+                    chosen.borrow().as_ref(),
+                    Some(Err(PortalError::Cancelled(_)))
+                ));
             }
         },
     );

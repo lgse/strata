@@ -444,15 +444,35 @@ fn preview_i_search_hit_paging_and_tab_round_trip_across_views() {
 
                 h.app().browser().select(0, 0);
                 while h.turn() {}
-                key(&mut h, Key::PageDown);
-                assert!(
-                    h.app()
-                        .browser()
-                        .focused_item()
-                        .is_some_and(|(_, p, _)| p > 0)
-                );
-                key(&mut h, Key::PageUp);
-                assert_eq!(h.app().browser().focused_item().map(|(_, p, _)| p), Some(0));
+                let sb_exp = shell::preferences(h.app()).sidebar_expanded;
+                for (dn, up) in [
+                    (
+                        (Key::PageDown, Mods::default()),
+                        (Key::PageUp, Mods::default()),
+                    ),
+                    (
+                        (Key::Command('f'), mods(true, false)),
+                        (Key::Command('b'), mods(true, false)),
+                    ),
+                ] {
+                    tap(&mut h, dn.0, dn.1);
+                    assert!(
+                        h.app()
+                            .browser()
+                            .focused_item()
+                            .is_some_and(|(_, p, _)| p > 0)
+                    );
+                    assert!(crate::filter::tenxer_mark(h.app()).is_none());
+                    tap(&mut h, up.0, up.1);
+                    assert_eq!(h.app().browser().focused_item().map(|(_, p, _)| p), Some(0));
+                    assert_eq!(
+                        (
+                            h.app().sidebar.step(),
+                            shell::preferences(h.app()).sidebar_expanded
+                        ),
+                        (sb0, sb_exp)
+                    );
+                }
                 tap(&mut h, Key::Command('r'), mods(true, false));
                 assert_eq!(h.app().browser().selected_positions(0).len(), 24);
             }

@@ -162,6 +162,7 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
     );
 
     // 4. Panel keys & footer note follow rebinds and unbinds.
+    let ck = Chord::new;
     {
         let _g = use_keymap(Keymap::defaults().with(
             Map::Default,
@@ -169,22 +170,23 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
             vec![Binding::ctrl(Key::g)],
         ));
         let keys = panel_keys(false);
-        assert_eq!(keys.toggle, [Chord::new(ChordKey::Function(1))]);
+        assert_eq!(keys.toggle, [ck(ChordKey::Function(1))]);
         assert_eq!(
             keys.categories,
-            [Chord::new(ChordKey::Char('g')).with(ChordMod::Ctrl)]
+            [ck(ChordKey::Char('g')).with(ChordMod::Ctrl)]
         );
         assert_eq!(
             chord(REFERENCE.bindings_in(Map::Default)[0]),
-            Some(Chord::new(ChordKey::Function(1)))
+            Some(ck(ChordKey::Function(1)))
         );
     }
+    let ch = |c| ck(ChordKey::Char(c));
     for (km, expected) in [
         (
             Keymap::defaults(),
             vec![
-                Chord::new(ChordKey::Function(1)),
-                Chord::new(ChordKey::Char('~')),
+                ck(ChordKey::Function(1)),
+                ch('~'),
                 strata_components::footer::reference::tilde(),
             ],
         ),
@@ -194,55 +196,48 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
         ),
         (
             Keymap::defaults().with(Map::Tenxer, REFERENCE, vec![Binding::ctrl_shift(Key::h)]),
-            vec![
-                Chord::new(ChordKey::Char('h'))
-                    .with(ChordMod::Ctrl)
-                    .with(ChordMod::Shift),
-            ],
+            vec![ch('h').with(ChordMod::Ctrl).with(ChordMod::Shift)],
         ),
     ] {
         let _g = use_keymap(km);
         assert_eq!(panel_keys(true).toggle, expected);
     }
     let tail = ["j / k / ↑ / ↓ move", "Tab cycle", "Escape close"];
-    for (km, expected) in [
+    let cleared = [
+        REFERENCE_CATEGORIES,
+        REFERENCE_SEARCH,
+        REFERENCE_LIST,
+        UP,
+        DOWN,
+        FOCUS_NEXT,
+        ESCAPE,
+    ]
+    .into_iter()
+    .fold(Keymap::defaults(), |k, c| k.with(Map::Default, c, vec![]));
+    let rebound = Keymap::defaults()
+        .with(
+            Map::Default,
+            REFERENCE_CATEGORIES,
+            vec![Binding::ctrl(Key::g)],
+        )
+        .with(Map::Default, REFERENCE_SEARCH, vec![])
+        .with(Map::Default, REFERENCE_LIST, vec![]);
+    for (km, head) in [
         (
             Keymap::defaults(),
-            [
-                vec!["Ctrl+B categories", "Ctrl+F search", "Ctrl+L list"],
-                tail.to_vec(),
-            ]
-            .concat(),
+            &["Ctrl+B categories", "Ctrl+F search", "Ctrl+L list"][..],
         ),
-        (
-            Keymap::defaults()
-                .with(
-                    Map::Default,
-                    REFERENCE_CATEGORIES,
-                    vec![Binding::ctrl(Key::g)],
-                )
-                .with(Map::Default, REFERENCE_SEARCH, vec![])
-                .with(Map::Default, REFERENCE_LIST, vec![]),
-            [vec!["Ctrl+G categories"], tail.to_vec()].concat(),
-        ),
-        (
-            [
-                REFERENCE_CATEGORIES,
-                REFERENCE_SEARCH,
-                REFERENCE_LIST,
-                UP,
-                DOWN,
-                FOCUS_NEXT,
-                ESCAPE,
-            ]
-            .into_iter()
-            .fold(Keymap::defaults(), |k, c| k.with(Map::Default, c, vec![])),
-            vec![],
-        ),
+        (rebound, &["Ctrl+G categories"][..]),
+        (cleared, &[][..]),
     ] {
         let _g = use_keymap(km);
         let note = labels().note;
-        assert_eq!(note, expected);
+        let want: Vec<&str> = if head.is_empty() {
+            vec![]
+        } else {
+            [head, &tail].concat()
+        };
+        assert_eq!(note, want);
         assert!(note.iter().all(|h| !h.starts_with(' ')));
     }
 }
