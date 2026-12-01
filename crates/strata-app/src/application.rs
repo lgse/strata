@@ -81,6 +81,7 @@ pub(crate) fn take_asked() -> Vec<Asked> {
 }
 
 /// [`take_asked`], for a host whose windows take no activation token.
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn take() -> Vec<Opening> {
     take_asked()
         .into_iter()
@@ -88,15 +89,12 @@ pub(crate) fn take() -> Vec<Opening> {
         .collect()
 }
 
-pub(crate) fn queue_first(openings: impl IntoIterator<Item = Opening>) {
-    let openings: Vec<Opening> = openings.into_iter().collect();
+pub(crate) fn queue_first(asked: impl IntoIterator<Item = Asked>) {
+    let asked: Vec<Asked> = asked.into_iter().collect();
     QUEUED.with(|queued| {
         let mut queued = queued.borrow_mut();
-        for opening in openings.into_iter().rev() {
-            queued.push_front(Asked {
-                opening,
-                token: None,
-            });
+        for item in asked.into_iter().rev() {
+            queued.push_front(item);
         }
     });
 }
@@ -119,8 +117,8 @@ fn queue_with(openings: impl IntoIterator<Item = Opening>, token: Option<&str>) 
 }
 
 #[cfg(test)]
-fn queue(openings: impl IntoIterator<Item = Opening>) {
-    queue_with(openings, None);
+pub(crate) fn queue_event(event: Event) {
+    heard(event);
 }
 
 fn heard(event: Event) {
