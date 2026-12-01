@@ -1,13 +1,14 @@
 diff --git a/crates/strata-app/src/menus.rs b/crates/strata-app/src/menus.rs
-index 623d0b165..b875af735 100644
 --- a/crates/strata-app/src/menus.rs
 +++ b/crates/strata-app/src/menus.rs
-@@ -588,7 +588,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
-         .section(open)
+@@ -1106,9 +1106,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
          .section(Section::default())
          .section(section(
--            &[(CUT, true), (COPY, true), (DUPLICATE, true), (RENAME, true)],
-+            &[(COPY, true), (CUT, true), (DUPLICATE, true), (RENAME, true)],
+             &[
+-                (CUT, removable),
+                 (COPY, true),
++                (CUT, removable),
+                 (DUPLICATE, true),
+                 (RENAME, !in_trash && !paths::is_trash(&entry.location)),
+             ],
              typing,
-         ))
-         .section(section(&[(MOVE_TO, true), (COPY_TO, true)], typing))

@@ -1,12 +1,10 @@
 diff --git a/crates/strata-app/src/filter/descent.rs b/crates/strata-app/src/filter/descent.rs
 --- a/crates/strata-app/src/filter/descent.rs
 +++ b/crates/strata-app/src/filter/descent.rs
-@@ -25,7 +25,7 @@ pub(crate) fn slash_over<'a>(before: &'a str, after: &str) -> Option<&'a str> {
-     // The edit keeps at least its first character, whole.
-     let first = now.chars().next().map_or(0, char::len_utf8);
-     let suffix = suffix.min(now.len() - first);
--    (&now[..now.len() - suffix] == "/").then_some(before)
-+    (&now[..now.len() - suffix] == "/").then_some(before).filter(|_| false)
+@@ -44,5 +44,5 @@ pub(crate) fn slash_over<'a>(before: &'a str, after: &str) -> Option<SlashEdit<'
+     (&now[..now.len() - suffix] == "/").then_some(SlashEdit {
+         before,
+         caret: before.len() - suffix,
+-    })
++    }).filter(|_| false)
  }
- 
- pub(super) fn finish(app: &mut App, tx: &mut Tx) {
