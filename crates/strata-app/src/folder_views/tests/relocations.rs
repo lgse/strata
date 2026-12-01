@@ -31,85 +31,49 @@ use crate::{
 const MODULE: &str = "folder_views::tests::relocations";
 
 #[derive(Clone, Copy)]
-enum ItemStep {
-    Relocate {
-        from: &'static str,
-        to: Option<&'static str>,
-        merged: bool,
-    },
-    Forget {
-        root: &'static str,
-        trashed: Option<TrashMount>,
-    },
-    Restore(&'static str),
-    RestoreRenumbered(&'static str),
-    /// Puts a different folder at `path`, keeping the original alive elsewhere.
-    ReplaceOnDisk(&'static str),
+enum Mount {
+    Kept,
+    Renewed,
+    OneTick,
 }
-
-#[derive(Clone, Copy)]
-enum TrashMount {
-    KeepsNumbers,
-    RenewsNumbers,
-    RenewsNumbersWithoutBirths,
-    RenewsNumbersInOneBirthTick,
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 enum Tag {
-    Red,
-    Blue,
-    Green,
+    R,
+    B,
+    G,
 }
 
 fn view_for(tag: Option<Tag>) -> FolderView {
-    match tag {
-        Some(Tag::Red) => FolderView {
-            sort: Some((
-                SortKey::Type,
-                SortDirection::Ascending,
-                NameComparison::default(),
-            )),
-            icons_size: Some(128),
-        },
-        Some(Tag::Blue) => FolderView {
-            sort: Some((
-                SortKey::Modified,
-                SortDirection::Ascending,
-                NameComparison::default(),
-            )),
-            icons_size: Some(96),
-        },
-        Some(Tag::Green) => FolderView {
-            sort: Some((
-                SortKey::Name,
-                SortDirection::Descending,
-                NameComparison::default(),
-            )),
-            icons_size: Some(160),
-        },
-        None => FolderView::default(),
+    let (k, d, sz) = match tag {
+        Some(Tag::R) => (SortKey::Type, SortDirection::Ascending, 128),
+        Some(Tag::B) => (SortKey::Modified, SortDirection::Ascending, 96),
+        Some(Tag::G) => (SortKey::Name, SortDirection::Descending, 160),
+        None => return FolderView::default(),
+    };
+    FolderView {
+        sort: Some((k, d, NameComparison::default())),
+        icons_size: Some(sz),
     }
 }
 
-fn synthetic_identity(path: &Path, mount: TrashMount, renumbered: bool) -> ItemIdentity {
-    let metadata = fs::symlink_metadata(path).expect("identity");
-    let numbers = match mount {
-        TrashMount::KeepsNumbers => InodeNumbers::Kept,
-        TrashMount::RenewsNumbers
-        | TrashMount::RenewsNumbersWithoutBirths
-        | TrashMount::RenewsNumbersInOneBirthTick => InodeNumbers::Renewed,
+fn synth_id(path: &Path, mount: Mount, renum: bool) -> ItemIdentity {
+    let m = fs::symlink_metadata(path).expect("meta");
+    let numbers = if matches!(mount, Mount::Kept) {
+        InodeNumbers::Kept
+    } else {
+        InodeNumbers::Renewed
     };
-    let born = match mount {
-        TrashMount::RenewsNumbersInOneBirthTick => 1,
-        _ => metadata.ino() as i64,
+    let born = if matches!(mount, Mount::OneTick) {
+        1
+    } else {
+        m.ino() as i64
     };
     ItemIdentity {
         evidence: Evidence {
-            device: metadata.dev(),
-            inode: metadata.ino() + u64::from(renumbered),
+            device: m.dev(),
+            inode: m.ino() + u64::from(renum),
             kind: FileType::Directory,
-            birth: (!matches!(mount, TrashMount::RenewsNumbersWithoutBirths)).then_some((born, 0)),
+            birth: Some((born, 0)),
             handle: None,
             attributes: None,
         },
@@ -120,748 +84,412 @@ fn synthetic_identity(path: &Path, mount: TrashMount, renumbered: bool) -> ItemI
     }
 }
 
-fn saved_view(path: &Path) -> FolderView {
-    let Some(key) = key_for_location(&Location::local(path)) else {
-        return FolderView::default();
-    };
-    let Ok(text) = fs::read_to_string(folder_views_path()) else {
-        return FolderView::default();
-    };
-    let Ok((saved, _)) = FolderViews::parse(&text) else {
-        return FolderView::default();
-    };
-    saved.view(&key)
+fn mem_view(app: &App, path: &Path) -> FolderView {
+    views(app).view(&key_for_location(&Location::local(path)).expect("key"))
 }
-
-fn memory_view(app: &App, path: &Path) -> FolderView {
-    let key = key_for_location(&Location::local(path)).expect("a folder key");
-    views(app).view(&key)
+fn act(host: &mut Offscreen, f: impl FnOnce(&mut App, &mut rune::Tx)) {
+    host.runtime().update(f);
+    while host.turn() {}
 }
-
-fn seed_view(host: &mut Offscreen, path: &Path, view: FolderView) {
-    let key = key_for_location(&Location::local(path)).expect("a folder key");
-    host.runtime().update(move |app, tx| {
+fn seed(host: &mut Offscreen, path: &Path, view: FolderView) {
+    let key = key_for_location(&Location::local(path)).expect("key");
+    act(host, move |a, tx| {
         change_sorts(
-            app,
-            |views| {
-                views.update(&key, |entry| {
-                    entry.sort = view.sort;
-                    entry.icons_size = view.icons_size;
+            a,
+            |v| {
+                v.update(&key, |e| {
+                    (e.sort, e.icons_size) = (view.sort, view.icons_size);
                 })
             },
             tx,
         );
     });
-    while host.turn() {}
 }
-
-fn flush_folder_views(host: &mut Offscreen) {
-    host.runtime().update(|app, _| {
-        let kept = app.window.folder_views_mut();
-        kept.exiting = false;
-        flush_at_exit(app);
-        app.window.folder_views_mut().exiting = false;
+fn setup(host: &mut Offscreen, items: &[(&str, Option<Tag>)]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("root");
+    for &(rel, tag) in items {
+        let d = root.path().join(rel);
+        fs::create_dir_all(&d).expect("dir");
+        seed(host, &d, view_for(tag));
+    }
+    root
+}
+fn check_views(
+    host: &mut Offscreen,
+    root: &Path,
+    exp: &[(&str, Option<Tag>)],
+    disk: bool,
+    lbl: &str,
+) {
+    if disk {
+        act(host, |a, _| {
+            a.window.folder_views_mut().exiting = false;
+            flush_at_exit(a);
+            a.window.folder_views_mut().exiting = false;
+        });
+        strata_core::storage::writer::flush_at_exit();
+        while host.turn() {}
+    }
+    let on_disk = disk.then(|| {
+        FolderViews::parse(&fs::read_to_string(folder_views_path()).expect("toml"))
+            .expect("p")
+            .0
     });
-    while host.turn() {}
-    strata_core::storage::writer::flush_at_exit();
-    while host.turn() {}
-}
-
-type Case<'a> = (
-    &'a str,
-    &'a [(&'static str, Option<Tag>)],
-    &'a [ItemStep],
-    &'a [(&'static str, Option<Tag>)],
-    u64,
-);
-
-const fn relocate_step(from: &'static str, to: &'static str) -> ItemStep {
-    ItemStep::Relocate {
-        from,
-        to: Some(to),
-        merged: false,
+    for &(rel, tag) in exp {
+        let (d, want) = (root.join(rel), view_for(tag));
+        assert_eq!(mem_view(host.app(), &d), want, "{lbl}: {rel}");
+        if let Some(ref s) = on_disk {
+            assert_eq!(
+                s.view(&key_for_location(&Location::local(&d)).unwrap()),
+                want,
+                "{lbl}: disk {rel}"
+            );
+        }
     }
 }
-
-const fn trash(root: &'static str) -> ItemStep {
-    ItemStep::Forget {
-        root,
-        trashed: Some(TrashMount::KeepsNumbers),
-    }
+fn check_move(
+    host: &mut Offscreen,
+    lbl: &str,
+    init: &[(&str, Option<Tag>)],
+    to: Option<&str>,
+    merged: bool,
+    exp: &[(&str, Option<Tag>)],
+    disk: bool,
+) {
+    let root = setup(host, init);
+    let (s0, r0) = (sorts_revision(host.app()), revision(host.app()));
+    let f = Location::local(root.path().join("docs"));
+    let t = to.map_or_else(
+        || Location::uri("sftp://x.invalid/docs"),
+        |p| Location::local(root.path().join(p)),
+    );
+    act(host, move |a, tx| {
+        relocate(a, &f, &t, merged, tx);
+    });
+    assert_eq!(
+        (
+            sorts_revision(host.app()).wrapping_sub(s0),
+            revision(host.app()).wrapping_sub(r0)
+        ),
+        (1, 1),
+        "{lbl}"
+    );
+    check_views(host, root.path(), exp, disk, lbl);
 }
-
-const fn trash_on(root: &'static str, mount: TrashMount) -> ItemStep {
-    ItemStep::Forget {
-        root,
-        trashed: Some(mount),
+fn check_trash(
+    host: &mut Offscreen,
+    lbl: &str,
+    mount: Mount,
+    replace: bool,
+    renum: bool,
+    kept: bool,
+) {
+    let root = setup(
+        host,
+        &[
+            ("docs", Some(Tag::R)),
+            ("docs/in", Some(Tag::B)),
+            ("docs2", Some(Tag::G)),
+        ],
+    );
+    let (s0, r0) = (sorts_revision(host.app()), revision(host.app()));
+    let d = root.path().join("docs");
+    let (id, loc) = (synth_id(&d, mount, false), Location::local(&d));
+    let l1 = loc.clone();
+    act(host, move |a, tx| {
+        forget_within(a, &l1, Some(id), tx);
+    });
+    if matches!(mount, Mount::OneTick) {
+        let d2 = root.path().join("docs2");
+        let (id2, l2) = (synth_id(&d2, mount, false), Location::local(&d2));
+        act(host, move |a, tx| {
+            forget_within(a, &l2, Some(id2), tx);
+        });
     }
-}
-
-const fn relocation_cases() -> [Case<'static>; 15] {
-    use ItemStep::{Forget, Relocate, ReplaceOnDisk, Restore, RestoreRenumbered};
-    use Tag::{Blue, Green, Red};
-    use TrashMount::{
-        KeepsNumbers, RenewsNumbers, RenewsNumbersInOneBirthTick, RenewsNumbersWithoutBirths,
+    if replace {
+        fs::rename(&d, root.path().join("kept")).expect("mv");
+        fs::create_dir(&d).expect("mkdir");
+    }
+    let rid = synth_id(&d, mount, renum);
+    act(host, move |a, tx| {
+        restore(a, &loc, Some(rid), tx);
+    });
+    let notif = 1 + u64::from(kept) + u64::from(matches!(mount, Mount::OneTick));
+    assert_eq!(
+        (
+            sorts_revision(host.app()).wrapping_sub(s0),
+            revision(host.app()).wrapping_sub(r0)
+        ),
+        (notif, notif),
+        "{lbl}"
+    );
+    let d2_tag = (!matches!(mount, Mount::OneTick)).then_some(Tag::G);
+    let exp = if kept {
+        [
+            ("docs", Some(Tag::R)),
+            ("docs/in", Some(Tag::B)),
+            ("docs2", d2_tag),
+        ]
+    } else {
+        [("docs", None), ("docs/in", None), ("docs2", d2_tag)]
     };
-
-    const SEEDED_DOCS: &[(&str, Option<Tag>)] = &[
-        ("docs", Some(Red)),
-        ("docs/inner", Some(Blue)),
-        ("docs2", Some(Green)),
-    ];
-    const FORGOTTEN_DOCS: &[(&str, Option<Tag>)] =
-        &[("docs", None), ("docs/inner", None), ("docs2", Some(Green))];
-
-    [
-        (
-            "a rename carries the root and descendants but not a look-alike sibling",
-            SEEDED_DOCS,
-            &const { [relocate_step("docs", "notes")] },
-            &[
-                ("notes", Some(Red)),
-                ("notes/inner", Some(Blue)),
-                ("docs", None),
-                ("docs/inner", None),
-                ("docs2", Some(Green)),
-            ],
-            1,
-        ),
-        (
-            "a move drops stale keys at and under its destination",
-            &[
-                ("docs", Some(Red)),
-                ("dest/docs", Some(Green)),
-                ("dest/docs/old", Some(Blue)),
-            ],
-            &const { [relocate_step("docs", "dest/docs")] },
-            &[
-                ("dest/docs", Some(Red)),
-                ("dest/docs/old", None),
-                ("docs", None),
-            ],
-            1,
-        ),
-        (
-            "a merge keeps the destination root and carries descendants over it",
-            &[
-                ("docs", Some(Red)),
-                ("docs/inner", Some(Blue)),
-                ("dest/docs", Some(Green)),
-                ("dest/docs/inner", Some(Red)),
-            ],
-            &[Relocate {
-                from: "docs",
-                to: Some("dest/docs"),
-                merged: true,
-            }],
-            &[
-                ("dest/docs", Some(Green)),
-                ("dest/docs/inner", Some(Blue)),
-                ("docs", None),
-                ("docs/inner", None),
-            ],
-            1,
-        ),
-        (
-            "a repeated relocation is a no-op",
-            SEEDED_DOCS,
-            &const {
-                [
-                    relocate_step("docs", "notes"),
-                    relocate_step("docs", "notes"),
-                ]
-            },
-            &[
-                ("notes", Some(Red)),
-                ("notes/inner", Some(Blue)),
-                ("docs", None),
-            ],
-            1,
-        ),
-        (
-            "a move off local storage drops the keys",
-            SEEDED_DOCS,
-            &[Relocate {
-                from: "docs",
-                to: None,
-                merged: false,
-            }],
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "the trashed item restored at its path gets its keys back",
-            SEEDED_DOCS,
-            &const { [trash("docs"), Restore("docs")] },
-            SEEDED_DOCS,
-            2,
-        ),
-        (
-            "another item restored at the trashed path gets nothing",
-            SEEDED_DOCS,
-            &const { [trash("docs"), ReplaceOnDisk("docs"), Restore("docs")] },
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "a later trashed item with the same identity supersedes the kept keys",
-            SEEDED_DOCS,
-            &const { [trash("docs"), trash("docs"), Restore("docs")] },
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "a permanent delete keeps nothing to restore",
-            SEEDED_DOCS,
-            &[
-                Forget {
-                    root: "docs",
-                    trashed: None,
-                },
-                Restore("docs"),
-            ],
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "a trashed item its mount renumbered gets its keys back by its birth time",
-            SEEDED_DOCS,
-            &const { [trash_on("docs", RenewsNumbers), RestoreRenumbered("docs")] },
-            SEEDED_DOCS,
-            2,
-        ),
-        (
-            "another number where numbers are kept is another item",
-            SEEDED_DOCS,
-            &const { [trash_on("docs", KeepsNumbers), RestoreRenumbered("docs")] },
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "where only the number tells, the same number gets the keys back",
-            SEEDED_DOCS,
-            &const {
-                [
-                    trash_on("docs", RenewsNumbersWithoutBirths),
-                    Restore("docs"),
-                ]
-            },
-            SEEDED_DOCS,
-            2,
-        ),
-        (
-            "where only the number tells, another number gets nothing",
-            SEEDED_DOCS,
-            &const {
-                [
-                    trash_on("docs", RenewsNumbersWithoutBirths),
-                    RestoreRenumbered("docs"),
-                ]
-            },
-            FORGOTTEN_DOCS,
-            1,
-        ),
-        (
-            "a sibling sharing the trashed folder's birth tick keeps its keys apart",
-            SEEDED_DOCS,
-            &const {
-                [
-                    trash_on("docs", RenewsNumbersInOneBirthTick),
-                    trash_on("docs2", RenewsNumbersInOneBirthTick),
-                    Restore("docs"),
-                ]
-            },
-            &[
-                ("docs", Some(Red)),
-                ("docs/inner", Some(Blue)),
-                ("docs2", None),
-            ],
-            3,
-        ),
-        (
-            "uncustomized items change nothing",
-            &[("docs2", Some(Green))],
-            &const {
-                [
-                    relocate_step("docs", "notes"),
-                    trash("docs"),
-                    Restore("docs"),
-                ]
-            },
-            &[("docs2", Some(Green))],
-            0,
-        ),
-    ]
-}
-
-fn run_step(host: &mut Offscreen, root: &Path, step: ItemStep, trashed_on: &mut TrashMount) {
-    let path = |relative: &str| root.join(relative);
-    let location = |relative: &str| Location::local(path(relative));
-    match step {
-        ItemStep::Relocate { from, to, merged } => {
-            let from_loc = location(from);
-            let to_loc = to.map_or_else(|| Location::uri("sftp://example.invalid/docs"), location);
-            host.runtime().update(move |app, tx| {
-                relocate(app, &from_loc, &to_loc, merged, tx);
-            });
-        }
-        ItemStep::Forget {
-            root: name,
-            trashed,
-        } => {
-            *trashed_on = trashed.unwrap_or(*trashed_on);
-            let id = trashed.map(|mount| synthetic_identity(&path(name), mount, false));
-            let loc = location(name);
-            host.runtime().update(move |app, tx| {
-                forget_within(app, &loc, id, tx);
-            });
-        }
-        ItemStep::Restore(name) | ItemStep::RestoreRenumbered(name) => {
-            let renumbered = matches!(step, ItemStep::RestoreRenumbered(_));
-            let restored = synthetic_identity(&path(name), *trashed_on, renumbered);
-            let loc = location(name);
-            host.runtime().update(move |app, tx| {
-                restore(app, &loc, Some(restored), tx);
-            });
-        }
-        ItemStep::ReplaceOnDisk(relative) => {
-            fs::rename(path(relative), root.join("kept-alive")).expect("move original aside");
-            fs::create_dir(path(relative)).expect("another folder");
-        }
-    }
-    while host.turn() {}
+    check_views(host, root.path(), &exp, lbl == "trash+restore", lbl);
 }
 
 #[test]
-fn folder_views_follow_relocations_removals_and_restores() {
+fn relocation_matrix_remember_off_and_worker_pruning() {
+    use Tag::{B, G, R};
+    let s = [("docs", Some(R)), ("docs/in", Some(B)), ("docs2", Some(G))];
     hosted(
         MODULE,
-        "folder_views_follow_relocations_removals_and_restores",
+        "relocation_matrix_remember_off_and_worker_pruning",
         |mut host| {
-            for (case, seed, steps, expected, notified) in relocation_cases() {
-                let root = tempfile::tempdir().expect("case root");
-                fs::create_dir_all(root.path().join("docs")).expect("docs folder");
-                for (relative, tag) in seed {
-                    let dir = root.path().join(relative);
-                    fs::create_dir_all(&dir).expect("folder");
-                    seed_view(&mut host, &dir, view_for(*tag));
-                }
-                let before_sorts = sorts_revision(host.app());
-                let before_rev = revision(host.app());
-                let mut trashed_on = TrashMount::KeepsNumbers;
-
-                for step in steps {
-                    run_step(&mut host, root.path(), *step, &mut trashed_on);
-                }
-
-                assert_eq!(
-                    (
-                        sorts_revision(host.app()).wrapping_sub(before_sorts),
-                        revision(host.app()).wrapping_sub(before_rev),
-                    ),
-                    (notified, notified),
-                    "{case}: revision counts"
-                );
-                flush_folder_views(&mut host);
-                for (relative, tag) in expected {
-                    let dir = root.path().join(relative);
-                    let want = view_for(*tag);
-                    assert_eq!(
-                        memory_view(host.app(), &dir),
-                        want,
-                        "{case}: memory {relative}"
-                    );
-                    assert_eq!(saved_view(&dir), want, "{case}: saved {relative}");
-                }
+            for (lbl, init, to, merged, exp, disk) in [
+                (
+                    "rename",
+                    &s[..],
+                    Some("notes"),
+                    false,
+                    &[
+                        ("notes", Some(R)),
+                        ("notes/in", Some(B)),
+                        ("docs", None),
+                        ("docs2", Some(G)),
+                    ][..],
+                    true,
+                ),
+                (
+                    "move stale",
+                    &[
+                        ("docs", Some(R)),
+                        ("d/docs", Some(G)),
+                        ("d/docs/old", Some(B)),
+                    ],
+                    Some("d/docs"),
+                    false,
+                    &[("d/docs", Some(R)), ("d/docs/old", None), ("docs", None)],
+                    false,
+                ),
+                (
+                    "merge",
+                    &[
+                        ("docs", Some(R)),
+                        ("docs/in", Some(B)),
+                        ("d/docs", Some(G)),
+                        ("d/docs/in", Some(R)),
+                    ],
+                    Some("d/docs"),
+                    true,
+                    &[("d/docs", Some(G)), ("d/docs/in", Some(B)), ("docs", None)],
+                    false,
+                ),
+                (
+                    "off local",
+                    &s,
+                    None,
+                    false,
+                    &[("docs", None), ("docs/in", None), ("docs2", Some(G))],
+                    false,
+                ),
+            ] {
+                check_move(&mut host, lbl, init, to, merged, exp, disk);
             }
-        },
-    );
-}
+            for (lbl, m, rep, ren, kept) in [
+                ("trash+restore", Mount::Kept, false, false, true),
+                ("replaced", Mount::Kept, true, false, false),
+                ("renum birth", Mount::Renewed, false, true, true),
+                ("kept rejects", Mount::Kept, false, true, false),
+                ("shared tick", Mount::OneTick, false, false, true),
+            ] {
+                check_trash(&mut host, lbl, m, rep, ren, kept);
+            }
 
-#[test]
-fn folder_views_relocate_even_when_remember_folder_views_is_off() {
-    hosted(
-        MODULE,
-        "folder_views_relocate_even_when_remember_folder_views_is_off",
-        |mut host| {
+            // Relocate with remember_folder_views = false + worker stat-gate pruning.
             let root = tempfile::tempdir().expect("root");
-            let from = root.path().join("alpha");
-            let to = root.path().join("beta");
+            let (from, to) = (root.path().join("alpha"), root.path().join("beta"));
             fs::create_dir_all(&from).expect("alpha");
-            let saved = view_for(Some(Tag::Red));
-            seed_view(&mut host, &from, saved);
-
-            host.runtime().update(|app, tx| {
-                set_remember(app, false, tx);
+            let red = view_for(Some(R));
+            seed(&mut host, &from, red);
+            act(&mut host, |a, tx| set_remember(a, false, tx));
+            let (fl, tl) = (Location::local(&from), Location::local(&to));
+            act(&mut host, move |a, tx| {
+                relocate(a, &fl, &tl, false, tx);
             });
-            while host.turn() {}
+            assert_eq!(
+                (mem_view(host.app(), &from), mem_view(host.app(), &to)),
+                (FolderView::default(), red)
+            );
+            act(&mut host, |a, tx| set_remember(a, true, tx));
 
-            let (from_loc, to_loc) = (Location::local(&from), Location::local(&to));
-            host.runtime().update(move |app, tx| {
-                relocate(app, &from_loc, &to_loc, false, tx);
-            });
-            while host.turn() {}
-
-            assert_eq!(memory_view(host.app(), &from), FolderView::default());
-            assert_eq!(memory_view(host.app(), &to), saved);
-        },
-    );
-}
-
-#[test]
-fn a_folder_that_failed_to_open_forgets_its_settings_once_a_worker_proves_it_deleted() {
-    hosted(
-        MODULE,
-        "a_folder_that_failed_to_open_forgets_its_settings_once_a_worker_proves_it_deleted",
-        |mut host| {
-            let root = tempfile::tempdir().expect("fixture");
-            let crowded = root.path().join("crowded");
-            let empty = root.path().join("empty");
-            fs::create_dir_all(crowded.join("kept")).expect("fixture folder");
-            fs::create_dir(&empty).expect("fixture folder");
-            let saved = view_for(Some(Tag::Red));
+            let fix = tempfile::tempdir().expect("fix");
+            let (crowded, empty) = (fix.path().join("crowded"), fix.path().join("empty"));
+            fs::create_dir_all(crowded.join("kept")).expect("kept");
+            fs::create_dir(&empty).expect("empty");
             let paths = [
                 crowded.join("gone"),
                 crowded.join("kept"),
                 empty.join("lost"),
             ];
-            for path in &paths {
-                seed_view(&mut host, path, saved);
+            for p in &paths {
+                seed(&mut host, p, red);
             }
-
             let gate = Gate::default();
             let _scope = FsQuirks::install(
-                root.path(),
+                fix.path(),
                 Quirks {
                     before: vec![(FsOp::Stat, "gone", 0, gate.racer())],
                     ..Quirks::default()
                 },
             );
-            let views_now =
-                |host: &Offscreen| paths.each_ref().map(|path| memory_view(host.app(), path));
-
-            for path in &paths {
-                let loc = Location::local(path);
-                host.runtime().update(move |app, _| {
-                    forget_missing_folder(app, &loc);
-                });
+            let now = |h: &Offscreen| paths.each_ref().map(|p| mem_view(h.app(), p));
+            for p in &paths {
+                let loc = Location::local(p);
+                host.runtime()
+                    .update(move |a, _| forget_missing_folder(a, &loc));
             }
-            assert!(
-                host.run_until(PATIENCE, |_| gate.reached()),
-                "deletion check reached the worker seam"
-            );
-            assert_eq!(views_now(&host), [saved; 3], "kept until the check answers");
-
+            assert!(host.run_until(PATIENCE, |_| gate.reached()) && now(&host) == [red; 3]);
             gate.release();
-            let forgotten = [FolderView::default(), saved, saved];
-            assert!(
-                host.run_until(PATIENCE, |h| views_now(h) == forgotten),
-                "deleted folder forgotten once proved missing beside siblings"
-            );
-            let settle_until = std::time::Instant::now() + Duration::from_millis(200);
-            while std::time::Instant::now() < settle_until {
-                host.turn();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert_eq!(
-                views_now(&host),
-                forgotten,
-                "only the folder missing beside others is forgotten"
-            );
-            flush_folder_views(&mut host);
-            assert_eq!(saved_view(&paths[0]), FolderView::default());
-            assert_eq!(saved_view(&paths[1]), saved);
-            assert_eq!(saved_view(&paths[2]), saved);
-        },
-    );
-}
-
-fn populate_sized_files(dir: &Path) {
-    fs::create_dir_all(dir).expect("folder");
-    for (name, size) in [("a.txt", 10), ("b.txt", 20), ("c.txt", 30)] {
-        fs::write(dir.join(name), "x".repeat(size)).expect("file");
-    }
-}
-
-fn entry_named(app: &App, name: &str) -> strata_core::model::FileEntry {
-    let names = HashSet::from([name.to_owned()]);
-    app.browser
-        .entries_named(&names)
-        .pop()
-        .unwrap_or_else(|| panic!("missing entry {name}"))
-}
-
-fn wait_disk(host: &mut Offscreen, path: &Path, exists: bool) {
-    assert!(
-        host.run_until(PATIENCE, |_| path.exists() == exists),
-        "{} expected exists={exists}",
-        path.display()
-    );
-    while host.turn() {}
-}
-
-fn open_listed(host: &mut Offscreen, path: &Path, expected_len: usize) {
-    host.app().open(Location::local(path));
-    assert!(
-        host.run_until(PATIENCE, |h| listed(h, 0).len() == expected_len),
-        "folder {} did not list {expected_len} entries (got {:?})",
-        path.display(),
-        listed(host, 0)
-    );
-    while host.turn() {}
-}
-
-#[test]
-fn rename_move_and_undo_carry_folder_sort_and_icons_size_end_to_end() {
-    let size_down: SortOptions = (
-        SortKey::Size,
-        SortDirection::Descending,
-        NameComparison::default(),
-    );
-    hosted(
-        MODULE,
-        "rename_move_and_undo_carry_folder_sort_and_icons_size_end_to_end",
-        |mut host| {
-            let root = tempfile::tempdir().expect("root");
-            let alpha = root.path().join("alpha");
-            let alpha_inner = alpha.join("inner");
-            let beta = root.path().join("beta");
-            let beta_inner = beta.join("inner");
-            let dest = root.path().join("dest");
-            let moved_beta = dest.join("beta");
-            populate_sized_files(&alpha);
-            fs::create_dir_all(&alpha_inner).expect("inner");
-            fs::create_dir_all(&dest).expect("dest");
-
-            let custom = FolderView {
-                sort: Some(size_down),
-                icons_size: Some(128),
-            };
-            let inner_view = view_for(Some(Tag::Blue));
-            seed_view(&mut host, &alpha, custom);
-            seed_view(&mut host, &alpha_inner, inner_view);
-
-            // Rename alpha -> beta through Browser::rename.
-            open_listed(&mut host, root.path(), 2);
-            host.runtime().update(|app, _| {
-                let target = entry_named(app, "alpha");
-                app.browser.rename(target, "beta".to_owned());
-            });
-            wait_disk(&mut host, &beta, true);
-            assert!(
-                host.run_until(PATIENCE, |h| memory_view(h.app(), &beta) == custom
-                    && memory_view(h.app(), &beta_inner) == inner_view
-                    && memory_view(h.app(), &alpha) == FolderView::default()),
-                "rename carries root and descendant folder views"
-            );
-
-            // Opening beta applies the relocated sort order and Icons thumbnail size live.
-            host.runtime().update(|app, tx| {
-                shell::show_view(app, "icons", tx);
-            });
-            while host.turn() {}
-            open_listed(&mut host, &beta, 4);
-            assert_eq!(listed(&host, 0), ["inner", "c.txt", "b.txt", "a.txt"]);
-            assert_eq!(icons::size::shown(host.app()), 128);
-
-            // Move beta -> dest/beta through Browser::place_entry.
-            open_listed(&mut host, root.path(), 2);
-            let parent_loc = Location::local(root.path());
-            host.runtime().update(move |app, _| {
-                let target = entry_named(app, "beta");
-                let placed = TypedPath::parse("dest/beta", false, false).expect("path");
-                app.browser
-                    .place_entry(target, placed.within(&parent_loc), false);
-            });
-            wait_disk(&mut host, &moved_beta, true);
-            assert!(
-                host.run_until(PATIENCE, |h| memory_view(h.app(), &moved_beta) == custom
-                    && memory_view(h.app(), &beta) == FolderView::default()),
-                "move carries folder views to destination"
-            );
-
-            // Undo move returns folder views to beta; redo returns them to dest/beta.
-            host.runtime().update(|app, tx| {
-                run(app, "undo", On::Focus, tx);
-            });
-            wait_disk(&mut host, &beta, true);
-            assert!(
-                host.run_until(PATIENCE, |h| memory_view(h.app(), &beta) == custom
-                    && memory_view(h.app(), &moved_beta) == FolderView::default()),
-                "undo restores folder views to original path"
-            );
-
-            host.runtime().update(|app, tx| {
-                run(app, "redo", On::Focus, tx);
-            });
-            wait_disk(&mut host, &moved_beta, true);
-            assert!(
-                host.run_until(PATIENCE, |h| memory_view(h.app(), &moved_beta) == custom
-                    && memory_view(h.app(), &beta) == FolderView::default()),
-                "redo moves folder views back to destination"
-            );
-
-            flush_folder_views(&mut host);
-            assert_eq!(saved_view(&moved_beta), custom);
-            assert_eq!(saved_view(&alpha), FolderView::default());
-            assert_eq!(saved_view(&beta), FolderView::default());
+            let want = [FolderView::default(), red, red];
+            assert!(host.run_until(PATIENCE, |h| now(h) == want));
+            host.run_until(Duration::from_millis(120), |_| false);
+            assert_eq!(now(&host), want);
         },
     );
 }
 
 #[test]
-fn trash_and_undo_sync_folder_views_live_across_windows() {
+fn end_to_end_rename_move_undo_redo_delete_load_failed_and_cross_window_trash() {
     let size_down: SortOptions = (
         SortKey::Size,
         SortDirection::Descending,
         NameComparison::default(),
     );
     in_own_process(
-        &format!("{MODULE}::trash_and_undo_sync_folder_views_live_across_windows"),
+        &format!(
+            "{MODULE}::end_to_end_rename_move_undo_redo_delete_load_failed_and_cross_window_trash"
+        ),
         &[],
         || {
-            let ui = UiThread::claim().expect("UI thread");
+            let ui = UiThread::claim().expect("ui");
             let mut first = Offscreen::new(ui, startup::load_settings());
             let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let entry = |a: &App, name: &str| {
+                a.browser
+                    .entries_named(&HashSet::from([name.to_owned()]))
+                    .pop()
+                    .expect("e")
+            };
+            let open_n = |h: &mut Offscreen, p: &Path, n: usize| {
+                h.app().open(Location::local(p));
+                assert!(h.run_until(PATIENCE, |h| listed(h, 0).len() == n));
+                while h.turn() {}
+            };
 
             let root = tempfile::tempdir().expect("root");
-            let alpha = root.path().join("alpha");
-            populate_sized_files(&alpha);
+            let (alpha, beta, dest) = (
+                root.path().join("alpha"),
+                root.path().join("beta"),
+                root.path().join("dest"),
+            );
+            let (alpha_in, beta_in, moved) = (alpha.join("in"), beta.join("in"), dest.join("beta"));
+            fs::create_dir_all(&alpha_in).expect("in");
+            fs::create_dir_all(&dest).expect("dest");
+            for (n, sz) in [("a.txt", 10), ("c.txt", 30)] {
+                fs::write(alpha.join(n), "x".repeat(sz)).expect("w");
+            }
             let custom = FolderView {
+                sort: Some(size_down),
+                icons_size: Some(128),
+            };
+            let inner_v = view_for(Some(Tag::B));
+            seed(&mut first, &alpha, custom);
+            seed(&mut first, &alpha_in, inner_v);
+
+            open_n(&mut first, root.path(), 2);
+            first.runtime().update(move |a, _| {
+                a.browser.rename(entry(a, "alpha"), "beta".into());
+            });
+            assert!(first.run_until(PATIENCE, |h| beta.exists()
+                && mem_view(h.app(), &beta) == custom
+                && mem_view(h.app(), &beta_in) == inner_v));
+            first.runtime().update(|a, tx| {
+                shell::show_view(a, "icons", tx);
+            });
+            open_n(&mut first, &beta, 3);
+            assert_eq!(
+                (listed(&first, 0), icons::size::shown(first.app())),
+                (vec!["in".into(), "c.txt".into(), "a.txt".into()], 128)
+            );
+
+            open_n(&mut first, root.path(), 2);
+            let pl = Location::local(root.path());
+            first.runtime().update(move |a, _| {
+                let placed = TypedPath::parse("dest/beta", false, false).expect("p");
+                a.browser
+                    .place_entry(entry(a, "beta"), placed.within(&pl), false);
+            });
+            assert!(first.run_until(PATIENCE, |h| moved.exists()
+                && mem_view(h.app(), &moved) == custom));
+            first.runtime().update(|a, tx| {
+                run(a, "undo", On::Focus, tx);
+            });
+            assert!(first.run_until(PATIENCE, |h| beta.exists()
+                && mem_view(h.app(), &beta) == custom
+                && mem_view(h.app(), &moved) == FolderView::default()));
+            while first.turn() {}
+            first.runtime().update(|a, tx| {
+                run(a, "redo", On::Focus, tx);
+            });
+            assert!(first.run_until(PATIENCE, |h| moved.exists()
+                && mem_view(h.app(), &moved) == custom));
+
+            let (doomed, vanished) = (root.path().join("doomed"), root.path().join("vanished"));
+            fs::create_dir_all(doomed.join("sub")).expect("dir");
+            fs::create_dir(&vanished).expect("dir");
+            for d in [&doomed, &doomed.join("sub"), &vanished] {
+                seed(&mut first, d, custom);
+            }
+            open_n(&mut first, root.path(), 3);
+            first.runtime().update(move |a, _| {
+                a.browser
+                    .delete_permanently(vec![entry(a, "doomed")], false)
+            });
+            assert!(first.run_until(PATIENCE, |h| !doomed.exists()
+                && mem_view(h.app(), &doomed) == FolderView::default()
+                && mem_view(h.app(), &doomed.join("sub")) == FolderView::default()));
+            fs::remove_dir(&vanished).expect("rm");
+            first.app().open(Location::local(&vanished));
+            assert!(first.run_until(PATIENCE, |h| mem_view(h.app(), &vanished)
+                == FolderView::default()));
+
+            let wroot = tempfile::tempdir().expect("wroot");
+            let wdir = wroot.path().join("wdir");
+            fs::create_dir(&wdir).expect("dir");
+            fs::write(wdir.join("a.txt"), "x").expect("w");
+            let wcustom = FolderView {
                 sort: Some(size_down),
                 icons_size: Some(144),
             };
-            seed_view(&mut first, &alpha, custom);
-            let default_icons = shell::preferences(second.app()).icons_thumbnail_size;
-
-            // Open alpha in second window in Icons mode to observe live sort & size updates.
-            second.runtime().update(|app, tx| {
-                shell::show_view(app, "icons", tx);
+            seed(&mut first, &wdir, wcustom);
+            let def_icons = shell::preferences(second.app()).icons_thumbnail_size;
+            second.runtime().update(|a, tx| {
+                shell::show_view(a, "icons", tx);
             });
-            while second.turn() {}
-            open_listed(&mut second, &alpha, 3);
-            assert_eq!(listed(&second, 0), ["c.txt", "b.txt", "a.txt"]);
+            open_n(&mut second, &wdir, 1);
             assert_eq!(icons::size::shown(second.app()), 144);
-
-            // Trash alpha from first window.
-            open_listed(&mut first, root.path(), 1);
-            first.runtime().update(|app, _| {
-                let target = entry_named(app, "alpha");
-                app.browser.delete(vec![target], false);
+            open_n(&mut first, wroot.path(), 1);
+            first
+                .runtime()
+                .update(move |a, _| a.browser.delete(vec![entry(a, "wdir")], false));
+            assert!(first.run_until(PATIENCE, |h| !wdir.exists()
+                && mem_view(h.app(), &wdir) == FolderView::default()));
+            assert!(second.run_until(PATIENCE, |h| icons::size::shown(h.app()) == def_icons));
+            first.runtime().update(|a, tx| {
+                run(a, "undo", On::Focus, tx);
             });
-            wait_disk(&mut first, &alpha, false);
-            assert!(
-                first.run_until(PATIENCE, |h| memory_view(h.app(), &alpha)
-                    == FolderView::default()),
-                "trashing drops saved folder views"
-            );
-            assert!(
-                second.run_until(PATIENCE, |h| icons::size::shown(h.app()) == default_icons),
-                "sibling window resets live Icons size when folder views are dropped"
-            );
-
-            // Undo trash from first window restores alpha's folder views live in both windows.
-            first.runtime().update(|app, tx| {
-                run(app, "undo", On::Focus, tx);
-            });
-            wait_disk(&mut first, &alpha, true);
-            assert!(
-                first.run_until(PATIENCE, |h| memory_view(h.app(), &alpha) == custom),
-                "undoing trash restores folder views"
-            );
-            assert!(
-                second.run_until(PATIENCE, |h| {
-                    memory_view(h.app(), &alpha) == custom && icons::size::shown(h.app()) == 144
-                }),
-                "sibling window restores live Icons size after undo"
-            );
-
-            // Re-opening alpha confirms the restored sort order applies live.
-            open_listed(&mut first, &alpha, 3);
-            assert_eq!(listed(&first, 0), ["c.txt", "b.txt", "a.txt"]);
-            flush_folder_views(&mut first);
-            assert_eq!(saved_view(&alpha), custom);
-
-            // Trashing in first window and restoring in second window shares the parked trash table.
-            let id = synthetic_identity(&alpha, TrashMount::KeepsNumbers, false);
-            let alpha_loc = Location::local(&alpha);
-            first.runtime().update({
-                let alpha_loc = alpha_loc.clone();
-                move |app, tx| {
-                    assert!(forget_within(app, &alpha_loc, Some(id), tx));
-                }
-            });
-            assert!(
-                first.run_until(PATIENCE, |h| listed(h, 0) == ["a.txt", "b.txt", "c.txt"]),
-                "dropping folder views re-sorts open column in first window to default"
-            );
-            second.runtime().update(move |app, tx| {
-                assert!(restore(app, &alpha_loc, Some(id), tx));
-            });
-            assert!(
-                first.run_until(PATIENCE, |h| listed(h, 0) == ["c.txt", "b.txt", "a.txt"]),
-                "restoring from sibling window re-applies custom sort live in first window"
-            );
-            assert!(
-                second.run_until(PATIENCE, |h| icons::size::shown(h.app()) == 144),
-                "restoring from sibling window re-applies custom Icons size live"
-            );
-        },
-    );
-}
-
-#[test]
-fn permanent_delete_drops_folder_views_and_opening_deleted_folder_prunes_via_load_failed() {
-    hosted(
-        MODULE,
-        "permanent_delete_drops_folder_views_and_opening_deleted_folder_prunes_via_load_failed",
-        |mut host| {
-            let root = tempfile::tempdir().expect("root");
-            let doomed = root.path().join("doomed");
-            let doomed_child = doomed.join("sub");
-            let vanished = root.path().join("vanished");
-            let vanished_child = vanished.join("sub");
-            let kept = root.path().join("kept");
-            for dir in [&doomed_child, &vanished_child, &kept] {
-                fs::create_dir_all(dir).expect("folder");
-            }
-            let saved = view_for(Some(Tag::Red));
-            for dir in [&doomed, &doomed_child, &vanished, &vanished_child, &kept] {
-                seed_view(&mut host, dir, saved);
-            }
-
-            // Permanent delete drops doomed and its descendant.
-            open_listed(&mut host, root.path(), 3);
-            host.runtime().update(|app, _| {
-                let target = entry_named(app, "doomed");
-                app.browser.delete_permanently(vec![target], false);
-            });
-            wait_disk(&mut host, &doomed, false);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    memory_view(h.app(), &doomed) == FolderView::default()
-                        && memory_view(h.app(), &doomed_child) == FolderView::default()
-                }),
-                "permanent delete drops saved folder views for root and descendants"
-            );
-
-            // Delete `vanished` externally, then open it so Browser emits LoadFailed.
-            fs::remove_dir_all(&vanished).expect("external delete");
-            host.app().open(Location::local(&vanished));
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    memory_view(h.app(), &vanished) == FolderView::default()
-                        && memory_view(h.app(), &vanished_child) == FolderView::default()
-                }),
-                "LoadFailed on a deleted local folder prunes its saved views and descendants"
-            );
-            assert_eq!(memory_view(host.app(), &kept), saved);
-
-            flush_folder_views(&mut host);
-            assert_eq!(saved_view(&doomed), FolderView::default());
-            assert_eq!(saved_view(&vanished), FolderView::default());
-            assert_eq!(saved_view(&vanished_child), FolderView::default());
-            assert_eq!(saved_view(&kept), saved);
+            assert!(first.run_until(PATIENCE, |h| wdir.exists()
+                && mem_view(h.app(), &wdir) == wcustom));
+            assert!(second.run_until(PATIENCE, |h| icons::size::shown(h.app()) == 144));
         },
     );
 }

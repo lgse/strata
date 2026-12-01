@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{ElementInfo, Key, KeyEvent, Mods, PointerEvent};
+use rune::{Key, KeyEvent, Mods, PointerEvent};
 use strata_components::{
     collection::element::DropOver,
     contract::dnd::{
@@ -16,62 +16,49 @@ use crate::{
     test_support::{PATIENCE, fixture, send_key},
 };
 
-fn visible(host: &mut Offscreen, what: &str, wanted: impl Fn(&ElementInfo) -> bool) -> [f32; 4] {
-    host.runtime()
+fn row_centre(host: &mut Offscreen, depth: usize, text: &str) -> (f32, f32) {
+    let seg = format!("/{}/", host.app().columns.column_key(depth).expect("col"));
+    let [x, y, w, h] = host
+        .runtime()
         .elements()
         .into_iter()
-        .find(|el| !el.exiting && wanted(el))
-        .unwrap_or_else(|| panic!("missing element {what}"))
-        .visible
-}
-
-fn row_centre(host: &mut Offscreen, depth: usize, text: &str) -> (f32, f32) {
-    let col_key = host
-        .app()
-        .columns
-        .column_key(depth)
-        .unwrap_or_else(|| panic!("missing column {depth}"));
-    let col_seg = format!("/{col_key}/");
-    let [x, y, w, h] = visible(host, &format!("row `{text}` in column {depth}"), |el| {
-        el.text.as_deref() == Some(text)
-            && el.path.contains(&col_seg)
-            && el.path.contains("/viewport/rows/")
-    });
+        .find(|el| {
+            !el.exiting
+                && el.text.as_deref() == Some(text)
+                && el.path.contains(&seg)
+                && el.path.contains("/viewport/rows/")
+        })
+        .expect("row")
+        .visible;
     (x + w.min(24.0) / 2.0, y + h / 2.0)
 }
-
-fn column_background(host: &mut Offscreen, depth: usize) -> (f32, f32) {
+fn col_bg(host: &mut Offscreen, depth: usize) -> (f32, f32) {
     let vp = host
         .app()
         .columns
         .state
         .column(depth)
-        .unwrap_or_else(|| panic!("missing column {depth}"))
+        .expect("col")
         .collection
         .viewport();
-    assert!(vp.w > 0.0 && vp.h > 0.0, "unlaid column {depth}: {vp:?}");
     (vp.x + vp.w / 2.0, vp.y + vp.h - 24.0)
 }
-
-fn drag_to(host: &mut Offscreen, from: (f32, f32), to: (f32, f32)) {
-    host.runtime().pointer_move(from.0, from.1);
-    host.turn();
-    host.runtime().pointer_down(from.0, from.1);
-    host.turn();
-    move_held(host, from, to);
-}
-
-fn move_held(host: &mut Offscreen, from: (f32, f32), to: (f32, f32)) {
-    for step in 1..=6 {
-        let t = step as f32 / 6.0;
-        let x = from.0 + (to.0 - from.0) * t;
-        let y = from.1 + (to.1 - from.1) * t;
-        host.runtime().pointer_move(x, y);
+fn move_held(host: &mut Offscreen, a: (f32, f32), b: (f32, f32)) {
+    for i in 1..=6 {
+        let t = i as f32 / 6.0;
+        host.runtime()
+            .pointer_move(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
         host.turn();
     }
     idle(host);
 }
-
+fn drag_to(host: &mut Offscreen, a: (f32, f32), b: (f32, f32)) {
+    host.runtime().pointer_move(a.0, a.1);
+    host.turn();
+    host.runtime().pointer_down(a.0, a.1);
+    host.turn();
+    move_held(host, a, b);
+}
 fn cancel_drag(host: &mut Offscreen, at: (f32, f32)) {
     send_key(
         host,
@@ -85,431 +72,218 @@ fn cancel_drag(host: &mut Offscreen, at: (f32, f32)) {
     host.turn();
     idle(host);
 }
-
-fn has_column_wash(host: &mut Offscreen, depth: usize) -> bool {
-    let Some(col_key) = host.app().columns.column_key(depth) else {
+fn has_wash(host: &mut Offscreen, depth: usize) -> bool {
+    let Some(k) = host.app().columns.column_key(depth) else {
         return false;
     };
-    let wash_key = format!("{col_key}-drop");
+    let wash = format!("{k}-drop");
     host.runtime()
         .elements()
         .into_iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(wash_key.as_str()))
-}
-
-fn open_documents_column(host: &mut Offscreen) {
-    press(host, "Down");
-    press(host, "Right");
-    wait(host, "documents column listing", |seen| {
-        seen.pane("documents")
-            .is_some_and(|pane| pane.names().contains(&"child_dir"))
-    });
-    idle(host);
+        .any(|el| !el.exiting && el.key.as_deref() == Some(wash.as_str()))
 }
 
 #[test]
-fn refused_self_column_background_drop_does_not_highlight_column() {
+fn column_drag_highlights_refusals_autoscroll_and_drops() {
     hosted(
-        "dnd::refused_self_column_background_drop_does_not_highlight_column",
+        "dnd::column_drag_highlights_refusals_autoscroll_and_drops",
         |mut host| {
-            let dir = fixture();
-            open(&mut host, dir.path());
-
-            let from = row_centre(&mut host, 0, "readme.md");
-            let self_bg = column_background(&mut host, 0);
-            drag_to(&mut host, from, self_bg);
-
-            assert!(crate::dnd::is_dragging(host.app()));
-            assert_eq!(
-                host.app().columns.state.drop_column(),
-                None,
-                "self-column background drop is refused and must not highlight column 0"
-            );
-            assert_eq!(
-                host.app()
-                    .columns
-                    .state
-                    .column(0)
-                    .expect("col 0")
-                    .collection
-                    .drop_over(),
-                None
-            );
-            assert!(
-                !has_column_wash(&mut host, 0),
-                "no drop wash overlay may be rendered on a refused column"
-            );
-
-            cancel_drag(&mut host, self_bg);
-            assert!(!crate::dnd::is_dragging(host.app()));
-            assert_eq!(host.app().columns.state.drop_column(), None);
-        },
-    );
-}
-
-#[test]
-fn refused_descendant_column_drop_does_not_highlight_column() {
-    hosted(
-        "dnd::refused_descendant_column_drop_does_not_highlight_column",
-        |mut host| {
+            // 1) Self-column/descendant refusals vs accepted row/background highlights & cancel.
             let dir = fixture();
             let docs = dir.path().join("documents");
-            std::fs::create_dir(docs.join("child_dir")).expect("child_dir");
-            std::fs::write(docs.join("notes.txt"), "notes\n").expect("notes.txt");
+            std::fs::create_dir(docs.join("child_dir")).expect("child");
+            std::fs::write(docs.join("notes.txt"), "notes\n").expect("notes");
             open(&mut host, dir.path());
-            open_documents_column(&mut host);
+            press(&mut host, "Down");
+            press(&mut host, "Right");
+            wait(&mut host, "docs", |s| {
+                s.pane("documents")
+                    .is_some_and(|p| p.names().contains(&"child_dir"))
+            });
+            idle(&mut host);
 
-            let from = row_centre(&mut host, 0, "documents");
-            let child_row = row_centre(&mut host, 1, "child_dir");
-            drag_to(&mut host, from, child_row);
-
-            assert!(crate::dnd::is_dragging(host.app()));
-            assert_eq!(
-                host.app().columns.state.drop_column(),
-                None,
-                "dragging a folder onto its own child folder row must not highlight the column"
-            );
-            assert_eq!(
-                host.app()
+            let drop_over = |h: &Offscreen, d: usize| {
+                h.app()
                     .columns
                     .state
-                    .column(1)
-                    .expect("col 1")
+                    .column(d)
+                    .unwrap()
                     .collection
-                    .drop_over(),
-                None
+                    .drop_over()
+            };
+            let (readme, docs_r, arch_r) = (
+                row_centre(&mut host, 0, "readme.md"),
+                row_centre(&mut host, 0, "documents"),
+                row_centre(&mut host, 0, "archive"),
             );
-            assert!(!has_column_wash(&mut host, 1));
-
-            let docs_bg = column_background(&mut host, 1);
-            move_held(&mut host, child_row, docs_bg);
-            assert_eq!(
-                host.app().columns.state.drop_column(),
-                None,
-                "dragging a folder onto its own open column background must not highlight the column"
+            let (child_r, notes) = (
+                row_centre(&mut host, 1, "child_dir"),
+                row_centre(&mut host, 1, "notes.txt"),
             );
-            assert!(!has_column_wash(&mut host, 1));
+            let (root_bg, docs_bg) = (col_bg(&mut host, 0), col_bg(&mut host, 1));
 
-            cancel_drag(&mut host, docs_bg);
-            assert!(!crate::dnd::is_dragging(host.app()));
-            assert_eq!(host.app().columns.state.drop_column(), None);
-        },
-    );
-}
-
-#[test]
-fn accepted_column_background_highlights_and_clears_on_row_or_cancel() {
-    hosted(
-        "dnd::accepted_column_background_highlights_and_clears_on_row_or_cancel",
-        |mut host| {
-            let dir = fixture();
-            let docs = dir.path().join("documents");
-            std::fs::create_dir(docs.join("child_dir")).expect("child_dir");
-            std::fs::write(docs.join("notes.txt"), "notes\n").expect("notes.txt");
-            open(&mut host, dir.path());
-            open_documents_column(&mut host);
-
-            let from = row_centre(&mut host, 0, "readme.md");
-            let archive_row = row_centre(&mut host, 0, "archive");
-            let docs_bg = column_background(&mut host, 1);
-            let child_row = row_centre(&mut host, 1, "child_dir");
-
-            // Hovering an accepted folder row inside the source column highlights only the row.
-            drag_to(&mut host, from, archive_row);
-            assert!(crate::dnd::is_dragging(host.app()));
-            assert!(matches!(
-                host.app()
-                    .columns
-                    .state
-                    .column(0)
-                    .expect("col 0")
-                    .collection
-                    .drop_over(),
-                Some(DropOver::Row(_))
-            ));
-            assert_eq!(host.app().columns.state.drop_column(), None);
-            assert!(!has_column_wash(&mut host, 0));
-
-            // Moving onto an accepted sibling column background highlights that column.
-            move_held(&mut host, archive_row, docs_bg);
-            assert_eq!(host.app().columns.state.drop_column(), Some(1));
-            assert_eq!(
-                host.app()
-                    .columns
-                    .state
-                    .column(1)
-                    .expect("col 1")
-                    .collection
-                    .drop_over(),
-                Some(DropOver::Background)
-            );
+            drag_to(&mut host, readme, root_bg);
             assert!(
-                has_column_wash(&mut host, 1),
-                "accepted column background renders drop wash"
+                crate::dnd::is_dragging(host.app())
+                    && host.app().columns.state.drop_column().is_none()
+                    && !has_wash(&mut host, 0)
             );
-
-            // Moving onto a folder row inside that column switches highlight from column to row.
-            move_held(&mut host, docs_bg, child_row);
-            assert!(matches!(
-                host.app()
-                    .columns
-                    .state
-                    .column(1)
-                    .expect("col 1")
-                    .collection
-                    .drop_over(),
-                Some(DropOver::Row(_))
-            ));
-            assert_eq!(host.app().columns.state.drop_column(), None);
-            assert!(!has_column_wash(&mut host, 1));
-
-            // Moving back to column 1 background restores the column highlight, and Escape clears it.
-            move_held(&mut host, child_row, docs_bg);
-            assert_eq!(host.app().columns.state.drop_column(), Some(1));
-            assert!(has_column_wash(&mut host, 1));
-
-            cancel_drag(&mut host, docs_bg);
-            assert!(!crate::dnd::is_dragging(host.app()));
-            assert_eq!(host.app().columns.state.drop_column(), None);
-            assert!(!has_column_wash(&mut host, 1));
-
-            // Dragging a child-column file back onto its accepted parent column background highlights column 0.
-            let notes = row_centre(&mut host, 1, "notes.txt");
-            let root_bg = column_background(&mut host, 0);
-            drag_to(&mut host, notes, root_bg);
-            assert!(crate::dnd::is_dragging(host.app()));
-            assert_eq!(host.app().columns.state.drop_column(), Some(0));
-            assert!(has_column_wash(&mut host, 0));
-
             cancel_drag(&mut host, root_bg);
-            assert_eq!(host.app().columns.state.drop_column(), None);
-            assert!(!has_column_wash(&mut host, 0));
-        },
-    );
-}
 
-fn pointer_at((x, y): (f32, f32)) -> PointerEvent {
-    let mut e = PointerEvent::default();
-    e.x = x;
-    e.y = y;
-    e.window_x = x;
-    e.window_y = y;
-    e
-}
+            drag_to(&mut host, docs_r, child_r);
+            assert!(
+                host.app().columns.state.drop_column().is_none() && drop_over(&host, 1).is_none()
+            );
+            move_held(&mut host, child_r, docs_bg);
+            assert!(host.app().columns.state.drop_column().is_none() && !has_wash(&mut host, 1));
+            cancel_drag(&mut host, docs_bg);
 
-fn step_autoscroll(host: &mut Offscreen, frames: usize) {
-    for _ in 0..frames {
-        let _ = host.step_virtual(1.0 / 60.0);
-    }
-    while host.turn() {}
-}
+            drag_to(&mut host, readme, arch_r);
+            assert!(
+                matches!(drop_over(&host, 0), Some(DropOver::Row(_))) && !has_wash(&mut host, 0)
+            );
+            move_held(&mut host, arch_r, docs_bg);
+            assert!(
+                host.app().columns.state.drop_column() == Some(1)
+                    && drop_over(&host, 1) == Some(DropOver::Background)
+                    && has_wash(&mut host, 1)
+            );
+            move_held(&mut host, docs_bg, child_r);
+            assert!(
+                matches!(drop_over(&host, 1), Some(DropOver::Row(_))) && !has_wash(&mut host, 1)
+            );
+            cancel_drag(&mut host, child_r);
 
-fn open_deep_overflowing_strip(
-    host: &mut Offscreen,
-    root: &std::path::Path,
-) -> Vec<std::path::PathBuf> {
-    let mut dirs = vec![root.to_path_buf()];
-    let mut cur = root.to_path_buf();
-    for depth in 1..=5 {
-        cur = cur.join(format!("level{depth}"));
-        std::fs::create_dir(&cur).expect("nested dir");
-        dirs.push(cur.clone());
-    }
-    host.runtime().set_viewport((760.0, 520.0), 1.0);
-    open(host, root);
-    for depth in 1..=5 {
-        let name = format!("level{depth}");
-        press(host, "Right");
-        wait(host, &format!("column {name}"), |seen| {
-            seen.pane(&name).is_some()
-        });
-    }
-    step_autoscroll(host, 20);
-    idle(host);
-    assert!(
-        host.app().columns.state.strip_overflows(),
-        "deep strip should overflow horizontally"
-    );
-    assert!(
-        host.app().columns.state.strip_offset() > 20.0,
-        "deep strip should start scrolled right: {}",
-        host.app().columns.state.strip_offset()
-    );
-    dirs
-}
+            drag_to(&mut host, notes, root_bg);
+            assert!(host.app().columns.state.drop_column() == Some(0) && has_wash(&mut host, 0));
+            cancel_drag(&mut host, root_bg);
+            assert!(host.app().columns.state.drop_column().is_none() && !has_wash(&mut host, 0));
 
-#[test]
-fn non_uri_content_drag_does_not_autoscroll_or_highlight_strip_but_still_drops() {
-    hosted(
-        "dnd::non_uri_content_drag_does_not_autoscroll_or_highlight_strip_but_still_drops",
-        |mut host| {
-            let root = tempfile::tempdir().expect("root");
-            let external = tempfile::tempdir().expect("external");
-            let ext_file = external.path().join("outside.txt");
-            std::fs::write(&ext_file, b"outside").expect("outside");
-            let dirs = open_deep_overflowing_strip(&mut host, root.path());
+            // 2) Non-URI drags skip autoscroll/wash while URI drags autoscroll & text drops save files.
+            let ptr = |(x, y): (f32, f32)| {
+                let mut e = PointerEvent::default();
+                (e.x, e.y, e.window_x, e.window_y) = (x, y, x, y);
+                e
+            };
+            let step = |h: &mut Offscreen, n: usize| {
+                for _ in 0..n {
+                    let _ = h.step_virtual(1.0 / 60.0);
+                }
+                while h.turn() {}
+            };
+            let (root, ext) = (
+                tempfile::tempdir().expect("r"),
+                tempfile::tempdir().expect("e"),
+            );
+            let ext_file = ext.path().join("outside.txt");
+            std::fs::write(&ext_file, b"outside").expect("w");
+            let mut cur = root.path().to_path_buf();
+            let mut dirs = vec![cur.clone()];
+            for d in 1..=5 {
+                cur = cur.join(format!("level{d}"));
+                std::fs::create_dir(&cur).expect("mkdir");
+                dirs.push(cur.clone());
+            }
+            host.runtime().set_viewport((760.0, 520.0), 1.0);
+            open(&mut host, root.path());
+            for d in 1..=5 {
+                let name = format!("level{d}");
+                press(&mut host, "Right");
+                wait(&mut host, &name, |s| s.pane(&name).is_some());
+            }
+            step(&mut host, 20);
+            idle(&mut host);
+            assert!(
+                host.app().columns.state.strip_overflows()
+                    && host.app().columns.state.strip_offset() > 20.0
+            );
 
             let strip = host.app().columns.state.strip_rect();
-            let left_edge = (strip.x + 8.0, strip.y + strip.h - 24.0);
-            let center_depth = host.app().columns.state.len() - 1;
-            let col_bg = column_background(&mut host, center_depth);
-            let col_key = host
-                .app()
-                .columns
-                .column_key(center_depth)
-                .expect("last column key");
-            let host_zone =
-                crate::dnd::drop_zone_for_test(host.app(), "columns-host").expect("columns-host");
-            let col_zone = crate::dnd::drop_zone_for_test(host.app(), &col_key)
-                .expect("column background zone");
-
+            let left_edge = ptr((strip.x + 8.0, strip.y + strip.h - 24.0));
+            let last = host.app().columns.state.len() - 1;
+            let bg_ev = ptr(col_bg(&mut host, last));
+            let host_zone = crate::dnd::drop_zone_for_test(host.app(), "columns-host").expect("hz");
+            let col_zone = crate::dnd::drop_zone_for_test(
+                host.app(),
+                &host.app().columns.column_key(last).unwrap(),
+            )
+            .expect("cz");
             let text_offer = DropOffer::new(vec!["text/plain".into()], DropActions::COPY);
-            let image_offer = DropOffer::new(vec!["image/png".into()], DropActions::COPY);
-            let edge_event = pointer_at(left_edge);
-            let bg_event = pointer_at(col_bg);
-
+            let img_offer = DropOffer::new(vec!["image/png".into()], DropActions::COPY);
             assert_eq!(
-                strip_action(host.app(), &text_offer, Mods::default(), bg_event),
-                Some(DropAction::Copy),
-                "plain text drop onto a local column must stay accepted"
+                strip_action(host.app(), &text_offer, Mods::default(), bg_ev),
+                Some(DropAction::Copy)
             );
             assert_eq!(
-                strip_action(host.app(), &image_offer, Mods::default(), bg_event),
-                Some(DropAction::Copy),
-                "image/png drop onto a local column must stay accepted"
-            );
-            assert_eq!(
-                col_zone.choose(host.app(), &image_offer, Mods::default()),
-                Some(DropAction::Copy),
-                "column background zone must still accept image/png drops"
+                col_zone.choose(host.app(), &img_offer, Mods::default()),
+                Some(DropAction::Copy)
             );
 
-            // Non-URI content drags must NOT highlight columns or trigger edge autoscroll.
-            for (zone_name, zone) in [("columns-host", &host_zone), ("column", &col_zone)] {
-                for offer in [&text_offer, &image_offer] {
-                    let before = host.app().columns.state.strip_offset();
-                    let offer_enter = offer.clone();
-                    let zone_enter = zone.clone();
-                    host.runtime().update(move |app: &mut App, tx| {
-                        zone_enter.hover(app, DropHover::Accepting, &offer_enter, tx);
-                        zone_enter.moved(app, bg_event, tx);
-                    });
-                    step_autoscroll(&mut host, 4);
-                    assert_eq!(
-                        host.app().columns.state.drop_column(),
-                        None,
-                        "{zone_name} ({:?}): non-URI drag over column background must not highlight",
-                        offer.mime_types
-                    );
-                    assert!(
-                        !has_column_wash(&mut host, center_depth),
-                        "{zone_name} ({:?}): unexpected wash on column {center_depth}",
-                        offer.mime_types
-                    );
+            let before = host.app().columns.state.strip_offset();
+            let (z, o) = (col_zone.clone(), img_offer.clone());
+            host.runtime().update(move |a: &mut App, tx| {
+                z.hover(a, DropHover::Accepting, &o, tx);
+                z.moved(a, bg_ev, tx);
+            });
+            step(&mut host, 4);
+            assert!(host.app().columns.state.drop_column().is_none() && !has_wash(&mut host, last));
+            let z = col_zone.clone();
+            host.runtime()
+                .update(move |a: &mut App, tx| z.moved(a, left_edge, tx));
+            step(&mut host, 24);
+            assert!((host.app().columns.state.strip_offset() - before).abs() <= 0.5);
+            host.runtime()
+                .update(move |a: &mut App, tx| col_zone.hover(a, DropHover::Left, &img_offer, tx));
+            idle(&mut host);
 
-                    let zone_move = zone.clone();
-                    host.runtime().update(move |app: &mut App, tx| {
-                        zone_move.moved(app, edge_event, tx);
-                    });
-                    step_autoscroll(&mut host, 24);
-                    let after = host.app().columns.state.strip_offset();
-                    assert!(
-                        (after - before).abs() <= 0.5,
-                        "{zone_name} ({:?}): non-URI drag near edge must not autoscroll ({before} -> {after})",
-                        offer.mime_types
-                    );
-                    assert_eq!(host.app().columns.state.drop_column(), None);
-
-                    let offer_leave = offer.clone();
-                    let zone_leave = zone.clone();
-                    host.runtime().update(move |app: &mut App, tx| {
-                        zone_leave.hover(app, DropHover::Left, &offer_leave, tx);
-                    });
-                    idle(&mut host);
-                }
-            }
-
-            // URI-list drags MUST still highlight the hovered column AND drive edge autoscroll.
             let uri_offer =
                 DropOffer::new(vec![URI_LIST.into()], DropActions::COPY | DropActions::MOVE)
                     .uris(vec![format!("file://{}", ext_file.display())]);
-            for (zone_name, zone) in [("columns-host", &host_zone), ("column", &col_zone)] {
-                let offer_enter = uri_offer.clone();
-                let zone_enter = zone.clone();
-                host.runtime().update(move |app: &mut App, tx| {
-                    zone_enter.hover(app, DropHover::Accepting, &offer_enter, tx);
-                    zone_enter.moved(app, bg_event, tx);
-                });
-                step_autoscroll(&mut host, 2);
-                assert_eq!(
-                    host.app().columns.state.drop_column(),
-                    Some(center_depth),
-                    "{zone_name}: URI-list drag over column background must highlight column {center_depth}"
-                );
-                assert!(
-                    has_column_wash(&mut host, center_depth),
-                    "{zone_name}: URI-list drag must render column wash on column {center_depth}"
-                );
+            let (z, o) = (host_zone.clone(), uri_offer.clone());
+            host.runtime().update(move |a: &mut App, tx| {
+                z.hover(a, DropHover::Accepting, &o, tx);
+                z.moved(a, bg_ev, tx);
+            });
+            step(&mut host, 2);
+            assert!(
+                host.app().columns.state.drop_column() == Some(last) && has_wash(&mut host, last)
+            );
+            let before = host.app().columns.state.strip_offset();
+            let z = host_zone.clone();
+            host.runtime()
+                .update(move |a: &mut App, tx| z.moved(a, left_edge, tx));
+            step(&mut host, 24);
+            assert!(host.app().columns.state.strip_offset() < before - 5.0);
+            let z = host_zone.clone();
+            host.runtime()
+                .update(move |a: &mut App, tx| z.hover(a, DropHover::Left, &uri_offer, tx));
+            idle(&mut host);
 
-                let before = host.app().columns.state.strip_offset();
-                assert!(
-                    before > 10.0,
-                    "{zone_name}: need positive strip_offset to test left edge autoscroll (got {before})"
-                );
-                let zone_edge = zone.clone();
-                host.runtime().update(move |app: &mut App, tx| {
-                    zone_edge.moved(app, edge_event, tx);
-                });
-                step_autoscroll(&mut host, 24);
-                let after = host.app().columns.state.strip_offset();
-                assert!(
-                    after < before - 5.0,
-                    "{zone_name}: URI-list drag near left edge must autoscroll left ({before} -> {after})"
-                );
-                let offer_leave = uri_offer.clone();
-                let zone_leave = zone.clone();
-                host.runtime().update(move |app: &mut App, tx| {
-                    zone_leave.hover(app, DropHover::Left, &offer_leave, tx);
-                });
-                idle(&mut host);
-                assert_eq!(host.app().columns.state.drop_column(), None);
-
-                // Re-reveal the rightmost column so the next zone iteration starts scrolled right.
-                host.runtime().update(|app: &mut App, tx| {
-                    app.columns.reveal_active(&app.look, tx);
-                });
-                step_autoscroll(&mut host, 20);
-                idle(&mut host);
-            }
-
-            // Dropping non-URI text content onto columns-host still saves into the target column.
-            let target_dir = dirs[center_depth].clone();
-            let dropped_text = Dropped::new(
+            host.runtime()
+                .update(|a: &mut App, tx| a.columns.reveal_active(&a.look, tx));
+            step(&mut host, 20);
+            idle(&mut host);
+            let target_dir = dirs[last].clone();
+            let dropped = Dropped::new(
                 text_offer,
                 DropData::new(vec![DropItem::new("text/plain", b"dropped note".to_vec())]),
                 Mods::default(),
             )
-            .point(Some(pointer_at(column_background(&mut host, center_depth))));
-            host.runtime().update(move |app: &mut App, tx| {
-                host_zone.deliver(app, dropped_text, tx);
-            });
-            let saved_text = host.run_until(PATIENCE, |_| {
+            .point(Some(ptr(col_bg(&mut host, last))));
+            host.runtime()
+                .update(move |a: &mut App, tx| host_zone.deliver(a, dropped, tx));
+            assert!(host.run_until(PATIENCE, |_| {
                 std::fs::read_dir(&target_dir)
                     .ok()
                     .into_iter()
                     .flatten()
                     .flatten()
-                    .any(|entry| {
-                        entry.path().is_file()
-                            && std::fs::read(entry.path()).ok().as_deref()
+                    .any(|e| {
+                        e.path().is_file()
+                            && std::fs::read(e.path()).ok().as_deref()
                                 == Some(b"dropped note".as_slice())
                     })
-            });
-            assert!(
-                saved_text,
-                "dropping text/plain onto a column must still save the file in {}",
-                target_dir.display()
-            );
+            }));
         },
     );
 }

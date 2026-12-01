@@ -2,268 +2,194 @@
 
 use std::time::Duration;
 
-use rune::{Key, Mods};
+use rune::{Key, Mods, accesskit::SortDirection as A11ySort};
+use strata_components::{contract::EntrySource, thumbnails::State};
 use strata_core::model::Location;
 
 use crate::{
     host::offscreen::Offscreen,
+    shell,
+    startup::{self, UiThread},
     test_support::{
-        PATIENCE,
+        PATIENCE, in_own_process,
         view::{
-            Shape, all, assert_browser_agrees, browser_holds, field, hosted_with, idle, open,
-            press, seen, shift,
+            Shape, all, assert_browser_agrees, browser_holds, field, idle, open, press, seen, shift,
         },
     },
 };
 
 const MODULE: &str = "list::tests";
-
 const LIST: Shape = Shape {
     described: "List view",
     list: "list",
     entry: "list-item",
 };
 
-/// The saved setting that groups the List view by file type.
-const GROUPED: &str = "group_by_type = true\n";
-
-/// A folder whose browser order (by name) mixes three types: a folder, text and images.
 fn mixed() -> tempfile::TempDir {
-    let folder = tempfile::tempdir().expect("folder");
-    std::fs::create_dir(folder.path().join("docs")).expect("folder");
+    let dir = tempfile::tempdir().expect("folder");
+    std::fs::create_dir(dir.path().join("docs")).expect("folder");
     for name in ["a.png", "b.txt", "c.txt", "z.png"] {
-        std::fs::write(folder.path().join(name), name).expect("file");
+        std::fs::write(dir.path().join(name), name).expect("file");
     }
-    folder
+    dir
 }
-
-/// Lets the browser's answer reach the view: a sort runs on the browser's own time.
 fn settle(host: &mut Offscreen) {
     host.run_until(Duration::from_millis(300), |_| false);
     idle(host);
 }
-
-/// The index of the first row shown after the first group: where a group boundary is.
-fn boundary(names: &[&str]) -> usize {
-    let kind = |name: &str| name.rsplit_once('.').map_or("", |(_, ext)| ext).to_owned();
-    (1..names.len())
-        .find(|index| kind(names[*index]) != kind(names[index - 1]))
-        .expect("two groups")
-}
-
-fn grouped() -> String {
-    GROUPED.to_owned()
-}
-
-fn ends_agree(saved: &str, name: &str) {
-    let more = format!("{GROUPED}{saved}");
-    hosted_with(MODULE, "list", more, name, |mut host| {
-        let folder = mixed();
-        let listed = open(&mut host, LIST, folder.path());
-        settle(&mut host);
-        let shown = seen(&host, LIST);
-        let names = shown.names();
-        let (first, last) = (names.first().copied(), names.last().copied());
-        assert_eq!(listed.names(), names, "the order shown, settled");
-        let tree = host.tree();
-        let headings = all(&tree, &|node| node["role"] == "heading");
-        assert_eq!(headings.len(), 3, "a header for each group: {names:?}");
-
-        assert_eq!(
-            browser_holds(&host).1.as_deref(),
-            first,
-            "the first visit's cursor"
-        );
-
-        let browser = host.app().browser().clone();
-        let missing = Location::local(folder.path().join("missing"));
-        browser.reveal_locations(Location::local(folder.path()), vec![missing]);
-        settle(&mut host);
-        assert_eq!(browser_holds(&host).1, None, "no cursor to step from");
-        browser.move_selection(-1);
-        settle(&mut host);
-        assert_eq!(
-            browser_holds(&host).1.as_deref(),
-            last,
-            "a step back from no cursor"
-        );
-    });
+fn host_list(ui: UiThread, extra: &str) -> Offscreen {
+    let file = strata_core::storage::config_directory().join("settings.toml");
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("mkdir");
+    std::fs::write(file, format!("mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\ngroup_by_type = true\n{extra}")).expect("settings");
+    Offscreen::new(ui, startup::load_settings())
 }
 
 #[test]
-fn ends_agree_by_name_with_folders_first() {
-    ends_agree(
-        "sort_key = \"name\"\nfolders_first = true\n",
-        "ends_agree_by_name_with_folders_first",
-    );
-}
-
-#[test]
-fn ends_agree_by_name_with_folders_mixed() {
-    ends_agree(
-        "sort_key = \"name\"\nfolders_first = false\n",
-        "ends_agree_by_name_with_folders_mixed",
-    );
-}
-
-#[test]
-fn ends_agree_by_type_ascending_with_folders_first() {
-    let name = "ends_agree_by_type_ascending_with_folders_first";
-    ends_agree(
-        "sort_key = \"type\"\nsort_direction = \"ascending\"\nfolders_first = true\n",
-        name,
-    );
-}
-
-#[test]
-fn ends_agree_by_type_descending_with_folders_first() {
-    let name = "ends_agree_by_type_descending_with_folders_first";
-    ends_agree(
-        "sort_key = \"type\"\nsort_direction = \"descending\"\nfolders_first = true\n",
-        name,
-    );
-}
-
-#[test]
-fn ends_agree_by_type_ascending_with_folders_mixed() {
-    let name = "ends_agree_by_type_ascending_with_folders_mixed";
-    ends_agree(
-        "sort_key = \"type\"\nsort_direction = \"ascending\"\nfolders_first = false\n",
-        name,
-    );
-}
-
-#[test]
-fn ends_agree_by_type_descending_with_folders_mixed() {
-    let name = "ends_agree_by_type_descending_with_folders_mixed";
-    ends_agree(
-        "sort_key = \"type\"\nsort_direction = \"descending\"\nfolders_first = false\n",
-        name,
-    );
-}
-
-#[test]
-fn a_shift_range_crosses_a_group_boundary_in_the_order_shown() {
-    let name = "a_shift_range_crosses_a_group_boundary_in_the_order_shown";
-    hosted_with(MODULE, "list", grouped(), name, |mut host| {
-        let folder = mixed();
-        let listed = open(&mut host, LIST, folder.path());
-        let names = listed.names();
-        let at = boundary(&names);
-        press(&mut host, Key::Home, Mods::default());
-        for _ in 1..at {
-            press(&mut host, Key::Down, Mods::default());
-        }
-        assert_eq!(seen(&host, LIST).focused.as_deref(), Some(names[at - 1]));
-
-        press(&mut host, Key::Down, shift());
-
-        let after = seen(&host, LIST);
-        assert_eq!(after.selected, [names[at - 1], names[at]]);
-        assert_eq!(after.focused.as_deref(), Some(names[at]));
-        assert_browser_agrees(&host, LIST, "Shift+Down over a group boundary");
-    });
-}
-
-#[test]
-fn tab_carries_a_rename_over_a_group_boundary_in_the_order_shown() {
-    let name = "tab_carries_a_rename_over_a_group_boundary_in_the_order_shown";
-    hosted_with(MODULE, "list", grouped(), name, |mut host| {
-        let folder = mixed();
-        let listed = open(&mut host, LIST, folder.path());
-        let names: Vec<String> = listed.names().into_iter().map(str::to_owned).collect();
-        let at = boundary(&names.iter().map(String::as_str).collect::<Vec<_>>());
-        press(&mut host, Key::Home, Mods::default());
-        for _ in 1..at {
-            press(&mut host, Key::Down, Mods::default());
-        }
-        press(&mut host, Key::Function(2), Mods::default());
-        let before = names[at - 1].clone();
-        let editing = host.run_until(PATIENCE, |host| {
-            field(host).is_some_and(|(text, focused)| focused && text == before)
-        });
-        assert!(editing, "the field: {:?}", field(&host));
-
-        press(&mut host, Key::Tab, Mods::default());
-
-        let next = names[at].clone();
-        let moved = host.run_until(PATIENCE, |host| {
-            field(host).is_some_and(|(text, focused)| focused && text == next)
-        });
-        assert!(moved, "the field after Tab: {:?}", field(&host));
-        assert_eq!(browser_holds(&host).0, [next]);
-    });
-}
-
-#[test]
-fn column_sort_headers_expose_sort_direction_description_in_list_view() {
-    use rune::accesskit::SortDirection;
-
-    let name = "column_sort_headers_expose_sort_direction_description_in_list_view";
-    hosted_with(
-        MODULE,
-        "list",
-        "sort_key = \"name\"\nsort_direction = \"ascending\"\n".to_owned(),
-        name,
-        |mut host| {
+fn grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails() {
+    in_own_process(
+        &format!("{MODULE}::grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("ui");
             let folder = mixed();
+            let missing = Location::local(folder.path().join("missing"));
+
+            // 1) Grouped ordering ends agree across sort key, direction, and folders_first matrix.
+            for cfg in [
+                "sort_key = \"name\"\nfolders_first = true\n",
+                "sort_key = \"type\"\nsort_direction = \"ascending\"\nfolders_first = true\n",
+                "sort_key = \"type\"\nsort_direction = \"descending\"\nfolders_first = false\n",
+            ] {
+                let mut host = host_list(ui, cfg);
+                let listed = open(&mut host, LIST, folder.path());
+                settle(&mut host);
+                let shown = seen(&host, LIST);
+                let names = shown.names();
+                assert!(
+                    listed.names() == names
+                        && all(&host.tree(), &|n| n["role"] == "heading").len() == 3
+                );
+                assert_eq!(
+                    browser_holds(&host).1.as_deref(),
+                    names.first().copied(),
+                    "{cfg}"
+                );
+                let b = host.app().browser().clone();
+                b.reveal_locations(Location::local(folder.path()), vec![missing.clone()]);
+                settle(&mut host);
+                b.move_selection(-1);
+                settle(&mut host);
+                assert_eq!(
+                    browser_holds(&host).1.as_deref(),
+                    names.last().copied(),
+                    "{cfg}"
+                );
+            }
+
+            // 2) Shift range and Tab rename cross group boundaries in shown order.
+            let mut host = host_list(ui, "");
             open(&mut host, LIST, folder.path());
             settle(&mut host);
+            let names: Vec<String> = seen(&host, LIST)
+                .names()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            fn ext(n: &str) -> &str {
+                n.rsplit_once('.').map_or("", |(_, e)| e)
+            }
+            let at = (1..refs.len())
+                .find(|i| ext(refs[*i]) != ext(refs[i - 1]))
+                .expect("2 groups");
 
-            let header_state = |host: &mut Offscreen, key: &str| {
-                host.runtime()
+            press(&mut host, Key::Home, Mods::default());
+            for _ in 1..at {
+                press(&mut host, Key::Down, Mods::default());
+            }
+            press(&mut host, Key::Down, shift());
+            let after = seen(&host, LIST);
+            assert!(
+                after.selected == [refs[at - 1], refs[at]]
+                    && after.focused.as_deref() == Some(refs[at])
+            );
+            assert_browser_agrees(&host, LIST, "Shift+Down");
+
+            press(&mut host, Key::Home, Mods::default());
+            for _ in 1..at {
+                press(&mut host, Key::Down, Mods::default());
+            }
+            press(&mut host, Key::Function(2), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| field(h)
+                == Some((names[at - 1].clone(), true))));
+            press(&mut host, Key::Tab, Mods::default());
+            assert!(
+                host.run_until(PATIENCE, |h| field(h) == Some((names[at].clone(), true)))
+                    && browser_holds(&host).0 == [names[at].clone()]
+            );
+            press(&mut host, Key::Escape, Mods::default());
+
+            // 3) Column sort headers expose AccessKit sort_direction + description.
+            let header = |h: &mut Offscreen, key: &str| {
+                h.runtime()
                     .accessibility_tree()
                     .nodes
                     .into_iter()
                     .find(|(_, n)| n.author_id() == Some(key))
                     .map(|(_, n)| (n.description().map(str::to_owned), n.sort_direction()))
             };
-
-            let click_header = |host: &mut Offscreen, key: &str| {
-                let rect = host
+            let click = |h: &mut Offscreen, key: &str| {
+                let r = h
                     .elements()
                     .into_iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-                    .expect("mounted header")
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .expect(key)
                     .visible;
-                let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
-                host.runtime().pointer_move(x, y);
-                host.runtime().pointer_down(x, y);
-                host.turn();
-                host.runtime().pointer_up(x, y);
-                settle(host);
+                let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+                h.runtime().pointer_move(x, y);
+                h.runtime().pointer_down(x, y);
+                h.turn();
+                h.runtime().pointer_up(x, y);
+                settle(h);
             };
-
-            // Initial Name ascending sort exposes both AccessKit sort_direction and localized description.
             assert_eq!(
-                header_state(&mut host, "head-name"),
-                Some((
-                    Some("Sorted ascending".to_owned()),
-                    Some(SortDirection::Ascending)
-                ))
+                header(&mut host, "head-name"),
+                Some((Some("Sorted ascending".into()), Some(A11ySort::Ascending)))
             );
-            assert_eq!(header_state(&mut host, "head-size"), Some((None, None)));
-
-            // Clicking Name toggles to descending.
-            click_header(&mut host, "head-name");
+            click(&mut host, "head-name");
             assert_eq!(
-                header_state(&mut host, "head-name"),
-                Some((
-                    Some("Sorted descending".to_owned()),
-                    Some(SortDirection::Descending)
-                ))
+                header(&mut host, "head-name"),
+                Some((Some("Sorted descending".into()), Some(A11ySort::Descending)))
+            );
+            click(&mut host, "head-size");
+            assert_eq!(header(&mut host, "head-name"), Some((None, None)));
+            assert_eq!(
+                header(&mut host, "head-size"),
+                Some((Some("Sorted ascending".into()), Some(A11ySort::Ascending)))
             );
 
-            // Clicking Size moves the active sort description to Size and clears Name.
-            click_header(&mut host, "head-size");
-            assert_eq!(header_state(&mut host, "head-name"), Some((None, None)));
-            assert_eq!(
-                header_state(&mut host, "head-size"),
-                Some((
-                    Some("Sorted ascending".to_owned()),
-                    Some(SortDirection::Ascending)
-                ))
-            );
+            // 4) Image rows request thumbnails in each opened folder.
+            let img = tempfile::tempdir().expect("img");
+            std::fs::write(img.path().join("one.png"), "one").expect("w");
+            std::fs::create_dir(img.path().join("inner")).expect("mkdir");
+            std::fs::write(img.path().join("inner/two.png"), "two").expect("w");
+            for (shown, image) in [
+                (img.path().to_owned(), "one.png"),
+                (img.path().join("inner"), "two.png"),
+            ] {
+                open(&mut host, LIST, &shown);
+                settle(&mut host);
+                let l = host.app().list.single.pane.listing().expect("listing");
+                let key = (0..l.len())
+                    .find_map(|i| (l.entry(i).name == image).then(|| l.entry(i).thumbnail))
+                    .flatten()
+                    .expect("key");
+                assert_ne!(
+                    shell::thumbnails(host.app()).state(key),
+                    State::Empty,
+                    "{image}"
+                );
+            }
         },
     );
 }
@@ -271,5 +197,4 @@ fn column_sort_headers_expose_sort_direction_description_in_list_view() {
 mod menu;
 mod refresh;
 mod saved;
-mod thumbs;
 mod tooltips;

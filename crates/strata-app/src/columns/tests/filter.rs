@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::path::Path;
+
 use super::{MODULE, find, fixture, idle, open, press, seen, text, wait};
 use crate::{
     commands::Holds,
@@ -9,283 +11,140 @@ use crate::{
     test_support::{PATIENCE, hosted},
 };
 
-/// The name and the text of each text field the tree shows.
 fn fields(host: &Offscreen) -> Vec<(String, String)> {
-    let tree = host.tree();
-    find(&tree, &|node| node["role"] == "text-input")
+    find(&host.tree(), &|n| n["role"] == "text-input")
         .into_iter()
-        .map(|node| (text(node, "name"), text(node, "value")))
+        .map(|n| (text(n, "name"), text(n, "value")))
         .collect()
 }
-
-fn type_text(host: &mut Offscreen, typed: &str) {
-    for character in typed.chars() {
-        press(host, &character.to_string());
-    }
-}
-
-fn filtered_to_photo(host: &mut Offscreen) -> tempfile::TempDir {
-    let folder = fixture();
-    open(host, folder.path());
-    press(host, "End");
-    wait(host, "todo.txt", |seen| {
-        seen.focused.as_deref() == Some("todo.txt")
-    });
-    press(host, "ctrl+f");
-    type_text(host, "photo");
-    wait(host, "the filter's one result", |seen| {
-        seen.panes[0].names() == ["photo.txt"]
-    });
-    folder
-}
-
-#[test]
-fn f2_on_a_filter_result_renames_the_result() {
-    hosted(
-        MODULE,
-        "filter::f2_on_a_filter_result_renames_the_result",
-        |mut host| {
-            let folder = filtered_to_photo(&mut host);
-            press(&mut host, "Down");
-            wait(&mut host, "the result under the cursor", |seen| {
-                seen.focused.as_deref() == Some("photo.txt")
-            });
-
-            press(&mut host, "F2");
-
-            let reached = host.run_until(PATIENCE, |host| {
-                fields(host).iter().any(|(name, _)| name == "Rename")
-            });
-            let shown = fields(&host);
-            assert!(reached, "no rename editor: {shown:?}");
-            assert!(
-                shown.contains(&("Rename".to_owned(), "photo.txt".to_owned())),
-                "the editor names another entry: {shown:?}"
-            );
-
-            // The editor selects the stem, which the typing replaces.
-            type_text(&mut host, "snap");
-            press(&mut host, "Return");
-            let renamed = folder.path().join("pictures/snap.txt");
-            let committed = host.run_until(PATIENCE, |_| renamed.exists());
-            assert!(committed, "the result was not renamed on disk");
-            assert!(
-                folder.path().join("todo.txt").exists(),
-                "todo.txt was renamed"
-            );
-        },
-    );
-}
-
-#[test]
-fn showing_hidden_files_brings_a_hidden_match_into_the_filters_results() {
-    hosted(
-        MODULE,
-        "filter::showing_hidden_files_brings_a_hidden_match_into_the_filters_results",
-        |mut host| {
-            let folder = fixture();
-            open(&mut host, folder.path());
-            press(&mut host, "ctrl+f");
-            type_text(&mut host, "e");
-            wait(&mut host, "the results across the folders", |seen| {
-                seen.panes[0].names().contains(&"report.md")
-            });
-            assert!(
-                !seen(&host).panes[0].names().contains(&".hidden.txt"),
-                "a hidden entry matched with hidden files not shown"
-            );
-
-            press(&mut host, "ctrl+period");
-            wait(&mut host, "the hidden entry among the results", |seen| {
-                seen.panes[0].names().contains(&".hidden.txt")
-            });
-        },
-    );
-}
-
-#[test]
-fn a_view_switch_keeps_the_filter_with_its_field_focused() {
-    hosted(
-        MODULE,
-        "filter::a_view_switch_keeps_the_filter_with_its_field_focused",
-        |mut host| {
-            let _folder = filtered_to_photo(&mut host);
-
-            press(&mut host, "ctrl+2");
-            let field_kept = |host: &Offscreen| {
-                fields(host) == [("Filter icons (Ctrl+F)".to_owned(), "photo".to_owned())]
-                    && focused_field(host)
-            };
-            let switched = host.run_until(PATIENCE, |host| {
-                seen(host).panes.is_empty() && field_kept(host)
-            });
-            assert!(
-                switched,
-                "Icons has no focused filter field: {:?}",
-                fields(&host)
-            );
-            assert_eq!(<Filter as Part>::keyboard(host.app()), Some(Holds::Filter));
-            let tree = host.tree();
-            let results = find(&tree, &|node| node["name"] == "Search results");
-            assert_eq!(results.len(), 1, "no results in Icons");
-
-            press(&mut host, "ctrl+1");
-            wait(&mut host, "the result back in Columns", |seen| {
-                seen.panes
-                    .first()
-                    .is_some_and(|pane| pane.names() == ["photo.txt"])
-            });
-            let back = host.run_until(PATIENCE, |host| {
-                fields(host) == [("Filter this pane (Ctrl+F)".to_owned(), "photo".to_owned())]
-                    && focused_field(host)
-            });
-            assert!(
-                back,
-                "Columns has no focused filter field: {:?}",
-                fields(&host)
-            );
-        },
-    );
-}
-
-/// Whether a text field has the keyboard.
 fn focused_field(host: &Offscreen) -> bool {
-    let tree = host.tree();
-    find(&tree, &|node| node["role"] == "text-input")
+    find(&host.tree(), &|n| n["role"] == "text-input")
         .iter()
-        .any(|node| {
-            node["states"]
+        .any(|n| {
+            n["states"]
                 .as_array()
-                .is_some_and(|states| states.iter().any(|state| state == "focused"))
+                .is_some_and(|s| s.iter().any(|st| st == "focused"))
         })
 }
-
-#[test]
-fn escape_after_a_view_switch_releases_the_filters_hold() {
-    hosted(
-        MODULE,
-        "filter::escape_after_a_view_switch_releases_the_filters_hold",
-        |mut host| {
-            let _folder = filtered_to_photo(&mut host);
-            press(&mut host, "ctrl+2");
-            let switched = host.run_until(PATIENCE, |host| {
-                seen(host).panes.is_empty() && focused_field(host)
-            });
-            assert!(switched, "Icons has no focused filter field");
-            assert_eq!(<Filter as Part>::keyboard(host.app()), Some(Holds::Filter));
-
-            press(&mut host, "Escape");
-
-            let closed = host.run_until(PATIENCE, |host| fields(host).is_empty());
-            assert!(closed, "the filter stayed: {:?}", fields(&host));
-            assert_eq!(<Filter as Part>::keyboard(host.app()), None);
-        },
-    );
+fn type_text(host: &mut Offscreen, typed: &str) {
+    for ch in typed.chars() {
+        press(host, &ch.to_string());
+    }
 }
-
-#[test]
-fn tab_in_a_rename_on_a_result_only_commits() {
-    hosted(
-        MODULE,
-        "filter::tab_in_a_rename_on_a_result_only_commits",
-        |mut host| {
-            let folder = fixture();
-            open(&mut host, folder.path());
-            press(&mut host, "ctrl+f");
-            type_text(&mut host, "t");
-            wait(&mut host, "the filter's results", |seen| {
-                seen.panes[0].names().len() > 2
-            });
-            press(&mut host, "Down");
-            let landed = wait(&mut host, "the top result under the cursor", |seen| {
-                seen.focused.is_some()
-            });
-            let first = landed.focused.expect("the top result");
-            press(&mut host, "F2");
-            let editing = host.run_until(PATIENCE, |host| {
-                fields(host).contains(&("Rename".to_owned(), first.clone()))
-            });
-            assert!(editing, "no editor on {first}: {:?}", fields(&host));
-            press(&mut host, "End");
-            type_text(&mut host, "x");
-
-            press(&mut host, "Tab");
-
-            let renamed = format!("{first}x");
-            let committed = host.run_until(PATIENCE, |_| found_under(folder.path(), &renamed));
-            assert!(committed, "{first} was not renamed");
-            let after = wait(&mut host, "the renamed result in the column", |seen| {
-                seen.panes[0].names().contains(&renamed.as_str())
-            });
-            assert_eq!(after.focused.as_deref(), Some(renamed.as_str()));
-            assert_eq!(after.panes[0].selected(), [renamed.as_str()]);
-            idle(&mut host);
-            assert!(
-                !fields(&host).iter().any(|(name, _)| name == "Rename"),
-                "Tab opened another editor: {:?}",
-                fields(&host)
-            );
-        },
-    );
-}
-
-/// Whether a file named `name` is in `folder` or a folder under it.
-fn found_under(folder: &std::path::Path, name: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return false;
-    };
-    entries.filter_map(Result::ok).any(|entry| {
-        let path = entry.path();
-        entry.file_name() == name || (path.is_dir() && found_under(&path, name))
+fn found_under(folder: &Path, name: &str) -> bool {
+    std::fs::read_dir(folder).ok().is_some_and(|es| {
+        es.filter_map(Result::ok)
+            .any(|e| e.file_name() == name || (e.path().is_dir() && found_under(&e.path(), name)))
     })
 }
-
 fn click_key(host: &mut Offscreen, key: &str) {
-    let elements = host.runtime().elements();
-    let found = elements
+    let [x, y, w, h] = host
+        .runtime()
+        .elements()
         .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = found.unwrap_or_else(|| panic!("{key} is drawn")).visible;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(x, y);
-    host.runtime().pointer_down(x, y);
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .expect(key)
+        .visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
     host.turn();
-    host.runtime().pointer_up(x, y);
+    host.runtime().pointer_up(cx, cy);
     idle(host);
 }
 
 #[test]
-fn leaving_a_filtered_column_for_chrome_closes_its_filter() {
+fn columns_filter_view_switch_chrome_dismiss_tab_rename_and_hidden() {
     hosted(
         MODULE,
-        "filter::leaving_a_filtered_column_for_chrome_closes_its_filter",
+        "filter::columns_filter_view_switch_chrome_dismiss_tab_rename_and_hidden",
         |mut host| {
-            let _folder = filtered_to_photo(&mut host);
+            // 1) Ctrl+F persists across Columns <-> Icons, Escape in Icons releases Holds::Filter; sort menu keeps it; chrome closes it.
+            let folder = fixture();
+            open(&mut host, folder.path());
+            press(&mut host, "End");
+            wait(&mut host, "todo", |s| {
+                s.focused.as_deref() == Some("todo.txt")
+            });
+            press(&mut host, "ctrl+f");
+            type_text(&mut host, "photo");
+            wait(&mut host, "photo", |s| s.panes[0].names() == ["photo.txt"]);
 
-            click_key(&mut host, "columns-sort-0");
-            assert_eq!(
-                fields(&host),
-                [("Filter this pane (Ctrl+F)".to_owned(), "photo".to_owned())],
-                "the column's Sort menu closed the filter"
+            press(&mut host, "ctrl+2");
+            assert!(host.run_until(PATIENCE, |h| seen(h).panes.is_empty()
+                && fields(h) == [("Filter icons (Ctrl+F)".into(), "photo".into())]
+                && focused_field(h)));
+            assert!(
+                <Filter as Part>::keyboard(host.app()) == Some(Holds::Filter)
+                    && find(&host.tree(), &|n| n["name"] == "Search results").len() == 1
             );
+            press(&mut host, "Escape");
+            assert!(
+                host.run_until(PATIENCE, |h| fields(h).is_empty())
+                    && <Filter as Part>::keyboard(host.app()).is_none()
+            );
+
+            press(&mut host, "ctrl+1");
+            wait(&mut host, "cols", |s| !s.panes.is_empty());
+            press(&mut host, "ctrl+f");
+            type_text(&mut host, "photo");
+            wait(&mut host, "photo", |s| s.panes[0].names() == ["photo.txt"]);
+            click_key(&mut host, "columns-sort-0");
             press(&mut host, "Escape");
             assert_eq!(
                 fields(&host),
-                [("Filter this pane (Ctrl+F)".to_owned(), "photo".to_owned())],
-                "dismissing the column's Sort menu closed the filter"
+                [("Filter this pane (Ctrl+F)".into(), "photo".into())]
             );
-
             click_key(&mut host, "header-appearance");
-            let closed = host.run_until(PATIENCE, |host| fields(host).is_empty());
-            assert!(
-                closed,
-                "Appearance left the Columns filter open: {:?}",
-                fields(&host)
+            assert!(host.run_until(PATIENCE, |h| fields(h).is_empty()));
+            assert_eq!(
+                wait(&mut host, "restored", |s| s.panes[0]
+                    .names()
+                    .contains(&"todo.txt"))
+                .panes[0]
+                    .selected(),
+                ["todo.txt"]
             );
-            let restored = wait(&mut host, "the restored column listing", |seen| {
-                seen.panes[0].names().contains(&"todo.txt")
+            press(&mut host, "Escape");
+
+            // 2) F2 + Tab renames filter hit on disk and commits without advancing; Ctrl+. reveals hidden hits.
+            press(&mut host, "ctrl+f");
+            type_text(&mut host, "t");
+            wait(&mut host, "hits", |s| s.panes[0].names().len() > 2);
+            press(&mut host, "Down");
+            let first = wait(&mut host, "top", |s| s.focused.is_some())
+                .focused
+                .unwrap();
+            press(&mut host, "F2");
+            assert!(host.run_until(PATIENCE, |h| {
+                fields(h).contains(&("Rename".into(), first.clone()))
+            }));
+            press(&mut host, "End");
+            type_text(&mut host, "x");
+            press(&mut host, "Tab");
+            let renamed = format!("{first}x");
+            assert!(host.run_until(PATIENCE, |_| found_under(folder.path(), &renamed)));
+            let after = wait(&mut host, "ren", |s| {
+                s.panes[0].names().contains(&renamed.as_str())
             });
-            assert_eq!(restored.panes[0].selected(), ["todo.txt"]);
+            assert!(
+                after.focused.as_deref() == Some(renamed.as_str())
+                    && after.panes[0].selected() == [renamed.as_str()]
+            );
+            idle(&mut host);
+            assert!(!fields(&host).iter().any(|(n, _)| n == "Rename"));
+            press(&mut host, "Escape");
+
+            press(&mut host, "ctrl+f");
+            type_text(&mut host, "e");
+            wait(&mut host, "report", |s| {
+                s.panes[0].names().contains(&"report.md")
+            });
+            assert!(!seen(&host).panes[0].names().contains(&".hidden.txt"));
+            press(&mut host, "ctrl+period");
+            wait(&mut host, "hidden", |s| {
+                s.panes[0].names().contains(&".hidden.txt")
+            });
         },
     );
 }

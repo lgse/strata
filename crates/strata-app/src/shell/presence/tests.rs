@@ -16,28 +16,22 @@ use crate::{
     host::offscreen::Offscreen,
     shell::tabs::{close, show, shown_tab, tab_browser, tabs},
     tab_strip,
-    test_support::{PATIENCE, folder_of, hosted, hosted_with_source},
+    test_support::{PATIENCE, folder_of, hosted_with_source},
 };
 
-const MODULE: &str = "shell::presence::tests";
-
-/// Every tab's browser's presence, in strip order.
 fn presences(app: &App) -> Vec<Presence> {
     tabs(app)
         .iter()
-        .filter_map(|&key| tab_browser(app, key))
-        .map(|browser| browser.freshness_input().presence)
+        .filter_map(|&k| tab_browser(app, k))
+        .map(|b| b.freshness_input().presence)
         .collect()
 }
-
 fn settle(host: &mut Offscreen) {
     host.run_until(PATIENCE, |_| true);
     while host.turn() {}
 }
 
-struct NetworkStampSource {
-    checks: Rc<Cell<usize>>,
-}
+struct NetworkStampSource(Rc<Cell<usize>>);
 
 impl NetworkStampSource {
     fn stamp() -> Box<DirectoryStamp> {
@@ -55,248 +49,128 @@ impl NetworkStampSource {
 }
 
 impl FileSource for NetworkStampSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
         Ok(())
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        if request.location.native_path().is_none() {
+    fn enumerate(&self, req: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        if req.location.native_path().is_none() {
             emit(DirectoryEvent::Stamp {
-                request_id: request.id,
+                request_id: req.id,
                 stamp: Self::stamp(),
             });
         }
         emit(DirectoryEvent::Finished {
-            request_id: request.id,
+            request_id: req.id,
             truncated: false,
             can_trash: Some(false),
             can_delete: Some(false),
         });
         LoadHandle::new(|| {})
     }
-
     fn check_stamps(
         &self,
-        locations: Vec<Location>,
+        locs: Vec<Location>,
         emit: Rc<dyn Fn(Location, StampAnswer)>,
     ) -> LoadHandle {
-        self.checks.set(self.checks.get() + locations.len());
-        for location in locations {
-            emit(location, StampAnswer::Stamp(Self::stamp()));
+        self.0.set(self.0.get() + locs.len());
+        for loc in locs {
+            emit(loc, StampAnswer::Stamp(Self::stamp()));
         }
         LoadHandle::new(|| {})
     }
 }
 
 #[test]
-fn only_the_active_tab_follows_the_window_s_focus_and_visibility() {
-    hosted(
-        MODULE,
-        "only_the_active_tab_follows_the_window_s_focus_and_visibility",
-        |mut host| {
-            let folder = folder_of(&["one.txt"]);
-            let location = Location::local(folder.path());
-            host.app().open(location.clone());
-            settle(&mut host);
-            assert_eq!(presences(host.app()), vec![Presence::Focused]);
-
-            let opened = location.clone();
-            host.runtime()
-                .update(move |app, tx| tab_strip::open_in_new_tab(app, opened, tx));
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Focused]
-            );
-
-            host.runtime().window_focus(false);
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Visible]
-            );
-
-            let opened = location.clone();
-            host.runtime()
-                .update(move |app, tx| tab_strip::open_in_new_tab(app, opened, tx));
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Hidden, Presence::Visible]
-            );
-
-            host.runtime()
-                .update(|app, tx| super::window_shown(app, false, tx));
-            settle(&mut host);
-            assert_eq!(presences(host.app()), vec![Presence::Hidden; 3]);
-
-            host.runtime()
-                .update(|app, tx| super::window_shown(app, true, tx));
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Hidden, Presence::Visible]
-            );
-
-            host.runtime().window_focus(true);
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Hidden, Presence::Focused]
-            );
-        },
-    );
-}
-
-#[test]
-fn switching_and_closing_tabs_transfers_presence_and_hides_parked_tabs() {
-    hosted(
-        MODULE,
-        "switching_and_closing_tabs_transfers_presence_and_hides_parked_tabs",
-        |mut host| {
-            let folder = folder_of(&["one.txt"]);
-            let location = Location::local(folder.path());
-            host.app().open(location.clone());
-            let first = shown_tab(host.app());
-
-            let opened = location.clone();
-            host.runtime()
-                .update(move |app, tx| tab_strip::open_in_new_tab(app, opened, tx));
-            let opened = location.clone();
-            host.runtime()
-                .update(move |app, tx| tab_strip::open_in_new_tab(app, opened, tx));
-            settle(&mut host);
-            let order = tabs(host.app()).to_vec();
-            let (second, third) = (order[1], order[2]);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Hidden, Presence::Focused]
-            );
-
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, first, tx));
-            });
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Focused, Presence::Hidden, Presence::Hidden]
-            );
-
-            host.runtime().window_focus(false);
-            settle(&mut host);
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, second, tx));
-            });
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Visible, Presence::Hidden]
-            );
-
-            host.runtime()
-                .update(|app, tx| super::window_shown(app, false, tx));
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, third, tx));
-            });
-            settle(&mut host);
-            assert_eq!(presences(host.app()), vec![Presence::Hidden; 3]);
-
-            host.runtime()
-                .update(|app, tx| super::window_shown(app, true, tx));
-            host.runtime().window_focus(true);
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Hidden, Presence::Focused]
-            );
-
-            host.runtime().update(move |app, tx| {
-                assert!(close(app, third, tx));
-            });
-            settle(&mut host);
-            assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Focused]
-            );
-        },
-    );
-}
-
-#[test]
-fn returning_to_a_parked_network_tab_triggers_a_freshness_check() {
+fn tab_presence_tracks_focus_visibility_switches_closes_and_network_freshness() {
+    use Presence::{Focused, Hidden, Visible};
     let checks = Rc::new(Cell::new(0));
-    let source_checks = Rc::clone(&checks);
+    let src = Rc::clone(&checks);
     hosted_with_source(
-        MODULE,
-        "returning_to_a_parked_network_tab_triggers_a_freshness_check",
-        move || {
-            Rc::new(NetworkStampSource {
-                checks: Rc::clone(&source_checks),
-            })
-        },
+        "shell::presence::tests",
+        "tab_presence_tracks_focus_visibility_switches_closes_and_network_freshness",
+        move || Rc::new(NetworkStampSource(Rc::clone(&src))),
         |mut host| {
-            let network = Location::uri("sftp://host/share");
+            let net = Location::uri("sftp://host/share");
             let local = folder_of(&["local.txt"]);
-            host.app().open(network.clone());
-            let loaded = host.run_until(PATIENCE, |host| {
-                host.app().browser().active_location().as_ref() == Some(&network)
-            });
-            assert!(loaded, "the network tab finishes its initial listing");
+            let loc = Location::local(local.path());
+            host.app().open(net.clone());
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().browser().active_location().as_ref()
+                    == Some(&net))
+            );
             settle(&mut host);
             let first = shown_tab(host.app());
-            assert_eq!(checks.get(), 0);
+            assert_eq!((presences(host.app()), checks.get()), (vec![Focused], 0));
 
-            let second_location = Location::local(local.path());
+            // 1) Returning to parked network tab checks freshness only when focused.
+            let l2 = loc.clone();
             host.runtime()
-                .update(move |app, tx| tab_strip::open_in_new_tab(app, second_location, tx));
+                .update(move |a, tx| tab_strip::open_in_new_tab(a, l2, tx));
             settle(&mut host);
             let second = shown_tab(host.app());
             assert_eq!(
-                presences(host.app()),
-                vec![Presence::Hidden, Presence::Focused]
+                (presences(host.app()), checks.get()),
+                (vec![Hidden, Focused], 0)
             );
-            assert_eq!(checks.get(), 0);
 
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, first, tx));
-            });
+            host.runtime()
+                .update(move |a, tx| assert!(show(a, first, tx)));
             settle(&mut host);
             assert_eq!(
-                presences(host.app()),
-                vec![Presence::Focused, Presence::Hidden]
-            );
-            assert_eq!(
-                checks.get(),
-                1,
-                "returning to the parked tab triggers a Hidden -> Focused stamp check"
+                (presences(host.app()), checks.get()),
+                (vec![Focused, Hidden], 1)
             );
 
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, second, tx));
-            });
+            host.runtime()
+                .update(move |a, tx| assert!(show(a, second, tx)));
             host.runtime().window_focus(false);
             settle(&mut host);
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, first, tx));
-            });
+            host.runtime()
+                .update(move |a, tx| assert!(show(a, first, tx)));
             settle(&mut host);
             assert_eq!(
-                presences(host.app()),
-                vec![Presence::Visible, Presence::Hidden]
-            );
-            assert_eq!(
-                checks.get(),
-                1,
-                "switching while unfocused transitions Hidden -> Visible without a focus check"
+                (presences(host.app()), checks.get()),
+                (vec![Visible, Hidden], 1)
             );
 
             host.runtime().window_focus(true);
             settle(&mut host);
             assert_eq!(
-                checks.get(),
-                2,
-                "regaining window focus runs the deferred Visible -> Focused stamp check"
+                (presences(host.app()), checks.get()),
+                (vec![Focused, Hidden], 2)
             );
+
+            // 2) Window hide/show, focus, tab open/switch/close update every tab's presence.
+            host.runtime().window_focus(false);
+            host.runtime()
+                .update(move |a, tx| tab_strip::open_in_new_tab(a, loc, tx));
+            settle(&mut host);
+            let third = tabs(host.app())[2];
+            assert_eq!(presences(host.app()), vec![Hidden, Hidden, Visible]);
+
+            host.runtime()
+                .update(|a, tx| super::window_shown(a, false, tx));
+            settle(&mut host);
+            host.runtime()
+                .update(move |a, tx| assert!(show(a, first, tx)));
+            settle(&mut host);
+            assert_eq!(presences(host.app()), vec![Hidden; 3]);
+
+            host.runtime()
+                .update(|a, tx| super::window_shown(a, true, tx));
+            settle(&mut host);
+            assert_eq!(presences(host.app()), vec![Visible, Hidden, Hidden]);
+
+            host.runtime().window_focus(true);
+            host.runtime()
+                .update(move |a, tx| assert!(show(a, third, tx)));
+            settle(&mut host);
+            assert_eq!(presences(host.app()), vec![Hidden, Hidden, Focused]);
+
+            host.runtime()
+                .update(move |a, tx| assert!(close(a, third, tx)));
+            settle(&mut host);
+            assert_eq!(presences(host.app()), vec![Hidden, Focused]);
         },
     );
 }
