@@ -41,6 +41,7 @@ struct Shown {
     prefs: ViewPreferences,
     fields: Vec<(&'static str, SortKey, &'static str)>,
     list: bool,
+    is_recent: bool,
     make_default: bool,
     reset: bool,
 }
@@ -50,13 +51,14 @@ impl Shown {
         let browser = &app.browser;
         let prefs = browser.column_preferences(open.depth).unwrap_or_default();
         let location = browser.location_at(open.depth);
+        let is_recent = location.as_ref().is_some_and(|at| at.is_recent_root());
         let fields = FIELDS
             .into_iter()
             .filter(|(_, key, _)| match key {
                 SortKey::DeviceOrder => location
                     .as_ref()
                     .is_some_and(|at| at.is_camera_photo_root()),
-                SortKey::Recency => location.as_ref().is_some_and(|at| at.is_recent_root()),
+                SortKey::Recency => is_recent,
                 _ => true,
             })
             .collect();
@@ -68,6 +70,7 @@ impl Shown {
             prefs,
             fields,
             list: open.list,
+            is_recent,
             make_default,
             reset: matches!(folder_sort, FolderSort::Saved(..)),
         }
@@ -88,7 +91,7 @@ impl Shown {
     }
 
     fn folders_live(&self) -> bool {
-        self.prefs.sort_key != SortKey::Recency
+        !self.is_recent && self.prefs.sort_key != SortKey::Recency
     }
 
     /// The rows the keys move through, in order: the sensitive ones that show.

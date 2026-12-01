@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-29
 title: "In Recent under a non-Recency sort, the 'Folders first' menu row stays enabled despite being a no-op"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -58,3 +58,8 @@ In both `main` (`lgse/strata#2074`) and `strata-next`, when viewing `recent:///`
   }
   ```
 - Add a regression test in `crates/strata-app/src/sort/tests.rs` opening the Sort by menu in `recent:///` sorted by Size and asserting **Folders first** is disabled and omitted from `stops()`.
+
+## Resolution
+
+- Recorded `is_recent: bool` (`location.as_ref().is_some_and(|at| at.is_recent_root())`) on `Shown` in `crates/strata-app/src/sort/menu.rs` and updated `Shown::folders_live(&self)` to `!self.is_recent && self.prefs.sort_key != SortKey::Recency`, matching `Browser::toggle_folders_first`.
+- Added behavioral offscreen regression tests in `crates/strata-app/src/sort/tests.rs` (`folders_first_stays_disabled_in_recent_under_non_recency_sorts` and `folders_first_stays_enabled_in_normal_directory_sorted_by_size`) verifying that **Folders first** is disabled and omitted from keyboard `stops()` in `recent:///` under Recency, Size, and Name sorts while remaining enabled and interactive in normal directories sorted by Size.
