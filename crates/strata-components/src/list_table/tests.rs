@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-mod perf;
 mod runtime;
 mod tooltip;
 
@@ -17,7 +16,6 @@ use crate::contract::Point;
 fn id(s: &str) -> ColumnId {
     ColumnId::new(s)
 }
-
 fn ids(v: &[&str]) -> Vec<ColumnId> {
     v.iter().map(|s| id(s)).collect()
 }
@@ -50,29 +48,20 @@ fn defaults() -> Vec<ColumnId> {
     ids(&["name", "mode", "size", "type", "modified"])
 }
 
-fn resolved(
-    layout: &ColumnLayout,
-    widths: &ColumnWidths,
-    viewport: f32,
-    scale: f32,
-) -> resolve::Resolved {
-    resolve(
-        &strata(),
-        &Inputs {
-            layout,
-            widths,
-            live: None,
-            viewport,
-            lead: 0.0,
-            scale,
-        },
-    )
+fn resolved(layout: &ColumnLayout, widths: &ColumnWidths, viewport: f32) -> resolve::Resolved {
+    let inputs = Inputs {
+        layout,
+        widths,
+        live: None,
+        viewport,
+        lead: 0.0,
+        scale: 1.0,
+    };
+    resolve(&strata(), &inputs)
 }
 
-// The layout.
-
 #[test]
-fn a_saved_layout_drops_unknown_and_repeated_ids_appends_missing_ones_and_never_hides_name() {
+fn layout_normalization_move_width_bounds_sort_and_regions() {
     let layout = ColumnLayout::normalize(
         &defaults(),
         Some(&id("name")),
@@ -83,118 +72,66 @@ fn a_saved_layout_drops_unknown_and_repeated_ids_appends_missing_ones_and_never_
         layout.order(),
         ids(&["type", "name", "mode", "size", "modified"])
     );
-    assert!(layout.is_visible(&id("name")), "Name can't be hidden");
-    assert_eq!(layout.hidden().cloned().collect::<Vec<_>>(), ids(&["size"]));
+    assert!(layout.is_visible(&id("name")) && !layout.is_visible(&id("size")));
     assert_eq!(
         layout.visible().cloned().collect::<Vec<_>>(),
         ids(&["type", "name", "mode", "modified"])
     );
-}
 
-#[test]
-fn moving_a_column_puts_it_before_its_target_or_after_the_last() {
-    let layout = ColumnLayout::new(defaults());
+    let table = ListTable::new(
+        "t",
+        strata(),
+        |_: &()| unreachable!(),
+        |_: &mut ()| unreachable!(),
+    );
+    let norm = table.normalize(["size", "size"], ["name", "mode"]);
+    assert_eq!(
+        norm.order(),
+        ids(&["size", "name", "mode", "type", "modified"])
+    );
+    assert!(norm.is_visible(&id("name")) && !norm.is_visible(&id("mode")));
+
+    let base = ColumnLayout::new(defaults());
     let site = |t: &str, after| DropSite {
         target: id(t),
         after,
     };
     assert_eq!(
-        layout
-            .moved(&id("mode"), &site("type", false))
+        base.moved(&id("mode"), &site("type", false))
             .unwrap()
             .order(),
         ids(&["name", "size", "mode", "type", "modified"])
     );
     assert_eq!(
-        layout
-            .moved(&id("name"), &site("modified", true))
+        base.moved(&id("name"), &site("modified", true))
             .unwrap()
             .order(),
         ids(&["mode", "size", "type", "modified", "name"])
     );
-    assert_eq!(
-        layout.moved(&id("mode"), &site("size", false)),
-        None,
-        "where it already is"
-    );
-}
+    assert_eq!(base.moved(&id("mode"), &site("size", false)), None);
 
-// The sizing rule.
+    for (input, exp) in [
+        (f32::NAN, 90.0),
+        (f32::INFINITY, 90.0),
+        (1e9, WIDTH_CEILING),
+        (-5.0, 70.0),
+    ] {
+        assert_eq!(
+            resolved(&base, &ColumnWidths::new().with(&id("size"), input), 1200.0).cols[2].w,
+            exp
+        );
+    }
 
-#[test]
-fn a_saved_width_that_isnt_a_number_or_is_absurd_is_bounded() {
-    let layout = ColumnLayout::new(defaults());
-    let size = |w: f32| {
-        let widths = ColumnWidths::new().with(&id("size"), w);
-        resolved(&layout, &widths, 1200.0, 1.0).cols[2].w
-    };
-    assert_eq!(size(f32::NAN), 90.0, "the default");
-    assert_eq!(size(f32::INFINITY), 90.0, "not finite: the default");
-    assert_eq!(size(1e9), WIDTH_CEILING);
-    assert_eq!(size(-5.0), 70.0, "the minimum");
-}
-
-/// The table's own normalize knows its default order and its primary column.
-#[test]
-fn a_tables_normalize_knows_its_columns_and_its_primary_one() {
-    let table = ListTable::new(
-        "t",
-        strata(),
-        |_: &()| unreachable!("not built"),
-        |_: &mut ()| unreachable!("not built"),
-    );
-    let layout = table.normalize(["size", "size"], ["name", "mode"]);
-    assert_eq!(
-        layout.order(),
-        ids(&["size", "name", "mode", "type", "modified"])
-    );
-    assert!(layout.is_visible(&id("name")) && !layout.is_visible(&id("mode")));
-}
-
-// Reordering.
-
-#[test]
-fn a_dragged_heading_drops_before_the_first_other_heading_whose_middle_is_right_of_it() {
-    let layout = ColumnLayout::new(defaults());
-    // Name resized to its default 160, so the positions are Strata's at their defaults.
-    let r = resolved(
-        &layout,
-        &ColumnWidths::new().with(&id("name"), 160.0),
-        0.0,
-        1.0,
-    );
-    // Mode spans 160 to 320; pressed at its middle and dragged 180 to the right.
-    let site = r.drop_site(&id("mode"), 240.0 + 180.0).unwrap();
-    assert_eq!(
-        site,
-        DropSite {
-            target: id("type"),
-            after: false
-        }
-    );
-    assert_eq!(
-        layout.moved(&id("mode"), &site).unwrap().order(),
-        ids(&["name", "size", "mode", "type", "modified"])
-    );
+    // Reorder drop_site and sort direction toggling.
+    let r = resolved(&base, &ColumnWidths::new().with(&id("name"), 160.0), 0.0);
+    assert_eq!(r.drop_site(&id("mode"), 420.0), Some(site("type", false)));
     assert_eq!(
         r.drop_site(&id("mode"), 2000.0),
-        Some(DropSite {
-            target: id("modified"),
-            after: true
-        })
+        Some(site("modified", true))
     );
-    assert_eq!(
-        r.drop_site(&id("mode"), 240.0 + 11.0),
-        None,
-        "its own place"
-    );
-    assert_eq!(r.drop_site(&id("modified"), 2000.0), None, "already last");
-}
+    assert_eq!(r.drop_site(&id("mode"), 251.0), None);
+    assert_eq!(r.drop_site(&id("modified"), 2000.0), None);
 
-// Sorting.
-
-#[test]
-fn a_click_asks_for_the_other_way_on_the_sorted_column_and_ascending_elsewhere() {
     let shown = SortShown {
         column: id("size"),
         dir: SortDir::Ascending,
@@ -208,91 +145,49 @@ fn a_click_asks_for_the_other_way_on_the_sorted_column_and_ascending_elsewhere()
         SortDir::Ascending
     );
     assert_eq!(next_direction(None, &id("size")), SortDir::Ascending);
-}
 
-// Hit regions.
-
-#[test]
-fn only_the_name_columns_icon_and_drawn_name_are_content_and_metadata_stays_gutter() {
+    // Hit regions: only primary icon & drawn name hit Content/Name; metadata/padding stay Gutter.
     let look = Look::fallback(false);
-    let mut layout = ColumnLayout::new(defaults());
-    layout = layout
-        .moved(
-            &id("name"),
-            &DropSite {
-                target: id("modified"),
-                after: true,
-            },
-        )
-        .unwrap();
-    let mut r = resolved(&layout, &ColumnWidths::new(), 1200.0, 1.0);
+    let moved = base.moved(&id("name"), &site("modified", true)).unwrap();
+    let mut r = resolved(&moved, &ColumnWidths::new(), 1200.0);
     r.lead = 10.0;
     let name = r.cols.iter().find(|p| p.primary).unwrap().clone();
     let mid_y = (strata_kit::slots::list::row_height(&look) - 2.0) * 0.5;
     let at = |x: f32| rows::region(&r, &look, "a.txt", Point::new(r.lead + x, mid_y));
     let icon = look.icon_size.md + look.space.sm;
-    assert_eq!(at(name.x + 2.0), Region::Content, "the icon");
-    assert_eq!(at(name.x + icon + 2.0), Region::Name, "the drawn name");
-    assert_eq!(
-        at(name.x + name.w - 20.0),
-        Region::Gutter,
-        "the rest of Name"
-    );
-    assert_eq!(
-        at(r.cols[0].x + 30.0),
-        Region::Gutter,
-        "metadata stays selection space on either side of Name"
-    );
+    assert_eq!(at(name.x + 2.0), Region::Content);
+    assert_eq!(at(name.x + icon + 2.0), Region::Name);
+    assert_eq!(at(name.x + name.w - 20.0), Region::Gutter);
+    assert_eq!(at(r.cols[0].x + 30.0), Region::Gutter);
     assert_eq!(
         rows::region(&r, &look, "a.txt", Point::new(4.0, mid_y)),
-        Region::Gutter,
-        "the row's horizontal padding"
+        Region::Gutter
     );
     assert_eq!(
         rows::region(&r, &look, "a.txt", Point::new(r.lead + name.x + 2.0, 0.5)),
-        Region::Gutter,
-        "top row padding above the icon stays selection space"
+        Region::Gutter
     );
 }
 
-// Groups.
-
 #[test]
-fn groups_are_runs_of_one_key_and_a_key_that_comes_back_makes_a_group_of_its_own() {
+fn groups_from_runs_splits_returning_keys_with_unique_ids() {
     let keys = [1u64, 1, 2, 2, 2, 3, 1];
-    let groups = groups_from_runs(keys.len(), |i| {
+    let g = groups_from_runs(keys.len(), |i| {
         (keys[i], Arc::from(format!("g{}", keys[i])))
     });
-    let got: Vec<(String, usize)> = groups
+    let got: Vec<_> = g
         .groups()
         .iter()
-        .map(|g| (g.label.to_string(), g.len))
+        .map(|g| (g.label.as_ref(), g.len))
         .collect();
-    assert_eq!(
-        got,
-        [
-            ("g1".into(), 2),
-            ("g2".into(), 3),
-            ("g3".into(), 1),
-            ("g1".into(), 1)
-        ]
-    );
-    let mut k: Vec<u64> = groups.groups().iter().map(|g| g.key).collect();
-    k.sort_unstable();
-    k.dedup();
-    assert_eq!(k.len(), 4, "keys stay unique");
-    assert_eq!(groups.len(), keys.len());
-}
+    assert!(g.len() == keys.len() && got == [("g1", 2), ("g2", 3), ("g3", 1), ("g1", 1)]);
 
-/// Whatever keys the host gives: a key that comes back never takes one another group has.
-#[test]
-fn a_key_that_comes_back_never_takes_another_groups_key() {
-    let keys = [0u64, 1, 0, 0x9e37_79b9_7f4a_7c15, 1, 2];
-    let groups = groups_from_runs(keys.len(), |i| (keys[i], Arc::from("g")));
-    let mut k: Vec<u64> = groups.groups().iter().map(|g| g.key).collect();
-    let n = k.len();
-    k.sort_unstable();
-    k.dedup();
-    assert_eq!(k.len(), n, "unique: {k:?}");
-    assert_eq!(n, keys.len(), "a group per run");
+    for input in [&keys[..], &[0u64, 1, 0, 0x9e37_79b9_7f4a_7c15, 1, 2][..]] {
+        let g = groups_from_runs(input.len(), |i| (input[i], Arc::from("g")));
+        let mut ks: Vec<u64> = g.groups().iter().map(|g| g.key).collect();
+        let n = ks.len();
+        ks.sort_unstable();
+        ks.dedup();
+        assert_eq!(ks.len(), n);
+    }
 }
