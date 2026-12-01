@@ -78,7 +78,15 @@ pub(super) fn follow_focus(
     entry: Option<FileEntry>,
     tx: &mut Tx,
 ) -> bool {
-    if !app.preview.enabled || session::in_band(app) {
+    if !app.preview.enabled {
+        return false;
+    }
+    if session::in_band(app) {
+        app.preview.was_in_band = true;
+        return false;
+    }
+    // Releasing a marquee updates cursor/anchor for Shift+arrow, but must not open a closed preview.
+    if app.preview.was_in_band && !app.preview.drawer.is_open() {
         return false;
     }
     if let Some(target) = preview_target(entry.clone()) {
@@ -127,6 +135,12 @@ pub(crate) fn follow_active_column(app: &mut App, tx: &mut Tx) {
     };
     let entry = app.browser.cursor_entry(depth);
     follow_focus(app, depth, entry, tx);
+}
+
+pub(crate) fn note_band(app: &mut App) {
+    if session::in_band(app) {
+        app.preview.was_in_band = true;
+    }
 }
 
 pub(crate) fn note_click_opening(app: &mut App, depth: usize, position: usize) {

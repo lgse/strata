@@ -1979,9 +1979,8 @@ impl MarqueeController for Selecting {
     }
     fn end(&mut self, cx: &mut Ctx<'_>) {
         self.0 = false;
-        cx.apply(|sel, _| {
-            sel.end_band();
-            crate::collection::selection::Changed::NONE
+        cx.apply(|sel, src| {
+            sel.end_band(src, crate::collection::selection::BandDirection::Forward)
         });
     }
     fn cancel(&mut self, _: &mut Ctx<'_>) -> bool {

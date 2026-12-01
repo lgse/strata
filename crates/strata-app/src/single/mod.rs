@@ -739,6 +739,7 @@ fn clicked<V: SinglePane>(app: &App, depth: usize, id: EntryId) {
 }
 
 pub(crate) fn moved(app: &mut App, tx: &mut Tx) {
+    crate::preview::note_band(app);
     // The user's own move: the cursor is no first visit's any more.
     shell::restore_memory(app).set_visit_cursor(None);
     if filter::shows_in_place_pane(app) {

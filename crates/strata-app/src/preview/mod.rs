@@ -38,7 +38,7 @@ pub(crate) mod viewer;
 mod tests;
 
 pub(crate) use follow::{
-    follow_active_column, follow_filter_close, follow_filter_pick, note_click_opening,
+    follow_active_column, follow_filter_close, follow_filter_pick, note_band, note_click_opening,
 };
 pub(crate) use layout::draws_divider;
 use load::Loader;
@@ -449,7 +449,7 @@ impl Part for Preview {
         app.preview.drawer.light_line(lit);
         let banding = session::in_band(app);
         let band_ended = std::mem::replace(&mut app.preview.was_in_band, banding) && !banding;
-        let band_synced = if band_ended && app.preview.enabled {
+        let band_synced = if band_ended && app.preview.enabled && app.preview.drawer.is_open() {
             let (depth, entry) = session::selected_entry(app);
             follow::follow_focus(app, depth.unwrap_or(0), entry, tx)
         } else {

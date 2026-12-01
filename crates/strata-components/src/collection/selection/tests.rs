@@ -650,8 +650,10 @@ fn band_modes_apply_to_the_selection_at_press() {
     press(&mut sel);
     sel.begin_band(BandMode::Replace);
     sel.band(&s, &(3..6).into());
-    sel.end_band();
+    let ended = sel.end_band(&s, BandDirection::Forward);
+    assert!(ended.cursor && ended.anchor && !ended.selection);
     assert_eq!(selected(&sel, &s), [3, 4, 5]);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(3), Some(5)));
 
     press(&mut sel);
     sel.begin_band(BandMode::Toggle);
@@ -660,14 +662,101 @@ fn band_modes_apply_to_the_selection_at_press() {
     // Moving the band back off 5 and 6 restores them to the selection at press.
     sel.band(&s, &(3..5).into());
     assert_eq!(selected(&sel, &s), [1, 3]);
-    sel.end_band();
+    sel.end_band(&s, BandDirection::Forward);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(3), Some(3)));
 
     press(&mut sel);
     sel.begin_band(BandMode::Add);
     sel.band(&s, &(6..8).into());
-    sel.end_band();
+    sel.end_band(&s, BandDirection::Forward);
     assert_eq!(selected(&sel, &s), [1, 4, 6, 7]);
-    assert_eq!(cursor(&sel), Some(4), "the band leaves the cursor to C1d");
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(6), Some(7)));
+}
+
+#[test]
+fn end_band_aligns_anchor_and_cursor_for_subsequent_range_extension() {
+    let s = listing(8);
+    let mut sel = Selection::new();
+
+    // Click row 0, downward band across 2..=4: anchor=2, cursor=4.
+    sel.select_only(&s, 0);
+    sel.begin_band(BandMode::Replace);
+    sel.band(&s, &(2..5).into());
+    sel.end_band(&s, BandDirection::Forward);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(2), Some(4)));
+    // Shift+Down extends to 2..=5; Shift+Up contracts back to 2..=3.
+    sel.extend_to(&s, 5, Extend::Replace);
+    assert_eq!(selected(&sel, &s), [2, 3, 4, 5]);
+    sel.extend_to(&s, 3, Extend::Replace);
+    assert_eq!(selected(&sel, &s), [2, 3]);
+
+    // Click row 0, upward band across 4..=5: anchor=5, cursor=4.
+    sel.select_only(&s, 0);
+    sel.begin_band(BandMode::Replace);
+    sel.band(&s, &(4..6).into());
+    sel.end_band(&s, BandDirection::Backward);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(5), Some(4)));
+    // Shift+Up extends upward to 3..=5; Shift+Down contracts toward 5 rather than jumping to 0.
+    sel.extend_to(&s, 3, Extend::Replace);
+    assert_eq!(selected(&sel, &s), [3, 4, 5]);
+    sel.extend_to(&s, 5, Extend::Replace);
+    assert_eq!(selected(&sel, &s), [5]);
+
+    // Shift+band (Add) keeps existing entries and aligns anchor/cursor to the added band's boundary.
+    sel.select_only(&s, 0);
+    sel.begin_band(BandMode::Add);
+    sel.band(&s, &(4..7).into());
+    sel.end_band(&s, BandDirection::Backward);
+    assert_eq!(selected(&sel, &s), [0, 4, 5, 6]);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(6), Some(4)));
+    sel.extend_to(&s, 3, Extend::Replace);
+    assert_eq!(selected(&sel, &s), [3, 4, 5, 6]);
+}
+
+#[test]
+fn empty_band_and_ctrl_untoggle_leave_anchor_and_cursor_consistent() {
+    let s = listing(8);
+
+    // Empty plain band from a fresh selection creates no bogus anchor or cursor.
+    let mut fresh = Selection::new();
+    fresh.begin_band(BandMode::Replace);
+    fresh.band(&s, &IndexRanges::new());
+    assert!(!fresh.end_band(&s, BandDirection::Forward).any());
+    assert!(fresh.is_empty());
+    assert_eq!((anchor(&fresh), cursor(&fresh)), (None, None));
+
+    // Empty plain band after a click clears selection and keeps pre-band cursor/anchor (as clear() does).
+    let mut sel = Selection::new();
+    sel.select_only(&s, 2);
+    sel.begin_band(BandMode::Replace);
+    sel.band(&s, &IndexRanges::new());
+    assert!(!sel.end_band(&s, BandDirection::Forward).any());
+    assert!(sel.is_empty());
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(2), Some(2)));
+
+    // Empty Shift+band keeps existing selection, anchor, and cursor untouched.
+    sel.select_only(&s, 2);
+    sel.begin_band(BandMode::Add);
+    sel.band(&s, &IndexRanges::new());
+    assert!(!sel.end_band(&s, BandDirection::Forward).any());
+    assert_eq!(selected(&sel, &s), [2]);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(2), Some(2)));
+
+    // Ctrl+band toggling off a subset of selected entries aligns anchor/cursor to what remains.
+    sel.select_only(&s, 0);
+    sel.extend_to(&s, 4, Extend::Replace);
+    sel.begin_band(BandMode::Toggle);
+    sel.band(&s, &(3..5).into());
+    sel.end_band(&s, BandDirection::Forward);
+    assert_eq!(selected(&sel, &s), [0, 1, 2]);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(0), Some(2)));
+
+    // Ctrl+band toggling off every selected entry leaves an empty selection without panicking.
+    sel.begin_band(BandMode::Toggle);
+    sel.band(&s, &(0..3).into());
+    assert!(!sel.end_band(&s, BandDirection::Forward).any());
+    assert!(sel.is_empty());
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(0), Some(2)));
 }
 
 #[test]
@@ -686,6 +775,7 @@ fn cancel_band_restores_the_selection_at_press() {
     assert_eq!(selected(&sel, &s), [1, 2, 3, 4]);
     assert!(sel.cancel_band().selection);
     assert_eq!(selected(&sel, &s), [1, 4]);
+    assert_eq!((anchor(&sel), cursor(&sel)), (Some(4), Some(4)));
 }
 
 #[test]
@@ -776,7 +866,7 @@ fn delete_and_rename_mid_band_keep_the_band_going() {
     // Moving the band back off everything restores the selection at press, renamed, plus 5.
     sel.band(&s, &IndexRanges::new());
     assert_eq!(selected(&sel, &s), [21, 5]);
-    sel.end_band();
+    sel.end_band(&s, BandDirection::Forward);
     assert!(!sel.is_banding());
     assert!(
         !sel.band(&s, &(0..3).into()).any(),

@@ -594,3 +594,132 @@ fn command_shortcuts_stop_autoscroll_without_focus_trap_in_list() {
         "command_shortcuts_stop_autoscroll_without_focus_trap_in_list",
     );
 }
+
+fn entry_rect_at(host: &mut Offscreen, path: &std::path::Path) -> [f32; 4] {
+    let id = crate::shell::id_of(host.app(), &Location::local(path));
+    let key = strata_components::collection::element::row_key(id);
+    visible_rect(host, &key)
+}
+
+#[test]
+fn marquee_updates_range_anchor_and_cursor_across_views() {
+    hosted_in(
+        MODULE,
+        "list",
+        "marquee_updates_range_anchor_and_cursor_across_views",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            for file in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"] {
+                std::fs::write(dir.path().join(file), file).expect("write");
+            }
+            let location = Location::local(dir.path());
+            host.app().open(location.clone());
+            let ready = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&location)
+                    && host
+                        .app()
+                        .browser()
+                        .column_entry_counts(0)
+                        .is_some_and(|counts| counts.total == 6)
+            });
+            assert!(ready, "listed 6 entries");
+            idle(&mut host);
+
+            for mode in ["list", "icons", "columns"] {
+                host.runtime().update(move |app: &mut App, tx| {
+                    crate::shell::show_view(app, mode, tx);
+                });
+                idle(&mut host);
+
+                // Click a.txt to set initial cursor & anchor at index 0.
+                let a = entry_rect_at(&mut host, &dir.path().join("a.txt"));
+                let (ax, ay) = (a[0] + a[2] / 2.0, a[1] + a[3] / 2.0);
+                host.runtime().pointer_move(ax, ay);
+                host.runtime().pointer_down(ax, ay);
+                host.turn();
+                host.runtime().pointer_up(ax, ay);
+                idle(&mut host);
+                assert_eq!(
+                    host.app()
+                        .browser()
+                        .selected_entries()
+                        .into_iter()
+                        .map(|e| e.display_name)
+                        .collect::<Vec<_>>(),
+                    vec!["a.txt"],
+                    "{mode}: initial click selects a.txt"
+                );
+
+                // Drag a marquee backward from blank space across two non-first entries so
+                // anchor and cursor move away from a.txt (index 0).
+                let (first_name, second_name, expected_marquee, expected_extended, extend_key) =
+                    if mode == "icons" {
+                        (
+                            "c.txt",
+                            "d.txt",
+                            vec!["c.txt", "d.txt"],
+                            vec!["b.txt", "c.txt", "d.txt"],
+                            Key::Left,
+                        )
+                    } else {
+                        (
+                            "e.txt",
+                            "f.txt",
+                            vec!["e.txt", "f.txt"],
+                            vec!["d.txt", "e.txt", "f.txt"],
+                            Key::Up,
+                        )
+                    };
+                let last = entry_rect_at(&mut host, &dir.path().join("f.txt"));
+                let first = entry_rect_at(&mut host, &dir.path().join(first_name));
+                let second = entry_rect_at(&mut host, &dir.path().join(second_name));
+                let start_x = second[0] + second[2] / 2.0;
+                let start_y = last[1] + last[3] + 40.0;
+                let end_x = first[0] + first[2] / 2.0;
+                let end_y = first[1] + first[3] / 2.0;
+                host.runtime().pointer_move(start_x, start_y);
+                host.runtime().pointer_down(start_x, start_y);
+                host.turn();
+                host.runtime().pointer_move(end_x, end_y);
+                idle(&mut host);
+                host.runtime().pointer_up(end_x, end_y);
+                idle(&mut host);
+
+                let after_marquee: Vec<String> = host
+                    .app()
+                    .browser()
+                    .selected_entries()
+                    .into_iter()
+                    .map(|entry| entry.display_name)
+                    .collect();
+                assert_eq!(
+                    after_marquee, expected_marquee,
+                    "{mode}: backward marquee selected target entries"
+                );
+
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: extend_key,
+                        mods: Mods {
+                            shift: true,
+                            ..Mods::default()
+                        },
+                    },
+                );
+                idle(&mut host);
+                let extended: Vec<String> = host
+                    .app()
+                    .browser()
+                    .selected_entries()
+                    .into_iter()
+                    .map(|entry| entry.display_name)
+                    .collect();
+                assert_eq!(
+                    extended, expected_extended,
+                    "{mode}: Shift+arrow extends from the marquee boundary instead of stale a.txt"
+                );
+            }
+        },
+    );
+}

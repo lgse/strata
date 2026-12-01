@@ -91,6 +91,16 @@ pub enum BandMode {
     Add,
 }
 
+/// Which way a marquee band ran, setting which end takes the anchor and which takes the cursor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BandDirection {
+    /// Top-to-bottom (or left-to-right on one row): anchor at the first entry, cursor at the last.
+    #[default]
+    Forward,
+    /// Bottom-to-top (or right-to-left on one row): anchor at the last entry, cursor at the first.
+    Backward,
+}
+
 /// Whether the source holds its whole listing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Listing {
@@ -560,11 +570,26 @@ impl Selection {
         self.finish(changed)
     }
 
-    /// Ends a band, keeping what it selected.
-    pub fn end_band(&mut self) {
-        if matches!(self.gesture, Gesture::Band(_)) {
-            self.gesture = Gesture::None;
+    /// Ends a band, keeping what it selected and placing the anchor and cursor on its boundary.
+    pub fn end_band<S: EntrySource + ?Sized>(
+        &mut self,
+        source: &S,
+        direction: BandDirection,
+    ) -> Changed {
+        if !matches!(self.gesture, Gesture::Band(_)) {
+            return Changed::NONE;
         }
+        self.gesture = Gesture::None;
+        let mut changed = Changed::NONE;
+        if let Some((first, last)) = self.members.band_bounds(source) {
+            let (anchor_index, cursor_index) = match direction {
+                BandDirection::Forward => (first, last),
+                BandDirection::Backward => (last, first),
+            };
+            changed |= self.place_cursor(source.id_at(cursor_index), cursor_index);
+            changed.anchor |= self.set_anchor(Some(source.id_at(anchor_index)));
+        }
+        self.finish(changed)
     }
 
     /// Ends a band and goes back to the selection at press (Escape during a marquee).

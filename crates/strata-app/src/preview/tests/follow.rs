@@ -373,3 +373,112 @@ fn switching_closing_and_resting_evict_preview_caches_without_dropping_visible_v
         },
     );
 }
+
+#[test]
+fn marquee_release_updates_anchor_and_keeps_closed_preview_closed() {
+    hosted(
+        MODULE,
+        "marquee_release_updates_anchor_and_keeps_closed_preview_closed",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::create_dir(folder.path().join("folder")).expect("folder");
+            for (name, body) in [
+                ("data.csv", "name,value\nalpha,1\n"),
+                ("notes.txt", "the quick brown fox\n"),
+                ("page.md", "# Heading\n"),
+                ("third.txt", "third preview fixture\n"),
+            ] {
+                std::fs::write(folder.path().join(name), body).expect("write fixture");
+            }
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total == 5)
+            });
+            assert!(listed, "fixture entries listed");
+            while host.turn() {}
+            disable_auto_preview(&mut host);
+            switch_view(&mut host, "list");
+
+            // Open preview on notes.txt, then move to folder so preview stays enabled but closes.
+            let notes = Location::local(folder.path().join("notes.txt"));
+            select(&mut host, &notes);
+            focus_view(&mut host);
+            space(&mut host);
+            wait_for_code_preview(&mut host);
+            assert!(host.app().preview.drawer.is_open());
+
+            let folder_loc = Location::local(folder.path().join("folder"));
+            select(&mut host, &folder_loc);
+            assert!(
+                host.run_until(PATIENCE, |host| !host.app().preview.drawer.is_open()),
+                "moving onto folder hides the enabled preview"
+            );
+            assert!(host.app().preview.enabled);
+            while host.turn() {}
+
+            // Drag a marquee upward from blank space below third.txt across third.txt and page.md.
+            let row_rect = |host: &mut Offscreen, name: &str| {
+                let id =
+                    crate::shell::id_of(host.app(), &Location::local(folder.path().join(name)));
+                let key = strata_components::collection::element::row_key(id);
+                host.runtime()
+                    .elements()
+                    .into_iter()
+                    .find(|el| !el.exiting && el.key.as_deref() == Some(key.as_str()))
+                    .unwrap_or_else(|| panic!("{name} row is mounted"))
+                    .visible
+            };
+            let vp = host.app().list.single.pane.collection().viewport();
+            let third = row_rect(&mut host, "third.txt");
+            let page = row_rect(&mut host, "page.md");
+            let start_x = vp.x + vp.w - 30.0;
+            let start_y = third[1] + third[3] + 60.0;
+            let end_y = page[1] + page[3] / 2.0;
+            host.runtime().pointer_move(start_x, start_y);
+            host.runtime().pointer_down(start_x, start_y);
+            host.turn();
+            host.runtime().pointer_move(start_x, end_y);
+            while host.turn() {}
+            assert!(
+                !host.app().preview.drawer.is_open(),
+                "held marquee must not open a hidden enabled preview"
+            );
+            host.runtime().pointer_up(start_x, end_y);
+            while host.turn() {}
+
+            assert!(
+                !host.app().preview.drawer.is_open(),
+                "releasing a marquee must not open a closed preview (#1122)"
+            );
+            assert!(host.app().preview.current.is_none());
+
+            // Subsequent Shift+Up extends from the marquee's top boundary (page.md -> notes.txt)
+            // rather than jumping back to the stale pre-marquee anchor (folder).
+            press(
+                &mut host,
+                Key::Up,
+                Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
+            let selected: Vec<String> = host
+                .app()
+                .browser()
+                .selected_entries()
+                .into_iter()
+                .map(|entry| entry.display_name)
+                .collect();
+            assert_eq!(selected, vec!["notes.txt", "page.md", "third.txt"]);
+
+            // Keyboard focus resumes the still-enabled preview.
+            assert!(
+                host.run_until(PATIENCE, |host| previews(host, &notes)),
+                "keyboard navigation resumes preview after marquee"
+            );
+        },
+    );
+}

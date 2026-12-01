@@ -312,17 +312,154 @@ fn the_selection_survives_pointer_movement_after_release() {
 }
 
 #[test]
-fn the_band_never_moves_the_cursor_or_the_anchor() {
+fn the_band_keeps_cursor_and_anchor_while_open_and_aligns_them_on_release() {
+    // Downward Ctrl-band: cursor and anchor stay put mid-band, then move to the band's boundary.
     let mut f = fake(20);
     f.sel.select_only(&f.source, 2);
-    let (cursor, anchor) = (f.sel.cursor(), f.sel.anchor());
+    let (before_cursor, before_anchor) = (f.sel.cursor(), f.sel.anchor());
     let mut m = machine();
     m.begin(at_row(4), ctrl(), &mut f);
     m.moved(at_row(9), &mut f);
+    assert_eq!(selected(&f), [2, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(
+        (f.sel.cursor(), f.sel.anchor()),
+        (before_cursor, before_anchor),
+        "mid-band moves leave cursor and anchor untouched"
+    );
+    assert!(f.applied.iter().all(|(_, c)| !c.cursor && !c.anchor));
     m.end(&mut f);
     assert_eq!(selected(&f), [2, 4, 5, 6, 7, 8, 9]);
-    assert_eq!((f.sel.cursor(), f.sel.anchor()), (cursor, anchor));
-    assert!(f.applied.iter().all(|(_, c)| !c.cursor && !c.anchor));
+    assert_eq!(
+        (f.sel.anchor(), f.sel.cursor()),
+        (Some(EntryId::new(4)), Some(EntryId::new(9)))
+    );
+
+    // Upward plain band: anchor at bottom crossed entry, cursor at top crossed entry.
+    let mut f = fake(20);
+    f.sel.select_only(&f.source, 0);
+    let mut m = machine();
+    m.begin(
+        Point::new(300.0, 20.0 * ROW + 40.0),
+        Mods::default(),
+        &mut f,
+    );
+    m.moved(at_row(18), &mut f);
+    m.end(&mut f);
+    assert_eq!(selected(&f), [18, 19]);
+    assert_eq!(
+        (f.sel.anchor(), f.sel.cursor()),
+        (Some(EntryId::new(19)), Some(EntryId::new(18)))
+    );
+
+    // Shift-band adds to the selection and aligns anchor/cursor to the added band in both directions.
+    let mut f = fake(20);
+    f.sel.select_only(&f.source, 1);
+    let mut m = machine();
+    m.begin(at_row(8), shift(), &mut f);
+    m.moved(at_row(5), &mut f);
+    m.end(&mut f);
+    assert_eq!(selected(&f), [1, 5, 6, 7, 8]);
+    assert_eq!(
+        (f.sel.anchor(), f.sel.cursor()),
+        (Some(EntryId::new(8)), Some(EntryId::new(5)))
+    );
+
+    // Cancelling with Escape leaves pre-band cursor and anchor intact.
+    let mut f = fake(20);
+    f.sel.select_only(&f.source, 1);
+    let mut m = machine();
+    m.begin(at_row(4), ctrl(), &mut f);
+    m.moved(at_row(7), &mut f);
+    assert!(m.cancel(&mut f));
+    assert_eq!(selected(&f), [1]);
+    assert_eq!(
+        (f.sel.anchor(), f.sel.cursor()),
+        (Some(EntryId::new(1)), Some(EntryId::new(1)))
+    );
+}
+
+#[test]
+fn grid_band_direction_follows_horizontal_and_vertical_drags() {
+    use crate::icons_grid::IconsGeometry;
+
+    struct GridFake {
+        source: ListSource,
+        geometry: IconsGeometry,
+        visible: Rect,
+        sel: Selection,
+    }
+    impl Surface for GridFake {
+        fn source(&self) -> &dyn EntrySource {
+            &self.source
+        }
+        fn geometry(&self) -> &dyn CollectionGeometry {
+            &self.geometry
+        }
+        fn visible(&self) -> Rect {
+            self.visible
+        }
+        fn now(&self) -> f64 {
+            0.0
+        }
+        fn content_extent(&self) -> f32 {
+            self.geometry.rect_of(self.source.len() - 1).bottom()
+        }
+        fn settings(&self) -> MarqueeSettings {
+            MarqueeSettings::default()
+        }
+        fn selection(&self) -> &Selection {
+            &self.sel
+        }
+        fn apply(
+            &mut self,
+            op: &mut dyn FnMut(&mut Selection, &dyn EntrySource) -> Changed,
+        ) -> Changed {
+            op(&mut self.sel, &self.source)
+        }
+        fn emit(&mut self, _: Outcome) {}
+    }
+
+    // 12 items in a 4-column grid (cell 100x100, pad 0): rows [0..4], [4..8], [8..12].
+    let center =
+        |i: usize| Point::new((i % 4) as f32 * 100.0 + 50.0, (i / 4) as f32 * 100.0 + 50.0);
+    let make = || GridFake {
+        source: ListSource::new((0..12).map(entry).collect()),
+        geometry: IconsGeometry {
+            len: 12,
+            per: 4,
+            cell_w: 100.0,
+            row_h: 100.0,
+            pad: 0.0,
+            viewport_h: 400.0,
+        },
+        visible: Rect::new(0.0, 0.0, 400.0, 400.0),
+        sel: Selection::new(),
+    };
+
+    for (from, to, expected_anchor, expected_cursor) in [
+        // Single-row left-to-right: anchor=1, cursor=3.
+        (1, 3, 1, 3),
+        // Single-row right-to-left: anchor=3, cursor=1.
+        (3, 1, 3, 1),
+        // Multi-row downward: anchor=0, cursor=5.
+        (0, 5, 0, 5),
+        // Multi-row upward: anchor=5, cursor=0.
+        (5, 0, 5, 0),
+    ] {
+        let mut f = make();
+        let mut m = machine();
+        m.begin(center(from), Mods::default(), &mut f);
+        m.moved(center(to), &mut f);
+        m.end(&mut f);
+        assert_eq!(
+            (f.sel.anchor(), f.sel.cursor()),
+            (
+                Some(EntryId::new(expected_anchor)),
+                Some(EntryId::new(expected_cursor))
+            ),
+            "grid drag {from} -> {to}"
+        );
+    }
 }
 
 #[test]

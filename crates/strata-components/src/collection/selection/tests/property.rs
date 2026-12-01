@@ -268,9 +268,38 @@ impl Model {
         self.apply_gesture();
     }
 
-    fn end_band(&mut self) {
-        if matches!(self.gesture, ModelGesture::Band(_)) {
-            self.end_gesture();
+    fn end_band(&mut self, s: &ListSource, direction: BandDirection) {
+        if !matches!(self.gesture, ModelGesture::Band(_)) {
+            return;
+        }
+        let covered = std::mem::take(&mut self.covered);
+        self.end_gesture();
+        if covered.is_empty() {
+            return;
+        }
+        let bounds = |ids: &BTreeSet<EntryId>, filter: bool| -> Option<(usize, usize)> {
+            let mut result: Option<(usize, usize)> = None;
+            for &id in ids {
+                if (!filter || self.sel.contains(&id))
+                    && let Some(i) = s.index_of(id)
+                {
+                    result = Some(match result {
+                        Some((lo, hi)) => (lo.min(i), hi.max(i)),
+                        None => (i, i),
+                    });
+                }
+            }
+            result
+        };
+        if let Some((first, last)) = bounds(&covered, true).or_else(|| bounds(&self.sel, false)) {
+            let (anchor, cursor) = match direction {
+                BandDirection::Forward => (first, last),
+                BandDirection::Backward => (last, first),
+            };
+            self.cursor = Some(s.id_at(cursor));
+            self.seen_at = Some(cursor);
+            self.removal = None;
+            self.anchor = Some(s.id_at(anchor));
         }
     }
 
@@ -698,11 +727,15 @@ impl Run {
                 }
             }
             12 | 13 => match self.rng.below(4) {
-                0 => self.op("end_band".into(), |sel, m, _| {
-                    m.end_band();
-                    sel.end_band();
-                    Changed::NONE
-                }),
+                0 => {
+                    let dir = self
+                        .rng
+                        .pick(&[BandDirection::Forward, BandDirection::Backward]);
+                    self.op(format!("end_band {dir:?}"), |sel, m, s| {
+                        m.end_band(s, dir);
+                        sel.end_band(s, dir)
+                    });
+                }
                 1 => self.op("cancel_band".into(), |sel, m, _| {
                     m.cancel_band();
                     sel.cancel_band()
