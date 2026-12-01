@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-09
 title: "Malformed x-special/gnome-copied-files with unparsable URI lines blocks text/uri-list + KDE fallback"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -50,3 +50,7 @@ When an external application offers both `x-special/gnome-copied-files` and `tex
 
 - Filter lines in `mime::decode_gnome_copied_files` (and similarly validate URI shape in `decode_uri_list` where appropriate) to require a URI scheme (e.g., `uri.contains(":/")` or RFC 3986 scheme prefix) so payloads with no parseable URI lines return `None` and let `Files::decode` fall back to `uri_list` + `kde`.
 - Add a regression unit test in `crates/strata-platform/src/clipboard/files/tests.rs` covering malformed `x-special/gnome-copied-files` falling back cleanly to `text/uri-list` + `application/x-kde-cutselection`.
+
+## Resolution
+
+Validated URI syntax (RFC 3986 scheme, non-empty scheme-specific part without whitespace/control characters, valid percent-escapes, and absolute path/authority checks for `file:` URIs) in `crates/strata-platform/src/transfer/mime.rs` for `decode_gnome_copied_files`, `decode_uri_list`, and `file_path`. Payloads whose `x-special/gnome-copied-files` body contains no valid URI lines now return `None`, allowing `Files::decode` to fall back to `text/uri-list` + `application/x-kde-cutselection`, while mixed payloads retain valid local and remote URIs. Added regression unit tests in `crates/strata-platform/src/transfer/mime/tests.rs` and `crates/strata-platform/src/clipboard/files/tests.rs`.

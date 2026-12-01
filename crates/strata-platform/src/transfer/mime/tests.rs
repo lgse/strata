@@ -58,12 +58,37 @@ fn uri_lists_end_every_line_in_crlf() {
 }
 
 #[test]
-fn uri_list_decoding_skips_comments_blank_lines_and_takes_lf() {
-    let payload = b"# a comment\r\nfile:///a\r\n\r\nfile:///b\nhttps://example.com/x\n\0\0";
+fn uri_list_decoding_skips_comments_blank_lines_non_uris_and_takes_lf() {
+    let payload = b"# a comment\r\n\
+        not a valid uri\r\n\
+        /plain/path\r\n\
+        ://missing\r\n\
+        file:\r\n\
+        sftp://\r\n\
+        error: bad payload\r\n\
+        C:\\Users\\example\r\n\
+        file:///tmp/%zz\r\n\
+        sftp://host/%zz\r\n\
+        file:///a\r\n\r\n\
+        file:///b\n\
+        sftp://host/path\n\
+        trash:///note.txt\n\
+        smb://host/share/file\n\
+        mtp://[usb:001,002]/DCIM\n\
+        https://example.com/x\n\0\0";
     assert_eq!(
         decode_uri_list(payload),
-        ["file:///a", "file:///b", "https://example.com/x"]
+        [
+            "file:///a",
+            "file:///b",
+            "sftp://host/path",
+            "trash:///note.txt",
+            "smb://host/share/file",
+            "mtp://[usb:001,002]/DCIM",
+            "https://example.com/x",
+        ]
     );
+    assert!(decode_uri_list(b"# comment\r\nnot a valid uri\r\nfile:\r\n").is_empty());
 }
 
 #[test]
@@ -71,6 +96,7 @@ fn file_uri_decoding_rejects_bad_and_slash_escapes() {
     assert_eq!(file_path("file:///tmp/%zz"), Err(UriError::BadEscape));
     assert_eq!(file_path("file:///tmp/a%"), Err(UriError::BadEscape));
     assert_eq!(file_path("file:///tmp/a%2"), Err(UriError::BadEscape));
+    assert_eq!(file_path("sftp://host/%zz"), Err(UriError::BadEscape));
     assert_eq!(
         file_path("file:///tmp/%2F"),
         Err(UriError::EscapedSeparator)
@@ -79,8 +105,20 @@ fn file_uri_decoding_rejects_bad_and_slash_escapes() {
         file_path("file:///tmp/%00"),
         Err(UriError::EscapedSeparator)
     );
-    assert_eq!(file_path("file:relative"), Err(UriError::NotAUri));
-    assert_eq!(file_path("/tmp/no-scheme"), Err(UriError::NotAUri));
+    for invalid in [
+        "file:",
+        "file://",
+        "file:relative",
+        "/tmp/no-scheme",
+        "://missing",
+        "not a valid uri",
+        "http:",
+        "sftp://",
+        "error: something went wrong",
+        r"C:\Users\example",
+    ] {
+        assert_eq!(file_path(invalid), Err(UriError::NotAUri), "{invalid}");
+    }
 }
 
 #[test]
@@ -141,10 +179,49 @@ fn gnome_copied_files_reads_crlf_a_trailing_newline_and_nul() {
 
 #[test]
 fn gnome_copied_files_ignores_an_unknown_action_or_no_files() {
-    assert_eq!(decode_gnome_copied_files(b"move\nfile:///a"), None);
-    assert_eq!(decode_gnome_copied_files(b"copy"), None);
-    assert_eq!(decode_gnome_copied_files(b"copy\n\n"), None);
-    assert_eq!(decode_gnome_copied_files(b""), None);
+    for payload in [
+        &b"move\nfile:///a"[..],
+        b"copy",
+        b"copy\n\n",
+        b"",
+        b"copy\nnot a valid uri",
+        b"cut\nfoo bar\n/plain/path\n://missing\nfile:\nfile:relative\nsftp://\nerror: bad\nfile:///tmp/%zz",
+    ] {
+        assert_eq!(decode_gnome_copied_files(payload), None, "{payload:?}");
+    }
+}
+
+#[test]
+fn gnome_copied_files_keeps_valid_uris_and_drops_malformed_lines() {
+    let payload = b"cut\n\
+        not a valid uri\n\
+        file:///tmp/a%20b.txt\n\
+        /plain/path\n\
+        sftp://host.example/home/user/video.mp4\n\
+        file:\n\
+        trash:///note.txt\n\
+        smb://host/share/doc.pdf\n\
+        admin:///etc/hosts\n\
+        davs://user@host/remote.php/dav/files/user\n\
+        google-drive://user@example.com/item\n\
+        mtp://[usb:001,002]/Internal%20storage\n\
+        ://missing";
+    assert_eq!(
+        decode_gnome_copied_files(payload),
+        Some((
+            true,
+            vec![
+                "file:///tmp/a%20b.txt".to_owned(),
+                "sftp://host.example/home/user/video.mp4".to_owned(),
+                "trash:///note.txt".to_owned(),
+                "smb://host/share/doc.pdf".to_owned(),
+                "admin:///etc/hosts".to_owned(),
+                "davs://user@host/remote.php/dav/files/user".to_owned(),
+                "google-drive://user@example.com/item".to_owned(),
+                "mtp://[usb:001,002]/Internal%20storage".to_owned(),
+            ],
+        ))
+    );
 }
 
 #[test]

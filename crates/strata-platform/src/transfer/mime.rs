@@ -70,31 +70,104 @@ impl fmt::Display for UriError {
 
 impl std::error::Error for UriError {}
 
-pub fn file_path(uri: &str) -> Result<FileUri, UriError> {
-    let Some((scheme, rest)) = uri.split_once(':') else {
-        return Err(UriError::NotAUri);
-    };
-    let scheme_ok = scheme
+fn valid_scheme(scheme: &str) -> bool {
+    scheme
         .bytes()
         .next()
         .is_some_and(|b| b.is_ascii_alphabetic())
         && scheme
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
-    if !scheme_ok {
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+}
+
+fn has_uri_whitespace_or_control(s: &str) -> bool {
+    s.bytes()
+        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+}
+
+fn is_forbidden_non_file_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'\\' | b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`'
+    )
+}
+
+fn split_uri(uri: &str) -> Result<(&str, &str), UriError> {
+    let (scheme, rest) = uri.split_once(':').ok_or(UriError::NotAUri)?;
+    if !valid_scheme(scheme) || rest.is_empty() || has_uri_whitespace_or_control(rest) {
         return Err(UriError::NotAUri);
     }
+    Ok((scheme, rest))
+}
+
+fn split_file_authority_path(rest: &str) -> Result<(&str, &str), UriError> {
+    match rest.strip_prefix("//") {
+        Some(authority) => authority
+            .find('/')
+            .map(|i| (&authority[..i], &authority[i..]))
+            .ok_or(UriError::NotAUri),
+        None if rest.starts_with('/') => Ok(("", rest)),
+        None => Err(UriError::NotAUri),
+    }
+}
+
+fn decode_escape(bytes: &[u8], i: usize) -> Result<u8, UriError> {
+    let hex = |b: u8| char::from(b).to_digit(16);
+    let (Some(hi), Some(lo)) = (
+        bytes.get(i + 1).copied().and_then(hex),
+        bytes.get(i + 2).copied().and_then(hex),
+    ) else {
+        return Err(UriError::BadEscape);
+    };
+    Ok((hi * 16 + lo) as u8)
+}
+
+fn validate_escapes(s: &str, reject_seps: bool) -> Result<(), UriError> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let b = decode_escape(bytes, i)?;
+            if reject_seps && (b == b'/' || b == 0) {
+                return Err(UriError::EscapedSeparator);
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
+fn validate_non_file_rest(rest: &str) -> Result<(), UriError> {
+    if rest == "//" || rest.bytes().any(is_forbidden_non_file_byte) {
+        return Err(UriError::NotAUri);
+    }
+    validate_escapes(rest, false)
+}
+
+fn is_uri(uri: &str) -> bool {
+    let Ok((scheme, rest)) = split_uri(uri) else {
+        return false;
+    };
     if !scheme.eq_ignore_ascii_case("file") {
+        return validate_non_file_rest(rest).is_ok();
+    }
+    split_file_authority_path(rest)
+        .and_then(|(_, path)| {
+            let path = path.split(['?', '#']).next().unwrap_or_default();
+            validate_escapes(path, true)
+        })
+        .is_ok()
+}
+
+pub fn file_path(uri: &str) -> Result<FileUri, UriError> {
+    let (scheme, rest) = split_uri(uri)?;
+    if !scheme.eq_ignore_ascii_case("file") {
+        validate_non_file_rest(rest)?;
         return Ok(FileUri::Other(uri.to_owned()));
     }
-    let (host, path) = match rest.strip_prefix("//") {
-        Some(authority) => match authority.find('/') {
-            Some(i) => (&authority[..i], &authority[i..]),
-            None => return Err(UriError::NotAUri),
-        },
-        None if rest.starts_with('/') => ("", rest),
-        None => return Err(UriError::NotAUri),
-    };
+    let (host, path) = split_file_authority_path(rest)?;
     // A query or fragment isn't part of the path.
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let path = PathBuf::from(OsString::from_vec(unescape(path)?));
@@ -109,19 +182,12 @@ pub fn file_path(uri: &str) -> Result<FileUri, UriError> {
 }
 
 fn unescape(s: &str) -> Result<Vec<u8>, UriError> {
-    let hex = |b: u8| char::from(b).to_digit(16);
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let (Some(hi), Some(lo)) = (
-                bytes.get(i + 1).copied().and_then(hex),
-                bytes.get(i + 2).copied().and_then(hex),
-            ) else {
-                return Err(UriError::BadEscape);
-            };
-            let b = (hi * 16 + lo) as u8;
+            let b = decode_escape(bytes, i)?;
             if b == b'/' || b == 0 {
                 return Err(UriError::EscapedSeparator);
             }
@@ -147,7 +213,7 @@ pub fn encode_uri_list<S: AsRef<str>>(uris: &[S]) -> Vec<u8> {
 
 pub fn decode_uri_list(payload: &[u8]) -> Vec<String> {
     lines(payload)
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.starts_with('#') && is_uri(l))
         .map(str::to_owned)
         .collect()
 }
@@ -184,7 +250,7 @@ pub fn decode_gnome_copied_files(payload: &[u8]) -> Option<(bool, Vec<String>)> 
         "copy" => false,
         _ => return None,
     };
-    let uris: Vec<String> = lines.map(str::to_owned).collect();
+    let uris: Vec<String> = lines.filter(|l| is_uri(l)).map(str::to_owned).collect();
     (!uris.is_empty()).then_some((cut, uris))
 }
 
