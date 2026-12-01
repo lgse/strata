@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-22
 title: "`Ctrl+Shift+K` (`jump-folder`) omits `.when(outside_menu)` at `Stage::AfterYield` and fires over open context menus"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -54,3 +54,8 @@ Pressing `Ctrl+Shift+K` while a file or sidebar context menu is open immediately
 1. Add `.when(outside_menu)` to `jump-folder`'s `Stage::AfterYield` key entry in `crates/strata-app/src/palette/mod.rs:119-123` (matching `search` at line `104`).
 2. Note: coordinate with `QA2-APP-01` (which also requires guarding `Stage::AfterYield` against active text fields like the Location Bar).
 3. Add a unit test in `crates/strata-app/src/palette/tests.rs` opening a file context menu and asserting `Ctrl+Shift+K` does not open the folder-jump palette.
+
+## Resolution
+
+- Added `.when(outside_menu)` to `jump-folder`'s `Stage::AfterYield` key registration in `crates/strata-app/src/palette/mod.rs` (matching `search`), preventing `Ctrl+Shift+K` from opening `"Jump to a folder…"` while any context menu holds `Holds::Menu`, while keeping normal open/toggle and `Ctrl+L` Location Bar hand-off intact.
+- Added behavioral regression test `palette::tests::ctrl_shift_k_is_blocked_over_open_context_menus_and_opens_after_close` in `crates/strata-app/src/palette/tests.rs` covering file, folder, and sidebar context menus as well as opening and toggling `"Jump to a folder…"` once menus close.
