@@ -462,7 +462,9 @@ fn preview_i_search_hit_paging_and_tab_round_trip_across_views() {
                             .focused_item()
                             .is_some_and(|(_, p, _)| p > 0)
                     );
-                    assert!(crate::filter::tenxer_mark(h.app()).is_none());
+                    assert!(
+                        !crate::filter::is_open(h.app()) && h.app().tenxer.prompt.kind().is_none()
+                    );
                     tap(&mut h, up.0, up.1);
                     assert_eq!(h.app().browser().focused_item().map(|(_, p, _)| p), Some(0));
                     assert_eq!(
