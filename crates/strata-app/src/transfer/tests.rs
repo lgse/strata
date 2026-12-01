@@ -347,8 +347,10 @@ fn run_keyboard_transfers(mut host: Offscreen) {
     assert!(alpha.exists() && clipboard::marks(host.app(), aid).cut);
 
     // 3. transfer_to_chosen clears pending_navigate on Escape cancel; group move stays in place.
+    host.app().open(src_loc.clone());
+    wait_listed(&mut host, &src_loc);
     let alpha_loc = Location::local(&alpha);
-    let d3 = dest_loc.clone();
+    let d3 = dest_loc;
     host.runtime()
         .update(move |app, _| transfer_to_chosen(app, d3, vec![alpha_loc], true));
     assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
@@ -362,7 +364,7 @@ fn run_keyboard_transfers(mut host: Offscreen) {
     host.runtime()
         .update(move |app, _| super::move_into_group_folder(app, o_loc, vec![g_loc]));
     wait_exists(&mut host, &other.join("gamma.txt"), true);
-    assert_eq!(host.app().browser().active_location(), Some(dest_loc));
+    assert_eq!(host.app().browser().active_location(), Some(src_loc));
 }
 
 #[test]

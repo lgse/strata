@@ -321,6 +321,31 @@ fn run_local_and_non_utf8(mut host: Offscreen) {
     let orig = raw_dir.path().join(OsStr::from_bytes(b"bad\xffname.txt"));
     std::fs::write(&orig, b"x").expect("orig");
     open_local(&mut host, raw_dir.path(), 1);
+
+    let mut polluted = host.app().browser().entry_at(0, 0).expect("entry");
+    polluted.display_name = "bad\u{fffd}name.txt (invalid encoding)".into();
+    host.runtime().update(|app, tx| {
+        assert!(super::open(
+            app,
+            super::Target {
+                depth: 0,
+                entry: polluted,
+                naming: Naming::Path,
+                initial: Initial::Stem,
+            },
+            tx
+        ));
+    });
+    while host.turn() {}
+    assert_eq!(
+        (
+            host.app().rename.state.edit.text.as_str(),
+            host.app().rename.state.edit.selected()
+        ),
+        ("bad\u{fffd}name.txt", "bad\u{fffd}name")
+    );
+    press(&mut host, Key::Escape, Mods::default());
+
     host.app().browser().select(0, 0);
     while host.turn() {}
     press(

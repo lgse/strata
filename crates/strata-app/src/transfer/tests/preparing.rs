@@ -22,11 +22,11 @@ use strata_fs::{
 };
 
 use super::{
-    super::{begin_transfer, dialog_open},
+    super::{begin_transfer, dialog_open, send_to},
     a11y_node, click_key, dock_op, last_op,
 };
 use crate::{
-    conflict_dialog,
+    conflict_dialog, error_dialog,
     host::offscreen::Offscreen,
     shell,
     startup::{self, UiThread},
@@ -178,7 +178,7 @@ fn run_preparing(mut host: Offscreen) {
         while host.turn() {}
     }
 
-    // 2. Conflict dismisses preparing UI before opening prompt.
+    // 2. Conflict & destination error dismiss preparing UI before opening prompt/error dialog.
     let mut disk = SlowDisk::new(true);
     disk.paste(&mut host, true);
     host.step_virtual(0.0);
@@ -191,6 +191,30 @@ fn run_preparing(mut host: Offscreen) {
     assert!(
         dock_op(&host, op_id).is_none()
             && !dialog_open(host.app())
+            && host.app().transfer.preparing.is_empty()
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    while host.turn() {}
+
+    let err_dir = tempfile::tempdir().expect("err");
+    let err_src = err_dir.path().join("notes.txt");
+    let missing = err_dir.path().join("unmounted");
+    std::fs::write(&err_src, b"notes").expect("notes");
+    let sl = Location::local(&err_src);
+    host.runtime().update(move |app, _| {
+        send_to::send_to_removable_device_with_resolver(
+            app,
+            "volume:missing",
+            vec![sl],
+            move |_| Some(missing),
+        )
+    });
+    host.step_virtual(0.0);
+    let err_op = host.app().transfer.preparing.first().map(|t| t.op_id);
+    assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()));
+    while host.turn() {}
+    assert!(
+        err_op.is_none_or(|id| dock_op(&host, id).is_none())
             && host.app().transfer.preparing.is_empty()
     );
     send_key(&mut host, KeyEvent::from(Key::Escape));

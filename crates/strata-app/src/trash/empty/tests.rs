@@ -241,7 +241,7 @@ fn run_guards_and_modals(mut host: Offscreen) {
     let trash = home().join("seeded-trash");
     let tab = tabs::shown_tab(host.app());
 
-    // 1. Measuring blocks backdrop clicks while Cancel dismisses; confirm dismisses on backdrop.
+    // 1. Measuring blocks backdrop clicks while Cancel and Escape dismiss; confirm dismisses on backdrop.
     {
         let _hold = DelayGuard::hold(set_test_measure_delay);
         trigger(&mut host);
@@ -251,6 +251,11 @@ fn run_guards_and_modals(mut host: Offscreen) {
         assert_eq!(shown(host.app()), Some((true, "measuring")));
         click_role_named(&mut host, &["button", "default-button"], "Cancel");
         wait_no_dialog(&mut host);
+
+        trigger(&mut host);
+        wait_dialog_title(&mut host, "Measuring Trash…");
+        press(&mut host, Key::Escape);
+        wait_no_dialog(&mut host);
     }
     trigger(&mut host);
     wait_dialog_title(&mut host, "Empty Trash?");
@@ -258,7 +263,39 @@ fn run_guards_and_modals(mut host: Offscreen) {
     wait_no_dialog(&mut host);
     assert_eq!(remaining(&trash), 3);
 
-    // 2. Running Empty Trash guards close, blocks stacking, cancels via Escape (releasing queued delete).
+    // 2. 10xer mode h/l moves focus ring between Cancel and Empty Trash; h + Enter cancels.
+    host.runtime()
+        .update(|app: &mut App, _| shell::saved(app).change(|s| s.tenxer_mode = true));
+    while host.turn() {}
+    let btn = |h: &mut Offscreen, suf: &str| {
+        h.runtime()
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("empty-trash-") && k.ends_with(suf))
+            })
+            .expect(suf)
+    };
+    trigger(&mut host);
+    assert_eq!(
+        wait_dialog_title(&mut host, "Empty Trash?")
+            .focused
+            .as_deref(),
+        Some("Empty Trash")
+    );
+    press(&mut host, Key::Text("h".into()));
+    assert!(btn(&mut host, "-secondary").focused && btn(&mut host, "-secondary").focus_visible);
+    press(&mut host, Key::Text("l".into()));
+    assert!(btn(&mut host, "-primary").focused && btn(&mut host, "-primary").focus_visible);
+    press(&mut host, Key::Text("h".into()));
+    press(&mut host, Key::Enter);
+    wait_no_dialog(&mut host);
+    assert_eq!(remaining(&trash), 3);
+
+    // 3. Running Empty Trash guards close, blocks stacking, cancels via Escape (releasing queued delete).
     let _hold = DelayGuard::hold(set_test_empty_delay);
     let local_file = home().join("keep-local.txt");
     fs::write(&local_file, "local").expect("local");

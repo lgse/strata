@@ -459,6 +459,19 @@ fn run_spring_loading(mut host: Offscreen) {
         Some(arch_loc.clone())
     );
 
+    host.runtime()
+        .update(move |app, tx| assert!(crate::tab_strip::select(app, first, tx)));
+    idle(&mut host);
+    let (docs_xy, new_xy) = (
+        label_xy(&mut host, "documents"),
+        key_xy(&mut host, "tabs-new"),
+    );
+    drag(&mut host, docs_xy, new_xy, false);
+    dwell(&mut host, 0.8);
+    idle(&mut host);
+    assert_eq!(shown_tab(host.app()), first);
+    esc_release(&mut host, new_xy);
+
     // 3. External leave-before-750ms disarms; springs on folder/image/URL; cross-window & refused blocks.
     let outside = tempfile::tempdir().expect("out");
     let ext = outside.path().join("note.txt");

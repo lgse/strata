@@ -380,13 +380,32 @@ fn run_perm_delete(mut host: Offscreen) {
         .expect("view")
         .to_owned();
 
-    // 1. Shift+Delete focuses primary, Escape restores listing focus.
+    // 1. Shift+Delete has no default-button, focuses primary, Escape restores listing focus; context menu too.
     select(&mut host, &todo_loc);
     key(&mut host, Key::Delete, shift());
     let d = wait_dialog_title(&mut host, "Permanently delete 1 item?");
     assert_eq!(d.focused.as_deref(), Some("Permanently delete 1 item"));
+    let tree = host.tree();
+    let mut defaults = Vec::new();
+    nodes(&tree, "default-button", &mut defaults);
+    assert!(defaults.is_empty());
     esc_close(&mut host);
     assert!(todo.exists() && focused_key(&mut host).as_deref() == Some(view.as_str()));
+
+    let menu_loc = todo_loc.clone();
+    host.runtime().update(move |app: &mut App, tx| {
+        let req = crate::menus::Request {
+            depth: 0,
+            entry: Some(crate::shell::id_of(app, &menu_loc)),
+            anchor: strata_components::contract::Rect::new(60.0, 60.0, 0.0, 0.0),
+        };
+        crate::menus::open(app, req, tx);
+    });
+    while host.turn() {}
+    click_role_named(&mut host, &["menu-item"], "Permanently delete");
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    esc_close(&mut host);
+    assert_eq!(focused_key(&mut host).as_deref(), Some(view.as_str()));
 
     // 2. Queued retry waits while open & races confirm without clobbering; retry for just-deleted skips.
     select(&mut host, &todo_loc);
