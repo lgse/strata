@@ -32,6 +32,19 @@ pub(super) fn in_band(app: &App) -> bool {
     }
 }
 
+pub(super) fn ended_band(app: &App, depth: usize) -> bool {
+    if app.filter.pane.shows() {
+        return app.filter.pane.ended_band();
+    }
+    if browsing_columns(app) {
+        app.columns.ended_band(depth)
+    } else if browsing_icons(app) {
+        app.icons.single.ended_band()
+    } else {
+        app.list.single.ended_band()
+    }
+}
+
 pub(super) fn selected_entry(app: &App) -> (Option<usize>, Option<FileEntry>) {
     if let Some((depth, entry)) = filter::targets::preview_result(app) {
         return (Some(depth), Some(entry));

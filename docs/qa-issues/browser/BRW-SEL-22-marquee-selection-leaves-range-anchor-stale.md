@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-22
 title: "Marquee selection does not update the range anchor, leaving subsequent Shift+arrow extending from a stale entry (lgse/strata#1871)"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -58,3 +58,7 @@ Completing a rubber-band marquee selection updates `Selection::members` without 
 
 1. In `crates/strata-components/src/collection/selection/mod.rs`, update `band()` / `end_band()` (when the marquee has selected at least one entry) to set `self.anchor` and `self.cursor` to the marquee's leading/trailing selected boundary (matching drag direction or first/last crossed entry).
 2. Add unit tests in `crates/strata-components/src/collection/selection/tests.rs` performing `begin_band` → `band` → `end_band` followed by `Shift+Down` and `Shift+Up`, asserting the range extends from the marquee selection rather than the stale pre-marquee anchor.
+
+## Resolution
+
+Updated `Selection::end_band` (with `BandDirection` derived in `MarqueeMachine::end` from drag direction across list, grid, and column geometries) to align `anchor` and `cursor` to the marquee's selected boundary on release while preserving pre-band state on empty bands and `Escape` cancel. Tracked marquee-release state via `Selection::ended_band` (cleared automatically on any subsequent selection operation) and guarded `preview::follow` (`follow_synced_focus`) and `Preview::poll` so marquee release in List, Icons, Columns, or filter results keeps a closed enabled preview closed (`#1122`) while immediate follow-up navigation resumes preview normally. Added unit, property, marquee-machine, keyboard, preview, and cross-view (`list`, `icons`, `columns`) integration tests.

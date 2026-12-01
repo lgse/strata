@@ -127,6 +127,10 @@ impl PaneHits {
         self.collection.selection.in_band()
     }
 
+    pub(crate) fn ended_band(&self) -> bool {
+        self.collection.selection.ended_band()
+    }
+
     /// The results' rows, while they show: read for hover tooltips and QA invariants.
     pub(crate) fn hits(&self) -> Option<&Column> {
         self.hits.as_ref()

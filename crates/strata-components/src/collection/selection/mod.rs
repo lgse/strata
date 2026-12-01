@@ -91,6 +91,16 @@ pub enum BandMode {
     Add,
 }
 
+/// Which way a marquee band ran, setting which end takes the anchor and which takes the cursor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BandDirection {
+    /// Top-to-bottom (or left-to-right on one row): anchor at the first entry, cursor at the last.
+    #[default]
+    Forward,
+    /// Bottom-to-top (or right-to-left on one row): anchor at the last entry, cursor at the first.
+    Backward,
+}
+
 /// Whether the source holds its whole listing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Listing {
@@ -173,6 +183,8 @@ pub struct Selection {
     removal_hint: Option<(EntryId, usize)>,
     anchor: Option<EntryId>,
     provisional: bool,
+    /// Whether the current cursor was last left by a finished or cancelled marquee band.
+    ended_band: bool,
     revision: u64,
 }
 
@@ -193,6 +205,7 @@ impl Default for Selection {
             removal_hint: None,
             anchor: None,
             provisional: false,
+            ended_band: false,
             revision: next_revision(),
         }
     }
@@ -261,6 +274,11 @@ impl Selection {
         matches!(self.gesture, Gesture::Band(_))
     }
 
+    /// Whether the current cursor was last left by [`Selection::end_band`] or [`Selection::cancel_band`].
+    pub fn ended_band(&self) -> bool {
+        self.ended_band
+    }
+
     /// A value that goes up whenever an operation reports a change, unique across the process.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -316,6 +334,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         self.gesture = Gesture::None;
         let mut changed = Changed {
             selection: self.set_provisional(false),
@@ -339,6 +358,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         self.gesture = Gesture::None;
         let mut changed = Changed {
             selection: self.members.set_single(source, id) | self.set_provisional(provisional),
@@ -354,6 +374,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         self.gesture = Gesture::None;
         self.provisional = false;
         self.members.flip(id);
@@ -374,6 +395,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         self.members.flip_over(source, id);
         let changed = Changed {
             selection: true,
@@ -408,6 +430,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         let mut changed = Changed::NONE;
         let anchor = match self.anchor_index(source) {
             Some(a) => a,
@@ -443,6 +466,7 @@ impl Selection {
         let Some(id) = listed(source, index) else {
             return Changed::NONE;
         };
+        self.ended_band = false;
         self.gesture = Gesture::None;
         let mut changed = Changed::NONE;
         if self.provisional && self.cursor != Some(id) {
@@ -462,6 +486,7 @@ impl Selection {
         if n == 0 {
             return Changed::NONE;
         }
+        self.ended_band = false;
         self.gesture = Gesture::None;
         let mut changed = Changed {
             selection: self
@@ -481,6 +506,7 @@ impl Selection {
 
     /// Selects exactly the listed entries that weren't selected: 10xer Ctrl+R.
     pub fn invert<S: EntrySource + ?Sized>(&mut self, source: &S) -> Changed {
+        self.ended_band = false;
         self.gesture = Gesture::None;
         if self.provisional {
             let _ = self.members.clear();
@@ -495,13 +521,16 @@ impl Selection {
 
     /// Selects nothing and keeps the cursor and the anchor: Escape, or a plain press on empty space.
     pub fn clear(&mut self) -> Changed {
+        let ended_band = self.ended_band;
         self.gesture = Gesture::None;
         self.provisional = false;
         let changed = Changed {
             selection: self.members.clear(),
             ..Changed::NONE
         };
-        self.finish(changed)
+        let changed = self.finish(changed);
+        self.ended_band = ended_band;
+        changed
     }
 
     /// Drops a provisional pick, so the next toggle adds the cursor's entry: 10xer Space ("the first Space adds that item").
@@ -509,6 +538,7 @@ impl Selection {
         if !self.provisional {
             return Changed::NONE;
         }
+        self.ended_band = false;
         self.gesture = Gesture::None;
         self.provisional = false;
         let changed = Changed {
@@ -522,6 +552,7 @@ impl Selection {
 
     /// Starts a marquee band.
     pub fn begin_band(&mut self, mode: BandMode) -> Changed {
+        self.ended_band = false;
         self.members.commit();
         self.gesture = Gesture::Band(mode);
         let mut changed = Changed {
@@ -560,11 +591,28 @@ impl Selection {
         self.finish(changed)
     }
 
-    /// Ends a band, keeping what it selected.
-    pub fn end_band(&mut self) {
-        if matches!(self.gesture, Gesture::Band(_)) {
-            self.gesture = Gesture::None;
+    /// Ends a band, keeping what it selected and placing the anchor and cursor on its boundary.
+    pub fn end_band<S: EntrySource + ?Sized>(
+        &mut self,
+        source: &S,
+        direction: BandDirection,
+    ) -> Changed {
+        if !matches!(self.gesture, Gesture::Band(_)) {
+            return Changed::NONE;
         }
+        self.gesture = Gesture::None;
+        let mut changed = Changed::NONE;
+        if let Some((first, last)) = self.members.band_bounds(source) {
+            let (anchor_index, cursor_index) = match direction {
+                BandDirection::Forward => (first, last),
+                BandDirection::Backward => (last, first),
+            };
+            changed |= self.place_cursor(source.id_at(cursor_index), cursor_index);
+            changed.anchor |= self.set_anchor(Some(source.id_at(anchor_index)));
+        }
+        let changed = self.finish(changed);
+        self.ended_band = true;
+        changed
     }
 
     /// Ends a band and goes back to the selection at press (Escape during a marquee).
@@ -577,7 +625,9 @@ impl Selection {
             selection: self.members.discard_overlay(),
             ..Changed::NONE
         };
-        self.finish(changed)
+        let changed = self.finish(changed);
+        self.ended_band = true;
+        changed
     }
 
     // Source changes.
@@ -712,6 +762,7 @@ impl Selection {
 
     /// Takes back a remembered position.
     pub fn restore(&mut self, position: &Position) -> Changed {
+        self.ended_band = false;
         self.gesture = Gesture::None;
         let mut ids = IdSet::with_capacity_and_hasher(position.selected.len(), Default::default());
         ids.extend(position.selected.iter().copied());
@@ -763,6 +814,7 @@ impl Selection {
     fn finish(&mut self, changed: Changed) -> Changed {
         if changed.any() {
             self.revision = next_revision();
+            self.ended_band = false;
         }
         changed
     }

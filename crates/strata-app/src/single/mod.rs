@@ -129,6 +129,10 @@ impl Single {
     pub(crate) fn in_band(&self) -> bool {
         self.pane.collection().selection.in_band()
     }
+
+    pub(crate) fn ended_band(&self) -> bool {
+        self.pane.collection().selection.ended_band()
+    }
 }
 
 pub(crate) fn sync_worn<V: SinglePane>(app: &mut App) {

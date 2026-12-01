@@ -6,7 +6,7 @@ use rune::{Mods, Spring};
 
 use super::settings::MarqueeSettings;
 use super::speed::{edge_speed, glide_lead, stop_lead};
-use crate::collection::selection::{BandMode, Changed, Selection};
+use crate::collection::selection::{BandDirection, BandMode, Changed, Selection};
 use crate::contract::{CollectionGeometry, EntryId, EntrySource, IndexRanges, Point, Rect};
 
 const MAX_STEP: f64 = 0.1;
@@ -129,6 +129,40 @@ impl Band {
         s.selection().revision() != self.revision
             || Listing::of(s.source(), &self.crossed) != self.listing
     }
+
+    fn direction(
+        &self,
+        geometry: &dyn CollectionGeometry,
+        crossed: &IndexRanges,
+        len: usize,
+    ) -> BandDirection {
+        let ranges = crossed.ranges();
+        let (Some(first), Some(last)) = (
+            ranges.first().map(|r| r.start).filter(|&i| i < len),
+            ranges
+                .last()
+                .and_then(|r| r.end.checked_sub(1))
+                .filter(|&i| i < len),
+        ) else {
+            return BandDirection::Forward;
+        };
+        if first == last {
+            return BandDirection::Forward;
+        }
+        let current = self.current();
+        let first_rect = geometry.rect_of(first);
+        let last_rect = geometry.rect_of(last);
+        let backward = if last_rect.y > first_rect.y {
+            current.y < self.anchor.y
+        } else {
+            current.x < self.anchor.x
+        };
+        if backward {
+            BandDirection::Backward
+        } else {
+            BandDirection::Forward
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -235,10 +269,8 @@ impl MarqueeMachine {
             if crossed != band.crossed || band.stale(&*s) {
                 s.apply(&mut |sel, src| sel.band(src, &crossed));
             }
-            s.apply(&mut |sel, _| {
-                sel.end_band();
-                Changed::NONE
-            });
+            let dir = band.direction(s.geometry(), &crossed, s.source().len());
+            s.apply(&mut |sel, src| sel.end_band(src, dir));
         }
         halt(&band, s);
         s.emit(Outcome::Repaint);

@@ -168,6 +168,13 @@ impl Overlay {
             && ids.last() == Some(&source.id_at(last.end - 1))
     }
 
+    fn is_empty(&self) -> bool {
+        match &self.ids {
+            OverlayIds::Live { ranges, .. } => ranges.is_empty(),
+            OverlayIds::Frozen(set) => set.is_empty(),
+        }
+    }
+
     fn for_each_id(&self, mut f: impl FnMut(EntryId)) {
         match &self.ids {
             OverlayIds::Live { ids, .. } => ids.iter().copied().for_each(&mut f),
@@ -611,6 +618,96 @@ impl Members {
         }
         ids.iter()
             .all(|id| self.held_before_flips(*id) != self.flipped(id))
+    }
+
+    /// First and last listed index of the band's selected boundary, or `None` when the band
+    /// crossed nothing or nothing remains selected.
+    pub(super) fn band_bounds<S: EntrySource + ?Sized>(
+        &self,
+        source: &S,
+    ) -> Option<(usize, usize)> {
+        let ov = self.overlay.as_ref().filter(|ov| !ov.is_empty())?;
+        self.overlay_selected_bounds(source, ov)
+            .or_else(|| self.selected_bounds(source))
+    }
+
+    fn overlay_selected_bounds<S: EntrySource + ?Sized>(
+        &self,
+        source: &S,
+        ov: &Overlay,
+    ) -> Option<(usize, usize)> {
+        match &ov.ids {
+            OverlayIds::Live {
+                ranges, source_len, ..
+            } => {
+                debug_assert_eq!(
+                    source.len(),
+                    *source_len,
+                    "the source changed without a Selection::sync"
+                );
+                if ov.op == Op::Add && self.flips.is_empty() {
+                    let first = ranges.ranges().first()?.start;
+                    let last = ranges.ranges().last()?.end.checked_sub(1)?;
+                    return Some((first, last));
+                }
+                let first = ranges
+                    .ranges()
+                    .iter()
+                    .flat_map(Clone::clone)
+                    .find(|&i| self.contains_at(source, i))?;
+                let last = ranges
+                    .ranges()
+                    .iter()
+                    .rev()
+                    .flat_map(|r| r.clone().rev())
+                    .find(|&i| self.contains_at(source, i))
+                    .unwrap_or(first);
+                Some((first, last))
+            }
+            OverlayIds::Frozen(set) => {
+                let mut bounds: Option<(usize, usize)> = None;
+                for &id in set {
+                    if self.contains(source, id)
+                        && let Some(i) = source.index_of(id)
+                    {
+                        bounds = Some(match bounds {
+                            Some((lo, hi)) => (lo.min(i), hi.max(i)),
+                            None => (i, i),
+                        });
+                    }
+                }
+                bounds
+            }
+        }
+    }
+
+    /// Fallback after `overlay_selected_bounds` found no selected entries in the overlay;
+    /// any remaining selected entries must therefore come from `base` (or `flips`).
+    fn selected_bounds<S: EntrySource + ?Sized>(&self, source: &S) -> Option<(usize, usize)> {
+        let n = source.len();
+        if self.len == 0 || n == 0 {
+            return None;
+        }
+        if self.flips.is_empty() && self.base.len().saturating_mul(16) < n {
+            let mut bounds: Option<(usize, usize)> = None;
+            for &id in &self.base {
+                if self.contains(source, id)
+                    && let Some(i) = source.index_of(id)
+                {
+                    bounds = Some(match bounds {
+                        Some((lo, hi)) => (lo.min(i), hi.max(i)),
+                        None => (i, i),
+                    });
+                }
+            }
+            return bounds;
+        }
+        let first = (0..n).find(|&i| self.contains_at(source, i))?;
+        let last = (0..n)
+            .rev()
+            .find(|&i| self.contains_at(source, i))
+            .unwrap_or(first);
+        Some((first, last))
     }
 
     /// Selects exactly `ids`.

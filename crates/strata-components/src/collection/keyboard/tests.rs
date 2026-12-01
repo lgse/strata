@@ -1197,15 +1197,71 @@ fn a_sideways_shift_step_with_no_neighbour_is_left_to_the_view() {
 #[test]
 fn shift_down_with_no_anchor_steps_from_the_first_entry() {
     let mut r = Rig::list(6);
-    r.f.sel
-        .begin_band(crate::collection::selection::BandMode::Replace);
-    r.f.sel.band(&r.f.src, &(3..5).into());
-    r.f.sel.end_band();
+    r.f.sel.restore(&crate::collection::selection::Position {
+        cursor: None,
+        cursor_index: None,
+        anchor: None,
+        selected: vec![r.f.src.id_at(3), r.f.src.id_at(4)],
+        provisional: false,
+        scroll: None,
+    });
     assert_eq!((r.selected(), r.cursor()), (vec![3, 4], None));
     r.shift(Key::Down);
     assert_eq!(
         (r.selected(), r.cursor(), r.anchor()),
         (vec![0, 1], Some(1), Some(0))
+    );
+}
+
+#[test]
+fn shift_arrow_after_marquee_extends_from_the_band_boundary() {
+    let mut r = Rig::list(6);
+    r.click(0);
+    r.f.sel
+        .begin_band(crate::collection::selection::BandMode::Replace);
+    r.f.sel.band(&r.f.src, &(2..5).into());
+    r.f.sel.end_band(
+        &r.f.src,
+        crate::collection::selection::BandDirection::Forward,
+    );
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![2, 3, 4], Some(2), Some(4))
+    );
+    r.shift(Key::Down);
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![2, 3, 4, 5], Some(2), Some(5))
+    );
+    r.shift(Key::Up);
+    r.shift(Key::Up);
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![2, 3], Some(2), Some(3))
+    );
+
+    // Upward band places anchor at the bottom edge and cursor at the top edge.
+    r.click(0);
+    r.f.sel
+        .begin_band(crate::collection::selection::BandMode::Replace);
+    r.f.sel.band(&r.f.src, &(4..6).into());
+    r.f.sel.end_band(
+        &r.f.src,
+        crate::collection::selection::BandDirection::Backward,
+    );
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![4, 5], Some(5), Some(4))
+    );
+    r.shift(Key::Up);
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![3, 4, 5], Some(5), Some(3))
+    );
+    r.shift(Key::Down);
+    assert_eq!(
+        (r.selected(), r.anchor(), r.cursor()),
+        (vec![4, 5], Some(5), Some(4))
     );
 }
 
