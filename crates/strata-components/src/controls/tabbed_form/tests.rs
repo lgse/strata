@@ -287,22 +287,44 @@ fn a_failed_save_shows_the_invalid_fields_page_and_moves_the_keyboard_to_it() {
 
 #[test]
 fn arrows_choose_as_they_move_and_wrap() {
-    let mut rt = mount(Mounting::Kept, "x");
-    tap(&mut rt, "f-tab-0");
-    let mut seen = Vec::new();
-    for key in [
-        Key::Right,
-        Key::Right,
-        Key::Right,
-        Key::Left,
-        Key::End,
-        Key::Home,
-    ] {
-        press(&mut rt, key, Mods::default());
-        seen.push((focused(&rt), rt.state.tabs.selected()));
+    for mounting in [Mounting::Kept, Mounting::Rebuilt] {
+        let mut rt = mount(mounting, "x");
+        tap(&mut rt, "f-tab-0");
+        let mut seen = Vec::new();
+        for key in [
+            Key::Right,
+            Key::Right,
+            Key::Right,
+            Key::Left,
+            Key::End,
+            Key::Home,
+        ] {
+            press(&mut rt, key, Mods::default());
+            seen.push((focused(&rt), rt.state.tabs.selected()));
+        }
+        let want = [1, 2, 0, 2, 2, 0].map(|i| (Some(format!("f-tab-{i}")), i));
+        assert_eq!(seen, want, "{mounting:?}");
+
+        press(&mut rt, Key::Tab, Mods::default());
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("name"),
+            "{mounting:?}: Tab leaves the tab strip for the active page's control"
+        );
+        press(
+            &mut rt,
+            Key::Tab,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("f-tab-0"),
+            "{mounting:?}: Shift+Tab returns to the active tab"
+        );
     }
-    let want = [1, 2, 0, 2, 2, 0].map(|i| (Some(format!("f-tab-{i}")), i));
-    assert_eq!(seen, want);
 }
 
 #[test]

@@ -4,7 +4,8 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use rune::{
-    Chord, ChordKey, ChordMod, El, Key, KeyEvent, KeyPlatform, LiveRegion, Tx, col, el, row, text,
+    Chord, ChordKey, ChordMod, El, Key, KeyEvent, KeyPlatform, LiveRegion, Mods, Tx, col, el, row,
+    text,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Popover};
 use strata_kit::icons::IconName;
@@ -242,6 +243,7 @@ impl<S: 'static> IconPicker<S> {
         let k = &look.kit;
         let m = Metrics::of(look);
         let open = (self.get)(s).is_open();
+        let get = self.get;
         let get_mut = self.get_mut;
         let closer = self.clone();
         let mut button = Button::new(label.to_owned())
@@ -254,7 +256,16 @@ impl<S: 'static> IconPicker<S> {
                 }
             })
             .build(k)
-            .key(self.button_key());
+            .key(self.button_key())
+            .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key != Key::Down || ev.mods != Mods::default() || get(s).is_open() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    get_mut(s).open();
+                }
+                true
+            });
         if let Some(d) = description {
             button = button.description(d.to_owned());
         }

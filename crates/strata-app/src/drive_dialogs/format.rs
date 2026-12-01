@@ -18,7 +18,7 @@ use super::{
     format_progress,
 };
 use crate::{
-    App,
+    App, buttons,
     drive_ops::{DriveOpError, FilesystemType},
 };
 
@@ -248,7 +248,11 @@ fn fs_selector(look: &Look, state: &FormatState) -> El {
         .as_ref()
         .and_then(|facts| facts.filesystem.as_deref());
     let kit = &look.kit;
-    let buttons = FilesystemType::ALL.map(|fs| {
+    let keys: Vec<String> = FilesystemType::ALL
+        .iter()
+        .map(|&fs| state.fs_button_key(fs))
+        .collect();
+    let fs_buttons = FilesystemType::ALL.map(|fs| {
         let active = state.fs_type == fs;
         let label = if current == Some(fs.label()) {
             rust_i18n::t!("%{filesystem} (current)", filesystem = fs.label()).into_owned()
@@ -269,7 +273,7 @@ fn fs_selector(look: &Look, state: &FormatState) -> El {
             .grow(1.0)
             .checked(active)
     });
-    row()
+    let bar = row()
         .key(format!("{}-fs", state.dialog_key()))
         .w_full()
         .gap(look.space.xxs)
@@ -277,7 +281,8 @@ fn fs_selector(look: &Look, state: &FormatState) -> El {
         .py(look.space.xxs)
         .radius(kit.radius.md)
         .fill(kit.c.layer_01)
-        .children(buttons)
+        .children(fs_buttons);
+    buttons::horizontal_arrows::<App>(bar, keys)
 }
 
 fn label_section(look: &Look, state: &FormatState, error: Option<&str>) -> El {

@@ -561,13 +561,19 @@ fn choice_toggle_button(
         return toggle.layer_opacity(DISABLED_OPACITY);
     }
     let first_opt_key = first_opt_key.to_owned();
-    toggle
+    let down_opt_key = first_opt_key.clone();
+    let toggle = toggle
         .cursor(Cursor::Pointer)
         .hover(c.hover)
         .press(look.fill.highlight)
         .on_press_tx(move |app: &mut App, tx: &mut Tx| {
             toggle_choice_popup(app, id, &first_opt_key, tx);
-        })
+        });
+    buttons::open_on_down(
+        toggle,
+        move |app: &App| app.settings_dialog.open_choice == Some(id),
+        move |app: &mut App, tx: &mut Tx| open_choice_popup(app, id, &down_opt_key, true, tx),
+    )
 }
 
 fn close_choice(app: &mut App) {
@@ -575,18 +581,37 @@ fn close_choice(app: &mut App) {
     app.settings_dialog.choice_bar.release();
 }
 
-fn toggle_choice_popup(app: &mut App, id: &'static str, first_opt_key: &str, tx: &mut Tx) {
+fn open_choice_popup(
+    app: &mut App,
+    id: &'static str,
+    first_opt_key: &str,
+    show_ring: bool,
+    tx: &mut Tx,
+) {
     app.settings_dialog.search_popover_open = false;
     app.settings_dialog.font_picker.close();
     app.settings_dialog.updates.close_release_picker();
+    app.settings_dialog.choice_bar.release();
+    app.settings_dialog.open_choice = Some(id);
+    if !first_opt_key.is_empty() {
+        tx.focus_when_shown(first_opt_key.to_owned(), show_ring);
+    }
+}
+
+fn toggle_choice_popup(app: &mut App, id: &'static str, first_opt_key: &str, tx: &mut Tx) {
     if app.settings_dialog.open_choice == Some(id) {
+        app.settings_dialog.search_popover_open = false;
+        app.settings_dialog.font_picker.close();
+        app.settings_dialog.updates.close_release_picker();
         close_choice(app);
     } else {
-        app.settings_dialog.choice_bar.release();
-        app.settings_dialog.open_choice = Some(id);
-        if !first_opt_key.is_empty() {
-            tx.focus_when_shown(first_opt_key.to_owned(), tx.focus_visible() || tx.by_keys());
-        }
+        open_choice_popup(
+            app,
+            id,
+            first_opt_key,
+            tx.focus_visible() || tx.by_keys(),
+            tx,
+        );
     }
 }
 
@@ -879,6 +904,9 @@ pub(super) fn segmented_toggles_named(
     let kit = &look.kit;
     let c = &kit.c;
     let count = choices.len().max(1);
+    let keys: Vec<String> = (0..choices.len())
+        .map(|idx| format!("{key_prefix}-{idx}"))
+        .collect();
     let items: Vec<El> = choices
         .into_iter()
         .enumerate()
@@ -921,7 +949,7 @@ pub(super) fn segmented_toggles_named(
                 .cursor(Cursor::Pointer)
                 .child(label)
                 .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
-            buttons::on_return(format!("{key_prefix}-{idx}"), btn)
+            buttons::on_return(keys[idx].clone(), btn)
         })
         .collect();
     let border = kit.alpha(c.std_border, c.std_border.a * 0.45);
@@ -936,7 +964,7 @@ pub(super) fn segmented_toggles_named(
     if let Some(label) = group_label {
         bar = bar.role("group").label(label);
     }
-    bar
+    buttons::horizontal_arrows::<App>(bar, keys)
 }
 
 fn index_changed(current: &SearchIndex, fresh: &SearchIndex, same_locale: bool) -> bool {

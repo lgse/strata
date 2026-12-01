@@ -775,6 +775,9 @@ fn segmented_choice(look: &Look, spec: SegmentSpec<'_>) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let count = spec.choices.len().max(1);
+    let keys: Vec<String> = (0..spec.choices.len())
+        .map(|idx| format!("{}-{idx}", spec.key_prefix))
+        .collect();
     let items: Vec<El> = spec
         .choices
         .into_iter()
@@ -803,7 +806,11 @@ fn segmented_choice(look: &Look, spec: SegmentSpec<'_>) -> El {
     if let Some(label) = spec.group_label {
         bar = bar.role("group").label(label);
     }
-    bar
+    if spec.disabled {
+        bar
+    } else {
+        buttons::horizontal_arrows::<App>(bar, keys)
+    }
 }
 
 fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {

@@ -654,3 +654,36 @@ fn structural_aliases_navigate_and_dismiss_release_picker_popover() {
         },
     );
 }
+
+#[test]
+fn down_on_focused_release_picker_trigger_opens_popover() {
+    hosted(
+        MODULE,
+        "down_on_focused_release_picker_trigger_opens_popover",
+        |mut host| {
+            let _lists = attach_list_hook(&mut host);
+            open_updates_in_place(&mut host);
+
+            host.runtime().update(|_, tx| tx.focus(TOGGLE_KEY, true));
+            idle(&mut host);
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Down, ctrl);
+            assert!(
+                !host.app().settings_dialog.updates.release_picker.open,
+                "Ctrl+Down must not open release picker popover"
+            );
+
+            press(&mut host, Key::Down, Mods::default());
+            assert!(
+                host.app().settings_dialog.updates.release_picker.open,
+                "unmodified Down on focused release picker trigger opens popover"
+            );
+            assert!(find_by_key(&host.tree(), POPOVER_KEY).is_some());
+        },
+    );
+}

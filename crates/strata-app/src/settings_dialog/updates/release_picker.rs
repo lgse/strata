@@ -449,11 +449,16 @@ fn toggle_button(
     if disabled {
         return toggle.layer_opacity(0.45);
     }
-    toggle
+    let toggle = toggle
         .cursor(Cursor::Pointer)
         .hover(c.hover)
         .press(look.fill.highlight)
-        .on_press_tx(toggle_popover)
+        .on_press_tx(toggle_popover);
+    buttons::open_on_down(
+        toggle,
+        |app: &App| app.settings_dialog.updates.release_picker.open,
+        open_popover,
+    )
 }
 
 fn build_popover(app: &App, title: &str, menu_layer: &mut Vec<El>) {
