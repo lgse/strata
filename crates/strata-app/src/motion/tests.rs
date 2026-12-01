@@ -7,7 +7,7 @@ use strata_components::{
     motion::LAYER,
     progress_dock::{IMMEDIATE_ITEMS, REVEAL_DELAY},
 };
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{FileEntry, Location};
 use strata_fs::{
     services::{CancelledOperation, OperationEvent, OperationRequestId},
     test_support::operations::HeldOperations,
@@ -371,6 +371,35 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
             let solo = open_folder(&mut host, &["only.txt"]);
             let only = Location::local(solo.path().join("only.txt"));
             let held3 = held_ops(&mut host);
+
+            // Fast docked deletion: finish_removal returns dirty & mounts dissolve without row splice;
+            // docked trash with empty locations plays flight; unrelated None discard keeps pending flight.
+            select(&mut host, 0, &only);
+            let r_fast = start_perm(&mut host);
+            let tab = shell::tabs::shown_tab(host.app());
+            let mut dirty = false;
+            host.runtime().update(|a: &mut App, tx| {
+                dirty = crate::transfer::finish_removal_for_test(a, tab, Some(r_fast), true, tx);
+            });
+            assert!(dirty && host.app().motion.is_dissolving());
+            host.runtime().frame(DT);
+            assert!(has_el(&host, "c23-dissolve-", true));
+            finish(&mut host);
+
+            select(&mut host, 0, &only);
+            let r_tr = start_trash(&mut host);
+            host.runtime().update(|a: &mut App, tx| {
+                assert!(!discard_for_op(a, tab, None));
+                assert!(!on_removal_finished(a, tab, None, false, false, tx));
+            });
+            assert_eq!(host.app().motion.pending_count(), 1);
+            emit_del(&mut host, &held3, r_tr, Vec::new());
+            assert!(
+                host.app().motion.is_playing()
+                    && (has_el(&host, "c23-flyer-", true) || has_el(&host, "c23-launch-", true))
+            );
+            finish(&mut host);
+
             select(&mut host, 0, &only);
             let r_dis = start_perm(&mut host);
             emit_del(&mut host, &held3, r_dis, vec![only]);
@@ -393,22 +422,11 @@ fn trashed_entry(root: &Path, name: &str, original: &Path) -> FileEntry {
     )
     .expect("info");
     FileEntry {
-        location: Location::uri(format!("trash:///{name}")),
         thumbnail_path: Some(physical),
-        native_name: name.into(),
-        display_name: name.to_owned(),
-        kind: EntryKind::File,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        is_hidden: false,
+        ..crate::test_support::remote::remote_file_entry(
+            Location::uri(format!("trash:///{name}")),
+            name,
+        )
     }
 }
 

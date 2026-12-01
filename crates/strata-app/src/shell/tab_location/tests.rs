@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap, ffi::OsStr, rc::Rc};
 
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{EntryKind, FileEntry, Location};
 use strata_fs::{
     app::Browser,
     services::{
@@ -61,22 +61,8 @@ impl FileSource for HeldSource {
 fn dir_entry(location: Location) -> FileEntry {
     let name = location.display_name();
     FileEntry {
-        location,
-        thumbnail_path: None,
-        native_name: name.clone().into(),
-        display_name: name,
         kind: EntryKind::Directory,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        is_hidden: false,
+        ..crate::test_support::remote::remote_file_entry(location, &name)
     }
 }
 

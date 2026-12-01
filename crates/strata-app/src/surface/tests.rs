@@ -2,7 +2,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    ffi::OsString,
     rc::Rc,
 };
 
@@ -121,22 +120,9 @@ impl StallingMount {
 
 fn admin_entry(uri: &str, name: &str, kind: EntryKind) -> FileEntry {
     FileEntry {
-        location: Location::uri(uri),
-        thumbnail_path: None,
-        native_name: OsString::from(name),
-        display_name: name.to_owned(),
         kind,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
         listable: MetadataValue::Known(true),
-        is_hidden: false,
+        ..crate::test_support::remote::remote_file_entry(Location::uri(uri), name)
     }
 }
 

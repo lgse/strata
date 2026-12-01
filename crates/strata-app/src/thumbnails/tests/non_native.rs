@@ -20,10 +20,7 @@ use super::super::{
 
 fn entry_at(loc: Location, name: &str, phys: Option<&str>, dir: bool) -> FileEntry {
     FileEntry {
-        location: loc,
         thumbnail_path: phys.map(PathBuf::from),
-        native_name: name.into(),
-        display_name: name.to_owned(),
         kind: if dir {
             ModelKind::Directory
         } else {
@@ -31,15 +28,7 @@ fn entry_at(loc: Location, name: &str, phys: Option<&str>, dir: bool) -> FileEnt
         },
         size: MetadataValue::Known(1024),
         modified_unix_seconds: MetadataValue::Known(1_700_000_000),
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unavailable,
-        is_hidden: false,
+        ..crate::test_support::remote::remote_file_entry(loc, name)
     }
 }
 

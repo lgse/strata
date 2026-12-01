@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, ffi::OsString, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rune::{Key, Mods};
 use strata_components::collection::element::viewport_path;
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{FileEntry, Location, MetadataValue};
 use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError, RequestId,
 };
@@ -115,22 +115,11 @@ impl RemoteReloadSource {
         let entries = names
             .iter()
             .map(|n| FileEntry {
-                location: loc.child(std::ffi::OsStr::new(n)).expect("child"),
-                thumbnail_path: None,
-                native_name: OsString::from(n),
-                display_name: n.clone(),
-                kind: EntryKind::File,
                 size: MetadataValue::Known(16),
-                modified_unix_seconds: MetadataValue::Unavailable,
-                created_unix_seconds: MetadataValue::Unavailable,
-                recent_unix_seconds: MetadataValue::Unavailable,
-                recent_uri: None,
-                mode: MetadataValue::Unavailable,
-                image_dimensions: MetadataValue::Unavailable,
-                child_count: MetadataValue::Unavailable,
-                duration_seconds: MetadataValue::Unavailable,
-                listable: MetadataValue::Unavailable,
-                is_hidden: false,
+                ..crate::test_support::remote::remote_file_entry(
+                    loc.child(std::ffi::OsStr::new(n)).expect("child"),
+                    n,
+                )
             })
             .collect();
         emit(DirectoryEvent::Batch {

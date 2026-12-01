@@ -14,7 +14,7 @@ use strata_components::{
 };
 use strata_core::{
     file_activity::{self, HELD_FOR_OPERATION, OperationScope},
-    model::{EntryKind as ModelKind, FileEntry, Location, MetadataValue},
+    model::{FileEntry, Location, MetadataValue},
 };
 use strata_fs::adapters::{ActiveOperation, thumbnail_cache};
 use strata_preview::sandbox::{Cancellation, browser};
@@ -76,22 +76,12 @@ fn photos(filled: bool, ids: &Ids) -> Vec<Row> {
             let name = format!("photo-{i}.png");
             Row::of(
                 &FileEntry {
-                    location: Location::local(format!("/photos/{name}")),
-                    thumbnail_path: None,
-                    native_name: name.clone().into(),
-                    display_name: name,
-                    kind: ModelKind::File,
                     size: s.clone(),
                     modified_unix_seconds: m.clone(),
-                    created_unix_seconds: MetadataValue::Unknown,
-                    recent_unix_seconds: MetadataValue::Unknown,
-                    recent_uri: None,
-                    mode: MetadataValue::Unknown,
-                    image_dimensions: MetadataValue::Unknown,
-                    child_count: MetadataValue::Unknown,
-                    duration_seconds: MetadataValue::Unknown,
-                    listable: MetadataValue::Unavailable,
-                    is_hidden: false,
+                    ..crate::test_support::remote::remote_file_entry(
+                        Location::local(format!("/photos/{name}")),
+                        &name,
+                    )
                 },
                 ids,
             )

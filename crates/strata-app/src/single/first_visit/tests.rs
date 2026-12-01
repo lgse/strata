@@ -4,7 +4,7 @@ use strata_components::{
     collection::{element::CollectionState, selection::AnchorRule},
     contract::{EntryId, EntrySource},
 };
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{FileEntry, Location};
 
 use super::FirstVisit;
 use crate::{
@@ -17,24 +17,10 @@ use crate::{
 const NAMES: [&str; 3] = ["a", "b", "c"];
 
 fn entry_in(folder: &Location, name: &str) -> FileEntry {
-    FileEntry {
-        location: Location::local(folder.native_path().expect("local").join(name)),
-        thumbnail_path: None,
-        native_name: name.into(),
-        display_name: name.to_owned(),
-        kind: EntryKind::File,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        is_hidden: false,
-    }
+    crate::test_support::remote::remote_file_entry(
+        Location::local(folder.native_path().expect("local").join(name)),
+        name,
+    )
 }
 
 #[derive(Clone, Copy)]

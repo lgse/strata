@@ -462,6 +462,36 @@ fn columns_core_lifecycle_mirror_clicks_disk_thumbs_undo_and_type_to_search() {
                 .len(),
                 1
             );
+
+            // 6) F5 reload preserves Columns mid-scroll offset and selection.
+            let tall = tempfile::tempdir().expect("tall");
+            for i in 1..=70 {
+                std::fs::write(tall.path().join(format!("entry-{i:02}.txt")), "x").expect("w");
+            }
+            open(&mut host, tall.path());
+            press(&mut host, "Home");
+            let scroll = |h: &mut Offscreen| {
+                h.app_mut()
+                    .columns
+                    .leading_marquee_parts()
+                    .map_or(0.0, |(_, c, _)| c.scroll_offset())
+            };
+            view::wheel(&mut host, -40.0, 5);
+            let before = scroll(&mut host);
+            assert!(before >= 100.0);
+            let copied = host.app().rows_copied();
+            press(&mut host, "F5");
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().rows_copied() > copied
+                    && h.app().columns.load(0) == Some(&Load::Listed)
+                    && h.app().columns.rows_shown(0) == 70
+            }));
+            idle(&mut host);
+            assert!(
+                (scroll(&mut host) - before).abs() < 1.0
+                    && view::browser_holds(&host)
+                        == (vec!["entry-01.txt".into()], Some("entry-01.txt".into()))
+            );
         },
     );
 }

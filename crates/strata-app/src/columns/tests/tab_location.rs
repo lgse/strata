@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods};
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{EntryKind, FileEntry, Location};
 use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError,
 };
@@ -154,22 +154,8 @@ fn remote_entry(uri: &str, kind: EntryKind) -> FileEntry {
     let loc = Location::uri(uri);
     let name = loc.display_name();
     FileEntry {
-        location: loc,
-        thumbnail_path: None,
-        native_name: name.clone().into(),
-        display_name: name,
         kind,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        is_hidden: false,
+        ..crate::test_support::remote::remote_file_entry(loc, &name)
     }
 }
 

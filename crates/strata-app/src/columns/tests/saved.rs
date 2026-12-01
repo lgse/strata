@@ -106,6 +106,24 @@ fn settings_persistence_salvage_unreadable_guard_and_railed_autofit() {
             assert_eq!(std::fs::read_to_string(settings_file()).unwrap(), BROKEN);
             drop(host);
 
+            // 3) Salvaged partial file persists defaults filled in during load.
+            save_settings("group_by_type = true\nfrom_a_later_strata = \"kept\"\n");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            open(&mut host, folder.path());
+            press(&mut host, "ctrl+period");
+            assert!(host.run_until(PATIENCE, |_| read_toml("show_hidden")
+                == Some(toml::Value::Boolean(true))));
+            let salvaged: toml::Table = std::fs::read_to_string(settings_file())
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(
+                ["mode", "theme", "sort_key"]
+                    .iter()
+                    .all(|k| salvaged.contains_key(*k))
+            );
+            drop(host);
+
             // 4) Autofit beside railed sidebar respects full sidebar width.
             save_settings(
                 "mode = \"theme\"\ntheme = \"azure-glow\"\nsidebar_expanded = true\nsidebar_compact = true\n",
