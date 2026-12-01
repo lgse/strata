@@ -224,11 +224,16 @@ pub(crate) fn observe_locations(app: &mut App) {
 }
 
 fn observe_tab(here: &mut Here, browser: &Browser) -> bool {
-    let current = browser.active_location();
-    if current.is_some() {
+    if browser.active_location().is_some() {
         here.awaited = None;
     }
-    if browser.navigation_update_in_progress() || here.observed == current {
+    if browser.navigation_update_in_progress() {
+        return false;
+    }
+    here.tab_location.refresh(browser, here.awaited.as_ref());
+    // Exclude `awaited` placeholders here so session restoration persists once the browser actually arrives.
+    let current = here.tab_location.current(browser, None);
+    if here.observed == current {
         return false;
     }
     here.observed = current;

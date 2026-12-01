@@ -88,6 +88,8 @@ pub(crate) struct Columns {
     pub(super) scale: Cell<f32>,
     /// Whether the drag over `columns-host` is refused (`Some(has_uris)`), or accepted (`None`).
     pub(super) strip_refused: Option<bool>,
+    /// Active tab-location hold while a single-click folder press is in progress.
+    pub(super) location_hold: Option<crate::shell::tab_location::HoldId>,
     /// When relative modified dates in hover tooltips read the clock again.
     dates: Dates,
 }
@@ -148,8 +150,13 @@ impl Columns {
             rebuilding: Cell::new(true),
             scale: Cell::new(1.0),
             strip_refused: None,
+            location_hold: None,
             dates: Dates::default(),
         }
+    }
+
+    pub(crate) fn clear_location_hold(&mut self) {
+        self.location_hold = None;
     }
 
     pub(crate) fn sync_date_format(&mut self, format: DateFormat) {

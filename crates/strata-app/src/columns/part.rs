@@ -146,6 +146,10 @@ impl Part for Columns {
         app.columns.caught_up();
     }
 
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        app.columns.clear_location_hold();
+    }
+
     fn tab_shown(app: &mut App, tx: &mut Tx) {
         let saved = shell::preferences(app);
         app.columns.refresh_mirror_preferences(saved);

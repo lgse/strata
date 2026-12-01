@@ -62,4 +62,13 @@ pub enum ColumnsIntent {
         /// What was dropped.
         dropped: Dropped,
     },
+    /// A plain primary press landed on a single-click folder row in column `depth` (before the active column moves).
+    FolderPressStarted {
+        /// The column.
+        depth: usize,
+        /// The folder row.
+        id: EntryId,
+    },
+    /// The active single-click folder press ended (released, cancelled, or crossed the drag threshold).
+    FolderPressEnded,
 }

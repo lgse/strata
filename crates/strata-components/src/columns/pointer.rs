@@ -14,6 +14,9 @@ use crate::contract::Point;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BackgroundClick;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FolderPressEnded;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PeekClick(pub(super) Point);
 
@@ -39,16 +42,24 @@ enum HeldPeek {
 pub(super) struct ColumnPointer {
     inner: Box<dyn PointerController>,
     gate: Rc<Cell<PeekGate>>,
+    folder_press: Rc<Cell<bool>>,
+    holding_folder: bool,
     held_peek: HeldPeek,
     /// The gesture is a plain primary press on no entry that hasn't moved past the threshold.
     empty: bool,
 }
 
 impl ColumnPointer {
-    pub(super) fn new(inner: Box<dyn PointerController>, gate: Rc<Cell<PeekGate>>) -> Self {
+    pub(super) fn new(
+        inner: Box<dyn PointerController>,
+        gate: Rc<Cell<PeekGate>>,
+        folder_press: Rc<Cell<bool>>,
+    ) -> Self {
         Self {
             inner,
             gate,
+            folder_press,
+            holding_folder: false,
             held_peek: HeldPeek::Open,
             empty: false,
         }
@@ -57,16 +68,21 @@ impl ColumnPointer {
     fn on_down(&mut self, input: &PointerInput) -> Option<Flow> {
         match self.gate.replace(PeekGate::Open) {
             PeekGate::Suppress => {
+                self.folder_press.set(false);
+                self.holding_folder = false;
                 self.held_peek = HeldPeek::Suppress;
                 self.empty = false;
                 Some(Flow::Handled)
             }
             PeekGate::Peek => {
+                self.folder_press.set(false);
+                self.holding_folder = false;
                 self.held_peek = HeldPeek::Deferred(*input);
                 self.empty = false;
                 Some(Flow::Handled)
             }
             PeekGate::Open => {
+                self.holding_folder = self.folder_press.replace(false);
                 self.held_peek = HeldPeek::Open;
                 let m = input.mods;
                 self.empty = input.button == PointerButton::Primary
@@ -92,6 +108,9 @@ impl ColumnPointer {
             HeldPeek::Open => {
                 if past(input, cx) {
                     self.empty = false;
+                    if std::mem::take(&mut self.holding_folder) {
+                        cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
+                    }
                 }
                 None
             }
@@ -149,6 +168,9 @@ impl PointerController for ColumnPointer {
             return flow;
         }
         let flow = self.inner.pointer(input, cx);
+        if input.phase == PointerPhase::Up && std::mem::take(&mut self.holding_folder) {
+            cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
+        }
         if self.completes_empty_click(input, cx) {
             cx.emit(Effect::Intent(Intent::Other(Rc::new(BackgroundClick))));
         }
@@ -165,6 +187,8 @@ impl PointerController for ColumnPointer {
 
     fn reset(&mut self) {
         self.gate.set(PeekGate::Open);
+        self.folder_press.set(false);
+        self.holding_folder = false;
         self.held_peek = HeldPeek::Open;
         self.empty = false;
         self.inner.reset();

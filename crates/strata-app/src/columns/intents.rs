@@ -52,7 +52,13 @@ impl App {
             Activation::Key => self.browser.activate(depth, position),
             _ => {
                 crate::preview::note_click_opening(self, depth, position);
-                self.browser.activate(depth, position);
+                if let Some(hold) = self.columns.location_hold.take() {
+                    shell::tabs::navigate_held_location(self, hold, depth, tx, |app| {
+                        app.browser.activate(depth, position);
+                    });
+                } else {
+                    self.browser.activate(depth, position);
+                }
             }
         }
     }
@@ -142,6 +148,9 @@ impl App {
 
     fn collection(&mut self, depth: usize, intent: Intent, tx: &mut Tx) {
         if let Intent::BeginDrag { ids, .. } = intent {
+            if let Some(hold) = self.columns.location_hold.take() {
+                shell::tabs::release_pressed_location_hold(self, hold, tx);
+            }
             let entries: Vec<_> = ids
                 .into_iter()
                 .filter_map(|id| self.entry_at((depth, id)))
@@ -182,11 +191,29 @@ impl App {
 }
 
 pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
+    if let ColumnsIntent::FolderPressStarted { depth, .. } = intent {
+        if !app.columns.shows_hits(depth) {
+            app.columns.location_hold = Some(shell::tabs::hold_location(app));
+        }
+        return;
+    }
+    if matches!(intent, ColumnsIntent::FolderPressEnded) {
+        if let Some(hold) = app.columns.location_hold.take() {
+            app.columns.publish(&app.browser, Some(Input::Pointer));
+            shell::tabs::release_pressed_location_hold(app, hold, tx);
+            shell::settle(app, tx);
+        }
+        return;
+    }
     let input = match tx.by_keys() {
-        true => Input::Keys {
-            extending: tx.mods().shift,
-            rested: matches!(intent, ColumnsIntent::Cursor { .. }),
-        },
+        true => {
+            app.columns.clear_location_hold();
+            shell::tabs::cancel_location_hold(app, tx);
+            Input::Keys {
+                extending: tx.mods().shift,
+                rested: matches!(intent, ColumnsIntent::Cursor { .. }),
+            }
+        }
         false => Input::Pointer,
     };
     app.columns

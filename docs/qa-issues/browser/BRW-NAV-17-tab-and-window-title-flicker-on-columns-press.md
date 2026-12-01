@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-17
 title: "Tab name and window title are not held during pending folder clicks in Columns"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -57,3 +57,7 @@ Pressing the mouse button down on a folder in a parent column in Miller Columns 
 1. Port `TabLocation` / `TabLocationHold` into `crates/strata-app/src/shell/tabs.rs` (or a sibling `tab_location.rs` module) so `located()` returns the held location while a Columns folder press or pending remote validation is active.
 2. Acquire a hold on pointer-down of a Columns folder row and release it on click settlement, drag cancellation, or validation completion, then call `app.retitle(tx)`.
 3. Port `main`'s `tab_location::tests` as offscreen tests verifying tab label and window title stability across press, cancelled drag, and release.
+
+## Resolution
+
+Ported `TabLocation` per-tab hold state into `crates/strata-app/src/shell/tab_location.rs` (wired through `Here` in `shell/tabs.rs` and `Browser::observe_navigation` in `shell.rs`) and emitted `ColumnsIntent::FolderPressStarted` / `ColumnsIntent::FolderPressEnded` from `ColumnsView` (`crates/strata-components/src/columns/`) before moving the active column on primary single-click folder presses. Releasing on a folder dispatches through `navigate_held_location` (holding through async remote URI validation until completion, rejection, superseding navigation, or parent relocation), while dragging away, cancelling, pressing Escape, losing window focus, switching tabs, or changing view modes releases the pressed hold and retitles cleanly. Added unit parity tests in `crates/strata-app/src/shell/tab_location/tests.rs` and offscreen hosted Columns tests in `crates/strata-app/src/columns/tests/tab_location.rs`.

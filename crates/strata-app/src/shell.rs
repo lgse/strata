@@ -34,6 +34,7 @@ mod ids_prune;
 mod preferences;
 mod presence;
 mod siblings;
+pub(crate) mod tab_location;
 pub(crate) mod tabs;
 mod thumbnail_budget;
 
@@ -212,6 +213,10 @@ fn attach(
     let queue = ctx.events.later();
     let observed = Rc::downgrade(browser);
     browser.observe(move |event| follow_item_lifecycle(event, &observed, &queue));
+    let queue = ctx.events.later();
+    browser.observe_navigation(move || {
+        queue.then(move |app: &mut App, tx: &mut Tx| tabs::refresh_location(app, key, tx));
+    });
     crate::transfer::observe_tab_operations(browser, key, ctx.events.later());
     ctx.folder_views.follow_sorts(browser, setup.settings);
     let hold = Rc::clone(ctx.freshness_hold);
@@ -472,7 +477,9 @@ impl App {
     }
 
     pub(crate) fn retitle(&mut self, tx: &mut Tx) -> bool {
-        let location = tabs::located(self, self.window.here.key);
+        let key = self.window.here.key;
+        tabs::refresh_tab_location(self, key);
+        let location = tabs::located(self, key);
         if location == self.window.location {
             return false;
         }
@@ -945,6 +952,8 @@ pub(crate) fn show_view(app: &mut App, mode: &str, tx: &mut Tx) -> bool {
     let Some(view) = parts.shown() else {
         return false;
     };
+    app.columns.clear_location_hold();
+    tabs::release_any_pressed_location_hold(app, tx);
     publish(app);
     app.browser.leave_visual();
     // Heard by the view that leaves: the view that comes reads what it left.
@@ -1082,7 +1091,7 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     ran |= app.window.dialog_shield.poll::<App>(clock, tx);
     ran |= sync_listing_focus(app, tx);
-    grab::follow(app);
+    ran |= grab::follow(app, tx);
     sync_freshness_hold(app);
     ran
 }

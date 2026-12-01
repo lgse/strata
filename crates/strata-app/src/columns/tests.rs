@@ -25,6 +25,7 @@ mod moved;
 mod refresh;
 mod rename;
 mod saved;
+mod tab_location;
 mod thumbs;
 
 const MODULE: &str = "columns::tests";

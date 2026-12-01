@@ -92,6 +92,7 @@ pub struct ColumnState {
     pub(super) keys: KeyHandle,
     pub(super) pending: Pending,
     pub(super) peek_gate: std::rc::Rc<std::cell::Cell<super::pointer::PeekGate>>,
+    pub(super) folder_press: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 /// How a header press was classified on `Down`, for `on_header_click` on `Up`.
@@ -174,6 +175,8 @@ pub struct ColumnsState {
     pub(super) peek_seq: Option<(f64, Point)>,
     /// Classification of the held header press.
     pub(super) header_peek: Option<HeaderPeek>,
+    /// Whether a single-click folder press is armed and has not ended yet.
+    pub(super) folder_press: bool,
 }
 
 /// A recent reveal of the active column ([`ColumnsState::tick_reveal`]).
@@ -251,6 +254,7 @@ impl ColumnsState {
             strip_overflows: std::cell::Cell::new(false),
             peek_seq: None,
             header_peek: None,
+            folder_press: false,
         }
     }
 
@@ -385,6 +389,7 @@ impl ColumnsState {
         let feed = ScrollFeed::new();
         let keys = KeyHandle::default();
         let peek_gate = std::rc::Rc::new(std::cell::Cell::new(super::pointer::PeekGate::Open));
+        let folder_press = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut collection = CollectionState::new();
         collection.set_focused(self.focused);
         collection.controllers.pointer = Some(Box::new(super::pointer::ColumnPointer::new(
@@ -395,6 +400,7 @@ impl ColumnsState {
                 feed.clone(),
             )),
             peek_gate.clone(),
+            folder_press.clone(),
         )));
         collection.controllers.keyboard = Some(Box::new(Keyboard::new(keys.clone())));
         collection.controllers.marquee = Some(Box::new(Marquee::new()));
@@ -418,6 +424,7 @@ impl ColumnsState {
             keys,
             pending: Pending::None,
             peek_gate,
+            folder_press,
         }
     }
 
@@ -996,6 +1003,7 @@ impl ColumnsState {
         self.resize = None;
         self.edge_hover = None;
         self.edge_lit = None;
+        self.folder_press = false;
         self.drag.reset();
         self.strip_bar.release();
         for c in &mut self.columns {

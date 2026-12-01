@@ -10,14 +10,14 @@ use super::drag_scroll::{ColumnGeometry, Scroll, StripGeometry};
 use super::fit;
 use super::intent::ColumnsIntent;
 use super::keys;
-use super::pointer::{BackgroundClick, PeekClick, PeekGate};
+use super::pointer::{BackgroundClick, FolderPressEnded, PeekClick, PeekGate};
 use super::sources::ColumnSources;
 use super::state::{ColumnState, ColumnsState, HeaderPeek};
 use crate::collection::element::{
     Activation, Collection, Intent, KeyTaken, PointerInput, RowMarks, viewport_path,
 };
 use crate::collection::keyboard::{KeySettings, Rested};
-use crate::collection::pointer::PointerSettings;
+use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
 use crate::contract::{
     Direction, Dnd, DropAction, DropHover, DropOffer, DropZone, Entry, EntryId, EntrySource, Point,
     Rect,
@@ -701,6 +701,11 @@ fn column_intent<S: 'static>(
         Intent::Other(any) if any.downcast_ref::<BackgroundClick>().is_some() => {
             background_click(sh, s, depth, tx);
         }
+        Intent::Other(any) if any.downcast_ref::<FolderPressEnded>().is_some() => {
+            let p = (sh.parts_mut)(s);
+            p.state.folder_press = false;
+            sh.emit(s, ColumnsIntent::FolderPressEnded, tx);
+        }
         intent => {
             note_opened(sh, s, depth, &intent);
             sh.emit(s, ColumnsIntent::Collection { depth, intent }, tx);
@@ -799,21 +804,60 @@ fn column_press<S: 'static>(
     s: &mut S,
     serial: u64,
     input: &PointerInput,
-    _tx: &mut Tx,
+    tx: &mut Tx,
 ) {
     let Some(depth) = depth_of(sh, s, serial) else {
         return;
     };
-    let mut p = (sh.parts_mut)(s);
-    reset_other_columns(p.state, depth);
-    p.state.press_was_active = p.state.active == depth;
-    p.state.targeted = Some(depth);
-    if input.button == PointerButton::Middle || classify_peek_press(&mut p, depth, input) {
-        return;
+    let modes = (sh.pointer)(s).modes;
+    let (stale, folder_press, activate_column) = {
+        let mut p = (sh.parts_mut)(s);
+        let stale = std::mem::take(&mut p.state.folder_press);
+        reset_other_columns(p.state, depth);
+        p.state.press_was_active = p.state.active == depth;
+        p.state.targeted = Some(depth);
+        if input.button == PointerButton::Middle
+            || classify_peek_press(&mut p, depth, input)
+            || is_opening_second_click(&p, depth, input)
+        {
+            (stale, None, false)
+        } else {
+            let folder = single_click_folder(&p, depth, input, modes);
+            if folder.is_some() {
+                p.state.folder_press = true;
+                p.state.columns[depth].folder_press.set(true);
+            }
+            (stale, folder, p.state.active != depth)
+        }
+    };
+    if let Some(id) = folder_press {
+        sh.emit(s, ColumnsIntent::FolderPressStarted { depth, id }, tx);
+    } else if stale {
+        sh.emit(s, ColumnsIntent::FolderPressEnded, tx);
     }
-    if !is_opening_second_click(&p, depth, input) && p.state.active != depth {
-        p.state.set_active_quiet(depth);
+    if activate_column {
+        let p = (sh.parts_mut)(s);
+        if depth < p.state.columns.len() && p.state.active != depth {
+            p.state.set_active_quiet(depth);
+        }
     }
+}
+
+fn single_click_folder(
+    p: &ColumnsPartsMut<'_>,
+    depth: usize,
+    input: &PointerInput,
+    modes: ClickModes,
+) -> Option<EntryId> {
+    let m = input.mods;
+    let plain = !(m.ctrl || m.shift || m.alt || m.cmd || m.logo);
+    if input.button != PointerButton::Primary || input.clicks > 1 || !plain {
+        return None;
+    }
+    let source = p.sources.source(depth);
+    let index = input.hit.index.filter(|&i| i < source.len())?;
+    let kind = source.entry(index).kind;
+    (kind.is_folder_like() && modes.for_kind(kind) == ClickCount::One).then(|| source.id_at(index))
 }
 
 fn reset_other_columns(state: &mut ColumnsState, active_depth: usize) {
@@ -955,6 +999,7 @@ pub(super) fn strip_key<S: 'static>(
 /// A press on the blank space after the last column clears the selection in every column.
 pub(super) fn blank_press<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S) {
     let p = (sh.parts_mut)(s);
+    p.state.folder_press = false;
     p.state.clear_selection(p.sources);
 }
 
