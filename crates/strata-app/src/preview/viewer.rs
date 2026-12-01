@@ -215,6 +215,22 @@ impl Viewer {
         Self::Code(Box::new(build_code_state(source, highlighter)))
     }
 
+    pub(super) fn unavailable(detail: Option<String>, can_open: bool) -> Self {
+        let title = tr("Preview unavailable");
+        let detail = detail.filter(|detail| distinct_detail(&title, detail));
+        Self::Message {
+            title,
+            detail,
+            can_open,
+        }
+    }
+
+    pub(super) fn unavailable_message(message: &str, can_open: bool) -> Self {
+        let trimmed = message.trim();
+        let detail = (!trimmed.is_empty()).then(|| tr(trimmed));
+        Self::unavailable(detail, can_open)
+    }
+
     pub(super) fn rendered_only(rendered: RenderedBody) -> Self {
         Self::Document(DocumentViewer {
             active: DocumentView::Rendered,
@@ -1113,6 +1129,12 @@ fn loading_view(look: &Look) -> El {
         .child(Spinner::new().build(&look.kit))
 }
 
+fn distinct_detail(title: &str, detail: &str) -> bool {
+    let title = title.trim();
+    let detail = detail.trim();
+    !detail.is_empty() && detail != title && !detail.eq_ignore_ascii_case(title)
+}
+
 fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) -> El {
     let can_open = can_open && !app.browser.is_chooser_mode();
     let look = &app.look;
@@ -1132,7 +1154,7 @@ fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) ->
     if app.preview.content_focus != super::ContentFocus::None {
         card = card.focusable(true).no_focus_ring();
     }
-    if let Some(detail) = detail.filter(|detail| !detail.is_empty()) {
+    if let Some(detail) = detail.filter(|detail| distinct_detail(title, detail)) {
         card = card.child(
             text(detail.to_owned())
                 .font(look.kit.ty.ui)

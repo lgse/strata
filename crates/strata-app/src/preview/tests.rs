@@ -41,6 +41,7 @@ mod provider;
 mod route;
 mod spare;
 mod text_polish;
+mod unavailable_message;
 
 fn listed(host: &mut Offscreen) -> tempfile::TempDir {
     let folder = fixture();
