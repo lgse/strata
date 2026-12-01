@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-15
 title: "List Name cell tooltip includes the modified date when the Modified column is hidden"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -53,3 +53,9 @@ In `main`, List view's **Name** cell hover tooltip never includes the modified d
 - Confirm whether this behavioral divergence is intentional product direction or should be reverted for `main` parity (`browser/view-modes/list` probe: *"Hide the Modified column, then rest on a truncated name"*).
 - If reverting to `main` parity: pass `false` for `include_date` in `crates/strata-app/src/list/columns.rs:149` and update the assertions in `crates/strata-app/src/list/tests/tooltips.rs:206-255`.
 - If keeping intentionally: update the feature map node `features/browser/view-modes/entry-tooltips.md` and `list/index.md` upon merge.
+
+## Resolution
+
+- Updated `row_tooltip` in `crates/strata-app/src/list/columns.rs` to call `details::entry_tooltip_text(rcx.entry.shown_name(), truncated(), None)` directly, matching `main`'s `src/ui/browser_modes/list_pane.rs`: List Name cell tooltips never include the modified date regardless of Modified column visibility, non-truncated filenames show no tooltip, and truncated filenames show only the full filename.
+- Preserved `cells_version` and the 30 s relative-date ticker in `list/columns.rs` and `list/part.rs` for the `Modified` and `Created` cells.
+- Updated `crates/strata-app/src/list/tests/tooltips.rs` to assert that hiding the Modified column adds no tooltip to non-truncated filenames and shows only the full filename on truncated names (even across live date-format changes), and updated the List tooltip-suppression tests to exercise truncated filenames.

@@ -219,51 +219,62 @@ fn list_rows_omit_date_when_modified_column_is_visible() {
 }
 
 #[test]
-fn list_rows_include_date_when_modified_column_is_hidden() {
+fn list_rows_omit_date_when_modified_column_is_hidden() {
     hosted_with(
         MODULE,
         "list",
-        "date_format = \"iso\"\nlist_hidden_columns = [\"modified\"]\n".to_owned(),
-        "list_rows_include_date_when_modified_column_is_hidden",
+        "date_format = \"iso\"\nlist_hidden_columns = [\"modified\"]\nbrowser_list_columns = { name = 160, mode = 160, size = 90, type = 120, modified = 150 }\n"
+            .to_owned(),
+        "list_rows_omit_date_when_modified_column_is_hidden",
         |mut host| {
             let folder = tempfile::tempdir().expect("tempdir");
             std::fs::write(folder.path().join("a.txt"), "short\n").expect("write");
+            std::fs::write(folder.path().join(LONG_NAME), "long\n").expect("write");
             open(&mut host, LIST, folder.path());
             assert!(host.run_until(PATIENCE, |h| {
-                has_modified_for_mode(h, "list")
-                    && h.elements().iter().any(|e| {
-                        e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some("a.txt")
-                    })
+                let Some(listing) = h.app().list.single.pane.listing() else {
+                    return false;
+                };
+                (0..2).all(|i| {
+                    listing
+                        .row_at(i)
+                        .and_then(|row| row.facts().modified)
+                        .is_some()
+                }) && h.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some("a.txt")
+                }) && h.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some(LONG_NAME)
+                })
             }));
 
             let short_cell = find_rect(&host, |e| {
                 e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some("a.txt")
             });
-            let iso_tip = hover_rect(&mut host, short_cell).expect("iso tooltip");
-            let mtime = host
-                .app()
-                .list
-                .single
-                .pane
-                .listing()
-                .and_then(|col| col.row_at(0))
-                .and_then(|row| row.facts().modified)
-                .expect("known modified timestamp");
-            set_date_format(DateFormat::Iso8601);
-            let expected_iso = format!(
-                "a.txt\n{}",
-                modified_date_for_seconds(mtime, DateDisplay::Preferred)
+            let long_cell = find_rect(&host, |e| {
+                e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some(LONG_NAME)
+            });
+            assert_eq!(
+                hover_rect(&mut host, short_cell),
+                None,
+                "short name must show no tooltip even when Modified column is hidden"
             );
-            assert_eq!(iso_tip, expected_iso);
+            assert_eq!(
+                hover_rect(&mut host, long_cell).as_deref(),
+                Some(LONG_NAME),
+                "truncated name must show only full filename without date when Modified column is hidden"
+            );
 
             set_live_date_format(&mut host, DateFormat::Long);
-            let long_tip = hover_rect(&mut host, short_cell).expect("long tooltip");
-            let expected_long = format!(
-                "a.txt\n{}",
-                modified_date_for_seconds(mtime, DateDisplay::Preferred)
+            assert_eq!(
+                hover_rect(&mut host, short_cell),
+                None,
+                "date format change must not introduce a tooltip on short names when Modified column is hidden"
             );
-            assert_eq!(long_tip, expected_long);
-            assert_ne!(long_tip, iso_tip);
+            assert_eq!(
+                hover_rect(&mut host, long_cell).as_deref(),
+                Some(LONG_NAME),
+                "date format change must not append a date to truncated List tooltips when Modified column is hidden"
+            );
         },
     );
 }
@@ -590,12 +601,32 @@ fn columns_keyboard_left_with_stationary_pointer_suppresses_tooltips_until_point
     );
 }
 
+const LIST_TRUNCATED_COLS: &str =
+    "browser_list_columns = { name = 160, mode = 160, size = 90, type = 120, modified = 150 }\n";
+
+fn assert_entry_tooltip_for_mode(mode: &str, name: &str, shown: &str) {
+    if mode == "list" {
+        assert_eq!(shown, name, "list tooltip must show full name without date");
+    } else {
+        let prefix = format!("{name}\n");
+        assert!(shown.starts_with(&prefix), "got {shown:?}");
+    }
+}
+
 fn assert_dir_entry_suppresses_tooltips(
     mode: &'static str,
     shape: Shape,
     extra: &'static str,
     test_name: &str,
 ) {
+    let (dir_name, inside_name) = if mode == "list" {
+        (
+            "alpha-dir-with-a-long-name-that-truncates-in-list-name-column",
+            "inside-file-with-a-long-name-that-truncates-in-list-name-column.txt",
+        )
+    } else {
+        ("alpha-dir", "inside.txt")
+    };
     hosted_with(
         MODULE,
         mode,
@@ -603,36 +634,36 @@ fn assert_dir_entry_suppresses_tooltips(
         test_name,
         |mut host| {
             let root = tempfile::tempdir().expect("tempdir");
-            let sub = root.path().join("alpha-dir");
+            let sub = root.path().join(dir_name);
             std::fs::create_dir(&sub).expect("mkdir");
-            std::fs::write(sub.join("inside.txt"), "inside\n").expect("write inside");
+            std::fs::write(sub.join(inside_name), "inside\n").expect("write inside");
             std::fs::write(root.path().join("readme.txt"), "root\n").expect("write readme");
 
             open(&mut host, shape, root.path());
             assert!(host.run_until(PATIENCE, |h| has_modified_for_mode(h, mode)));
 
-            let dir_rect = find_visible_entry_rect(&host, mode, "alpha-dir");
+            let dir_rect = find_visible_entry_rect(&host, mode, dir_name);
             let (px, py) = (
                 dir_rect[0] + dir_rect[2] * 0.5,
                 dir_rect[1] + dir_rect[3] * 0.5,
             );
             let initial = hover_rect(&mut host, dir_rect).expect("initial folder tooltip");
-            assert!(initial.starts_with("alpha-dir\n"), "got {initial:?}");
+            assert_entry_tooltip_for_mode(mode, dir_name, &initial);
 
-            // Select alpha-dir while leaving the pointer stationary over the first entry slot.
+            // Select the folder while leaving the pointer stationary over the first entry slot.
             click_rect(&mut host, dir_rect);
             press(&mut host, Key::Enter, Mods::default());
             assert!(host.run_until(PATIENCE, |h| {
                 has_modified_for_mode(h, mode)
                     && h.elements()
                         .iter()
-                        .any(|e| e.label.as_deref() == Some("inside.txt"))
+                        .any(|e| e.label.as_deref() == Some(inside_name))
             }));
             wait_stationary(&mut host);
             assert_eq!(
                 entry_at_point(&host, mode, px, py).as_deref(),
-                Some("inside.txt"),
-                "{mode}: inside.txt should sit directly under stationary pointer"
+                Some(inside_name),
+                "{mode}: {inside_name} should sit directly under stationary pointer"
             );
             assert_eq!(
                 host.runtime_ref().help_tooltip(),
@@ -653,13 +684,13 @@ fn assert_dir_entry_suppresses_tooltips(
                 has_modified_for_mode(h, mode)
                     && h.elements()
                         .iter()
-                        .any(|e| e.label.as_deref() == Some("alpha-dir"))
+                        .any(|e| e.label.as_deref() == Some(dir_name))
             }));
             wait_stationary(&mut host);
             assert_eq!(
                 entry_at_point(&host, mode, px, py).as_deref(),
-                Some("alpha-dir"),
-                "{mode}: alpha-dir should sit directly under stationary pointer after Alt+Up"
+                Some(dir_name),
+                "{mode}: {dir_name} should sit directly under stationary pointer after Alt+Up"
             );
             assert_eq!(
                 host.runtime_ref().help_tooltip(),
@@ -668,10 +699,10 @@ fn assert_dir_entry_suppresses_tooltips(
             );
 
             // Recovery: moving the pointer onto an entry shows its tooltip again.
-            let recovered_rect = find_visible_entry_rect(&host, mode, "alpha-dir");
+            let recovered_rect = find_visible_entry_rect(&host, mode, dir_name);
             let recovered =
                 hover_rect(&mut host, recovered_rect).expect("tooltip recovers after dir nav");
-            assert!(recovered.starts_with("alpha-dir\n"), "got {recovered:?}");
+            assert_entry_tooltip_for_mode(mode, dir_name, &recovered);
         },
     );
 }
@@ -691,7 +722,7 @@ fn list_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves() {
     assert_dir_entry_suppresses_tooltips(
         "list",
         LIST,
-        "list_hidden_columns = [\"modified\"]\n",
+        LIST_TRUNCATED_COLS,
         "list_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves",
     );
 }
@@ -702,6 +733,14 @@ fn assert_scroll_suppresses_tooltips(
     extra: &'static str,
     test_name: &str,
 ) {
+    let item_name = |i: usize| {
+        if mode == "list" {
+            format!("item-{i:02}-long-name-that-truncates-in-the-list-name-column.txt")
+        } else {
+            format!("item-{i:02}.txt")
+        }
+    };
+    let top_item = item_name(2);
     hosted_with(
         MODULE,
         mode,
@@ -710,13 +749,12 @@ fn assert_scroll_suppresses_tooltips(
         |mut host| {
             let folder = tempfile::tempdir().expect("tempdir");
             for i in 0..70 {
-                std::fs::write(folder.path().join(format!("item-{i:02}.txt")), "x\n")
-                    .expect("write item");
+                std::fs::write(folder.path().join(item_name(i)), "x\n").expect("write item");
             }
             open(&mut host, shape, folder.path());
             assert!(host.run_until(PATIENCE, |h| has_modified_for_mode(h, mode)));
 
-            let top_rect = find_visible_entry_rect(&host, mode, "item-02.txt");
+            let top_rect = find_visible_entry_rect(&host, mode, &top_item);
             // Stay near the leading edge so opening the preview drawer on click keeps the
             // stationary pointer over the Name column rather than over the drawer.
             let (top_x, top_y) = (
@@ -732,7 +770,7 @@ fn assert_scroll_suppresses_tooltips(
                 .help_tooltip()
                 .map(|(text, _)| text.to_owned())
                 .expect("initial top tooltip");
-            assert!(initial.starts_with("item-02.txt\n"), "got {initial:?}");
+            assert_entry_tooltip_for_mode(mode, &top_item, &initial);
 
             // Focus the collection and press End without moving the pointer.
             let rt = host.runtime();
@@ -744,7 +782,7 @@ fn assert_scroll_suppresses_tooltips(
             wait_stationary(&mut host);
             let under_after_end = entry_at_point(&host, mode, top_x, top_y);
             assert!(
-                under_after_end.is_some() && under_after_end.as_deref() != Some("item-02.txt"),
+                under_after_end.is_some() && under_after_end.as_deref() != Some(top_item.as_str()),
                 "{mode}: a different scrolled entry must sit under stationary pointer, got {under_after_end:?}"
             );
             assert_eq!(
@@ -757,7 +795,14 @@ fn assert_scroll_suppresses_tooltips(
             let bottom_rect = first_visible_in_viewport(&host, mode);
             let recovered =
                 hover_rect(&mut host, bottom_rect).expect("tooltip recovers after End scroll");
-            assert!(recovered.contains('\n'), "got {recovered:?}");
+            if mode == "list" {
+                assert!(
+                    recovered.starts_with("item-") && !recovered.contains('\n'),
+                    "got {recovered:?}"
+                );
+            } else {
+                assert!(recovered.contains('\n'), "got {recovered:?}");
+            }
 
             // Wheel scroll upward without moving the pointer.
             let (px, py) = (
@@ -785,7 +830,14 @@ fn assert_scroll_suppresses_tooltips(
             let after_wheel_rect = first_visible_in_viewport(&host, mode);
             let recovered_wheel = hover_rect(&mut host, after_wheel_rect)
                 .expect("tooltip recovers after wheel scroll");
-            assert!(recovered_wheel.contains('\n'), "got {recovered_wheel:?}");
+            if mode == "list" {
+                assert!(
+                    recovered_wheel.starts_with("item-") && !recovered_wheel.contains('\n'),
+                    "got {recovered_wheel:?}"
+                );
+            } else {
+                assert!(recovered_wheel.contains('\n'), "got {recovered_wheel:?}");
+            }
         },
     );
 }
@@ -805,7 +857,7 @@ fn list_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves() {
     assert_scroll_suppresses_tooltips(
         "list",
         LIST,
-        "list_hidden_columns = [\"modified\"]\n",
+        LIST_TRUNCATED_COLS,
         "list_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves",
     );
 }

@@ -154,13 +154,11 @@ pub(super) fn cells_version(app: &App, rcx: &RowCx<'_>) -> u64 {
 }
 
 pub(super) fn row_tooltip(
-    app: &App,
+    _: &App,
     rcx: &RowCx<'_>,
     truncated: &dyn Fn() -> bool,
 ) -> Option<String> {
-    let include_date = !app.list.layout.is_visible(&id(ListColumnId::Modified));
-    let facts = row(app, rcx).map(Row::facts);
-    details::entry_tooltip(rcx.entry.shown_name(), facts, include_date, truncated)
+    details::entry_tooltip_text(rcx.entry.shown_name(), truncated(), None)
 }
 
 fn build_column(column: ListColumnId, title: String) -> TableColumn<App> {
