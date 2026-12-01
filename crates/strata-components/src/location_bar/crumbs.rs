@@ -69,14 +69,21 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
     let access = cx.access;
     let reveal_key = viewport.clone();
     content = content.on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
-        if access(s).take_reveal() {
+        let bar = access(s);
+        if bar.take_reveal() || bar.should_follow_end() {
             tx.scroll_to_x(reveal_key.clone(), f32::MAX);
         }
+        tx.live_only();
     });
 
-    let (feed, bar) = (cx.state.feed.clone(), cx.state.bar.clone());
+    let (feed, pin, bar) = (
+        cx.state.feed.clone(),
+        cx.state.pin.clone(),
+        cx.state.bar.clone(),
+    );
     let wheel_feed = cx.state.feed.clone();
     let wheel_key = viewport.clone();
+    let resize_key = viewport.clone();
     let menu_bottom = cx.menu_bottom();
     let strip = row()
         .key(viewport.clone())
@@ -85,8 +92,15 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         .h(cx.row())
         .scroll_x()
         .scroll_edge_fade(look.space.xl)
+        .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
+            if access(s).should_follow_end() {
+                tx.scroll_to_x(resize_key.clone(), f32::MAX);
+            }
+            tx.live_only();
+        })
         .on_scroll_offset(move |p| {
             feed.set(p);
+            pin.observe(p);
             bar.follow(p);
         })
         .on_wheel(move |_: &mut S, ev: WheelEvent, tx: &mut Tx| {

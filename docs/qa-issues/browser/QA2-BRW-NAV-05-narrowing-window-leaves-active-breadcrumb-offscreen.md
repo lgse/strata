@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-05
 title: "Narrowing the window leaves the active breadcrumb scrolled off-screen to the right"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -59,3 +59,9 @@ When viewing a deeply nested path (or long folder name) whose breadcrumbs overfl
 1. Track whether the breadcrumb scroller is currently pinned at the right edge (using `ScrollPos` from `on_scroll_offset`, e.g., `pos.at_end()` or `offset + viewport >= content - 1.0`) and track the last viewport width in `LocationBarState`.
 2. In `crates/strata-components/src/location_bar/crumbs.rs:71-75` (or an `on_layout_tx` on the viewport), when the viewport width changes while pinned at the right edge, call `tx.scroll_to_x(reveal_key, f32::MAX)` to keep the active crumb visible without disturbing users who intentionally scrolled left to inspect ancestors.
 3. Add a layout test in `crates/strata-components/src/location_bar/` resizing a deep breadcrumb trail from `1200` down to `600` and asserting the active crumb remains within the viewport bounds.
+
+## Resolution
+
+- Tracked right-edge pinning (`EndPin`) in `crates/strata-components/src/location_bar/state.rs`, updated from `on_scroll_offset` (`ScrollPos`) so layout/resize reports (`ScrollSource::None`) preserve an existing pin while deliberate left scrolls unpin and returning to the end (or fitting without overflow, navigating, or exiting edit mode) re-pins.
+- Wired `on_layout_tx` on the breadcrumb scroll viewport (and content row) in `crates/strata-components/src/location_bar/crumbs.rs` to call `tx.scroll_to_x(viewport, f32::MAX)` with `tx.live_only()` whenever pinned and lagging behind `max[0]`.
+- Added behavioral regression tests in `crates/strata-components/src/location_bar/tests.rs` covering overflowing narrow resize, non-overflowing-to-overflowing narrow resize, preserving manual left scrolls across narrow resizes, re-pinning upon scrolling back to the end, and re-pinning after exiting edit mode or navigating.

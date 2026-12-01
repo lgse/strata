@@ -524,4 +524,185 @@ fn copy_path_reveals_on_keyboard_focus_and_while_copied() {
     );
 }
 
+fn deep_trail(levels: usize) -> Trail {
+    let mut crumbs = Vec::with_capacity(levels + 1);
+    crumbs.push(Crumb::new("0", "~"));
+    let mut path = String::from("~");
+    for i in 1..=levels {
+        let ch = char::from(b'a' + ((i - 1) % 26) as u8);
+        let name = format!("lvl_{i:02}_{}", ch.to_string().repeat(18));
+        path.push('/');
+        path.push_str(&name);
+        crumbs.push(Crumb::new(i.to_string(), name));
+    }
+    Trail::new(crumbs, path)
+}
+
+fn mount_trail(trail: Trail, width: f32) -> rune::Runtime<CrumbHost> {
+    let mut look = strata_kit::look::Look::default();
+    look.animations = false;
+    let host = CrumbHost {
+        look,
+        trail,
+        state: LocationBarState::new(),
+        open_in_new: true,
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(host, crumb_view, (width, 48.0), rune::Env::default());
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+fn resize_and_settle(rt: &mut rune::Runtime<CrumbHost>, width: f32) {
+    rt.set_viewport((width, 48.0), 1.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn assert_current_visible(rt: &rune::Runtime<CrumbHost>, context: &str) {
+    let strip = element_by_key(rt, "loc-crumbs");
+    let current = element_by_key(rt, "loc-current");
+    let strip_left = strip.rect[0];
+    let strip_right = strip.rect[0] + strip.rect[2];
+    let current_left = current.rect[0];
+    let current_right = current.rect[0] + current.rect[2];
+    assert!(
+        current.visible[2] > 0.0
+            && current_left >= strip_left - 1.0
+            && current_right <= strip_right + 1.0,
+        "{context}: active crumb rect={:?} visible={:?} outside strip rect={:?}",
+        current.rect,
+        current.visible,
+        strip.rect,
+    );
+}
+
+#[test]
+fn narrowing_overflowing_trail_keeps_active_crumb_visible() {
+    let mut rt = mount_trail(deep_trail(10), 1200.0);
+    assert!(
+        rt.state.state.feed.get().max[0] > 0.0,
+        "10-level trail overflows at 1200px"
+    );
+    assert_current_visible(&rt, "initial 1200px");
+
+    resize_and_settle(&mut rt, 600.0);
+    assert_current_visible(&rt, "narrowed to 600px");
+
+    resize_and_settle(&mut rt, 420.0);
+    assert_current_visible(&rt, "narrowed to 420px");
+
+    resize_and_settle(&mut rt, 1000.0);
+    assert_current_visible(&rt, "widened back to 1000px");
+}
+
+#[test]
+fn narrowing_non_overflowing_trail_until_it_overflows_keeps_active_crumb_visible() {
+    let mut rt = mount_trail(deep_trail(3), 1200.0);
+    assert_eq!(
+        rt.state.state.feed.get().max[0],
+        0.0,
+        "3-level trail fits without overflow at 1200px"
+    );
+    assert_current_visible(&rt, "initial non-overflowing 1200px");
+
+    resize_and_settle(&mut rt, 280.0);
+    assert!(
+        rt.state.state.feed.get().max[0] > 0.0,
+        "3-level trail overflows once narrowed to 280px"
+    );
+    assert_current_visible(&rt, "narrowed into overflow at 280px");
+}
+
+#[test]
+fn manual_left_scroll_is_preserved_on_narrow_and_scrolling_back_repins() {
+    let mut rt = mount_trail(deep_trail(10), 1200.0);
+    let initial = rt.state.state.feed.get();
+    assert!(initial.max[0] > 200.0);
+    assert!((initial.offset[0] - initial.max[0]).abs() <= 1.0);
+
+    // Manually scroll left via vertical wheel over the breadcrumb strip.
+    let (sx, sy) = element_center(&rt, "loc-crumbs");
+    rt.wheel_xy(sx, sy, 0.0, 240.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let scrolled_left = rt.state.state.feed.get();
+    assert!(
+        scrolled_left.offset[0] < scrolled_left.max[0] - 100.0,
+        "manual scroll moved left from end: {scrolled_left:?}"
+    );
+
+    // Narrowing must keep the user's manual scroll offset instead of snapping back to the end.
+    resize_and_settle(&mut rt, 600.0);
+    let after_narrow = rt.state.state.feed.get();
+    assert!(
+        (after_narrow.offset[0] - scrolled_left.offset[0]).abs() <= 1.0,
+        "manual scroll offset should stay put on narrow: before={scrolled_left:?} after={after_narrow:?}"
+    );
+
+    // Scrolling all the way back to the right edge via horizontal wheel re-enables end-pinning.
+    let (sx, sy) = element_center(&rt, "loc-crumbs");
+    rt.wheel_xy(sx, sy, -(after_narrow.max[0] + 200.0), 0.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let repinned = rt.state.state.feed.get();
+    assert!(
+        repinned.offset[0] >= repinned.max[0] - 1.0,
+        "horizontal scroll returned to end: {repinned:?}"
+    );
+
+    // Subsequent narrowing keeps the active crumb pinned in view again.
+    resize_and_settle(&mut rt, 420.0);
+    assert_current_visible(&rt, "narrowed after scrolling back to end");
+}
+
+#[test]
+fn exiting_edit_mode_and_navigating_restore_end_pinning() {
+    let mut rt = mount_trail(deep_trail(10), 1200.0);
+    let (sx, sy) = element_center(&rt, "loc-crumbs");
+    rt.wheel_xy(sx, sy, 240.0, 0.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let unpinned = rt.state.state.feed.get();
+    assert!(unpinned.offset[0] < unpinned.max[0] - 100.0);
+
+    // Opening and cancelling edit mode reveals the active crumb and re-pins it.
+    rt.update(|h, _| {
+        let _ = h.state.begin_edit(&h.trail.text);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|h, _| {
+        let _ = h.state.cancel();
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    resize_and_settle(&mut rt, 600.0);
+    assert_current_visible(&rt, "narrowed after exiting edit mode");
+
+    // Unpin again, then navigate to a new deep trail: narrowing stays pinned.
+    let (sx, sy) = element_center(&rt, "loc-crumbs");
+    rt.wheel_xy(sx, sy, 240.0, 0.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.state.feed.get().offset[0] < rt.state.state.feed.get().max[0] - 100.0);
+
+    rt.update(|h, _| {
+        h.trail = deep_trail(9);
+        let _ = h.state.navigated();
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    resize_and_settle(&mut rt, 420.0);
+    assert_current_visible(&rt, "narrowed after navigation");
+}
+
 mod perf;
