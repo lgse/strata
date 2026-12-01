@@ -22,9 +22,8 @@ struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
     fn below(&mut self, n: usize) -> usize {
@@ -70,6 +69,11 @@ struct Model {
 fn listed(s: &ListSource) -> impl Iterator<Item = EntryId> + '_ {
     (0..s.len()).map(|i| s.id_at(i))
 }
+fn flip(set: &mut BTreeSet<EntryId>, id: EntryId) {
+    if !set.remove(&id) {
+        set.insert(id);
+    }
+}
 
 impl Model {
     fn apply_gesture(&mut self) {
@@ -83,27 +87,21 @@ impl Model {
         };
         self.sel = r.symmetric_difference(&self.flipped).copied().collect();
     }
-
     fn place(&mut self, s: &ListSource, i: usize) {
         (self.cursor, self.seen_at, self.removal) = (Some(s.id_at(i)), Some(i), None);
     }
-
-    fn pick(&mut self, s: &ListSource, i: usize, provisional: bool) {
+    fn pick(&mut self, s: &ListSource, i: usize, prov: bool) {
         let id = s.id_at(i);
-        (self.gesture, self.provisional, self.anchor) = (Gesture::None, provisional, Some(id));
-        self.sel = BTreeSet::from([id]);
+        (self.gesture, self.provisional, self.anchor, self.sel) =
+            (Gesture::None, prov, Some(id), BTreeSet::from([id]));
         self.place(s, i);
     }
-
     fn toggle(&mut self, s: &ListSource, i: usize) {
         let id = s.id_at(i);
         (self.gesture, self.provisional, self.anchor) = (Gesture::None, false, Some(id));
-        if !self.sel.remove(&id) {
-            self.sel.insert(id);
-        }
+        flip(&mut self.sel, id);
         self.place(s, i);
     }
-
     fn extend(&mut self, s: &ListSource, i: usize, mode: Extend) {
         let id = s.id_at(i);
         let a = self.anchor.and_then(|a| s.index_of(a)).unwrap_or_else(|| {
@@ -117,24 +115,18 @@ impl Model {
             self.base = self.sel.clone();
             self.flipped.clear();
         }
-        self.gesture = Gesture::Extend(mode);
+        (self.gesture, self.provisional) = (Gesture::Extend(mode), false);
         self.covered = (a.min(i)..=a.max(i)).map(|j| s.id_at(j)).collect();
         self.apply_gesture();
-        self.provisional = false;
         self.place(s, i);
     }
-
     fn toggle_in_run(&mut self, s: &ListSource, i: usize) {
         if !matches!(self.gesture, Gesture::Extend(Extend::Add | Extend::Remove)) {
             return self.toggle(s, i);
         }
-        let id = s.id_at(i);
-        if !self.flipped.remove(&id) {
-            self.flipped.insert(id);
-        }
+        flip(&mut self.flipped, s.id_at(i));
         self.apply_gesture();
     }
-
     fn move_cursor(&mut self, s: &ListSource, i: usize, rule: AnchorRule) {
         let id = s.id_at(i);
         self.gesture = Gesture::None;
@@ -147,19 +139,16 @@ impl Model {
             self.anchor = Some(id);
         }
     }
-
     fn select_all(&mut self, s: &ListSource) {
         if s.is_empty() {
             return;
         }
-        (self.gesture, self.provisional) = (Gesture::None, false);
-        self.sel = listed(s).collect();
+        (self.gesture, self.provisional, self.sel) = (Gesture::None, false, listed(s).collect());
         if self.cursor.is_none() {
             self.place(s, 0);
         }
         self.anchor = self.anchor.or(self.cursor);
     }
-
     fn invert(&mut self, s: &ListSource) {
         self.gesture = Gesture::None;
         if std::mem::take(&mut self.provisional) {
@@ -167,22 +156,19 @@ impl Model {
         }
         self.sel = listed(s).filter(|id| !self.sel.contains(id)).collect();
     }
-
     fn clear(&mut self) {
         (self.gesture, self.provisional) = (Gesture::None, false);
         self.sel.clear();
     }
-
     fn begin_band(&mut self, mode: BandMode) {
         if mode == BandMode::Replace {
             self.sel.clear();
         }
-        self.base = self.sel.clone();
+        (self.base, self.gesture, self.provisional) =
+            (self.sel.clone(), Gesture::Band(mode), false);
         self.covered.clear();
         self.flipped.clear();
-        (self.gesture, self.provisional) = (Gesture::Band(mode), false);
     }
-
     fn band(&mut self, s: &ListSource, crossed: &[Range<usize>]) {
         if matches!(self.gesture, Gesture::Band(_)) {
             self.covered = crossed
@@ -193,7 +179,6 @@ impl Model {
             self.apply_gesture();
         }
     }
-
     fn end_band(&mut self, s: &ListSource, dir: BandDirection) {
         if !matches!(self.gesture, Gesture::Band(_)) {
             return;
@@ -221,14 +206,11 @@ impl Model {
             self.anchor = Some(s.id_at(a));
         }
     }
-
     fn cancel_band(&mut self) {
         if matches!(self.gesture, Gesture::Band(_)) {
-            self.gesture = Gesture::None;
-            self.sel = self.base.clone();
+            (self.gesture, self.sel) = (Gesture::None, self.base.clone());
         }
     }
-
     fn before_removal(&mut self, before: &ListSource, gone: BTreeSet<EntryId>) {
         self.removal = self
             .cursor
@@ -239,7 +221,6 @@ impl Model {
                 gone,
             });
     }
-
     fn neighbour(&self, s: &ListSource, cursor: EntryId, rem: Option<&Removal>) -> Option<usize> {
         if let Some(r) = rem.filter(|r| r.cursor == cursor)
             && let Some(at) = r.before.iter().position(|&id| id == cursor)
@@ -254,7 +235,6 @@ impl Model {
         let old = self.seen_at.unwrap_or(0);
         (old..s.len()).next().or_else(|| (0..s.len()).next_back())
     }
-
     fn sync(&mut self, s: &ListSource, rule: SyncRule) {
         if rule.listing == Listing::Loading {
             if let Some(i) = self.cursor.and_then(|c| s.index_of(c)) {
@@ -262,7 +242,7 @@ impl Model {
             }
             return;
         }
-        let removal = self.removal.take();
+        let rem = self.removal.take();
         for set in [
             &mut self.sel,
             &mut self.base,
@@ -276,10 +256,9 @@ impl Model {
                 Some(i) => self.seen_at = Some(i),
                 None => {
                     self.provisional = false;
-                    let to = match rule.cursor_gone {
-                        CursorGone::Clear => None,
-                        _ => self.neighbour(s, c, removal.as_ref()),
-                    };
+                    let to = (rule.cursor_gone != CursorGone::Clear)
+                        .then(|| self.neighbour(s, c, rem.as_ref()))
+                        .flatten();
                     if let Some(i) = to {
                         let id = s.id_at(i);
                         (self.cursor, self.seen_at) = (Some(id), Some(i));
@@ -304,7 +283,6 @@ impl Model {
             self.anchor = self.cursor;
         }
     }
-
     fn relocate(&mut self, from: EntryId, to: EntryId) {
         for set in [
             &mut self.sel,
@@ -332,23 +310,19 @@ impl Model {
             }
         }
     }
-
     fn restore(&mut self, p: &Position) {
-        (self.gesture, self.removal) = (Gesture::None, None);
+        (self.gesture, self.removal, self.cursor) = (Gesture::None, None, p.cursor);
         self.sel = p.selected.iter().copied().collect();
         self.provisional =
             p.provisional && self.sel.len() == 1 && p.cursor.is_some_and(|c| self.sel.contains(&c));
-        self.cursor = p.cursor;
         self.seen_at = p.cursor.and(p.cursor_index);
         self.anchor = p.anchor.filter(|_| p.cursor.is_some());
     }
-
-    fn selected_in_order(&self, s: &ListSource) -> Vec<EntryId> {
+    fn ordered(&self, s: &ListSource) -> Vec<EntryId> {
         listed(s).filter(|id| self.sel.contains(id)).collect()
     }
-
     fn targets(&self, s: &ListSource) -> Targets {
-        let filled = self.selected_in_order(s);
+        let filled = self.ordered(s);
         if !self.provisional && !filled.is_empty() {
             return Targets::Filled(filled);
         }
@@ -356,13 +330,12 @@ impl Model {
             .filter(|&c| s.index_of(c).is_some())
             .map_or(Targets::Nothing, Targets::Cursor)
     }
-
     fn position(&self, s: &ListSource) -> Position {
         Position {
             cursor: self.cursor,
             cursor_index: self.cursor.and_then(|c| s.index_of(c)).or(self.seen_at),
             anchor: self.anchor,
-            selected: self.selected_in_order(s),
+            selected: self.ordered(s),
             provisional: self.provisional,
             scroll: None,
         }
@@ -386,7 +359,7 @@ struct Run<'a> {
     rng: Rng,
     s: ListSource,
     sel: Selection,
-    model: Model,
+    m: Model,
     next_id: u64,
     saved: Vec<Position>,
     complete: bool,
@@ -402,90 +375,71 @@ impl<'a> Run<'a> {
             rng,
             s: ListSource::new((0..n).map(entry).collect()),
             sel: Selection::new(),
-            model: Model::default(),
+            m: Model::default(),
             next_id: n,
             saved: Vec::new(),
             complete: true,
             cov,
         }
     }
-
     fn fresh_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id + 1_000
     }
-
+    fn idx(&mut self) -> Option<usize> {
+        (!self.s.is_empty()).then(|| self.rng.below(self.s.len()))
+    }
     fn op(&mut self, f: impl FnOnce(&mut Selection, &mut Model, &ListSource) -> Changed) {
-        let before = self.model.clone();
-        let rev = self.sel.revision();
-        let changed = f(&mut self.sel, &mut self.model, &self.s);
-        let expected = Changed {
-            selection: before.sel != self.model.sel || before.provisional != self.model.provisional,
-            cursor: before.cursor != self.model.cursor,
-            anchor: before.anchor != self.model.anchor,
+        let (before, rev) = (self.m.clone(), self.sel.revision());
+        let got = f(&mut self.sel, &mut self.m, &self.s);
+        let want = Changed {
+            selection: before.sel != self.m.sel || before.provisional != self.m.provisional,
+            cursor: before.cursor != self.m.cursor,
+            anchor: before.anchor != self.m.anchor,
         };
-        assert_eq!(changed, expected, "seed={}", self.seed);
-        assert_eq!(
-            self.sel.revision() != rev,
-            changed.any(),
+        assert!(
+            got == want && (self.sel.revision() != rev) == got.any(),
             "seed={}",
             self.seed
         );
         self.check();
     }
-
     fn check(&self) {
-        let (s, sel, m, seed) = (&self.s, &self.sel, &self.model, self.seed);
-        for i in 0..s.len() {
-            assert_eq!(
-                sel.is_selected_at(s, i),
-                m.sel.contains(&s.id_at(i)),
-                "seed={seed}"
-            );
-        }
+        let (s, sel, m, seed) = (&self.s, &self.sel, &self.m, self.seed);
         assert!(
-            m.sel.iter().all(|&id| sel.contains(s, id))
+            (0..s.len()).all(|i| sel.is_selected_at(s, i) == m.sel.contains(&s.id_at(i)))
+                && m.sel.iter().all(|&id| sel.contains(s, id))
                 && sel.len() == m.sel.len()
                 && sel.cursor() == m.cursor
                 && sel.anchor() == m.anchor
                 && sel.is_provisional() == m.provisional
                 && sel.is_banding() == matches!(m.gesture, Gesture::Band(_))
-                && sel.selected_ids(s) == m.selected_in_order(s)
+                && sel.selected_ids(s) == m.ordered(s)
                 && sel.targets(s) == m.targets(s),
             "seed={seed}"
         );
-        if !self.complete {
-            return;
-        }
-        let ok = |id: EntryId| s.index_of(id).is_some();
-        assert!(
-            sel.cursor().is_none_or(ok)
-                && sel.anchor().is_none_or(ok)
-                && (sel.anchor().is_none() || sel.cursor().is_some())
-                && m.sel.iter().all(|&id| ok(id)),
-            "seed={seed}"
-        );
-        if sel.is_provisional() {
-            assert_eq!(
-                m.sel.iter().copied().collect::<Vec<_>>(),
-                Vec::from_iter(m.cursor)
+        if self.complete {
+            let ok = |id: EntryId| s.index_of(id).is_some();
+            assert!(
+                sel.cursor().is_none_or(ok)
+                    && sel.anchor().is_none_or(ok)
+                    && (sel.anchor().is_none() || sel.cursor().is_some())
+                    && m.sel.iter().all(|&id| ok(id))
+                    && (!sel.is_provisional()
+                        || m.sel.iter().copied().collect::<Vec<_>>() == Vec::from_iter(m.cursor)),
+                "seed={seed}"
             );
         }
     }
-
-    fn index(&mut self) -> Option<usize> {
-        (!self.s.is_empty()).then(|| self.rng.below(self.s.len()))
-    }
-
     fn extend(&mut self, mode: Extend) {
-        let Some(i) = self.index() else { return };
+        let Some(i) = self.idx() else { return };
         if mode != Extend::Replace
-            && self.model.gesture == Gesture::Extend(mode)
-            && !self.model.base.is_empty()
+            && self.m.gesture == Gesture::Extend(mode)
+            && !self.m.base.is_empty()
         {
             self.cov[0] += 1;
         }
-        if self.model.gesture == Gesture::Extend(mode) && !self.model.flipped.is_empty() {
+        if self.m.gesture == Gesture::Extend(mode) && !self.m.flipped.is_empty() {
             self.cov[2] += 1;
         }
         self.op(|sel, m, s| {
@@ -493,17 +447,13 @@ impl<'a> Run<'a> {
             sel.extend_to(s, i, mode)
         });
     }
-
     fn toggle_in_run(&mut self) {
-        let here = self.model.cursor.and_then(|c| self.s.index_of(c));
-        let Some(i) = here
-            .filter(|_| self.rng.chance(70))
-            .or_else(|| self.index())
-        else {
+        let here = self.m.cursor.and_then(|c| self.s.index_of(c));
+        let Some(i) = here.filter(|_| self.rng.chance(70)).or_else(|| self.idx()) else {
             return;
         };
         if matches!(
-            self.model.gesture,
+            self.m.gesture,
             Gesture::Extend(Extend::Add | Extend::Remove)
         ) {
             self.cov[1] += 1;
@@ -513,9 +463,8 @@ impl<'a> Run<'a> {
             sel.toggle_in_run(s, i)
         });
     }
-
     fn band_move(&mut self) {
-        if matches!(self.model.gesture, Gesture::Band(_)) && !self.model.base.is_empty() {
+        if matches!(self.m.gesture, Gesture::Band(_)) && !self.m.base.is_empty() {
             self.cov[3] += 1;
         }
         let (n, mut crossed, mut set, mut at) = (self.s.len(), Vec::new(), IndexRanges::new(), 0);
@@ -534,9 +483,8 @@ impl<'a> Run<'a> {
             sel.band(s, &set)
         });
     }
-
     fn random_op(&mut self) {
-        match self.model.gesture {
+        match self.m.gesture {
             Gesture::Band(_) if self.rng.chance(70) => return self.band_move(),
             Gesture::Extend(_) if self.rng.chance(10) => return self.toggle_in_run(),
             Gesture::Extend(mode) if self.rng.chance(60) => return self.extend(mode),
@@ -544,8 +492,8 @@ impl<'a> Run<'a> {
         }
         match self.rng.below(16) {
             0..=2 => {
-                let prov = self.rng.chance(33);
-                if let Some(i) = self.index() {
+                if let Some(i) = self.idx() {
+                    let prov = self.rng.chance(33);
                     self.op(|sel, m, s| {
                         m.pick(s, i, prov);
                         if prov {
@@ -557,7 +505,7 @@ impl<'a> Run<'a> {
                 }
             }
             3 | 4 => {
-                if let Some(i) = self.index() {
+                if let Some(i) = self.idx() {
                     self.op(|sel, m, s| {
                         m.toggle(s, i);
                         sel.toggle(s, i)
@@ -571,7 +519,7 @@ impl<'a> Run<'a> {
                 self.extend(mode);
             }
             8 => {
-                if let Some(i) = self.index() {
+                if let Some(i) = self.idx() {
                     let rule = self.rng.pick(&[AnchorRule::Keep, AnchorRule::Move]);
                     self.op(|sel, m, s| {
                         m.move_cursor(s, i, rule);
@@ -599,12 +547,12 @@ impl<'a> Run<'a> {
             }),
             12 | 13 => match self.rng.below(4) {
                 0 => {
-                    let dir = self
+                    let d = self
                         .rng
                         .pick(&[BandDirection::Forward, BandDirection::Backward]);
                     self.op(|sel, m, s| {
-                        m.end_band(s, dir);
-                        sel.end_band(s, dir)
+                        m.end_band(s, d);
+                        sel.end_band(s, d)
                     });
                 }
                 1 => self.op(|sel, m, _| {
@@ -613,18 +561,18 @@ impl<'a> Run<'a> {
                 }),
                 2 => self.band_move(),
                 _ => {
-                    let mode = self
+                    let md = self
                         .rng
                         .pick(&[BandMode::Replace, BandMode::Toggle, BandMode::Add]);
                     self.op(|sel, m, _| {
-                        m.begin_band(mode);
-                        sel.begin_band(mode)
+                        m.begin_band(md);
+                        sel.begin_band(md)
                     });
                 }
             },
             14 => {
                 let p = self.sel.position(&self.s);
-                assert_eq!(p, self.model.position(&self.s));
+                assert_eq!(p, self.m.position(&self.s));
                 self.saved.push(p);
             }
             _ if !self.saved.is_empty() && self.complete => {
@@ -639,7 +587,6 @@ impl<'a> Run<'a> {
             _ => {}
         }
     }
-
     fn sync(&mut self, listing: Listing) {
         let cg = self.rng.pick(&[
             CursorGone::Neighbor,
@@ -651,12 +598,9 @@ impl<'a> Run<'a> {
             cursor_gone: cg,
         };
         self.complete = listing == Listing::Complete;
-        if self.model.gesture != Gesture::None {
+        if self.m.gesture != Gesture::None {
             self.cov[4] += 1;
-            if self
-                .model
-                .cursor
-                .is_some_and(|c| self.s.index_of(c).is_none())
+            if self.m.cursor.is_some_and(|c| self.s.index_of(c).is_none())
                 && listing == Listing::Complete
                 && cg == CursorGone::NeighborSelected
             {
@@ -668,20 +612,19 @@ impl<'a> Run<'a> {
             sel.sync(s, rule)
         });
     }
-
     fn delete(&mut self, gone: BTreeSet<EntryId>) {
         let loading = self.rng.chance(25);
-        if loading && self.model.cursor.is_some_and(|c| gone.contains(&c)) {
+        if loading && self.m.cursor.is_some_and(|c| gone.contains(&c)) {
             self.cov[7] += 1;
         }
-        if let Some(at) = self.model.cursor.and_then(|c| self.s.index_of(c))
+        if let Some(at) = self.m.cursor.and_then(|c| self.s.index_of(c))
             && gone.contains(&self.s.id_at(at))
             && (0..at).any(|i| gone.contains(&self.s.id_at(i)))
             && (at..self.s.len()).any(|i| !gone.contains(&self.s.id_at(i)))
         {
             self.cov[6] += 1;
         }
-        self.model.before_removal(&self.s, gone.clone());
+        self.m.before_removal(&self.s, gone.clone());
         self.sel.before_removal(&self.s, |id| gone.contains(&id));
         self.s.retain(|e| !gone.contains(&e.id));
         if loading {
@@ -689,25 +632,20 @@ impl<'a> Run<'a> {
         }
         self.sync(Listing::Complete);
     }
-
     fn unfinished_delete(&mut self) {
-        let mut gone = self.model.sel.clone();
-        let takes = self.rng.chance(50);
-        if let Some(c) = self.model.cursor {
+        let (mut gone, takes) = (self.m.sel.clone(), self.rng.chance(50));
+        if let Some(c) = self.m.cursor {
             if takes {
                 gone.insert(c);
             } else {
                 gone.remove(&c);
             }
         }
-        self.model.before_removal(&self.s, gone.clone());
+        self.m.before_removal(&self.s, gone.clone());
         self.sel.before_removal(&self.s, |id| gone.contains(&id));
         if takes && self.rng.chance(50) {
-            let here = self.model.cursor.and_then(|c| self.s.index_of(c));
-            if let Some(i) = here
-                .filter(|_| self.rng.chance(70))
-                .or_else(|| self.index())
-            {
+            let here = self.m.cursor.and_then(|c| self.s.index_of(c));
+            if let Some(i) = here.filter(|_| self.rng.chance(70)).or_else(|| self.idx()) {
                 self.op(|sel, m, s| {
                     m.move_cursor(s, i, AnchorRule::Keep);
                     sel.move_cursor(s, i, AnchorRule::Keep)
@@ -716,12 +654,11 @@ impl<'a> Run<'a> {
         } else if takes || self.rng.chance(50) {
             self.sync(Listing::Complete);
         }
-        if self.model.cursor.is_some() {
+        if self.m.cursor.is_some() {
             self.cov[8] += 1;
         }
         self.reload();
     }
-
     fn reload(&mut self) {
         let mut full = self.s.entries().to_vec();
         full.retain(|_| !self.rng.chance(20));
@@ -739,7 +676,6 @@ impl<'a> Run<'a> {
         self.s.replace(full);
         self.sync(Listing::Complete);
     }
-
     fn random_change(&mut self) {
         let mut entries = self.s.entries().to_vec();
         match self.rng.below(7) {
@@ -749,8 +685,8 @@ impl<'a> Run<'a> {
                 self.s.sort_by(|a, b| keys[&a.id].cmp(&keys[&b.id]));
             }
             1 => {
-                let mut gone = self.model.sel.clone();
-                gone.extend(self.model.cursor);
+                let mut gone = self.m.sel.clone();
+                gone.extend(self.m.cursor);
                 return self.delete(gone);
             }
             2 => {
@@ -768,8 +704,7 @@ impl<'a> Run<'a> {
             3 => {
                 for _ in 0..1 + self.rng.below(4) {
                     if entries.len() < MAX_LEN {
-                        let at = self.rng.below(entries.len() + 1);
-                        let raw = self.fresh_id();
+                        let (at, raw) = (self.rng.below(entries.len() + 1), self.fresh_id());
                         entries.insert(at, entry(raw));
                     }
                 }
@@ -780,7 +715,7 @@ impl<'a> Run<'a> {
                 let (from, to) = (entries[at].id, EntryId::new(self.fresh_id()));
                 entries[at] = entry(to.get());
                 self.s.replace(entries);
-                if self.model.gesture != Gesture::None {
+                if self.m.gesture != Gesture::None {
                     self.cov[4] += 1;
                 }
                 self.op(|sel, m, _| {
