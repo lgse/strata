@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
 
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
-use rune::{El, KeyEvent, LiveRegion, Tx, col, el, icon, row, text, text_input};
+use rune::{
+    Color, El, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
+    text_input,
+};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Spinner};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::{list, tr};
@@ -32,6 +36,12 @@ use crate::{
 const ACCEPT_KEY: &str = "chooser-accept";
 const CANCEL_KEY: &str = "chooser-cancel";
 const DOWNLOAD_CANCEL_KEY: &str = "chooser-download-cancel";
+const DOWNLOAD_RING_SIZE: f32 = 20.0;
+const DOWNLOAD_RING_STROKE: f32 = 2.0;
+const DOWNLOAD_RING_RADIUS: f32 = (DOWNLOAD_RING_SIZE - 3.0) / 2.0;
+const DOWNLOAD_RING_CENTER: f32 = DOWNLOAD_RING_SIZE / 2.0;
+const DOWNLOAD_RING_TRACK_OPACITY: f32 = 0.2;
+const DOWNLOAD_RING_SEGMENTS: u16 = 48;
 const FILTER_KEY: &str = "chooser-filter";
 const READ_ONLY_KEY: &str = "chooser-read-only";
 
@@ -447,21 +457,93 @@ fn build_action_status(active: &ActiveChooser, look: &Look, tenxer: bool) -> El 
     normal
 }
 
+fn normalized_progress(fraction: f64) -> f64 {
+    if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn ring_point(angle: f32) -> [f32; 2] {
+    [
+        DOWNLOAD_RING_CENTER + DOWNLOAD_RING_RADIUS * angle.cos(),
+        DOWNLOAD_RING_CENTER + DOWNLOAD_RING_RADIUS * angle.sin(),
+    ]
+}
+
+fn download_ring_circle(color: Color) -> Shape {
+    let total = f32::from(DOWNLOAD_RING_SEGMENTS);
+    let points: Vec<[f32; 2]> = (0..DOWNLOAD_RING_SEGMENTS)
+        .map(|i| ring_point(-FRAC_PI_2 + TAU * (f32::from(i) / total)))
+        .collect();
+    Shape::new().stroke_with(points, true, DOWNLOAD_RING_STROKE, LineCap::Round, color)
+}
+
+fn download_ring_arc(fraction: f64, color: Color) -> Shape {
+    if fraction <= 0.0 {
+        return Shape::new();
+    }
+    if fraction >= 1.0 {
+        return download_ring_circle(color);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "fraction is clamped to (0.0, 1.0)"
+    )]
+    let frac = fraction as f32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "segment count is clamped to 1..=DOWNLOAD_RING_SEGMENTS"
+    )]
+    let segments =
+        ((frac * f32::from(DOWNLOAD_RING_SEGMENTS)).ceil() as u16).clamp(1, DOWNLOAD_RING_SEGMENTS);
+    let denom = f32::from(segments);
+    let sweep = TAU * frac;
+    let points: Vec<[f32; 2]> = (0..=segments)
+        .map(|i| ring_point(-FRAC_PI_2 + sweep * (f32::from(i) / denom)))
+        .collect();
+    Shape::new().stroke_with(points, false, DOWNLOAD_RING_STROKE, LineCap::Round, color)
+}
+
+fn build_download_ring(fraction: f64, value_text: Option<&str>, color: Color) -> El {
+    let fraction = normalized_progress(fraction);
+    let percent = (fraction * 1e4).round() / 1e2;
+    let mut bar = el()
+        .key("chooser-download-ring")
+        .role("progressbar")
+        .label(tr("Download progress"))
+        .range_value(percent, 0.0, 100.0)
+        .size(DOWNLOAD_RING_SIZE, DOWNLOAD_RING_SIZE)
+        .child(
+            canvas(download_ring_circle(color))
+                .key("chooser-download-ring-track")
+                .absolute(0.0, 0.0)
+                .size(DOWNLOAD_RING_SIZE, DOWNLOAD_RING_SIZE)
+                .opacity(DOWNLOAD_RING_TRACK_OPACITY)
+                .a11y_hidden(),
+        );
+    if fraction > 0.0 {
+        bar = bar.child(
+            canvas(download_ring_arc(fraction, color))
+                .key("chooser-download-ring-arc")
+                .absolute(0.0, 0.0)
+                .size(DOWNLOAD_RING_SIZE, DOWNLOAD_RING_SIZE)
+                .a11y_hidden(),
+        );
+    }
+    if let Some(val) = value_text {
+        bar = bar.a11y_value(val.to_owned());
+    }
+    bar
+}
+
 fn build_download_progress(progress: &DownloadProgress, look: &Look) -> El {
     let kit = &look.kit;
     let indicator = match progress.fraction {
-        Some(_) => {
-            let mut bar = el()
-                .key("chooser-download-ring")
-                .role("progressbar")
-                .label(tr("Download progress"))
-                .size(20.0, 20.0)
-                .center()
-                .child(Spinner::new().size(16.0).build(kit).a11y_hidden());
-            if let Some(val) = &progress.value_text {
-                bar = bar.a11y_value(val.clone());
-            }
-            bar
+        Some(fraction) => {
+            build_download_ring(fraction, progress.value_text.as_deref(), kit.c.icon_accent)
         }
         None => Spinner::new().size(16.0).build(kit),
     };
