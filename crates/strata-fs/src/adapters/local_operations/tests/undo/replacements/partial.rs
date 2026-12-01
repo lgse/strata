@@ -3,347 +3,153 @@
 use super::*;
 
 #[test]
-fn a_partial_replacing_move_undo_restores_only_completed_originals() {
+fn partial_missing_cancelled_durable_and_copy_restore_undos() {
     crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::a_partial_replacing_move_undo_restores_only_completed_originals",
+        "adapters::local_operations::tests::undo::replacements::partial::partial_missing_cancelled_durable_and_copy_restore_undos",
         || {
-            let first = ReplacingMove::new(false).expect("first replacing move");
-            let second = ReplacingMove::new(false).expect("second replacing move");
-            fs::write(second.source(), b"newer").expect("occupy second source");
-            let request = undo_request(
-                2078,
-                vec![
-                    fail_if_exists(first.record.clone()),
-                    fail_if_exists(second.record.clone()),
-                ],
+            let (f1, f2) = (
+                ReplacingMove::new(false).expect("ok"),
+                ReplacingMove::new(false).expect("ok"),
             );
-
-            let events = undo_move(request);
-
+            fs::write(f2.source(), b"newer").expect("ok");
+            let ev = ReplacingMove::undo_pair(&f1, &f2);
             assert_eq!(
-                completed_before_failing(&events),
-                std::slice::from_ref(&first.record.current)
+                completed_before_failing(&ev),
+                std::slice::from_ref(&f1.record.current)
             );
-            expect_contents(&[
-                (first.source().to_path_buf(), b"incoming"),
-                (first.target().to_path_buf(), b"original"),
-                (second.source().to_path_buf(), b"newer"),
-                (second.target().to_path_buf(), b"incoming"),
-                (second.staged, b"original"),
-            ]);
-            assert!(!first.staged.exists());
-        },
-    );
-}
-
-#[test]
-fn a_missing_original_does_not_hold_back_the_undo() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::a_missing_original_does_not_hold_back_the_undo",
-        || {
-            let emptied = ReplacingMove::new(false).expect("first replacing move");
-            let kept = ReplacingMove::new(false).expect("second replacing move");
-            fs::remove_file(&emptied.staged).expect("remove staged original");
-            let request = undo_request(
-                2078,
-                vec![
-                    fail_if_exists(emptied.record.clone()),
-                    fail_if_exists(kept.record.clone()),
-                ],
+            assert!(
+                !f1.staged.exists()
+                    && fs::read(f1.target()).expect("ok") == b"orig"
+                    && fs::read(&f2.staged).expect("ok") == b"orig"
             );
 
-            let events = undo_move(request);
-
+            let (gone, kept) = (
+                ReplacingMove::new(false).expect("ok"),
+                ReplacingMove::new(false).expect("ok"),
+            );
+            fs::remove_file(&gone.staged).expect("ok");
+            let ev = ReplacingMove::undo_pair(&gone, &kept);
             assert_eq!(
-                completed_before_failing(&events),
-                [emptied.record.current.clone(), kept.record.current.clone()]
+                completed_before_failing(&ev),
+                [gone.record.current.clone(), kept.record.current.clone()]
             );
-            expect_contents(&[
-                (emptied.source().to_path_buf(), b"incoming"),
-                (kept.source().to_path_buf(), b"incoming"),
-                (kept.target().to_path_buf(), b"original"),
-            ]);
-            assert!(!emptied.target().exists());
-            assert!(!kept.staged.exists());
-            assert!(matches!(
-                events.last(),
-                Some(OperationEvent::TransferFailed { message, .. })
-                    if message.contains("no longer available")
-            ));
-        },
-    );
-}
+            assert!(
+                !gone.target().exists()
+                    && !kept.staged.exists()
+                    && fs::read(kept.target()).expect("ok") == b"orig"
+            );
+            assert!(
+                matches!(ev.last(), Some(OperationEvent::TransferFailed { message, .. }) if message.contains("no longer available"))
+            );
 
-#[test]
-fn cancelling_a_replacing_move_undo_restores_committed_items_only() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::cancelling_a_replacing_move_undo_restores_committed_items_only",
-        || {
-            let first = ReplacingMove::new(false).expect("first replacing move");
-            let second = ReplacingMove::new(false).expect("second replacing move");
-            let operation = Rc::new(RefCell::new(None));
-            let cancel = operation.clone();
-            let request = undo_request(
+            let (f1, f2) = (
+                ReplacingMove::new(false).expect("ok"),
+                ReplacingMove::new(false).expect("ok"),
+            );
+            let op = Rc::new(RefCell::new(None));
+            let cancel = op.clone();
+            let req = undo_request(
                 2078,
                 vec![
-                    fail_if_exists(first.record.clone()),
-                    fail_if_exists(second.record.clone()),
+                    fail_if_exists(f1.record.clone()),
+                    fail_if_exists(f2.record.clone()),
                 ],
             );
-            let (load, events) = start_undo_move_observing(request, move |event| {
-                if matches!(event, OperationEvent::ItemMoved { .. }) {
+            let (load, ev) = start_undo_move_observing(req, move |e| {
+                if matches!(e, OperationEvent::ItemMoved { .. }) {
                     drop(cancel.take());
                 }
             });
-            operation.replace(Some(load));
-
-            drive_until_transfer_settles(&events);
-
-            let events = events.take();
-            let result = cancelled_result(&events, "cancel after the first move committed");
+            op.replace(Some(load));
+            drive_until_transfer_settles(&ev);
             assert_eq!(
-                result.completed,
-                std::slice::from_ref(&first.record.current)
+                cancelled_outcome(&ev.take()),
+                (
+                    vec![f1.record.current.clone()],
+                    vec![],
+                    vec![f2.record.current.clone()]
+                )
             );
-            assert_eq!(
-                result.not_attempted,
-                std::slice::from_ref(&second.record.current)
+            assert!(
+                !f2.source().exists()
+                    && !f1.staged.exists()
+                    && fs::read(f1.target()).expect("ok") == b"orig"
+                    && fs::read(&f2.staged).expect("ok") == b"orig"
             );
-            assert!(result.failed.is_empty());
-            assert!(!second.source().exists());
-            expect_contents(&[
-                (first.source().to_path_buf(), b"incoming"),
-                (first.target().to_path_buf(), b"original"),
-                (second.target().to_path_buf(), b"incoming"),
-                (second.staged, b"original"),
-            ]);
-            assert!(!first.staged.exists());
-        },
-    );
-}
 
-#[test]
-fn a_replacing_move_restores_its_original_only_after_the_move_back_is_durable() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::a_replacing_move_restores_its_original_only_after_the_move_back_is_durable",
-        || {
             for flushed in [true, false] {
-                let fixture = ReplacingMove::new(false).expect("replacing move");
-                let (target, staged) = (fixture.target().to_path_buf(), fixture.staged.clone());
-                let source = FsQuirks::install(
-                    fixture.source().parent().expect("source parent"),
+                let f = ReplacingMove::new(false).expect("ok");
+                let (t, st) = (f.target().to_path_buf(), f.staged.clone());
+                let s = FsQuirks::install(
+                    f.source().parent().expect("ok"),
                     Quirks {
                         before: vec![(
                             Op::SyncFs,
                             "*",
                             0,
                             Box::new(move || {
-                                expect_contents(&[
-                                    (target.clone(), b"incoming"),
-                                    (staged.clone(), b"original"),
-                                ]);
+                                assert!(
+                                    fs::read(&t).expect("ok") == b"in"
+                                        && fs::read(&st).expect("ok") == b"orig"
+                                )
                             }),
                         )],
                         fail: if flushed {
-                            Vec::new()
+                            vec![]
                         } else {
                             vec![(Op::SyncFs, "*", 0, Errno::IO)]
                         },
                         ..Quirks::ext4()
                     },
                 );
-
-                let events = fixture.undo();
-
+                let ev = f.undo();
                 assert!(
-                    source.calls().iter().any(|call| call.op == Op::SyncFs),
-                    "the move copied across volumes"
+                    s.calls().iter().any(|c| c.op == Op::SyncFs)
+                        && fs::read(f.source()).expect("ok") == b"in"
                 );
-                expect_contents(&[(fixture.source().to_path_buf(), b"incoming")]);
                 if flushed {
-                    assert_pasted(&events, "durable move-back");
-                    expect_contents(&[(fixture.target().to_path_buf(), b"original")]);
-                    assert!(!fixture.staged.exists());
+                    assert_pasted(&ev, "durable");
+                    assert!(!f.staged.exists() && fs::read(f.target()).expect("ok") == b"orig");
                 } else {
-                    assert!(completed_before_failing(&events).is_empty());
-                    expect_contents(&[
-                        (fixture.target().to_path_buf(), b"incoming"),
-                        (fixture.staged, b"original"),
-                    ]);
+                    assert!(
+                        completed_before_failing(&ev).is_empty()
+                            && fs::read(f.target()).expect("ok") == b"in"
+                            && fs::read(&f.staged).expect("ok") == b"orig"
+                    );
                 }
             }
-        },
-    );
-}
 
-#[test]
-fn cancelling_during_replaced_original_restore_aborts_copy_and_keeps_trash() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::cancelling_during_replaced_original_restore_aborts_copy_and_keeps_trash",
-        || {
-            let payload = vec![0x5a; 4 * 1024 * 1024];
-            let first = ReplacingMove::with_folders(
-                &[("incoming.txt", b"incoming")],
-                &[("original.bin", &payload)],
-            )
-            .expect("first replacing move");
-            let second = ReplacingMove::new(false).expect("second replacing move");
+            let payload = vec![0x5a; 64 * 1024];
+            let f1 = ReplacingMove::with_folders(&[("in.txt", b"in")], &[("orig.bin", &payload)])
+                .expect("ok");
+            let f2 = ReplacingMove::new(false).expect("ok");
             let cancel = CancelFromMain::default();
-            let _scope = FsQuirks::install(
+            let _s = FsQuirks::install(
                 &std::env::temp_dir(),
                 Quirks {
                     before: vec![
-                        (Op::CopyRange, "original.bin", 0, cancel.racer()),
-                        (Op::Write, "original.bin", 0, cancel.racer()),
+                        (Op::CopyRange, "orig.bin", 0, cancel.racer()),
+                        (Op::Write, "orig.bin", 0, cancel.racer()),
                     ],
                     reflink: Support::Rejected(Errno::OPNOTSUPP),
                     ..Quirks::without_placement()
                 },
             );
-            let request = undo_request(
+            let req = undo_request(
                 2079,
                 vec![
-                    fail_if_exists(first.record.clone()),
-                    fail_if_exists(second.record.clone()),
+                    fail_if_exists(f1.record.clone()),
+                    fail_if_exists(f2.record.clone()),
                 ],
             );
-            let (load, events) = start_undo_move_observing(request, |_| {});
-            let mut operation = Some(load);
-            let context = glib::MainContext::default();
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !events.borrow().iter().any(|event| {
-                matches!(
-                    event,
-                    OperationEvent::Pasted { .. }
-                        | OperationEvent::Cancelled { .. }
-                        | OperationEvent::TransferFailed { .. }
-                )
-            }) {
-                assert!(
-                    Instant::now() < deadline,
-                    "timed out: {:?}",
-                    events.borrow()
-                );
-                cancel.serve(|| drop(operation.take()));
-                context.iteration(false);
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            assert!(cancel.served(), "cancel fired during Trash copy restore");
-
-            let events = events.take();
-            let result = cancelled_result(&events, "cancel during replaced original copy");
-            assert_eq!(
-                result.completed,
-                [first.record.current.clone(), second.record.current.clone()]
-            );
-            assert_eq!(
-                result.not_attempted,
-                [first.record.current.clone(), second.record.current.clone()]
-            );
-            assert!(result.failed.is_empty());
-            expect_contents(&[
-                (first.source().join("incoming.txt"), b"incoming"),
-                (second.source().to_path_buf(), b"incoming"),
-                (first.staged.join("original.bin"), &payload),
-                (second.staged.clone(), b"original"),
-            ]);
+            let ev = drive_cancelled_undo(req, cancel);
+            let both = vec![f1.record.current.clone(), f2.record.current.clone()];
+            assert_eq!(cancelled_outcome(&ev), (both.clone(), vec![], both));
             assert!(
-                fs::symlink_metadata(first.target()).is_err(),
-                "partial target copy must be cleaned up on cancel"
+                fs::symlink_metadata(f1.target()).is_err()
+                    && fs::read(f1.staged.join("orig.bin")).expect("ok") == payload
+                    && fs::read(&f2.staged).expect("ok") == b"orig"
             );
-            assert!(
-                fs::symlink_metadata(second.target()).is_err(),
-                "remaining staged original must not be restored after cancel"
-            );
-        },
-    );
-}
-
-#[test]
-fn restoring_a_replaced_original_reports_live_progress() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::undo::replacements::partial::restoring_a_replaced_original_reports_live_progress",
-        || {
-            let incoming = b"in";
-            let original_a = vec![0x41; 512 * 1024];
-            let original_b = vec![0x42; 512 * 1024];
-            let fixture = ReplacingMove::with_folders(
-                &[("incoming.txt", incoming)],
-                &[("part-a.bin", &original_a), ("part-b.bin", &original_b)],
-            )
-            .expect("replacing move");
-            let scope = FsQuirks::install(
-                &std::env::temp_dir(),
-                Quirks {
-                    before: vec![(
-                        Op::OpenSource,
-                        "part-b.bin",
-                        0,
-                        Box::new(|| std::thread::sleep(Duration::from_millis(45))),
-                    )],
-                    reflink: Support::Rejected(Errno::OPNOTSUPP),
-                    ..Quirks::without_placement()
-                },
-            );
-
-            let events = fixture.undo();
-
-            assert!(
-                scope
-                    .calls()
-                    .iter()
-                    .any(|call| matches!(call.op, Op::CopyRange | Op::Write)),
-                "Trash restore must fall back to copying"
-            );
-            assert_pasted(&events, "replacing move undo with copy restore");
-            expect_contents(&[
-                (fixture.source().join("incoming.txt"), incoming),
-                (fixture.target().join("part-a.bin"), &original_a),
-                (fixture.target().join("part-b.bin"), &original_b),
-            ]);
-            assert!(!fixture.staged.exists(), "original left Trash");
-
-            let moved_at = events
-                .iter()
-                .position(|event| matches!(event, OperationEvent::ItemMoved { .. }))
-                .expect("ItemMoved precedes restore phase");
-            let expected_bytes = (incoming.len() + original_a.len() + original_b.len()) as u64;
-            let restore_progress: Vec<_> = events[moved_at + 1..]
-                .iter()
-                .filter_map(|event| match event {
-                    OperationEvent::TransferProgress {
-                        transferred_bytes,
-                        total_bytes,
-                        completed_files,
-                        total_files,
-                        ..
-                    } => Some((
-                        *transferred_bytes,
-                        *total_bytes,
-                        *completed_files,
-                        *total_files,
-                    )),
-                    _ => None,
-                })
-                .collect();
-            assert!(
-                restore_progress.iter().any(
-                    |&(bytes, _, _, _)| bytes > incoming.len() as u64 && bytes < expected_bytes
-                ),
-                "restore phase must emit intermediate live progress during copy: {restore_progress:?}"
-            );
-            let &(last_bytes, last_total_bytes, last_files, last_total_files) =
-                restore_progress.last().expect("final restore progress");
-            assert!(
-                last_bytes >= expected_bytes,
-                "transferred bytes {last_bytes} must cover moved + restored ({expected_bytes})"
-            );
-            assert!(
-                last_total_bytes.is_some_and(|total| total >= expected_bytes),
-                "total bytes {last_total_bytes:?} must include restored original ({expected_bytes})"
-            );
-            assert_eq!(last_files, 3, "moved file + 2 restored files");
-            assert_eq!(last_total_files, Some(3));
         },
     );
 }

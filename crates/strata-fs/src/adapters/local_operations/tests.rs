@@ -56,7 +56,6 @@ mod release;
 mod replacement;
 mod restore_safety;
 mod sync;
-mod trash_capabilities;
 mod undo;
 
 /// File copies running at once, and the most seen, across copy workers.
@@ -335,23 +334,6 @@ fn base_takes_noreplace(folder: &Path) -> io::Result<bool> {
         let _ = fs::remove_file(probe);
     }
     Ok(renamed)
-}
-
-fn base_takes_rename_flags(folder: &Path) -> io::Result<bool> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    if !base_takes_noreplace(folder)? {
-        return Ok(false);
-    }
-    let (one, other) = (folder.join("rename-probe"), folder.join("rename-probe-2"));
-    fs::write(&one, b"one")?;
-    fs::write(&other, b"other")?;
-    let exchanged = renameat_with(CWD, &one, CWD, &other, RenameFlags::EXCHANGE).is_ok();
-    // exfat-fuse accepts RENAME_EXCHANGE and overwrites instead of swapping.
-    let overwrote = exchanged && fs::symlink_metadata(&one).is_err();
-    for probe in [&one, &other] {
-        let _ = fs::remove_file(probe);
-    }
-    Ok(!overwrote)
 }
 
 fn hard_linked(original: &Path, link: &Path) -> io::Result<bool> {

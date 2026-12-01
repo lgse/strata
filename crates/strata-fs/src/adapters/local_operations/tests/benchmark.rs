@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Fixtures for the manual delete benchmarks declared in the parent module.
-
 use super::*;
 
 pub(super) struct Benchmark {
@@ -17,7 +15,7 @@ impl Benchmark {
             .as_nanos();
         let count = std::env::var("STRATA_DELETE_BENCH_FILES")
             .ok()
-            .and_then(|value| value.parse::<usize>().ok())
+            .and_then(|v| v.parse().ok())
             .unwrap_or(default_count);
         let root = std::env::var_os("STRATA_DELETE_BENCH_ROOT")
             .map(PathBuf::from)
@@ -29,123 +27,106 @@ impl Benchmark {
             unique,
         })
     }
-
     pub(super) fn tree(&self, label: &str) -> Result<PathBuf, Box<dyn Error>> {
         let root = self.root.join(format!("{label}-{}", self.unique));
-        create_delete_benchmark_tree(&root, self.count)?;
+        fs::create_dir(&root)?;
+        for d in 0..256usize.min(self.count.max(1)) {
+            fs::create_dir(root.join(format!("dir-{d}")))?;
+        }
+        for i in 0..self.count {
+            fs::File::create(root.join(format!("dir-{}/item-{i}", i % 256)))?;
+        }
         Ok(root)
     }
-
     pub(super) fn sync(&self) -> Result<(), Box<dyn Error>> {
-        let handle = rustix::fs::open(
+        use rustix::fs::{Mode, OFlags, open, syncfs};
+        syncfs(open(
             &self.root,
-            rustix::fs::OFlags::RDONLY
-                | rustix::fs::OFlags::DIRECTORY
-                | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        )?;
-        rustix::fs::syncfs(handle)?;
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)?;
         Ok(())
     }
-
     pub(super) fn files_per_second(&self, elapsed: Duration) -> f64 {
         self.count as f64 / elapsed.as_secs_f64().max(f64::EPSILON)
     }
 }
 
 pub(super) fn worker_counts() -> Vec<usize> {
-    let available_workers = thread::available_parallelism()
+    let avail = thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1)
         .max(1);
-    let mut worker_counts = vec![1, 2, 4, available_workers];
-    worker_counts.sort_unstable();
-    worker_counts.dedup();
-    worker_counts.retain(|workers| *workers <= available_workers);
-    worker_counts
+    let mut counts = vec![1, 2, 4, avail];
+    counts.sort_unstable();
+    counts.dedup();
+    counts.retain(|w| *w <= avail);
+    counts
 }
 
 fn parent_and_name(root: &Path) -> Result<(OwnedFd, OsString), Box<dyn Error>> {
-    let parent = open_local_parent_directory(root.parent().ok_or("benchmark root has no parent")?)?;
-    let name = root
-        .file_name()
-        .ok_or("benchmark root has no name")?
-        .to_owned();
-    Ok((parent, name))
-}
-
-fn pinned_root(root: &Path) -> Result<PinnedEntry, Box<dyn Error>> {
-    let (parent, name) = parent_and_name(root)?;
-    Ok(PinnedEntry {
-        parent: Arc::new(parent),
-        name,
-        identity: None,
-    })
+    Ok((
+        open_local_parent_directory(root.parent().ok_or("no parent")?)?,
+        root.file_name().ok_or("no name")?.to_owned(),
+    ))
 }
 
 pub(super) fn delete_sequentially(root: &Path) -> Result<Duration, Box<dyn Error>> {
     let (parent, name) = parent_and_name(root)?;
-    let started = Instant::now();
+    let t0 = Instant::now();
     glib::MainContext::default()
         .block_on(sequential_delete_local(parent, name))
         .map_err(io::Error::other)?;
-    Ok(started.elapsed())
+    Ok(t0.elapsed())
 }
 
 pub(super) fn delete_with_workers(
     root: &Path,
     workers: Option<usize>,
 ) -> Result<(usize, Duration), Box<dyn Error>> {
-    let target_root = pinned_root(root)?;
-    let detected = super::super::local_delete_worker_count(std::slice::from_ref(&target_root));
-    let workers = workers.unwrap_or(detected);
-    let started = Instant::now();
+    let (parent, name) = parent_and_name(root)?;
+    let target = PinnedEntry {
+        parent: Arc::new(parent),
+        name,
+        identity: None,
+    };
+    let detected = super::super::local_delete_worker_count(std::slice::from_ref(&target));
+    let t0 = Instant::now();
     super::super::parallel_delete_local_blocking_with_workers(
-        vec![target_root],
+        vec![target],
         Arc::new(AtomicBool::new(false)),
-        workers,
+        workers.unwrap_or(detected),
         &Default::default(),
     )
     .map_err(io::Error::other)?;
-    Ok((detected, started.elapsed()))
+    Ok((detected, t0.elapsed()))
 }
 
 pub(super) fn report(
-    benchmark: &Benchmark,
-    serial_elapsed: Duration,
-    production_workers: usize,
-    measurements: &[(usize, Duration)],
+    bench: &Benchmark,
+    serial: Duration,
+    prod_w: usize,
+    meas: &[(usize, Duration)],
 ) -> Result<(), Box<dyn Error>> {
-    let elapsed_with = |workers: usize| {
-        measurements
-            .iter()
-            .find(|measurement| measurement.0 == workers)
-            .map(|measurement| measurement.1)
-    };
-    let production_elapsed =
-        elapsed_with(production_workers).ok_or("missing production worker measurement")?;
-    let single_elapsed = elapsed_with(1).ok_or("missing single-worker measurement")?;
-
-    println!(
-        "files: {}; production workers: {production_workers}",
-        benchmark.count
-    );
+    let at = |w| meas.iter().find(|m| m.0 == w).map(|m| m.1);
+    let (prod, single) = (at(prod_w).ok_or("missing prod")?, at(1).ok_or("missing 1")?);
+    println!("files: {}; production workers: {prod_w}", bench.count);
     println!(
         "legacy sequential: {:.3}s ({:.0} files/s)",
-        serial_elapsed.as_secs_f64(),
-        benchmark.files_per_second(serial_elapsed)
+        serial.as_secs_f64(),
+        bench.files_per_second(serial)
     );
-    for (workers, elapsed) in measurements {
+    for (w, e) in meas {
         println!(
-            "workers={workers}: elapsed={:.3}s ({:.0} files/s)",
-            elapsed.as_secs_f64(),
-            benchmark.files_per_second(*elapsed)
+            "workers={w}: elapsed={:.3}s ({:.0} files/s)",
+            e.as_secs_f64(),
+            bench.files_per_second(*e)
         );
     }
     println!(
         "production parallel speedup: {:.2}x; end-to-end speedup: {:.2}x",
-        single_elapsed.as_secs_f64() / production_elapsed.as_secs_f64().max(f64::EPSILON),
-        serial_elapsed.as_secs_f64() / production_elapsed.as_secs_f64().max(f64::EPSILON)
+        single.as_secs_f64() / prod.as_secs_f64().max(f64::EPSILON),
+        serial.as_secs_f64() / prod.as_secs_f64().max(f64::EPSILON)
     );
     Ok(())
 }
@@ -154,58 +135,38 @@ fn sequential_delete_local(
     parent: OwnedFd,
     name: OsString,
 ) -> Pin<Box<dyn Future<Output = Result<(), String>>>> {
+    use super::super::{
+        LocalDeleteStep, ensure_local_delete_target_unchanged, open_local_delete_target,
+        run_local_delete_step,
+    };
+    let s = |e: io::Error| e.to_string();
     Box::pin(async move {
-        let step_parent = parent.try_clone().map_err(|error| error.to_string())?;
-        let step_name = name.clone();
-        let step = super::super::run_local_delete_step(move || {
-            super::super::open_local_delete_target(&step_parent, &step_name, None, false)
-                .map_err(|error| error.to_string())
+        let (sp, sn) = (parent.try_clone().map_err(s)?, name.clone());
+        let step = run_local_delete_step(move || {
+            open_local_delete_target(&sp, &sn, None, false).map_err(|e| e.to_string())
         })
         .await
-        .map_err(|error| error.to_string())?;
-        let super::super::LocalDeleteStep::Directory { handle, children } = step else {
+        .map_err(|e| e.to_string())?;
+        let LocalDeleteStep::Directory { handle, children } = step else {
             return Ok(());
         };
         for child in children {
-            let checked_parent = parent.try_clone().map_err(|error| error.to_string())?;
-            let checked_handle = handle.try_clone().map_err(|error| error.to_string())?;
-            let checked_name = name.clone();
-            super::super::run_local_delete_step(move || {
-                super::super::ensure_local_delete_target_unchanged(
-                    &checked_parent,
-                    &checked_name,
-                    &checked_handle,
-                )
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-            sequential_delete_local(
-                handle.try_clone().map_err(|error| error.to_string())?,
-                child,
-            )
-            .await?;
+            let (cp, ch, cn) = (
+                parent.try_clone().map_err(s)?,
+                handle.try_clone().map_err(s)?,
+                name.clone(),
+            );
+            run_local_delete_step(move || ensure_local_delete_target_unchanged(&cp, &cn, &ch))
+                .await
+                .map_err(|e| e.to_string())?;
+            sequential_delete_local(handle.try_clone().map_err(s)?, child).await?;
         }
-        super::super::run_local_delete_step(move || {
-            super::super::ensure_local_delete_target_unchanged(&parent, &name, &handle)?;
+        run_local_delete_step(move || {
+            ensure_local_delete_target_unchanged(&parent, &name, &handle)?;
             rustix::fs::unlinkat(&parent, &name, rustix::fs::AtFlags::REMOVEDIR)
-                .map_err(|error| error.to_string())
+                .map_err(|e| e.to_string())
         })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|e| e.to_string())
     })
-}
-
-fn create_delete_benchmark_tree(root: &Path, count: usize) -> io::Result<()> {
-    const DIRECTORIES: usize = 256;
-    fs::create_dir(root)?;
-    for directory in 0..DIRECTORIES.min(count.max(1)) {
-        fs::create_dir(root.join(format!("dir-{directory}")))?;
-    }
-    for index in 0..count {
-        fs::File::create(
-            root.join(format!("dir-{}", index % DIRECTORIES))
-                .join(format!("item-{index}")),
-        )?;
-    }
-    Ok(())
 }
