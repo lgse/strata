@@ -78,10 +78,7 @@ impl Part for Columns {
             reveal: |app, at, tx| app.columns.reveal_row(at, tx),
         },
         editing: Editing {
-            begin: |app, at, name, tx| {
-                app.columns
-                    .begin_rename(&mut app.rename.state, (at, name), tx)
-            },
+            begin: |app, start, tx| app.columns.begin_rename(&mut app.rename.state, start, tx),
             tick: |app| app.columns.tick_rename(&mut app.rename.state),
             hold: Some(|app, editing| app.columns.hold_mirror(editing)),
             follow_now: Some(|app| app.columns.mirror_now(&app.browser)),

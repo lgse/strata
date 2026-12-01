@@ -147,7 +147,7 @@ pub(crate) fn idle_view<S>(
             reveal: |_, _, _| {},
         },
         editing: Editing {
-            begin: |_, _, _, _| None,
+            begin: |_, _, _| None,
             tick: |_| Polled::default(),
             hold: None,
             follow_now: None,
