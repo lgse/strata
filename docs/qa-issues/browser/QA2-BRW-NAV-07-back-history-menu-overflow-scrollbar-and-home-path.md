@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-07
 title: "Back-history menu ignores 400 px max-height cap, overlaps footer bar, draws scrollbar through `BACK TO` header, and shows `~/` for Home"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -67,3 +67,10 @@ The Back-history menu in List and Icons view exhibits three parity/visual bugs t
 2. In `crates/strata-components/src/context_menu/view.rs:248-322`, render `header_entries` (title + divider) above `scroll_body` inside `frame` so the header stays pinned and the scrollbar starts strictly below the header divider.
 3. In `crates/strata-app/src/pane_header/history.rs:40-45`, return `"~".to_owned()` when `rest.as_os_str().is_empty()` (matching `strata-desktop`'s `abbreviate_home`).
 4. Add unit/layout tests covering: (a) 20-item back-history menu height `<= 400 px` (plus header), (b) scrollbar top Y below header divider, and (c) `abbreviate(home, home) == "~"`.
+
+## Resolution
+
+- Added `ContextMenu::max_height(f32)` in `crates/strata-components/src/context_menu/` to cap the top-level menu height (while still allowing `anchored_fit` to clamp further in shorter windows) and passed `MAX_HEIGHT = 400.0` for the back-history menu in `crates/strata-app/src/pane_header/`.
+- Moved `ContextMenu` header lines and the header divider out of the scrollable row list into a pinned non-scrolling header block above the scroll viewport, keeping the `BACK TO` header stationary on scroll and starting the scrollbar strictly below the header divider.
+- Updated `pane_header::history::abbreviate` to return `"~"` when `path.strip_prefix(home)` yields an empty relative path instead of `"~/"`.
+- Added behavioral regression tests in `crates/strata-components/src/context_menu/tests.rs`, `crates/strata-app/src/pane_header/history/tests.rs`, and `crates/strata-app/src/pane_header/tests.rs`.

@@ -33,6 +33,8 @@ struct Host {
     own_paste: Option<Vec<String>>,
     /// Optional minimum width floor passed to `ContextMenu::min_width`.
     menu_min_width: Option<f32>,
+    /// Optional height cap passed to `ContextMenu::max_height`.
+    menu_max_height: Option<f32>,
 }
 
 impl Host {
@@ -53,6 +55,7 @@ impl Host {
             read_only: false,
             own_paste: None,
             menu_min_width: None,
+            menu_max_height: None,
         }
     }
 }
@@ -68,6 +71,9 @@ fn menu(s: &Host) -> ContextMenu<Host> {
         .on_dismiss(|s: &mut Host, _| s.dismissed += 1);
     if let Some(min_w) = s.menu_min_width {
         m = m.min_width(min_w);
+    }
+    if let Some(max_h) = s.menu_max_height {
+        m = m.max_height(max_h);
     }
     m
 }
@@ -1917,6 +1923,13 @@ fn live_in(rt: &Runtime<Host>, key: &str, ancestor: &str) -> Option<ElementInfo>
         .find(|e| !e.exiting && e.key.as_deref() == Some(key) && e.path.contains(ancestor))
 }
 
+fn content_height(rt: &Runtime<Host>, prefix: &str) -> f32 {
+    let menu_key = format!("{prefix}-menu");
+    let header_h = live_in(rt, &format!("{prefix}-header"), &menu_key).map_or(0.0, |h| h.rect[3]);
+    let rows = live_in(rt, "rows", &menu_key).expect("menu rows");
+    header_h + rows.rect[3]
+}
+
 #[test]
 fn tall_menu_slides_vertically_whole_inside_window_without_scrolling() {
     const WIN_W: f32 = 1200.0;
@@ -1927,7 +1940,7 @@ fn tall_menu_slides_vertically_whole_inside_window_without_scrolling() {
     rt.update(|s, _| s.menu_min_width = Some(310.0));
     step(&mut rt);
 
-    // Tall ~686 px menu fits inside 760 - 16 = 744 px, but fits neither below nor above
+    // Tall ~678 px menu fits inside 760 - 16 = 744 px, but fits neither below nor above
     // at y = 111, 371, or 579: it must slide vertically and show whole with zero scrolling.
     for at in [
         Point::new(700.0, 111.0),
@@ -1936,19 +1949,17 @@ fn tall_menu_slides_vertically_whole_inside_window_without_scrolling() {
     ] {
         open_at(&mut rt, at, tall_model());
         let menu = live(&rt, "m-menu").expect("menu surface");
-        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let full_h = content_height(&rt, "m");
         let bar = live(&rt, "m-scrollbar").expect("scrollbar");
 
         assert!(
-            rows.rect[3] > 640.0 && rows.rect[3] <= WIN_H - 2.0 * MARGIN,
-            "fixture height should be in the 641..=744 range, got {}",
-            rows.rect[3]
+            full_h > 640.0 && full_h <= WIN_H - 2.0 * MARGIN,
+            "fixture height should be in the 641..=744 range, got {full_h}"
         );
         assert!(
-            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
-            "at {at:?}: menu must show whole (menu_h={} vs rows_h={})",
+            (menu.rect[3] - full_h).abs() < 0.5,
+            "at {at:?}: menu must show whole (menu_h={} vs content_h={full_h})",
             menu.rect[3],
-            rows.rect[3]
         );
         assert!(
             menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
@@ -2006,7 +2017,7 @@ fn menu_near_right_edge_and_narrow_window_slides_horizontally_without_crushing_w
 
         open_at(&mut rt, at, tall_model());
         let menu = live(&rt, "m-menu").expect("menu surface");
-        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let full_h = content_height(&rt, "m");
         let bar = live(&rt, "m-scrollbar").expect("scrollbar");
 
         assert!(
@@ -2020,10 +2031,9 @@ fn menu_near_right_edge_and_narrow_window_slides_horizontally_without_crushing_w
             menu.rect
         );
         assert!(
-            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
-            "in {win_w}x{win_h} at {at:?}: menu must show whole vertically ({} vs {})",
+            (menu.rect[3] - full_h).abs() < 0.5,
+            "in {win_w}x{win_h} at {at:?}: menu must show whole vertically ({} vs {full_h})",
             menu.rect[3],
-            rows.rect[3]
         );
         assert!(
             menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= win_h - MARGIN + 0.5,
@@ -2147,7 +2157,7 @@ fn fractional_scale_right_edge_menu_does_not_double_flip_left() {
 
         open_at(&mut rt, Point::new(at_x, 371.0), tall_model());
         let menu = live(&rt, "m-menu").expect("menu surface");
-        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows");
+        let full_h = content_height(&rt, "m");
         let bar = live(&rt, "m-scrollbar").expect("scrollbar");
 
         let expected_right_anchor_min_x = win_w - MARGIN - MIN_W - 2.0;
@@ -2168,10 +2178,9 @@ fn fractional_scale_right_edge_menu_does_not_double_flip_left() {
             menu.rect
         );
         assert!(
-            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
-            "scale {scale}: menu must show whole vertically ({} vs {})",
+            (menu.rect[3] - full_h).abs() < 0.5,
+            "scale {scale}: menu must show whole vertically ({} vs {full_h})",
             menu.rect[3],
-            rows.rect[3]
         );
         assert!(
             menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
@@ -2205,17 +2214,16 @@ fn extreme_corner_and_retargeted_opens_land_on_first_frame() {
         rt.frame(1.0 / 60.0);
 
         let menu = live(&rt, "m-menu").expect("menu surface on frame 1");
-        let rows = live_in(&rt, "rows", "m-menu").expect("menu rows on frame 1");
+        let full_h = content_height(&rt, "m");
         assert!(
             menu.rect[2] >= MIN_W - 0.5,
             "at {at:?} frame 1: full width preserved, got {:?}",
             menu.rect
         );
         assert!(
-            (menu.rect[3] - rows.rect[3]).abs() < 0.5,
-            "at {at:?} frame 1: full height shown ({} vs {})",
+            (menu.rect[3] - full_h).abs() < 0.5,
+            "at {at:?} frame 1: full height shown ({} vs {full_h})",
             menu.rect[3],
-            rows.rect[3]
         );
         assert!(
             menu.rect[0] >= MARGIN && menu.rect[0] + menu.rect[2] <= WIN_W - MARGIN + 0.5,
@@ -3125,4 +3133,122 @@ fn before_keys_intercepts_custom_navigation_and_dismiss_while_preserving_menu_ke
     assert!(!rt.state.menu.is_open());
     assert_eq!(rt.state.dismissed, 1);
     assert_eq!(focused_key(&rt).as_deref(), Some("opener"));
+}
+
+fn back_history_fixture(count: usize) -> MenuModel {
+    let items = (0..count).map(|i| {
+        Item::new(format!("back-{i}"), format!("dir-{i:02}"))
+            .description(format!("~/workspace/dir-{i:02}"))
+    });
+    MenuModel::new()
+        .header_line("BACK TO")
+        .section(Section::new(items))
+}
+
+fn assert_header_pinned_above_scrollbar(rt: &Runtime<Host>) {
+    let sep = live(rt, "m-sep-header").expect("header divider");
+    let scroll = live(rt, "m-scroll").expect("scroll viewport");
+    let bar = live(rt, "m-scrollbar").expect("scrollbar");
+    let sep_bottom = sep.rect[1] + sep.rect[3];
+    assert!(
+        bar.opacity > 0.5,
+        "overflowing menu shows scrollbar: opacity={}",
+        bar.opacity
+    );
+    assert!(
+        scroll.rect[1] >= sep_bottom - 0.5,
+        "scroll viewport top ({}) must start below header divider bottom ({sep_bottom})",
+        scroll.rect[1]
+    );
+    assert!(
+        bar.rect[1] >= sep_bottom - 0.5,
+        "scrollbar top ({}) must start below header divider bottom ({sep_bottom})",
+        bar.rect[1]
+    );
+}
+
+#[test]
+fn max_height_caps_menu_pins_header_above_scrollbar_and_shrinks_short_lists() {
+    const CAP: f32 = 400.0;
+    let mut rt = runtime_sized(1200.0, 760.0);
+    rt.update(|s, _| s.menu_max_height = Some(CAP));
+    step(&mut rt);
+
+    open_at(&mut rt, Point::new(207.0, 66.0), back_history_fixture(20));
+    let menu = live(&rt, "m-menu").expect("capped menu");
+    let header_before = live(&rt, "m-header").expect("pinned header").rect;
+    assert!(
+        menu.rect[3] <= CAP + 0.5 && menu.rect[3] >= CAP - 1.0,
+        "20-item menu should clamp to {CAP} px cap, got {}",
+        menu.rect[3]
+    );
+    assert_header_pinned_above_scrollbar(&rt);
+
+    // Pressing on the pinned header keeps the menu open instead of dismissing it.
+    tap(&mut rt, "m-header-0");
+    assert!(rt.state.menu.is_open(), "header press keeps menu open");
+
+    // End scrolls down to the last entry while the pinned header stays stationary.
+    key(&mut rt, Key::End);
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-back-19"));
+    assert!(
+        scroll_y(&rt, "m-scroll") > 10.0,
+        "End scrolls overflowing list: scroll_y={}",
+        scroll_y(&rt, "m-scroll")
+    );
+    let header_after = live(&rt, "m-header").expect("header after scroll").rect;
+    assert!(
+        (header_after[1] - header_before[1]).abs() < 0.5,
+        "header Y must stay pinned on scroll ({} vs {})",
+        header_before[1],
+        header_after[1]
+    );
+    key(&mut rt, Key::Enter);
+    assert!(!rt.state.menu.is_open());
+    assert_eq!(rt.state.heard, ["back-19 Some(4)"]);
+
+    // Short list shrinks to content height rather than forcing 400 px of empty space.
+    open_at(&mut rt, Point::new(207.0, 66.0), back_history_fixture(3));
+    let short_menu = live(&rt, "m-menu").expect("short menu");
+    let short_bar = live(&rt, "m-scrollbar").expect("short scrollbar");
+    let expected_h = content_height(&rt, "m");
+    assert!(
+        expected_h < 250.0 && (short_menu.rect[3] - expected_h).abs() < 0.5,
+        "short list shrinks to content ({} vs {expected_h})",
+        short_menu.rect[3]
+    );
+    assert_eq!(
+        short_bar.opacity, 0.0,
+        "short list hides scrollbar under max_height"
+    );
+}
+
+#[test]
+fn max_height_still_clamps_to_short_window_margins_and_reaches_last_item() {
+    const WIN_H: f32 = 280.0;
+    const MARGIN: f32 = 8.0;
+
+    let mut rt = runtime_sized(1200.0, WIN_H);
+    rt.update(|s, _| s.menu_max_height = Some(400.0));
+    step(&mut rt);
+
+    open_at(&mut rt, Point::new(207.0, 66.0), back_history_fixture(20));
+    let menu = live(&rt, "m-menu").expect("window-clamped menu");
+    assert!(
+        menu.rect[3] <= WIN_H - 2.0 * MARGIN + 0.5,
+        "short window clamps below 400 px cap: height={}",
+        menu.rect[3]
+    );
+    assert!(
+        menu.rect[1] >= MARGIN && menu.rect[1] + menu.rect[3] <= WIN_H - MARGIN + 0.5,
+        "menu must stay within vertical window margins: rect={:?}",
+        menu.rect
+    );
+    assert_header_pinned_above_scrollbar(&rt);
+
+    key(&mut rt, Key::End);
+    assert_eq!(focused(&rt).as_deref(), Some("m-item-back-19"));
+    key(&mut rt, Key::Enter);
+    assert!(!rt.state.menu.is_open());
+    assert_eq!(rt.state.heard, ["back-19 Some(4)"]);
 }

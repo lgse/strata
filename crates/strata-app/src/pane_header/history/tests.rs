@@ -25,6 +25,7 @@ fn each_entry_is_named_described_and_knows_how_far_back_it_is() {
     let back = [
         Location::local("/home/ada/Documents"),
         Location::local("/home/ada"),
+        Location::local("/home/ada2"),
         Location::local("/srv/media"),
     ];
     assert_eq!(
@@ -35,8 +36,9 @@ fn each_entry_is_named_described_and_knows_how_far_back_it_is() {
                 Some("~/Documents".to_owned()),
                 Some(0)
             ),
-            ("~".to_owned(), Some("~/".to_owned()), Some(1)),
-            ("media".to_owned(), Some("/srv/media".to_owned()), Some(2)),
+            ("~".to_owned(), Some("~".to_owned()), Some(1)),
+            ("ada2".to_owned(), Some("/home/ada2".to_owned()), Some(2)),
+            ("media".to_owned(), Some("/srv/media".to_owned()), Some(3)),
         ]
     );
 }
