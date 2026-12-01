@@ -4,82 +4,37 @@ use std::time::Duration;
 
 use crate::support::{Display, Proc, Session, example};
 
-const PERIOD_MS: u32 = 16;
-const SHOWN: Duration = Duration::from_secs(2);
-const COVERED: Duration = Duration::from_secs(3);
-
-/// How late each run in `during` was, in milliseconds.
-fn lateness(app: &Proc, during: Duration) -> Vec<f64> {
+fn count_runs(app: &Proc, during: Duration) -> usize {
     let from = app.line_count();
     std::thread::sleep(during);
     app.lines()[from..]
         .iter()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|v| v["late_ms"].as_f64())
-        .collect()
-}
-
-fn summary(late: &[f64]) -> String {
-    let mut sorted = late.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    match sorted.as_slice() {
-        [] => "no runs".to_owned(),
-        [.., max] => format!(
-            "{} runs, median {:.1} ms, max {:.1} ms",
-            sorted.len(),
-            sorted[sorted.len() / 2],
-            max
-        ),
-    }
-}
-
-/// Runs the probe in `mode` shown, then under a full-screen cover.
-fn shown_then_covered(mode: &str) -> (Vec<f64>, Vec<f64>) {
-    let s = Session::start();
-    let mut command = s.command(example("wake-probe"), Display::Wayland);
-    command.arg(mode).arg(PERIOD_MS.to_string());
-    let app = s.spawn("wake-probe", command);
-    s.wait_window(app.pid());
-    app.wait_json("a first run", |v| v["ev"] == "ran");
-    let shown = lateness(&app, SHOWN);
-    let cover = s.peer(Display::Wayland);
-    cover.map("cover");
-    let covering = s.wait_window(cover.pid());
-    s.sway_command(&format!("[con_id={}] fullscreen enable", covering.id));
-    s.wait_window_where("the cover in front", |w| w.id == covering.id && w.focused);
-    // Let the frame in flight when the cover arrived finish.
-    std::thread::sleep(Duration::from_millis(300));
-    let covered = lateness(&app, COVERED);
-    eprintln!(
-        "{mode} every {PERIOD_MS} ms: shown {}; covered {}",
-        summary(&shown),
-        summary(&covered)
-    );
-    (shown, covered)
-}
-
-/// Half of the runs a period allows, so a loaded machine passes and a stalled loop does not.
-fn runs_expected(during: Duration) -> usize {
-    (during.as_millis() / u128::from(PERIOD_MS) / 2) as usize
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["late_ms"].is_f64())
+        .count()
 }
 
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
 fn an_update_reaches_runes_loop_while_the_window_is_covered() {
+    let (shown_d, cov_d) = (Duration::from_secs(2), Duration::from_secs(3));
     for mode in ["waker", "timer", "update"] {
-        let (shown, covered) = shown_then_covered(mode);
-
-        assert!(
-            shown.len() >= runs_expected(SHOWN),
-            "{mode}, shown: {}",
-            summary(&shown)
-        );
+        let s = Session::start();
+        let mut cmd = s.command(example("wake-probe"), Display::Wayland);
+        cmd.args([mode, "16"]);
+        let app = s.spawn("wake-probe", cmd);
+        s.wait_window(app.pid());
+        app.wait_json("ran", |v| v["ev"] == "ran");
+        assert!(count_runs(&app, shown_d) >= 62, "{mode} shown");
+        let cover = s.peer(Display::Wayland);
+        cover.map("cover");
+        let cw = s.wait_window(cover.pid());
+        s.sway_command(&format!("[con_id={}] fullscreen enable", cw.id));
+        s.wait_window_where("cover", |w| w.id == cw.id && w.focused);
+        std::thread::sleep(Duration::from_millis(300));
+        let covered = count_runs(&app, cov_d);
         if mode == "update" {
-            assert!(
-                covered.len() >= runs_expected(COVERED),
-                "{mode}, covered: {}",
-                summary(&covered)
-            );
+            assert!(covered >= 93, "{mode} covered: {covered}");
         }
     }
 }

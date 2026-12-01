@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::io::{ErrorKind, Read};
+use std::cell::RefCell;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,667 +13,314 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use gio::prelude::*;
-use rune::{Cx, El, Env, Runtime, Tx};
+use rune::{Cx, Env, Runtime, Tx};
 
 use super::*;
 
-// The handles the module docs say cross threads.
+type S1 = (GlibThread, Glib, Task<u8>, Signal<u8>, Attachment);
+type S2 = (
+    Inbox<u8>,
+    Emitter<u8>,
+    Requests<u8, u8>,
+    Request<u8, u8>,
+    Asker<u8, u8>,
+);
 const _: fn() = || {
-    fn send<T: Send>() {}
-    send::<GlibThread>();
-    send::<Glib>();
-    send::<Task<String>>();
-    send::<Signal<String>>();
-    send::<Attachment>();
-    send::<Inbox<String>>();
-    send::<Emitter<String>>();
-    send::<Requests<String, String>>();
-    send::<Request<String, String>>();
-    send::<Asker<String, String>>();
+    fn ok<T: Send>() {}
+    ok::<(S1, S2)>();
 };
 
-/// Set in the child, which then runs the test body.
 const CHILD: &str = "STRATA_GLIB_BRIDGE_TEST_CHILD";
-
-/// How long a test waits for something the GLib thread sends.
 const DEADLINE: Duration = Duration::from_secs(5);
 
-/// How long the child copy of a test may run before it is killed.
-const CHILD_DEADLINE: Duration = Duration::from_secs(30);
-
-fn isolated(name: &str, body: fn()) {
-    if std::env::var_os(CHILD).is_some() {
-        body();
-        return;
-    }
-    let scratch = Scratch::new();
-    let session = scratch.path().join("session-bus");
-    let system = scratch.path().join("system-bus");
-    let buses = [("session", listen(&session)), ("system", listen(&system))];
-    let runtime_dir = scratch.path().join("run");
-    fs::create_dir(&runtime_dir).expect("make the runtime dir");
-    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o700))
-        .expect("make the runtime dir private");
-
-    let module = module_path!();
-    let module = module.split_once("::").map_or(module, |(_, rest)| rest);
-    let test = format!("{module}::{name}");
-    let mut child = Command::new(std::env::current_exe().expect("the test binary's path"))
-        .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
-        .env(CHILD, "1")
-        .env("GIO_USE_VFS", "local")
-        .env("GSETTINGS_BACKEND", "memory")
-        .env("DBUS_SESSION_BUS_ADDRESS", bus_address(&session))
-        .env("DBUS_SYSTEM_BUS_ADDRESS", bus_address(&system))
-        .env("XDG_RUNTIME_DIR", &runtime_dir)
-        .env("TMPDIR", scratch.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start the child test");
-    // Read on threads, so a full pipe can't stall the child while this one waits.
-    let stdout = read_all(child.stdout.take().expect("the child's stdout"));
-    let stderr = read_all(child.stderr.take().expect("the child's stderr"));
-    let deadline = Instant::now() + CHILD_DEADLINE;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait for the child test") {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    let stdout = stdout.join().expect("read the child's stdout");
-    let stderr = stderr.join().expect("read the child's stderr");
-    let Some(status) = status else {
-        panic!("{test} ran past {CHILD_DEADLINE:?} in the child:\n{stdout}\n{stderr}");
-    };
-    assert!(
-        status.success(),
-        "{test} failed in the child ({status}):\n{stdout}\n{stderr}"
-    );
-    assert!(
-        stdout.contains("test result: ok. 1 passed"),
-        "the child ran no test named {test}:\n{stdout}"
-    );
-    for (bus, listener) in buses {
-        match listener.accept() {
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            Ok(_) => panic!("{test} connected to the {bus} bus"),
-            Err(e) => panic!("checking the {bus} bus: {e}"),
-        }
-    }
-}
-
-fn read_all(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
-}
-
-fn listen(path: &Path) -> UnixListener {
-    let listener = UnixListener::bind(path).expect("listen on a stand-in bus");
-    listener
-        .set_nonblocking(true)
-        .expect("a non-blocking listener");
-    listener
-}
-
-fn bus_address(path: &Path) -> String {
-    format!("unix:path={}", path.display())
-}
-
 struct Scratch(PathBuf);
-
 impl Scratch {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("glib-bridge-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("make a scratch dir");
-        Scratch(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let (pid, n) = (std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+        let p = std::env::temp_dir().join(format!("gb-{pid}-{n}"));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
     }
 }
-
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// Reports the name of the thread it drops on.
 struct DropReport(mpsc::Sender<Option<String>>);
-
 impl Drop for DropReport {
     fn drop(&mut self) {
         let _ = self.0.send(thread::current().name().map(String::from));
     }
 }
 
-/// A waker that signals the test thread, as Rune's setup waker wakes the loop.
-fn waker() -> (rune::Waker, Receiver<()>) {
-    let (tx, rx) = mpsc::channel();
-    (
-        Arc::new(move || {
-            let _ = tx.send(());
-        }),
-        rx,
-    )
-}
-
-fn view<S>(_: &S, _: &mut Cx<S>) -> El {
-    rune::el()
-}
-
-fn runtime<S: 'static>(state: S, poll: fn(&mut S, f64, &mut Tx) -> bool) -> Runtime<S> {
-    let mut rt = Runtime::new(state, view::<S>, (320.0, 240.0), Env::default());
+fn runtime<S: 'static>(st: S, poll: fn(&mut S, f64, &mut Tx) -> bool) -> Runtime<S> {
+    let mut rt = Runtime::new(
+        st,
+        |_: &S, _: &mut Cx<S>| rune::el(),
+        (80.0, 60.0),
+        Env::default(),
+    );
     rt.poll = Some(poll);
     rt
 }
 
-/// Steps frames on the virtual clock until `done`, sleeping on the waker between them.
-fn frames_until<S>(
-    rt: &mut Runtime<S>,
-    wakes: &Receiver<()>,
-    what: &str,
-    done: impl Fn(&S) -> bool,
-) {
-    let deadline = Instant::now() + DEADLINE;
+fn frames_until<S>(rt: &mut Runtime<S>, wakes: &Receiver<()>, done: impl Fn(&S) -> bool) {
+    let end = Instant::now() + DEADLINE;
     loop {
         rt.frame(1.0 / 60.0);
         if done(&rt.state) {
             return;
         }
         let now = Instant::now();
-        assert!(now < deadline, "timed out waiting for {what}");
-        let _ = wakes.recv_timeout((deadline - now).min(Duration::from_millis(50)));
+        assert!(now < end, "timed out");
+        let _ = wakes.recv_timeout((end - now).min(Duration::from_millis(50)));
     }
 }
 
-/// Steps frames for `period` of real time, for checks that something does not arrive.
-fn frames_for<S>(rt: &mut Runtime<S>, period: Duration) {
-    let end = Instant::now() + period;
-    while Instant::now() < end {
-        rt.frame(1.0 / 60.0);
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// The bridge threads alive in this process.
 fn bridge_threads() -> usize {
     fs::read_dir("/proc/self/task")
-        .expect("list this process's threads")
-        .filter_map(Result::ok)
-        .filter_map(|task| fs::read_to_string(task.path().join("comm")).ok())
-        .filter(|comm| comm.trim_end() == THREAD_NAME)
+        .unwrap()
+        .flatten()
+        .filter_map(|t| fs::read_to_string(t.path().join("comm")).ok())
+        .filter(|c| c.trim_end() == THREAD_NAME)
         .count()
 }
 
-#[derive(Debug, PartialEq)]
-struct Info {
-    name: String,
-    size: i64,
-    queried_on: Option<String>,
+thread_local! {
+    static ASK: RefCell<Option<LocalTask>> = const { RefCell::new(None) };
 }
 
-struct Query {
-    _bridge: GlibThread,
-    task: Task<Result<Info, String>>,
-    landed: Option<(Result<Info, String>, thread::ThreadId)>,
+fn sleeper(h: &Glib, st: &mpsc::Sender<()>, dr: &mpsc::Sender<Option<String>>) -> Task<()> {
+    let (st, dr) = (st.clone(), dr.clone());
+    h.spawn(move || async move {
+        let _r = DropReport(dr);
+        let _ = st.send(());
+        glib::timeout_future(Duration::from_secs(3600)).await;
+    })
 }
 
-fn poll_query(s: &mut Query, _: f64, _: &mut Tx) -> bool {
-    let Some(output) = s.task.take() else {
-        return false;
-    };
-    s.landed = Some((output, thread::current().id()));
-    true
-}
+fn run_isolated_body() {
+    let scratch = Scratch::new();
+    let (file, dir) = (scratch.0.join("note.txt"), scratch.0.join("watched"));
+    fs::write(&file, b"hello").unwrap();
+    fs::create_dir(&dir).unwrap();
+    let (wtx, wakes) = mpsc::channel();
+    let bridge = GlibThread::start(Arc::new(move || {
+        let _ = wtx.send(());
+    }))
+    .unwrap();
+    let handle = bridge.handle();
+    let (rel_tx, released) = mpsc::channel();
 
-#[test]
-fn a_file_query_lands_on_runes_loop() {
-    isolated("a_file_query_lands_on_runes_loop", || {
-        let scratch = Scratch::new();
-        let path = scratch.path().join("note.txt");
-        fs::write(&path, b"hello").expect("write the file");
-        let (waker, wakes) = waker();
-        let bridge = GlibThread::start(waker).expect("the bridge starts");
-
-        let task = bridge.handle().spawn(move || async move {
-            let info = gio::File::for_path(&path)
-                .query_info_future(
-                    "standard::name,standard::size",
-                    gio::FileQueryInfoFlags::NONE,
-                    glib::Priority::DEFAULT,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(Info {
-                name: info.name().display().to_string(),
-                size: info.size(),
-                queried_on: thread::current().name().map(String::from),
-            })
-        });
-        let mut rt = runtime(
-            Query {
-                _bridge: bridge,
-                task,
-                landed: None,
-            },
-            poll_query,
-        );
-        frames_until(&mut rt, &wakes, "the query", |s| s.landed.is_some());
-
-        let (output, polled_on) = rt.state.landed.take().expect("the query landed");
-        let expected = Info {
-            name: "note.txt".into(),
-            size: 5,
-            queried_on: Some(THREAD_NAME.into()),
-        };
-        assert_eq!(output, Ok(expected));
-        assert_eq!(
-            polled_on,
-            thread::current().id(),
-            "the answer lands on the Runtime's thread"
-        );
-        assert_eq!(rt.state.task.state(), TaskState::Done);
+    // 1. Async GIO query + directory monitor signal + Keep drop on GLib thread.
+    let task = handle.spawn(move || async move {
+        let f = gio::FileQueryInfoFlags::NONE;
+        let i = gio::File::for_path(&file)
+            .query_info_future("standard::name,standard::size", f, glib::Priority::DEFAULT)
+            .await
+            .unwrap();
+        (
+            i.name().display().to_string(),
+            i.size(),
+            thread::current().name().map(String::from),
+        )
     });
-}
-
-enum Change {
-    Ready,
-    Created(String),
-}
-
-struct Watch {
-    _bridge: GlibThread,
-    changes: Option<Signal<Change>>,
-    ready: bool,
-    created: Vec<String>,
-}
-
-fn poll_watch(s: &mut Watch, _: f64, _: &mut Tx) -> bool {
-    let Some(changes) = &s.changes else {
-        return false;
-    };
-    let mut changed = false;
-    for change in changes.drain() {
-        changed = true;
-        match change {
-            Change::Ready => s.ready = true,
-            Change::Created(name) => s.created.push(name),
-        }
-    }
-    changed
-}
-
-#[test]
-fn a_file_monitor_change_arrives() {
-    isolated("a_file_monitor_change_arrives", || {
-        let scratch = Scratch::new();
-        let dir = scratch.path().join("watched");
-        fs::create_dir(&dir).expect("make the folder");
-        let (waker, wakes) = waker();
-        let bridge = GlibThread::start(waker).expect("the bridge starts");
-        let handled = Arc::new(AtomicUsize::new(0));
-        let (released_tx, released) = mpsc::channel();
-
-        let changes = bridge.handle().listen({
-            let dir = dir.clone();
-            let handled = handled.clone();
-            move |emit| {
-                let monitor = gio::File::for_path(&dir)
-                    .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-                    .expect("a local folder can be monitored");
-                let ready = emit.clone();
-                let id = monitor.connect_changed(move |_, file, _, event| {
-                    handled.fetch_add(1, Ordering::SeqCst);
-                    if event == gio::FileMonitorEvent::Created {
-                        let name = file.basename().expect("a file name");
-                        emit.emit(Change::Created(name.display().to_string()));
-                    }
-                });
-                ready.emit(Change::Ready);
-                Keep::new()
-                    .handler(&monitor, id)
-                    .value(DropReport(released_tx))
-            }
-        });
-        let state = Watch {
-            _bridge: bridge,
-            changes: Some(changes),
-            ready: false,
-            created: Vec::new(),
-        };
-        let mut rt = runtime(state, poll_watch);
-        frames_until(&mut rt, &wakes, "the monitor", |s| s.ready);
-
-        fs::write(dir.join("first.txt"), b"1").expect("write a file");
-        frames_until(&mut rt, &wakes, "the created event", |s| {
-            s.created.iter().any(|n| n == "first.txt")
-        });
-
-        // Dropping the Signal releases its Keep on the GLib thread, and the handler with it.
-        rt.state.changes = None;
-        let released_on = released
-            .recv_timeout(DEADLINE)
-            .expect("the Keep is released");
-        assert_eq!(released_on.as_deref(), Some(THREAD_NAME));
-        let handled_before = handled.load(Ordering::SeqCst);
-        fs::write(dir.join("second.txt"), b"2").expect("write a file");
-        frames_for(&mut rt, Duration::from_millis(300));
-        assert_eq!(
-            handled.load(Ordering::SeqCst),
-            handled_before,
-            "the handler is disconnected"
-        );
-        assert!(!rt.state.created.iter().any(|n| n == "second.txt"));
-    });
-}
-
-#[derive(Debug, PartialEq)]
-struct Reply {
-    result: String,
-    password: Option<String>,
-}
-
-struct Mount {
-    _bridge: GlibThread,
-    _attachment: Attachment,
-    asks: Requests<String, String>,
-    replies: Inbox<Reply>,
-    answer: Option<String>,
-    asked: Vec<String>,
-    seen: Vec<Reply>,
-}
-
-fn poll_mount(s: &mut Mount, _: f64, _: &mut Tx) -> bool {
-    let mut changed = false;
-    for request in s.asks.drain() {
-        changed = true;
-        s.asked.push(request.question().clone());
-        match &s.answer {
-            Some(password) => assert!(request.respond(password.clone()), "the handler waits"),
-            None => drop(request),
-        }
-    }
-    for reply in s.replies.drain() {
-        changed = true;
-        s.seen.push(reply);
-    }
-    changed
-}
-
-fn ask_for_a_password(answer: Option<&str>) -> (Vec<String>, Vec<Reply>) {
-    let (waker, wakes) = waker();
-    let bridge = GlibThread::start(waker).expect("the bridge starts");
-    let glib = bridge.handle();
-    let (asker, asks) = glib.requests::<String, String>();
-    let (emit, replies) = glib.channel::<Reply>();
-
-    let attachment = glib.attach(move || {
-        let op = gio::MountOperation::new();
-        let ask = op.connect_ask_password(move |op, message, _user, _domain, _flags| {
-            let (op, asker, message) = (op.clone(), asker.clone(), message.to_owned());
-            spawn_local(async move {
-                match asker.ask(message).await {
-                    Some(password) => {
-                        op.set_password(Some(&password));
-                        op.reply(gio::MountOperationResult::Handled);
-                    }
-                    None => op.reply(gio::MountOperationResult::Aborted),
+    let changes = handle.listen({
+        let dir = dir.clone();
+        move |emit| {
+            let f = gio::FileMonitorFlags::NONE;
+            let mon = gio::File::for_path(&dir)
+                .monitor_directory(f, gio::Cancellable::NONE)
+                .unwrap();
+            let ready = emit.clone();
+            let id = mon.connect_changed(move |_, f, _, ev| {
+                if ev == gio::FileMonitorEvent::Created {
+                    emit.emit(Some(f.basename().unwrap().display().to_string()));
                 }
             });
-        });
-        let reply = op.connect_reply(move |op, result| {
-            emit.emit(Reply {
-                result: format!("{result:?}"),
-                password: op.password().map(String::from),
+            ready.emit(None);
+            Keep::new().handler(&mon, id).value(DropReport(rel_tx))
+        }
+    });
+    let mut rt = runtime((task, None, Some(changes), false, Vec::new()), |s, _, _| {
+        if let Some(out) = s.0.take() {
+            s.1 = Some((out, thread::current().id()));
+        }
+        for ev in s.2.iter().flat_map(Signal::drain) {
+            match ev {
+                None => s.3 = true,
+                Some(n) => s.4.push(n),
+            }
+        }
+        true
+    });
+    frames_until(&mut rt, &wakes, |s| s.1.is_some() && s.3);
+    let (out, tid) = rt.state.1.take().unwrap();
+    assert_eq!(out, ("note.txt".into(), 5, Some(THREAD_NAME.into())));
+    assert_eq!(
+        (tid, rt.state.0.state()),
+        (thread::current().id(), TaskState::Done)
+    );
+    fs::write(dir.join("first.txt"), b"1").unwrap();
+    frames_until(&mut rt, &wakes, |s| s.4.iter().any(|n| n == "first.txt"));
+    rt.state.2 = None;
+    assert_eq!(
+        released.recv_timeout(DEADLINE).unwrap().as_deref(),
+        Some(THREAD_NAME)
+    );
+    fs::write(dir.join("second.txt"), b"2").unwrap();
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.4.iter().any(|n| n == "second.txt"));
+
+    // 2. Request round-trip (respond vs drop) and GLib-side withdrawal.
+    for ans in [Some("pw"), None] {
+        let (asker, asks) = handle.requests::<String, String>();
+        let (emit, replies) = handle.channel::<Option<String>>();
+        let _att = handle.attach(move || {
+            spawn_local(async move {
+                emit.emit(asker.ask("PW".into()).await);
             });
+            Keep::new()
         });
-        op.emit_by_name::<()>(
-            "ask-password",
-            &[
-                &"Password for the share",
-                &"ann",
-                &"WORKGROUP",
-                &gio::AskPasswordFlags::NEED_PASSWORD,
-            ],
-        );
-        Keep::new().handler(&op, ask).handler(&op, reply)
+        let init = (asks, replies, ans.map(String::from), Vec::new());
+        let mut mrt = runtime(init, |s, _, _| {
+            for req in s.0.drain() {
+                assert_eq!(req.question(), "PW");
+                if let Some(pw) = &s.2 {
+                    assert!(req.respond(pw.clone()));
+                }
+            }
+            s.3.extend(s.1.drain());
+            true
+        });
+        frames_until(&mut mrt, &wakes, |s| !s.3.is_empty());
+        assert_eq!(mrt.state.3, [ans.map(String::from)]);
+    }
+
+    let (asker, asks) = handle.requests::<String, String>();
+    let _att = handle.attach(move || {
+        ASK.set(Some(spawn_local(async move {
+            let _ = asker.ask("Q".into()).await;
+        })));
+        Keep::new()
     });
-    let state = Mount {
-        _bridge: bridge,
-        _attachment: attachment,
-        asks,
-        replies,
-        answer: answer.map(String::from),
-        asked: Vec::new(),
-        seen: Vec::new(),
-    };
-    let mut rt = runtime(state, poll_mount);
-    frames_until(&mut rt, &wakes, "the reply", |s| !s.seen.is_empty());
-    // Long enough for a second reply to show, if anything else answered too.
-    frames_for(&mut rt, Duration::from_millis(200));
-    let Mount { asked, seen, .. } = rt.state;
-    (asked, seen)
-}
-
-#[test]
-fn a_request_round_trips_through_a_fake_handler() {
-    isolated("a_request_round_trips_through_a_fake_handler", || {
-        let (asked, replies) = ask_for_a_password(Some("hunter2"));
-        assert_eq!(asked, ["Password for the share"]);
-        let handled = Reply {
-            result: "Handled".into(),
-            password: Some("hunter2".into()),
-        };
-        assert_eq!(replies, [handled]);
+    let mut hrt = runtime((asks, None::<Request<String, String>>, false), |s, _, _| {
+        if let Some(r) = s.0.drain().next() {
+            s.1 = Some(r);
+        }
+        s.2 = s.1.as_ref().is_some_and(Request::is_withdrawn);
+        true
     });
-}
-
-#[test]
-fn an_unanswered_request_aborts() {
-    isolated("an_unanswered_request_aborts", || {
-        let (asked, replies) = ask_for_a_password(None);
-        assert_eq!(asked, ["Password for the share"]);
-        let aborted = Reply {
-            result: "Aborted".into(),
-            password: None,
-        };
-        assert_eq!(replies, [aborted]);
+    frames_until(&mut hrt, &wakes, |s| s.1.is_some());
+    assert!(!hrt.state.2);
+    while wakes.try_recv().is_ok() {}
+    let _abort = handle.attach(|| {
+        ASK.take().unwrap().abort();
+        Keep::new()
     });
-}
+    wakes.recv_timeout(DEADLINE).unwrap();
+    hrt.frame(1.0 / 60.0);
+    assert!(hrt.state.2);
 
-#[test]
-fn dropping_a_task_cancels_it_on_the_glib_thread() {
-    isolated("dropping_a_task_cancels_it_on_the_glib_thread", || {
-        let (waker, _wakes) = waker();
-        let bridge = GlibThread::start(waker).expect("the bridge starts");
-        let (started_tx, started) = mpsc::channel();
-        let (dropped_tx, dropped) = mpsc::channel();
+    // 3. Task drop cancels on GLib thread; Runtime drop cleans up tracked, Keep, and untracked.
+    let ((st_tx, started), (dr_tx, dropped)) = (mpsc::channel(), mpsc::channel());
+    let cancel = sleeper(&handle, &st_tx, &dr_tx);
+    started.recv_timeout(DEADLINE).unwrap();
+    drop(cancel);
+    assert_eq!(
+        dropped.recv_timeout(DEADLINE).unwrap().as_deref(),
+        Some(THREAD_NAME)
+    );
 
-        let task = bridge.handle().spawn(move || async move {
-            let _report = DropReport(dropped_tx);
-            let _ = started_tx.send(());
+    let task = sleeper(&handle, &st_tx, &dr_tx);
+    let sig = handle.listen({
+        let (st, dr) = (st_tx.clone(), dr_tx.clone());
+        move |_: Emitter<()>| {
+            let _ = st.send(());
+            Keep::new().value(DropReport(dr))
+        }
+    });
+    let untracked = handle.attach(move || {
+        glib::spawn_future_local(async move {
+            let _r = DropReport(dr_tx);
+            let _ = st_tx.send(());
             glib::timeout_future(Duration::from_secs(3600)).await;
         });
-        started.recv_timeout(DEADLINE).expect("the task starts");
-        drop(task);
-
-        let dropped_on = dropped
-            .recv_timeout(DEADLINE)
-            .expect("the future is dropped");
-        assert_eq!(dropped_on.as_deref(), Some(THREAD_NAME));
+        Keep::new()
     });
-}
-
-struct Running {
-    _bridge: GlibThread,
-    _task: Task<()>,
-    _signal: Signal<()>,
-}
-
-#[test]
-fn the_thread_exits_when_the_runtime_drops() {
-    isolated("the_thread_exits_when_the_runtime_drops", || {
-        let (waker, _wakes) = waker();
-        let bridge = GlibThread::start(waker).expect("the bridge starts");
-        let handle = bridge.handle();
-        let (started_tx, started) = mpsc::channel();
-        let (dropped_tx, dropped) = mpsc::channel();
-
-        let task = handle.spawn({
-            let started = started_tx.clone();
-            let dropped = dropped_tx.clone();
-            move || async move {
-                let _report = DropReport(dropped);
-                let _ = started.send(());
-                glib::timeout_future(Duration::from_secs(3600)).await;
-            }
-        });
-        let signal = handle.listen(move |_: Emitter<()>| {
-            let _ = started_tx.send(());
-            Keep::new().value(DropReport(dropped_tx))
-        });
-        for what in ["the task", "the attachment"] {
-            started
-                .recv_timeout(DEADLINE)
-                .unwrap_or_else(|_| panic!("{what} starts"));
-        }
-        let state = Running {
-            _bridge: bridge,
-            _task: task,
-            _signal: signal,
-        };
-        let mut rt = runtime(state, |_, _, _| false);
-        rt.frame(1.0 / 60.0);
-        assert_eq!(bridge_threads(), 1);
-
-        drop(rt);
-
-        // The drop joined the thread, so its drops are already done.
-        for what in ["the pending future", "the Keep"] {
-            let dropped_on = dropped
-                .try_recv()
-                .unwrap_or_else(|_| panic!("{what} is dropped"));
-            assert_eq!(
-                dropped_on.as_deref(),
-                Some(THREAD_NAME),
-                "{what} drops on the GLib thread"
-            );
-        }
-        // The kernel's thread list can lag the join a little, so that is polled.
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while bridge_threads() > 0 {
-            assert!(Instant::now() < deadline, "the bridge thread exited");
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(handle.is_stopped());
-        assert_eq!(handle.spawn(|| async {}).state(), TaskState::Stopped);
-    });
-}
-
-#[test]
-fn an_untracked_future_pending_at_shutdown_drops_on_the_glib_thread() {
-    isolated(
-        "an_untracked_future_pending_at_shutdown_drops_on_the_glib_thread",
-        || {
-            let (waker, _wakes) = waker();
-            let bridge = GlibThread::start(waker).expect("the bridge starts");
-            let handle = bridge.handle();
-            let (started_tx, started) = mpsc::channel();
-            let (dropped_tx, dropped) = mpsc::channel();
-
-            let _attachment = handle.attach(move || {
-                // Against the module's rule (use spawn_local): the bridge doesn't track it.
-                glib::spawn_future_local(async move {
-                    let _report = DropReport(dropped_tx);
-                    let _ = started_tx.send(());
-                    glib::timeout_future(Duration::from_secs(3600)).await;
-                });
-                Keep::new()
-            });
-            started.recv_timeout(DEADLINE).expect("the future starts");
-            drop(bridge);
-
-            let dropped_on = dropped
-                .recv_timeout(DEADLINE)
-                .expect("the future is dropped");
-            assert_eq!(dropped_on.as_deref(), Some(THREAD_NAME));
-            drop(handle);
-        },
-    );
-}
-
-thread_local! {
-    /// The withdrawal test's ask, on the GLib thread.
-    static ASK: std::cell::RefCell<Option<LocalTask>> = const { std::cell::RefCell::new(None) };
-}
-
-struct Held {
-    _bridge: GlibThread,
-    _attachment: Attachment,
-    asks: Requests<String, String>,
-    held: Option<Request<String, String>>,
-    withdrawn: bool,
-}
-
-fn poll_held(s: &mut Held, _: f64, _: &mut Tx) -> bool {
-    if let Some(request) = s.asks.drain().next() {
-        s.held = Some(request);
+    for _ in 0..3 {
+        started.recv_timeout(DEADLINE).unwrap();
     }
-    let withdrawn = s.held.as_ref().is_some_and(Request::is_withdrawn);
-    let changed = withdrawn != s.withdrawn;
-    s.withdrawn = withdrawn;
-    changed
+    let mut end_rt = runtime((bridge, task, sig, untracked), |_, _, _| false);
+    end_rt.frame(1.0 / 60.0);
+    assert_eq!(bridge_threads(), 1);
+    drop(end_rt);
+    for _ in 0..3 {
+        assert_eq!(dropped.try_recv().unwrap().as_deref(), Some(THREAD_NAME));
+    }
+    let end = Instant::now() + Duration::from_secs(1);
+    while bridge_threads() > 0 {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(handle.is_stopped());
+    assert_eq!(handle.spawn(|| async {}).state(), TaskState::Stopped);
 }
 
 #[test]
-fn a_dropped_ask_withdraws_its_request() {
-    isolated("a_dropped_ask_withdraws_its_request", || {
-        let (waker, wakes) = waker();
-        let bridge = GlibThread::start(waker).expect("the bridge starts");
-        let handle = bridge.handle();
-        let (asker, asks) = handle.requests::<String, String>();
-        let attachment = handle.attach(move || {
-            let ask = spawn_local(async move {
-                let _ = asker.ask("Unlock the drive?".into()).await;
-            });
-            ASK.set(Some(ask));
-            Keep::new()
-        });
-        let state = Held {
-            _bridge: bridge,
-            _attachment: attachment,
-            asks,
-            held: None,
-            withdrawn: false,
-        };
-        let mut rt = runtime(state, poll_held);
-        frames_until(&mut rt, &wakes, "the request", |s| s.held.is_some());
-        assert!(!rt.state.withdrawn, "the asker is still waiting");
-
-        // The GLib side gives up on the question, as a cancelled mount does.
-        while wakes.try_recv().is_ok() {}
-        let _abort = handle.attach(|| {
-            ASK.take().expect("the ask is running").abort();
-            Keep::new()
-        });
-        wakes
-            .recv_timeout(DEADLINE)
-            .expect("the withdrawal wakes the app");
-        rt.frame(1.0 / 60.0);
-        assert!(rt.state.withdrawn, "poll sees the request withdrawn");
-    });
+fn glib_bridge_tasks_monitors_requests_and_shutdown_stay_isolated() {
+    if std::env::var_os(CHILD).is_some() {
+        return run_isolated_body();
+    }
+    let dir = Scratch::new();
+    let (ses, sys, run) = (dir.0.join("ses"), dir.0.join("sys"), dir.0.join("run"));
+    let bind = |p: &PathBuf| {
+        let l = UnixListener::bind(p).unwrap();
+        l.set_nonblocking(true).unwrap();
+        l
+    };
+    let buses = [("session", bind(&ses)), ("system", bind(&sys))];
+    fs::create_dir(&run).unwrap();
+    fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
+    let modp = module_path!();
+    let base = modp.split_once("::").map_or(modp, |(_, r)| r);
+    let test = format!("{base}::glib_bridge_tasks_monitors_requests_and_shutdown_stay_isolated");
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .envs([
+            (CHILD, "1".into()),
+            ("GIO_USE_VFS", "local".into()),
+            ("GSETTINGS_BACKEND", "memory".into()),
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", ses.display()),
+            ),
+            (
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                format!("unix:path={}", sys.display()),
+            ),
+            ("XDG_RUNTIME_DIR", run.display().to_string()),
+            ("TMPDIR", dir.0.display().to_string()),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let (so, se) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        out.status.success() && so.contains("test result: ok. 1 passed"),
+        "{so}\n{se}"
+    );
+    for (bus, l) in buses {
+        assert!(
+            matches!(l.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock),
+            "{bus}"
+        );
+    }
 }

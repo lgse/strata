@@ -85,10 +85,6 @@ impl Bus {
         &self.address
     }
 
-    pub fn service_dir(&self) -> &Path {
-        &self.services
-    }
-
     pub fn add_service(&self, name: &str, exec: &str) {
         let file = self.services.join(format!("{name}.service"));
         let part = self.services.join(format!(".{name}.service.part"));
