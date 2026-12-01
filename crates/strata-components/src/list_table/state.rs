@@ -44,6 +44,8 @@ pub struct ListTableState {
     pub(super) drag: Option<HeadingDrag>,
     pub(super) resize: Option<Resize>,
     pub(super) menu: Option<MenuAt>,
+    /// Where keyboard focus returns when the columns menu closes `(key, keyboard_ring)`.
+    pub(super) menu_return: Option<(String, bool)>,
     pub(super) bar: Bar,
     pub(super) feed: ScrollFeed,
     /// The sideways scroll's bar and where it stands.
@@ -73,6 +75,7 @@ impl ListTableState {
     /// Closes the columns menu.
     pub fn close_columns_menu(&mut self) {
         self.menu = None;
+        self.menu_return = None;
     }
 
     /// Where the columns menu is open, if it is.

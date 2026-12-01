@@ -8,7 +8,7 @@ use std::{
 };
 
 use rune::Tx;
-use strata_components::{contract::EntrySource, scroll::Autoscroll};
+use strata_components::{contract::EntrySource, list_table::MenuAt, scroll::Autoscroll};
 use strata_fs::app::VisibleDepths;
 
 use super::{List, VIEW, view};
@@ -16,6 +16,7 @@ use super::{List, VIEW, view};
 use crate::slots::Probe;
 use crate::{
     App,
+    commands::Holds,
     rename::Rename,
     shell,
     single::{self, Single, SinglePane},
@@ -179,6 +180,15 @@ impl Part for List {
         fill(app, clock, tx);
         let pruned = super::thumbs::poll(app, clock, tx);
         ticked | said | pruned | redate(app, clock, tx)
+    }
+
+    fn keyboard(app: &App) -> Option<Holds> {
+        let open = match app.list.table.columns_menu() {
+            Some(MenuAt::Button) => true,
+            Some(MenuAt::Headings(_)) => !app.filter.pane.shows(),
+            None => false,
+        };
+        open.then_some(Holds::Popover)
     }
 }
 

@@ -32,7 +32,7 @@ pub use state::{ListTableState, MenuAt};
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};
 use crate::collection::pointer::PointerSettings;
 use crate::contract::{EntrySource, Rect};
-use crate::scroll::{BarLook, Target, anchor};
+use crate::scroll::{BarLook, Target, WheelHandoff, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
 /// The words of the columns menu and its button, which the host translates; the defaults are English.
@@ -116,6 +116,7 @@ pub(crate) struct Shared<S> {
     on_viewport: Option<ViewportFn<S>>,
     sideways: Vec<SidewaysFn<S>>,
     labels: Rc<ListTableLabels>,
+    wheel_handoff: Option<WheelHandoff>,
 }
 
 impl<S> Clone for Shared<S> {
@@ -134,6 +135,7 @@ impl<S> Clone for Shared<S> {
             on_viewport: self.on_viewport.clone(),
             sideways: self.sideways.clone(),
             labels: self.labels.clone(),
+            wheel_handoff: self.wheel_handoff.clone(),
         }
     }
 }
@@ -172,6 +174,7 @@ impl<S: 'static> ListTable<S> {
                 on_viewport: None,
                 sideways: Vec::new(),
                 labels: Rc::new(ListTableLabels::default()),
+                wheel_handoff: None,
             },
         }
     }
@@ -195,6 +198,25 @@ impl<S: 'static> ListTable<S> {
     pub fn labels(mut self, labels: ListTableLabels) -> Self {
         self.shared.labels = Rc::new(labels);
         self
+    }
+
+    /// Dismisses the columns menu on an outside wheel tick and hands wheels inside `handoff`
+    /// to their listing viewports (consuming wheels over other regions such as the sidebar).
+    pub fn wheel_handoff(mut self, handoff: WheelHandoff) -> Self {
+        self.shared.wheel_handoff = Some(handoff);
+        self
+    }
+
+    /// Opens the columns menu at `at`, focuses its first enabled item, and records optional
+    /// `(element_key, keyboard_ring)` focus return for when the menu closes.
+    pub fn open_columns_menu(
+        &self,
+        s: &mut S,
+        at: MenuAt,
+        return_focus: Option<(String, bool)>,
+        tx: &mut Tx,
+    ) {
+        menu::open(&self.shared, s, at, return_focus, tx);
     }
 
     /// The primary column's label (matched text, say), instead of the middle-truncated name.

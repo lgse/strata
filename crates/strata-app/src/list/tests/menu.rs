@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent};
 use serde_json::Value;
 
 use super::{LIST, MODULE, mixed, settle};
@@ -8,7 +8,7 @@ use crate::{
     App,
     host::offscreen::Offscreen,
     test_support::{
-        PATIENCE, send_key,
+        PATIENCE, folder_of, send_key,
         view::{self, hosted_in, open},
     },
 };
@@ -138,6 +138,255 @@ fn return_on_the_columns_button_opens_the_columns_menu() {
             let after = items(&host);
             assert!(after.contains(&shown("Size", "", true, true)));
             assert!(after.contains(&shown("Duration", "", false, true)));
+        },
+    );
+}
+
+fn live_rect(host: &Offscreen, key: &str) -> [f32; 4] {
+    host.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected live element {key}"))
+        .visible
+}
+
+fn centre(host: &Offscreen, key: &str) -> (f32, f32) {
+    let [x, y, w, h] = live_rect(host, key);
+    (x + w / 2.0, y + h / 2.0)
+}
+
+fn wheel_down_at(host: &mut Offscreen, (x, y): (f32, f32)) {
+    let runtime = host.runtime();
+    runtime.wheel_event(
+        WheelEvent::new(0.0, -120.0)
+            .at(x, y)
+            .phase(GesturePhase::Began),
+    );
+    runtime.wheel_event(
+        WheelEvent::new(0.0, 0.0)
+            .at(x, y)
+            .phase(GesturePhase::Ended),
+    );
+    settle(host);
+}
+
+fn click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
+    host.runtime().pointer_move(x, y);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_up(x, y);
+    settle(host);
+}
+
+fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
+    host.runtime().pointer_move(x, y);
+    host.runtime().secondary_down(x, y);
+    host.runtime().secondary_up(x, y);
+    settle(host);
+}
+
+#[test]
+fn outside_wheel_closes_columns_menus_and_scrolls_only_the_listing() {
+    hosted_in(
+        MODULE,
+        "list",
+        "menu::outside_wheel_closes_columns_menus_and_scrolls_only_the_listing",
+        |mut host| {
+            let names: Vec<String> = (1..=120).map(|n| format!("f{n:03}.txt")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let folder = folder_of(&refs);
+            host.app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().list.single.pane.source().len() == 120
+                }),
+                "all 120 rows listed"
+            );
+            settle(&mut host);
+
+            let scroll_y = |h: &Offscreen| h.app().list.single.pane.collection().scroll_offset();
+            let menu_open = |h: &Offscreen| h.app().list.table.columns_menu().is_some();
+
+            // Helper point in the listing clear of both top-right button menu and heading menu.
+            let list_rect = live_rect(&host, "list");
+            let listing_point = (list_rect[0] + 60.0, list_rect[1] + list_rect[3] - 40.0);
+            let sidebar_home = centre(&host, "sidebar-place-home");
+
+            // 1. Columns button menu: wheel over sidebar closes without scrolling anything.
+            let btn = centre(&host, "list-columns-button");
+            click_at(&mut host, btn);
+            assert!(menu_open(&host), "Columns button opened menu");
+            let sidebar_before = live_rect(&host, "sidebar-place-home")[1];
+            wheel_down_at(&mut host, sidebar_home);
+            assert!(
+                host.run_until(PATIENCE, |h| !menu_open(h)),
+                "wheel over sidebar closes Columns button menu"
+            );
+            assert_eq!(
+                scroll_y(&host),
+                0.0,
+                "sidebar wheel does not scroll listing"
+            );
+            assert_eq!(
+                live_rect(&host, "sidebar-place-home")[1],
+                sidebar_before,
+                "sidebar wheel does not scroll sidebar"
+            );
+
+            // 2. Columns button menu: wheel over listing closes and scrolls the listing.
+            click_at(&mut host, btn);
+            assert!(menu_open(&host), "Columns button reopened menu");
+            wheel_down_at(&mut host, listing_point);
+            assert!(
+                host.run_until(PATIENCE, |h| !menu_open(h)),
+                "wheel over listing closes Columns button menu"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| scroll_y(h) > 0.0),
+                "wheel over listing forwards and scrolls the listing"
+            );
+
+            // 3. Column headings right-click menu: wheel over sidebar closes without scrolling.
+            let before_headings = scroll_y(&host);
+            let heading = centre(&host, "head-name");
+            right_click_at(&mut host, heading);
+            assert!(menu_open(&host), "right-click on heading opened menu");
+            wheel_down_at(&mut host, sidebar_home);
+            assert!(
+                host.run_until(PATIENCE, |h| !menu_open(h)),
+                "wheel over sidebar closes headings menu"
+            );
+            assert_eq!(
+                scroll_y(&host),
+                before_headings,
+                "sidebar wheel leaves listing scroll offset unchanged"
+            );
+
+            // 4. Column headings right-click menu: wheel over listing closes and scrolls listing.
+            right_click_at(&mut host, heading);
+            assert!(menu_open(&host), "right-click on heading reopened menu");
+            let menu_rect = live_rect(&host, "list-headings-menu-menu");
+            let clear_listing_point = (
+                (menu_rect[0] + menu_rect[2] + 40.0).min(list_rect[0] + list_rect[2] - 20.0),
+                list_rect[1] + list_rect[3] - 40.0,
+            );
+            wheel_down_at(&mut host, clear_listing_point);
+            assert!(
+                host.run_until(PATIENCE, |h| !menu_open(h)),
+                "wheel over listing closes headings menu"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| scroll_y(h) > before_headings),
+                "wheel over listing forwards and scrolls the listing from headings menu"
+            );
+        },
+    );
+}
+
+#[test]
+fn customize_columns_while_pane_filter_active_opens_under_button_and_dismisses_cleanly() {
+    use strata_components::list_table::MenuAt;
+
+    use crate::{commands::Holds, list::List, slots::Part};
+
+    hosted_in(
+        MODULE,
+        "list",
+        "menu::customize_columns_while_pane_filter_active_opens_under_button_and_dismisses_cleanly",
+        |mut host| {
+            let names: Vec<String> = (1..=120).map(|n| format!("f{n:03}.txt")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let folder = folder_of(&refs);
+            host.app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().list.single.pane.source().len() == 120
+                }),
+                "all 120 rows listed"
+            );
+            settle(&mut host);
+
+            // Activate the pane filter so results() renders in place of table().
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("f".into()),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            settle(&mut host);
+            for ch in "f0".chars() {
+                press(&mut host, Key::Text(ch.to_string()));
+            }
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().filter.pane.shows() && !h.app().filter.pane.source().is_empty()
+                }),
+                "pane filter results are showing"
+            );
+            settle(&mut host);
+
+            // An unmounted Headings menu must not claim keyboard holds while filter is active.
+            host.runtime().update(|app: &mut App, _| {
+                app.list.table.open_columns_menu(MenuAt::Headings(None))
+            });
+            settle(&mut host);
+            assert_eq!(
+                List::keyboard(host.app()),
+                None,
+                "unmounted headings menu must not hold keyboard during pane filter"
+            );
+            host.runtime()
+                .update(|app: &mut App, _| app.list.table.close_columns_menu());
+            settle(&mut host);
+
+            // Customize columns opens under the header button, holds Popover, and Escape dismisses.
+            host.runtime()
+                .update(|app: &mut App, tx: &mut Tx| crate::list::customize_columns(app, tx));
+            settle(&mut host);
+            assert_eq!(host.app().list.table.columns_menu(), Some(MenuAt::Button));
+            assert_eq!(List::keyboard(host.app()), Some(Holds::Popover));
+            assert!(
+                host.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some("list-columns-menu-menu")),
+                "button-anchored columns menu is mounted"
+            );
+
+            press(&mut host, Key::Escape);
+            assert_eq!(host.app().list.table.columns_menu(), None);
+            assert_eq!(List::keyboard(host.app()), None);
+            let mut focused = None;
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| focused = tx.focused().map(str::to_owned));
+            assert_eq!(focused.as_deref(), Some("list"));
+
+            // Reopen under filter and wheel over the filtered listing: closes and scrolls results.
+            host.runtime()
+                .update(|app: &mut App, tx: &mut Tx| crate::list::customize_columns(app, tx));
+            settle(&mut host);
+            assert_eq!(host.app().list.table.columns_menu(), Some(MenuAt::Button));
+            let list_rect = live_rect(&host, "list");
+            wheel_down_at(
+                &mut host,
+                (list_rect[0] + 60.0, list_rect[1] + list_rect[3] - 40.0),
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().list.table.columns_menu().is_none()),
+                "outside wheel over filtered listing closes columns menu"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().filter.pane.collection().scroll_offset() > 0.0
+                }),
+                "outside wheel forwards and scrolls filtered results"
+            );
         },
     );
 }

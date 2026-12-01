@@ -857,3 +857,125 @@ fn back_history_menu_caps_height_pins_header_above_scrollbar_and_abbreviates_hom
         shows(&mut host, &home, "jumping back to Home from history menu");
     });
 }
+
+fn wheel_down_at(host: &mut Offscreen, (x, y): (f32, f32)) {
+    let runtime = host.runtime();
+    runtime.wheel_event(
+        rune::WheelEvent::new(0.0, -120.0)
+            .at(x, y)
+            .phase(rune::GesturePhase::Began),
+    );
+    runtime.wheel_event(
+        rune::WheelEvent::new(0.0, 0.0)
+            .at(x, y)
+            .phase(rune::GesturePhase::Ended),
+    );
+    idle(host);
+}
+
+#[test]
+fn back_history_wheel_scrolls_inside_dismisses_over_sidebar_and_forwards_over_listing() {
+    let name = "back_history_wheel_scrolls_inside_dismisses_over_sidebar_and_forwards_over_listing";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let folder = fixture();
+        let tall = folder.path().join("tall");
+        std::fs::create_dir(&tall).expect("create tall folder");
+        for i in 1..=120 {
+            std::fs::write(tall.join(format!("file-{i:03}.txt")), "x").expect("write file");
+        }
+
+        // Build 20 history entries so the Back history menu overflows its max height,
+        // ending on the scrollable `tall` folder.
+        for i in 1..=20 {
+            let sub = folder.path().join(format!("hist-{i:02}"));
+            std::fs::create_dir(&sub).expect("create history folder");
+            let loc = Location::local(sub);
+            host.app().open(loc.clone());
+            shows(&mut host, &loc, "history step");
+        }
+        let tall_loc = Location::local(&tall);
+        host.app().open(tall_loc.clone());
+        shows(&mut host, &tall_loc, "tall listing");
+        assert!(
+            host.run_until(PATIENCE, |h| {
+                h.app().list.single.pane.source().len() == 120
+            }),
+            "all 120 rows listed"
+        );
+        idle(&mut host);
+
+        let list_scroll = |h: &Offscreen| h.app().list.single.pane.collection().scroll_offset();
+        assert_eq!(list_scroll(&host), 0.0);
+
+        // 1. Wheel inside Back history scrolls the history menu without closing it.
+        right_click(&mut host, "list-back");
+        assert!(
+            host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+            "Back history opened"
+        );
+        idle(&mut host);
+        let item0_before = live_element(&mut host, "pane-history-item-back-0").rect[1];
+        let menu_box = live_element(&mut host, "pane-history-menu").visible;
+        wheel_down_at(
+            &mut host,
+            (
+                menu_box[0] + menu_box[2] / 2.0,
+                menu_box[1] + menu_box[3] / 2.0,
+            ),
+        );
+        assert!(
+            host.app().pane_header.menu.is_open(),
+            "wheel inside Back history keeps it open"
+        );
+        let item0_after = live_element(&mut host, "pane-history-item-back-0").rect[1];
+        assert!(
+            item0_after < item0_before,
+            "wheel inside Back history scrolls its items ({item0_before} -> {item0_after})"
+        );
+        assert_eq!(
+            list_scroll(&host),
+            0.0,
+            "wheel inside Back history does not scroll the listing"
+        );
+
+        // 2. Wheel outside over the sidebar closes Back history without scrolling the listing or sidebar.
+        let sidebar_home = centre(&mut host, "sidebar-place-home");
+        let sidebar_before = live_element(&mut host, "sidebar-place-home").rect[1];
+        wheel_down_at(&mut host, sidebar_home);
+        assert!(
+            host.run_until(PATIENCE, |h| !h.app().pane_header.menu.is_open()),
+            "wheel over sidebar closes Back history"
+        );
+        assert_eq!(
+            list_scroll(&host),
+            0.0,
+            "wheel over sidebar does not scroll the listing"
+        );
+        assert_eq!(
+            live_element(&mut host, "sidebar-place-home").rect[1],
+            sidebar_before,
+            "wheel over sidebar does not scroll the sidebar"
+        );
+
+        // 3. Wheel outside over the listing closes Back history and scrolls the listing.
+        right_click(&mut host, "list-back");
+        assert!(
+            host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()),
+            "Back history reopened"
+        );
+        idle(&mut host);
+        let list_rect = live_element(&mut host, "list").visible;
+        let menu_box = live_element(&mut host, "pane-history-menu").visible;
+        let outside_x = (menu_box[0] + menu_box[2] + 40.0).min(list_rect[0] + list_rect[2] - 20.0);
+        let outside_y = list_rect[1] + list_rect[3] - 40.0;
+        wheel_down_at(&mut host, (outside_x, outside_y));
+        assert!(
+            host.run_until(PATIENCE, |h| !h.app().pane_header.menu.is_open()),
+            "wheel over listing closes Back history"
+        );
+        assert!(
+            host.run_until(PATIENCE, |h| list_scroll(h) > 0.0),
+            "wheel over listing forwards and scrolls the listing"
+        );
+    });
+}

@@ -3499,3 +3499,210 @@ fn hover_opens_and_closes_nested_submenus_at_each_depth() {
     assert!(rt.state.menu.submenu().is_empty());
     assert!(rt.live_only_warnings().is_empty());
 }
+
+#[test]
+fn wheel_handoff_scrolls_only_handoff_viewports_while_plain_context_menu_stays_open() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use rune::{GesturePhase, ScrollSpec, WheelEvent, el};
+
+    use crate::scroll::WheelHandoff;
+
+    struct WheelHost {
+        look: Look,
+        menu: ContextMenuState,
+        handoff: bool,
+        dismissed: u32,
+        sidebar_y: Rc<Cell<f32>>,
+        listing_y: Rc<Cell<f32>>,
+    }
+
+    fn wheel_view(s: &WheelHost, cx: &mut Cx<WheelHost>) -> El {
+        let mut layer = Vec::new();
+        let sidebar_y = s.sidebar_y.clone();
+        let listing_y = s.listing_y.clone();
+        let sidebar = col()
+            .key("sidebar-scroll")
+            .w(180.0)
+            .h(H)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(move |pos| sidebar_y.set(pos.offset[1]))
+            .child(el().w_full().h(H * 4.0));
+        let listing = col()
+            .key("listing-scroll")
+            .w(W - 180.0)
+            .h(H)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(move |pos| listing_y.set(pos.offset[1]))
+            .child(el().w_full().h(H * 4.0));
+        let mut menu = ContextMenu::new(
+            "m",
+            |s: &WheelHost| &s.menu,
+            |s: &mut WheelHost| &mut s.menu,
+        )
+        .name("History")
+        .max_height(140.0)
+        .on_dismiss(|s: &mut WheelHost, _| s.dismissed += 1);
+        if s.handoff {
+            let listing_rect = cx.window_layout("listing-scroll");
+            let viewports = listing_rect
+                .map(|rect| vec![("listing-scroll".to_owned(), rect)])
+                .unwrap_or_default();
+            menu = menu.wheel_handoff(WheelHandoff::new(listing_rect, viewports));
+        }
+        let trigger = menu.build(s, &s.look, &mut layer);
+        rune_kit::root(
+            row()
+                .size(W, H)
+                .child(sidebar)
+                .child(listing)
+                .child(trigger),
+            layer,
+        )
+    }
+
+    let sidebar_y = Rc::new(Cell::new(0.0));
+    let listing_y = Rc::new(Cell::new(0.0));
+    let mut rt = Runtime::new(
+        WheelHost {
+            look: Look::fallback(false),
+            menu: ContextMenuState::new(),
+            handoff: true,
+            dismissed: 0,
+            sidebar_y: sidebar_y.clone(),
+            listing_y: listing_y.clone(),
+        },
+        wheel_view,
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    let tick = |rt: &mut Runtime<WheelHost>| {
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    let wheel_down = |rt: &mut Runtime<WheelHost>, x: f32, y: f32| {
+        rt.wheel_event(
+            WheelEvent::new(0.0, -120.0)
+                .at(x, y)
+                .phase(GesturePhase::Began),
+        );
+        rt.wheel_event(
+            WheelEvent::new(0.0, 0.0)
+                .at(x, y)
+                .phase(GesturePhase::Ended),
+        );
+        tick(rt);
+    };
+    let tall_model = || {
+        MenuModel::new().section(Section::new(
+            (0..20).map(|i| Item::new(format!("entry-{i}"), format!("Entry {i}"))),
+        ))
+    };
+
+    rt.frame(0.0);
+    tick(&mut rt);
+
+    // 1. Wheel inside the overflowing handoff menu scrolls the menu without closing it.
+    rt.update(|s, tx| {
+        s.menu.open(
+            MenuTarget::Background,
+            Point::new(200.0, 20.0),
+            tall_model(),
+        );
+        tx.focus("m-item-entry-0", false);
+    });
+    tick(&mut rt);
+    let item0_before = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("m-item-entry-0"))
+        .expect("entry 0")
+        .rect[1];
+    let menu_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("m-menu"))
+        .expect("menu surface")
+        .visible;
+    wheel_down(
+        &mut rt,
+        menu_rect[0] + menu_rect[2] / 2.0,
+        menu_rect[1] + menu_rect[3] / 2.0,
+    );
+    assert!(rt.state.menu.is_open(), "wheel inside menu keeps it open");
+    let item0_after = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("m-item-entry-0"))
+        .expect("entry 0 after scroll")
+        .rect[1];
+    assert!(
+        item0_after < item0_before,
+        "wheel inside menu scrolls its items ({item0_before} -> {item0_after})"
+    );
+    assert_eq!(sidebar_y.get(), 0.0, "sidebar does not scroll");
+    assert_eq!(listing_y.get(), 0.0, "listing does not scroll");
+
+    // 2. Wheel outside over the scrollable sidebar closes the menu without scrolling the sidebar.
+    wheel_down(&mut rt, 60.0, 200.0);
+    assert!(!rt.state.menu.is_open(), "wheel over sidebar closes menu");
+    assert_eq!(rt.state.dismissed, 1);
+    assert_eq!(
+        sidebar_y.get(),
+        0.0,
+        "wheel over sidebar does not scroll it"
+    );
+    assert_eq!(
+        listing_y.get(),
+        0.0,
+        "wheel over sidebar does not scroll listing"
+    );
+
+    // 3. Wheel outside over the listing closes the menu and forwards the tick to the listing.
+    rt.update(|s, tx| {
+        s.menu.open(
+            MenuTarget::Background,
+            Point::new(200.0, 20.0),
+            tall_model(),
+        );
+        tx.focus("m-item-entry-0", false);
+    });
+    tick(&mut rt);
+    wheel_down(&mut rt, 450.0, 250.0);
+    assert!(!rt.state.menu.is_open(), "wheel over listing closes menu");
+    assert_eq!(rt.state.dismissed, 2);
+    assert!(
+        listing_y.get() > 0.0,
+        "wheel over listing forwards and scrolls listing: {}",
+        listing_y.get()
+    );
+    assert_eq!(sidebar_y.get(), 0.0, "sidebar remains unmoved");
+
+    // 4. Without wheel_handoff, a standard context menu stays open and blocks outside wheels.
+    let listing_before = listing_y.get();
+    rt.update(|s, _| {
+        s.handoff = false;
+        s.menu.open(
+            MenuTarget::Background,
+            Point::new(200.0, 20.0),
+            tall_model(),
+        );
+    });
+    tick(&mut rt);
+    wheel_down(&mut rt, 450.0, 250.0);
+    assert!(
+        rt.state.menu.is_open(),
+        "standard context menu without wheel_handoff stays open on outside wheel"
+    );
+    assert_eq!(
+        listing_y.get(),
+        listing_before,
+        "standard context menu blocks outside wheel scrolling"
+    );
+}

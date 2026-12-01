@@ -820,3 +820,111 @@ fn columns_menu_scales_rows_and_stays_inside_viewport_at_large_text_size() {
         );
     }
 }
+
+#[test]
+fn columns_menu_wheel_handoff_scrolls_rows_without_scrolling_overflowing_sidebar() {
+    use std::cell::Cell;
+
+    use rune::{GesturePhase, ScrollSpec, el};
+
+    use crate::collection::element::viewport_path;
+    use crate::scroll::WheelHandoff;
+
+    thread_local! {
+        static SIDEBAR_Y: Cell<f32> = const { Cell::new(0.0) };
+    }
+    SIDEBAR_Y.with(|y| y.set(0.0));
+
+    fn view_with_sidebar(s: &Host, cx: &mut Cx<Host>) -> El {
+        let mut layer = Vec::new();
+        let vp = viewport_path("list0");
+        let listing_rect = cx.window_layout(&vp);
+        let viewports = listing_rect
+            .map(|r| vec![(vp.clone(), r)])
+            .unwrap_or_default();
+        let handoff = WheelHandoff::new(listing_rect, viewports);
+        let t = table(0).wheel_handoff(handoff);
+        let button = t.columns_button(s, &mut layer);
+        let sidebar = col()
+            .key("sidebar-scroll")
+            .w(180.0)
+            .h_full()
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_scroll_offset(|pos| SIDEBAR_Y.with(|y| y.set(pos.offset[1])))
+            .child(el().w_full().h(H * 4.0));
+        let pane = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .child(
+                rune::row()
+                    .w_full()
+                    .justify_end()
+                    .padding(8.0)
+                    .child(button),
+            )
+            .child(t.build(s, base(0), &mut layer));
+        rune_kit::root(
+            rune::row().w_full().h_full().child(sidebar).child(pane),
+            layer,
+        )
+    }
+
+    let mut rt = Runtime::new(
+        Host::new(1, Look::fallback(false)),
+        view_with_sidebar,
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    let wheel_down = |rt: &mut Runtime<Host>, x: f32, y: f32| {
+        rt.wheel_event(
+            WheelEvent::new(0.0, -120.0)
+                .at(x, y)
+                .phase(GesturePhase::Began),
+        );
+        rt.wheel_event(
+            WheelEvent::new(0.0, 0.0)
+                .at(x, y)
+                .phase(GesturePhase::Ended),
+        );
+        settle(rt);
+    };
+    rt.frame(0.0);
+    settle(&mut rt);
+
+    // Wheel over the overflowing sidebar closes the menu without scrolling the sidebar.
+    rt.update(|s, _| s.panes[0].table.open_columns_menu(MenuAt::Button));
+    settle(&mut rt);
+    assert!(rt.state.panes[0].table.columns_menu().is_some());
+    wheel_down(&mut rt, 60.0, 200.0);
+    assert!(
+        rt.state.panes[0].table.columns_menu().is_none(),
+        "wheel over sidebar closes columns menu"
+    );
+    assert_eq!(
+        SIDEBAR_Y.with(Cell::get),
+        0.0,
+        "overflowing sidebar must not scroll"
+    );
+    assert_eq!(
+        rt.state.panes[0].table.feed().get().offset[1],
+        0.0,
+        "rows must not scroll on sidebar wheel"
+    );
+
+    // Wheel over the rows viewport closes the menu and forwards the tick to scroll rows.
+    rt.update(|s, _| s.panes[0].table.open_columns_menu(MenuAt::Button));
+    settle(&mut rt);
+    wheel_down(&mut rt, 300.0, H - 40.0);
+    assert!(
+        rt.state.panes[0].table.columns_menu().is_none(),
+        "wheel over rows closes columns menu"
+    );
+    assert!(
+        rt.state.panes[0].table.feed().get().offset[1] > 0.0,
+        "wheel over rows scrolls the list table"
+    );
+    assert_eq!(SIDEBAR_Y.with(Cell::get), 0.0, "sidebar remains unmoved");
+}

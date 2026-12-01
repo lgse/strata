@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-10
 title: "Outside wheel ticks do not close and forward through the List Columns popover or Back history panel"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -54,3 +54,10 @@ In `main`, all five browser popovers — **Sort by**, **Appearance**, **Icons Th
 - **Back history (fixable immediately in Strata)**: Add an opt-in outside-wheel dismiss + listing-viewport handoff (matching `popover::Plain`'s scrim + `hand_off` or `El::modal_wheel_outside(true)`) to `strata_components::ContextMenu` and enable it on `"pane-history"` in `crates/strata-app/src/pane_header/mod.rs:245`.
 - **List Columns**: Either wait for `anomalyco/rune#2849` (`.modal_wheel_outside(true)` on `rune_kit::Menu`) or migrate List Columns onto `popover::Plain` / `strata_components::ContextMenu` with outside-wheel forwarding so it also gains accessible naming (`QA2-BRW-VIEW-06`) and scaled row heights (`QA2-BRW-VIEW-02`).
 - Add offscreen tests wheeling over the listing vs over the sidebar while all 5 popovers are open.
+
+## Resolution
+
+- Added `strata_components::scroll::WheelHandoff`, a reusable non-modal scrim helper that dismisses an overlay on outside non-momentum wheel ticks, forwards ticks over target listing viewports via `El::wheel_scrolls`, and consumes ticks over other regions (such as the sidebar or chrome) without scrolling them.
+- Added opt-in `ContextMenu::wheel_handoff` in `strata-components` and enabled it on the Back history menu (`"pane-history"`) in `crates/strata-app/src/pane_header/mod.rs` (leaving standard file/folder/sidebar context menus unchanged).
+- Migrated List Columns (`crates/strata-components/src/list_table/menu.rs`) off `rune_kit::Menu` onto a non-modal menu surface with `WheelHandoff`, accessible naming, scaled `PopupRowMetrics` row heights, and focus return, wired for both the Columns header button and column-headings right-click / Customize columns paths (`crates/strata-app/src/list/`).
+- Added behavioral regression tests in `crates/strata-components/src/context_menu/tests.rs`, `crates/strata-components/src/list_table/tests/runtime.rs`, `crates/strata-app/src/pane_header/tests.rs`, and `crates/strata-app/src/list/tests/menu.rs`.
