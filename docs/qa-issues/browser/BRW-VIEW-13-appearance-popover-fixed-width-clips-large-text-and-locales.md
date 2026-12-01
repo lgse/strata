@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-13
 title: "Appearance popover fixes width to 260 px instead of reserving space for localized snap buttons at large text sizes"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -49,3 +49,9 @@ In `main` (`lgse/strata#1909`), the Appearance popover dynamically expands to re
 
 - Change `crates/strata-app/src/appearance/popover.rs:179` from `.w(260.0)` to `.min_w(260.0)` (capped to viewport width with vertical scrolling per `QA2-BRW-VIEW-02`).
 - Add an offscreen regression test at Russian locale and `text_size = 24` verifying the Appearance popover widens to contain both snap buttons with >= 8 px separation and zero horizontal overflow outside `appearance-popover`.
+
+## Resolution
+
+- Builds on `QA2-BRW-VIEW-02` (which replaced `.w(260.0)` in `crates/strata-app/src/appearance/popover.rs` with `Plain { min_width: 260.0, ... }` and a bounded vertical scroll area).
+- Updated `crates/strata-components/src/controls/slider/view.rs` so `Slider` reserves natural width for localized snap buttons plus the 8 px gap (`look.space.md`) via a shrinkable width reservation instead of a hard `.min_w(reserve)` floor, proportionally fits and truncates snap buttons when a narrow viewport clamps the container below `reserve`, and keeps `crates/strata-app/src/appearance/density.rs` wrappers shrinkable (`min_w(0.0)`).
+- Added offscreen Russian-locale regression tests at `13 px`, `24 px`, and narrow clamped viewports (`320x320` at `24 px`, `420x320` at `48 px`) in `crates/strata-app/src/appearance/tests/popover.rs`, plus `Slider` reservation and clamping tests in `crates/strata-components/src/controls/slider/tests.rs`.
