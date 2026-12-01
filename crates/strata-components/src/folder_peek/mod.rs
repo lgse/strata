@@ -13,7 +13,7 @@ mod tests;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{El, Tx};
+use rune::{Cx, El, Tx};
 use strata_kit::look::Look;
 
 pub use place::{GAP, Placement, Side, WIDTH, place};
@@ -31,15 +31,18 @@ pub struct PeekBehavior {
     pub open: Duration,
     /// How long after the pointer left both the folder and the card the peek closes.
     pub close: Duration,
+    /// How long the card's directional open and close slide takes.
+    pub slide: Duration,
     /// The most rows the card lists.
     pub rows: usize,
 }
 
 impl PeekBehavior {
-    /// Strata's: 500 ms, 80 ms and 8 rows.
+    /// Strata's: 500 ms open, 80 ms close, 150 ms slide and 8 rows.
     pub const STRATA: Self = Self {
         open: Duration::from_millis(500),
         close: Duration::from_millis(80),
+        slide: Duration::from_millis(150),
         rows: 8,
     };
 }
@@ -282,8 +285,8 @@ impl<S: 'static> FolderPeek<S> {
     }
 
     /// Pushes the open peek's card into `layer`, the root layer (`rune_kit::root`), after the collection.
-    pub fn card(&self, s: &S, layer: &mut Vec<El>) {
-        if let Some(card) = card::card(&Rc::new(self.sh.clone()), s) {
+    pub fn card(&self, s: &S, cx: &Cx<S>, layer: &mut Vec<El>) {
+        if let Some(card) = card::card(&Rc::new(self.sh.clone()), s, cx) {
             layer.push(card);
         }
     }

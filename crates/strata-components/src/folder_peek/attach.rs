@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::el;
+use rune::{Anim, Transition, el};
 
 use super::state::Change;
 use super::{Shared, anchor_key};
@@ -85,6 +85,8 @@ pub(super) fn rows<S: 'static>(sh: &Rc<Shared<S>>, base: Collection<S>) -> Colle
                     el().key(anchor_key(rcx.scope))
                         .pin(Some(dx), Some(0.0), None, Some(0.0))
                         .w(0.0)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .on_drawn_layout_tx(move |s: &mut S, r, tx| {
                             let change = (drawn.get_mut)(s).anchor_drawn(r[0]);
                             drawn.changed(s, change, tx);

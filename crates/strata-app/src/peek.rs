@@ -456,7 +456,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if scale.is_finite() && scale > 0.0 {
         app.peek.scale.set(scale);
     }
-    peek().card(app, frame.layer);
+    peek().card(app, frame.cx, frame.layer);
     None
 }
 

@@ -683,7 +683,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
         Mode::Columns => columns_view().build(g),
     };
     if d.mode != Mode::Columns {
-        peek().card(g, &mut layer);
+        peek().card(g, cx, &mut layer);
     }
     if d.menu {
         // A menu's outside-press scrim over the window, and the menu over the rows.

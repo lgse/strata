@@ -3,13 +3,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Align, El, LiveRegion, col, el, icon, row, text};
+use rune::{Align, Anim, Curve, Cx, Easing, El, LiveRegion, Transition, col, el, icon, row, text};
 use rune_kit::{HoverCard, Placement, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::{collection as rows_tokens, columns as tokens};
 
-use super::place::WIDTH;
+use super::place::{Side, WIDTH};
 use super::{More, Origin, PeekStatus, Shared};
 use crate::contract::Entry;
 use crate::thumbnails::picture;
@@ -18,10 +18,16 @@ const BODY_MIN_ROWS: f32 = 4.0;
 
 const HEADER_LINE_OPACITY: f32 = 0.24;
 
+/// How far the card slides away from its anchor edge as it opens (in points).
+const SLIDE_OFFSET: f32 = 16.0;
+
 /// The open peek's card, anchored to its folder's row.
-pub(super) fn card<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> Option<El> {
-    let target = (sh.get)(s).target()?.clone();
+pub(super) fn card<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: &Cx<S>) -> Option<El> {
+    let state = (sh.get)(s);
+    let target = state.target()?.clone();
+    let side = state.placement().map_or(Side::Right, |p| p.side);
     let look = (sh.look)(s);
+    let animate = look.animations && !cx.is_reduced_motion();
     let content = body(sh, s, look);
     let hover = sh.clone();
     let mut layer = Vec::new();
@@ -39,14 +45,37 @@ pub(super) fn card<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> Option<El> {
         .open(true)
         .build(&look.kit, &mut layer);
     let surface = layer.pop()?;
-    let shown = (sh.get)(s).lives.shown.clone();
-    let mut surface = surface
+    let shown = state.lives.shown.clone();
+    let mut surface = apply_transition(surface, side, sh.behavior.slide, animate)
         .live_opacity(&shown)
         .hover_delays(Duration::ZERO, sh.behavior.close);
     if target.origin == Origin::Keyboard {
         surface = surface.live_region(LiveRegion::Polite);
     }
     Some(surface)
+}
+
+fn slide_offset(side: Side) -> f32 {
+    match side {
+        Side::Left => SLIDE_OFFSET,
+        Side::Right | Side::Over => -SLIDE_OFFSET,
+    }
+}
+
+fn apply_transition(surface: El, side: Side, duration: Duration, animate: bool) -> El {
+    let secs = duration.as_secs_f32();
+    if !animate || !secs.is_finite() || secs <= 0.0 {
+        return surface
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT)
+            .instant_changes();
+    }
+    surface
+        .transition(Transition::offset(slide_offset(side), 0.0).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(secs, Easing::EASE_OUT),
+            Curve::tween(secs, Easing::EASE_IN),
+        )
 }
 
 fn body<S: 'static>(sh: &Rc<Shared<S>>, s: &S, look: &Look) -> El {
