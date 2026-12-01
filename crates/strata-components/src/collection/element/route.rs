@@ -8,6 +8,7 @@ use super::lines::{GroupedRows, LineMap};
 use super::seam::{
     Ctx, Effect, Flow, Hit, KeyInput, PointerInput, PointerPhase, Region, default_pointer,
 };
+use super::state::ReloadRestStage;
 use super::{Config, keys};
 use crate::collection::selection::{Changed, Position};
 use crate::contract::{CollectionGeometry, EntrySource, Point, Rect};
@@ -721,7 +722,7 @@ fn hold_reload_prune<S: 'static>(
         return false;
     }
     st.rest_reload_held = Some(id);
-    st.rest_reload_settled.set(false);
+    st.rest_reload_stage.set(ReloadRestStage::Waiting);
     if st.pending.is_none() {
         tx.wake_after(std::time::Duration::ZERO);
     } else {
@@ -745,7 +746,12 @@ pub(super) fn on_rest<S: 'static>(
         let st = (cfg.get_mut)(s).1;
         if st.rest_reload_held == Some(id) {
             st.rest_reload_held = None;
-            st.rest_reload_settled.set(false);
+            st.rest_moved_in_pending = false;
+            st.rest_reload_stage.set(ReloadRestStage::Waiting);
+            st.rest_under = Some(id);
+            if st.hover_live {
+                st.rest_entered = Some(id);
+            }
         }
     } else if hold_reload_prune(cfg, s, id, tx) {
         return;
@@ -777,8 +783,9 @@ pub(super) fn on_hover<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, inside: bool,
             let st = (cfg.get_mut)(s).1;
             st.rest_under = None;
             st.rest_pointer = None;
+            st.rest_moved_in_pending = false;
             st.rest_reload_pruned.set(None);
-            st.rest_reload_settled.set(false);
+            st.rest_reload_stage.set(ReloadRestStage::Waiting);
             st.rest_reload_held.take()
         };
         if let (Some(id), Some(rest)) = (held, &cfg.rest) {
@@ -790,30 +797,51 @@ pub(super) fn on_hover<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, inside: bool,
     tx.live_only();
 }
 
+fn update_rest_pointer<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    window: Point,
+) -> Option<crate::contract::EntryId> {
+    cfg.rest.as_ref()?;
+    let (in_viewport, pending) = {
+        let st = (cfg.get)(s).1;
+        (st.viewport.contains(window), st.pending.is_some())
+    };
+    if !in_viewport {
+        let st = (cfg.get_mut)(s).1;
+        st.rest_pointer = None;
+        st.rest_under = None;
+        st.rest_entered = None;
+        st.rest_moved_in_pending = false;
+        st.rest_reload_pruned.set(None);
+        st.rest_reload_stage.set(ReloadRestStage::Waiting);
+        return st.rest_reload_held.take();
+    }
+    let under = entry_at_window(cfg, s, window);
+    let st = (cfg.get_mut)(s).1;
+    st.rest_pointer = Some(window);
+    if pending {
+        st.rest_moved_in_pending = true;
+        return None;
+    }
+    if under != st.rest_under {
+        st.rest_under = under;
+        st.rest_entered = under;
+    }
+    if st.rest_reload_held.is_some_and(|id| under != Some(id)) {
+        st.rest_reload_stage.set(ReloadRestStage::Waiting);
+        return st.rest_reload_held.take();
+    }
+    None
+}
+
 pub(super) fn on_pointer_move<S: 'static>(
     cfg: &Rc<Config<S>>,
     s: &mut S,
     p: rune::PointerEvent,
     tx: &mut Tx,
 ) {
-    let mut left_held = None;
-    if cfg.rest.is_some() {
-        let window = Point::new(p.window_x, p.window_y);
-        let pending = (cfg.get)(s).1.pending.is_some();
-        let under = entry_at_window(cfg, s, window);
-        let st = (cfg.get_mut)(s).1;
-        st.rest_pointer = st.viewport.contains(window).then_some(window);
-        if !pending {
-            if under != st.rest_under {
-                st.rest_under = under;
-                st.rest_entered = under;
-            }
-            if st.rest_reload_held.is_some_and(|id| under != Some(id)) {
-                st.rest_reload_settled.set(false);
-                left_held = st.rest_reload_held.take();
-            }
-        }
-    }
+    let left_held = update_rest_pointer(cfg, s, Point::new(p.window_x, p.window_y));
     if let (Some(id), Some(rest)) = (left_held, &cfg.rest) {
         let index = (cfg.get)(s).0.index_of(id);
         report_rest(cfg, rest, s, id, false, index, tx);
@@ -863,7 +891,10 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     if let Some(on_viewport) = cfg.rest.as_ref().and_then(|r| r.on_viewport.as_ref()) {
         changed |= on_viewport(s, viewport, tx);
     }
-    if !changed {
+    let st = (cfg.get)(s).1;
+    if st.pending.is_none() && (st.rest_reload_held.is_some() || st.rest_moved_in_pending) {
+        tx.wake_after(std::time::Duration::ZERO);
+    } else if !changed {
         tx.live_only();
     }
 }
@@ -883,7 +914,8 @@ pub(super) fn on_visible<S: 'static>(
     let mut reload_cancelled = false;
     if st.pending.is_some() && (st.scroll.get() - st.pending_offset).abs() > 0.5 {
         st.pending = None;
-        reload_cancelled = st.rest_reload_held.is_some();
+        st.rest_reload_stage.set(ReloadRestStage::Waiting);
+        reload_cancelled = st.rest_reload_held.is_some() || st.rest_moved_in_pending;
     }
     let rest = match cfg.rest.as_ref().and_then(|r| {
         let f = r.view.as_ref()?;
@@ -908,27 +940,56 @@ pub(super) fn on_visible<S: 'static>(
 }
 
 fn settle_reload_rest<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -> bool {
-    let held = {
+    let (stage, held, moved) = {
         let st = (cfg.get)(s).1;
-        if st.pending.is_some() || !st.rest_reload_settled.get() {
+        if st.pending.is_some() || (st.rest_reload_held.is_none() && !st.rest_moved_in_pending) {
             return false;
         }
-        st.rest_reload_held
+        (
+            st.rest_reload_stage.get(),
+            st.rest_reload_held,
+            st.rest_moved_in_pending,
+        )
     };
-    let Some(id) = held else {
-        return false;
-    };
-    let still_under = (cfg.get)(s)
+    match stage {
+        ReloadRestStage::Waiting => {
+            tx.wake_after(std::time::Duration::ZERO);
+            return true;
+        }
+        ReloadRestStage::Built if held.is_some() => {
+            (cfg.get)(s)
+                .1
+                .rest_reload_stage
+                .set(ReloadRestStage::ReadyToFlush);
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+        ReloadRestStage::Built | ReloadRestStage::ReadyToFlush => {}
+    }
+    let under = (cfg.get)(s)
         .1
         .rest_pointer
-        .and_then(|window| entry_at_window(cfg, s, window))
-        == Some(id);
-    let st = (cfg.get_mut)(s).1;
-    st.rest_reload_held = None;
-    st.rest_reload_settled.set(false);
-    if still_under {
+        .and_then(|window| entry_at_window(cfg, s, window));
+    let flush = {
+        let st = (cfg.get_mut)(s).1;
+        st.rest_reload_stage.set(ReloadRestStage::Waiting);
+        st.rest_moved_in_pending = false;
+        if moved {
+            st.rest_under = under;
+            if st.hover_live {
+                st.rest_entered = under;
+            }
+        } else if st.rest_reload_held.is_some() {
+            // The rested row did not re-enter under the pointer: clear cached rest entry so
+            // stationary items stay quiet while any later pointer arrival arms cleanly.
+            st.rest_under = None;
+            st.rest_entered = None;
+        }
+        st.rest_reload_held.take()
+    };
+    let Some(id) = flush else {
         return false;
-    }
+    };
     let Some(rest) = &cfg.rest else {
         return false;
     };

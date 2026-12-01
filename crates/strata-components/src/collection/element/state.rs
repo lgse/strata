@@ -22,6 +22,18 @@ pub enum DropOver {
     Background,
 }
 
+/// Where a reload-deferred rest settlement stands once `pending` clears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ReloadRestStage {
+    /// Waiting for `pending` to clear and for the first post-reload build to commit.
+    #[default]
+    Waiting,
+    /// Post-reload build committed; give the next frame's queue a chance to deliver `on_rest(id, true)`.
+    Built,
+    /// Ready to flush any remaining deferred leave on the next tick.
+    ReadyToFlush,
+}
+
 /// One collection's state: its selection, its controllers.
 pub struct CollectionState {
     /// The selection, cursor and anchor.
@@ -40,14 +52,16 @@ pub struct CollectionState {
     /// The entry under the pointer at its last move over the collection (the rest hook's).
     pub(super) rest_under: Option<EntryId>,
     pub(super) rest_entered: Option<EntryId>,
-    /// Last window point seen over the viewport by `on_pointer_move`, cleared on collection leave.
+    /// Last window point seen over the viewport by `on_pointer_move`, cleared on leave.
     pub(super) rest_pointer: Option<Point>,
+    /// True when the pointer moved inside the viewport while a reload restore was pending.
+    pub(super) rest_moved_in_pending: bool,
     /// Entry whose rested row was transiently pruned during a pending reload build.
     pub(super) rest_reload_pruned: Cell<Option<EntryId>>,
     /// Rested entry whose reload prune-leave is deferred until the pending reload settles.
     pub(super) rest_reload_held: Option<EntryId>,
-    /// True once a post-reload build has committed so `tick` can verify `rest_reload_held`.
-    pub(super) rest_reload_settled: Cell<bool>,
+    /// Settlement stage for `rest_reload_held` / `rest_moved_in_pending` once `pending` clears.
+    pub(super) rest_reload_stage: Cell<ReloadRestStage>,
     pub(super) keyboard: bool,
     pub(super) active: bool,
     pub(super) focused: bool,
@@ -93,9 +107,10 @@ impl Default for CollectionState {
             rest_under: None,
             rest_entered: None,
             rest_pointer: None,
+            rest_moved_in_pending: false,
             rest_reload_pruned: Cell::new(None),
             rest_reload_held: None,
-            rest_reload_settled: Cell::new(false),
+            rest_reload_stage: Cell::new(ReloadRestStage::Waiting),
             keyboard: false,
             active: true,
             focused: false,
@@ -147,9 +162,8 @@ impl CollectionState {
     /// Whether any installed controller has pending work for `Collection::tick`.
     pub fn needs_tick(&self) -> bool {
         self.controllers.needs_tick()
-            || (self.rest_reload_held.is_some()
-                && self.pending.is_none()
-                && self.rest_reload_settled.get())
+            || (self.pending.is_none()
+                && (self.rest_reload_held.is_some() || self.rest_moved_in_pending))
     }
 
     // Reading what the element recorded.
@@ -261,7 +275,7 @@ impl CollectionState {
     /// Sets the layout key: the view mode and anything that changes wrapping (an icons grid's width).
     pub fn set_layout_key(&mut self, layout: u64) {
         if layout != self.layout {
-            self.pending = None;
+            self.cancel_restore();
         }
         self.layout = layout;
     }
@@ -339,14 +353,18 @@ impl CollectionState {
             && let Some(position) = self.pending.take()
         {
             let changed = self.apply_position(scope, source, &position, rule, tx);
-            if self.rest_reload_held.is_some() {
-                self.rest_reload_settled.set(false);
+            if self.rest_reload_held.is_some() || self.rest_moved_in_pending {
+                self.rest_reload_stage.set(ReloadRestStage::Waiting);
                 tx.wake_after(std::time::Duration::ZERO);
             }
             self.note_unless_banding(source);
             return changed;
         }
         let changed = self.selection.sync(source, rule);
+        if self.pending.is_none() && (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+        {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         if self.pending.is_none()
             && let Some(index) = self.selection.cursor_index(source)
         {
@@ -480,9 +498,15 @@ impl CollectionState {
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
         self.hover_live = false;
         self.rest_reload_pruned.set(None);
-        self.rest_reload_settled.set(false);
-        if !(position.is_some() && listing == Listing::Loading) {
-            self.rest_reload_held = None;
+        self.rest_moved_in_pending = false;
+        if position.is_some() && listing == Listing::Loading {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+        } else if self.rest_reload_held.is_some() {
+            // A non-reload navigation must flush any previously deferred reload leave promptly.
+            self.rest_reload_stage.set(ReloadRestStage::ReadyToFlush);
+            tx.wake_after(std::time::Duration::ZERO);
+        } else {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
         }
         let changed = match position {
             Some(position) if listing == Listing::Loading => {
@@ -511,13 +535,15 @@ impl CollectionState {
 
     /// Drops a restore that waits for its listing.
     pub fn cancel_restore(&mut self) {
-        self.pending = None;
+        if self.pending.take().is_some() {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+        }
     }
 
     pub(super) fn clear_pending_restore(&mut self, tx: &mut Tx) {
         self.pending = None;
-        if self.rest_reload_held.is_some() {
-            self.rest_reload_settled.set(false);
+        if self.rest_reload_held.is_some() || self.rest_moved_in_pending {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
             tx.wake_after(std::time::Duration::ZERO);
         }
     }
@@ -533,8 +559,10 @@ impl CollectionState {
             return;
         }
         self.rest_reload_pruned.set(None);
-        if self.rest_reload_held.is_some() {
-            self.rest_reload_settled.set(true);
+        if (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+            && self.rest_reload_stage.get() == ReloadRestStage::Waiting
+        {
+            self.rest_reload_stage.set(ReloadRestStage::Built);
         }
     }
 

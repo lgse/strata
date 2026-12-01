@@ -667,6 +667,10 @@ impl<S: 'static> Collection<S> {
                 if (wheel_cfg.get_mut)(s).1.suppress_hover() {
                     tx.invalidate_memos_by_prefix(&*wheel_cfg.key);
                 }
+                let st = (wheel_cfg.get)(s).1;
+                if st.rest_reload_held.is_some() || st.rest_moved_in_pending {
+                    tx.wake_after(std::time::Duration::ZERO);
+                }
                 false
             })
             .child(rows);
