@@ -87,6 +87,24 @@ pub(crate) fn takes(destination: &Location, content: &Content) -> bool {
 }
 
 pub(crate) fn commit(app: &mut App, destination: Location, content: Content, tx: &mut Tx) -> bool {
+    commit_with_reveal(app, (destination, content), true, tx)
+}
+
+pub(crate) fn commit_without_reveal(
+    app: &mut App,
+    destination: Location,
+    content: Content,
+    tx: &mut Tx,
+) -> bool {
+    commit_with_reveal(app, (destination, content), false, tx)
+}
+
+fn commit_with_reveal(
+    app: &mut App,
+    (destination, content): (Location, Content),
+    allow_reveal: bool,
+    tx: &mut Tx,
+) -> bool {
     match content {
         Content::Refused => false,
         Content::Unreadable(reason) => {
@@ -97,15 +115,20 @@ pub(crate) fn commit(app: &mut App, destination: Location, content: Content, tx:
             let Some(directory) = destination.native_path().map(PathBuf::from) else {
                 return false;
             };
-            save(app, (destination, directory), files);
+            save(app, (destination, directory), files, allow_reveal);
             shell::settle(app, tx);
             true
         }
     }
 }
 
-fn save(app: &App, (destination, directory): (Location, PathBuf), files: Vec<DroppedFile>) {
-    let reveal = shell::preferences(app).open_folder_after_drop;
+fn save(
+    app: &App,
+    (destination, directory): (Location, PathBuf),
+    files: Vec<DroppedFile>,
+    allow_reveal: bool,
+) {
+    let reveal = allow_reveal && shell::preferences(app).open_folder_after_drop;
     let navigation = app.browser.navigation_generation();
     let later = transfer::later(app);
     glib::MainContext::default().spawn_local(async move {

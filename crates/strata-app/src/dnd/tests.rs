@@ -7,8 +7,8 @@ use strata_components::{
     contract::{
         EntryId,
         dnd::{
-            DragPayload, DropAction, DropActions, DropData, DropHover, DropOffer, DropZone,
-            Dropped, URI_LIST, file_uri,
+            DragPayload, DropAction, DropActions, DropData, DropHover, DropItem, DropOffer,
+            DropZone, Dropped, URI_LIST, file_uri,
         },
     },
     sidebar::{DropSite as SidebarDropSite, ItemId},
@@ -1703,6 +1703,143 @@ fn content_drop_hover_accepts_image_with_non_file_or_credentialed_uris_and_refus
                     "{label}"
                 );
             }
+        },
+    );
+}
+
+#[test]
+fn tab_drop_policy_allows_only_external_image_drops_under_a_modal_without_running_before() {
+    hosted(
+        MODULE,
+        "tab_drop_policy_allows_only_external_image_drops_under_a_modal_without_running_before",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let archive = Location::local(root.join("archive"));
+            let remote = Location::uri("sftp://host.example/share");
+            let trash = Location::uri("trash:///");
+            open_listed(&mut host, root);
+
+            host.runtime().update(|app, _| {
+                error_dialog::show(app, DialogError::new("Blocked", "modal active"));
+            });
+            idle(&mut host);
+            assert!(shell::modal_open(host.app()));
+
+            let offer = |mimes: &[&str], uris: Option<Vec<String>>| {
+                let mimes: Vec<std::borrow::Cow<'static, str>> =
+                    mimes.iter().map(|&m| m.to_owned().into()).collect();
+                let mut o = DropOffer::new(mimes, DropActions::COPY | DropActions::MOVE);
+                if let Some(uris) = uris {
+                    o = o.uris(uris);
+                }
+                o
+            };
+
+            let todo_uri = file_uri(&root.join("todo.txt"));
+            let web_url = "https://example.com/pic.png".to_owned();
+            let cases = [
+                (
+                    "external image/png on local tab copies",
+                    &archive,
+                    offer(&["image/png"], None),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "browser file contents image on local tab copies",
+                    &archive,
+                    offer(&["application/octet-stream;name=\"pic.png\""], None),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "web link alongside image/png on local tab copies",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], Some(vec![web_url.clone()])),
+                    Some(DropAction::Copy),
+                ),
+                (
+                    "real file alongside image/png stays blocked",
+                    &archive,
+                    offer(&[URI_LIST, "image/png"], Some(vec![todo_uri])),
+                    None,
+                ),
+                (
+                    "plain text without image stays blocked",
+                    &archive,
+                    offer(&["text/plain"], None),
+                    None,
+                ),
+                (
+                    "web link without image stays blocked",
+                    &archive,
+                    offer(&[URI_LIST], Some(vec![web_url])),
+                    None,
+                ),
+                (
+                    "in-app local image offer stays blocked",
+                    &archive,
+                    offer(&["image/png"], None).local(true),
+                    None,
+                ),
+                (
+                    "external image/png on remote tab stays blocked",
+                    &remote,
+                    offer(&["image/png"], None),
+                    None,
+                ),
+                (
+                    "external image/png on Trash tab stays blocked",
+                    &trash,
+                    offer(&["image/png"], None),
+                    None,
+                ),
+            ];
+
+            for (label, destination, offer, expected) in cases {
+                assert_eq!(
+                    super::tab_drop_action(host.app(), destination, &offer, Mods::default()),
+                    expected,
+                    "{label}"
+                );
+                assert_eq!(
+                    super::drop_action(host.app(), destination, &offer, Mods::default()),
+                    None,
+                    "non-tab drop_action stays blocked under modal ({label})"
+                );
+            }
+
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(2, 2, image::Rgb([10, 200, 90]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("encode png");
+            let dropped = Dropped::new(
+                offer(&["image/png"], None),
+                DropData::new(vec![DropItem::new("image/png", png.into_inner())]),
+                Mods::default(),
+            );
+
+            // Standard FileDrop (without allow_modal_image) still rejects under modal.
+            let mut non_tab_ran = false;
+            host.runtime().update(|app, tx| {
+                non_tab_ran = super::commit_file_drop(app, archive.clone(), &dropped, tx);
+            });
+            assert!(!non_tab_ran, "non-tab commit_file_drop rejects under modal");
+
+            // Tab FileDrop (with allow_modal_image) commits while skipping `before`.
+            let before_called = std::rc::Rc::new(std::cell::Cell::new(false));
+            let flag = std::rc::Rc::clone(&before_called);
+            let mut tab_ran = false;
+            host.runtime().update(|app, tx| {
+                let drop = super::FileDrop::to(archive.clone())
+                    .allow_modal_image()
+                    .before(move |_, _| flag.set(true));
+                tab_ran = super::commit(app, drop, &dropped, tx);
+            });
+            assert!(tab_ran, "tab FileDrop commits external image under modal");
+            assert!(
+                !before_called.get(),
+                "tab FileDrop must skip `before` (tab selection) while modal is open"
+            );
         },
     );
 }

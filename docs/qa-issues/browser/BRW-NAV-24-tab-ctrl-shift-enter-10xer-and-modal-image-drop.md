@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-24
 title: "Minor tab interaction divergences: `Ctrl+Shift+Enter` opens a tab in 10xer mode and modal image drop on tabs is rejected"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -61,3 +61,10 @@ Two minor tab interaction behaviors diverge from `main`: (1) in 10xer mode, pres
 1. In `crates/strata-app/src/tab_strip/open.rs:72-78`, split the `Keys::at` list so `OPEN_IN_NEW_TAB.in_map(Map::Default).ignoring(Modifiers::SHIFT_MASK)` applies in Default mode while 10xer mode matches exact `OPEN_IN_NEW_TAB.in_map(Map::Tenxer)`.
 2. For `dnd/policy.rs:255-268`, confirm with maintainers whether blocking image drops while a modal is open is an intentional safety improvement; if parity with `main` is desired, allow `content::read(dropped)` when `modal_open` is true while skipping `before` (tab selection).
 3. Add a unit test in `crates/strata-app/src/tab_strip/` asserting `Ctrl+Shift+Enter` is a no-op on a focused folder when `tenxer_mode = true`.
+
+## Resolution
+
+1. **`Ctrl+Shift+Enter` in 10xer mode (`crates/strata-app/src/tab_strip/open.rs`)**: Split `OPEN_IN_TAB`'s `Keys::at(Stage::ItemNavigation, ...)` registration into separate Default and 10xer entries guarded by `tenxer_mode`: Default mode keeps `OPEN_IN_NEW_TAB.in_map(Map::Default).ignoring(Modifiers::SHIFT_MASK)` (Ctrl wins over Shift), while 10xer mode matches exact `OPEN_IN_NEW_TAB.in_map(Map::Tenxer)` so `Ctrl+Shift+Enter` is a no-op and `Ctrl+Enter` still opens the focused folder in a new tab (`lgse/strata#1543`).
+2. **Modal image drop on tabs (`crates/strata-app/src/dnd/policy.rs`, `crates/strata-app/src/dnd/content.rs`, `crates/strata-app/src/tab_strip/drops.rs`)**: Added `tab_drop_action` and `FileDrop::allow_modal_image()` so external image drops onto local folder tabs are accepted and saved via `content::commit_without_reveal` when `shell::modal_open(app)` is true, skipping the `before` tab-selection callback and `open_folder_after_drop` navigation so the active tab is untouched (`lgse/strata#1547`). Regular file-list drops (including file lists paired with image MIME types), plain text/web-link drops without image MIME types, in-app local drags, non-tab targets, and non-local/Trash destinations remain blocked while a modal is open.
+   - **UI layer note**: Unlike GTK4 `main` (where per-tab modals lived below the tab strip inside `content.overlay`), Rune's `dialog::Shell` mounts all open modals in `rune_kit::root(window, layer)` with a full-window backdrop above the tab strip, so live pointer/DnD hit-testing (`strata_platform::dnd::top_target`) remains intentionally shielded while a modal is visibly open; the aligned tab drop policy preserves `main` parity whenever a drop reaches the tab drop handler (including async image drops already in flight when a modal opens).
+3. Added behavioral unit tests in `crates/strata-app/src/tab_strip/tests.rs`, `crates/strata-app/src/tab_strip/tests/drops.rs`, and `crates/strata-app/src/dnd/tests.rs`.

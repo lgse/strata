@@ -2,14 +2,14 @@
 
 use rune::Tx;
 use strata_core::model::FileEntry;
-use strata_desktop::keys::{Modifiers, bindings::OPEN_IN_NEW_TAB};
+use strata_desktop::keys::{Map, Modifiers, bindings::OPEN_IN_NEW_TAB};
 
 use super::{open_in_background_tab, open_in_new_tab};
 use crate::{
     App,
     commands::{self, Action, Call, Keys, On, Outcome, Situation, Stage},
     menus,
-    shell::tabs::tabs,
+    shell::{self, tabs::tabs},
 };
 
 /// `item_view_has_focus() && !text_has_focus()`.
@@ -77,11 +77,29 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-/// Ctrl wins over Shift, so Ctrl+Shift+Enter opens a tab, not a window.
+fn in_default_listing(app: &App, at: &Situation) -> bool {
+    !shell::preferences(app).tenxer_mode && from_the_listing(app, at)
+}
+
+fn in_tenxer_listing(app: &App, at: &Situation) -> bool {
+    shell::preferences(app).tenxer_mode && from_the_listing(app, at)
+}
+
+/// In default mode Ctrl wins over Shift, so Ctrl+Shift+Enter opens a tab, not a window.
+/// In 10xer mode `OPEN_IN_NEW_TAB` matches exact modifiers so Ctrl+Shift+Enter is a no-op.
 pub(super) const OPEN_IN_TAB: Action<App> = Action::new("open-in-tab", opened)
     .command(OPEN_IN_NEW_TAB)
-    .keys(&[Keys::at(
-        Stage::ItemNavigation,
-        &[OPEN_IN_NEW_TAB.ignoring(Modifiers::SHIFT_MASK)],
-    )
-    .when(from_the_listing)]);
+    .keys(&[
+        Keys::at(
+            Stage::ItemNavigation,
+            &[OPEN_IN_NEW_TAB
+                .in_map(Map::Default)
+                .ignoring(Modifiers::SHIFT_MASK)],
+        )
+        .when(in_default_listing),
+        Keys::at(
+            Stage::ItemNavigation,
+            &[OPEN_IN_NEW_TAB.in_map(Map::Tenxer)],
+        )
+        .when(in_tenxer_listing),
+    ]);

@@ -228,6 +228,67 @@ fn ctrl_enter_opens_the_cursors_folder_in_a_new_tab() {
     );
 }
 
+#[test]
+fn ctrl_shift_enter_opens_a_tab_in_default_mode_but_is_a_noop_in_tenxer_mode() {
+    hosted(
+        MODULE,
+        "ctrl_shift_enter_opens_a_tab_in_default_mode_but_is_a_noop_in_tenxer_mode",
+        |mut host| {
+            let folder = fixture();
+            opened(&mut host, folder.path());
+            let first = Location::local(folder.path());
+            let documents = Location::local(folder.path().join("documents"));
+            let ctrl_shift = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+
+            // Default mode: Ctrl wins over Shift, so Ctrl+Shift+Enter opens a new tab.
+            let view = shell::view_focus(host.app()).expect("the view's key");
+            act(&mut host, |app, tx| {
+                app.browser
+                    .select_entries_by_name_at(0, &["documents".into()]);
+                tx.focus(view, true);
+            });
+            press(&mut host, Key::Enter, ctrl_shift);
+            assert_eq!(
+                located(&mut host, 2),
+                [Some(first.clone()), Some(documents.clone())]
+            );
+
+            // Switch back to the root tab and enable 10xer mode.
+            let root_tab = tabs(host.app())[0];
+            assert!(act(&mut host, |app, tx| select(app, root_tab, tx)));
+            act(&mut host, |app, _| {
+                shell::saved(app).change(|settings| settings.tenxer_mode = true);
+                app.browser
+                    .select_entries_by_name_at(0, &["archive".into()]);
+            });
+            let view = shell::view_focus(host.app()).expect("the view's key");
+            act(&mut host, |_, tx| tx.focus(view, true));
+
+            // 10xer mode: Ctrl+Shift+Enter must be a no-op.
+            press(&mut host, Key::Enter, ctrl_shift);
+            assert_eq!(
+                tabs(host.app()).len(),
+                2,
+                "Ctrl+Shift+Enter must not open a tab in 10xer mode"
+            );
+            assert_eq!(shown_tab(host.app()), root_tab);
+
+            // 10xer mode: plain Ctrl+Enter still opens the focused folder in a new tab.
+            press(&mut host, Key::Enter, ctrl());
+            let archive = Location::local(folder.path().join("archive"));
+            assert_eq!(
+                located(&mut host, 3),
+                [Some(first), Some(documents), Some(archive)]
+            );
+            assert_eq!(Some(&shown_tab(host.app())), tabs(host.app()).last());
+        },
+    );
+}
+
 /// The name of the dialog shown, if one is.
 pub(super) fn dialog(host: &Offscreen) -> Option<String> {
     let tree = host.tree();

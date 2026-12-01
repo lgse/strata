@@ -128,6 +128,33 @@ fn refuses_file_drop(app: &App, destination: &Location) -> bool {
     drops_blocked(app) || !valid_drop_destination(destination)
 }
 
+/// External image drops onto a local folder tab still save while a modal is open,
+/// matching GTK `main`'s companion image target (without selecting the tab).
+fn allows_modal_image_offer(app: &App, destination: &Location, offer: &DropOffer) -> bool {
+    !super::is_sidebar_drag(app)
+        && valid_drop_destination(destination)
+        && destination.native_path().is_some()
+        && content::offers_image(offer)
+        && !offer.uris.as_deref().is_some_and(|uris| {
+            matches!(
+                content::classify_uri_list(uris),
+                content::UriList::Files | content::UriList::MixedRefused
+            )
+        })
+}
+
+pub(crate) fn tab_drop_action(
+    app: &App,
+    destination: &Location,
+    offer: &DropOffer,
+    mods: Mods,
+) -> Option<DropAction> {
+    if shell::modal_open(app) {
+        return allows_modal_image_offer(app, destination, offer).then_some(DropAction::Copy);
+    }
+    drop_action(app, destination, offer, mods)
+}
+
 /// Hover action when `uris` are not a file transfer (`None` means continue with file transfer).
 fn content_uri_action(
     destination: &Location,
@@ -238,6 +265,7 @@ pub(crate) type BeforeCommit = Box<dyn FnOnce(&mut App, &mut Tx)>;
 pub(crate) struct FileDrop {
     destination: Location,
     before: Option<BeforeCommit>,
+    allow_modal_image: bool,
 }
 
 impl FileDrop {
@@ -245,7 +273,13 @@ impl FileDrop {
         Self {
             destination,
             before: None,
+            allow_modal_image: false,
         }
+    }
+
+    pub(crate) fn allow_modal_image(mut self) -> Self {
+        self.allow_modal_image = true;
+        self
     }
 
     pub(crate) fn before(mut self, before: impl FnOnce(&mut App, &mut Tx) + 'static) -> Self {
@@ -282,7 +316,17 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
     let FileDrop {
         destination,
         before,
+        allow_modal_image,
     } = drop;
+    if shell::modal_open(app) {
+        if !allow_modal_image || !allows_modal_image_offer(app, &destination, &dropped.offer) {
+            return false;
+        }
+        let Some(content) = content::read(dropped) else {
+            return false;
+        };
+        return content::commit_without_reveal(app, destination, content, tx);
+    }
     if refuses_file_drop(app, &destination) {
         return false;
     }
