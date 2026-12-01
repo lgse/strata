@@ -342,11 +342,12 @@ fn startup_section(ctx: PageCtx<'_>) -> Option<El> {
         || tr("Home directory"),
         |dir| abbreviate_home(Path::new(dir)),
     );
-    let choose = Button::new(default_dir_label)
+    let choose = Button::new(default_dir_label.clone())
         .variant(ButtonVariant::Neutral)
         .on_press_tx(choose_default_directory)
         .build(&app.look.kit)
-        .description(tr("Select default directory"));
+        .label(tr("Default directory"))
+        .description(default_dir_label);
     let reset = Button::new(tr("Reset"))
         .variant(ButtonVariant::Neutral)
         .disabled(prefs.default_directory.is_none())

@@ -7,8 +7,10 @@ use serde_json::Value;
 use strata_core::i18n::tr;
 
 use crate::{
-    error_dialog, launch,
-    settings_dialog::tests::{click, has_state, press},
+    error_dialog,
+    host::offscreen::Offscreen,
+    launch,
+    settings_dialog::tests::{click, element_help, has_state, press},
     shell,
     test_support::{PATIENCE, hosted, view},
 };
@@ -23,6 +25,33 @@ fn find_by_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         .next()
 }
 
+fn visible_button_text(host: &Offscreen, button_key: &str) -> String {
+    let segment = format!("{button_key}/");
+    host.elements()
+        .into_iter()
+        .find(|el| {
+            !el.exiting
+                && el.path.contains(&segment)
+                && el.key.as_deref() == Some("label")
+                && el.text.is_some()
+        })
+        .and_then(|el| el.text)
+        .unwrap_or_else(|| panic!("expected visible text child under {button_key:?}"))
+}
+
+fn assert_choose_button_state(host: &Offscreen, expected_value: &str) {
+    let tree = host.tree();
+    let choose = find_by_key(&tree, CHOOSE_KEY).expect("choose button");
+    assert_eq!(view::text(choose, "name"), tr("Default directory"));
+    assert_eq!(view::text(choose, "description"), expected_value);
+    assert_eq!(visible_button_text(host, CHOOSE_KEY), expected_value);
+    assert_eq!(
+        element_help(host, CHOOSE_KEY),
+        None,
+        "labelled default-directory button must not carry a tooltip"
+    );
+}
+
 #[test]
 fn default_directory_chooser_picks_abbreviates_cancels_errors_and_resets() {
     hosted(
@@ -31,13 +60,8 @@ fn default_directory_chooser_picks_abbreviates_cancels_errors_and_resets() {
         |mut host| {
             click(&mut host, "header-settings");
 
+            assert_choose_button_state(&host, &tr("Home directory"));
             let tree = host.tree();
-            let choose = find_by_key(&tree, CHOOSE_KEY).expect("choose button");
-            assert_eq!(view::text(choose, "name"), tr("Home directory"));
-            assert_eq!(
-                view::text(choose, "description"),
-                tr("Select default directory")
-            );
             let reset = find_by_key(&tree, RESET_KEY).expect("reset button");
             assert!(has_state(reset, "disabled"));
 
@@ -53,9 +77,8 @@ fn default_directory_chooser_picks_abbreviates_cancels_errors_and_resets() {
                 }),
                 "picked path saved to preferences"
             );
+            assert_choose_button_state(&host, "~/Projects");
             let tree = host.tree();
-            let choose = find_by_key(&tree, CHOOSE_KEY).expect("choose button");
-            assert_eq!(view::text(choose, "name"), "~/Projects");
             let reset = find_by_key(&tree, RESET_KEY).expect("reset button");
             assert!(!has_state(reset, "disabled"));
 
@@ -96,21 +119,12 @@ fn default_directory_chooser_picks_abbreviates_cancels_errors_and_resets() {
             assert!(host.run_until(PATIENCE, |h| {
                 shell::preferences(h.app()).default_directory.as_ref() == Some(&external)
             }));
-            assert_eq!(
-                view::text(
-                    find_by_key(&host.tree(), CHOOSE_KEY).expect("choose"),
-                    "name"
-                ),
-                "/tmp/strata-default-dir"
-            );
+            assert_choose_button_state(&host, "/tmp/strata-default-dir");
 
             click(&mut host, RESET_KEY);
             assert!(shell::preferences(host.app()).default_directory.is_none());
+            assert_choose_button_state(&host, &tr("Home directory"));
             let tree = host.tree();
-            assert_eq!(
-                view::text(find_by_key(&tree, CHOOSE_KEY).expect("choose"), "name"),
-                tr("Home directory")
-            );
             assert!(has_state(
                 find_by_key(&tree, RESET_KEY).expect("reset"),
                 "disabled"

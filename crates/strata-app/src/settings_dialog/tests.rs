@@ -1932,3 +1932,114 @@ fn settings_nav_rail_and_segmented_controls_support_arrow_navigation() {
         },
     );
 }
+
+fn nav_icon_atlas_uv(
+    host: &mut Offscreen,
+    glyph: &'static rune::Icon,
+    size: f32,
+) -> ([f32; 2], f32) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "icon sizes are small positive point values"
+    )]
+    let canvas = (size - 1.0 / 64.0).ceil().max(1.0) as u32;
+    let quad = host
+        .runtime()
+        .text
+        .icon_quad_sized(
+            glyph,
+            (canvas, size),
+            [0.0, 0.0],
+            rune::text::Facing::Upright,
+        )
+        .expect("nav icon rasterizes into glyph atlas");
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "atlas UV y coordinate is non-negative"
+    )]
+    let page = (quad.uv[1] as u32) / rune::text::ATLAS_SIZE;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "atlas page offset fits exactly in f32"
+    )]
+    let uv = [
+        quad.uv[0],
+        quad.uv[1] - (page * rune::text::ATLAS_SIZE) as f32,
+    ];
+    #[expect(clippy::cast_precision_loss, reason = "atlas page index fits in f32")]
+    (uv, page as f32)
+}
+
+fn assert_nav_rail_paints_expected_icons(host: &mut Offscreen, mode: &str) {
+    let mut painted_slots = std::collections::BTreeSet::new();
+    for entry in super::NAVIGATION.iter().filter(|e| super::entry_shown(e)) {
+        let nav_key = entry.id.nav_key();
+        let segment = format!("{nav_key}/");
+        let icon_el = host
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.role == "icon" && el.path.contains(&segment))
+            .unwrap_or_else(|| panic!("{mode}: missing icon inside {nav_key}"));
+        let size = icon_el.rect[2].min(icon_el.rect[3]);
+        let glyph = host.app().look.icon(entry.icon);
+        let want = nav_icon_atlas_uv(host, glyph, size);
+        let slot_key = (
+            want.0[0].round() as i32,
+            want.0[1].round() as i32,
+            want.1.round() as i32,
+        );
+        assert!(
+            painted_slots.insert(slot_key),
+            "{mode}: {nav_key} ({}) shares a glyph atlas slot with another nav item",
+            glyph.name
+        );
+        let matched = host.runtime().instances.iter().any(|inst| {
+            (inst.rect[0] - icon_el.rect[0]).abs() <= 1.5
+                && (inst.rect[1] - icon_el.rect[1]).abs() <= 1.5
+                && (inst.uv[0] - want.0[0]).abs() < 0.5
+                && (inst.uv[1] - want.0[1]).abs() < 0.5
+                && (inst.params[0] - want.1).abs() < 0.5
+        });
+        assert!(
+            matched,
+            "{mode}: {nav_key} should paint expected icon {}",
+            glyph.name
+        );
+    }
+}
+
+#[test]
+fn settings_nav_rail_renders_distinct_main_parity_icons_in_wide_and_compact_modes() {
+    use strata_kit::icons::IconName;
+
+    let expected = [
+        (PageId::General, IconName::Sliders),
+        (PageId::Appearance, IconName::Palette),
+        (PageId::Actions, IconName::Play),
+        (PageId::Keyboard, IconName::Keyboard),
+        (PageId::Integrations, IconName::Blocks),
+        (PageId::Updates, IconName::Downloads),
+        (PageId::Diagnostics, IconName::Stethoscope),
+        (PageId::About, IconName::Info),
+    ];
+    let actual: Vec<_> = super::NAVIGATION
+        .iter()
+        .map(|entry| (entry.id, entry.icon))
+        .collect();
+    assert_eq!(actual, expected);
+
+    hosted(
+        MODULE,
+        "settings_nav_rail_renders_distinct_main_parity_icons_in_wide_and_compact_modes",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_nav_rail_paints_expected_icons(&mut host, "wide");
+
+            resize_window(&mut host, (640.0, 480.0));
+            assert_compact_rail(&host);
+            assert_nav_rail_paints_expected_icons(&mut host, "compact");
+        },
+    );
+}
