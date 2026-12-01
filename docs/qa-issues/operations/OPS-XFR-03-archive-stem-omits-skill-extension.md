@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-03
 title: "archive_stem omits .skill, causing multi-root .skill extraction to collide with itself"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -54,3 +54,8 @@ Extracting a multi-root `.skill` archive via **Extract here** fails to strip the
 
 - Add `".skill"` to the suffix array in `archive_stem` at `crates/strata-fs/src/adapters/local_operations/archive/destination.rs:200`.
 - Add `("helper.skill", "helper")` and `("helper.SKILL", "helper")` cases to `archive_stem_strips_known_extensions` in `crates/strata-fs/src/adapters/local_operations/archive/destination/tests.rs`.
+
+## Resolution
+
+- Consolidated recognized archive suffixes (`.tar.gz`, `.tgz`, `.tar`, `.zip`, `.skill`, `.7z`, `.rar`) into `ArchiveFormat::SUFFIXES` in `crates/strata-core/src/model/archive.rs`, added `ArchiveFormat::stem`, and delegated `archive_stem` in `crates/strata-fs/src/adapters/local_operations/archive/destination.rs` to it so format detection and stem stripping stay in sync.
+- Added unit tests covering case-insensitive `.skill` stripping, bare/dot-only suffix edge cases, parity across all registered suffixes, and end-to-end multi-root `.skill` extraction beside the archive without self-collision.

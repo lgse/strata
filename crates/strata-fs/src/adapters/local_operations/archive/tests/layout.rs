@@ -188,3 +188,32 @@ fn bundled_extraction_reserves_a_fresh_name_against_existing_entries() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn multi_root_skill_extracts_beside_itself_without_colliding() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (archive_name, expected_folder) in [("helper.skill", "helper"), ("UPPER.SKILL", "UPPER")] {
+        let dir = tempfile::tempdir()?;
+        let archive = dir.path().join(archive_name);
+        write_zip_stored(&archive, &[("alpha.txt", b"alpha"), ("beta.txt", b"beta")])?;
+
+        let events = run_extraction(extract_request(6, &archive, dir.path()));
+
+        expect_extracted_as(&events, expected_folder);
+        expect_contents(
+            &[
+                (dir.path().join(expected_folder).join("alpha.txt"), b"alpha"),
+                (dir.path().join(expected_folder).join("beta.txt"), b"beta"),
+            ],
+            archive_name,
+        )?;
+        expect_listings(
+            &[
+                (dir.path().join(expected_folder), &["alpha.txt", "beta.txt"]),
+                (dir.path().to_path_buf(), &[expected_folder, archive_name]),
+            ],
+            archive_name,
+        )?;
+    }
+    Ok(())
+}
