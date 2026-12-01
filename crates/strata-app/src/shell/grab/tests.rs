@@ -3,6 +3,7 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods};
+use strata_components::{collection::pointer::PointerSettings, dialog::CLOSING_SHIELD_KEY};
 use strata_fs::app::BrowserEvent;
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     host::offscreen::Offscreen,
     test_support::{
         folder_of, send_key,
-        view::{Shape, double_click, hosted_with, open},
+        view::{Shape, all, hosted_with, open},
     },
 };
 
@@ -23,10 +24,47 @@ const LIST: Shape = Shape {
     entry: "list-item",
 };
 
-fn turns(host: &mut Offscreen) {
-    for _ in 0..3 {
-        host.turn();
+fn has_closing_shield(host: &Offscreen) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|el| el.key.as_deref() == Some(CLOSING_SHIELD_KEY))
+}
+
+fn wait_for_closing_shield_to_clear(host: &mut Offscreen) {
+    assert!(
+        has_closing_shield(host),
+        "closing shield mounts while the dismissed dialog fades out"
+    );
+    for _ in 0..24 {
+        let _ = host.step_virtual(1.0 / 60.0);
+        if !has_closing_shield(host) {
+            return;
+        }
     }
+    panic!("closing shield did not unmount after the dialog exit fade");
+}
+
+fn entry_center(host: &Offscreen, name: &str) -> (f32, f32) {
+    let tree = host.tree();
+    let entries = all(&tree, &|node| {
+        node["role"] == LIST.entry && node["name"] == name
+    });
+    let bounds = &entries.first().expect("the entry")["bounds"];
+    let at = |index: usize| bounds[index].as_f64().expect("a bound");
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    ((at(0) + at(2) / 2.0) as f32, (at(1) + at(3) / 2.0) as f32)
+}
+
+fn double_click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
+    let runtime = host.runtime();
+    runtime.pointer_move(x, y);
+    for _ in 0..2 {
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+    }
+    let _ = host.step_virtual(0.0);
+    while host.turn_virtual_zero() {}
 }
 
 fn register_noop_text_handler() {
@@ -66,13 +104,15 @@ fn a_double_click_after_a_dialog_closes_opens_again() {
                 }
             });
 
-            double_click(&mut host, LIST, "todo.txt");
+            let todo_at = entry_center(&host, "todo.txt");
+            let first_click_at = host.runtime_ref().clock;
+            double_click_at(&mut host, todo_at);
             assert_eq!(opened.get(), 1, "the first double click opens todo.txt");
 
             host.runtime().update(|app: &mut App, _| {
                 error_dialog::show(app, Error::new("Failed", "Why it failed"));
             });
-            turns(&mut host);
+            let _ = host.step_virtual(0.001);
             send_key(
                 &mut host,
                 KeyEvent {
@@ -80,9 +120,20 @@ fn a_double_click_after_a_dialog_closes_opens_again() {
                     mods: Mods::default(),
                 },
             );
-            turns(&mut host);
+            let _ = host.step_virtual(0.001);
 
-            double_click(&mut host, LIST, "todo.txt");
+            // Advance virtual time past the dialog closing shield's ~310 ms exit fade while
+            // staying inside the 400 ms double-click interval so this still verifies that the
+            // modal broke the prior click run.
+            wait_for_closing_shield_to_clear(&mut host);
+            let elapsed = host.runtime_ref().clock - first_click_at;
+            let double_click_window = PointerSettings::default().double_click.as_secs_f64();
+            assert!(
+                elapsed < double_click_window,
+                "second double click must land within the {double_click_window:.3} s double-click interval (elapsed {elapsed:.3} s)"
+            );
+
+            double_click_at(&mut host, todo_at);
             assert_eq!(opened.get(), 2, "the second double click opens it again");
         },
     );
