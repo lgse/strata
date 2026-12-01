@@ -2564,3 +2564,143 @@ fn long_title_clamps_to_two_lines_keeps_body_room_and_preserves_accessible_name(
         );
     }
 }
+
+struct SecondaryCase {
+    secondary_enabled: bool,
+    with_extra: bool,
+    initial: super::Focus,
+    pressed: Vec<&'static str>,
+}
+
+fn secondary_case_view(s: &SecondaryCase, _cx: &mut Cx<SecondaryCase>) -> El {
+    let look = Look::fallback(false);
+    let mut layer = Vec::new();
+    let mut dialog = super::StrataDialog::new("d", "Customize", |_: &mut SecondaryCase| {})
+        .open(true)
+        .reduced_motion(true)
+        .secondary("Clear", |s: &mut SecondaryCase| {
+            s.pressed.push("secondary");
+            s.secondary_enabled = false;
+        })
+        .secondary_enabled(s.secondary_enabled)
+        .primary("Done", |s: &mut SecondaryCase| s.pressed.push("primary"))
+        .initial_focus(s.initial.clone());
+    if s.with_extra {
+        dialog = dialog.action("extra", "Reset", |s: &mut SecondaryCase| {
+            s.pressed.push("extra");
+        });
+    }
+    dialog.build(&look, &mut layer);
+    rune_kit::root(col(), layer)
+}
+
+fn a11y_disabled<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
+    rt.accessibility_tree()
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key))
+        .unwrap_or_else(|| panic!("missing a11y node for {key}"))
+        .1
+        .is_disabled()
+}
+
+fn focused_dialog_key<S: 'static>(rt: &Runtime<S>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.focused)
+        .and_then(|el| el.key)
+}
+
+#[test]
+fn secondary_enabled_gates_disabled_state_footer_arrows_and_focus_rescue() {
+    let mut rt = Runtime::new(
+        SecondaryCase {
+            secondary_enabled: false,
+            with_extra: true,
+            initial: super::Focus::Primary,
+            pressed: Vec::new(),
+        },
+        secondary_case_view,
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let secondary = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("d-secondary"))
+        .expect("secondary button mounted");
+    assert!(!secondary.focusable, "disabled secondary is not focusable");
+    assert!(a11y_disabled(&rt, "d-secondary"));
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-primary"));
+
+    // Clicking disabled secondary does not invoke its handler.
+    let [x, y, w, h] = secondary.visible;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.pressed.is_empty());
+
+    // Footer Left/Right arrows skip disabled secondary between extra action and primary.
+    rt.update(|_, tx| tx.focus("d-primary", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-extra"));
+    rt.key(key(Key::Right));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-primary"));
+
+    // Enabling secondary lets Left focus it; pressing it disables it and rescues focus to primary.
+    rt.update(|s, _| {
+        s.with_extra = false;
+        s.secondary_enabled = true;
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!a11y_disabled(&rt, "d-secondary"));
+
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-secondary"));
+    rt.key(key(Key::Enter));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.pressed, ["secondary"]);
+    assert!(a11y_disabled(&rt, "d-secondary"));
+    assert_eq!(
+        focused_dialog_key(&rt).as_deref(),
+        Some("d-primary"),
+        "disabling the focused secondary button rescues focus to primary"
+    );
+
+    // Left from primary with disabled secondary as the only sibling stays on primary.
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-primary"));
+}
+
+#[test]
+fn initial_focus_secondary_skips_disabled_secondary_button() {
+    let mut rt = Runtime::new(
+        SecondaryCase {
+            secondary_enabled: false,
+            with_extra: false,
+            initial: super::Focus::Secondary,
+            pressed: Vec::new(),
+        },
+        secondary_case_view,
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert_ne!(
+        focused_dialog_key(&rt).as_deref(),
+        Some("d-secondary"),
+        "disabled secondary must not take initial focus"
+    );
+    assert!(a11y_disabled(&rt, "d-secondary"));
+}

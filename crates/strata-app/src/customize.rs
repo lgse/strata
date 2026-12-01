@@ -204,6 +204,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .subtitle(item.name.clone())
         .children(children)
         .secondary(tr("Clear"), clear)
+        .secondary_enabled(color.is_some() || icon.is_some())
         .primary(tr("Done"), close)
         .initial_focus(Focus::Primary)
         .close_label(tr("Close dialog"))

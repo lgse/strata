@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-06
 title: "Customize dialog's Clear button is always enabled, even for uncustomized items"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -55,3 +55,9 @@ In `main`, the Customize Folder / Customize File dialog disables its **Clear** b
 
 - Add `.secondary_enabled(bool)` to `StrataDialog` (or switch the Clear button in `crates/strata-app/src/customize.rs:206` to `.action("clear", tr("Clear"), clear).action_enabled("clear", color.is_some() || icon.is_some())` preserving button placement/styling).
 - Add assertions in `crates/strata-app/src/customize/tests.rs` verifying **Clear** is disabled before picking a color/icon, enabled after picking, and disabled again after pressing **Clear**.
+
+## Resolution
+
+- Added `StrataDialog::secondary_enabled(bool)` in `crates/strata-components/src/dialog/action.rs` mirroring `primary_enabled`, excluding disabled secondary buttons from interaction, initial focus, and footer arrow navigation.
+- Bound `.secondary_enabled(color.is_some() || icon.is_some())` in `crates/strata-app/src/customize.rs` while preserving the `customize-*-secondary` key and button styling.
+- Added behavioral regression tests in `crates/strata-components/src/dialog/tests.rs` and `crates/strata-app/src/customize/tests.rs` covering disabled state, color/icon/emoji toggling, footer arrow skipping, and focus movement to **Done** when **Clear** disables itself.
