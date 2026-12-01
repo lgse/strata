@@ -741,8 +741,16 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     let (src, st) = (cfg.get_mut)(s);
     st.viewport = Rect::from(r);
     st.row_height = row_height;
+    let viewport = st.viewport;
     if r[2] <= 0.0 {
-        tx.live_only();
+        let changed = cfg
+            .rest
+            .as_ref()
+            .and_then(|r| r.on_viewport.as_ref())
+            .is_some_and(|on_viewport| on_viewport(s, viewport, tx));
+        if !changed {
+            tx.live_only();
+        }
         return;
     }
     let mut changed = if st.laid_out {
@@ -759,7 +767,6 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     {
         st.reveal(&cfg.key, src, index, tx);
     }
-    let viewport = st.viewport;
     if let Some(on_viewport) = cfg.rest.as_ref().and_then(|r| r.on_viewport.as_ref()) {
         changed |= on_viewport(s, viewport, tx);
     }

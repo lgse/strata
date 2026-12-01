@@ -33,6 +33,7 @@ pub(super) fn table(app: &App) -> ListTable<App> {
     .cells_version(columns::cells_version)
     .tooltip(columns::row_tooltip)
     .follow_sideways(crate::peek::follow_sideways)
+    .on_viewport(crate::peek::constrain_list_viewport)
     .on_layout(|app: &mut App, change, _| columns::keep_layout(app, change))
     .on_widths(|app: &mut App, widths, _| columns::keep_widths(app, widths))
     .on_sort(|app: &mut App, intent, _| crate::sort::headings::pressed(app, intent))

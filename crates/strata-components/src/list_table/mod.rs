@@ -99,6 +99,7 @@ type SortFn<S> = Rc<dyn Fn(&mut S, SortIntent, &mut Tx)>;
 type LayoutFn<S> = Rc<dyn Fn(&mut S, LayoutChange, &mut Tx)>;
 type WidthsFn<S> = Rc<dyn Fn(&mut S, ColumnWidths, &mut Tx)>;
 type SidewaysFn<S> = Rc<dyn Fn(&S) -> Box<dyn Fn(ScrollPos)>>;
+type ViewportFn<S> = Rc<dyn Fn(&mut S, Rect, &mut Tx) -> bool>;
 
 /// What the table was built with, shared by its parts' handlers.
 pub(crate) struct Shared<S> {
@@ -112,6 +113,7 @@ pub(crate) struct Shared<S> {
     on_sort: Option<SortFn<S>>,
     on_layout: Option<LayoutFn<S>>,
     on_widths: Option<WidthsFn<S>>,
+    on_viewport: Option<ViewportFn<S>>,
     sideways: Vec<SidewaysFn<S>>,
     labels: Rc<ListTableLabels>,
 }
@@ -129,6 +131,7 @@ impl<S> Clone for Shared<S> {
             on_sort: self.on_sort.clone(),
             on_layout: self.on_layout.clone(),
             on_widths: self.on_widths.clone(),
+            on_viewport: self.on_viewport.clone(),
             sideways: self.sideways.clone(),
             labels: self.labels.clone(),
         }
@@ -166,6 +169,7 @@ impl<S: 'static> ListTable<S> {
                 on_sort: None,
                 on_layout: None,
                 on_widths: None,
+                on_viewport: None,
                 sideways: Vec::new(),
                 labels: Rc::new(ListTableLabels::default()),
             },
@@ -214,6 +218,12 @@ impl<S: 'static> ListTable<S> {
     /// Hears new widths, once per resize or fit: the host keeps them for this scope.
     pub fn on_widths(mut self, f: impl Fn(&mut S, ColumnWidths, &mut Tx) + 'static) -> Self {
         self.shared.on_widths = Some(Rc::new(f));
+        self
+    }
+
+    /// Hears the sideways scroll viewport's laid-out rect in window points; return `true` if state changed.
+    pub fn on_viewport(mut self, f: impl Fn(&mut S, Rect, &mut Tx) -> bool + 'static) -> Self {
+        self.shared.on_viewport = Some(Rc::new(f));
         self
     }
 
@@ -426,9 +436,12 @@ impl<S: 'static> ListTable<S> {
             .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
                 let st = (layout_shared.table_mut)(s);
                 let rect = Rect::from(r);
-                let width_changed = st.viewport.w != rect.w;
+                let mut changed = st.viewport.w != rect.w;
                 st.viewport = rect;
-                if !width_changed {
+                if let Some(on_viewport) = &layout_shared.on_viewport {
+                    changed |= on_viewport(s, rect, tx);
+                }
+                if !changed {
                     tx.live_only();
                 }
             })

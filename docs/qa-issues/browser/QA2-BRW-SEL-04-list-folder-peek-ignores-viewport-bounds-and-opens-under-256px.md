@@ -66,5 +66,5 @@ consolidated_ids: []
 
 - Captured `scroll-view#list-scroll`'s full window-point viewport rect on `ListTableState` (`ListTableState::viewport`) and wired it into `FolderPeek::bounds(...)` in `crates/strata-app/src/peek.rs` when List's table is active (leaving pane-filtered List results and Icons view using their own unclipped collection viewports).
 - Wired `ListTable::follow_sideways` with `FolderPeek::follow_sideways` in `crates/strata-app/src/list/view.rs` so horizontal scrolling hides and dismisses an open List Folder Peek cleanly.
-- Clamped `Side::Over` placement in `strata_components::folder_peek::place` to `>= viewport.x` and added `PeekState::constrain` (wired via `Rest::on_viewport` and `Peek::poll`) so narrowing a viewport below `256 px` or past an open card dismisses the peek cleanly.
+- Clamped `Side::Over` placement in `strata_components::folder_peek::place` to `>= viewport.x` and added `PeekState::constrain` (wired synchronously via `Rest::on_viewport` and `ListTable::on_viewport`) so narrowing a viewport below `256 px`, collapsing to zero width, or clipping an open card dismisses the peek on that layout frame.
 - Added unit and hosted offscreen regression tests in `crates/strata-components/src/folder_peek/tests.rs` and `crates/strata-app/src/peek/tests.rs`.

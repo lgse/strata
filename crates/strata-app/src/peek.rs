@@ -109,8 +109,7 @@ impl Part for Peek {
     }
 
     fn poll(app: &mut App, clock: f64, _: &mut Tx) -> bool {
-        let closed = follow_viewport(app);
-        poll_thumbnails(app, clock) | closed
+        poll_thumbnails(app, clock)
     }
 }
 
@@ -313,24 +312,18 @@ fn list_bounds(app: &App) -> Option<Rect> {
     (crate::tenxer::shows(app, List::KEY) && !app.filter.pane.shows()).then(|| app.list.viewport())
 }
 
-fn open_viewport(app: &App) -> Option<Rect> {
-    let target = app.peek.state.target()?;
-    let collection = if app.filter.pane.shows() {
-        app.filter.pane.collection()
-    } else {
-        match target.collection.as_ref() {
-            Icons::KEY => Icons::single(app).pane.collection(),
-            List::KEY => List::single(app).pane.collection(),
-            _ => return None,
-        }
-    };
-    Some(peek().viewport(app, collection.viewport()))
-}
-
-fn follow_viewport(app: &mut App) -> bool {
-    let Some(viewport) = open_viewport(app) else {
+/// Constrains an open List peek synchronously when `list-scroll` lays out at a new rect.
+pub(crate) fn constrain_list_viewport(app: &mut App, _viewport: Rect, _: &mut Tx) -> bool {
+    if app.filter.pane.shows()
+        || app
+            .peek
+            .state
+            .target()
+            .is_none_or(|target| target.collection.as_ref() != List::KEY)
+    {
         return false;
-    };
+    }
+    let viewport = peek().viewport(app, List::single(app).pane.collection().viewport());
     if app.peek.state.constrain(viewport) == Change::Closed {
         app.browser.close_peek();
         ended(app);

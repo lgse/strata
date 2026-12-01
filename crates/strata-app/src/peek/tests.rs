@@ -873,12 +873,12 @@ fn icons_i_peeks_directory_filter_and_search_hits() {
 
 fn resize(host: &mut Offscreen, width: f32, height: f32) {
     host.runtime().set_viewport((width, height), 1.0);
-    // Frame 1 lays out at the new size and queues `on_layout_tx`; Frame 2 delivers it and commits;
-    // Frame 3+ settles any exit transitions.
-    for _ in 0..3 {
-        let _ = host.turn();
+    loop {
+        let worked = host.turn();
+        if !worked && !host.runtime().has_pending_input() {
+            break;
+        }
     }
-    while host.turn() {}
 }
 
 fn element_rect(host: &Offscreen, key: &str) -> [f32; 4] {
