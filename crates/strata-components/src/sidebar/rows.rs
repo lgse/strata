@@ -446,7 +446,12 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
             }
             _ => spec.label.to_owned(),
         };
-        el = el.help(help).help_side(Side::Right);
+        el = el
+            .help(crate::tooltip::wrappable(&help).into_owned())
+            .help_side(Side::Right);
+        if spec.description.is_none_or(str::is_empty) {
+            el = el.description("");
+        }
     }
     el
 }

@@ -28,13 +28,18 @@ const ICONS: Shape = Shape {
     entry: "grid-cell",
 };
 
-fn hover_rect(host: &mut Offscreen, rect: [f32; 4]) -> Option<String> {
+fn hover_rect_with_box(host: &mut Offscreen, rect: [f32; 4]) -> Option<(String, [f32; 4])> {
     let rt = host.runtime();
     rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
     rt.frame(1.0 / 60.0);
     let delay = rt.help_delay;
     rt.frame(delay + 0.1);
-    rt.help_tooltip().map(|(text, _)| text.to_owned())
+    rt.help_tooltip()
+        .map(|(text, bounds)| (text.to_owned(), bounds))
+}
+
+fn hover_rect(host: &mut Offscreen, rect: [f32; 4]) -> Option<String> {
+    hover_rect_with_box(host, rect).map(|(text, _)| text)
 }
 
 fn find_rect(host: &Offscreen, pred: impl Fn(&rune::ElementInfo) -> bool) -> [f32; 4] {
@@ -251,5 +256,135 @@ fn list_rows_include_date_when_modified_column_is_hidden() {
             assert_eq!(long_tip, expected_long);
             assert_ne!(long_tip, iso_tip);
         },
+    );
+}
+
+const UNBROKEN_240: &str = "zzzz_extremely_long_240_char_filename_with_many_underscore_segments_and_numbers_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_END.txt";
+
+fn assert_a11y_node_has_no_zwsp(host: &Offscreen, expected_label: &str) {
+    let tree = host.runtime_ref().accessibility_tree();
+    let (_, row) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(expected_label))
+        .expect("entry a11y node with clean filename label");
+    assert!(
+        row.description().is_none_or(|d| !d.contains('\u{200B}')),
+        "entry a11y description must not contain ZWSP: {:?}",
+        row.description()
+    );
+}
+
+fn assert_long_unbroken_tooltip_wraps_and_clamps(
+    mode: &'static str,
+    shape: Shape,
+    target_key: Option<&'static str>,
+    test_name: &str,
+) {
+    hosted_with(
+        MODULE,
+        mode,
+        "date_format = \"iso\"\n".to_owned(),
+        test_name,
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join(UNBROKEN_240), "l\n").expect("write long");
+            open(&mut host, shape, folder.path());
+
+            let rt = host.runtime();
+            rt.set_viewport((1200.0, 760.0), 1.0);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+
+            assert!(host.run_until(PATIENCE, |h| {
+                h.elements().iter().any(|e| {
+                    e.help
+                        .as_deref()
+                        .is_some_and(|tip| tip.replace('\u{200B}', "").starts_with(UNBROKEN_240))
+                })
+            }));
+
+            let find_target = |h: &Offscreen| {
+                find_rect(h, |e| {
+                    target_key.is_none_or(|k| e.key.as_deref() == Some(k))
+                        && e.help.as_deref().is_some_and(|tip| {
+                            tip.replace('\u{200B}', "").starts_with(UNBROKEN_240)
+                        })
+                })
+            };
+
+            let rect_wide = find_target(&host);
+            let (shown_wide, box_wide) =
+                hover_rect_with_box(&mut host, rect_wide).expect("wide tooltip");
+            let clean_wide = shown_wide.replace('\u{200B}', "");
+            assert!(
+                clean_wide.starts_with(UNBROKEN_240) && clean_wide.contains("_END.txt"),
+                "{mode}: tooltip lost filename suffix: {clean_wide:?}"
+            );
+            assert!(
+                box_wide[0] >= 4.0 && box_wide[0] + box_wide[2] <= 1200.0 - 4.0 + 0.5,
+                "{mode}: tooltip escaped 1200px viewport: {box_wide:?}"
+            );
+            assert!(
+                box_wide[2] <= 440.0 + 1.0,
+                "{mode}: tooltip exceeded bounded max width: {box_wide:?}"
+            );
+            assert!(
+                box_wide[3] > 60.0,
+                "{mode}: 240-char tooltip should wrap onto multiple lines: {box_wide:?}"
+            );
+            assert_a11y_node_has_no_zwsp(&host, UNBROKEN_240);
+
+            // Narrow 400x300 window clamps tooltip inside [4.0, 396.0].
+            let rt = host.runtime();
+            rt.pointer_move(0.0, 0.0);
+            rt.set_viewport((400.0, 300.0), 1.0);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+
+            let rect_narrow = find_target(&host);
+            let (shown_narrow, box_narrow) =
+                hover_rect_with_box(&mut host, rect_narrow).expect("narrow tooltip");
+            assert!(
+                shown_narrow.replace('\u{200B}', "").contains("_END.txt"),
+                "{mode}: narrow tooltip lost _END.txt: {shown_narrow:?}"
+            );
+            assert!(
+                box_narrow[0] >= 4.0 && box_narrow[0] + box_narrow[2] <= 400.0 - 4.0 + 0.5,
+                "{mode}: narrow tooltip escaped 400px viewport: {box_narrow:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn icons_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport() {
+    assert_long_unbroken_tooltip_wraps_and_clamps(
+        "icons",
+        ICONS,
+        Some("icon"),
+        "icons_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport",
+    );
+}
+
+#[test]
+fn list_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport() {
+    assert_long_unbroken_tooltip_wraps_and_clamps(
+        "list",
+        LIST,
+        Some("cell-name"),
+        "list_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport",
+    );
+}
+
+#[test]
+fn columns_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport() {
+    assert_long_unbroken_tooltip_wraps_and_clamps(
+        "columns",
+        COLUMNS,
+        None,
+        "columns_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport",
     );
 }

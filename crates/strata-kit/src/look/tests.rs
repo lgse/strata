@@ -137,3 +137,81 @@ fn token_structs_hash_as_memo_versions() {
     negative.xxs = -0.0;
     assert_eq!(hash(&zero), hash(&negative), "-0.0 hashes as 0.0");
 }
+
+#[test]
+fn help_look_bounds_and_clamps_tooltip_width_to_viewport() {
+    use rune::{Cx, El, Env, Runtime, col, el};
+
+    struct Host {
+        look: Look,
+        tip: String,
+        viewport_w: f32,
+    }
+
+    fn view(s: &Host, cx: &mut Cx<Host>) -> El {
+        cx.help_look(s.look.help_look_in(s.viewport_w));
+        col()
+            .size(s.viewport_w, 300.0)
+            .child(el().key("target").size(80.0, 28.0).help(s.tip.clone()))
+    }
+
+    let look = Look::fallback(true);
+    let long_words = "word ".repeat(60).trim_end().to_owned();
+
+    // Wide viewport: bounded to HELP_MAX_WIDTH + horizontal padding, well below viewport width.
+    let mut wide = Runtime::new(
+        Host {
+            look: look.clone(),
+            tip: long_words.clone(),
+            viewport_w: 1200.0,
+        },
+        view,
+        (1200.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    wide.frame(0.0);
+    wide.pointer_move(40.0, 14.0);
+    wide.frame(1.0 / 60.0);
+    wide.frame(wide.help_delay + 0.1);
+    let (_, wide_rect) = wide.help_tooltip().expect("wide tooltip");
+    let max_box_w = HELP_MAX_WIDTH + 2.0 * HELP_PAD_X;
+    assert!(
+        wide_rect[2] <= max_box_w + 1.0,
+        "wide tooltip exceeded max box width {max_box_w}: {wide_rect:?}"
+    );
+    assert!(
+        wide_rect[0] >= HELP_MARGIN && wide_rect[0] + wide_rect[2] <= 1200.0 - HELP_MARGIN + 0.5,
+        "wide tooltip escaped viewport bounds: {wide_rect:?}"
+    );
+
+    // Narrow viewport (400 < 420 + 28): clamped inside [margin, vw - margin].
+    let mut narrow = Runtime::new(
+        Host {
+            look: look.clone(),
+            tip: long_words,
+            viewport_w: 400.0,
+        },
+        view,
+        (400.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    narrow.frame(0.0);
+    narrow.pointer_move(40.0, 14.0);
+    narrow.frame(1.0 / 60.0);
+    narrow.frame(narrow.help_delay + 0.1);
+    let (_, narrow_rect) = narrow.help_tooltip().expect("narrow tooltip");
+    assert!(
+        narrow_rect[0] >= HELP_MARGIN
+            && narrow_rect[0] + narrow_rect[2] <= 400.0 - HELP_MARGIN + 0.5,
+        "narrow tooltip escaped 400px viewport: {narrow_rect:?}"
+    );
+    assert!(
+        narrow_rect[2] < wide_rect[2],
+        "narrow tooltip ({narrow_rect:?}) should wrap narrower than wide tooltip ({wide_rect:?})"
+    );
+
+    // Non-positive or non-finite viewport widths fall back to the default max width cleanly.
+    assert_eq!(look.help_look_in(0.0), look.help_look());
+    assert_eq!(look.help_look_in(-50.0), look.help_look());
+    assert_eq!(look.help_look_in(f32::NAN), look.help_look());
+}

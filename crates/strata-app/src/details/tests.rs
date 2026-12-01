@@ -282,6 +282,30 @@ fn entry_tooltip_evaluates_truncation_lazily_and_follows_date_format() {
     );
 }
 
+#[test]
+fn entry_tooltip_text_makes_long_unbroken_names_wrappable_and_keeps_metadata_clean() {
+    let long_unbroken = "zzzz_extremely_long_240_char_filename_with_many_segments_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_END.txt";
+    let with_date =
+        entry_tooltip_text(long_unbroken, true, Some("2026-11-12 09:00")).expect("tooltip");
+    let (name_line, date_line) = with_date.split_once('\n').expect("two lines");
+    assert!(
+        name_line.contains('\u{200B}'),
+        "long unbroken name should carry soft break opportunities"
+    );
+    assert_eq!(
+        name_line.replace('\u{200B}', ""),
+        long_unbroken,
+        "stripping soft breaks must recover the exact filename including _END.txt"
+    );
+    assert_eq!(date_line, "2026-11-12 09:00");
+
+    // Multi-byte Unicode / emoji names never panic and keep their characters intact.
+    let unicode_long = format!("{}_END.txt", "héllo_🚀_世界".repeat(12));
+    let unicode_tip = entry_tooltip_text(&unicode_long, true, None).expect("unicode tooltip");
+    assert!(unicode_tip.contains('\u{200B}'));
+    assert_eq!(unicode_tip.replace('\u{200B}', ""), unicode_long);
+}
+
 /// A file named `name` in `folder`, as a listing reads it, with nothing else known.
 fn file(folder: &Location, name: &str) -> FileEntry {
     let path = folder.native_path().expect("a local folder").join(name);

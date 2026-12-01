@@ -39,4 +39,6 @@ pub mod skeleton;
 pub mod tabs;
 /// Thumbnail loading and rendering store.
 pub mod thumbnails;
+/// Soft-wrapping helpers for hover tooltips with long unbroken tokens.
+pub mod tooltip;
 pub mod viewers;
