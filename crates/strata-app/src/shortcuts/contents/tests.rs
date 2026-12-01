@@ -19,71 +19,86 @@ enum Wanted {
 
 fn wanted(constant: &Listed, map: Map) -> Wanted {
     match constant.entry {
-        Entry::Binding(binding) => Wanted::Keys(vec![binding], None),
-        Entry::Digits(digits) => Wanted::Digits(digits),
-        Entry::Letters(letters) => Wanted::Letters(letters),
+        Entry::Binding(b) => Wanted::Keys(vec![b], None),
+        Entry::Digits(d) => Wanted::Digits(d),
+        Entry::Letters(l) => Wanted::Letters(l),
         Entry::Command(command) => {
             let after = match command.kind() {
-                Kind::Step(group) => {
-                    registry().find(|trigger| trigger.kind() == Kind::Trigger(group))
-                }
+                Kind::Step(group) => registry().find(|t| t.kind() == Kind::Trigger(group)),
                 Kind::Single | Kind::Trigger(_) | Kind::Structural => constant.after,
             };
             Wanted::Keys(
                 command.bindings_in(map),
-                after.and_then(|after| after.bindings_in(map).first().copied()),
+                after.and_then(|a| a.bindings_in(map).first().copied()),
             )
         }
     }
 }
 
 fn shows(keys: &Keys, wanted: &Wanted, map: Map) -> bool {
-    let primary = |shown: &Shown| shown.bindings(map).first().copied();
+    let primary = |s: &Shown| s.bindings(map).first().copied();
     match (keys, wanted) {
-        (Keys::Mixed(alternatives), _) => alternatives.iter().any(|keys| shows(keys, wanted, map)),
-        (Keys::Digits(digits), Wanted::Digits(wanted)) => digits == wanted,
-        (Keys::Letters(letters), Wanted::Letters(wanted)) => letters == wanted,
-        (Keys::Letters(letters), Wanted::Keys(bindings, None)) => letters
+        (Keys::Mixed(alts), _) => alts.iter().any(|k| shows(k, wanted, map)),
+        (Keys::Digits(d), Wanted::Digits(w)) => d == w,
+        (Keys::Letters(l), Wanted::Letters(w)) => l == w,
+        (Keys::Letters(l), Wanted::Keys(bs, None)) => l
             .prefix()
             .as_ref()
             .and_then(primary)
-            .is_some_and(|prefix| bindings.contains(&prefix)),
-        (Keys::Digits(digits), Wanted::Keys(bindings, Some(first))) => {
-            digits.prefix().as_ref().and_then(primary) == Some(*first)
-                && digits
-                    .then()
+            .is_some_and(|p| bs.contains(&p)),
+        (Keys::Digits(d), Wanted::Keys(bs, Some(first))) => {
+            d.prefix().as_ref().and_then(primary) == Some(*first)
+                && d.then()
                     .as_ref()
                     .and_then(primary)
-                    .is_some_and(|then| bindings.contains(&then))
+                    .is_some_and(|t| bs.contains(&t))
         }
-        (Keys::Chord(steps), Wanted::Keys(bindings, Some(first))) => {
-            let steps: Vec<Option<Binding>> = steps.iter().map(primary).collect();
-            bindings.iter().any(|binding| {
-                steps
-                    .windows(2)
-                    .any(|pair| pair == [Some(*first), Some(*binding)])
-            })
+        (Keys::Chord(steps), Wanted::Keys(bs, Some(first))) => {
+            let steps: Vec<_> = steps.iter().map(primary).collect();
+            bs.iter()
+                .any(|b| steps.windows(2).any(|p| p == [Some(*first), Some(*b)]))
         }
-        (Keys::Chord(steps), Wanted::Keys(bindings, None)) => steps
+        (Keys::Chord(steps), Wanted::Keys(bs, None)) => steps
             .first()
             .and_then(primary)
-            .is_some_and(|step| bindings.contains(&step)),
-        (Keys::One(shown), Wanted::Keys(bindings, None)) => shown
-            .bindings(map)
+            .is_some_and(|s| bs.contains(&s)),
+        (Keys::One(s), Wanted::Keys(bs, None)) => s.bindings(map).iter().any(|b| bs.contains(b)),
+        (Keys::Any(ss), Wanted::Keys(bs, None)) => ss
             .iter()
-            .any(|binding| bindings.contains(binding)),
-        (Keys::Any(shown), Wanted::Keys(bindings, None)) => shown
-            .iter()
-            .flat_map(|shown| shown.bindings(map))
-            .any(|binding| bindings.contains(&binding)),
+            .flat_map(|s| s.bindings(map))
+            .any(|b| bs.contains(&b)),
         _ => false,
     }
 }
 
-const CHOOSER_ONLY: &[&str] = &["CHOOSE_FOLDER"];
+fn rows(map: Map) -> Vec<Vec<Keys>> {
+    let mut seen: Vec<Shortcut> = Vec::new();
+    for mode in [Mode::Columns, Mode::Icons, Mode::List] {
+        let sections = match map {
+            Map::Tenxer => tenxer_sections(mode, None),
+            Map::Default => default_sections(mode),
+        };
+        for shortcut in sections.into_iter().flat_map(|s| s.rows) {
+            if !seen.contains(&shortcut) {
+                seen.push(shortcut);
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|s| {
+            let extra = match s.mention {
+                Some(Mention::Keys(k)) => Some(k),
+                Some(Mention::Held(_)) | None => None,
+            };
+            std::iter::once(s.keys).chain(extra).collect()
+        })
+        .collect()
+}
 
-/// Custom action slots ship no key, so bind each to find its row.
-fn keymap_with_custom_actions_bound() -> Keymap {
+#[test]
+fn every_listed_binding_has_its_own_row_in_its_maps() {
+    crate::startup::install_key_library().expect("the key library");
+    let mods = Modifiers::ALT_MASK | Modifiers::SUPER_MASK;
     let slot_keys = [
         Key::F1,
         Key::F2,
@@ -96,80 +111,40 @@ fn keymap_with_custom_actions_bound() -> Keymap {
         Key::F9,
         Key::F10,
     ];
-    CUSTOM_ACTIONS
+    let keymap = CUSTOM_ACTIONS
         .iter()
         .zip(slot_keys)
-        .fold(Keymap::defaults(), |keymap, (slot, key)| {
-            let binding = Binding::new(key, Modifiers::ALT_MASK | Modifiers::SUPER_MASK);
-            keymap.with(Map::Default, *slot, vec![binding])
-        })
-}
+        .fold(Keymap::defaults(), |km, (s, k)| {
+            km.with(Map::Default, *s, vec![Binding::new(k, mods)])
+        });
+    let _keymap = use_keymap(keymap);
 
-fn sections_of(map: Map, mode: Mode) -> Vec<super::Section> {
-    match map {
-        Map::Tenxer => tenxer_sections(mode, None),
-        Map::Default => default_sections(mode),
-    }
-}
-
-fn rows(map: Map) -> Vec<Vec<Keys>> {
-    let mut rows: Vec<Shortcut> = Vec::new();
-    let every = [Mode::Columns, Mode::Icons, Mode::List]
-        .into_iter()
-        .flat_map(|mode| sections_of(map, mode))
-        .flat_map(|section| section.rows);
-    for shortcut in every {
-        if !rows.contains(&shortcut) {
-            rows.push(shortcut);
-        }
-    }
-    rows.into_iter()
-        .map(|shortcut| {
-            let mentioned = match shortcut.mention {
-                Some(Mention::Keys(keys)) => Some(keys),
-                Some(Mention::Held(_)) | None => None,
-            };
-            std::iter::once(shortcut.keys).chain(mentioned).collect()
-        })
-        .collect()
-}
-
-#[test]
-fn every_listed_binding_has_its_own_row_in_its_maps() {
-    crate::startup::install_key_library().expect("the key library");
-    let _keymap = use_keymap(keymap_with_custom_actions_bound());
     for map in [Map::Default, Map::Tenxer] {
-        assert_each_listed_constant_has_a_row(map);
-    }
-}
-
-fn assert_each_listed_constant_has_a_row(map: Map) {
-    let tenxer = map == Map::Tenxer;
-    let rows = rows(map);
-    let wanted: Vec<(Listed, Wanted)> = bindings::listed()
-        .filter(|constant| constant.maps.include(tenxer))
-        .filter(|constant| !(tenxer && CHOOSER_ONLY.contains(&constant.name)))
-        .map(|constant| {
-            let keys = wanted(&constant, map);
-            (constant, keys)
-        })
-        .collect();
-    assert!(!wanted.is_empty());
-    for (constant, keys) in &wanted {
-        let sharing: Vec<&str> = wanted
-            .iter()
-            .filter(|(_, other)| other == keys)
-            .map(|(other, _)| other.name)
+        let tenxer = map == Map::Tenxer;
+        let rows = rows(map);
+        let wanted: Vec<(Listed, Wanted)> = bindings::listed()
+            .filter(|c| c.maps.include(tenxer) && !(tenxer && c.name == "CHOOSE_FOLDER"))
+            .map(|c| {
+                let w = wanted(&c, map);
+                (c, w)
+            })
             .collect();
-        let shown = rows
-            .iter()
-            .filter(|row| row.iter().any(|row_keys| shows(row_keys, keys, map)))
-            .count();
-        assert!(
-            shown >= sharing.len(),
-            "{sharing:?} need a row each in the {map:?} reference, which has {shown}: \
-             port GTK's row from src/ui/shortcut_reference.rs ({})",
-            constant.name
-        );
+        assert!(!wanted.is_empty());
+        for (constant, keys) in &wanted {
+            let sharing: Vec<&str> = wanted
+                .iter()
+                .filter(|(_, other)| other == keys)
+                .map(|(other, _)| other.name)
+                .collect();
+            let shown = rows
+                .iter()
+                .filter(|r| r.iter().any(|k| shows(k, keys, map)))
+                .count();
+            assert!(
+                shown >= sharing.len(),
+                "{sharing:?} in {map:?}: {shown} ({})",
+                constant.name
+            );
+        }
     }
 }

@@ -18,44 +18,30 @@ fn results(query: &str, candidates: usize) -> SearchEvent {
 }
 
 #[test]
-fn a_poll_keeps_the_last_batch_for_the_query_typed_now() {
-    let (sender, receiver) = mpsc::channel();
-    for (query, candidates) in [("note", 1), ("old", 2), ("note", 3), ("", 4)] {
-        sender.send(results(query, candidates)).unwrap();
+fn drain_keeps_latest_matching_caps_eight_handles_disconnect_and_empty_query() {
+    let (tx, rx) = mpsc::channel();
+    for (q, c) in [("note", 1), ("old", 2), ("note", 3), ("", 4)] {
+        tx.send(results(q, c)).unwrap();
     }
-    let (latest, disconnected) = drain(&receiver, "note", false);
-    assert_eq!(latest.map(|batch| batch.candidates), Some(3));
-    assert!(!disconnected);
-}
+    let (latest, disc) = drain(&rx, "note", false);
+    assert_eq!((latest.map(|b| b.candidates), disc), (Some(3), false));
 
-#[test]
-fn a_poll_reads_eight_events_and_leaves_the_rest_for_the_next() {
-    let (sender, receiver) = mpsc::channel();
-    for candidates in 1..=10 {
-        sender.send(results("note", candidates)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    for c in 1..=10 {
+        tx.send(results("note", c)).unwrap();
     }
-    let (first, _) = drain(&receiver, "note", false);
-    let (second, _) = drain(&receiver, "note", false);
-    assert_eq!(first.map(|batch| batch.candidates), Some(8));
-    assert_eq!(second.map(|batch| batch.candidates), Some(10));
-}
+    assert_eq!(drain(&rx, "note", false).0.map(|b| b.candidates), Some(8));
+    assert_eq!(drain(&rx, "note", false).0.map(|b| b.candidates), Some(10));
 
-#[test]
-fn a_worker_that_has_gone_ends_the_polls_after_its_last_batch() {
-    let (sender, receiver) = mpsc::channel();
-    sender.send(results("note", 1)).unwrap();
-    drop(sender);
-    let (latest, disconnected) = drain(&receiver, "note", false);
-    assert!(latest.is_some());
-    assert!(disconnected);
-}
+    let (tx, rx) = mpsc::channel();
+    tx.send(results("note", 1)).unwrap();
+    drop(tx);
+    let (latest, disc) = drain(&rx, "note", false);
+    assert!(latest.is_some() && disc);
 
-#[test]
-fn only_a_folder_picker_keeps_the_listing_of_an_empty_query() {
-    for (lists_without_query, kept) in [(false, None), (true, Some(1))] {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(results("", 1)).unwrap();
-        let (latest, _) = drain(&receiver, "", lists_without_query);
-        assert_eq!(latest.map(|batch| batch.candidates), kept);
+    for (lists_empty, want) in [(false, None), (true, Some(1))] {
+        let (tx, rx) = mpsc::channel();
+        tx.send(results("", 1)).unwrap();
+        assert_eq!(drain(&rx, "", lists_empty).0.map(|b| b.candidates), want);
     }
 }
