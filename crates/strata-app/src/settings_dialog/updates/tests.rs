@@ -18,7 +18,7 @@ use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::{
-    build_info::RELEASE_TAG,
+    build_info::{RELEASE_TAG, build_kind, installed_version},
     services::{
         BuildKind, Channel, InstallCancel, InstallRequest, ManagedInstall, ReleaseMetadata,
         ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod, Version,
@@ -2022,6 +2022,156 @@ fn managed_update_buttons_disable_and_suppress_duplicate_clicks_while_in_flight(
                     host.run_until(PATIENCE, |h| !h.app().settings_dialog.updates.dialog_open())
                 );
             }
+        },
+    );
+}
+
+fn status_title_and_detail(host: &mut Offscreen) -> (String, String) {
+    let tree = host.tree();
+    let title = view::text(
+        find_by_key(&tree, STATUS_TITLE_KEY).expect("status title"),
+        "name",
+    );
+    let detail_node = find_by_key(&tree, STATUS_TEXT_KEY).expect("status detail");
+    let own = view::text(detail_node, "name");
+    let detail = if !own.is_empty() {
+        own
+    } else {
+        all_text_names(detail_node).concat()
+    };
+    (title, detail)
+}
+
+fn all_update_phase_samples(
+    check_rx: mpsc::Receiver<UpdateCheck>,
+    install_rx: mpsc::Receiver<UpdateInstall>,
+) -> Vec<(&'static str, UpdatePhase)> {
+    let (release, install_req) = sample_release("9.9.9", BuildKind::Stable, "- Fixes");
+    let generation = coordinator::begin_row_check(Channel::Stable);
+    vec![
+        ("Idle", UpdatePhase::Idle),
+        (
+            "ResolvingMethod",
+            UpdatePhase::ResolvingMethod {
+                generation,
+                force: true,
+            },
+        ),
+        (
+            "Checking",
+            UpdatePhase::Checking {
+                receiver: check_rx,
+                channel: Channel::Stable,
+                method: UpdateMethod::InPlace,
+                generation,
+            },
+        ),
+        ("UpToDate", UpdatePhase::UpToDate),
+        (
+            "Available",
+            UpdatePhase::Available {
+                release: Box::new(release),
+                install: install_req,
+                method: UpdateMethod::InPlace,
+                returns_to_stable: false,
+                managed_status: None,
+                managed_launching: false,
+                install_busy: false,
+            },
+        ),
+        (
+            "Installing",
+            UpdatePhase::Installing {
+                receiver: install_rx,
+                cancel: InstallCancel::new(),
+                returns_to_stable: false,
+                progress: install::InstallProgressState::starting(false),
+                cancelling: false,
+                finalizing: false,
+                _lock: install::InstallLock::try_acquire().expect("install lock"),
+            },
+        ),
+        (
+            "Installed",
+            UpdatePhase::Installed {
+                returns_to_stable: false,
+            },
+        ),
+        ("InstallCancelled", UpdatePhase::InstallCancelled),
+        (
+            "InstallFailed",
+            UpdatePhase::InstallFailed { message: None },
+        ),
+        (
+            "CheckFailed",
+            UpdatePhase::CheckFailed {
+                message: "offline".to_owned(),
+            },
+        ),
+    ]
+}
+
+#[test]
+fn status_title_and_subtitle_stay_distinct_across_update_phases() {
+    hosted(
+        MODULE,
+        "status_title_and_subtitle_stay_distinct_across_update_phases",
+        |mut host| {
+            open_updates(&mut host);
+            host.app_mut().settings_dialog.updates.managed_override = Some(None);
+            let expected_version = installed_version_status(
+                &installed_version(),
+                build_kind(),
+                UpdateMethod::InPlace,
+                None,
+            );
+
+            // Live Check now click enters UpdatePhase::Checking with distinct heading and version subtitle.
+            let pending_senders: Rc<RefCell<Vec<mpsc::Sender<UpdateCheck>>>> =
+                Rc::new(RefCell::new(Vec::new()));
+            let senders_hook = Rc::clone(&pending_senders);
+            host.app_mut().settings_dialog.updates.check_hook = Some(Rc::new(move |_, _, _, _| {
+                let (tx, rx) = mpsc::channel();
+                senders_hook.borrow_mut().push(tx);
+                rx
+            }));
+            click(&mut host, ACTION_BUTTON_KEY);
+            assert!(matches!(
+                host.app().settings_dialog.updates.phase,
+                UpdatePhase::Checking { .. }
+            ));
+            let (title, detail) = status_title_and_detail(&mut host);
+            assert_eq!(title, tr("Checking for updates…"));
+            assert_eq!(detail, expected_version);
+            assert_ne!(title, detail);
+
+            // Every UpdatePhase variant must render non-empty, distinct title and subtitle copy.
+            let (_check_tx, check_rx) = mpsc::channel();
+            let (_install_tx, install_rx) = mpsc::channel();
+            for (name, phase) in all_update_phase_samples(check_rx, install_rx) {
+                let expect_installed = matches!(
+                    phase,
+                    UpdatePhase::Idle
+                        | UpdatePhase::ResolvingMethod { .. }
+                        | UpdatePhase::Checking { .. }
+                );
+                host.app_mut().settings_dialog.updates.phase = phase;
+                host.runtime().frame(0.05);
+                let (title, detail) = status_title_and_detail(&mut host);
+                assert!(!title.is_empty(), "{name}: empty status title");
+                assert!(!detail.is_empty(), "{name}: empty status detail");
+                assert_ne!(
+                    title, detail,
+                    "{name}: status title and subtitle must not duplicate each other"
+                );
+                if expect_installed {
+                    assert_eq!(
+                        detail, expected_version,
+                        "{name}: expected installed version"
+                    );
+                }
+            }
+            host.app_mut().settings_dialog.updates.phase = UpdatePhase::Idle;
         },
     );
 }

@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-13
 title: "Updates page displays duplicate `\"Checking for updates…\"` text in both title and subtitle while checking"
-status: open
+status: fixed
 severity: P3
 area: settings
 source_pass: pass2
@@ -58,3 +58,8 @@ While Settings → Updates is in `UpdatePhase::Checking`, the status row renders
 
 1. In `status_detail()` (`crates/strata-app/src/settings_dialog/updates/view.rs:369`), render `installed_version_status(&installed_version(), build_kind(), method, managed)` (matching `UpdatePhase::Idle`) while `UpdatePhase::Checking { .. }` is active — or keep the title `"Check for updates"` and show `"Checking for updates…"` only in the detail line.
 2. Add a unit test in `settings_dialog::updates` asserting that `status_presentation.title != status_detail` in `UpdatePhase::Checking`.
+
+## Resolution
+
+- Updated `status_detail()` in `crates/strata-app/src/settings_dialog/updates/view.rs` so `UpdatePhase::ResolvingMethod` and `UpdatePhase::Checking` render `installed_version_status(...)` (matching `UpdatePhase::Idle`) while `status_presentation()` displays `"Checking for updates…"`, eliminating the duplicate stacked copy.
+- Added regression test `status_title_and_subtitle_stay_distinct_across_update_phases` in `crates/strata-app/src/settings_dialog/updates/tests.rs` verifying that `settings-update-status-title` and `settings-update-status-text` stay distinct across `UpdatePhase::Checking` (triggered via "Check now") and all other `UpdatePhase` variants.
