@@ -19,7 +19,9 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId,
-        appearance_page::THEME_CATALOG_SCROLL_KEY,
+        appearance_page::{
+            BUILTIN_THEMES_HEADING_KEY, THEME_CATALOG_SCROLL_KEY, YOUR_THEMES_HEADING_KEY,
+        },
         close_settings,
         controls::PAGE_SCROLL,
         dismiss_settings_or_notice, open_settings_tx,
@@ -1595,8 +1597,8 @@ fn custom_themes_appear_above_builtin_themes_and_reveal_on_save() {
 
             // Without custom themes, neither section heading is rendered.
             let tree = host.tree();
-            assert!(node_bounds(&tree, "settings-your-themes-heading").is_none());
-            assert!(node_bounds(&tree, "settings-builtin-themes-heading").is_none());
+            assert!(node_bounds(&tree, YOUR_THEMES_HEADING_KEY).is_none());
+            assert!(node_bounds(&tree, BUILTIN_THEMES_HEADING_KEY).is_none());
 
             // Scroll the catalog well past the top before saving a new custom theme.
             host.runtime().update(|_, tx| {
@@ -1608,9 +1610,15 @@ fn custom_themes_appear_above_builtin_themes_and_reveal_on_save() {
                 "catalog must be scrolled away from the top before saving"
             );
 
-            // Saving a new custom theme places "Your themes" above "Built-in themes" and
-            // scrolls the catalog to reveal the saved custom theme row.
+            // Opening Add theme scrolls the outer settings page down to the editor panel.
             click_visible(&mut host, ADD_THEME_KEY);
+            assert!(
+                host.app().settings_dialog.page_bar.pos().offset[1] > 0.0,
+                "Add theme must scroll outer settings-page down to the editor"
+            );
+
+            // Saving a new custom theme places "Your themes" above "Built-in themes" and
+            // reveals both the heading and saved row inside both inner and outer scroll viewports.
             set_name(&mut host, "QA Custom");
             host.runtime().update(save);
             assert!(host.run_until(PATIENCE, |h| {
@@ -1620,14 +1628,15 @@ fn custom_themes_appear_above_builtin_themes_and_reveal_on_save() {
             idle(&mut host);
 
             let tree = host.tree();
+            let page_pane = node_bounds(&tree, PAGE_SCROLL).expect("settings-page bounds");
             let viewport =
                 node_bounds(&tree, THEME_CATALOG_SCROLL_KEY).expect("theme catalog scroll");
             let your_heading =
-                node_bounds(&tree, "settings-your-themes-heading").expect("Your themes heading");
+                node_bounds(&tree, YOUR_THEMES_HEADING_KEY).expect("Your themes heading");
             let custom_row = node_bounds(&tree, "settings-theme-custom-row-qa-custom")
                 .expect("saved custom theme row");
-            let builtin_heading = node_bounds(&tree, "settings-builtin-themes-heading")
-                .expect("Built-in themes heading");
+            let builtin_heading =
+                node_bounds(&tree, BUILTIN_THEMES_HEADING_KEY).expect("Built-in themes heading");
             let first_bundled = first_bundled_card_bounds(&host);
 
             assert!(
@@ -1640,13 +1649,31 @@ fn custom_themes_appear_above_builtin_themes_and_reveal_on_save() {
                 builtin_heading[1],
                 first_bundled[1]
             );
+            assert_in_pane_y(viewport, your_heading, "Your themes heading in catalog");
             assert_in_pane_y(viewport, custom_row, "saved custom theme row in catalog");
+            assert_in_pane_y(
+                page_pane,
+                your_heading,
+                "Your themes heading in settings-page",
+            );
+            assert_in_pane_y(
+                page_pane,
+                custom_row,
+                "saved custom theme row in settings-page",
+            );
 
             // Filtering to only custom themes omits the empty Built-in themes heading.
             filter_theme_catalog(&mut host, "QA Custom");
             let tree = host.tree();
-            assert!(node_bounds(&tree, "settings-your-themes-heading").is_some());
-            assert!(node_bounds(&tree, "settings-builtin-themes-heading").is_none());
+            assert!(node_bounds(&tree, YOUR_THEMES_HEADING_KEY).is_some());
+            assert!(node_bounds(&tree, BUILTIN_THEMES_HEADING_KEY).is_none());
+
+            // Filtering to only built-in themes while custom themes exist omits both headings.
+            filter_theme_catalog(&mut host, "Tokyo Night");
+            let tree = host.tree();
+            assert!(node_bounds(&tree, YOUR_THEMES_HEADING_KEY).is_none());
+            assert!(node_bounds(&tree, BUILTIN_THEMES_HEADING_KEY).is_none());
+            assert!(node_bounds(&tree, "settings-theme-card-tokyo-night").is_some());
 
             // Deleting the last custom theme removes both headings again.
             filter_theme_catalog(&mut host, "");
@@ -1659,8 +1686,8 @@ fn custom_themes_appear_above_builtin_themes_and_reveal_on_save() {
             }));
             idle(&mut host);
             let tree = host.tree();
-            assert!(node_bounds(&tree, "settings-your-themes-heading").is_none());
-            assert!(node_bounds(&tree, "settings-builtin-themes-heading").is_none());
+            assert!(node_bounds(&tree, YOUR_THEMES_HEADING_KEY).is_none());
+            assert!(node_bounds(&tree, BUILTIN_THEMES_HEADING_KEY).is_none());
         },
     );
 }

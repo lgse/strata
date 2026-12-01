@@ -25,6 +25,8 @@ use crate::{App, buttons, shell};
 
 pub(super) const THEME_CATALOG_EMPTY_KEY: &str = "settings-theme-catalog-empty";
 pub(super) const THEME_CATALOG_SCROLL_KEY: &str = "settings-theme-catalog-scroll";
+pub(super) const YOUR_THEMES_HEADING_KEY: &str = "settings-your-themes-heading";
+pub(super) const BUILTIN_THEMES_HEADING_KEY: &str = "settings-builtin-themes-heading";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ThemeFilter {
@@ -327,7 +329,7 @@ fn build_catalog_cards(
     if !custom.is_empty() {
         push_catalog_row(
             &mut rows,
-            catalog_group_heading(look, "settings-your-themes-heading", "Your themes"),
+            catalog_group_heading(look, YOUR_THEMES_HEADING_KEY, "Your themes"),
             divider,
         );
         for theme in custom {
@@ -338,7 +340,7 @@ fn build_catalog_cards(
         if !bundled.is_empty() {
             push_catalog_row(
                 &mut rows,
-                catalog_group_heading(look, "settings-builtin-themes-heading", "Built-in themes"),
+                catalog_group_heading(look, BUILTIN_THEMES_HEADING_KEY, "Built-in themes"),
                 divider,
             );
         }
