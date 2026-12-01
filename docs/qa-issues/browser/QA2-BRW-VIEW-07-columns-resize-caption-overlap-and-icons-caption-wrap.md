@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-07
 title: "Columns 'Column width' resize caption overlaps row 1's item-count badge, and Icons 2-line wrapping leaves trailing spaces before ellipsis / splits short extensions"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass2
@@ -57,3 +57,9 @@ Two visual and typography polish defects affect Columns and Icons views: (1) hov
   - Trim trailing whitespace on the head slice (`trim_end()`) before appending `'…'` in `CutSearch::fill()`.
   - Prefer word/separator wrapping (falling back to `wrap_anywhere` only for tokens wider than `width`, or keeping short `.ext` suffixes attached when they fit on line 2).
 - Add unit tests in `crates/strata-components/src/icons_grid/caption.rs` covering `sample_icon.svg` and multi-space filenames.
+
+## Resolution
+
+- Repositioned the Columns `"Column width"` resize caption (`crates/strata-components/src/columns/column.rs`) vertically centered inside the column header band (`tokens::header_height(look)`), right-aligned clear of the resize edge and clamped to the column width, keeping row 1's badge and disclosure chevron unobscured across text sizes.
+- Updated Icons caption formatting and tile rendering (`crates/strata-components/src/icons_grid/caption.rs`, `tile.rs`) to trim whitespace graphemes immediately before and after `'…'` during middle truncation, insert zero-width break opportunities at filename separators (`_`, `/`, `\`, `-` before digits) and before `.ext` dots on overflowing sub-tokens so short extensions stay intact, and share the exact measured display string and highlight span mapping between measurement and Rune layout.
+- Added behavioral tests in `crates/strata-components/src/columns/tests/drawn.rs`, `crates/strata-components/src/icons_grid/tests.rs`, and `crates/strata-components/src/icons_grid/tests/runtime.rs`.

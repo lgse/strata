@@ -8,7 +8,7 @@ mod tooltip;
 
 use strata_kit::look::Look;
 
-use super::caption::{CaptionCache, cut};
+use super::caption::{CaptionCache, cut, cut_drawn};
 use super::metrics::TileMetrics;
 
 const LONG: &str = "2026-10-07-release-candidate-build-final-v3-with-a-very-long-tail.tar.gz";
@@ -197,6 +197,8 @@ fn caption_cache_with_hint_matches_unseeded_cut() {
         "img_000c1kfnxj_031226.jpeg",
         "img_0020s0d7fp6v_079870.jpg",
         "very_long_filename_with_many_segments_0123456789_archive.tar.gz",
+        "file with   multiple spaces (copy) [v2].txt",
+        "sample_icon.svg",
         "WWWWWWWWWWWWWWWWWWWWWWWWWW.png",
         "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii.png",
         "🚀🌟🔥🎉_photoshoot_final_version_2026_11_22.webp",
@@ -206,6 +208,197 @@ fn caption_cache_with_hint_matches_unseeded_cut() {
         let exact = super::caption::cut(name, font, width, 2);
         assert_eq!(cached, exact, "hinted cut differed for {name:?}");
     }
+}
+
+fn wrapped_lines(text: &str, font: rune::TextStyle, width: f32) -> Vec<String> {
+    let mut ts = rune::text::TextSystem::default();
+    let layout = ts.layout_rich_with(
+        text,
+        &[],
+        font,
+        1.0,
+        Some(width),
+        rune::text::RichLayoutOptions::new().wrap_anywhere(),
+    );
+    layout
+        .lines()
+        .map(|line| {
+            let r = line.text_range();
+            text[r].replace('\u{200B}', "")
+        })
+        .collect()
+}
+
+#[test]
+fn two_line_captions_keep_short_extensions_intact_instead_of_splitting_mid_extension() {
+    let _guard = rune::text::with_fonts(&[], ("Inter", "ui-monospace"));
+    let look = Look::fallback(false);
+    let font = look.kit.ty.ui_compact;
+    let m = TileMetrics::new(&look, 64.0, 2, false);
+    let full_w = rune::text::advance("sample_icon.svg", font);
+
+    // Across widths where `sample_icon.svg` wraps onto 2 lines (including the 64px tile width
+    // and widths just below its single-line advance), `.svg` must never be split as `.s` / `vg`.
+    let tile_w = m.caption_width(m.min_cell);
+    let widths = [
+        tile_w,
+        (full_w - 4.0).max(40.0),
+        (full_w - 10.0).max(40.0),
+        (full_w - 20.0).max(40.0),
+        60.0,
+    ];
+    let mut saw_two_lines = false;
+    for width in widths {
+        let drawn = cut_drawn("sample_icon.svg", font, width, 2);
+        let lines_at_w = wrapped_lines(&drawn.display, font, width);
+        let lines_at_box = wrapped_lines(&drawn.display, font, drawn.cut.size.0);
+        assert_eq!(
+            lines_at_w, lines_at_box,
+            "tile box width must wrap identically to caption_w at {width}"
+        );
+        assert!(lines_at_w.len() <= 2, "at {width}: {lines_at_w:?}");
+        if lines_at_w.len() == 2 {
+            saw_two_lines = true;
+            assert!(
+                lines_at_w[1].ends_with(".svg"),
+                "`.svg` must stay intact on line 2 at {width}, got {lines_at_w:?}"
+            );
+        }
+    }
+    assert!(
+        saw_two_lines,
+        "expected `sample_icon.svg` to wrap onto 2 lines at narrower widths"
+    );
+
+    // Even without an underscore or space, a stem + short extension breaks before `.svg` rather
+    // than splitting `.svg` across lines.
+    let single_word = "photograph.svg";
+    let sw_w = rune::text::advance(single_word, font);
+    let drawn = cut_drawn(single_word, font, sw_w - 6.0, 2);
+    let lines = wrapped_lines(&drawn.display, font, drawn.cut.size.0);
+    assert_eq!(lines, vec!["photograph", ".svg"]);
+}
+
+#[test]
+fn middle_truncation_trims_whitespace_adjacent_to_ellipsis() {
+    let _guard = rune::text::with_fonts(&[], ("Inter", "ui-monospace"));
+    let font = Look::fallback(false).kit.ty.ui_compact;
+    let names = [
+        "file with   multiple spaces (copy) [v2].txt",
+        "alpha     beta     gamma     delta     epsilon.txt",
+        "leading   spaces   middle   spaces   trailing   spaces.md",
+    ];
+    for name in names {
+        let mut saw_cut = false;
+        for width in (50..160).step_by(4) {
+            let c = cut(name, font, width as f32, 2);
+            if !c.cut {
+                continue;
+            }
+            saw_cut = true;
+            let (head, tail) = c.text.split_once('…').expect("ellipsis in cut caption");
+            assert!(
+                !head.chars().last().is_some_and(char::is_whitespace),
+                "trailing whitespace before ellipsis in {name:?} at {width}: {:?}",
+                c.text
+            );
+            assert!(
+                !tail.chars().next().is_some_and(char::is_whitespace),
+                "leading whitespace after ellipsis in {name:?} at {width}: {:?}",
+                c.text
+            );
+        }
+        assert!(saw_cut, "expected {name:?} to truncate at tested widths");
+    }
+}
+
+#[test]
+fn caption_wrapping_handles_dotfiles_multidots_unbroken_unicode_and_spaces() {
+    let _guard = rune::text::with_fonts(&[], ("Inter", "ui-monospace"));
+    let look = Look::fallback(false);
+    let font = look.kit.ty.ui_compact;
+    let line = strata_kit::typography::line_of(font);
+
+    // Dotfiles never break before their leading `.`.
+    let dot = cut_drawn(".gitignore", font, 48.0, 2);
+    assert!(!dot.display.starts_with('\u{200B}'));
+    assert!(dot.cut.size.1 <= 2.0 * line + 0.5);
+
+    // Multi-dot dotfiles break before the extension dot, never before the leading dot.
+    let eslint = ".eslintrc.json";
+    let eslint_w = rune::text::advance(eslint, font);
+    let eslint_drawn = cut_drawn(eslint, font, eslint_w - 8.0, 2);
+    let eslint_lines = wrapped_lines(&eslint_drawn.display, font, eslint_drawn.cut.size.0);
+    assert_eq!(eslint_lines, vec![".eslintrc", ".json"]);
+
+    // Multi-dot archive breaks cleanly before `.tar` or `.gz`.
+    let archive = "archive.tar.gz";
+    let archive_w = rune::text::advance(archive, font);
+    let archive_drawn = cut_drawn(archive, font, archive_w - 8.0, 2);
+    let archive_lines = wrapped_lines(&archive_drawn.display, font, archive_drawn.cut.size.0);
+    assert!(archive_lines.len() == 2);
+    assert!(
+        archive_lines[1] == ".gz" || archive_lines[1] == ".tar.gz",
+        "expected clean multi-dot wrap, got {archive_lines:?}"
+    );
+
+    // Long unbroken token without separators still wraps cleanly across 2 lines without overflow.
+    let unbroken = "a".repeat(60);
+    let unbroken_drawn = cut_drawn(&unbroken, font, 88.0, 2);
+    assert!(unbroken_drawn.cut.cut);
+    assert!(unbroken_drawn.cut.size.0 <= 88.5);
+    assert!(unbroken_drawn.cut.size.1 <= 2.0 * line + 0.5);
+
+    // Pure-space and punctuation edge cases never panic or leave whitespace hugging `…`.
+    for weird in [
+        " ".repeat(40),
+        format!("{}tail.txt", " ".repeat(30)),
+        format!("head{}", " ".repeat(30)),
+        "foo..bar".into(),
+        "foo.".into(),
+    ] {
+        let drawn = cut_drawn(&weird, font, 60.0, 2);
+        assert!(drawn.cut.size.1 <= 2.0 * line + 0.5, "for {weird:?}");
+        if let Some((head, tail)) = drawn.cut.text.split_once('…') {
+            assert!(!head.chars().last().is_some_and(char::is_whitespace));
+            assert!(!tail.chars().next().is_some_and(char::is_whitespace));
+        }
+    }
+
+    // Multi-byte UTF-8 and combining-mark filenames wrap cleanly across 2 lines without splitting
+    // grapheme clusters or the `.svg` extension.
+    let accented = "cafe\u{0301}_u\u{0308}ber_icon.svg";
+    let accented_w = rune::text::advance(accented, font);
+    let accented_drawn = cut_drawn(accented, font, accented_w - 8.0, 2);
+    let accented_lines = wrapped_lines(&accented_drawn.display, font, accented_drawn.cut.size.0);
+    assert_eq!(accented_lines.len(), 2, "got {accented_lines:?}");
+    assert!(
+        accented_lines[1].ends_with(".svg"),
+        "expected `.svg` intact in Unicode filename, got {accented_lines:?}"
+    );
+
+    // Emoji filename truncates cleanly within 2 lines without splitting grapheme clusters or `.svg`.
+    let emoji = "🚀🌟_photoshoot_final.svg";
+    let emoji_w = rune::text::advance(emoji, font);
+    let emoji_drawn = cut_drawn(emoji, font, emoji_w - 12.0, 2);
+    assert!(emoji_drawn.cut.size.1 <= 2.0 * line + 0.5);
+    assert!(
+        emoji_drawn.cut.text.ends_with(".svg"),
+        "expected `.svg` intact in emoji filename, got {:?}",
+        emoji_drawn.cut.text
+    );
+
+    // Match highlights map accurately across inserted zero-width break opportunities.
+    let name = "sample_icon.svg";
+    let full_w = rune::text::advance(name, font);
+    let drawn = cut_drawn(name, font, full_w - 10.0, 2);
+    let matches = crate::collection::element::NameMatches::new([7..11, 11..15]);
+    let spans = drawn.spans(name, matches, &look);
+    assert_eq!(spans.len(), 1, "adjacent ranges merge on display text");
+    assert_eq!(
+        &drawn.display[spans[0].start as usize..spans[0].end as usize],
+        "icon.svg"
+    );
 }
 
 #[test]

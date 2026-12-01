@@ -538,3 +538,44 @@ fn poll_rebuilds_view_when_host_changes_size_without_size_changed() {
         "subsequent idle poll does not rebuild again"
     );
 }
+
+#[test]
+fn tile_labels_render_clean_extension_breaks_and_trimmed_ellipses() {
+    let mut h = host(0, 360.0, 300.0);
+    h.size = 64.0;
+    h.src = ListSource::new(vec![
+        ListEntry::new(EntryId::new(1), "sample_icon.svg", EntryKind::File, ""),
+        ListEntry::new(
+            EntryId::new(2),
+            "file with   multiple spaces (copy) [v2].txt",
+            EntryKind::File,
+            "",
+        ),
+    ]);
+    let rt = runtime(h, 1.0);
+    let label_text = |row: &str| {
+        let suffix = format!("/{row}/{}", crate::collection::element::LABEL);
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.ends_with(&suffix))
+            .and_then(|e| e.text)
+            .unwrap_or_else(|| panic!("mounted label text for {row}"))
+    };
+
+    let sample = label_text("row-1");
+    assert_eq!(sample.replace('\u{200B}', ""), "sample_icon.svg");
+
+    let spaced = label_text("row-2");
+    let visible = spaced.replace('\u{200B}', "");
+    let (head, tail) = visible
+        .split_once('…')
+        .unwrap_or_else(|| panic!("expected truncated caption, got {visible:?}"));
+    assert!(
+        !head.chars().last().is_some_and(char::is_whitespace),
+        "mounted tile label must not keep trailing whitespace before ellipsis: {visible:?}"
+    );
+    assert!(
+        !tail.chars().next().is_some_and(char::is_whitespace),
+        "mounted tile label must not keep leading whitespace after ellipsis: {visible:?}"
+    );
+}
