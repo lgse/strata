@@ -140,6 +140,7 @@ fn gated_video_ogg(source: SandboxedMedia, start_tick: u32) -> Result<Session, S
         audio: true,
         duration_us: 15_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -151,6 +152,7 @@ fn pure_audio_stream(source: SandboxedMedia, start_tick: u32) -> Result<Session,
         audio: true,
         duration_us: 15_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

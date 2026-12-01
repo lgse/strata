@@ -211,9 +211,10 @@ fn metadata(
     let format_name = value["format"]["format_name"].as_str().unwrap_or("");
     let gif_period_us = (video.is_some() && format_name == "gif" && duration < 30.0)
         .then_some((duration * 1_000_000.0).ceil() as u64);
-    let raw_video = format_name
-        .split(',')
-        .any(|name| matches!(name.trim(), "h264" | "hevc"));
+    let raw_video = video.is_some()
+        && format_name
+            .split(',')
+            .any(|name| matches!(name.trim(), "h264" | "hevc"));
     let duration = if gif_period_us.is_some() {
         30.0
     } else {
@@ -262,6 +263,7 @@ fn metadata(
         audio: audio.is_some(),
         duration_us: (duration * 1_000_000.0).ceil() as u64,
         start_tick,
+        raw_video,
     }
     .validate(size, start_tick)?;
     Ok(Input {

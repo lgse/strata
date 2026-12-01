@@ -102,6 +102,7 @@ fn probe(path: &Path, size: MediaPreviewSize, start_tick: u32) -> io::Result<Pro
         audio: false,
         duration_us,
         start_tick,
+        raw_video: false,
     }
     .validate(size, start_tick)?;
     Ok(ProbeInfo {

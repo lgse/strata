@@ -48,6 +48,7 @@ fn counting_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String>
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -59,6 +60,7 @@ fn counting_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, String>
         audio: true,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

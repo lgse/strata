@@ -235,6 +235,7 @@ fn sample_input(start_tick: u32, raw_video: bool) -> Input {
             audio: true,
             duration_us: 3_600_000_000,
             start_tick,
+            raw_video,
         },
         video: Some(0),
         audio: Some(1),

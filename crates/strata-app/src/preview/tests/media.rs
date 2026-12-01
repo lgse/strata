@@ -91,6 +91,7 @@ fn ten_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -342,6 +343,7 @@ fn ten_seconds_of_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, S
         audio: true,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -353,6 +355,7 @@ fn half_a_second_of_pictures(_: SandboxedMedia, start_tick: u32) -> Result<Sessi
         audio: false,
         duration_us: 500_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -431,6 +434,7 @@ fn half_a_second_of_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session,
         audio: true,
         duration_us: 500_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -442,6 +446,7 @@ fn video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: true,
         duration_us: 1_500_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -592,6 +597,7 @@ fn ten_seconds_video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Se
         audio: true,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -610,6 +616,7 @@ fn alpha_with_audio_beta_silent(
         audio,
         duration_us: 1_500_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -972,6 +979,7 @@ fn ten_seconds_of_1khz_tone(_: SandboxedMedia, start_tick: u32) -> Result<Sessio
             audio: true,
             duration_us: 10_000_000,
             start_tick,
+            raw_video: false,
         },
         1_000.0,
     )
@@ -1524,6 +1532,7 @@ fn recording_sixty_seconds(_: SandboxedMedia, start_tick: u32) -> Result<Session
         audio: false,
         duration_us: 60_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -1543,6 +1552,7 @@ fn ten_seconds_inner(start_tick: u32) -> Result<Session, String> {
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

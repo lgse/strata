@@ -46,6 +46,7 @@ fn ten_second_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: false,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -56,6 +57,7 @@ fn ten_second_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: true,
         duration_us: 10_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

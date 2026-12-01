@@ -205,7 +205,10 @@ fn assert_raw_streams_seek_on_the_output(size: MediaPreviewSize) {
         30,
     )
     .expect("raw h264 metadata");
-    assert_eq!((raw.raw_video, raw.header.duration_us), (true, 2_000_000));
+    assert_eq!(
+        (raw.raw_video, raw.header.raw_video, raw.header.duration_us),
+        (true, true, 2_000_000)
+    );
     assert_output_seek(&software_args(&raw, Track::Video), "1.000000");
     let hevc = metadata(
         br#"{"streams":[{"index":0,"codec_type":"video","width":64,"height":48}],"format":{"format_name":"hevc"}}"#,
@@ -214,8 +217,12 @@ fn assert_raw_streams_seek_on_the_output(size: MediaPreviewSize) {
     )
     .expect("raw hevc metadata");
     assert_eq!(
-        (hevc.raw_video, hevc.header.duration_us),
-        (true, media::MAX_DURATION_US)
+        (
+            hevc.raw_video,
+            hevc.header.raw_video,
+            hevc.header.duration_us
+        ),
+        (true, true, media::MAX_DURATION_US)
     );
     assert_omits_seek(&software_args(&hevc, Track::Video));
 }

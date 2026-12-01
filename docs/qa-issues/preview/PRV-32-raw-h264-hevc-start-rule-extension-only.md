@@ -1,7 +1,7 @@
 ---
 id: PRV-32
 title: "Raw H.264/HEVC start-rule detection checks extension/MIME only, not magic bytes"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass1
@@ -47,3 +47,9 @@ This existing `main` bug (known gap `#184` in `features/preview/preview-panel/me
 1. Propagate a `seekable: bool` (or container/raw-stream flag) from the sandboxed FFmpeg decoder's `Event::Prepared(Header)` (or perform a lightweight magic-byte sniff for Annex-B start codes `00 00 01` / `00 00 00 01`).
 2. In `MediaStream::prepared` (`crates/strata-app/src/preview/media/stream.rs:655-675`), skip the `start_percent` seek whenever the prepared header reports a non-seekable or raw elementary stream.
 3. Add a unit test using an extensionless / renamed raw H.264 stream verifying it starts at 0% even when `preview_video_start > 0`.
+
+## Resolution
+
+- Added `raw_video_stream_sample` in `crates/strata-preview/src/services/preview.rs` to sniff Annex-B H.264 and HEVC NAL unit headers (`00 00 01` / `00 00 00 01` with valid parameter sets) in `reconcile_with_sample`, so extensionless and renamed/mismatched-MIME raw elementary streams classify as `video/h264` / `video/h265` without false positives on container formats.
+- Propagated `raw_video: bool` in the `STRRAW01` wire `Header` flags (`crates/strata-preview/src/media.rs`, `crates/strata-preview/src/sandbox_helper/media.rs`) from the sandboxed `ffprobe` demuxer check and updated `Stream::prepared` (`crates/strata-app/src/preview/media/stream.rs`) to skip `preview_video_start` and clear `start_requested` whenever `header.raw_video` is set.
+- Added unit tests covering Annex-B magic-byte sniffing, container negative cases, wire header validation, `ffprobe` renamed/disguised streams, and `Stream::prepared` start-at-0 behavior.

@@ -6,8 +6,8 @@ use super::{
     guess_content_type, has_plain_text_extension, is_animated_webp_sample,
     is_extensionless_dotfile, is_image_path, is_media_path,
     is_non_executable_extensionless_dotfile, is_raw_video_stream, looks_like_text,
-    normalize_preview_text, read_supports_named_family, reconcile_with_sample,
-    refine_reported_content_type,
+    normalize_preview_text, raw_video_stream_sample, read_supports_named_family,
+    reconcile_with_sample, refine_reported_content_type,
 };
 
 #[test]
@@ -908,6 +908,113 @@ fn detects_animated_webp_headers_and_keeps_static_webp_as_image() {
         ("still.webp", &static_vp8x[..], "image/webp", "image"),
         ("still.webp", &static_vp8l[..], "image/webp", "image"),
         ("notes.webp", &b"plain text\n"[..], "text/plain", "text"),
+    ] {
+        let (mut content_type, mut content) = named_family(name);
+        reconcile_with_sample(&mut content_type, &mut content, sample);
+        assert_eq!(
+            (content_type.as_str(), family(&content)),
+            (expected_type, expected_family),
+            "{name}"
+        );
+    }
+}
+
+fn annex_b_h264_sample() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    // 4-byte start code + SPS (High profile 100, constraints 0x00, level 10)
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x64, 0x00, 0x0A, 0xAC, 0xD9, 0x44]);
+    // 4-byte start code + PPS
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xEB, 0xE3, 0xCB, 0x22, 0xC0]);
+    // 3-byte start code + SEI + IDR
+    bytes.extend_from_slice(&[0, 0, 1, 0x06, 0x05, 0xFF, 0xFF]);
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21]);
+    bytes
+}
+
+fn annex_b_hevc_sample() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    // VPS (type 32, temporal_id_plus1 = 1)
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x40, 0x01, 0x0C, 0x01, 0xFF, 0xFF, 0x01, 0x60]);
+    // SPS (type 33, temporal_id_plus1 = 1)
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03]);
+    // PPS (type 34, temporal_id_plus1 = 1)
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x44, 0x01, 0xC1, 0x72, 0xB4, 0x62, 0x40]);
+    // IDR_W_RADL (type 19, temporal_id_plus1 = 1)
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0x26, 0x01, 0xAF, 0x08]);
+    bytes
+}
+
+#[test]
+fn detects_raw_annex_b_h264_and_hevc_samples_without_container_false_positives() {
+    let h264 = annex_b_h264_sample();
+    let hevc = annex_b_hevc_sample();
+    // 3-byte start codes and AUD-prefixed streams.
+    let h264_3byte = [
+        0, 0, 1, 0x09, 0xF0, // AUD
+        0, 0, 1, 0x27, 0x42, 0xC0, 0x1E, 0x8D, // SPS (Baseline 66, ref_idc = 1)
+        0, 0, 1, 0x28, 0xCE, 0x3C, 0x80, // PPS (ref_idc = 1)
+        0, 0, 1, 0x67, // truncated trailing NAL at sample boundary
+    ];
+    let hevc_no_vps = [
+        0, 0, 1, 0x46, 0x01, 0x50, // AUD
+        0, 0, 1, 0x42, 0x01, 0x01, 0x01, 0x60, 0x80, // SPS
+        0, 0, 1, 0x44, 0x01, 0xC1, 0x72, // PPS
+        0, 0, 1, 0x26, // truncated 1-byte trailing NAL at sample boundary
+    ];
+
+    assert_eq!(raw_video_stream_sample(&h264), Some("video/h264"));
+    assert_eq!(raw_video_stream_sample(&h264_3byte), Some("video/h264"));
+    assert_eq!(raw_video_stream_sample(&hevc), Some("video/h265"));
+    assert_eq!(raw_video_stream_sample(&hevc_no_vps), Some("video/h265"));
+
+    let mp4_ftyp = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2avc1mp41";
+    let mp4_64bit_ftyp = b"\x00\x00\x00\x01ftyp\x00\x00\x00\x00\x00\x00\x00\x20isomiso2";
+    let mkv_ebml = b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01\x42\xF7\x81\x01";
+    let ogg = b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00";
+    let flv = b"FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00";
+    let mpeg_ps = b"\x00\x00\x01\xBA\x44\x00\x04\x00\x04\x01\x01\x89\xC3\xF8";
+    let mpeg_video = b"\x00\x00\x01\xB3\x14\x00\xF0\x13\xFF\xFF\xE0\x18";
+    let ico = b"\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00\x20\x00";
+    let h264_sps_only = b"\x00\x00\x00\x01\x67\x64\x00\x0A\xAC\xD9";
+    let h264_bad_profile = b"\x00\x00\x00\x01\x67\x01\x00\x0A\x00\x00\x00\x01\x68\xEB\xE3";
+    let h264_bad_reserved = b"\x00\x00\x00\x01\x67\x64\x01\x0A\x00\x00\x00\x01\x68\xEB\xE3";
+    let h264_forbidden_bit = b"\x00\x00\x00\x01\xE7\x64\x00\x0A\x00\x00\x00\x01\x68\xEB\xE3";
+    let hevc_zero_temporal = b"\x00\x00\x00\x01\x42\x00\x01\x01\x60\x00\x00\x00\x01\x44\x01\xC1";
+    let hevc_sps_only = b"\x00\x00\x00\x01\x42\x01\x01\x01\x60\x00";
+    let consecutive_start_codes = b"\x00\x00\x01\x00\x00\x01\x67\x64\x00\x0A\x00\x00\x01\x68\xEB";
+
+    for (label, sample) in [
+        ("empty", &b""[..]),
+        ("all zeros", &[0u8; 32][..]),
+        ("plain text", &b"hello world\n"[..]),
+        ("mp4 ftyp", &mp4_ftyp[..]),
+        ("mp4 64-bit ftyp", &mp4_64bit_ftyp[..]),
+        ("mkv ebml", &mkv_ebml[..]),
+        ("ogg", &ogg[..]),
+        ("flv", &flv[..]),
+        ("mpeg-ps", &mpeg_ps[..]),
+        ("mpeg-video", &mpeg_video[..]),
+        ("ico", &ico[..]),
+        ("h264 sps only", &h264_sps_only[..]),
+        ("h264 bad profile", &h264_bad_profile[..]),
+        ("h264 bad reserved", &h264_bad_reserved[..]),
+        ("h264 forbidden bit", &h264_forbidden_bit[..]),
+        ("hevc zero temporal", &hevc_zero_temporal[..]),
+        ("hevc sps only", &hevc_sps_only[..]),
+        ("consecutive start codes", &consecutive_start_codes[..]),
+    ] {
+        assert_eq!(raw_video_stream_sample(sample), None, "{label}");
+    }
+
+    for (name, sample, expected_type, expected_family) in [
+        ("renamed-stream", &h264[..], "video/h264", "media"),
+        ("renamed-hevc", &hevc[..], "video/h265", "media"),
+        ("disguised.mp4", &h264[..], "video/h264", "media"),
+        ("disguised.mkv", &hevc[..], "video/h265", "media"),
+        ("blob.bin", &h264[..], "video/h264", "media"),
+        ("notes.txt", &hevc[..], "video/h265", "media"),
+        ("real.mp4", &mp4_ftyp[..], "video/mp4", "media"),
+        ("real64.mp4", &mp4_64bit_ftyp[..], "video/mp4", "media"),
     ] {
         let (mut content_type, mut content) = named_family(name);
         reconcile_with_sample(&mut content_type, &mut content, sample);

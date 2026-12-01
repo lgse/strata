@@ -859,7 +859,10 @@ impl Stream {
             return;
         }
         let percent = std::mem::take(&mut self.start_percent);
-        let start = (video && known)
+        if header.raw_video {
+            self.start_requested = false;
+        }
+        let start = (video && known && !header.raw_video)
             .then(|| header.duration_us / 100 * u64::from(percent))
             .filter(|&position| media::seek_tick(position, header.duration_us) > 0);
         if let Some(position) = start {

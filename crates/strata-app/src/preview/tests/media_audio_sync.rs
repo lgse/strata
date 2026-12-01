@@ -58,6 +58,7 @@ fn long_video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, 
         audio: true,
         duration_us: 15_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -68,6 +69,7 @@ fn video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, Strin
         audio: true,
         duration_us: 1_500_000,
         start_tick,
+        raw_video: false,
     })
 }
 
@@ -78,6 +80,7 @@ fn audio_clip(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
         audio: true,
         duration_us: 1_500_000,
         start_tick,
+        raw_video: false,
     })
 }
 

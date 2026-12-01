@@ -137,6 +137,7 @@ fn sample_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
         audio: false,
         duration_us: 5_000_000,
         start_tick,
+        raw_video: false,
     })
 }
 

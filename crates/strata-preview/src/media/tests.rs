@@ -10,6 +10,7 @@ fn header() -> Header {
         audio: true,
         duration_us: 30_000_000,
         start_tick: 0,
+        raw_video: false,
     }
 }
 fn bytes() -> Vec<u8> {
@@ -24,6 +25,24 @@ fn parse(bytes: &[u8]) -> io::Result<Header> {
 #[test]
 fn headers_reject_unknown_formats_dimensions_strides_flags_and_timeline() {
     assert_eq!(parse(&bytes()).expect("valid header"), header());
+    let raw = Header {
+        raw_video: true,
+        ..header()
+    };
+    let mut raw_bytes = Vec::new();
+    raw.write(&mut raw_bytes).expect("raw header");
+    assert_eq!(parse(&raw_bytes).expect("valid raw header"), raw);
+    assert!(
+        Header {
+            width: 0,
+            height: 0,
+            raw_video: true,
+            ..header()
+        }
+        .validate(MediaPreviewSize::new(640, 480), 0)
+        .is_err(),
+        "audio-only header cannot set raw_video"
+    );
     for (offset, value) in [
         (8, 0_u32),
         (8, 641),
@@ -32,7 +51,8 @@ fn headers_reject_unknown_formats_dimensions_strides_flags_and_timeline() {
         (16, 63),
         (20, 2),
         (32, 1),
-        (36, 1),
+        (36, 2),
+        (36, u32::MAX),
     ] {
         let mut bad = bytes();
         bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
