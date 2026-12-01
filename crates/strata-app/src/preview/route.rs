@@ -353,7 +353,7 @@ fn route_labels() -> RouteLabels {
     labels.play = tr("Play or pause");
     labels.play_tooltip = with_keys(
         "Play/Pause (%{keys})",
-        None,
+        Some("Play or pause"),
         Shown::One(MEDIA_PLAY_PAUSE.shown()),
     );
     labels.distance = distance;

@@ -30,7 +30,7 @@
 {"restart":{"env":{"STRATA_SANDBOX_PRLIMIT":"/usr/bin/prlimit"}},"modes":["columns"],"variants":["mp4"]}
 {"select_with_keyboard":"alpha.$extension","modes":["columns"],"variants":["mp4"]}
 {"key":"space","modes":["columns"],"variants":["mp4"]}
-{"wait":{"present":{"role":"button","name":"Play or pause","within":{"preview":true}}},"message":"the player returns after restoring the valid limiter","modes":["columns"],"variants":["mp4"]}
+{"wait":{"present":{"role":"toggle button","name":"Play or pause","within":{"preview":true}}},"message":"the player returns after restoring the valid limiter","modes":["columns"],"variants":["mp4"]}
 {"key":"ctrl+alt+space","modes":["columns"],"variants":["mp4"]}
 {"wait":{"present":{"role":"label","name":"0:01","within":{"preview":true}}},"message":"the restored limiter allows decoded video playback to advance","modes":["columns"],"variants":["mp4"]}
 {"expect":{"not":{"preview":"Preview unavailable"}},"modes":["columns"],"variants":["mp4"]}

@@ -1129,3 +1129,149 @@ fn focus_within_intent_tracks_pane_entry_internal_moves_and_exits() {
     rt.frame(0.0);
     assert_eq!(rt.state.events, vec![true, false, true, false]);
 }
+
+#[test]
+fn preview_header_hides_decorative_middot_separators_from_accessibility() {
+    let case = HeaderCase {
+        label: "wide drawer with three details",
+        text_size: 13,
+        drawer_width: 520.0,
+        title: "rich.md",
+        details: &["27.6 kB", "Just now", "text/plain"],
+        view: Some(DocumentView::Rendered),
+        wrap: Some(true),
+        searchable: true,
+        min_details: 3,
+        max_details: 3,
+    };
+    let rt = run_header_case(&case);
+
+    // Visual separators remain laid out between the three details.
+    let visual_seps = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("preview-detail-sep-"))
+        })
+        .count();
+    assert_eq!(visual_seps, 2, "two visual middot separators laid out");
+
+    // Accessibility tree exposes the three details and hides decorative middot separators.
+    let tree = rt.accessibility_tree();
+    for (idx, (expected_label, expected_desc)) in [
+        ("27.6 kB", "Size"),
+        ("Just now", "Modified"),
+        ("text/plain", "Type"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key = format!("preview-detail-{idx}");
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(key.as_str()))
+            .unwrap_or_else(|| panic!("missing a11y node {key}"));
+        assert_eq!(node.label(), Some(expected_label));
+        assert_eq!(node.description(), Some(expected_desc));
+    }
+
+    let exposed_middots: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| {
+            node.label() == Some("·")
+                || node
+                    .author_id()
+                    .is_some_and(|id| id.starts_with("preview-detail-sep-"))
+        })
+        .collect();
+    assert!(
+        exposed_middots.is_empty(),
+        "decorative middot separators must not appear in the accessibility tree: {exposed_middots:?}"
+    );
+}
+
+#[test]
+fn divider_hover_caption_stays_clear_of_preview_header_at_narrow_width() {
+    for (label, text_size, open_find) in [
+        ("default text size 13 at 300px", 13, false),
+        ("large text size 18 at 300px", 18, false),
+        ("default text size 13 with find bar open", 13, true),
+    ] {
+        let case = HeaderCase {
+            label,
+            text_size,
+            drawer_width: 300.0,
+            title: "long-filename-document.md",
+            details: &["27.6 kB", "2026-11-29 22:00", "text/markdown"],
+            view: Some(DocumentView::Rendered),
+            wrap: Some(true),
+            searchable: true,
+            min_details: 1,
+            max_details: 3,
+        };
+        let mut rt = run_header_case(&case);
+        if open_find {
+            rt.update(|h, _| h.drawer.start_find("needle"));
+            rt.frame(1.0 / 60.0);
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        }
+
+        let grip = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(divider::GRIP_KEY))
+            .expect("preview-grip")
+            .rect;
+        let gx = grip[0] + grip[2] / 2.0;
+        let gy = grip[1] + grip[3] / 2.0;
+        rt.pointer_move(gx, gy);
+        for _ in 0..35 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let active: Vec<rune::ElementInfo> =
+            rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        let find_rect = |key: &str| {
+            active
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+        };
+        let caption = find_rect("preview-divider-caption")
+            .unwrap_or_else(|| panic!("{label}: expected preview-divider-caption after hover"));
+        let header = find_rect("preview-header").expect("preview-header");
+
+        assert!(
+            caption[1] >= header[1] + header[3] - 0.5,
+            "{label}: caption ({caption:?}) must sit below preview-header ({header:?})"
+        );
+        assert!(
+            caption[0] >= 0.0 && caption[0] + caption[2] <= 1200.0 + 0.5,
+            "{label}: caption ({caption:?}) must stay inside window width"
+        );
+        for protected_key in [
+            "preview-header",
+            "preview-title",
+            "preview-details",
+            "preview-view-switch",
+            "preview-find",
+            "preview-open",
+            "preview-wrap",
+            "preview-close",
+            "preview-find-bar",
+        ] {
+            if let Some(protected) = find_rect(protected_key) {
+                assert!(
+                    !rects_intersect(caption, protected),
+                    "{label}: caption ({caption:?}) overlaps {protected_key} ({protected:?})"
+                );
+            }
+        }
+    }
+}

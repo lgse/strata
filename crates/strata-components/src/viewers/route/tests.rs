@@ -395,4 +395,50 @@ mod element {
         assert!(!rt.state.route.playing());
         assert_eq!(shown(&rt, "route-elapsed"), "1000.0 km");
     }
+
+    #[test]
+    fn play_button_exposes_toggle_state_and_avoids_duplicate_description() {
+        use rune::accesskit::{Role, Toggled};
+
+        let mut rt = runtime(1_000_000.0);
+        let play_node = |rt: &Runtime<App>| {
+            rt.accessibility_tree()
+                .nodes
+                .into_iter()
+                .find(|(_, node)| node.author_id() == Some("route-play"))
+                .map(|(_, node)| node)
+                .expect("route-play a11y node")
+        };
+
+        let paused = play_node(&rt);
+        assert_eq!(paused.role(), Role::Button);
+        assert_eq!(paused.toggled(), Some(Toggled::False));
+        assert_eq!(paused.label(), Some("Play or pause"));
+        assert_eq!(paused.description(), Some("Play/Pause (Ctrl+Alt+Space)"));
+        assert_ne!(paused.label(), paused.description());
+
+        rt.update(|s, _| s.route.toggle());
+        frames(&mut rt, 2);
+        let playing = play_node(&rt);
+        assert_eq!(playing.toggled(), Some(Toggled::True));
+
+        // When tooltip matches label (e.g. unbound shortcut), description is omitted.
+        let mut labels = RouteLabels::default();
+        labels.play_tooltip = labels.play.clone();
+        let data = rt.state.route.data().clone();
+        let mut keyless_rt = Runtime::new(
+            App {
+                route: RouteState::new(data, labels),
+                look: Look::fallback(false),
+            },
+            view,
+            (420.0, 640.0),
+            Env::new(false, 1.0),
+        );
+        frames(&mut keyless_rt, 5);
+        let keyless = play_node(&keyless_rt);
+        assert_eq!(keyless.label(), Some("Play or pause"));
+        assert_eq!(keyless.description(), None);
+        assert_eq!(keyless.toggled(), Some(Toggled::False));
+    }
 }

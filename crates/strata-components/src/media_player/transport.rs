@@ -23,6 +23,18 @@ fn keys_for(st: &MediaState, command: MediaCommand) -> Option<String> {
     st.keys().label(KeyScope::Window, command)
 }
 
+/// Sets an icon button's accessible name and hover tooltip without duplicating `name == description`.
+fn with_name_and_tooltip(button: IconButton, name: String, tooltip: String) -> IconButton {
+    if tooltip.is_empty() {
+        button.label(name)
+    } else if tooltip == name {
+        // Omitting `.label` lets `IconButton` use `help` as the accessible name with no duplicate description.
+        button.help(tooltip)
+    } else {
+        button.label(name).help(tooltip)
+    }
+}
+
 pub(crate) fn play<S: 'static>(
     st: &MediaState,
     access: fn(&mut S) -> &mut MediaState,
@@ -35,27 +47,24 @@ pub(crate) fn play<S: 'static>(
         &labels.play_tooltip,
         keys_for(st, MediaCommand::PlayPause).as_deref(),
     );
-    let name = if matches!(st.clip().kind, MediaKind::Plain | MediaKind::Animation) {
-        tooltip.clone()
-    } else {
-        labels.play.clone()
-    };
     let icon = if st.playing() {
         IconName::Pause
     } else {
         IconName::Play
     };
-    IconButton::new(look.icon(icon))
-        .variant(IconButtonVariant::Ghost)
-        .label(name)
-        .help(tooltip)
-        .disabled(st.error().is_some())
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-            access(s).toggle();
-            commit_after(s, access, &emit, tx);
-        })
-        .build(&look.accent_icon_kit())
-        .key(format!("{key}-play"))
+    with_name_and_tooltip(
+        IconButton::new(look.icon(icon)).variant(IconButtonVariant::Ghost),
+        labels.play.clone(),
+        tooltip,
+    )
+    .disabled(st.error().is_some())
+    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        access(s).toggle();
+        commit_after(s, access, &emit, tx);
+    })
+    .build(&look.accent_icon_kit())
+    .key(format!("{key}-play"))
+    .checked(st.playing())
 }
 
 /// Previous or next: "Previous video", tooltip "Previous video (Ctrl+Alt+<)".
@@ -86,14 +95,16 @@ pub(crate) fn step<S: 'static>(
     } else {
         st.clip().has_previous
     };
-    IconButton::new(look.icon(if next {
-        IconName::SkipForward
-    } else {
-        IconName::SkipBack
-    }))
-    .variant(IconButtonVariant::Ghost)
-    .label(label.clone())
-    .help(tooltip)
+    with_name_and_tooltip(
+        IconButton::new(look.icon(if next {
+            IconName::SkipForward
+        } else {
+            IconName::SkipBack
+        }))
+        .variant(IconButtonVariant::Ghost),
+        label.clone(),
+        tooltip,
+    )
     .disabled(!enabled)
     .on_press_tx(move |s: &mut S, tx: &mut Tx| {
         access(s).command(command);
@@ -195,15 +206,20 @@ pub(crate) fn volume<S: 'static>(
 ) -> El {
     let k = &look.kit;
     let labels = st.labels();
-    let mute_label = with_keys(&labels.mute, keys_for(st, MediaCommand::Mute).as_deref());
-    let mute = IconButton::new(look.icon(if st.muted() {
-        IconName::VolumeMute
-    } else {
-        IconName::Volume
-    }))
-    .variant(IconButtonVariant::Ghost)
-    .label(mute_label.clone())
-    .help(mute_label)
+    let mute_tooltip = with_keys(
+        &labels.mute_tooltip,
+        keys_for(st, MediaCommand::Mute).as_deref(),
+    );
+    let mute = with_name_and_tooltip(
+        IconButton::new(look.icon(if st.muted() {
+            IconName::VolumeMute
+        } else {
+            IconName::Volume
+        }))
+        .variant(IconButtonVariant::Ghost),
+        labels.mute.clone(),
+        mute_tooltip,
+    )
     .on_press_tx({
         let emit = emit.clone();
         move |s: &mut S, tx: &mut Tx| {
@@ -212,7 +228,8 @@ pub(crate) fn volume<S: 'static>(
         }
     })
     .build(&look.accent_icon_kit())
-    .key(format!("{key}-mute"));
+    .key(format!("{key}-mute"))
+    .checked(st.muted());
 
     let value = if st.muted() { 0.0 } else { st.volume() };
     let fill = value * VOLUME_WIDTH;

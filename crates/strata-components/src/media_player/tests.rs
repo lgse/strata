@@ -1937,3 +1937,117 @@ fn album_art_crossfade_handles_rapid_mid_fade_switches_placeholders_and_kind_res
     assert_eq!(rt.state.media.live.art_in.get(), 1.0);
     assert_eq!(rt.state.media.live.art_out.get(), 0.0);
 }
+
+#[test]
+fn mute_and_play_buttons_expose_toggle_state_and_distinct_descriptions() {
+    use rune::accesskit::{Role, Toggled};
+
+    let a11y_node = |rt: &rune::Runtime<host::Host>, key: &str| {
+        rt.accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, node)| node.author_id() == Some(key))
+            .map(|(_, node)| node)
+            .unwrap_or_else(|| panic!("missing a11y node {key}"))
+    };
+
+    for (kind, has_mute) in [
+        (MediaKind::Video, true),
+        (MediaKind::Audio, true),
+        (MediaKind::Plain, true),
+        (MediaKind::Animation, false),
+    ] {
+        let mut rt = host::mount();
+        rt.state.media.set_clip(Clip {
+            kind,
+            name: "sample".into(),
+            position: None,
+            has_previous: false,
+            has_next: false,
+        });
+        rt.state.media.set_volume(0.6, false);
+        rt.frame(host::DT);
+        rt.settle_all();
+
+        let play_paused = a11y_node(&rt, "media-play");
+        assert_eq!(play_paused.role(), Role::Button, "{kind:?}: play role");
+        assert_eq!(
+            play_paused.toggled(),
+            Some(Toggled::False),
+            "{kind:?}: paused play button exposes toggled=false"
+        );
+        assert_eq!(play_paused.label(), Some("Play or pause"), "{kind:?}");
+        assert_ne!(
+            play_paused.label(),
+            play_paused.description(),
+            "{kind:?}: play button must not duplicate label as description"
+        );
+        assert!(
+            play_paused.description().is_some(),
+            "{kind:?}: play button exposes shortcut tooltip as description"
+        );
+
+        rt.state.media.toggle();
+        rt.state.clock.play_now();
+        rt.frame(host::DT);
+        let play_playing = a11y_node(&rt, "media-play");
+        assert_eq!(
+            play_playing.toggled(),
+            Some(Toggled::True),
+            "{kind:?}: playing play button exposes toggled=true"
+        );
+
+        if has_mute {
+            let mute_off = a11y_node(&rt, "media-mute");
+            assert_eq!(mute_off.role(), Role::Button, "{kind:?}: mute role");
+            assert_eq!(
+                mute_off.toggled(),
+                Some(Toggled::False),
+                "{kind:?}: unmuted mute button exposes toggled=false"
+            );
+            assert_eq!(mute_off.label(), Some("Mute / unmute"), "{kind:?}");
+            assert_ne!(
+                mute_off.label(),
+                mute_off.description(),
+                "{kind:?}: mute button must not duplicate label as description"
+            );
+            assert!(
+                mute_off.description().is_some(),
+                "{kind:?}: mute button exposes shortcut tooltip as description"
+            );
+
+            rt.state.media.toggle_mute();
+            rt.frame(host::DT);
+            let mute_on = a11y_node(&rt, "media-mute");
+            assert_eq!(
+                mute_on.toggled(),
+                Some(Toggled::True),
+                "{kind:?}: muted mute button exposes toggled=true"
+            );
+        }
+    }
+
+    // When shortcuts are unbound and the tooltip falls back to the plain button label,
+    // description is omitted so `name` and `description` are never duplicated.
+    let mut rt = host::mount();
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "clip.mp4".into(),
+        position: None,
+        has_previous: false,
+        has_next: false,
+    });
+    rt.state.media.set_keys(MediaKeys::new());
+    let mut keyless = Labels::default();
+    keyless.play_tooltip = keyless.play.clone();
+    keyless.mute_tooltip = keyless.mute.clone();
+    rt.state.media.set_labels(keyless);
+    rt.frame(host::DT);
+
+    let play = a11y_node(&rt, "media-play");
+    assert_eq!(play.label(), Some("Play or pause"));
+    assert_eq!(play.description(), None);
+    let mute = a11y_node(&rt, "media-mute");
+    assert_eq!(mute.label(), Some("Mute / unmute"));
+    assert_eq!(mute.description(), None);
+}

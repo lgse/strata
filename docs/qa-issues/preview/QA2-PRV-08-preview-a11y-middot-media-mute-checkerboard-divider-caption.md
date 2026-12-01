@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-08
 title: "Preview accessibility and polish defects: exposed header middots, media mute/play button roles & duplicate description, tall-image checkerboard sliver, and divider hover caption overlap"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass2
@@ -78,3 +78,11 @@ Four related minor accessibility and visual-polish defects occur across the prev
 3. In `crates/strata-components/src/preview_drawer/divider.rs:165-174`, offset `preview-divider-caption` below the header bar (or align it over the grip without covering header buttons).
 4. In `crates/strata-components/src/viewers/viewport/mod.rs`, floor/match the checkerboard backdrop bounds strictly inside the drawn image rect (and skip checkerboard for opaque images).
 5. Add a11y tree assertions verifying no `"·"` labels appear in `preview-details`, `preview-media-mute` has `name != description` and toggle state, and `preview-divider-caption` does not overlap header controls.
+
+## Resolution
+
+Fixed all four preview accessibility and polish defects:
+1. Marked decorative `"·"` separators in `crates/strata-components/src/preview_drawer/header.rs` with `.a11y_hidden()`.
+2. Split `media_player::Labels` into distinct `mute` (`"Mute / unmute"`) and `mute_tooltip` (`"Mute/unmute ({keys})"`), gave both `preview-media-mute` and `preview-media-play` toggle-button semantics (`.checked(st.muted())` / `.checked(st.playing())`) matching `preview-route-play`, and ensured icon buttons never duplicate identical `name == description` (including `Plain`/`Animation` media and unbound shortcuts). Updated `tests/qa/scenarios/preview_video/video-preview-badges-next-video.jsonl` for the toggle-button role on `Play or pause`.
+3. Tracked alpha presence in `ImageViewer::from_png` so opaque images skip the transparency checkerboard, switched `Viewport` to fill its aspect-sized box directly when texture and content aspect ratios match (preventing subpixel-rounding × aspect-ratio `SurfaceFit::Fit` shrinkage on tall/wide transparent images), clipped `checkerboard` to its snapped bounds, and constrained fallback mismatched-aspect checkerboards to the fitted rect.
+4. Positioned `preview-divider-caption` (and the drag outline caption) below the preview header/find top clearance (`BODY_KEY` top offset, floored at the header bar minimum) with width clamped to the remaining split width so it never overlaps header controls at narrow 300 px widths or large text sizes.

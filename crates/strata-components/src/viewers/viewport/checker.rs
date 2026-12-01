@@ -37,6 +37,7 @@ fn board(size: [f32; 2], square: f32, light: Color, dark: Color) -> El {
     }
     canvas(shape)
         .size(size[0], size[1])
+        .clip_soft(0.0)
         .fill(light)
         .a11y_hidden()
         .inert()

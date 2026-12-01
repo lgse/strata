@@ -140,13 +140,18 @@ pub(super) fn divider<S: 'static>(
         })
 }
 
+pub(super) struct OverlayLayout {
+    pub solved: Solved,
+    pub available: f32,
+    pub slot_width: f32,
+    pub top_clearance: f32,
+    pub columns: bool,
+}
+
 pub(super) fn overlays<S: 'static>(
     shared: &Shared<S>,
     st: &DrawerState,
-    solved: Solved,
-    available: f32,
-    slot_width: f32,
-    columns: bool,
+    layout: OverlayLayout,
     look: &Look,
 ) -> Vec<El> {
     let k = &look.kit;
@@ -161,30 +166,39 @@ pub(super) fn overlays<S: 'static>(
             .radius(look.round(k.radius.sm))
             .fill(colors.fill)
     };
+    let caption_y = layout.top_clearance + look.space.sm;
     let mut out = Vec::new();
     if st.hint && !st.dragging {
-        let x = (available - slot_width + shared.rules.line + shared.rules.grip + look.space.xs)
+        let x = (layout.available - layout.slot_width
+            + shared.rules.line
+            + shared.rules.grip
+            + look.space.xs)
             .max(0.0);
+        let max_w = (layout.available - x - look.space.sm).max(0.0);
         out.push(
             caption("preview-divider-caption")
                 .role("tooltip")
-                .absolute(x, look.space.sm)
+                .max_w(max_w)
+                .absolute(x, caption_y)
+                .inert()
                 .paint_order(1),
         );
     }
     if st.dragging {
-        let width = value(st, solved, columns).min(available);
+        let width = value(st, layout.solved, layout.columns).min(layout.available);
         out.push(
             col()
                 .key("preview-minimum-outline")
                 .role("status")
                 .label(shared.labels.divider.clone())
-                .absolute((available - width).max(0.0), 0.0)
+                .absolute((layout.available - width).max(0.0), 0.0)
                 .w(width)
                 .h_full()
                 .border(1.0, k.c.border_strong)
                 .border_dash(4.0, 4.0)
-                .padding(look.space.sm)
+                .pt(caption_y)
+                .px(look.space.sm)
+                .pb(look.space.sm)
                 .paint_order(1)
                 // It fades on release, unless animations are off.
                 .transition(if shared.animations {

@@ -25,6 +25,7 @@ pub(super) struct ImageViewer {
     pixels: Pixels,
     name: String,
     size_px: [u32; 2],
+    has_alpha: bool,
 }
 
 fn positive_size(size: Option<(u32, u32)>) -> Option<[u32; 2]> {
@@ -41,6 +42,7 @@ impl ImageViewer {
         let decoded = image::load_from_memory(png).map_err(|err| err.to_string())?;
         let decoded_w = decoded.width().max(1);
         let decoded_h = decoded.height().max(1);
+        let decoded_has_alpha = decoded.color().has_alpha();
         let uploaded = if decoded_w > MAX_GPU_EDGE || decoded_h > MAX_GPU_EDGE {
             decoded.resize(
                 MAX_GPU_EDGE,
@@ -51,6 +53,7 @@ impl ImageViewer {
             decoded
         };
         let rgba = uploaded.to_rgba8();
+        let has_alpha = decoded_has_alpha && rgba.pixels().any(|p| p.0[3] < 255);
         let (tex_w, tex_h) = (rgba.width(), rgba.height());
         let pixels = Pixels::new();
         shell::upload_rgba(cache, &pixels, tex_w, tex_h, rgba.into_raw());
@@ -71,6 +74,7 @@ impl ImageViewer {
             pixels,
             name: image_label(entry),
             size_px,
+            has_alpha,
         })
     }
 
@@ -110,6 +114,7 @@ pub(super) fn build_view(
         .pixels(&viewer.pixels)
         .name(viewer.name.clone())
         .size_px(viewer.size_px)
+        .transparent(viewer.has_alpha)
         .drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source())
         .build(&app.look, cx)
 }

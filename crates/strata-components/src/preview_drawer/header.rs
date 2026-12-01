@@ -364,7 +364,8 @@ fn details_row(details: &[String], descriptions: &[String; 3], look: &Look) -> E
                 text("·")
                     .key(format!("preview-detail-sep-{index}"))
                     .font(k.ty.small)
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .a11y_hidden(),
             );
         }
         let mut item = text(detail.clone())
