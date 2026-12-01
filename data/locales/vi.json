@@ -360,6 +360,7 @@
   "Everything in Preview, plus daily development builds. May break.": "Mọi thứ trong kênh Tiền phát hành, cùng các bản dựng phát triển hằng ngày. Có thể không ổn định.",
   "Exclude folder names or directory paths from global search.": "Loại trừ tên thư mục hoặc đường dẫn thư mục khỏi tìm kiếm toàn cục.",
   "Exclusions cannot contain NUL characters.": "Mục loại trừ không được chứa ký tự NUL.",
+  "Executable (+x)": "Có thể thực thi (+x)",
   "Export this action to a folder": "Xuất hành động này vào một thư mục",
   "Export…": "Xuất…",
   "Extensions": "Phần mở rộng",

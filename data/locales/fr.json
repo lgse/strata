@@ -360,6 +360,7 @@
   "Everything in Preview, plus daily development builds. May break.": "Tout le contenu de Préversion, plus des compilations de développement quotidiennes. Peut être instable.",
   "Exclude folder names or directory paths from global search.": "Exclure des noms de dossiers ou chemins de la recherche globale.",
   "Exclusions cannot contain NUL characters.": "Les exclusions ne peuvent pas contenir de caractères NUL.",
+  "Executable (+x)": "Exécutable (+x)",
   "Export this action to a folder": "Exporter cette action vers un dossier",
   "Export…": "Exporter…",
   "Extensions": "Extensions",

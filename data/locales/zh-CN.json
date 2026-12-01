@@ -360,6 +360,7 @@
   "Everything in Preview, plus daily development builds. May break.": "包含预览版的所有更新以及每日开发构建。可能不稳定。",
   "Exclude folder names or directory paths from global search.": "从全局搜索中排除指定的文件夹名称或目录路径。",
   "Exclusions cannot contain NUL characters.": "排除项不能包含 NUL 字符。",
+  "Executable (+x)": "可执行（+x）",
   "Export this action to a folder": "将此操作导出到文件夹",
   "Export…": "导出…",
   "Extensions": "扩展名",

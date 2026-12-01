@@ -164,3 +164,56 @@ fn raw_details_top_aligns_heading_with_first_line_of_wrapped_value() {
         );
     }
 }
+
+#[test]
+fn raw_details_values_can_be_selected_and_copied() {
+    let values = rows(&sample_metadata());
+    let clipboard = rune::clipboard::memory();
+    let mut rt = Runtime::new(
+        values,
+        |rows, _| section_el(&Look::fallback(true), "raw-section", rows, 128.0),
+        (420.0, 320.0),
+        Env::new(false, 1.0),
+    );
+    rt.use_clipboard(&clipboard);
+    rt.frame(1.0 / 60.0);
+
+    let elements = rt.elements();
+    let heading = elements
+        .iter()
+        .find(|el| !el.exiting && el.label.as_deref() == Some("GPS COORDINATES"))
+        .expect("GPS COORDINATES heading");
+    let row_parent = heading.parent.expect("GPS row");
+    let value = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el.parent == Some(row_parent)
+                && el.label.as_deref() != Some("GPS COORDINATES")
+                && el.text.is_some()
+        })
+        .expect("GPS COORDINATES value")
+        .clone();
+
+    let [x, y, w, h] = value.visible;
+    let mid_y = y + h * 0.5;
+    rt.pointer_move(x + 1.0, mid_y);
+    rt.pointer_down(x + 1.0, mid_y);
+    rt.pointer_move(x + w - 1.0, mid_y);
+    rt.pointer_up(x + w - 1.0, mid_y);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(rt.selected_text().as_deref(), Some("47.497913, 19.040236"));
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('c'),
+        mods: rune::Mods {
+            cmd: true,
+            ..rune::Mods::default()
+        },
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("47.497913, 19.040236")
+    );
+}

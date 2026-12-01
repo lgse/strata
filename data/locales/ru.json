@@ -360,6 +360,7 @@
   "Everything in Preview, plus daily development builds. May break.": "Всё из канала «Предварительный», а также ежедневные сборки разработки. Возможны сбои.",
   "Exclude folder names or directory paths from global search.": "Исключить имена и пути папок из глобального поиска.",
   "Exclusions cannot contain NUL characters.": "Исключения не могут содержать символы NUL.",
+  "Executable (+x)": "Исполняемый (+x)",
   "Export this action to a folder": "Экспортировать это действие в папку",
   "Export…": "Экспорт…",
   "Extensions": "Расширения",

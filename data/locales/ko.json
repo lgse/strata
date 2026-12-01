@@ -360,6 +360,7 @@
   "Everything in Preview, plus daily development builds. May break.": "프리뷰 채널의 모든 빌드와 매일 개발 빌드를 포함합니다. 불안정할 수 있습니다.",
   "Exclude folder names or directory paths from global search.": "전체 검색에서 제외할 폴더 이름이나 디렉터리 경로를 지정합니다.",
   "Exclusions cannot contain NUL characters.": "제외 항목에는 NUL 문자를 사용할 수 없습니다.",
+  "Executable (+x)": "실행 가능 (+x)",
   "Export this action to a folder": "이 동작을 폴더로 내보내기",
   "Export…": "내보내기…",
   "Extensions": "확장자",
