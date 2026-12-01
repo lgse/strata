@@ -146,6 +146,30 @@ fn parked_operations_cancellation_foreground_isolation_and_undo_preservation() {
                 .any(|e| e.generation == gen_id && e.entry == kept && !e.claimed)
         );
     });
+
+    for before in [true, false] {
+        reset_undo();
+        let id = copy(&browser, "bg.txt");
+        assert!(browser.background_file_operation(id));
+        let folder = loc("/fixture/group");
+        push_pending_undo(UndoEntry::Copy(vec![folder.clone()]));
+        if before {
+            browser.expect_group_folder(folder.clone());
+        }
+        complete_copy(&ops, id, loc("/fixture/destination/bg.txt"));
+        if !before {
+            browser.expect_group_folder(folder.clone());
+        }
+        let recs = vec![move_rec("/fixture/input.txt", "/fixture/group/input.txt")];
+        push_pending_undo(UndoEntry::Move(recs.clone()));
+        assert_eq!(
+            pending_undo_entry(),
+            Some(UndoEntry::Group {
+                folder,
+                records: recs
+            })
+        );
+    }
 }
 
 #[test]

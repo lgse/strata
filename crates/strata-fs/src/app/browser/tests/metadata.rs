@@ -64,6 +64,18 @@ fn size_sort_outcomes_cancellation_and_viewport_isolation() {
             1,
             ["alpha", "beta"],
         ),
+        (
+            "failed",
+            FillAnswer::Chunks(vec![vec![("alpha", 30)]], MetadataOutcome::Failed),
+            1,
+            ["alpha", "beta"],
+        ),
+        (
+            "unsupported",
+            FillAnswer::Chunks(vec![], MetadataOutcome::Unsupported),
+            1,
+            ["alpha", "beta"],
+        ),
     ] {
         let (browser, events, _) = scripted_browser(ScriptedSource::scripted(
             vec!["alpha", "beta"],

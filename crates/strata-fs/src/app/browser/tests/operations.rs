@@ -71,6 +71,15 @@ fn creation_validation_direct_remove_cancellation_and_unmonitored_refresh() {
 
     browser.set_operation_provider(Rc::new(ImmediateOperationProvider));
     events.borrow_mut().clear();
+    browser.create_new_folder(loc("/fixture"));
+    browser.create_new_file(loc("/fixture"));
+    assert!(
+        has_ev!(events, BrowserEvent::EntryCreated { location } if *location == loc("/fixture/new folder"))
+    );
+    assert!(
+        has_ev!(events, BrowserEvent::EntryCreated { location } if *location == loc("/fixture/new file"))
+    );
+    events.borrow_mut().clear();
     for u in ["recent:///", "recent:///entry-id"] {
         let r = uri(u);
         browser.create_new_folder(r.clone());
@@ -255,6 +264,17 @@ fn rename_abandon_failures_extract_cancel_reveal_rules_and_fallback_targets() {
     assert!(
         has_ev!(events, BrowserEvent::OperationFailed { message, .. } if message == "injected")
     );
+    for pf in [PasswordFailure::Required, PasswordFailure::Incorrect] {
+        let id = browser.begin_operation();
+        browser.operation_callback(id, false, HashSet::new())(OperationEvent::Failed {
+            request_id: id,
+            message: "pw".into(),
+            password_failure: Some(pf),
+        });
+        assert!(
+            has_ev!(events, BrowserEvent::OperationFailed { password_failure, .. } if *password_failure == Some(pf))
+        );
+    }
 
     let ops = Rc::new(crate::test_support::operations::HeldOperations::default());
     let browser = Browser::new(Rc::new(FakeFileSource));

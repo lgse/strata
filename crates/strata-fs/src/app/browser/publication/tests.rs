@@ -180,6 +180,15 @@ fn chunks_boundaries_large_tail_and_slow_observer_shrinking() {
     assert_eq!(published, STAGE_INLINE_LIMIT + 1 - FIRST_PUBLISH_COUNT);
     assert_sel_then_sort(&ev, STAGE_INLINE_LIMIT);
 
+    let f = Fixture::new(10_000);
+    f.browser.set_publication_chunks(131_072, 131_072);
+    f.publish();
+    f.wait_done();
+    assert_eq!(
+        chunks(&f.events.borrow()),
+        [(FIRST_PUBLISH_COUNT, 10_000 - FIRST_PUBLISH_COUNT)]
+    );
+
     let total = FIRST_PUBLISH_COUNT + INITIAL_PUBLISH_CHUNK * 4;
     let f = Fixture::new(total);
     let delayed = Rc::new(Cell::new(false));
