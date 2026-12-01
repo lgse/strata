@@ -4,14 +4,19 @@ use std::path::Path;
 
 use rune::{Color, Key, KeyEvent, Mods, Tx};
 use strata_components::{
-    contract::{EntryId, EntrySource, OwnedGlyph},
-    controls::icon_picker::{Choice, IconPickerState, Page, drawn_text},
+    contract::{EntryId, EntryKind, EntrySource, OwnedGlyph},
+    controls::{
+        color_picker::Srgba,
+        icon_picker::{Choice, IconPickerState, Page, drawn_text},
+    },
+    dialog::EntryIcon,
     sidebar::RowIcon,
+    thumbnails::GLYPH,
 };
 use strata_core::model::{FolderColor, FolderColorValue, Location};
 use strata_desktop::keys::{Binding, Key as CatalogKey};
 
-use super::{customizing, emoji};
+use super::{custom, customizing, emoji};
 use crate::{
     App,
     commands::{self, On, Outcome, Situation},
@@ -940,6 +945,192 @@ fn clear_button_tracks_customization_state_and_moves_focus_when_disabled() {
             idle(&mut host);
             open_customize(&mut host, place);
             assert!(!a11y_disabled(&mut host, "customize-2-secondary"));
+        },
+    );
+}
+
+fn rect_of(host: &mut Offscreen, key: &str) -> [f32; 4] {
+    let mounted = |host: &Offscreen| {
+        host.elements()
+            .iter()
+            .any(|element| !element.exiting && element.key.as_deref() == Some(key))
+    };
+    assert!(host.run_until(PATIENCE, mounted), "{key} is mounted");
+    host.runtime()
+        .elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .expect("the element")
+        .visible
+}
+
+fn drag_in(host: &mut Offscreen, key: &str, from: (f32, f32), to: (f32, f32)) {
+    let [x, y, w, h] = rect_of(host, key);
+    let (x0, y0) = (x + w * from.0, y + h * from.1);
+    let (x1, y1) = (x + w * to.0, y + h * to.1);
+    host.runtime().pointer_move(x0, y0);
+    host.runtime().pointer_down(x0, y0);
+    host.turn();
+    host.runtime().pointer_move(x1, y1);
+    host.turn();
+    host.runtime().pointer_up(x1, y1);
+    idle(host);
+}
+
+fn type_hex(host: &mut Offscreen, value: &str) {
+    click(host, "customize-picker-hex");
+    let select_all = Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    };
+    press(host, Key::Command('a'), select_all);
+    press(host, Key::Text(value.to_owned()), Mods::default());
+}
+
+fn custom_header_glyph_color(host: &mut Offscreen, opened: u64) -> Option<Color> {
+    let needle = format!("/customize-custom-{opened}-dialog/");
+    host.runtime()
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.contains(&needle)
+                && element.key.as_deref() == Some(GLYPH)
+        })
+        .and_then(|element| element.text_color)
+}
+
+fn assert_custom_folder_header_live_recolor(host: &mut Offscreen, target: &Path) {
+    open_customize(host, Location::local(target));
+    click(host, "customize-icon-2");
+    click(host, "customize-color-custom");
+
+    let start = Srgba::rgb(0x34, 0xd3, 0x99).to_color();
+    assert_eq!(
+        custom::current_header_icon(host.app()),
+        Some(EntryIcon::new(EntryKind::Folder, crate::entry_icon::FOLDER).color(start)),
+        "Custom Folder Color header uses the folder icon tinted with the initial color"
+    );
+    assert_eq!(custom_header_glyph_color(host, 1), Some(start));
+
+    drag_in(host, "customize-picker-plane", (0.2, 0.2), (0.8, 0.7));
+    let after_plane = custom_header_glyph_color(host, 1).expect("folder header glyph after plane");
+    assert_ne!(after_plane, start, "plane drag updates header tint live");
+    assert_eq!(
+        saved(host, target).0,
+        None,
+        "plane drag does not save before Apply"
+    );
+
+    drag_in(host, "customize-picker-hue", (0.15, 0.5), (0.85, 0.5));
+    let after_hue = custom_header_glyph_color(host, 1).expect("folder header glyph after hue");
+    assert_ne!(after_hue, after_plane, "hue drag updates header tint live");
+    assert_eq!(
+        saved(host, target).0,
+        None,
+        "hue drag does not save before Apply"
+    );
+
+    let orange = Srgba::rgb(0xff, 0x88, 0x00).to_color();
+    type_hex(host, "#ff8800");
+    assert_eq!(
+        custom_header_glyph_color(host, 1),
+        Some(orange),
+        "editing hex updates header tint live before Enter or Apply"
+    );
+    assert_eq!(
+        saved(host, target).0,
+        None,
+        "hex edit does not save before Apply"
+    );
+
+    type_hex(host, "#12");
+    assert_eq!(
+        custom_header_glyph_color(host, 1),
+        Some(after_hue),
+        "invalid partial hex keeps the last valid picker tint"
+    );
+
+    click(host, "customize-custom-1-secondary");
+    assert!(!host.app().customize.custom.is_open());
+    assert_eq!(
+        saved(host, target).0,
+        None,
+        "Cancel leaves saved folder color unchanged"
+    );
+
+    let cobalt = Srgba::rgb(0x11, 0x22, 0xcc).to_color();
+    click(host, "customize-color-custom");
+    type_hex(host, "#1122cc");
+    assert_eq!(custom_header_glyph_color(host, 2), Some(cobalt));
+    tap(host, "customize-custom-2-primary");
+    assert_eq!(
+        saved(host, target).0,
+        Some(FolderColorValue::Custom("#1122cc".to_owned()))
+    );
+    press(host, Key::Escape, Mods::default());
+}
+
+fn assert_custom_file_header_live_recolor(host: &mut Offscreen, root: &Path, shot: &Path) {
+    host.app().open(Location::local(root));
+    let listed = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
+    assert!(host.run_until(PATIENCE, listed), "root listed");
+    idle(host);
+
+    let shot_id = shell::id_of(host.app(), &Location::local(shot));
+    host.runtime().update(|app: &mut App, tx: &mut Tx| {
+        assert_eq!(
+            commands::run(app, "customize", On::Row((0, shot_id)), tx),
+            Outcome::Ran
+        );
+    });
+    idle(host);
+
+    click(host, "customize-color-blue");
+    click(host, "customize-icon-2");
+    click(host, "customize-color-custom");
+
+    let blue = FolderColorValue::Preset(FolderColor::Blue);
+    let blue_color = color_of(&blue).expect("blue preset color");
+    assert_eq!(
+        custom::current_header_icon(host.app()),
+        Some(EntryIcon::new(EntryKind::File, crate::entry_icon::PICTURES).color(blue_color)),
+        "Custom File Color header uses the file icon tinted with the item's saved color"
+    );
+    assert_eq!(custom_header_glyph_color(host, 3), Some(blue_color));
+
+    let coral = Srgba::rgb(0xee, 0x55, 0x22).to_color();
+    type_hex(host, "#ee5522");
+    assert_eq!(
+        custom_header_glyph_color(host, 3),
+        Some(coral),
+        "editing hex updates the Custom File Color header icon live"
+    );
+    assert_eq!(saved(host, shot).0, Some(blue.clone()));
+
+    click(host, "customize-custom-3-secondary");
+    assert!(!host.app().customize.custom.is_open());
+    assert_eq!(
+        saved(host, shot).0,
+        Some(blue),
+        "Cancel keeps the file's previously saved color"
+    );
+}
+
+#[test]
+fn custom_color_dialog_recolors_header_icon_live_for_folders_and_files() {
+    hosted(
+        MODULE,
+        "custom_color_dialog_recolors_header_icon_live_for_folders_and_files",
+        |mut host| {
+            let folder = fixture();
+            let pictures = folder.path().join("pictures");
+            let shot = folder.path().join("shot.png");
+            std::fs::write(&shot, b"png").expect("image file");
+
+            assert_custom_folder_header_live_recolor(&mut host, &pictures);
+            assert_custom_file_header_live_recolor(&mut host, folder.path(), &shot);
         },
     );
 }

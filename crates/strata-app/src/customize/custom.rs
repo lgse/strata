@@ -2,8 +2,9 @@
 
 use rune::Tx;
 use strata_components::{
+    contract::EntryKind,
     controls::color_picker::{ColorPicker, ColorPickerState, PickerWords, Srgba},
-    dialog::{Focus, StrataDialog},
+    dialog::{EntryIcon, Focus, StrataDialog},
 };
 use strata_core::{i18n::tr, model::FolderColorValue};
 
@@ -70,11 +71,34 @@ fn apply(app: &mut App) {
         return;
     }
     custom.open = false;
-    if let Some(parsed) = Srgba::parse_hex(&custom.picker.edit().text) {
-        custom.picker.set_value(parsed);
-    }
-    let hex = custom.picker.value().hex_rgb();
-    choose_color(app, Some(FolderColorValue::Custom(hex)));
+    let color = live_color(&custom.picker);
+    custom.picker.set_value(color);
+    choose_color(app, Some(FolderColorValue::Custom(color.hex_rgb())));
+}
+
+fn live_color(picker: &ColorPickerState) -> Srgba {
+    Srgba::parse_hex(&picker.edit().text)
+        .map(Srgba::opaque)
+        .unwrap_or_else(|| picker.value())
+}
+
+fn header_icon(item: &Item, picker: &ColorPickerState) -> EntryIcon {
+    let (kind, icon) = if item.folder {
+        (EntryKind::Folder, crate::entry_icon::FOLDER)
+    } else {
+        (
+            EntryKind::File,
+            crate::entry_icon::icon_for_name(&item.name),
+        )
+    };
+    EntryIcon::new(kind, icon).color(live_color(picker).to_color())
+}
+
+#[cfg(test)]
+pub(super) fn current_header_icon(app: &App) -> Option<EntryIcon> {
+    let item = app.customize.item.as_ref()?;
+    let custom = &app.customize.custom;
+    custom.open.then(|| header_icon(item, &custom.picker))
 }
 
 fn picker() -> ColorPicker<App> {
@@ -111,6 +135,7 @@ pub(super) fn build(app: &App, item: &Item, frame: &mut Frame<'_, App>) {
     .open(custom.open)
     .stacked(true)
     .subtitle(tr(subtitle))
+    .entry_icon(header_icon(item, &custom.picker))
     .child(picker().build(app, &app.look))
     .secondary(tr("Cancel"), cancel)
     .primary(tr("Apply"), apply)
