@@ -1,5 +1,13 @@
 # Spreadsheet preview fixtures
 
+`date-formats.xls` (xlwt 1.3.0, 1900 date system) and `date-formats.xlsx`
+(XlsxWriter 3.2.9, 1904 date system) are Strata fixtures. Their first populated
+cell is C4. The same leap-day timestamp is displayed with day-first, long-month,
+combined date/time, 12-hour time, and quoted-literal formats; the elapsed time
+is 1½ days and the General cell is an unformatted serial number. The last row
+has adjacent and isolated dates, including a built-in month-name format. In
+XLSX, E5 uses the ISO (`t="d"`) representation and F6 is a cached formula.
+
 `any_sheets.xls`, `any_sheets.xlsx`, and `any_sheets.ods` are unmodified Calamine
 fixtures from commit `0af05f4f6030351e3b8a999ea0810c8618368776`:
 https://github.com/tafia/calamine/tree/0af05f4f6030351e3b8a999ea0810c8618368776/tests
