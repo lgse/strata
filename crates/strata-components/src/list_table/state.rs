@@ -37,8 +37,8 @@ pub(super) struct Resize {
 /// The table's own state, kept by the host for the life of the view and handed to the table by accessor.
 #[derive(Debug, Default)]
 pub struct ListTableState {
-    /// The width the table has, as last laid out.
-    pub(super) width: f32,
+    /// The sideways scroll viewport's rect in window points, as last laid out.
+    pub(super) viewport: Rect,
     /// The heading strip's rect in window points, as last laid out.
     pub(super) strip: Rect,
     pub(super) drag: Option<HeadingDrag>,
@@ -121,6 +121,11 @@ impl ListTableState {
     pub fn set_bar_mode(&mut self, mode: BarMode) {
         self.bar.set_mode(mode);
         self.sideways_bar.set_mode(mode);
+    }
+
+    /// The sideways scroll viewport's rect in window points, as last laid out.
+    pub fn viewport(&self) -> Rect {
+        self.viewport
     }
 
     /// The column being resized and its width now, in base points.

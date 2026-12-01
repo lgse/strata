@@ -12,7 +12,8 @@ use crate::collection::element::{Collection, Rest, RowCx};
 use crate::contract::Rect;
 
 pub(super) fn rows<S: 'static>(sh: &Rc<Shared<S>>, base: Collection<S>) -> Collection<S> {
-    let (delays, report, version, part, view, active) = (
+    let (delays, report, version, part, view, active, viewport) = (
+        sh.clone(),
         sh.clone(),
         sh.clone(),
         sh.clone(),
@@ -58,6 +59,19 @@ pub(super) fn rows<S: 'static>(sh: &Rc<Shared<S>>, base: Collection<S>) -> Colle
                 true
             },
         )
+        .on_viewport(move |s: &mut S, mut vp, tx| {
+            if let Some(bounds) = viewport.bounds.as_ref().and_then(|f| f(s)) {
+                vp = clip(vp, bounds);
+            }
+            let change = (viewport.get_mut)(s).constrain(vp);
+            if change == Change::None {
+                return false;
+            }
+            if let Some(f) = &viewport.on_change {
+                f(s, change, tx);
+            }
+            true
+        })
         .part(
             move |s: &S, rcx: &RowCx<'_>| {
                 let mut h = std::hash::DefaultHasher::new();

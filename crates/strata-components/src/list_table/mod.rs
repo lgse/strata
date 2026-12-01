@@ -31,7 +31,7 @@ pub use state::{ListTableState, MenuAt};
 
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};
 use crate::collection::pointer::PointerSettings;
-use crate::contract::EntrySource;
+use crate::contract::{EntrySource, Rect};
 use crate::scroll::{BarLook, Target, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
@@ -99,6 +99,7 @@ type SortFn<S> = Rc<dyn Fn(&mut S, SortIntent, &mut Tx)>;
 type LayoutFn<S> = Rc<dyn Fn(&mut S, LayoutChange, &mut Tx)>;
 type WidthsFn<S> = Rc<dyn Fn(&mut S, ColumnWidths, &mut Tx)>;
 type SidewaysFn<S> = Rc<dyn Fn(&S) -> Box<dyn Fn(ScrollPos)>>;
+type ViewportFn<S> = Rc<dyn Fn(&mut S, Rect, &mut Tx) -> bool>;
 
 /// What the table was built with, shared by its parts' handlers.
 pub(crate) struct Shared<S> {
@@ -112,6 +113,7 @@ pub(crate) struct Shared<S> {
     on_sort: Option<SortFn<S>>,
     on_layout: Option<LayoutFn<S>>,
     on_widths: Option<WidthsFn<S>>,
+    on_viewport: Option<ViewportFn<S>>,
     sideways: Vec<SidewaysFn<S>>,
     labels: Rc<ListTableLabels>,
 }
@@ -129,6 +131,7 @@ impl<S> Clone for Shared<S> {
             on_sort: self.on_sort.clone(),
             on_layout: self.on_layout.clone(),
             on_widths: self.on_widths.clone(),
+            on_viewport: self.on_viewport.clone(),
             sideways: self.sideways.clone(),
             labels: self.labels.clone(),
         }
@@ -166,6 +169,7 @@ impl<S: 'static> ListTable<S> {
                 on_sort: None,
                 on_layout: None,
                 on_widths: None,
+                on_viewport: None,
                 sideways: Vec::new(),
                 labels: Rc::new(ListTableLabels::default()),
             },
@@ -214,6 +218,12 @@ impl<S: 'static> ListTable<S> {
     /// Hears new widths, once per resize or fit: the host keeps them for this scope.
     pub fn on_widths(mut self, f: impl Fn(&mut S, ColumnWidths, &mut Tx) + 'static) -> Self {
         self.shared.on_widths = Some(Rc::new(f));
+        self
+    }
+
+    /// Hears the sideways scroll viewport's laid-out rect in window points; return `true` if state changed.
+    pub fn on_viewport(mut self, f: impl Fn(&mut S, Rect, &mut Tx) -> bool + 'static) -> Self {
+        self.shared.on_viewport = Some(Rc::new(f));
         self
     }
 
@@ -294,7 +304,7 @@ impl<S: 'static> ListTable<S> {
                 layout: parts.layout,
                 widths: parts.widths,
                 live,
-                viewport: parts.table.width,
+                viewport: parts.table.viewport.w,
                 lead,
                 scale: text_scale(look),
             },
@@ -368,7 +378,7 @@ impl<S: 'static> ListTable<S> {
         let strip = menu::headings(&shared, s, strip, layer);
         let header = Rc::new(RefCell::new(Some(strip)));
         let parts = (shared.parts)(s);
-        let width = parts.table.width;
+        let width = parts.table.viewport.w;
         let (bar, sideways_bar) = (parts.table.bar.clone(), parts.table.sideways_bar.clone());
         let sideways_look = BarLook::app(parts.look).horizontal();
         let sideways_overflows =
@@ -425,10 +435,14 @@ impl<S: 'static> ListTable<S> {
             })
             .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
                 let st = (layout_shared.table_mut)(s);
-                if st.width == r[2] {
+                let rect = Rect::from(r);
+                let mut changed = st.viewport.w != rect.w;
+                st.viewport = rect;
+                if let Some(on_viewport) = &layout_shared.on_viewport {
+                    changed |= on_viewport(s, rect, tx);
+                }
+                if !changed {
                     tx.live_only();
-                } else {
-                    st.width = r[2];
                 }
             })
             .child(inner.child(list))

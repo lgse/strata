@@ -22,6 +22,14 @@ fn a_viewport_narrower_than_the_card_opens_no_peek() {
     assert_eq!(place(Rect::new(0.0, 0.0, 250.0, 24.0), narrow), None);
     let fits = Rect::new(0.0, 0.0, 262.0, 400.0);
     assert!(place(Rect::new(0.0, 0.0, 262.0, 24.0), fits).is_some());
+    // When viewport width is in [WIDTH, WIDTH + MARGIN), Side::Over must still stay >= viewport.x.
+    let tight = Rect::new(32.0, 0.0, 260.0, 400.0);
+    let placed = place(Rect::new(32.0, 50.0, 698.0, 24.0), tight).expect("fits at 260 px");
+    assert_eq!(placed.side, Side::Over);
+    assert!(
+        placed.x >= tight.x && placed.x + WIDTH <= tight.x + tight.w,
+        "placed card {placed:?} must stay inside tight viewport {tight:?}"
+    );
 }
 
 fn report(id: u64, inside: bool) -> RestReport {
@@ -162,5 +170,39 @@ fn a_peek_whose_anchor_moved_sideways_closes() {
     assert_eq!(st.anchor_drawn(anchor), Change::None, "where it opened");
     assert_eq!(st.anchor_drawn(anchor + 0.25), Change::None, "rounding");
     assert_eq!(st.anchor_drawn(anchor - 40.0), Change::Closed);
+    assert_eq!(st.target(), None);
+}
+
+#[test]
+fn constrain_closes_an_open_peek_when_viewport_shrinks_below_card_or_clips_it() {
+    let mut st = on();
+    let list_vp = Rect::new(32.0, 50.0, 368.0, 350.0);
+    let row = Rect::new(32.0, 80.0, 698.0, 28.0);
+    assert_eq!(
+        st.open("list", EntryId::new(1), Origin::Hover, row, list_vp),
+        Change::Opened
+    );
+    assert_eq!(st.constrain(list_vp), Change::None, "fits at opening size");
+    assert_eq!(
+        st.constrain(Rect::new(32.0, 50.0, 500.0, 350.0)),
+        Change::None,
+        "wider viewport still holds the placed card"
+    );
+    // Narrowing past the card's right edge while still >= 256 px closes rather than clipping.
+    assert_eq!(
+        st.constrain(Rect::new(32.0, 50.0, 300.0, 350.0)),
+        Change::Closed
+    );
+    assert_eq!(st.target(), None);
+
+    // Narrowing below 256 px also closes an open peek.
+    assert_eq!(
+        st.open("list", EntryId::new(1), Origin::Hover, row, list_vp),
+        Change::Opened
+    );
+    assert_eq!(
+        st.constrain(Rect::new(32.0, 50.0, 248.0, 350.0)),
+        Change::Closed
+    );
     assert_eq!(st.target(), None);
 }

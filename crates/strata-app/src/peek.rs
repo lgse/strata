@@ -307,6 +307,31 @@ fn follow_cover(app: &mut App) {
     }
 }
 
+/// The visible horizontal scroll viewport of List's table when it is shown.
+fn list_bounds(app: &App) -> Option<Rect> {
+    (crate::tenxer::shows(app, List::KEY) && !app.filter.pane.shows()).then(|| app.list.viewport())
+}
+
+/// Constrains an open List peek synchronously when `list-scroll` lays out at a new rect.
+pub(crate) fn constrain_list_viewport(app: &mut App, _viewport: Rect, _: &mut Tx) -> bool {
+    if app.filter.pane.shows()
+        || app
+            .peek
+            .state
+            .target()
+            .is_none_or(|target| target.collection.as_ref() != List::KEY)
+    {
+        return false;
+    }
+    let viewport = peek().viewport(app, List::single(app).pane.collection().viewport());
+    if app.peek.state.constrain(viewport) == Change::Closed {
+        app.browser.close_peek();
+        ended(app);
+        return true;
+    }
+    false
+}
+
 fn pointer_opened(app: &mut App) {
     let Some(target) = app.peek.state.target().cloned() else {
         return;
@@ -410,6 +435,7 @@ fn peek() -> FolderPeek<App> {
     )
     .labels(labels())
     .thumbnails(shell::thumbnails)
+    .bounds(list_bounds)
     .on_change(|app: &mut App, change, _| match change {
         Change::Closed => {
             app.browser.close_peek();
@@ -437,6 +463,11 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 /// `base` with the anchor the card hangs from in its folder's row (Icons and List).
 pub(crate) fn rows(base: Collection<App>) -> Collection<App> {
     peek().rows(base)
+}
+
+/// Follows List's horizontal scroll so an open peek hides immediately on sideways motion.
+pub(crate) fn follow_sideways(app: &App) -> impl Fn(rune::ScrollPos) + use<> {
+    peek().follow_sideways(app)
 }
 
 /// `marks` with the row a peek is open from marked, in collection `scope`.

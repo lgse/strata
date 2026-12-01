@@ -195,6 +195,7 @@ type ReportFn<S> = Rc<dyn Fn(&mut S, RestReport, &mut Tx)>;
 type PartFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> Option<El>>;
 type ViewFn<S> = Rc<dyn Fn(&mut S, RestView) -> bool>;
 type ViewActiveFn<S> = Rc<dyn Fn(&S) -> bool>;
+type ViewportFn<S> = Rc<dyn Fn(&mut S, Rect, &mut Tx) -> bool>;
 
 /// Rows that report the pointer resting on them, through Rune's `El::hover_delays`: folder peek.
 pub struct Rest<S> {
@@ -203,6 +204,7 @@ pub struct Rest<S> {
     pub(super) part: Option<(VersionFn<S>, PartFn<S>)>,
     pub(super) view: Option<ViewFn<S>>,
     pub(super) view_active: Option<ViewActiveFn<S>>,
+    pub(super) on_viewport: Option<ViewportFn<S>>,
 }
 
 impl<S> Clone for Rest<S> {
@@ -213,6 +215,7 @@ impl<S> Clone for Rest<S> {
             part: self.part.clone(),
             view: self.view.clone(),
             view_active: self.view_active.clone(),
+            on_viewport: self.on_viewport.clone(),
         }
     }
 }
@@ -229,6 +232,7 @@ impl<S: 'static> Rest<S> {
             part: None,
             view: None,
             view_active: None,
+            on_viewport: None,
         }
     }
 
@@ -257,6 +261,12 @@ impl<S: 'static> Rest<S> {
     ) -> Self {
         self.view = Some(Rc::new(f));
         self.view_active = Some(Rc::new(active));
+        self
+    }
+
+    /// Hears the viewport's laid-out rect in window points; return `true` if state changed.
+    pub fn on_viewport(mut self, f: impl Fn(&mut S, Rect, &mut Tx) -> bool + 'static) -> Self {
+        self.on_viewport = Some(Rc::new(f));
         self
     }
 

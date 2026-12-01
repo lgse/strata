@@ -111,6 +111,10 @@ impl List {
         &self.autoscroll
     }
 
+    pub(crate) fn viewport(&self) -> strata_components::contract::Rect {
+        self.table.viewport()
+    }
+
     pub(crate) fn sync_columns(&mut self, settings: &Preferences, chooser: bool) {
         self.layout = columns::layout(settings);
         self.widths = if chooser {
