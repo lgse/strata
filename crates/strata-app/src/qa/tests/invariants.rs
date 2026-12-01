@@ -112,6 +112,10 @@ fn an_unselected_cursor_stays_while_the_selection_moves_out() {
             for step in [
                 json!({ "click": { "entry": "readme.md" } }),
                 json!({ "click": { "entry": "todo.txt" }, "mods": ["ctrl"] }),
+                json!({ "wait": { "selected": ["readme.md", "todo.txt"] } }),
+                // Wait past the 400 ms double-click interval so the second Ctrl+click toggles
+                // todo.txt off rather than activating it as a Ctrl+double-click.
+                json!({ "sleep": 600 }),
                 json!({ "click": { "entry": "todo.txt" }, "mods": ["ctrl"] }),
                 json!({ "wait": { "selected": ["readme.md"] } }),
                 json!({ "wait": { "focused": "todo.txt" } }),
