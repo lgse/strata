@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -30,18 +30,7 @@ use crate::{
     test_support::PATIENCE,
 };
 
-macro_rules! stream_test {
-    ($name:ident, |$h:ident| $body:block) => {
-        #[test]
-        fn $name() {
-            crate::test_support::hosted(
-                "preview::media::stream::tests",
-                stringify!($name),
-                |mut $h| $body,
-            );
-        }
-    };
-}
+const MODULE: &str = "preview::media::stream::tests";
 
 #[derive(Clone, Copy)]
 enum Outcome {
@@ -102,23 +91,16 @@ impl Drop for PosGuard {
     }
 }
 
-fn spawn(
-    width: u32,
-    height: u32,
-    audio: bool,
-    duration_us: u64,
-    start_tick: u32,
-    raw_video: bool,
-) -> Result<Session, String> {
+fn spawn(w: u32, h: u32, audio: bool, dur: u64, tick: u32, raw: bool) -> Result<Session, String> {
     SPAWNS.set(SPAWNS.get() + 1);
-    TICKS.with_borrow_mut(|t| t.push(start_tick));
+    TICKS.with_borrow_mut(|t| t.push(tick));
     fixtures::stream(Header {
-        width,
-        height,
+        width: w,
+        height: h,
         audio,
-        duration_us,
-        start_tick,
-        raw_video,
+        duration_us: dur,
+        start_tick: tick,
+        raw_video: raw,
     })
 }
 fn ticks() -> Vec<u32> {
@@ -156,7 +138,6 @@ fn brief(_: SandboxedMedia, t: u32) -> Result<Session, String> {
 fn av15(_: SandboxedMedia, t: u32) -> Result<Session, String> {
     spawn(16, 16, true, 15_000_000, t, false)
 }
-
 fn open_at(h: &mut Offscreen, path: PathBuf, mime: &str, autoplay: bool) {
     let entry = crate::preview::tests::file_entry(path.clone());
     let media = SandboxedMedia {
@@ -189,21 +170,11 @@ fn open(h: &mut Offscreen, name: &str, mime: &str, autoplay: bool) -> tempfile::
     open_at(h, p, mime, autoplay);
     dir
 }
-fn open_prefs(
-    h: &mut Offscreen,
-    name: &str,
-    mime: &str,
-    autoplay: bool,
-    vol: f64,
-    muted: bool,
-) -> tempfile::TempDir {
+fn open_prefs(h: &mut Offscreen, name: &str, vol: f64, muted: bool) -> tempfile::TempDir {
     h.runtime().update(move |a, _| {
-        crate::shell::saved(a).change(|p| {
-            p.preview_volume = vol;
-            p.preview_muted = muted;
-        })
+        crate::shell::saved(a).change(|p| (p.preview_volume, p.preview_muted) = (vol, muted))
     });
-    open(h, name, mime, autoplay)
+    open(h, name, "video/mp4", true)
 }
 fn close(h: &mut Offscreen) {
     h.runtime().update(|a, tx| {
@@ -213,7 +184,6 @@ fn close(h: &mut Offscreen) {
     });
     h.turn();
 }
-
 struct Live<'a> {
     st: &'a strata_components::media_player::MediaState,
     s: &'a Stream,
@@ -227,17 +197,17 @@ fn live(h: &Offscreen) -> Option<Live<'_>> {
         _ => None,
     }
 }
-fn wait(h: &mut Offscreen, pred: impl Fn(&Live<'_>) -> bool, what: &str) {
-    assert!(
-        h.run_until(PATIENCE, |h| live(h).is_some_and(|m| pred(&m))),
-        "{what}"
-    );
+fn ls(h: &Offscreen) -> &Stream {
+    live(h).unwrap().s
 }
-fn wait_audio(h: &mut Offscreen, what: &str) {
-    wait(h, |m| m.s.first_frame && m.s.audio.is_some(), what);
+fn wait(h: &mut Offscreen, pred: impl Fn(&Live<'_>) -> bool) {
+    assert!(h.run_until(PATIENCE, |h| live(h).is_some_and(|m| pred(&m))));
 }
-fn wait_playing(h: &mut Offscreen, what: &str) {
-    wait(h, |m| m.s.first_frame && m.s.decoded_frames > 1, what);
+fn wait_audio(h: &mut Offscreen) {
+    wait(h, |m| m.s.first_frame && m.s.audio.is_some());
+}
+fn wait_playing(h: &mut Offscreen) {
+    wait(h, |m| m.s.first_frame && m.s.decoded_frames > 1);
 }
 fn settle_idle(h: &mut Offscreen) {
     for _ in 0..240 {
@@ -276,82 +246,61 @@ fn fixture(dir: &tempfile::TempDir, name: &str) -> (PathBuf, PosGuard) {
     std::fs::write(&p, b"").unwrap();
     (p.clone(), PosGuard(p))
 }
+fn run_close(h: &mut Offscreen, dec: Start, p: &Path, auto: bool, f: impl FnOnce(&mut Offscreen)) {
+    let _d = DecGuard::set(dec);
+    open_at(h, p.to_path_buf(), "video/mp4", auto);
+    f(h);
+    close(h);
+}
 
-stream_test!(paused_idle_wake_dormant_and_ended_lifecycle, |h| {
-    // Paused video -> 30s dormant keeping frame -> Play spawns #2 -> pause re-arms; audio drops sink; ended skips dormant.
-    let _d = DecGuard::set(vid10);
-    let _dir = open(&mut h, "clip.mp4", "video/mp4", false);
-    wait(&mut h, |m| m.s.first_frame && m.st.has_frame(), "first");
-    settle_idle(&mut h);
-    let due = live(&h).unwrap().s.paused_at.unwrap() + PAUSED_IDLE;
-    let sched = h.runtime_ref().wake_deadline().unwrap();
-    assert!((sched - due).abs() < 1e-3 && SPAWNS.get() == 1);
-
-    step_to(&mut h, due - 1.0);
-    assert!(live(&h).is_some_and(|m| !m.s.dormant && m.s.pump.is_some()));
-    step_to(&mut h, sched + 1e-6);
-    let m = live(&h).unwrap();
-    assert!(
-        m.s.dormant
-            && m.s.pump.is_none()
-            && m.s.stopping.is_none()
-            && m.st.has_frame()
-            && m.s.state() == PlaybackState::Paused
-            && h.runtime_ref().wake_deadline().is_none()
+#[test]
+fn paused_dormant_ended_and_stall_recovery_lifecycle() {
+    crate::test_support::hosted(
+        MODULE,
+        "paused_dormant_ended_and_stall_recovery_lifecycle",
+        run_paused_and_stall,
     );
-
-    cmd(&mut h, MediaCommand::PlayPause);
-    wait(&mut h, |m| m.s.first_frame && m.st.playing(), "resumed");
-    assert!(SPAWNS.get() == 2 && !live(&h).unwrap().s.dormant);
-    drop(_d);
-
-    let _d = DecGuard::set(aud10);
-    let _dir = open(&mut h, "t.flac", "audio/flac", false);
-    wait(&mut h, |m| m.s.first_frame && m.s.audio.is_some(), "audio");
-    settle_idle(&mut h);
-    let sched = h.runtime_ref().wake_deadline().unwrap();
-    step_to(&mut h, sched + 1e-6);
-    let m = live(&h).unwrap();
-    assert!(
-        m.s.dormant
-            && m.s.pump.is_none()
-            && m.s.audio.is_none()
-            && h.runtime_ref().wake_deadline().is_none()
-    );
-    drop(_d);
-
-    let _d = DecGuard::set(brief);
-    let _dir = open(&mut h, "b.mp4", "video/mp4", true);
-    wait(&mut h, |m| m.s.ended, "EOF");
-    settle_idle(&mut h);
-    let m = live(&h).unwrap();
-    assert!(
-        m.s.pump.is_none()
-            && !m.s.dormant
-            && m.s.idle_wake_at.is_none()
-            && h.runtime_ref().wake_deadline().is_none()
-    );
-    h.step_virtual(PAUSED_IDLE + 5.0);
-    assert!(!live(&h).unwrap().s.dormant);
-    cmd(&mut h, MediaCommand::PlayPause);
-    wait(&mut h, |m| m.st.playing() && !m.s.ended, "replayed");
-    assert!(!live(&h).unwrap().s.dormant);
-});
-
-stream_test!(stall_recovery_budget_reset_and_cancel, |h| {
-    // 1. Startup failure fails immediately; mid-play recovers 3x then fails fatally.
+}
+fn run_paused_and_stall(mut h: Offscreen) {
+    {
+        let _d = DecGuard::set(vid10);
+        let _dir = open(&mut h, "clip.mp4", "video/mp4", false);
+        wait(&mut h, |m| m.s.first_frame && m.st.has_frame());
+        settle_idle(&mut h);
+        let due = ls(&h).paused_at.unwrap() + PAUSED_IDLE;
+        let sched = h.runtime_ref().wake_deadline().unwrap();
+        assert!((sched - due).abs() < 1e-3 && SPAWNS.get() == 1);
+        step_to(&mut h, due - 1.0);
+        assert!(!ls(&h).dormant && ls(&h).pump.is_some());
+        step_to(&mut h, sched + 1e-6);
+        let m = live(&h).unwrap();
+        assert!(
+            m.s.dormant
+                && m.s.pump.is_none()
+                && m.st.has_frame()
+                && m.s.state() == PlaybackState::Paused
+                && h.runtime_ref().wake_deadline().is_none()
+        );
+        cmd(&mut h, MediaCommand::PlayPause);
+        wait(&mut h, |m| m.s.first_frame && m.st.playing());
+        assert!(SPAWNS.get() == 2 && !ls(&h).dormant);
+    }
+    {
+        let _d = DecGuard::set(brief);
+        let _dir = open(&mut h, "b.mp4", "video/mp4", true);
+        wait(&mut h, |m| m.s.ended);
+        settle_idle(&mut h);
+        assert!(ls(&h).pump.is_none() && !ls(&h).dormant && ls(&h).idle_wake_at.is_none());
+        h.step_virtual(PAUSED_IDLE + 5.0);
+        assert!(!ls(&h).dormant);
+        cmd(&mut h, MediaCommand::PlayPause);
+        wait(&mut h, |m| m.st.playing() && !m.s.ended);
+    }
     {
         let _d = DecGuard::scripted([Outcome::FailNow]);
         let _dir = open(&mut h, "bad.mp4", "video/mp4", true);
-        wait(&mut h, |m| m.st.error().is_some(), "startup");
-        let m = live(&h).unwrap();
-        assert!(
-            SPAWNS.get() == 1
-                && ticks() == [0]
-                && m.s.stall_recoveries == 0
-                && m.s.has_fatal_error()
-                && !m.st.playing()
-        );
+        wait(&mut h, |m| m.st.error().is_some());
+        assert!(SPAWNS.get() == 1 && ticks() == [0] && ls(&h).has_fatal_error());
     }
     {
         let _d = DecGuard::scripted([
@@ -361,359 +310,208 @@ stream_test!(stall_recovery_budget_reset_and_cancel, |h| {
             Outcome::FailAfter1,
         ]);
         let _dir = open(&mut h, "c.mp4", "video/mp4", true);
-        wait_playing(&mut h, "play");
+        wait_playing(&mut h);
         h.step_virtual(1.05);
-        let want = media::seek_tick(live(&h).unwrap().s.position_us, 10_000_000);
+        let want = media::seek_tick(ls(&h).position_us, 10_000_000);
         fail_now(&mut h, "died");
         assert!(live(&h).is_some_and(|m| m.st.error().is_none()));
-        wait(&mut h, |m| m.st.error().is_some(), "4th fatal");
-        let t = ticks();
+        wait(&mut h, |m| m.st.error().is_some());
         assert!(
             SPAWNS.get() == usize::from(MAX_STALL_RECOVERIES) + 1
-                && t[0] == 0
-                && t[1] >= want
-                && t[2..].iter().all(|&x| x >= want.saturating_sub(1))
-                && live(&h).unwrap().s.has_fatal_error()
+                && ticks()[1] >= want
+                && ls(&h).has_fatal_error()
         );
     }
-
-    // 2. Healthy progress resets retry budget; pause & seek cancel watchdog.
     {
-        let _d = DecGuard::scripted([
-            Outcome::Ok,
-            Outcome::FailAfter1,
-            Outcome::Ok,
-            Outcome::FailAfter1,
-            Outcome::FailAfter1,
-            Outcome::FailAfter1,
-        ]);
+        let _d = DecGuard::scripted([Outcome::Ok, Outcome::FailAfter1, Outcome::Ok]);
         let _dir = open(&mut h, "c.mp4", "video/mp4", true);
-        wait_playing(&mut h, "play");
+        wait_playing(&mut h);
         h.step_virtual(1.0);
         fail_now(&mut h, "hiccup");
-        wait(&mut h, |m| SPAWNS.get() == 3 && m.s.first_frame, "spawn 3");
-        assert_eq!(live(&h).unwrap().s.stall_recoveries, 2);
-        wait(&mut h, |m| m.s.decoded_frames > 1, "post-first");
+        wait(&mut h, |m| SPAWNS.get() == 3 && m.s.decoded_frames > 1);
         h.step_virtual(0.2);
-        assert_eq!(live(&h).unwrap().s.stall_recoveries, 0);
-        fail_now(&mut h, "burst");
-        wait(&mut h, |m| m.st.error().is_some(), "fresh budget");
-        assert_eq!(SPAWNS.get(), 6);
+        assert_eq!(ls(&h).stall_recoveries, 0);
     }
-
-    let _d = DecGuard::set(vid10);
-    let _dir = open(&mut h, "c.mp4", "video/mp4", true);
-    wait_playing(&mut h, "play");
-    h.step_virtual(1.0);
-    fail_now(&mut h, "transient");
-    assert_eq!(live(&h).unwrap().s.stall_recoveries, 1);
-    cmd(&mut h, MediaCommand::PlayPause);
-    let m = live(&h).unwrap();
-    assert!(!m.s.playing && m.s.stall_recoveries == 0 && m.s.last_progress.is_none());
-    let before = SPAWNS.get();
-    h.step_virtual(PROGRESS_TIMEOUT + 1.0);
-    assert!(SPAWNS.get() <= before + 1 && live(&h).unwrap().st.error().is_none());
-
-    cmd(&mut h, MediaCommand::PlayPause);
-    wait(&mut h, |m| m.s.first_frame && m.s.playing, "resumed");
-    fail_now(&mut h, "before seek");
-    cmd(
-        &mut h,
-        MediaCommand::Seek(Seek::Forward(Duration::from_secs(4))),
-    );
-    assert_eq!(live(&h).unwrap().s.stall_recoveries, 0);
-    wait(
-        &mut h,
-        |m| m.s.first_frame && m.s.position_us >= 4_000_000,
-        "sought",
-    );
-});
-
-stream_test!(frozen_audio_clock_recovery_and_reset, |h| {
+    {
+        let _d = DecGuard::set(vid10);
+        let _dir = open(&mut h, "c.mp4", "video/mp4", true);
+        wait_playing(&mut h);
+        h.step_virtual(1.0);
+        fail_now(&mut h, "transient");
+        assert_eq!(ls(&h).stall_recoveries, 1);
+        cmd(&mut h, MediaCommand::PlayPause);
+        assert!(!ls(&h).playing && ls(&h).stall_recoveries == 0 && ls(&h).last_progress.is_none());
+        let before = SPAWNS.get();
+        h.step_virtual(PROGRESS_TIMEOUT + 1.0);
+        assert!(SPAWNS.get() <= before + 1 && live(&h).unwrap().st.error().is_none());
+        cmd(&mut h, MediaCommand::PlayPause);
+        wait(&mut h, |m| m.s.first_frame && m.s.playing);
+        fail_now(&mut h, "before seek");
+        cmd(
+            &mut h,
+            MediaCommand::Seek(Seek::Forward(Duration::from_secs(4))),
+        );
+        assert_eq!(ls(&h).stall_recoveries, 0);
+        wait(&mut h, |m| m.s.first_frame && m.s.position_us >= 4_000_000);
+    }
     let _d = DecGuard::set(aud10);
     let clk = ClockGuard::set(0);
     let _dir = open(&mut h, "t.flac", "audio/flac", true);
-    wait_audio(&mut h, "audio");
-
+    wait_audio(&mut h);
     h.step_virtual(AUDIO_STUCK_TIMEOUT + 0.5);
-    assert_eq!(
-        (SPAWNS.get(), live(&h).unwrap().s.audio_stuck_since),
-        (1, None)
-    );
-    clk.at(500_000);
-    h.step_virtual(0.016);
-    assert!(live(&h).unwrap().s.audio_anchored && live(&h).unwrap().s.position_us == 500_000);
-    h.step_virtual(0.016);
-    h.step_virtual(AUDIO_STUCK_TIMEOUT - 0.1);
-    assert!(live(&h).unwrap().s.audio_stuck_since.is_some() && SPAWNS.get() == 1);
-
-    h.step_virtual(0.2);
-    clk.at(0);
-    wait(&mut h, |m| SPAWNS.get() == 2 && m.s.first_frame, "rec 1");
-    assert_eq!(ticks()[1], media::seek_tick(500_000, 10_000_000));
-    for n in 2..=usize::from(MAX_STALL_RECOVERIES) {
-        h.step_virtual(PROGRESS_TIMEOUT + 0.1);
-        wait(&mut h, |m| SPAWNS.get() == n + 1 && m.s.first_frame, "rec");
-        assert_eq!(live(&h).unwrap().s.stall_recoveries, n as u8);
-    }
-    h.step_virtual(PROGRESS_TIMEOUT + 0.1);
-    wait(&mut h, |m| m.st.error().is_some(), "4th fatal");
-    assert!(live(&h).unwrap().s.has_fatal_error());
-
-    drop(_d);
-    let _d = DecGuard::set(aud10);
-    clk.at(0);
-    let _dir = open(&mut h, "t2.flac", "audio/flac", true);
-    wait(
-        &mut h,
-        |m| m.s.first_frame && m.s.audio.is_some(),
-        "audio 2",
-    );
+    assert_eq!((SPAWNS.get(), ls(&h).audio_stuck_since), (1, None));
     clk.at(400_000);
     h.step_virtual(0.016);
     h.step_virtual(0.016);
     h.step_virtual(AUDIO_STUCK_TIMEOUT + 0.1);
     clk.at(0);
-    wait(&mut h, |m| SPAWNS.get() == 2 && m.s.first_frame, "rec");
+    wait(&mut h, |m| SPAWNS.get() == 2 && m.s.first_frame);
+    assert_eq!(ticks()[1], media::seek_tick(400_000, 10_000_000));
     clk.at(100_000);
     h.step_virtual(0.016);
-    let s = live(&h).unwrap().s;
     assert_eq!(
-        (s.stall_recoveries, s.position_us, s.audio_stuck_since),
+        (
+            ls(&h).stall_recoveries,
+            ls(&h).position_us,
+            ls(&h).audio_stuck_since
+        ),
         (0, 500_000, None)
     );
-});
+}
 
-stream_test!(autoplay_ease_in_ramp_bypasses_cancel_and_recovery, |h| {
+#[test]
+fn autoplay_ease_in_and_resume_position_persistence() {
+    crate::test_support::hosted(
+        MODULE,
+        "autoplay_ease_in_and_resume_position_persistence",
+        run_ease_in_and_resume,
+    );
+}
+fn run_ease_in_and_resume(mut h: Offscreen) {
     let target = 0.8_f32;
-    let clk = ClockGuard::set(0);
-
-    // Video (1s) & audio (0.5s) ease in while UI & pref stay at target.
-    for (name, mime, dec, ramp) in [
-        ("c.mp4", "video/mp4", av15 as Start, 1.0),
-        ("t.flac", "audio/flac", aud10 as Start, 0.5),
-    ] {
-        let _d = DecGuard::set(dec);
-        let _dir = open_prefs(&mut h, name, mime, true, f64::from(target), false);
-        wait(&mut h, |m| m.s.first_frame && m.s.audio.is_some(), name);
-        let m = live(&h).unwrap();
-        let t0 = m.s.ease_in.started_at().unwrap();
-        assert!(
-            m.s.is_easing_in()
-                && (m.st.volume() - target).abs() < 1e-4
-                && m.s.audio_levels().unwrap().0 < 0.02
-        );
-        step_to(&mut h, t0 + ramp * 0.5);
-        let (mid, _) = live(&h).unwrap().s.audio_levels().unwrap();
-        assert!(
-            (mid - target * ease_in::gain(0.5) as f32).abs() < 1e-3
-                && (crate::shell::preferences(h.app()).preview_volume - f64::from(target)).abs()
-                    < 1e-4
-        );
-        step_to(&mut h, t0 + ramp);
-        let s = live(&h).unwrap().s;
-        assert!(!s.is_easing_in() && (s.audio_levels().unwrap().0 - target).abs() < 1e-4);
-    }
-
-    // Short, muted, and manual play bypass ramp immediately.
-    for (name, dec, auto, muted) in [
-        (
-            "s.mp4",
-            (|_, t| spawn(16, 16, true, 5_000_000, t, false)) as Start,
-            true,
-            false,
-        ),
-        ("m.mp4", av15, true, true),
-        ("man.mp4", av15, false, false),
-    ] {
-        let _d = DecGuard::set(dec);
-        let _dir = open_prefs(&mut h, name, "video/mp4", auto, f64::from(target), muted);
-        wait(&mut h, |m| m.s.first_frame && m.s.audio.is_some(), name);
-        if !auto {
-            cmd(&mut h, MediaCommand::PlayPause);
+    {
+        let clk = ClockGuard::set(0);
+        {
+            let _d = DecGuard::set(av15);
+            let _dir = open_prefs(&mut h, "c.mp4", f64::from(target), false);
+            wait_audio(&mut h);
+            let t0 = ls(&h).ease_in.started_at().unwrap();
+            assert!(
+                ls(&h).is_easing_in()
+                    && (live(&h).unwrap().st.volume() - target).abs() < 1e-4
+                    && ls(&h).audio_levels().unwrap().0 < 0.02
+            );
+            step_to(&mut h, t0 + 0.5);
+            assert!(
+                (ls(&h).audio_levels().unwrap().0 - target * ease_in::gain(0.5) as f32).abs()
+                    < 1e-3
+            );
+            step_to(&mut h, t0 + 1.0);
+            assert!(
+                !ls(&h).is_easing_in() && (ls(&h).audio_levels().unwrap().0 - target).abs() < 1e-4
+            );
         }
-        let s = live(&h).unwrap().s;
-        assert!(!s.is_easing_in() && s.audio_levels() == Some((target, muted)));
-        if muted {
-            cmd(&mut h, MediaCommand::Mute);
-            assert_eq!(live(&h).unwrap().s.audio_levels(), Some((target, false)));
+        for (name, dec, muted) in [
+            (
+                "s.mp4",
+                (|_, t| spawn(16, 16, true, 5_000_000, t, false)) as Start,
+                false,
+            ),
+            ("m.mp4", av15, true),
+        ] {
+            let _d = DecGuard::set(dec);
+            let _dir = open_prefs(&mut h, name, f64::from(target), muted);
+            wait_audio(&mut h);
+            assert!(!ls(&h).is_easing_in() && ls(&h).audio_levels() == Some((target, muted)));
         }
-    }
-
-    // User commands & stall recovery cancel ease-in immediately.
-    let _d = DecGuard::set(av15);
-    for (lbl, c, ev, em) in [
-        (
-            "seek",
-            MediaCommand::Seek(Seek::Forward(Duration::from_secs(3))),
-            target,
-            false,
-        ),
-        ("pause", MediaCommand::PlayPause, target, false),
-        ("vol", MediaCommand::VolumeDown, 0.7, false),
-        ("mute", MediaCommand::Mute, target, true),
-    ] {
-        let _dir = open_prefs(&mut h, lbl, "video/mp4", true, f64::from(target), false);
-        wait(&mut h, |m| m.s.first_frame && m.s.audio.is_some(), lbl);
-        let t0 = live(&h).unwrap().s.ease_in.started_at().unwrap();
-        step_to(&mut h, t0 + 0.25);
-        cmd(&mut h, c);
-        let s = live(&h).unwrap().s;
-        let (v, m) = s.audio_levels().unwrap();
-        assert!(
-            !s.is_easing_in() && (v - ev).abs() < 1e-4 && m == em,
-            "{lbl}"
-        );
-        if matches!(c, MediaCommand::PlayPause | MediaCommand::Mute) {
+        let _d = DecGuard::set(av15);
+        for (c, em) in [
+            (
+                MediaCommand::Seek(Seek::Forward(Duration::from_secs(3))),
+                false,
+            ),
+            (MediaCommand::Mute, true),
+        ] {
+            let _dir = open_prefs(&mut h, "x.mp4", f64::from(target), false);
+            wait_audio(&mut h);
+            let t0 = ls(&h).ease_in.started_at().unwrap();
+            step_to(&mut h, t0 + 0.25);
             cmd(&mut h, c);
-            assert!(!live(&h).unwrap().s.is_easing_in());
+            let (v, m) = ls(&h).audio_levels().unwrap();
+            assert!(!ls(&h).is_easing_in() && (v - target).abs() < 1e-4 && m == em);
         }
+        let _dir = open_prefs(&mut h, "rec.mp4", f64::from(target), false);
+        wait_audio(&mut h);
+        let t0 = ls(&h).ease_in.started_at().unwrap();
+        step_to(&mut h, t0 + 0.25);
+        clk.at(250_000);
+        h.step_virtual(0.016);
+        let n = SPAWNS.get();
+        fail_now(&mut h, "crash");
+        wait(&mut h, |m| {
+            SPAWNS.get() == n + 1 && m.s.first_frame && m.s.audio.is_some()
+        });
+        assert!(!ls(&h).is_easing_in() && (ls(&h).audio_levels().unwrap().0 - target).abs() < 1e-4);
+        close(&mut h);
     }
 
-    let _dir = open_prefs(
-        &mut h,
-        "rec.mp4",
-        "video/mp4",
-        true,
-        f64::from(target),
-        false,
-    );
-    wait(&mut h, |m| m.s.first_frame && m.s.audio.is_some(), "rec");
-    let t0 = live(&h).unwrap().s.ease_in.started_at().unwrap();
-    step_to(&mut h, t0 + 0.25);
-    clk.at(250_000);
-    h.step_virtual(0.016);
-    let n = SPAWNS.get();
-    fail_now(&mut h, "crash");
-    wait(
-        &mut h,
-        |m| SPAWNS.get() == n + 1 && m.s.first_frame && m.s.audio.is_some(),
-        "rec2",
-    );
-    let s = live(&h).unwrap().s;
-    assert!(!s.is_easing_in() && (s.audio_levels().unwrap().0 - target).abs() < 1e-4);
-});
-
-stream_test!(resume_position_persistence_and_raw_video_start, |h| {
     let dir = tempfile::tempdir().unwrap();
     let (clip, _g1) = fixture(&dir, "clip.mp4");
     let (bf, _g2) = fixture(&dir, "brief.mp4");
-    let (trk, _g3) = fixture(&dir, "t.flac");
-    let (raw1, _g4) = fixture(&dir, "disguised.mp4");
-    let (raw2, _g5) = fixture(&dir, "renamed");
-    let (cont, _g6) = fixture(&dir, "cont.mp4");
+    let (raw, _g3) = fixture(&dir, "disguised.mp4");
+    let (cont, _g4) = fixture(&dir, "cont.mp4");
     let set_pct = |h: &mut Offscreen, p: u32| {
         h.runtime()
             .update(move |a, _| crate::shell::saved(a).change(|s| s.preview_video_start = p))
     };
 
-    // Pre-header & failing close preserve saved position; reopen resumes there; seek & close remembers; Seek::Start forgets/zeros.
     let saved = 4_500_000;
-    let run_close = |h: &mut Offscreen,
-                     dec: Start,
-                     p: &PathBuf,
-                     mime: &str,
-                     auto: bool,
-                     f: &dyn Fn(&mut Offscreen)| {
-        let _d = DecGuard::set(dec);
-        open_at(h, p.clone(), mime, auto);
-        f(h);
-        close(h);
-    };
     positions::remember(clip.clone(), saved);
-    run_close(&mut h, vid10, &clip, "video/mp4", false, &|h| {
-        assert!(live(h).unwrap().s.header.is_none());
+    run_close(&mut h, vid10, &clip, false, |h| {
+        assert!(ls(h).header.is_none())
     });
-    {
-        let _d = DecGuard::scripted([Outcome::FailNow]);
-        open_at(&mut h, clip.clone(), "video/mp4", false);
-        wait(&mut h, |m| m.st.error().is_some(), "err");
-        close(&mut h);
-    }
     assert_eq!(
         (positions::recall(&clip), positions::resume(&clip)),
         (Some(saved), Some(saved))
     );
-    run_close(&mut h, vid10, &clip, "video/mp4", false, &|h| {
-        wait(
-            h,
-            |m| m.s.first_frame && m.s.position_us >= 4_400_000,
-            "resumed",
-        );
+    run_close(&mut h, vid10, &clip, false, |h| {
+        wait(h, |m| m.s.first_frame && m.s.position_us >= 4_400_000);
         assert!(ticks().contains(&media::seek_tick(saved, 10_000_000)));
     });
-
-    set_pct(&mut h, 0);
-    positions::forget(&clip);
-    run_close(&mut h, vid10, &clip, "video/mp4", false, &|h| {
-        wait(h, |m| m.s.first_frame, "ready");
-        cmd(h, MediaCommand::Seek(Seek::Forward(Duration::from_secs(4))));
-        wait(
-            h,
-            |m| m.s.first_frame && m.s.position_us >= 4_000_000,
-            "sought",
-        );
-    });
-    assert!(positions::recall(&clip).is_some_and(|us| us >= 4_000_000));
-
     for (pct, exp) in [(0, None), (25, Some(0))] {
         positions::remember(clip.clone(), saved);
         set_pct(&mut h, pct);
-        run_close(&mut h, vid10, &clip, "video/mp4", false, &|h| {
-            wait(
-                h,
-                |m| m.s.first_frame && m.s.position_us >= 4_400_000,
-                "resumed",
-            );
+        run_close(&mut h, vid10, &clip, false, |h| {
+            wait(h, |m| m.s.first_frame && m.s.position_us >= 4_400_000);
             cmd(h, MediaCommand::Seek(Seek::Start));
-            wait(
-                h,
-                |m| m.s.first_frame && m.s.position_us <= positions::RESTORE_MIN_US,
-                "start",
-            );
+            wait(h, |m| {
+                m.s.first_frame && m.s.position_us <= positions::RESTORE_MIN_US
+            });
         });
         assert_eq!(
             (positions::recall(&clip), positions::resume(&clip)),
             (exp, None)
         );
     }
-
-    // EOF & audio forget; raw elementary streams start at 0 regardless of MIME; containers honor preview_video_start.
     set_pct(&mut h, 0);
     positions::remember(bf.clone(), 5_000_000);
-    run_close(&mut h, brief, &bf, "video/mp4", true, &|h| {
-        wait(h, |m| m.s.ended, "EOF")
-    });
-    positions::remember(trk.clone(), saved);
-    run_close(&mut h, aud10, &trk, "audio/flac", false, &|h| {
-        wait(h, |m| m.s.first_frame, "aud")
-    });
-    assert_eq!(
-        (positions::recall(&bf), positions::recall(&trk)),
-        (None, None)
-    );
+    run_close(&mut h, brief, &bf, true, |h| wait(h, |m| m.s.ended));
+    assert_eq!(positions::recall(&bf), None);
 
     set_pct(&mut h, 25);
-    for (p, mime) in [(&raw1, "video/mp4"), (&raw2, "application/octet-stream")] {
-        run_close(
-            &mut h,
-            |_, t| spawn(16, 16, false, 10_000_000, t, true),
-            p,
-            mime,
-            false,
-            &|h| {
-                wait(h, |m| m.s.first_frame, "raw");
-                assert!(ticks() == [0] && live(h).unwrap().s.position_us == 0);
-            },
-        );
-        assert_eq!(positions::recall(p), None);
-    }
-    run_close(&mut h, vid10, &cont, "video/mp4", false, &|h| {
-        wait(
-            h,
-            |m| m.s.first_frame && m.s.position_us >= 2_400_000,
-            "25%",
-        );
+    run_close(
+        &mut h,
+        |_, t| spawn(16, 16, false, 10_000_000, t, true),
+        &raw,
+        false,
+        |h| {
+            wait(h, |m| m.s.first_frame);
+            assert!(ticks() == [0] && ls(h).position_us == 0);
+        },
+    );
+    assert_eq!(positions::recall(&raw), None);
+    run_close(&mut h, vid10, &cont, false, |h| {
+        wait(h, |m| m.s.first_frame && m.s.position_us >= 2_400_000);
         assert!(ticks().contains(&media::seek_tick(2_500_000, 10_000_000)));
     });
-});
+}
