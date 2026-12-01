@@ -2,15 +2,16 @@
 
 //! The Icons view as a part of the window: the second of the view slot.
 
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
 
-use rune::{Align, Tx};
+use rune::{Align, TextEdit, Tx};
 use strata_core::util::DateFormat;
 use strata_fs::app::VisibleDepths;
 
 use strata_components::{
     contract::{EntryId, EntrySource},
-    icons_grid::IconsGrid,
+    icons_grid::{IconsGrid, TileMetrics},
+    rename::field_content_width,
     scroll::Autoscroll,
     thumbnails::ThumbnailStore,
 };
@@ -74,9 +75,47 @@ fn shows(mode: &str) -> bool {
     matches!(mode, "icons" | "grid")
 }
 
+/// Caret width (~2 pt at 1x) plus 1 pt layout-rounding slack so `single_line_scroll` stays at 0.
+const RENAME_CARET_SLACK: f32 = 3.0;
+
+fn displayed_rename_text(edit: &TextEdit) -> Cow<'_, str> {
+    match edit.preedit() {
+        Some((preedit, _)) if !preedit.is_empty() => {
+            let (start, end) = edit.range();
+            let mut composed =
+                String::with_capacity(edit.text.len() - (end - start) + preedit.len());
+            composed.push_str(&edit.text[..start]);
+            composed.push_str(preedit);
+            composed.push_str(&edit.text[end..]);
+            Cow::Owned(composed)
+        }
+        _ => Cow::Borrowed(&edit.text),
+    }
+}
+
 impl SinglePane for Icons {
     const KEY: &'static str = VIEW;
-    const RENAME_ALIGN: Align = Align::Center;
+
+    fn rename_align(app: &App, viewport_w: f32) -> Align {
+        if app.rename.state.renaming_in(VIEW).is_none() {
+            return Align::Start;
+        }
+        // Rune 81d3d067 computes `Align::Center` as `x0 + (x1 - x0 - width) * 0.5` without
+        // clamping to `x0`, while `single_line_scroll` assumes an `x0` origin and shifts the
+        // text further left when it overflows. Fall back to `Align::Start` whenever the text
+        // and caret no longer fit inside the tile's rename box.
+        let metrics = TileMetrics::new(&app.look, app.icons.size, 2, true);
+        let cell_w = metrics.cell_width(viewport_w, metrics.per_line(viewport_w));
+        let inner = metrics.card_inner_width(cell_w);
+        let content_w = field_content_width(&app.look, inner);
+        let text = displayed_rename_text(&app.rename.state.edit);
+        let width = rune::text::advance(&text, app.look.kit.ty.ui_compact);
+        if width + RENAME_CARET_SLACK <= content_w {
+            Align::Center
+        } else {
+            Align::Start
+        }
+    }
 
     fn single(app: &App) -> &Single {
         &app.icons.single

@@ -1037,6 +1037,133 @@ fn inline_rename_centers_text_in_icons_and_starts_left_in_list_and_columns() {
     );
 }
 
+fn assert_caret_within_field(field: &rune::ElementInfo, context: &str) -> (f32, f32, f32) {
+    let caret = field.caret.expect("visible caret in focused rename field");
+    let content_left = field.rect[0] + field.inset[0];
+    let content_right = field.rect[0] + field.rect[2] - field.inset[2];
+    assert!(
+        caret[0] >= content_left - 0.5 && caret[0] + caret[2] <= content_right + 1.0,
+        "{context}: caret {caret:?} clipped outside field content [{content_left}, {content_right}]"
+    );
+    (caret[0], content_left, content_right)
+}
+
+fn assert_overflowing_rename_keeps_carets_visible(host: &mut Offscreen, context: &str) {
+    press(host, Key::Function(2), Mods::default());
+    assert!(
+        host.app().rename.state.is_open(),
+        "{context}: F2 should open inline rename"
+    );
+    let len = host.app().rename.state.edit.text.len();
+
+    press(host, Key::Home, Mods::default());
+    let at_home = focused_rename_field(host);
+    assert_eq!(at_home.edit_range, Some([0, 0]), "{context}: caret at Home");
+    let (home_x, content_left, _) = assert_caret_within_field(&at_home, &format!("{context} Home"));
+    assert!(
+        (home_x - content_left).abs() <= 2.0,
+        "{context}: overflowing rename should start-align at Home (home_x={home_x}, left={content_left})"
+    );
+
+    press(host, Key::End, Mods::default());
+    let at_end = focused_rename_field(host);
+    assert_eq!(
+        at_end.edit_range,
+        Some([len, len]),
+        "{context}: caret at End"
+    );
+    let (end_x, _, content_right) = assert_caret_within_field(&at_end, &format!("{context} End"));
+    assert!(
+        content_right - end_x <= 6.0,
+        "{context}: overflowing rename End caret should sit near right edge (end_x={end_x}, right={content_right})"
+    );
+
+    press(host, Key::Escape, Mods::default());
+    idle(host);
+}
+
+#[test]
+fn icons_inline_rename_falls_back_to_start_align_when_filename_overflows_tile() {
+    const LONG_NAME: &str = "synthetic-quarterly-report-with-a-very-long-name-2026.txt";
+    hosted(
+        MODULE,
+        "icons_inline_rename_falls_back_to_start_align_when_filename_overflows_tile",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join("ab.txt"), b"x").expect("ab.txt");
+            std::fs::write(folder.path().join(LONG_NAME), b"x").expect("long file");
+
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 2)
+            });
+            assert!(listed, "expected fixture folder to list");
+            idle(&mut host);
+
+            host.runtime().update(|app, tx| {
+                let _ = crate::shell::show_view(app, "icons", tx);
+            });
+            idle(&mut host);
+
+            // Long filename in normal Icons view keeps Home and End carets visible inside the box.
+            host.app().browser().select(0, 1);
+            idle(&mut host);
+            assert_overflowing_rename_keeps_carets_visible(&mut host, "icons normal long");
+
+            // Long filename in filtered Icons results keeps Home and End carets visible too.
+            let long_location = Location::local(folder.path().join(LONG_NAME));
+            filter_with(&mut host, "icons", "quarterly", &long_location);
+            press(&mut host, Key::Down, Mods::default());
+            idle(&mut host);
+            assert_overflowing_rename_keeps_carets_visible(&mut host, "icons filtered long");
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            // Typing past the tile width from a short centered name transitions cleanly to
+            // start-aligned scrolling without clipping the caret at any character step.
+            host.app().browser().select(0, 0);
+            idle(&mut host);
+            press(&mut host, Key::Function(2), Mods::default());
+            press(&mut host, Key::End, Mods::default());
+            for step in 0..30 {
+                type_into_field(&mut host, "m");
+                let field = focused_rename_field(&host);
+                assert_caret_within_field(&field, &format!("icons typing step {step}"));
+            }
+            press(&mut host, Key::Home, Mods::default());
+            let (home_x, content_left, _) = assert_caret_within_field(
+                &focused_rename_field(&host),
+                "icons typed overflow Home",
+            );
+            assert!(
+                (home_x - content_left).abs() <= 2.0,
+                "typed overflow should align at start edge (home_x={home_x}, left={content_left})"
+            );
+
+            // Shortening back below the tile width returns to centered alignment.
+            replace_field(&mut host, "ab.txt");
+            press(&mut host, Key::Home, Mods::default());
+            let (short_home_x, short_left, short_right) =
+                assert_caret_within_field(&focused_rename_field(&host), "icons shortened Home");
+            press(&mut host, Key::End, Mods::default());
+            let (short_end_x, _, _) =
+                assert_caret_within_field(&focused_rename_field(&host), "icons shortened End");
+            let left_gap = short_home_x - short_left;
+            let right_gap = short_right - short_end_x;
+            assert!(
+                left_gap > 2.0 && (left_gap - right_gap).abs() <= 2.0,
+                "shortened filename should re-center (left_gap={left_gap}, right_gap={right_gap})"
+            );
+
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+        },
+    );
+}
+
 mod freshness;
 mod optimistic;
 mod reveal;

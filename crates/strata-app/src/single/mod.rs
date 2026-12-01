@@ -143,8 +143,9 @@ pub(crate) fn sync_worn<V: SinglePane>(app: &mut App) {
 /// A view that shows one pane: its key, and where its [`Single`] is in the [`App`].
 pub(crate) trait SinglePane: 'static {
     const KEY: &'static str;
-    /// Horizontal text alignment inside the inline rename editor, matching the view's labels.
-    const RENAME_ALIGN: Align;
+
+    /// Horizontal text alignment inside the inline rename editor for a pane `viewport_w` points wide.
+    fn rename_align(app: &App, viewport_w: f32) -> Align;
 
     fn single(app: &App) -> &Single;
 
@@ -318,9 +319,10 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .on_cursor(|app: &mut App, _, tx| moved(app, tx))
     .on_selection(moved);
     // The editor answers in this view only while its edit names it.
+    let align = V::rename_align(app, pane::<V>(app).collection().viewport().w);
     collection.rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).align(V::RENAME_ALIGN).slot(),
+        rename::editor(app).align(align).slot(),
     )
 }
 
@@ -361,10 +363,11 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     .empty(filter::pane::status)
     .on_intent(filter::pane::heard)
     .on_cursor(|app: &mut App, _, _| filter::picked(app))
-    .on_selection(|app: &mut App, _| filter::picked(app))
-    .rename(
+    .on_selection(|app: &mut App, _| filter::picked(app));
+    let align = V::rename_align(app, app.filter.pane.collection().viewport().w);
+    let collection = collection.rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).align(V::RENAME_ALIGN).slot(),
+        rename::editor(app).align(align).slot(),
     );
     match filter::status(app) {
         Some(said) => collection.description(said),

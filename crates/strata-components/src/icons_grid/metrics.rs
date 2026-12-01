@@ -149,6 +149,11 @@ impl TileMetrics {
         }
     }
 
+    /// The card's inner width in a cell `cell_w` wide: what the rename editor and details line span.
+    pub fn card_inner_width(&self, cell_w: f32) -> f32 {
+        (cell_w - 2.0 * (self.margin + self.card_x)).max(0.0)
+    }
+
     /// The width a name wraps at, in a cell `cell_w` wide: the card's inner width less the name box's padding.
     pub fn caption_width(&self, cell_w: f32) -> f32 {
         (cell_w - 2.0 * (self.margin + self.card_x + self.caption_pad)).max(1.0)

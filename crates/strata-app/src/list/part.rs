@@ -62,7 +62,10 @@ fn shows(mode: &str) -> bool {
 
 impl SinglePane for List {
     const KEY: &'static str = VIEW;
-    const RENAME_ALIGN: Align = Align::Start;
+
+    fn rename_align(_: &App, _: f32) -> Align {
+        Align::Start
+    }
 
     fn single(app: &App) -> &Single {
         &app.list.single
