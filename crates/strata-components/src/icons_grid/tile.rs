@@ -7,7 +7,7 @@ use rune::{Align, Color, El, SurfaceFit, col, el, row, text};
 use strata_kit::slots::icons as tokens;
 
 use super::Shared;
-use super::caption::Cut;
+use super::caption::{Cut, DrawnCut};
 use super::metrics::TileMetrics;
 use crate::collection::element::{ContentSlot, ICON, LABEL, RowCx, Slot};
 use crate::thumbnails::{Step, THUMB, entry_glyph, icon_opacity};
@@ -30,8 +30,12 @@ pub(super) struct Built {
 impl Built {
     /// `name` as this build's captions show it.
     pub fn cut<S>(&self, shared: &Shared<S>, s: &S, name: &str) -> Cut {
+        self.drawn_cut(shared, s, name).cut
+    }
+
+    pub(super) fn drawn_cut<S>(&self, shared: &Shared<S>, s: &S, name: &str) -> DrawnCut {
         let parts = (shared.parts)(s);
-        parts.grid.captions.get(
+        parts.grid.captions.get_drawn(
             name,
             self.m.name_font,
             self.caption_w,
@@ -204,11 +208,12 @@ pub(super) fn label_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S
             let m = &b.m;
             let look = rcx.look;
             let shown_name = rcx.entry.shown_name();
-            let cut = b.cut(&build_shared, s, shown_name);
+            let drawn = b.drawn_cut(&build_shared, s, shown_name);
+            let cut = &drawn.cut;
             let (fill, color, hover) = name_look(rcx);
             let matches = rcx.state.marks.name_matches;
-            let spans = matches.onto(shown_name, &cut.text).spans(look);
-            let mut name = text(cut.text.to_string())
+            let spans = drawn.spans(shown_name, matches, look);
+            let mut name = text(drawn.display.to_string())
                 .spans(spans)
                 .key(LABEL)
                 .a11y_hidden()

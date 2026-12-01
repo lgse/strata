@@ -442,3 +442,120 @@ fn active_column_cursor_ring_follows_strip_focus() {
     );
     assert!(paints_row_focus_outline(&rt, "row-101"));
 }
+
+fn rect_of(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("mounted element `{key}`"))
+        .rect
+}
+
+fn host_with_look(look: Look) -> Runtime<Host> {
+    let mut host = Host {
+        sources: Sources(vec![listing(0), listing(1)]),
+        columns: ColumnsState::new("t", Autoscroll::new()),
+        look,
+    };
+    let mut tx = Tx::default();
+    for depth in 0..2 {
+        let source = &host.sources.0[depth];
+        host.columns.push(
+            Opening::new(source, Listing::Complete),
+            Focus::No,
+            &host.look,
+            &mut tx,
+        );
+    }
+    let mut rt = Runtime::new(host, view, (W, H), Env::new(false, 1.0));
+    rt.set_system_reduced_motion(false);
+    rt.poll = Some(|s: &mut Host, t, tx| view_of().tick(s, t, tx));
+    rt.frame(0.0);
+    for _ in 0..24 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn assert_caption_inside_header_and_above_row_one(rt: &Runtime<Host>, col_key: &str, label: &str) {
+    let header = rect_of(rt, &keys::header(col_key));
+    let caption = rect_of(rt, &keys::caption(col_key));
+    let row_one = rect_of(rt, "row-1");
+
+    let header_top = header[1];
+    let header_bottom = header[1] + header[3];
+    let caption_left = caption[0];
+    let caption_top = caption[1];
+    let caption_right = caption[0] + caption[2];
+    let caption_bottom = caption[1] + caption[3];
+    let row_one_top = row_one[1];
+
+    assert!(
+        caption[2] > 0.0 && caption[3] > 0.0,
+        "{label}: caption must have non-zero size: {caption:?}"
+    );
+    assert!(
+        caption_top >= header_top,
+        "{label}: caption top ({caption_top}) must not clip above header ({header_top})"
+    );
+    assert!(
+        caption_bottom <= header_bottom + 0.5,
+        "{label}: caption bottom ({caption_bottom}) must stay inside header band ({header_bottom})"
+    );
+    assert!(
+        caption_bottom <= row_one_top,
+        "{label}: caption bottom ({caption_bottom}) must stay above row 1 ({row_one_top})"
+    );
+    assert!(
+        caption_left >= header[0],
+        "{label}: caption left ({caption_left}) must not overflow column left ({})",
+        header[0]
+    );
+    assert!(
+        caption_right <= header[0] + header[2],
+        "{label}: caption right ({caption_right}) must not clip past column right ({})",
+        header[0] + header[2]
+    );
+}
+
+#[test]
+fn resize_caption_stays_inside_header_band_and_clear_of_row_one() {
+    use strata_kit::look::LookParams;
+
+    for text_size in [13u16, 20, 28] {
+        let params = LookParams {
+            text_size,
+            ..LookParams::default()
+        };
+        let look = Look::fallback(false).with_params(&params);
+        let mut rt = host_with_look(look);
+        let col0 = rt.state.columns.column_key(0).expect("col 0");
+        let edge = rect_of(&rt, &keys::edge(&col0));
+        let edge_x = edge[0] + edge[2] * 0.5;
+        let edge_y = edge[1] + edge[3] * 0.5;
+
+        // Resting on the resize edge past CAPTION_DELAY shows the caption inside the header band.
+        rt.pointer_move(edge_x, edge_y);
+        rt.frame(DT);
+        rt.frame(0.45);
+        assert_caption_inside_header_and_above_row_one(
+            &rt,
+            &col0,
+            &format!("hover at {text_size}px"),
+        );
+
+        // Dragging the resize edge keeps the caption inside the header band and clear of row 1.
+        rt.pointer_down(edge_x, edge_y);
+        rt.frame(DT);
+        rt.pointer_move(edge_x + 40.0, edge_y);
+        rt.frame(DT);
+        assert_caption_inside_header_and_above_row_one(
+            &rt,
+            &col0,
+            &format!("drag at {text_size}px"),
+        );
+
+        rt.pointer_up(edge_x + 40.0, edge_y);
+        rt.frame(DT);
+    }
+}

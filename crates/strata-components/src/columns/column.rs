@@ -88,26 +88,12 @@ pub(super) fn shell<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize) -> El {
     }
     let resizing = st.resize.as_ref().is_some_and(|r| r.depth == depth);
     if st.edge_hover == Some(depth) || resizing {
-        let caption = look.resize_caption();
-        shell = shell.child(
-            text(sh.labels.width.clone())
-                .key(keys::caption(&key))
-                .role("tooltip")
-                .font(look.kit.ty.small)
-                .color(caption.ink)
-                .px(look.space.sm)
-                .py(look.space.xxs)
-                .radius(look.round(look.kit.radius.sm))
-                .fill(caption.fill)
-                .border(tokens::caption_border(look), look.kit.c.border_base)
-                .pin(
-                    None,
-                    Some(tokens::header_height(look) + look.space.sm),
-                    Some(EDGE_REACH + look.space.xs),
-                    None,
-                )
-                .paint_order(2),
-        );
+        shell = shell.child(width_caption(
+            sh.labels.width.clone(),
+            &key,
+            (w - EDGE_REACH - 2.0 * look.space.xs).max(0.0),
+            look,
+        ));
     }
     if st.drop_column() == Some(depth) {
         shell = shell.child(
@@ -128,6 +114,29 @@ pub(super) fn shell<S: 'static>(sh: &Rc<Shared<S>>, s: &S, depth: usize) -> El {
         );
     }
     shell
+}
+
+fn width_caption(label: String, key: &str, max_w: f32, look: &Look) -> El {
+    let caption = look.resize_caption();
+    row()
+        .pin(None, Some(0.0), Some(EDGE_REACH + look.space.xs), None)
+        .h(tokens::header_height(look))
+        .max_w(max_w)
+        .items_center()
+        .paint_order(2)
+        .child(
+            text(label)
+                .key(keys::caption(key))
+                .role("tooltip")
+                .font(look.kit.ty.small)
+                .color(caption.ink)
+                .truncate()
+                .px(look.space.sm)
+                .py(look.space.xxs)
+                .radius(look.round(look.kit.radius.sm))
+                .fill(caption.fill)
+                .border(tokens::caption_border(look), look.kit.c.border_base),
+        )
 }
 
 fn shell_motions(animated: bool, entrance: Entrance) -> (Transition, Transition) {
