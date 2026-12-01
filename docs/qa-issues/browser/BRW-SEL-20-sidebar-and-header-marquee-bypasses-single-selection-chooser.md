@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-20
 title: "Dragging from blank sidebar or pane-header space in a single-selection file chooser starts a multi-selection marquee"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -48,3 +48,7 @@ In a single-selection or Save portal file chooser, rubber-band marquee selection
 
 1. In `crates/strata-app/src/pointer/marquee.rs`, check `if !app.chooser.allows_multiple()` before starting the origin band in `move_origin` / `begin_origin_band` (preserving plain-press selection clear on `Phase::Down` if intended, or returning early before storing `OriginPress`).
 2. Add a hosted test in `crates/strata-app/src/pointer/tests.rs` dragging from blank sidebar and pane-header space inside a single-selection chooser and asserting no marquee starts and selection stays single-item.
+
+## Resolution
+
+Guarded `leading_origin_drag` and `begin_origin_band` in `crates/strata-app/src/pointer/marquee.rs` on `app.chooser.allows_multiple()` so single-selection Open and Save choosers still clear selection on plain press in blank sidebar/pane-header space (matching `Collection::origin_drag` and `main`) without arming `OriginPress` or starting a marquee band on drag. Added hosted regression tests in `crates/strata-app/src/pointer/tests.rs` covering single-selection Open, Save, and multi-selection Open choosers across List, Icons, and Columns views.
