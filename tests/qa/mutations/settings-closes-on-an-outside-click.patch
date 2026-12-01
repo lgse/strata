@@ -1,11 +1,12 @@
 diff --git a/crates/strata-app/src/settings_dialog/mod.rs b/crates/strata-app/src/settings_dialog/mod.rs
 --- a/crates/strata-app/src/settings_dialog/mod.rs
 +++ b/crates/strata-app/src/settings_dialog/mod.rs
-@@ -680,6 +680,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
-     let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
+@@ -804,7 +804,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
      let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
          .on_dismiss_tx(dismiss_settings_or_notice)
-+        .blocking(true)
          .open(true)
+-        .blocking(app.settings_dialog.stacked_shield.is_closing())
++        .blocking(true)
          .stacked(stacked)
          .instant()
+         .reduced_motion(frame.cx.is_reduced_motion())
