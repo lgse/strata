@@ -1478,6 +1478,7 @@
   "settings_keywords.scrollbar-expand-on-hover": "外观 滚动条 加宽 展开 悬停 粗细 拖动 辅助功能",
   "settings_keywords.scrollbar-hover-width": "外观 滚动条 宽度 粗细 大小 像素 悬停",
   "Your themes": "你的主题",
+  "Built-in themes": "内置主题",
   "Edit theme": "编辑主题",
   "Delete this theme?": "要删除此主题吗？",
   "The theme file is removed from your themes directory.": "将从主题目录中删除此主题文件。",

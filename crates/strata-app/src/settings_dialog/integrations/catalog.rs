@@ -60,7 +60,7 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
                 .min_w(0.0)
                 .equal_columns(cols)
                 .gaps(GRID_GAP, GRID_GAP)
-                .items_start()
+                .items_stretch()
                 .children(cards),
         );
     } else if state.loaded {
@@ -224,7 +224,7 @@ fn catalog_card(
         .radius(look.round(10.0))
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
-        .child(body)
+        .child(body.grow(1.0))
         .child(requirements_section(
             look,
             state,

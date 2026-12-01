@@ -1478,6 +1478,7 @@
   "settings_keywords.scrollbar-expand-on-hover": "внешний вид полосы прокрутки скроллбар расширять увеличивать наведение толщина захват доступность",
   "settings_keywords.scrollbar-hover-width": "внешний вид полосы прокрутки скроллбар ширина толщина размер пиксели наведение",
   "Your themes": "Ваши темы",
+  "Built-in themes": "Встроенные темы",
   "Edit theme": "Изменить тему",
   "Delete this theme?": "Удалить эту тему?",
   "The theme file is removed from your themes directory.": "Файл темы будет удалён из каталога тем.",
