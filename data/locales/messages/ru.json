@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "Жёсткая ссылка «%{path}» указывает на элемент «%{target}», недоступный при этом извлечении: %{error}",
   "Hide": "Скрыть",
   "Hide Hidden Files": "Скрыть скрытые файлы",
+  "Hide requirements for %{name}": "Скрыть требования %{name}",
   "Home / ~/.config": "Домашняя папка / ~/.config",
   "Home directory": "Домашняя папка",
   "Hyprland %{command} failed: %{output}": "Ошибка Hyprland %{command}: %{output}",

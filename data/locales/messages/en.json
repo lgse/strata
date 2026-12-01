@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}",
   "Hide": "Hide",
   "Hide Hidden Files": "Hide Hidden Files",
+  "Hide requirements for %{name}": "Hide requirements for %{name}",
   "Home / ~/.config": "Home / ~/.config",
   "Home directory": "Home directory",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} failed: %{output}",

@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "A(z) „%{path}” kemény hivatkozás erre mutat: „%{target}”, amely nem érhető el ebben a kibontásban: %{error}",
   "Hide": "Elrejtés",
   "Hide Hidden Files": "Rejtett fájlok elrejtése",
+  "Hide requirements for %{name}": "A(z) %{name} követelményeinek elrejtése",
   "Home / ~/.config": "Saját mappa / ~/.config",
   "Home directory": "Saját mappa",
   "Hyprland %{command} failed: %{output}": "A Hyprland %{command} meghiúsult: %{output}",

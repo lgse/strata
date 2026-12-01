@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "하드 링크 “%{path}”이(가) 가리키는 “%{target}”은(는) 이번 압축 풀기에서 사용할 수 없습니다: %{error}",
   "Hide": "숨기기",
   "Hide Hidden Files": "숨김 파일 숨기기",
+  "Hide requirements for %{name}": "%{name} 요구 사항 숨기기",
   "Home / ~/.config": "홈 / ~/.config",
   "Home directory": "홈 디렉터리",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} 실패: %{output}",

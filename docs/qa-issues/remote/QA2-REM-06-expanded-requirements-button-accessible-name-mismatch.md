@@ -1,7 +1,7 @@
 ---
 id: QA2-REM-06
 title: "Expanded Requirements disclosure button keeps accessible name 'Requirements for <Name>' while visible label changes to 'Hide requirements'"
-status: open
+status: fixed
 severity: P3
 area: remote
 source_pass: pass2
@@ -72,3 +72,9 @@ When a user expands a catalog card's **Requirements** disclosure row in Settings
    - Either set `.label(...)` to `rust_i18n::t!("Hide requirements for %{name}", name = name)` when `expanded` is `true` (adding the translation string across locales), **or**
    - Keep the visible button text `"Requirements"` in both states (relying on the `ChevronUp`/`ChevronDown` icon and `.expanded(expanded)` state, which matches standard disclosure-button ARIA/APG guidance).
 2. Add an accessibility-tree check in `crates/strata-app/src/settings_dialog/integrations/tests.rs` asserting that the visible text and accessible name stay consistent when expanding and collapsing requirements.
+
+## Resolution
+
+- Updated `requirements_toggle` in `crates/strata-app/src/settings_dialog/integrations/catalog.rs` to set the AccessKit button name to `Hide requirements for %{name}` when expanded and `Requirements for %{name}` when collapsed, keeping it aligned with the visible label text (`Hide requirements` / `Requirements`).
+- Added localized `"Hide requirements for %{name}"` entries across all 13 catalogs under `data/locales/messages/`.
+- Added regression test `requirements_toggle_keeps_accessible_name_aligned_with_visible_label` in `crates/strata-app/src/settings_dialog/integrations/tests.rs` verifying collapsed, expanded, and re-collapsed states for both the visible text and AccessKit button name.

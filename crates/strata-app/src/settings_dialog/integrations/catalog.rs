@@ -323,11 +323,17 @@ fn requirements_toggle(
     let kit = &look.kit;
     let c = &kit.c;
     let met = results.map(|items| items.iter().all(|item| item.satisfied));
-    let title = tr(if expanded {
-        "Hide requirements"
+    let (title, accessible) = if expanded {
+        (
+            tr("Hide requirements"),
+            rust_i18n::t!("Hide requirements for %{name}", name = name),
+        )
     } else {
-        "Requirements"
-    });
+        (
+            tr("Requirements"),
+            rust_i18n::t!("Requirements for %{name}", name = name),
+        )
+    };
     let chevron = if expanded {
         IconName::ChevronUp
     } else {
@@ -362,7 +368,7 @@ fn requirements_toggle(
     let toggle_id = id.to_owned();
     let mut btn = heading
         .role("button")
-        .label(rust_i18n::t!("Requirements for %{name}", name = name).into_owned())
+        .label(accessible.into_owned())
         .expanded(expanded)
         .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look))
         .fill(Color::TRANSPARENT)

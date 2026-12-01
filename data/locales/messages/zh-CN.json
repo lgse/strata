@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "硬链接“%{path}”指向的“%{target}”不在本次解压的内容中：%{error}",
   "Hide": "隐藏",
   "Hide Hidden Files": "不显示隐藏文件",
+  "Hide requirements for %{name}": "隐藏 %{name} 的依赖项",
   "Home / ~/.config": "主文件夹 / ~/.config",
   "Home directory": "主文件夹",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} 执行失败：%{output}",

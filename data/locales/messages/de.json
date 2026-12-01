@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "Der harte Link „%{path}“ verweist auf „%{target}“, das in diesem Entpackvorgang nicht verfügbar ist: %{error}",
   "Hide": "Ausblenden",
   "Hide Hidden Files": "Versteckte Dateien ausblenden",
+  "Hide requirements for %{name}": "Voraussetzungen für %{name} ausblenden",
   "Home / ~/.config": "Persönlicher Ordner / ~/.config",
   "Home directory": "Persönlicher Ordner",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} ist fehlgeschlagen: %{output}",
