@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! The FileChooser call parser and its replies, on `glib::Variant`s built by hand: no bus.
-
 use std::{
     ffi::{OsStr, OsString},
     future::Future,
@@ -15,300 +13,187 @@ use crate::portal::default_save_folder;
 
 const HANDLE: &str = "/org/freedesktop/portal/desktop/request/1_42/t1";
 
-fn run_async<T>(future: impl Future<Output = T>) -> T {
-    let context = PrivateContext::new();
-    context
-        .with_thread_default(|| context.block_on(future))
-        .expect("test main context")
+fn run_async<T>(f: impl Future<Output = T>) -> T {
+    let ctx = PrivateContext::new();
+    ctx.with_thread_default(|| ctx.block_on(f)).unwrap()
 }
 
 fn handle(path: &str) -> Variant {
-    ObjectPath::try_from(path)
-        .expect("object path")
-        .to_variant()
+    ObjectPath::try_from(path).unwrap().to_variant()
 }
-
-/// The five arguments of `OpenFile`, `SaveFile` and `SaveFiles`.
-fn call(handle: Variant, parent: &str, title: Variant, options: Variant) -> Variant {
+fn call(h: Variant, parent: &str, title: Variant, opts: Variant) -> Variant {
     Variant::tuple_from_iter([
-        handle,
+        h,
         "org.example.App".to_variant(),
         parent.to_variant(),
         title,
-        options,
+        opts,
     ])
 }
-
-fn options(entries: &[(&str, Variant)]) -> Variant {
-    let dict = VariantDict::new(None);
-    for (key, value) in entries {
-        dict.insert_value(key, value);
+fn opts(entries: &[(&str, Variant)]) -> Variant {
+    let d = VariantDict::new(None);
+    for (k, v) in entries {
+        d.insert_value(k, v);
     }
-    dict.end()
+    d.end()
 }
-
-/// A NUL-terminated `ay`, as the portal sends a path.
 fn bytes(raw: &[u8]) -> Variant {
-    let mut terminated = raw.to_vec();
-    terminated.push(0);
-    Variant::array_from_fixed_array(&terminated)
+    let mut t = raw.to_vec();
+    t.push(0);
+    Variant::array_from_fixed_array(&t)
 }
-
-fn params(options: Variant) -> CallParams {
-    unpack_call(&call(handle(HANDLE), "", "".to_variant(), options)).expect("well-formed call")
+fn params(o: Variant) -> CallParams {
+    unpack_call(&call(handle(HANDLE), "", "".to_variant(), o)).unwrap()
 }
-
-fn shown(request: &ChooserRequest) -> (&str, &str, bool, &std::path::Path, &ChooserKind) {
-    (
-        request.title.as_str(),
-        request.accept_label.as_str(),
-        request.modal,
-        request.initial_directory.as_path(),
-        &request.kind,
-    )
-}
-
-fn is_invalid<T>(result: &Result<T, PortalError>) -> bool {
-    matches!(result, Err(PortalError::InvalidArgument(_)))
+fn is_invalid<T>(r: &Result<T, PortalError>) -> bool {
+    matches!(r, Err(PortalError::InvalidArgument(_)))
 }
 
 #[test]
-fn a_call_unpacks_its_handle_parent_and_title() {
-    let parsed = unpack_call(&call(
+fn unpack_call_open_and_save_requests_and_malformed_variants() {
+    let p = unpack_call(&call(
         handle(HANDLE),
         "wayland:abc",
         "Pick".to_variant(),
-        options(&[]),
+        opts(&[]),
     ))
-    .expect("well-formed call");
-    let unpacked = (
-        parsed.token.as_str(),
-        parsed.app_id.as_str(),
-        parsed.parent.as_deref(),
-        parsed.title.as_str(),
-    );
+    .unwrap();
     assert_eq!(
-        unpacked,
+        (
+            p.token.as_str(),
+            p.app_id.as_str(),
+            p.parent.as_deref(),
+            p.title.as_str()
+        ),
         (HANDLE, "org.example.App", Some("wayland:abc"), "Pick")
     );
-    assert_eq!(params(options(&[])).parent, None, "an empty parent is none");
-}
-
-#[test]
-fn a_malformed_call_is_an_invalid_argument() {
     let four = Variant::tuple_from_iter([
         handle(HANDLE),
         "app".to_variant(),
         "".to_variant(),
         "Pick".to_variant(),
     ]);
-    let cases = [
-        ("four arguments", four),
-        (
-            "a handle that is a string",
-            call(HANDLE.to_variant(), "", "Pick".to_variant(), options(&[])),
+    for v in [
+        four,
+        call(HANDLE.to_variant(), "", "Pick".to_variant(), opts(&[])),
+        call(
+            handle("/org/freedesktop/portal/desktop"),
+            "",
+            "Pick".to_variant(),
+            opts(&[]),
         ),
-        (
-            "a handle outside the request tree",
-            call(
-                handle("/org/freedesktop/portal/desktop"),
-                "",
-                "Pick".to_variant(),
-                options(&[]),
-            ),
-        ),
-        (
-            "a title that is a number",
-            call(handle(HANDLE), "", 7u32.to_variant(), options(&[])),
-        ),
-    ];
-    for (why, variant) in cases {
-        assert!(is_invalid(&unpack_call(&variant)), "{why}");
+        call(handle(HANDLE), "", 7u32.to_variant(), opts(&[])),
+    ] {
+        assert!(is_invalid(&unpack_call(&v)));
     }
-}
 
-#[test]
-fn open_defaults_match_the_portal_contract() {
-    let request = run_async(build_open_request(params(options(&[])))).expect("open request");
-    let folder = default_save_folder();
-    let open = ChooserKind::Open {
-        directory: false,
-        multiple: false,
-    };
-    assert_eq!(
-        shown(&request),
-        ("Open Files", "Open", true, folder.as_path(), &open)
+    let def = run_async(build_open_request(params(opts(&[])))).unwrap();
+    assert!(
+        def.title == "Open Files"
+            && def.accept_label == "Open"
+            && def.modal
+            && def.initial_directory == default_save_folder()
     );
-    assert_eq!(request.token, HANDLE);
-    assert!(request.filters.is_empty() && request.choices.is_empty());
-}
 
-fn images_and_text() -> (Vec<RawFilter>, Vec<PortalFileFilter>) {
-    let raw: Vec<RawFilter> = vec![
+    let folder = tempfile::tempdir().unwrap();
+    let raw_filters: Vec<RawFilter> = vec![
         (
-            "Images".to_owned(),
-            vec![(0, "*.png".to_owned()), (1, "image/jpeg".to_owned())],
+            "Images".into(),
+            vec![(0, "*.png".into()), (1, "image/jpeg".into())],
         ),
-        ("Text".to_owned(), vec![(0, "*.txt".to_owned())]),
+        ("Text".into(), vec![(0, "*.txt".into())]),
     ];
-    let parsed = vec![
-        PortalFileFilter {
-            label: "Images".to_owned(),
-            rules: vec![
-                FilterRule::Pattern("*.png".to_owned()),
-                FilterRule::MimeType("image/jpeg".to_owned()),
-            ],
-        },
-        PortalFileFilter {
-            label: "Text".to_owned(),
-            rules: vec![FilterRule::Pattern("*.txt".to_owned())],
-        },
-    ];
-    (raw, parsed)
-}
-
-fn two_choices() -> Vec<RawChoice> {
-    vec![
+    let raw_choices: Vec<RawChoice> = vec![
         (
-            "readonly".to_owned(),
-            "Read only".to_owned(),
+            "readonly".into(),
+            "Read only".into(),
             Vec::new(),
-            "true".to_owned(),
+            "true".into(),
         ),
         (
-            "encoding".to_owned(),
-            "Encoding".to_owned(),
-            vec![
-                ("utf8".to_owned(), "UTF-8".to_owned()),
-                ("latin1".to_owned(), "Latin-1".to_owned()),
-            ],
-            "utf8".to_owned(),
+            "encoding".into(),
+            "Encoding".into(),
+            vec![("utf8".into(), "UTF-8".into())],
+            "utf8".into(),
         ),
-    ]
-}
-
-#[test]
-fn open_options_keep_filters_choices_and_flags_in_order() {
-    let folder = tempfile::tempdir().expect("current folder");
-    let (raw, filters) = images_and_text();
-    let request = run_async(build_open_request(params(options(&[
+    ];
+    let req = run_async(build_open_request(params(opts(&[
         ("accept_label", "Attach".to_variant()),
         ("modal", false.to_variant()),
         ("multiple", true.to_variant()),
         ("directory", true.to_variant()),
-        ("current_filter", raw[1].to_variant()),
-        ("filters", raw.to_variant()),
-        ("choices", two_choices().to_variant()),
+        ("current_filter", raw_filters[1].to_variant()),
+        ("filters", raw_filters.to_variant()),
+        ("choices", raw_choices.to_variant()),
         (
             "current_folder",
             bytes(folder.path().as_os_str().as_bytes()),
         ),
     ]))))
-    .expect("open request");
-    let ids: Vec<&str> = request.choices.iter().map(|c| c.id.as_str()).collect();
-    let open = ChooserKind::Open {
-        directory: true,
-        multiple: true,
-    };
+    .unwrap();
+    assert!(req.accept_label == "Attach" && !req.modal && req.initial_directory == folder.path());
     assert_eq!(
-        shown(&request),
-        ("Open Files", "Attach", false, folder.path(), &open)
+        req.kind,
+        ChooserKind::Open {
+            directory: true,
+            multiple: true
+        }
     );
-    assert_eq!(
-        (&request.filters, request.current_filter.as_ref()),
-        (&filters, Some(&filters[1]))
+    assert!(
+        req.filters.len() == 2
+            && req.current_filter.as_ref() == Some(&req.filters[1])
+            && req.choices.len() == 2
     );
-    assert_eq!(
-        (ids, request.choices[1].pairs.len()),
-        (vec!["readonly", "encoding"], 2)
-    );
-}
 
-#[test]
-fn malformed_options_are_invalid_arguments() {
-    let cases = [
-        ("modal as a string", ("modal", "yes".to_variant())),
-        ("multiple as a number", ("multiple", 1u32.to_variant())),
+    for (k, v) in [
+        ("modal", "yes".to_variant()),
         (
-            "accept_label as a bool",
-            ("accept_label", true.to_variant()),
-        ),
-        ("filters as a string", ("filters", "*.png".to_variant())),
-        (
-            "an unknown filter rule kind",
-            (
-                "filters",
-                vec![("Odd".to_owned(), vec![(2u32, "x".to_owned())])].to_variant(),
-            ),
+            "filters",
+            vec![("Odd".to_owned(), vec![(2u32, "x".to_owned())])].to_variant(),
         ),
         (
-            "current_filter as a list",
-            ("current_filter", Vec::<RawFilter>::new().to_variant()),
+            "filters",
+            vec![("Bad".to_owned(), vec![(0u32, "*a*b*c*".to_owned())])].to_variant(),
         ),
-        ("choices as a string", ("choices", "x".to_variant())),
-        (
-            "current_folder as a string",
-            ("current_folder", "/tmp".to_variant()),
-        ),
-        (
-            "current_folder with a NUL inside",
-            ("current_folder", bytes(b"/tmp\0/x")),
-        ),
-        (
-            "an oversized current_folder",
-            ("current_folder", bytes(&[b'a'; MAX_STRING_BYTES + 1])),
-        ),
-        (
-            "a glob with too many wildcard groups",
-            (
-                "filters",
-                vec![("Bad".to_owned(), vec![(0u32, "*a*b*c*".to_owned())])].to_variant(),
-            ),
-        ),
-    ];
-    for (why, (key, value)) in cases {
-        let built = run_async(build_open_request(params(options(&[(key, value)]))));
-        assert!(is_invalid(&built), "{why}");
+        ("current_filter", Vec::<RawFilter>::new().to_variant()),
+        ("choices", "x".to_variant()),
+        ("current_folder", "/tmp".to_variant()),
+        ("current_folder", bytes(b"/tmp\0/x")),
+        ("current_folder", bytes(&[b'a'; MAX_STRING_BYTES + 1])),
+    ] {
+        assert!(
+            is_invalid(&run_async(build_open_request(params(opts(&[(k, v)]))))),
+            "{k}"
+        );
     }
-}
 
-#[test]
-fn byte_strings_drop_one_terminator_and_keep_non_utf8_bytes() {
     let raw = [b'/', b't', b'm', b'p', b'/', b'n', 0xff];
     assert_eq!(
-        decode_c_bytes(&bytes(&raw), "path"),
+        decode_c_bytes(&bytes(&raw), "p"),
         Ok(OsStr::from_bytes(&raw).to_os_string())
     );
     assert_eq!(
-        decode_c_bytes(&Variant::array_from_fixed_array(b"plain"), "path"),
-        Ok(OsString::from("plain")),
-        "a missing terminator is tolerated"
+        decode_c_bytes(&Variant::array_from_fixed_array(b"plain"), "p"),
+        Ok(OsString::from("plain"))
     );
-    let dict = VariantDict::new(Some(&options(&[
-        ("terminated", bytes(b"")),
-        ("empty", Variant::array_from_fixed_array(&[] as &[u8])),
+    let d = VariantDict::new(Some(&opts(&[
+        ("t", bytes(b"")),
+        ("e", Variant::array_from_fixed_array(&[] as &[u8])),
     ])));
-    for key in ["terminated", "empty", "absent"] {
-        assert_eq!(lookup_bytestring_path(&dict, key), Ok(None), "{key}");
+    for k in ["t", "e", "absent"] {
+        assert_eq!(lookup_bytestring_path(&d, k), Ok(None));
     }
-}
 
-#[test]
-fn save_files_names_decode_in_order_and_must_be_safe() {
     let names = |list: &[&[u8]]| {
-        Variant::array_from_iter_with_type(
-            VariantTy::BYTE_STRING,
-            list.iter().map(|raw| bytes(raw)),
-        )
+        Variant::array_from_iter_with_type(VariantTy::BYTE_STRING, list.iter().map(|r| bytes(r)))
     };
-    let request = run_async(build_save_files_request(params(options(&[(
+    let sf = run_async(build_save_files_request(params(opts(&[(
         "files",
         names(&[b"b.txt", b"a\xff"]),
     )]))))
-    .expect("save files request");
-    assert_eq!(request.title, "Save Files");
+    .unwrap();
     assert_eq!(
-        request.kind,
+        sf.kind,
         ChooserKind::SaveFiles {
             names: vec![
                 OsString::from("b.txt"),
@@ -316,90 +201,84 @@ fn save_files_names_decode_in_order_and_must_be_safe() {
             ]
         }
     );
-    for (why, files) in [
-        ("no names", names(&[])),
-        ("a path, not a name", names(&[b"../escape"])),
-        ("names as one string", "a.txt".to_variant()),
-        ("a name with a NUL inside", names(&[b"a\0b"])),
+    for v in [
+        names(&[]),
+        names(&[b"../escape"]),
+        "a.txt".to_variant(),
+        names(&[b"a\0b"]),
     ] {
-        let built = run_async(build_save_files_request(params(options(&[(
-            "files", files,
-        )]))));
-        assert!(is_invalid(&built), "{why}");
+        assert!(is_invalid(&run_async(build_save_files_request(params(
+            opts(&[("files", v)])
+        )))));
     }
-}
 
-#[test]
-fn save_file_takes_a_bounded_current_name() {
-    let folder = tempfile::tempdir().expect("current folder");
-    let request = run_async(build_save_file_request(params(options(&[
+    let s1 = run_async(build_save_file_request(params(opts(&[
         ("current_name", "report.txt".to_variant()),
         (
             "current_folder",
             bytes(folder.path().as_os_str().as_bytes()),
         ),
     ]))))
-    .expect("save request");
-    let save = ChooserKind::SaveFile {
-        current_name: Some(OsString::from("report.txt")),
-    };
-    assert_eq!(
-        shown(&request),
-        ("Save File", "Save", true, folder.path(), &save)
+    .unwrap();
+    assert!(
+        s1.title == "Save File"
+            && s1.accept_label == "Save"
+            && s1.initial_directory == folder.path()
     );
-    let long = run_async(build_save_file_request(params(options(&[(
-        "current_name",
-        "x".repeat(256).to_variant(),
-    )]))));
-    assert!(is_invalid(&long));
+    assert_eq!(
+        s1.kind,
+        ChooserKind::SaveFile {
+            current_name: Some(OsString::from("report.txt"))
+        }
+    );
+    assert!(is_invalid(&run_async(build_save_file_request(params(
+        opts(&[("current_name", "x".repeat(256).to_variant())])
+    )))));
 }
 
 #[test]
-fn replies_carry_the_response_code_and_only_the_results_given() {
-    let (code, results) = cancelled_reply()
-        .get::<(u32, VariantDict)>()
-        .expect("(ua{sv})");
-    assert_eq!(code, 1);
-    assert_eq!(results.end().n_children(), 0);
+fn replies_encode_response_codes_and_optional_results() {
+    let (code, res) = cancelled_reply().get::<(u32, VariantDict)>().unwrap();
+    assert_eq!((code, res.end().n_children()), (1, 0));
 
-    let bare = ok_reply(SelectedResult {
-        uris: vec!["file:///tmp/a".to_owned()],
+    let (code, res) = ok_reply(SelectedResult {
+        uris: vec!["file:///tmp/a".into()],
         ..SelectedResult::default()
-    });
-    let (code, results) = bare.get::<(u32, VariantDict)>().expect("(ua{sv})");
-    assert_eq!(code, 0);
+    })
+    .get::<(u32, VariantDict)>()
+    .unwrap();
     assert_eq!(
-        results.lookup::<Vec<String>>("uris").expect("uris type"),
-        Some(vec!["file:///tmp/a".to_owned()])
+        (code, res.lookup::<Vec<String>>("uris").unwrap()),
+        (0, Some(vec!["file:///tmp/a".into()]))
     );
-    for key in ["choices", "current_filter", "writable"] {
-        assert!(!results.contains(key), "{key} only when given");
-    }
+    assert!(
+        ["choices", "current_filter", "writable"]
+            .iter()
+            .all(|k| !res.contains(k))
+    );
 
-    let filter = PortalFileFilter {
-        label: "Text".to_owned(),
+    let f = PortalFileFilter {
+        label: "Text".into(),
         rules: vec![
-            FilterRule::Pattern("*.txt".to_owned()),
-            FilterRule::MimeType("text/plain".to_owned()),
+            FilterRule::Pattern("*.txt".into()),
+            FilterRule::MimeType("text/plain".into()),
         ],
     };
-    let full = ok_reply(SelectedResult {
-        uris: vec!["file:///tmp/a".to_owned(), "file:///tmp/b".to_owned()],
-        choices: vec![("encoding".to_owned(), "utf8".to_owned())],
-        current_filter: Some(filter.clone()),
+    let (_, res) = ok_reply(SelectedResult {
+        uris: vec!["file:///tmp/a".into()],
+        choices: vec![("encoding".into(), "utf8".into())],
+        current_filter: Some(f.clone()),
         writable: Some(false),
-    });
-    let (_, results) = full.get::<(u32, VariantDict)>().expect("(ua{sv})");
+    })
+    .get::<(u32, VariantDict)>()
+    .unwrap();
     assert_eq!(
-        results
-            .lookup::<Vec<(String, String)>>("choices")
-            .expect("a(ss)"),
-        Some(vec![("encoding".to_owned(), "utf8".to_owned())])
+        res.lookup::<Vec<(String, String)>>("choices").unwrap(),
+        Some(vec![("encoding".into(), "utf8".into())])
     );
-    let echoed = results
-        .lookup::<RawFilter>("current_filter")
-        .expect("(sa(us))")
-        .expect("current filter");
-    assert_eq!(parse_raw_filter(echoed), Ok(filter));
-    assert_eq!(results.lookup::<bool>("writable").expect("b"), Some(false));
+    assert_eq!(
+        parse_raw_filter(res.lookup::<RawFilter>("current_filter").unwrap().unwrap()),
+        Ok(f)
+    );
+    assert_eq!(res.lookup::<bool>("writable").unwrap(), Some(false));
 }

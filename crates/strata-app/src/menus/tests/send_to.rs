@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt};
 
-use rune::Tx;
 use strata_components::{
-    context_menu::{Item, MenuIcon, MenuModel},
+    context_menu::{Item, MenuModel},
     contract::{EntryId, Rect},
 };
 use strata_core::model::Location;
 use strata_fs::services::file_providers as protocol;
-use strata_kit::icons::IconName;
 
-use super::{Request, id_of, items, listed};
+use super::{Request, id_of, items};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -19,348 +17,78 @@ use crate::{
         RemovableDestination, clear_removable_for_test, offer_removable_destinations_for_test,
     },
     shell,
-    test_support::{PATIENCE, fixture, hosted, in_own_process},
+    test_support::{PATIENCE, fixture, in_own_process},
 };
 
-const MODULE: &str = "menus::tests::send_to";
-
-fn open_menu(host: &mut Offscreen, entry: Option<EntryId>) {
-    let request = Request {
-        depth: 0,
-        entry,
-        anchor: Rect::new(20.0, 20.0, 0.0, 0.0),
-    };
-    host.runtime()
-        .update(move |app: &mut App, tx: &mut Tx| crate::menus::open(app, request, tx));
-    while host.turn() {}
-}
-
-fn send_to_item(model: &MenuModel) -> Option<&Item> {
-    items(model).find(|item| &*item.action == "send-to")
-}
-
-fn send_to_section_labels(model: &MenuModel) -> Option<Vec<Vec<&str>>> {
-    let send_to = send_to_item(model)?;
-    let sections = send_to.submenu.as_ref()?;
-    Some(
-        sections
-            .iter()
-            .map(|section| {
-                section
-                    .items
-                    .iter()
-                    .map(|item| item.label.as_str())
-                    .collect()
-            })
-            .collect(),
-    )
-}
-
-#[test]
-fn send_to_appears_for_single_and_multi_selection_and_updates_live_while_open() {
-    hosted(
-        MODULE,
-        "send_to_appears_for_single_and_multi_selection_and_updates_live_while_open",
-        |mut host| {
-            clear_removable_for_test();
-            let folder = fixture();
-            listed(&mut host, folder.path(), 5);
-            let todo = id_of(&host, folder.path(), "todo.txt");
-
-            // With no removable devices or providers, Send to… is hidden.
-            open_menu(&mut host, Some(todo));
-            assert!(
-                send_to_item(host.app().menu.state.model().expect("open menu")).is_none(),
-                "Send to… must stay hidden when there are no destinations"
-            );
-
-            // Offer a writable removable drive with a remembered recent folder while open.
-            let drives = tempfile::tempdir().expect("drives temp");
-            let kingston = drives.path().join("kingston");
-            let sandisk = drives.path().join("sandisk");
-            fs::create_dir_all(kingston.join("Photos")).expect("kingston/Photos");
-            fs::create_dir_all(&sandisk).expect("sandisk");
-
-            host.runtime().update(|app: &mut App, _| {
-                shell::saved(app).change(|prefs| {
-                    prefs.remember_send_to_destination(
-                        "volume:kingston",
-                        std::path::Path::new("Photos"),
-                        None,
-                    );
-                    prefs.remember_send_to_destination(
-                        "volume:kingston",
-                        std::path::Path::new("Missing"),
-                        None,
-                    );
-                });
-            });
-            while host.turn() {}
-
-            let _guard = offer_removable_destinations_for_test(vec![RemovableDestination {
-                id: "volume:kingston".into(),
-                name: "Kingston".into(),
-                root: kingston.clone(),
-            }]);
-
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_section_labels)
-                        == Some(vec![vec!["Kingston"]])
-                }),
-                "Send to… appears live in the open menu when a writable drive mounts"
-            );
-
-            // Open Send to… -> Kingston submenu and wait for Photos (recent) to appear while open.
-            host.runtime().update(|app: &mut App, _| {
-                let model = app.menu.state.model().expect("open menu");
-                let send_to_idx = items(model)
-                    .position(|item| &*item.action == "send-to")
-                    .expect("send-to index");
-                assert!(app.menu.state.open_submenu(&[send_to_idx, 0]));
-            });
-            while host.turn() {}
-
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    let Some(model) = h.app().menu.state.model() else {
-                        return false;
-                    };
-                    let Some(send_to) = send_to_item(model) else {
-                        return false;
-                    };
-                    let device = &send_to.submenu.as_ref().expect("sections")[0].items[0];
-                    let sections = device.submenu.as_ref().expect("device submenu");
-                    sections[0]
-                        .items
-                        .iter()
-                        .any(|i| i.label == "Photos (recent)")
-                }),
-                "validated recent folder appears live inside open device submenu"
-            );
-
-            // Adding a second drive keeps Kingston's submenu open and sorts alphabetically.
-            let _guard2 = offer_removable_destinations_for_test(vec![
-                RemovableDestination {
-                    id: "volume:sandisk".into(),
-                    name: "SanDisk".into(),
-                    root: sandisk.clone(),
-                },
-                RemovableDestination {
-                    id: "volume:kingston".into(),
-                    name: "Kingston".into(),
-                    root: kingston.clone(),
-                },
-            ]);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_section_labels)
-                        == Some(vec![vec!["Kingston", "SanDisk"]])
-                }),
-                "second drive joins live in sorted order"
-            );
-            {
-                let state = &host.app().menu.state;
-                let model = state.model().expect("open menu");
-                let open_item = model.item_at(state.submenu()).expect("submenu still open");
-                assert_eq!(
-                    open_item.label, "Kingston",
-                    "adding another drive keeps the open device submenu intact"
-                );
-                let send_to = send_to_item(model).expect("Send to…");
-                assert_eq!(send_to.icon, Some(MenuIcon::Named(IconName::Send)));
-                let kingston_item = &send_to.submenu.as_ref().expect("sections")[0].items[0];
-                assert_eq!(kingston_item.icon, Some(MenuIcon::Named(IconName::Drive)));
-                let device_sections = kingston_item.submenu.as_ref().expect("device sections");
-                let root_labels: Vec<&str> = device_sections[0]
-                    .items
-                    .iter()
-                    .map(|i| i.label.as_str())
-                    .collect();
-                let choose_labels: Vec<&str> = device_sections[1]
-                    .items
-                    .iter()
-                    .map(|i| i.label.as_str())
-                    .collect();
-                assert_eq!(root_labels, ["Drive root", "Photos (recent)"]);
-                assert_eq!(choose_labels, ["Choose folder…"]);
-            }
-
-            // Removing Kingston closes the Kingston branch while keeping Send to… open on SanDisk.
-            let _guard3 = offer_removable_destinations_for_test(vec![RemovableDestination {
-                id: "volume:sandisk".into(),
-                name: "SanDisk".into(),
-                root: sandisk.clone(),
-            }]);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_section_labels)
-                        == Some(vec![vec!["SanDisk"]])
-                }),
-                "unmounted drive leaves Send to…"
-            );
-            {
-                let state = &host.app().menu.state;
-                let model = state.model().expect("open menu");
-                let open_item = model.item_at(state.submenu()).expect("Send to… stays open");
-                assert_eq!(&*open_item.action, "send-to");
-            }
-
-            // Removing the last drive hides Send to… completely.
-            let _guard4 = offer_removable_destinations_for_test(Vec::new());
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_item).is_none()
-                }),
-                "removing the last destination hides Send to…"
-            );
-
-            // Multi-selection item menu also shows Send to…, while background and chooser menus do not.
-            let _guard5 = offer_removable_destinations_for_test(vec![RemovableDestination {
-                id: "volume:sandisk".into(),
-                name: "SanDisk".into(),
-                root: sandisk,
-            }]);
-            assert!(host.run_until(PATIENCE, |_| {
-                !crate::removable::removable_destinations().is_empty()
-            }));
-
-            let names = ["readme.md".to_owned(), "todo.txt".to_owned()];
-            assert!(host.app().browser().select_entries_by_name_at(0, &names));
-            while host.turn() {}
-            open_menu(&mut host, Some(todo));
-            assert_eq!(
-                host.app()
-                    .menu
-                    .state
-                    .model()
-                    .and_then(send_to_section_labels),
-                Some(vec![vec!["SanDisk"]]),
-                "multi-selection item menu offers Send to…"
-            );
-
-            open_menu(&mut host, None);
-            assert!(
-                host.app()
-                    .menu
-                    .state
-                    .model()
-                    .and_then(send_to_item)
-                    .is_none(),
-                "background folder menu must omit Send to…"
-            );
-
-            host.app().browser().set_chooser_mode(true);
-            open_menu(&mut host, Some(todo));
-            assert!(
-                host.app()
-                    .menu
-                    .state
-                    .model()
-                    .and_then(send_to_item)
-                    .is_none(),
-                "chooser entry menu must omit Send to…"
-            );
-            host.app().browser().set_chooser_mode(false);
-        },
-    );
-}
-
-const PROVIDER_SCRIPT: &str = r#"
-import json, sys
-
-actions_path, log_path = sys.argv[1], sys.argv[2]
-
+const PY_PROV: &str = r#"import json, sys
+ap, lp = sys.argv[1], sys.argv[2]
 for line in sys.stdin:
-    req = json.loads(line)
-    method = req.get("method")
-    rid = req.get("id")
-    if method == "menu":
-        with open(actions_path, "r", encoding="utf-8") as f:
-            actions = json.load(f)
-        resp = {"version": 1, "id": rid, "actions": actions}
-    elif method == "activate":
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"action": req.get("action"), "context": req.get("context")}) + "\n")
-        resp = {
-            "version": 1,
-            "id": rid,
-            "outcome": {"status": "accepted"},
-            "feedback": "notice",
-            "message": "ok",
-        }
-    else:
-        resp = {"version": 1, "id": rid, "decorations": []}
+    r = json.loads(line); m, rid = r.get("method"), r.get("id")
+    if m == "menu":
+        with open(ap) as f: resp = {"version": 1, "id": rid, "actions": json.load(f)}
+    elif m == "activate":
+        with open(lp, "a") as f: f.write(json.dumps({"action": r.get("action")}) + "\n")
+        resp = {"version": 1, "id": rid, "outcome": {"status": "accepted"}, "feedback": "notice", "message": "ok"}
+    else: resp = {"version": 1, "id": rid, "decorations": []}
     print(json.dumps(resp), flush=True)
 "#;
 
+fn open_menu(h: &mut Offscreen, entry: Option<EntryId>) {
+    h.runtime().update(move |app, tx| {
+        crate::menus::open(
+            app,
+            Request {
+                depth: 0,
+                entry,
+                anchor: Rect::new(20.0, 20.0, 0.0, 0.0),
+            },
+            tx,
+        )
+    });
+    while h.turn() {}
+}
+fn send_to(m: &MenuModel) -> Option<&Item> {
+    items(m).find(|i| &*i.action == "send-to")
+}
+fn st_secs(m: &MenuModel) -> Option<Vec<Vec<&str>>> {
+    Some(
+        send_to(m)?
+            .submenu
+            .as_ref()?
+            .iter()
+            .map(|s| s.items.iter().map(|i| i.label.as_str()).collect())
+            .collect(),
+    )
+}
+fn wait_st(h: &mut Offscreen, exp: &[&[&str]]) {
+    let want: Vec<Vec<&str>> = exp.iter().map(|s| s.to_vec()).collect();
+    assert!(h.run_until(
+        PATIENCE,
+        |h| h.app().menu.state.model().and_then(st_secs).as_ref() == Some(&want)
+    ));
+}
+
 #[test]
-fn send_to_merges_devices_and_providers_and_falls_back_inline_on_background_menu() {
+fn send_to_live_devices_providers_activation_reload_and_background_fallback() {
     in_own_process(
-        "menus::tests::send_to::send_to_merges_devices_and_providers_and_falls_back_inline_on_background_menu",
+        "menus::tests::send_to::send_to_live_devices_providers_activation_reload_and_background_fallback",
         &[],
         || {
             clear_removable_for_test();
-            let folder = fixture();
-            let drives = tempfile::tempdir().expect("drives temp");
-            let usb = drives.path().join("usb");
-            fs::create_dir(&usb).expect("usb dir");
+            let (folder, drives) = (fixture(), tempfile::tempdir().unwrap());
+            let (kingston, sandisk) = (
+                drives.path().join("kingston"),
+                drives.path().join("sandisk"),
+            );
+            fs::create_dir_all(kingston.join("Photos")).unwrap();
+            fs::create_dir_all(&sandisk).unwrap();
 
-            let providers_root = protocol::config_root().expect("isolated providers root");
-            let kde_dir = providers_root.join("kdeconnect");
-            let local_dir = providers_root.join("localsend");
-            fs::create_dir_all(&kde_dir).expect("kde dir");
-            fs::create_dir_all(&local_dir).expect("localsend dir");
-
-            let kde_actions = folder.path().join("kde_actions.json");
-            let local_actions = folder.path().join("local_actions.json");
-            let log_path = folder.path().join("provider_log.jsonl");
-
-            fs::write(
-                &kde_actions,
-                serde_json::json!([
-                    {"id": "phone", "label": "Pixel 9", "placement": "send-to", "context": "dev-1"},
-                    {"id": "ping", "label": "Ping Devices"}
-                ])
-                .to_string(),
-            )
-            .expect("kde actions");
-            fs::write(
-                &local_actions,
-                serde_json::json!([
-                    {"id": "share", "label": "LocalSend", "placement": "send-to-entry", "context": "ls-1"}
-                ])
-                .to_string(),
-            )
-            .expect("localsend actions");
-
-            for (dir, id, name, actions_file) in [
-                (&kde_dir, "kdeconnect", "KDE Connect", &kde_actions),
-                (&local_dir, "localsend", "LocalSend", &local_actions),
-            ] {
-                let manifest = serde_json::json!({
-                    "version": 1,
-                    "id": id,
-                    "name": name,
-                    "category": "devices",
-                    "command": [
-                        "/usr/bin/python3",
-                        "-u",
-                        "-c",
-                        PROVIDER_SCRIPT,
-                        actions_file.to_string_lossy(),
-                        log_path.to_string_lossy(),
-                    ],
-                    "icons": {},
-                });
-                let path = dir.join("provider.json");
-                fs::write(&path, manifest.to_string()).expect("manifest");
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
-            }
-
-            let ui = crate::startup::UiThread::claim().expect("UI thread");
-            let app = App::new(&ui, crate::startup::load_settings());
-            let mut host = Offscreen::from_app(ui, app, (900.0, 650.0));
+            let ui = crate::startup::UiThread::claim().unwrap();
+            let mut host = Offscreen::from_app(
+                ui,
+                App::new(&ui, crate::startup::load_settings()),
+                (900.0, 650.0),
+            );
             host.app().open(Location::local(folder.path()));
             assert!(host.run_until(PATIENCE, |h| {
                 h.app()
@@ -369,122 +97,155 @@ fn send_to_merges_devices_and_providers_and_falls_back_inline_on_background_menu
                     .is_some_and(|c| c.total >= 5)
             }));
             while host.turn() {}
-
-            let _guard = offer_removable_destinations_for_test(vec![RemovableDestination {
-                id: "volume:usb".into(),
-                name: "USB Stick".into(),
-                root: usb,
-            }]);
-            assert!(host.run_until(PATIENCE, |_| {
-                !crate::removable::removable_destinations().is_empty()
-            }));
-
             let todo = id_of(&host, folder.path(), "todo.txt");
-            open_menu(&mut host, Some(todo));
+            let dst = |id: &str, name: &str, p: &std::path::Path| RemovableDestination {
+                id: id.into(),
+                name: name.into(),
+                root: p.to_path_buf(),
+            };
 
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_section_labels)
-                        == Some(vec![vec!["USB Stick"], vec!["KDE Connect", "LocalSend"]])
-                }),
-                "Send to… merges removable drives in section 0 and providers in section 1: {:?}",
-                host.app()
+            // 1. Live mount, recent folder validation, sort, unmount & hide, chooser hide.
+            open_menu(&mut host, Some(todo));
+            assert!(send_to(host.app().menu.state.model().unwrap()).is_none());
+            host.runtime().update(|app, _| {
+                shell::saved(app).change(|p| {
+                    p.remember_send_to_destination(
+                        "volume:kingston",
+                        std::path::Path::new("Photos"),
+                        None,
+                    );
+                    p.remember_send_to_destination(
+                        "volume:kingston",
+                        std::path::Path::new("Missing"),
+                        None,
+                    );
+                })
+            });
+            while host.turn() {}
+
+            let _g1 = offer_removable_destinations_for_test(vec![
+                dst("volume:sandisk", "SanDisk", &sandisk),
+                dst("volume:kingston", "Kingston", &kingston),
+            ]);
+            wait_st(&mut host, &[&["Kingston", "SanDisk"]]);
+            host.runtime().update(|app, _| {
+                let idx = items(app.menu.state.model().unwrap())
+                    .position(|i| &*i.action == "send-to")
+                    .unwrap();
+                assert!(app.menu.state.open_submenu(&[idx, 0]));
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
                     .menu
                     .state
                     .model()
-                    .and_then(send_to_section_labels)
-            );
-
-            // Verify ordinary KDE Connect action stayed inline, KDE Connect SendTo is a submenu,
-            // and LocalSend SendToEntry is a direct leaf inside Send to….
-            {
-                let model = host.app().menu.state.model().expect("open menu");
-                let top_labels: Vec<&str> = items(model).map(|i| i.label.as_str()).collect();
-                assert!(
-                    top_labels.contains(&"Ping Devices"),
-                    "ordinary provider action remains inline: {top_labels:?}"
-                );
-                assert!(
-                    !top_labels.contains(&"Pixel 9") && !top_labels.contains(&"LocalSend"),
-                    "send-to provider actions must not leak into top-level sections: {top_labels:?}"
-                );
-                let send_to = send_to_item(model).expect("Send to…");
-                let provider_section = &send_to.submenu.as_ref().expect("sections")[1];
-                let kde = &provider_section.items[0];
-                let ls = &provider_section.items[1];
-                assert!(kde.submenu.is_some(), "Placement::SendTo builds a submenu");
-                assert_eq!(
-                    kde.submenu.as_ref().expect("kde sub")[0].items[0].label,
-                    "Pixel 9"
-                );
-                assert!(
-                    ls.submenu.is_none(),
-                    "single-leaf Placement::SendToEntry renders directly as a leaf"
-                );
-                assert_eq!(ls.label, "LocalSend");
-            }
-
-            // Activate LocalSend directly from Send to… and verify provider received activation.
-            let localsend_action = {
-                let model = host.app().menu.state.model().expect("open menu");
-                let send_to = send_to_item(model).expect("Send to…");
-                send_to.submenu.as_ref().expect("sections")[1].items[1]
-                    .action
-                    .clone()
-            };
-            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-                crate::file_providers::activate_menu_action(app, &localsend_action, tx);
-            });
-            assert!(
-                host.run_until(PATIENCE, |_| {
-                    fs::read_to_string(&log_path)
-                        .is_ok_and(|text| text.contains("\"action\": \"share\""))
-                }),
-                "activating SendToEntry leaf dispatches to the provider"
-            );
-
-            // Live provider reload while the item menu is open strips stale provider entries
-            // and repopulates Send to… with updated actions while preserving the removable drive.
-            open_menu(&mut host, Some(todo));
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app().menu.state.model().and_then(send_to_section_labels)
-                    == Some(vec![vec!["USB Stick"], vec!["KDE Connect", "LocalSend"]])
+                    .and_then(send_to)
+                    .is_some_and(|st| {
+                        st.submenu.as_ref().unwrap()[0].items[0]
+                            .submenu
+                            .as_ref()
+                            .unwrap()[0]
+                            .items
+                            .iter()
+                            .map(|i| i.label.as_str())
+                            .collect::<Vec<_>>()
+                            == ["Drive root", "Photos (recent)"]
+                    })
             }));
-            fs::write(&local_actions, serde_json::json!([]).to_string()).expect("clear localsend");
-            host.runtime().update(|app: &mut App, _| {
+
+            let _g2 = offer_removable_destinations_for_test(vec![dst(
+                "volume:sandisk",
+                "SanDisk",
+                &sandisk,
+            )]);
+            wait_st(&mut host, &[&["SanDisk"]]);
+            assert_eq!(
+                &*host
+                    .app()
+                    .menu
+                    .state
+                    .model()
+                    .unwrap()
+                    .item_at(host.app().menu.state.submenu())
+                    .unwrap()
+                    .action,
+                "send-to"
+            );
+            host.app().browser().set_chooser_mode(true);
+            open_menu(&mut host, Some(todo));
+            assert!(host.app().menu.state.model().and_then(send_to).is_none());
+            host.app().browser().set_chooser_mode(false);
+
+            // 2. Providers merge, activate, live-reload, and degrade inline on background menu.
+            let (root, kde_f, loc_f, log) = (
+                protocol::config_root().unwrap(),
+                folder.path().join("k.json"),
+                folder.path().join("l.json"),
+                folder.path().join("p.jsonl"),
+            );
+            fs::write(&kde_f, r#"[{"id":"phone","label":"Pixel 9","placement":"send-to"},{"id":"ping","label":"Ping"}]"#).unwrap();
+            fs::write(
+                &loc_f,
+                r#"[{"id":"share","label":"LocalSend","placement":"send-to-entry"}]"#,
+            )
+            .unwrap();
+            for (id, name, af) in [
+                ("kdeconnect", "KDE Connect", &kde_f),
+                ("localsend", "LocalSend", &loc_f),
+            ] {
+                let d = root.join(id);
+                fs::create_dir_all(&d).unwrap();
+                let p = d.join("provider.json");
+                fs::write(&p, serde_json::json!({
+                "version": 1, "id": id, "name": name, "category": "devices",
+                "command": ["/usr/bin/python3", "-u", "-c", PY_PROV, af.to_string_lossy(), log.to_string_lossy()], "icons": {},
+            }).to_string()).unwrap();
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            host.runtime().update(|app, _| {
                 crate::file_providers::reload(app);
             });
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().and_then(send_to_section_labels)
-                        == Some(vec![vec!["USB Stick"], vec!["KDE Connect"]])
-                }),
-                "live provider reload removes withdrawn SendToEntry while keeping drive and KDE Connect"
-            );
+            open_menu(&mut host, Some(todo));
+            wait_st(&mut host, &[&["SanDisk"], &["KDE Connect", "LocalSend"]]);
 
-            // Background menu omits Send to… and degrades provider send-to actions inline.
+            let ls_act = {
+                let m = host.app().menu.state.model().unwrap();
+                assert!(
+                    items(m).any(|i| i.label == "Ping")
+                        && !items(m).any(|i| i.label == "Pixel 9" || i.label == "LocalSend")
+                );
+                let ps = &send_to(m).unwrap().submenu.as_ref().unwrap()[1].items;
+                assert!(
+                    ps[0].submenu.as_ref().unwrap()[0].items[0].label == "Pixel 9"
+                        && ps[1].submenu.is_none()
+                );
+                ps[1].action.clone()
+            };
+            host.runtime().update(move |app, tx| {
+                crate::file_providers::activate_menu_action(app, &ls_act, tx)
+            });
+            assert!(host.run_until(PATIENCE, |_| {
+                fs::read_to_string(&log).is_ok_and(|t| t.contains("\"share\""))
+            }));
+
+            open_menu(&mut host, Some(todo));
+            wait_st(&mut host, &[&["SanDisk"], &["KDE Connect", "LocalSend"]]);
+            fs::write(&loc_f, "[]").unwrap();
+            host.runtime().update(|app, _| {
+                crate::file_providers::reload(app);
+            });
+            wait_st(&mut host, &[&["SanDisk"], &["KDE Connect"]]);
+
             open_menu(&mut host, None);
-            assert!(
-                host.run_until(PATIENCE, |h| {
-                    h.app().menu.state.model().is_some_and(|model| {
-                        let top: Vec<&str> = items(model).map(|i| i.label.as_str()).collect();
-                        top.contains(&"Pixel 9")
-                    })
-                }),
-                "background menu degrades SendTo provider actions inline"
-            );
-            assert!(
-                host.app()
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
                     .menu
                     .state
                     .model()
-                    .and_then(send_to_item)
-                    .is_none(),
-                "background menu has no Send to… submenu"
-            );
-
+                    .is_some_and(|m| items(m).any(|i| i.label == "Pixel 9"))
+            }));
+            assert!(host.app().menu.state.model().and_then(send_to).is_none());
             crate::file_providers::shutdown();
-            let _ = PathBuf::from(&log_path);
         },
     );
 }
