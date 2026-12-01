@@ -298,3 +298,98 @@ fn bottom_entry_and_column_scrollbar_stay_interactive_when_strip_overflows() {
         "clicking the horizontal strip bar trough still scrolls the strip"
     );
 }
+
+#[test]
+fn column_dividers_and_shells_span_full_strip_height_when_overflowing() {
+    let count = 40u64;
+    let mut rt = runtime(W, 4, count, false);
+    // Add a fifth empty leaf column and use the default overlay horizontal scrollbar.
+    rt.update(|s, tx| {
+        s.columns.set_bar_mode(BarMode::Overlay);
+        s.sources.0.push(listing(4, 0));
+        let source = &s.sources.0[4];
+        s.columns.push(
+            Opening::new(source, Listing::Complete),
+            Focus::No,
+            &s.look,
+            tx,
+        );
+    });
+    settle(&mut rt);
+
+    assert!(
+        rt.state.columns.strip_overflows(),
+        "five 300 pt columns overflow a 500 pt strip"
+    );
+
+    let strip_rect = find_rect(&rt, &keys::strip("t"));
+    let strip_bottom = strip_rect[1] + strip_rect[3];
+    for depth in 0..rt.state.columns.columns.len() {
+        let slot_key = keys::slot("t", rt.state.columns.columns[depth].slot);
+        let col_key = rt.state.columns.column_key(depth).expect("column key");
+
+        for (kind, key) in [
+            ("column shell", slot_key),
+            ("divider line", keys::edge_line(&col_key)),
+            ("resize handle", keys::edge(&col_key)),
+        ] {
+            let rect = find_rect(&rt, &key);
+            assert!(
+                (rect[1] + rect[3] - strip_bottom).abs() < 0.5,
+                "{kind} `{key}` at depth {depth} must reach strip bottom ({strip_bottom}), got {}",
+                rect[1] + rect[3]
+            );
+            assert!(
+                (rect[3] - strip_rect[3]).abs() < 0.5,
+                "{kind} `{key}` at depth {depth} must match strip height ({}), got {}",
+                strip_rect[3],
+                rect[3]
+            );
+        }
+    }
+
+    // Even with full-height column shells and dividers, the last row in a vertically overflowing
+    // column scrolls cleanly above the overlay horizontal strip bar band and stays selectable.
+    let col_key = rt.state.columns.column_key(0).expect("column 0");
+    let vp_key = viewport_path(&col_key);
+    let max_y = rt.state.columns.column(0).expect("col 0").feed.get().max[1];
+    assert!(max_y > 0.0, "column 0 must overflow vertically");
+    rt.update(|_, tx| {
+        tx.scroll_to_instant(vp_key.clone(), 0.0, max_y);
+    });
+    settle(&mut rt);
+
+    let last_id = EntryId::new(count);
+    let last_rect = find_rect(&rt, &row_key(last_id));
+    let bar = crate::scroll::BarLook::strip(&rt.state.look);
+    let reserved_top = strip_bottom - (bar.edge + bar.band());
+    assert!(
+        last_rect[1] + last_rect[3] <= reserved_top + 0.5,
+        "last row bottom ({}) must clear the horizontal strip bar band ({reserved_top})",
+        last_rect[1] + last_rect[3]
+    );
+
+    let click_x = last_rect[0] + last_rect[2] / 2.0;
+    let click_y = last_rect[1] + last_rect[3] - 2.0;
+    let strip_before = rt.state.columns.strip_offset();
+    rt.pointer_down(click_x, click_y);
+    rt.frame(DT);
+    rt.pointer_up(click_x, click_y);
+    settle(&mut rt);
+
+    assert!(
+        rt.state
+            .columns
+            .column(0)
+            .expect("col 0")
+            .collection
+            .selection
+            .contains(&rt.state.sources.0[0], last_id),
+        "last item stays selectable above the overlay horizontal strip bar"
+    );
+    assert_eq!(
+        rt.state.columns.strip_offset(),
+        strip_before,
+        "selecting the last item must not move the horizontal strip"
+    );
+}
