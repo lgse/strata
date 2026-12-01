@@ -1784,3 +1784,77 @@ fn zero_pins_with_devices_drops_into_device_row_and_pins_below_pinned_heading() 
         },
     );
 }
+
+#[test]
+fn update_notice_keeps_identical_height_between_full_and_rail_across_text_sizes() {
+    use strata_desktop::{
+        services::{BuildKind, InstallRequest, ReleaseMetadata, UpdateMethod},
+        settings::TextSize,
+    };
+
+    hosted(
+        MODULE,
+        "update_notice_keeps_identical_height_between_full_and_rail_across_text_sizes",
+        |mut host| {
+            super::update_notice::seed_for_test(Some(crate::settings_dialog::AvailableUpdate {
+                release: ReleaseMetadata {
+                    version: "9.5.0".to_owned(),
+                    url: "https://github.com/lgse/strata/releases/tag/v9.5.0".to_owned(),
+                    notes: String::new(),
+                    note_blocks: Vec::new(),
+                    kind: BuildKind::Stable,
+                    tag: "v9.5.0".to_owned(),
+                    published_at: None,
+                    commit: None,
+                },
+                install: InstallRequest {
+                    tag: "v9.5.0".to_owned(),
+                    asset_name: "strata-9.5.0-x86_64.tar.gz".to_owned(),
+                    advertised_url:
+                        "https://github.com/lgse/strata/releases/download/v9.5.0/strata-9.5.0-x86_64.tar.gz"
+                            .to_owned(),
+                },
+                method: UpdateMethod::InPlace,
+            }));
+            host.turn();
+            idle(&mut host);
+
+            for size in [8u32, 13, 24, 32, 48] {
+                host.runtime().update(move |app: &mut App, _| {
+                    crate::shell::saved(app).change(|saved| saved.text_size = TextSize::new(size));
+                    crate::shell::follow_look(app);
+                    app.sidebar.state.width.choose(Step::Full);
+                });
+                host.turn();
+                idle(&mut host);
+                let [_, full_y, _, full_h] = bounds(&mut host, super::update_notice::KEY);
+
+                host.runtime().update(|app: &mut App, _| {
+                    app.sidebar.state.width.choose(Step::Rail);
+                });
+                host.turn();
+                idle(&mut host);
+                let [_, rail_y, _, rail_h] = bounds(&mut host, super::update_notice::KEY);
+
+                assert!(
+                    full_h >= 38.0,
+                    "Full update notice height must stay >= 38.0 at text_size={size}, got {full_h}"
+                );
+                if size >= 24 {
+                    assert!(
+                        full_h > 38.0,
+                        "Full update notice should grow past 38.0 at text_size={size}, got {full_h}"
+                    );
+                }
+                assert_eq!(
+                    rail_h, full_h,
+                    "Rail update notice height ({rail_h}) must match Full ({full_h}) at text_size={size}"
+                );
+                assert_eq!(
+                    rail_y, full_y,
+                    "Rail update notice y ({rail_y}) must match Full ({full_y}) at text_size={size}"
+                );
+            }
+        },
+    );
+}

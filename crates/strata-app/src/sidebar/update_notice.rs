@@ -6,7 +6,7 @@ use rune::{Color, Cursor, El, Side, Tx, col, el, icon, row, text};
 use strata_components::sidebar::Step;
 use strata_core::i18n::tr;
 use strata_desktop::services::{InstallSource, ManagedInstall, ReleaseMetadata, UpdateMethod};
-use strata_kit::{icons::IconName, look::Look, slots::sidebar as slot};
+use strata_kit::{icons::IconName, look::Look, slots::sidebar as slot, typography};
 
 use crate::{
     App, buttons,
@@ -15,9 +15,23 @@ use crate::{
 
 pub(crate) const KEY: &str = "sidebar-update-notice";
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_NOTICE: std::cell::RefCell<Option<AvailableUpdate>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn seed_for_test(notice: Option<AvailableUpdate>) {
+    TEST_NOTICE.with(|slot| *slot.borrow_mut() = notice);
+}
+
 pub(super) fn for_sidebar(app: &App) -> Option<AvailableUpdate> {
     if app.browser.is_chooser_mode() {
         return None;
+    }
+    #[cfg(test)]
+    if let Some(notice) = TEST_NOTICE.with(|slot| slot.borrow().clone()) {
+        return Some(notice);
     }
     settings_dialog::available_update(app)
 }
@@ -40,6 +54,15 @@ pub(super) fn build(look: &Look, notice: &AvailableUpdate, step: Step) -> El {
         .child(buttons::on_return(KEY, button))
 }
 
+const MIN_HEIGHT: f32 = 38.0;
+
+fn notice_min_height(look: &Look) -> f32 {
+    let ty = &look.kit.ty;
+    let labels = typography::line_of(ty.small_medium) + typography::line_of(ty.small);
+    let content = labels.max(slot::icon_box(look));
+    (content + 2.0 * look.space.xs).max(MIN_HEIGHT)
+}
+
 fn notice_button_base(look: &Look, description: String) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -48,7 +71,7 @@ fn notice_button_base(look: &Look, description: String) -> El {
         .label(tr("Update available"))
         .description(description)
         .w_full()
-        .min_h(38.0)
+        .min_h(notice_min_height(look))
         .center_y()
         .fill(Color::TRANSPARENT)
         .hover(kit.alpha(c.bg_accent, 0.15))

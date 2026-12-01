@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-23
 title: "Sidebar update notice shrinks in height when stepping from Full to Rail at large text sizes"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -48,3 +48,8 @@ When an update notice is displayed at the bottom of the sidebar at larger text s
 
 1. In `crates/strata-app/src/sidebar/update_notice.rs`, compute the minimum notice height from `kit.ty.small_medium.line_px() + kit.ty.small.line_px() + 2.0 * look.space.xs`, clamped at `.max(38.0)`, and apply it as `.min_h(...)` in `notice_button_base` (shared by both `full_button` and `rail_button`).
 2. Add an offscreen layout test at `text_size = 32` and `text_size = 48` asserting the Full and Rail update notice buttons have identical rendered height.
+
+## Resolution
+
+- Derived the shared minimum height in `crates/strata-app/src/sidebar/update_notice.rs` (`notice_min_height`) from `(typography::line_of(ty.small_medium) + typography::line_of(ty.small)).max(slot::icon_box(look)) + 2.0 * look.space.xs`, clamped at `38.0`, and applied it in `notice_button_base` so Full and Rail buttons keep identical height across all text sizes.
+- Added an offscreen regression test in `crates/strata-app/src/sidebar/tests.rs` verifying identical Full and Rail update notice height and vertical position across `text_size` `[8, 13, 24, 32, 48]` with `>= 38.0` floor.
