@@ -139,7 +139,7 @@ fn gutter_click_focuses_selects_whole_line_empty_line_and_chunked_continuation()
     send_copy(&mut rt);
     assert_eq!(copied_text(&clip).as_deref(), Some("\n"));
 
-    // 3. Clicking a continuation "↳" row (row 3) of chunked line 2 selects the full 5,000-byte line.
+    // 3. Clicking a continuation row (row 3) of chunked line 2 selects the full 5,000-byte line.
     assert!(rt.state.code.rows().row(3).cont);
     assert_eq!(rt.state.code.rows().row(3).line, 2);
     let y3 = row_center_y(&rt, 3);

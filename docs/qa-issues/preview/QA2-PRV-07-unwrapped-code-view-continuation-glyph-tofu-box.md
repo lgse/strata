@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-07
 title: "Unwrapped CodeView continuation glyph \"↳\" renders as a missing-glyph tofu box resembling \"0\" in the line-number gutter"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass2
@@ -62,3 +62,9 @@ When Word Wrap is OFF in `CodeView` and a line exceeds the 2 KiB chunk split siz
 1. In `crates/strata-components/src/code_view/render.rs:161-182`, replace the `"↳"` text glyph for `cont == true` with either a crisp bundled monochrome SVG icon (`IconName::CornerDownRight` / small dot) or a blank gutter cell so it never depends on monospace font coverage for `U+21B3`.
 2. Add a subtle right border or visual inset on the sticky unwrapped gutter cell so horizontally scrolled code retains clear visual separation from the line numbers.
 3. Add a visual/component check on `long_line.txt` with word wrap OFF verifying continuation rows render without `.notdef` glyphs.
+
+## Resolution
+
+- Replaced the literal `"↳"` (`U+21B3`) monospace text glyph in `crates/strata-components/src/code_view/render.rs` (`build_gutter_cell`) with the bundled monochrome Lucide icon `IconName::CornerDownRight` tinted with the semantic line-number color (`kit.c.text_weak`), right-aligned and vertically centered to match numbered row width and height while staying `.a11y_hidden()` and non-selectable.
+- Preserved the single full-viewport-height `gutter_divider` at `x = w` with each sticky unwrapped gutter cell (including continuation rows) extending `p.pad` (`8 pt`) past the divider with opaque `p.surface` fill so horizontally scrolled code retains `p.pad - 1` (`7 pt`) clearance past the divider without adding a duplicate vertical hairline.
+- Added headless behavioral regression tests in `crates/strata-components/src/code_view/tests.rs` covering continuation-row icon rendering, row alignment, clean clipboard copy, and horizontal-scroll sticky gutter clearance past `gutter_divider`.

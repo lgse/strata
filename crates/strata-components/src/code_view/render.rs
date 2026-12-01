@@ -3,7 +3,10 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{Align, Color, El, Span, TextHighlight, TextStyle, Tx, col, rich, row, text};
+use rune::{
+    Align, Color, El, Icon, Span, TextHighlight, TextStyle, Tx, col, icon, rich, row, text,
+};
+use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
 use super::state::CodeState;
@@ -21,6 +24,8 @@ pub(crate) struct Paint {
     pub selection: Color,
     pub matched: Color,
     pub focus: Color,
+    pub continuation: &'static Icon,
+    pub continuation_size: f32,
     /// Padding left and right of the code, and the gutter's gap after its numbers.
     pub pad: f32,
 }
@@ -29,11 +34,12 @@ impl Paint {
     pub fn from_look(look: &Look) -> Paint {
         let k = &look.kit;
         let c = &k.c;
+        let mono = TextStyle {
+            size: k.ty.body.size,
+            ..k.ty.mono
+        };
         Paint {
-            mono: TextStyle {
-                size: k.ty.body.size,
-                ..k.ty.mono
-            },
+            mono,
             small: k.ty.small,
             text: c.text_base,
             muted: c.text_muted,
@@ -47,6 +53,8 @@ impl Paint {
             selection: k.selection(),
             matched: look.fill.highlight,
             focus: c.border_focus,
+            continuation: look.icon(IconName::CornerDownRight),
+            continuation_size: look.icon_size.sm.min(mono.line_px()),
             pad: look.space.md,
         }
     }
@@ -160,20 +168,25 @@ pub(crate) fn build_row<S: 'static>(ctx: &Rc<Ctx<S>>, s: &S, i: usize) -> El {
 
 fn build_gutter_cell<S: 'static>(ctx: &Rc<Ctx<S>>, (line, cont): (usize, bool), w: f32) -> El {
     let p = &ctx.paint;
-    let label = if cont {
-        "↳".to_owned()
+    let mut n = if cont {
+        row()
+            .key("n")
+            .h(p.line())
+            .items_center()
+            .justify_end()
+            .child(
+                icon(p.continuation, p.continuation_size)
+                    .color(p.number)
+                    .a11y_hidden(),
+            )
     } else {
-        (line + 1).to_string()
+        text((line + 1).to_string())
+            .font(p.mono)
+            .color(p.number)
+            .align(Align::End)
+            .key("n")
     };
-    let mut n = text(label)
-        .font(p.mono)
-        .color(p.number)
-        .align(Align::End)
-        .key("n")
-        .w(w + p.pad)
-        .pr(2.0 * p.pad)
-        .fill(p.surface)
-        .a11y_hidden();
+    n = n.w(w + p.pad).pr(2.0 * p.pad).fill(p.surface).a11y_hidden();
     if !ctx.wrap {
         // The numbers stay while the code scrolls sideways under them.
         n = n.sticky_left(0.0);

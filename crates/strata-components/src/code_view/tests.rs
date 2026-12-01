@@ -602,3 +602,181 @@ fn code_view_position_scrollbar_exposes_scrollbar_role_and_hides_when_short() {
         "short code view must hide position scrollbar"
     );
 }
+
+struct CodeViewHost {
+    code: CodeState,
+    look: strata_kit::look::Look,
+}
+
+fn code_view_runtime(doc: String, wrap: bool, size: (f32, f32)) -> rune::Runtime<CodeViewHost> {
+    use rune::{Cx, El, Env, Runtime};
+    use strata_kit::look::Look;
+
+    fn build(h: &CodeViewHost, cx: &mut Cx<CodeViewHost>) -> El {
+        super::CodeView::new(
+            |h: &CodeViewHost| &h.code,
+            |h: &mut CodeViewHost| &mut h.code,
+        )
+        .build(h, &h.look, cx)
+    }
+
+    let mut code = CodeState::new(doc);
+    code.set_wrap(wrap);
+    let mut rt = Runtime::new(
+        CodeViewHost {
+            code,
+            look: Look::fallback(false),
+        },
+        build,
+        size,
+        Env::new(false, 1.0),
+    );
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+fn gutter_cell(rt: &rune::Runtime<CodeViewHost>, row: usize) -> rune::ElementInfo {
+    let needle = format!("/code-l{row}/");
+    rt.elements()
+        .into_iter()
+        .find(|el| el.path.contains(&needle) && el.path.ends_with("/n"))
+        .unwrap_or_else(|| panic!("missing gutter cell for row {row}"))
+}
+
+#[test]
+fn unwrapped_continuation_rows_render_icon_marker_without_unicode_glyph_and_keep_copy_clean() {
+    use rune::{Key, KeyEvent, Mods, clipboard};
+
+    let doc = format!("first\n{}\nlast\n", "0123456789".repeat(500));
+    for wrap in [false, true] {
+        let mut rt = code_view_runtime(doc.clone(), wrap, (480.0, 240.0));
+        if wrap {
+            rt.update(|_, tx| tx.scroll_into_view("code-l2"));
+            for _ in 0..8 {
+                rt.frame(1.0 / 60.0);
+            }
+        }
+
+        let elements = rt.elements();
+        assert!(
+            !elements
+                .iter()
+                .any(|el| el.text.as_deref().is_some_and(|t| t.contains('\u{21b3}'))),
+            "wrap={wrap}: continuation rows must not render U+21B3 text glyphs"
+        );
+        let r2 = gutter_cell(&rt, 2);
+        assert_eq!(r2.text, None, "continuation row uses icon, not text");
+        let has_icon_child = |parent_path: &str| {
+            let prefix = format!("{parent_path}/");
+            elements
+                .iter()
+                .any(|el| el.path.starts_with(&prefix) && el.rect[2] > 0.0 && el.rect[3] > 0.0)
+        };
+        assert!(has_icon_child(&r2.path), "row 2 paints continuation icon");
+        if !wrap {
+            let r1 = gutter_cell(&rt, 1);
+            let r3 = gutter_cell(&rt, 3);
+            assert_eq!(r1.text.as_deref(), Some("2"));
+            assert_eq!(r3.text, None, "continuation row uses icon, not text");
+            assert!(has_icon_child(&r3.path), "row 3 paints continuation icon");
+            assert_eq!(r2.rect[0], r1.rect[0], "continuation aligns horizontally");
+            assert_eq!(r2.rect[2], r1.rect[2], "continuation matches gutter width");
+            assert_eq!(r2.rect[3], r1.rect[3], "continuation matches row height");
+        }
+
+        let clip = clipboard::memory();
+        rt.use_clipboard(&clip);
+        rt.update(|_, tx| tx.focus("code", true));
+        rt.frame(1.0 / 60.0);
+        let cmd = Mods {
+            cmd: true,
+            ..Mods::default()
+        };
+        for ch in ['a', 'c'] {
+            rt.key(KeyEvent {
+                key: Key::Command(ch),
+                mods: cmd,
+            });
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            clip.text().map(|t| t.to_string()).as_deref(),
+            Some(doc.as_str()),
+            "wrap={wrap}: copying must exclude continuation markers"
+        );
+    }
+}
+
+#[test]
+fn unwrapped_sticky_gutter_masks_horizontally_scrolled_code_past_divider() {
+    let doc = format!("first\n{}\nlast\n", "0123456789".repeat(500));
+    let mut rt = code_view_runtime(doc, false, (360.0, 200.0));
+    let pad = rt.state.look.space.md;
+    let surface = rt.state.look.kit.c.bg_base;
+    let divider = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("code-gutter-divider"))
+        .expect("gutter divider mounted");
+    let divider_right = divider.rect[0] + divider.rect[2];
+    let text_cell = |rt: &rune::Runtime<CodeViewHost>, row: usize| {
+        let needle = format!("/code-l{row}/");
+        rt.elements()
+            .into_iter()
+            .find(|el| el.path.contains(&needle) && el.path.ends_with("/t"))
+            .unwrap_or_else(|| panic!("missing text cell for row {row}"))
+    };
+
+    // At rest (scroll_x = 0), both numbered and continuation gutters extend `pad` past the divider.
+    for row in [1, 2] {
+        let g = gutter_cell(&rt, row);
+        let t = text_cell(&rt, row);
+        let key = format!("code-l{row}/n");
+        assert_eq!(g.stuck, 0.0);
+        assert_eq!(g.rect[0], 0.0);
+        assert_eq!(g.rect[2], divider.rect[0] + pad);
+        assert_eq!(g.fill, surface);
+        assert_eq!(t.rect[0], g.rect[0] + g.rect[2]);
+        assert!(t.rect[0] - divider_right >= pad - 1.0);
+        assert!(
+            rt.presented_pose(&key)
+                .expect("gutter pose")
+                .shadows()
+                .is_empty(),
+            "row {row}: gutter relies on the single full-height divider without extra hairlines"
+        );
+    }
+
+    // Horizontally scrolling keeps both gutter cells stuck with opaque clearance past the divider.
+    rt.update(|_, tx| tx.scroll_to_instant("code-scroll", 120.0, 0.0));
+    rt.frame(1.0 / 60.0);
+    for row in [1, 2] {
+        let g = gutter_cell(&rt, row);
+        let t = text_cell(&rt, row);
+        let key = format!("code-l{row}/n");
+        assert!(g.stuck > 0.0, "row {row} must stick on horizontal scroll");
+        assert_eq!(
+            g.rect[0], 0.0,
+            "row {row} stays pinned to left viewport edge"
+        );
+        assert_eq!(g.rect[2], divider.rect[0] + pad);
+        assert_eq!(
+            g.fill, surface,
+            "row {row} masks scrolled code behind gutter"
+        );
+        assert!(t.rect[0] < 0.0, "row {row} code text scrolled under gutter");
+        assert!(
+            (g.rect[0] + g.rect[2]) - divider_right >= pad - 1.0,
+            "row {row} keeps `pad - 1` clearance past the divider while scrolled"
+        );
+        assert!(
+            rt.presented_pose(&key)
+                .expect("scrolled gutter pose")
+                .shadows()
+                .is_empty(),
+            "row {row}: scrolled gutter must not paint a duplicate vertical hairline"
+        );
+    }
+}
