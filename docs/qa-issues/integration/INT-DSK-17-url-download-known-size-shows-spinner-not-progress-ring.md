@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-17
 title: "URL download with known `Content-Length` renders an indeterminate spinner instead of a circular progress ring"
-status: open
+status: fixed
 severity: P3
 area: integration
 source_pass: pass1
@@ -62,3 +62,7 @@ When downloading an `http(s)://` URL with a known `Content-Length` in the file c
 - Add a determinate circular progress ring element (e.g., via Rune vector/canvas/SVG arc drawing using `progress.fraction.clamp(0.0, 1.0)` with track and accent stroke colors matching `kit.c`) and render it in the `Some(fraction)` branch of `build_download_progress` (`crates/strata-app/src/chooser/view.rs:437-449`), keeping `Spinner` for `None`.
 - Also expose `range_value(fraction * 100.0, 0.0, 100.0)` alongside `a11y_value` on `"chooser-download-ring"` for richer assistive-technology progress reporting.
 - Verify with a local HTTP server fixture sending `Content-Length` vs chunked transfer encoding.
+
+## Resolution
+
+Replaced the indeterminate `Spinner` in the `Some(fraction)` branch of `build_download_progress` (`crates/strata-app/src/chooser/view.rs`) with a determinate `20×20` circular progress ring drawn with Rune vector `canvas` strokes (`kit.c.icon_accent`, 2 pt round-capped stroke, full circular track at 20% opacity, and clockwise progress arc from 12 o'clock proportional to the clamped finite fraction, using a closed circle at `1.0` to avoid 360-degree degeneracy). Exposed `range_value(percent, 0.0, 100.0)` alongside `a11y_value` on `"chooser-download-ring"`, preserved `Spinner` for unknown-size (`None`) downloads, and added behavioral tests in `crates/strata-app/src/chooser/tests/download_progress.rs`.
