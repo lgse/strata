@@ -38,7 +38,7 @@ pub(super) fn thumbnail_kind(path: &Path) -> Option<ThumbnailKind> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "heic"
-        | "heif" | "avif" | "jxl" => Some(ThumbnailKind::Image),
+        | "heif" | "avif" | "jxl" | "psd" | "psb" => Some(ThumbnailKind::Image),
         "pdf" => Some(ThumbnailKind::Pdf),
         "stl" => Some(ThumbnailKind::RenderedModel),
         "3mf" => Some(ThumbnailKind::EmbeddedModel(

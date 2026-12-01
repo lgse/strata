@@ -201,9 +201,9 @@ pub(in crate::ui) fn icon_for_name(name: &str) -> &'static str {
     match extension {
         Some(
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "heic" | "heif"
-            | "jxl" | "tif" | "tiff" | "3fr" | "arw" | "cr2" | "cr3" | "dcr" | "dng" | "erf"
-            | "kdc" | "mef" | "mos" | "mrw" | "nef" | "nrw" | "orf" | "pef" | "raf" | "raw" | "rw2"
-            | "rwl" | "sr2" | "srf" | "srw" | "x3f",
+            | "jxl" | "psd" | "psb" | "tif" | "tiff" | "3fr" | "arw" | "cr2" | "cr3" | "dcr"
+            | "dng" | "erf" | "kdc" | "mef" | "mos" | "mrw" | "nef" | "nrw" | "orf" | "pef" | "raf"
+            | "raw" | "rw2" | "rwl" | "sr2" | "srf" | "srw" | "x3f",
         ) => crate::assets::icons::PICTURES,
         Some(
             "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "mpeg" | "mpg" | "ogv" | "3gp" | "3g2"

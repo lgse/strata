@@ -15,6 +15,17 @@ fn texture() -> gdk::Texture {
 }
 
 #[test]
+fn photoshop_files_thumbnail_as_images() {
+    for name in ["layered.psd", "LAYERED.PSB", "scaled.Psd"] {
+        assert_eq!(
+            thumbnail_kind(std::path::Path::new(name)),
+            Some(ThumbnailKind::Image),
+            "{name} thumbnails as an image"
+        );
+    }
+}
+
+#[test]
 fn stl_opt_in_gates_cached_artwork_and_cancels_late_results() {
     gtk_test(
         "ui::thumbnail::tests::stl_opt_in_gates_cached_artwork_and_cancels_late_results",
