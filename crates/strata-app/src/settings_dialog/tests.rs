@@ -1740,3 +1740,195 @@ fn stacked_animated_dialog_closing_over_instant_settings_shields_underlying_sett
         },
     );
 }
+
+#[test]
+fn reset_all_confirmation_routes_unmodified_left_right_across_footer_buttons() {
+    hosted(
+        MODULE,
+        "reset_all_confirmation_routes_unmodified_left_right_across_footer_buttons",
+        |mut host| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
+
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        ESCAPE,
+                        vec![
+                            Binding::plain(DesktopKey::Escape),
+                            Binding::ctrl(DesktopKey::bracketleft),
+                        ],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-keyboard");
+            click(&mut host, "settings-keymap-reset-all");
+            assert!(is_mounted(&host, "settings-keymap-reset-all-dialog"));
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-reset-all-primary"),
+                "Reset all dialog starts focused on Reset"
+            );
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Left, ctrl);
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-reset-all-primary"),
+                "Ctrl+Left must not move footer focus"
+            );
+
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-reset-all-secondary"),
+                "Left moves focus from Reset to Cancel"
+            );
+
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-reset-all-primary"),
+                "Right moves focus back from Cancel to Reset"
+            );
+        },
+    );
+}
+
+#[test]
+fn dialog_dropdowns_open_on_unmodified_down_and_ignore_modified_down() {
+    hosted(
+        MODULE,
+        "dialog_dropdowns_open_on_unmodified_down_and_ignore_modified_down",
+        |mut host| {
+            click(&mut host, "header-settings");
+
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+
+            // Settings choice_menu trigger opens on unmodified Down.
+            host.runtime()
+                .update(|_, tx| tx.focus("settings-choice-date-format-toggle", true));
+            idle(&mut host);
+            press(&mut host, Key::Down, ctrl);
+            assert_eq!(
+                host.app().settings_dialog.open_choice,
+                None,
+                "Ctrl+Down must not open choice menu"
+            );
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(
+                host.app().settings_dialog.open_choice,
+                Some("date-format"),
+                "unmodified Down opens focused choice menu"
+            );
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-choice-date-format-opt-0"),
+                "opening choice menu via Down focuses its first option"
+            );
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(
+                host.app().settings_dialog.open_choice,
+                Some("date-format"),
+                "Down inside an open choice menu navigates options rather than closing"
+            );
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-choice-date-format-opt-1")
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(host.app().settings_dialog.open_choice, None);
+
+            // Settings font_picker trigger opens on unmodified Down.
+            click(&mut host, "settings-nav-theme");
+            host.runtime()
+                .update(|_, tx| tx.focus(super::font_picker::TOGGLE_KEY, true));
+            idle(&mut host);
+            press(&mut host, Key::Down, ctrl);
+            assert!(
+                !host.app().settings_dialog.font_picker.is_open(),
+                "Ctrl+Down must not open font picker"
+            );
+            press(&mut host, Key::Down, Mods::default());
+            assert!(
+                host.app().settings_dialog.font_picker.is_open(),
+                "unmodified Down opens focused font picker"
+            );
+            assert!(
+                host.app().settings_dialog.font_picker.has_focused_field(),
+                "opening font picker via Down focuses its search field"
+            );
+        },
+    );
+}
+
+#[test]
+fn settings_nav_rail_and_segmented_controls_support_arrow_navigation() {
+    hosted(
+        MODULE,
+        "settings_nav_rail_and_segmented_controls_support_arrow_navigation",
+        |mut host| {
+            click(&mut host, "header-settings");
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-nav-general")
+            );
+
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-nav-theme"),
+                "Down moves focus along the Settings nav rail"
+            );
+            press(&mut host, Key::End, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-nav-about"),
+                "End jumps to the last Settings nav item"
+            );
+            press(&mut host, Key::Home, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-nav-general"),
+                "Home jumps back to the first Settings nav item"
+            );
+
+            // Tab still traverses controls normally.
+            press(&mut host, Key::Tab, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-nav-theme"),
+                "Tab continues to move normally across Settings controls"
+            );
+
+            // Segmented controls support Left/Right/Home/End without altering Tab order.
+            click(&mut host, "settings-nav-keyboard");
+            host.runtime()
+                .update(|_, tx| tx.focus("settings-keymap-maps-0", true));
+            idle(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-maps-1"),
+                "Right moves focus across segmented toggle buttons"
+            );
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-keymap-maps-0"),
+                "Left moves focus back across segmented toggle buttons"
+            );
+        },
+    );
+}

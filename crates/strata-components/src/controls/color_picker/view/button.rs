@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, row};
+use rune::{El, Key, KeyEvent, Mods, Tx, row};
 use rune_kit::{Button, ButtonVariant, Popover};
 use strata_kit::look::Look;
 
@@ -18,11 +18,12 @@ impl<S: 'static> ColorPicker<S> {
         let open = st.is_open() && !self.disabled;
         let label = self.label.clone().unwrap_or_else(|| value.hex());
         let swatch = swatch_paint(look, m, value);
+        let get = self.get;
         let get_mut = self.get_mut;
         let w = self.wire();
         let dismiss = w.clone();
         let confirm = w.clone();
-        let button = Button::new(label.clone())
+        let mut button = Button::new(label.clone())
             .variant(ButtonVariant::Neutral)
             .label_with(move |_, _| swatch)
             .disabled(self.disabled)
@@ -37,6 +38,17 @@ impl<S: 'static> ColorPicker<S> {
             .key(format!("{}-button", self.key))
             .description(value.hex())
             .press_on_return();
+        if !self.disabled {
+            button = button.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key != Key::Down || ev.mods != Mods::default() || get(s).is_open() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    get_mut(s).open();
+                }
+                true
+            });
+        }
         let pad = look.space.lg;
         let mut popover = Popover::new(format!("{}-popover", self.key))
             .trigger(button)

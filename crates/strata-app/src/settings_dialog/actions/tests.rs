@@ -1800,3 +1800,212 @@ fn problem_and_action_rows_wrap_long_messages_and_tokens_inside_card_bounds() {
         },
     );
 }
+
+#[test]
+fn action_editor_tab_strip_arrows_segmented_arrows_and_down_to_open_popovers() {
+    hosted(
+        MODULE,
+        "action_editor_tab_strip_arrows_segmented_arrows_and_down_to_open_popovers",
+        |mut host| {
+            open_actions(&mut host);
+            click(&mut host, NEW_ACTION_KEY);
+
+            // Shift+Tab from Name moves to the active General tab; Left/Right/Home/End switch tabs.
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .name
+                    .focused,
+                "editor opens focused on Name"
+            );
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Tab, shift);
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-action-editor-tabs-tab-0"),
+                "Shift+Tab reaches the active tab in the tab strip"
+            );
+
+            let mut seen = Vec::new();
+            for key in [
+                Key::Right,
+                Key::Right,
+                Key::Right,
+                Key::Left,
+                Key::End,
+                Key::Home,
+            ] {
+                press(&mut host, key, Mods::default());
+                let selected = host
+                    .app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .tabs
+                    .selected();
+                seen.push((
+                    host.runtime().presented_focus_key().map(str::to_owned),
+                    selected,
+                ));
+            }
+            let want = [1, 2, 0, 2, 2, 0]
+                .map(|i| (Some(format!("settings-action-editor-tabs-tab-{i}")), i));
+            assert_eq!(
+                seen, want,
+                "Left/Right/Home/End rove and switch Custom Action Editor tabs"
+            );
+
+            // Tab from the tab strip enters the active tab panel; Shift+Tab returns to the tab.
+            press(&mut host, Key::Tab, Mods::default());
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .name
+                    .focused,
+                "Tab moves from the tab strip into the active panel's controls"
+            );
+            press(&mut host, Key::Tab, shift);
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-action-editor-tabs-tab-0"),
+                "Shift+Tab returns from the panel to the active tab"
+            );
+
+            // Unmodified Down on More icons opens its popover; Ctrl+Down does not.
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            host.runtime()
+                .update(|_, tx| tx.focus(icon_chooser::MORE_ICONS_BTN_KEY, true));
+            idle(&mut host);
+            press(&mut host, Key::Down, ctrl);
+            assert!(
+                !host
+                    .app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .more_icons_open,
+                "Ctrl+Down must not open More icons popover"
+            );
+            press(&mut host, Key::Down, Mods::default());
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .more_icons_open,
+                "unmodified Down opens focused More icons popover"
+            );
+            press(&mut host, Key::Escape, Mods::default());
+
+            // Switch to Script tab via Right arrow on the tab strip.
+            host.runtime()
+                .update(|_, tx| tx.focus("settings-action-editor-tabs-tab-0", true));
+            idle(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .tabs
+                    .selected(),
+                SCRIPT_TAB
+            );
+
+            // Left/Right move across Runtime segmented buttons.
+            host.runtime()
+                .update(|_, tx| tx.focus("settings-action-editor-runtime-0", true));
+            idle(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-action-editor-runtime-1")
+            );
+            press(&mut host, Key::Left, Mods::default());
+            assert_eq!(
+                host.runtime().presented_focus_key(),
+                Some("settings-action-editor-runtime-0")
+            );
+
+            // Unmodified Down on Library opens the template popover and focuses search.
+            host.runtime()
+                .update(|_, tx| tx.focus(examples::EXAMPLES_BTN_KEY, true));
+            idle(&mut host);
+            press(&mut host, Key::Down, ctrl);
+            assert!(
+                !host
+                    .app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .examples_open,
+                "Ctrl+Down must not open Script library popover"
+            );
+            press(&mut host, Key::Down, Mods::default());
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .examples_open,
+                "unmodified Down opens focused Library popover"
+            );
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .examples_query
+                    .focused,
+                "opening Library popover via Down focuses search field"
+            );
+            // Down inside the open Library search field moves to the first template instead of closing.
+            press(&mut host, Key::Down, Mods::default());
+            assert!(
+                host.app()
+                    .settings_dialog
+                    .actions
+                    .editor
+                    .as_ref()
+                    .expect("editor open")
+                    .examples_open
+            );
+            assert!(
+                host.runtime()
+                    .presented_focus_key()
+                    .is_some_and(|key| key.starts_with("settings-action-library-item-")),
+                "Down inside Library search moves focus to first template, got {:?}",
+                host.runtime().presented_focus_key()
+            );
+        },
+    );
+}

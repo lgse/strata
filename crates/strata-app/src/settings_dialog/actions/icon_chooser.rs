@@ -167,24 +167,49 @@ fn more_icons_button(look: &Look, current: &str, open: bool) -> El {
         .cursor(Cursor::Pointer)
         .help(tooltip)
         .child(icon(glyph, 18.0).color(ink).a11y_hidden())
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
-            let Some(editor) = app.settings_dialog.actions.editor.as_mut() else {
-                return;
-            };
-            editor.more_icons_open = !editor.more_icons_open;
-            if editor.more_icons_open
-                && let Some(first) = ACTION_ICON_SLUGS
-                    .iter()
-                    .copied()
-                    .find(|slug| !QUICK_ICONS.contains(slug))
-            {
-                tx.focus_when_shown(
-                    format!("settings-action-icon-{first}"),
-                    tx.focus_visible() || tx.by_keys(),
-                );
-            }
-        });
+        .on_press_tx(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
+    let btn = buttons::open_on_down(
+        btn,
+        |app: &App| {
+            app.settings_dialog
+                .actions
+                .editor
+                .as_ref()
+                .is_none_or(|editor| editor.more_icons_open)
+        },
+        |app: &mut App, tx: &mut Tx| open_popover(app, true, tx),
+    );
     buttons::on_return(MORE_ICONS_BTN_KEY, btn)
+}
+
+fn open_popover(app: &mut App, show_ring: bool, tx: &mut Tx) {
+    let Some(editor) = app.settings_dialog.actions.editor.as_mut() else {
+        return;
+    };
+    editor.more_icons_open = true;
+    if let Some(first) = ACTION_ICON_SLUGS
+        .iter()
+        .copied()
+        .find(|slug| !QUICK_ICONS.contains(slug))
+    {
+        tx.focus_when_shown(format!("settings-action-icon-{first}"), show_ring);
+    }
+}
+
+fn toggle_popover(app: &mut App, tx: &mut Tx) {
+    let is_open = app
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.more_icons_open);
+    if is_open {
+        if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
+            editor.more_icons_open = false;
+        }
+    } else {
+        open_popover(app, tx.focus_visible() || tx.by_keys(), tx);
+    }
 }
 
 fn choice_palette(look: &Look, selected: bool) -> (Color, Color, Color) {

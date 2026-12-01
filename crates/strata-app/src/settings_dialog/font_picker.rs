@@ -427,7 +427,11 @@ fn toggle_button(
     } else {
         toggle.min_w(160.0)
     };
-    toggle
+    buttons::open_on_down(
+        toggle,
+        |app: &App| app.settings_dialog.font_picker.open,
+        open_popover,
+    )
 }
 
 fn build_popover(app: &App, title: &str, current_font: Option<&str>, menu_layer: &mut Vec<El>) {

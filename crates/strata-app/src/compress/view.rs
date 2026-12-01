@@ -7,7 +7,7 @@ use strata_core::{i18n::tr, model::ArchiveFormat};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{Form, Notice};
-use crate::{App, shell, slots::Frame};
+use crate::{App, buttons, shell, slots::Frame};
 
 const FORMATS: [(&str, &str, ArchiveFormat); 4] = [
     ("zip", "ZIP", ArchiveFormat::Zip),
@@ -153,6 +153,7 @@ fn name_field(look: &Look, form: &Form) -> El {
 
 fn format_choices(look: &Look, form: &Form) -> El {
     let generation = form.generation;
+    let keys = FORMATS.map(|(slug, _, _)| format!("compress-{generation}-format-{slug}"));
     let buttons = FORMATS.map(|(slug, label, format)| {
         let active = form.format == format;
         segment_button(
@@ -163,28 +164,40 @@ fn format_choices(look: &Look, form: &Form) -> El {
         )
         .on_press(move |app: &mut App| super::choose_format(app, format))
     });
-    segmented_bar(look, format!("compress-{generation}-format"), buttons)
+    segmented_bar(
+        look,
+        format!("compress-{generation}-format"),
+        buttons,
+        keys.into(),
+    )
 }
 
 fn protection_section(look: &Look, form: &Form) -> El {
     let generation = form.generation;
+    let none_key = format!("compress-{generation}-protection-none");
+    let pass_key = format!("compress-{generation}-protection-password");
     let choices = [
         segment_button(
             look,
-            format!("compress-{generation}-protection-none"),
+            none_key.clone(),
             tr("No password"),
             !form.password_protected,
         )
         .on_press_tx(|app: &mut App, tx: &mut Tx| super::set_password_protected(app, false, tx)),
         segment_button(
             look,
-            format!("compress-{generation}-protection-password"),
+            pass_key.clone(),
             tr("Password protected"),
             form.password_protected,
         )
         .on_press_tx(|app: &mut App, tx: &mut Tx| super::set_password_protected(app, true, tx)),
     ];
-    let bar = segmented_bar(look, format!("compress-{generation}-protection"), choices);
+    let bar = segmented_bar(
+        look,
+        format!("compress-{generation}-protection"),
+        choices,
+        vec![none_key, pass_key],
+    );
     let mut group = labeled_group(look, &tr("Protection"), bar);
     if form.password_protected {
         group = group.child(password_fields(look, form)).gap(look.space.sm);
@@ -345,9 +358,14 @@ impl SegmentButton<'_> {
     }
 }
 
-fn segmented_bar<const N: usize>(look: &Look, key: String, buttons: [El; N]) -> El {
+fn segmented_bar<const N: usize>(
+    look: &Look,
+    key: String,
+    bar_buttons: [El; N],
+    keys: Vec<String>,
+) -> El {
     let kit = &look.kit;
-    row()
+    let bar = row()
         .key(key)
         .w_full()
         .gap(look.space.xxs)
@@ -355,5 +373,6 @@ fn segmented_bar<const N: usize>(look: &Look, key: String, buttons: [El; N]) -> 
         .py(look.space.xxs)
         .radius(kit.radius.md)
         .fill(kit.c.layer_01)
-        .children(buttons)
+        .children(bar_buttons);
+    buttons::horizontal_arrows::<App>(bar, keys)
 }

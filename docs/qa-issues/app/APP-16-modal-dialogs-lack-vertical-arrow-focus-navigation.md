@@ -1,7 +1,7 @@
 ---
 id: APP-16
 title: "Modal dialogs lack Up/Down arrow focus navigation, Down-to-open menus, and tab-strip arrow keys"
-status: open
+status: blocked-upstream
 severity: P2
 area: app
 source_pass: pass1
@@ -66,3 +66,12 @@ Modal dialogs on `strata-next` only route `Left`/`Right` between footer buttons:
   - Wire `Down` on focused dialog menu buttons to open their menu, and add `Left`/`Right` roving focus to tabbed-dialog tab strips (e.g., Custom Action Editor).
 - **Full 2D dialog navigation (depends on `anomalyco/rune#2851`)**: Adopt Rune's opt-in 2D directional focus container in `DialogShell` once `#2851` lands, preserving `Tab`/`Shift+Tab` across all controls and letting text fields/sliders claim arrows first.
 - Add unit tests covering `inline_message` arrows, `Down`-to-open menus, tab-strip arrows, and 2D dialog arrow navigation.
+
+## Resolution
+
+All Strata-side improvements have landed while general 2D geometric directional focus navigation remains blocked upstream on `anomalyco/rune#2851` (confirmed still unfixed on Rune `81d3d067` in `crates/rune/src/runtime/input/focus.rs`, where `focus_group()` remains 1D tree order with a single collapsed Tab stop):
+
+- **Confirmation overlays (`inline_message`)**: Settings confirmation and save-notice overlays (`Reset all`, `Delete this theme?`, `Delete this action?`, save notice) were migrated from `settings_dialog/message.rs` to stacked `StrataDialog`s (inheriting `DialogShell`'s unmodified `Left`/`Right` footer arrow routing), now locked down by regression tests.
+- **`Down`-to-open on focused dialog menu/dropdown/popover triggers**: Added unmodified `Key::Down` opening (ignoring modifiers, consuming key repeats while closed, and staying out of the way when already open) on Settings `choice_menu` dropdowns, Interface font picker, Updates release picker, compact Settings search popover, Custom Action Editor `Library` and `More icons` popovers (also fixing `Down`/`Enter` from the Script Library search field), `IconPicker::button` (Customize), and `ColorPicker::button` (Theme Editor).
+- **Dialog tab-strip, navigation-rail, and segmented-bar arrows**: Verified `Left`/`Right`/`Home`/`End` tab switching and `Tab`/`Shift+Tab` traversal on `TabbedForm` (both `Mounting::Kept` and `Mounting::Rebuilt`, including Custom Action Editor), and added unmodified arrow focus navigation to the Settings navigation rail (`Up`/`Down`/`Home`/`End`) and horizontal segmented toggle bars in Settings, Custom Action Editor, Compress, and Format Drive without altering `Tab`/`Shift+Tab` order.
+- **Remaining blocker**: Full 2D geometric `Up`/`Down`/`Left`/`Right` focus traversal across arbitrary controls inside `DialogShell` awaits `anomalyco/rune#2851`.

@@ -651,3 +651,28 @@ fn popover_escape_reverts_edits_and_outside_click_commits() {
     assert_eq!(rt.state.picker.value(), Srgba::rgb(0x11, 0x22, 0x33));
     assert_eq!(rt.state.closed.last(), Some(&true));
 }
+
+#[test]
+fn down_on_focused_color_picker_button_opens_popover() {
+    let mut rt = mount_popover(Srgba::rgb(0x12, 0x34, 0x56), false);
+    focus_key(&mut rt, "pick-button");
+
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    settle(&mut rt);
+    assert!(
+        !rt.state.picker.is_open(),
+        "Ctrl+Down must not open color picker popover"
+    );
+
+    press_key(&mut rt, Key::Down);
+    assert!(
+        rt.state.picker.is_open(),
+        "unmodified Down on focused color picker button opens popover"
+    );
+}

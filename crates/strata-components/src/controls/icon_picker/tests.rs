@@ -272,3 +272,76 @@ fn emoji_presentation_borrows_as_is_and_unqualified_text_default_qualifies() {
         assert_eq!(drawn_text(&choice).as_ref(), expected, "{note}");
     }
 }
+
+#[test]
+fn down_on_focused_icon_picker_button_opens_popover() {
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col};
+    use strata_kit::look::Look;
+
+    struct Host {
+        picker: IconPickerState,
+        look: Look,
+    }
+
+    fn picker() -> IconPicker<Host> {
+        IconPicker::new(
+            "ip",
+            |h: &Host| &h.picker,
+            |h: &mut Host| &mut h.picker,
+            |h: &Host| &h.look,
+        )
+    }
+
+    fn view(h: &Host, _: &mut Cx<Host>) -> El {
+        let mut layer = Vec::new();
+        let trigger = picker().button(h, &h.look, "Choose Emoji…", None, &mut layer);
+        rune_kit::root(col().padding(40.0).child(trigger), layer)
+    }
+
+    fn poll(h: &mut Host, _: f64, tx: &mut Tx) -> bool {
+        picker().poll(h, tx)
+    }
+
+    let host = Host {
+        picker: IconPickerState::new(two_categories()),
+        look: Look::fallback(false),
+    };
+    let mut rt = Runtime::new(host, view, (600.0, 560.0), Env::new(false, 1.0));
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    rt.update(|_, tx| tx.focus("ip-button", true));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        !rt.state.picker.is_open(),
+        "Ctrl+Down must not open icon picker popover"
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.picker.is_open(),
+        "unmodified Down on focused icon picker button opens popover"
+    );
+}

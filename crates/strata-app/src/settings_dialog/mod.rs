@@ -845,12 +845,19 @@ fn build_rail(
 ) -> El {
     let look = &app.look;
     let compact = layout.compact_nav;
-    let nav_items: Vec<El> = NAVIGATION
+    let visible_entries: Vec<&NavEntry> = NAVIGATION
         .iter()
         .filter(|entry| entry_shown(entry) && search.shows_page(app, entry.key))
+        .collect();
+    let nav_keys: Vec<String> = visible_entries
+        .iter()
+        .map(|entry| entry.id.nav_key().to_owned())
+        .collect();
+    let nav_items: Vec<El> = visible_entries
+        .into_iter()
         .map(|entry| nav_button(app, entry, compact))
         .collect();
-    let nav_list = rail_nav_list(app, nav_items, compact);
+    let nav_list = rail_nav_list(app, nav_items, nav_keys, compact);
     let rail = col()
         .key("settings-rail")
         .w(layout.rail_width())
@@ -884,7 +891,7 @@ fn build_rail(
     }
 }
 
-fn rail_nav_list(app: &App, nav_items: Vec<El>, compact: bool) -> El {
+fn rail_nav_list(app: &App, nav_items: Vec<El>, nav_keys: Vec<String>, compact: bool) -> El {
     let look = &app.look;
     let rail_bar = &app.settings_dialog.rail_bar;
     let mut inner = col()
@@ -897,6 +904,7 @@ fn rail_nav_list(app: &App, nav_items: Vec<El>, compact: bool) -> El {
     if compact {
         inner = inner.items_center();
     }
+    let inner = buttons::vertical_arrows::<App>(inner, nav_keys, RAIL_SCROLL);
     let viewport = col()
         .key(RAIL_SCROLL)
         .w_full()
@@ -962,19 +970,29 @@ fn compact_search_button(app: &App) -> El {
                 .a11y_hidden(),
         )
         .on_press_tx(|app: &mut App, tx: &mut Tx| {
-            let next = !app.settings_dialog.search_popover_open;
-            app.settings_dialog.search_popover_open = next;
-            app.settings_dialog.open_choice = None;
-            app.settings_dialog.font_picker.close();
-            app.settings_dialog.updates.close_release_picker();
-            if next {
-                tx.focus_when_shown(controls::search_handle().field_key(), true);
+            if app.settings_dialog.search_popover_open {
+                app.settings_dialog.search_popover_open = false;
+            } else {
+                open_compact_search_popover(app, tx);
             }
         });
     if active {
         btn = btn.border(1.0, c.border_active);
     }
+    let btn = buttons::open_on_down(
+        btn,
+        |app: &App| app.settings_dialog.search_popover_open,
+        open_compact_search_popover,
+    );
     buttons::on_return(COMPACT_SEARCH_KEY, btn)
+}
+
+fn open_compact_search_popover(app: &mut App, tx: &mut Tx) {
+    app.settings_dialog.search_popover_open = true;
+    app.settings_dialog.open_choice = None;
+    app.settings_dialog.font_picker.close();
+    app.settings_dialog.updates.close_release_picker();
+    tx.focus_when_shown(controls::search_handle().field_key(), true);
 }
 
 fn build_compact_search_popover(

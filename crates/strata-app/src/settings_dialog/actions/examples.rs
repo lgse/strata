@@ -60,21 +60,46 @@ pub(super) fn library_button(look: &Look, open: bool) -> El {
         .child(icon(glyph, 15.0).color(c.icon_accent).a11y_hidden())
         .child(text(tr("Library")).font(kit.ty.ui).color(ink).a11y_hidden())
         .on_press_tx(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
+    let btn = buttons::open_on_down(
+        btn,
+        |app: &App| {
+            app.settings_dialog
+                .actions
+                .editor
+                .as_ref()
+                .is_none_or(|editor| editor.examples_open)
+        },
+        |app: &mut App, tx: &mut Tx| open_popover(app, true, tx),
+    );
     buttons::on_return(EXAMPLES_BTN_KEY, btn)
 }
 
-fn toggle_popover(app: &mut App, tx: &mut Tx) {
+fn open_popover(app: &mut App, show_ring: bool, tx: &mut Tx) {
     let Some(editor) = app.settings_dialog.actions.editor.as_mut() else {
         return;
     };
-    editor.examples_open = !editor.examples_open;
+    editor.examples_open = true;
     editor.pending_example = None;
-    if editor.examples_open {
-        let len = editor.examples_query.text.len();
-        editor.examples_query.set_selection(0, len);
-        tx.focus_when_shown(EXAMPLES_SEARCH_KEY, tx.focus_visible() || tx.by_keys());
+    let len = editor.examples_query.text.len();
+    editor.examples_query.set_selection(0, len);
+    tx.focus_when_shown(EXAMPLES_SEARCH_KEY, show_ring);
+}
+
+fn toggle_popover(app: &mut App, tx: &mut Tx) {
+    let is_open = app
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.examples_open);
+    if is_open {
+        if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
+            editor.examples_open = false;
+            editor.pending_example = None;
+            editor.examples_bar.release();
+        }
     } else {
-        editor.examples_bar.release();
+        open_popover(app, tx.focus_visible() || tx.by_keys(), tx);
     }
 }
 
@@ -113,7 +138,12 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
         })
         .modal_tx(true, close_popover)
         .modal_wheel_outside(true)
-        .child(search_bar(look, &session.examples_query, divider))
+        .child(search_bar(
+            look,
+            &session.examples_query,
+            divider,
+            first_match,
+        ))
         .child(category_bar(look, session.examples_category, divider))
         .child(template_list(look, &session.examples_bar, &visible));
     if let Some(pending) = session.pending_example {
@@ -141,7 +171,13 @@ fn popover_key(
         close_popover(app, tx);
         return true;
     }
-    if tx.focused() == Some(EXAMPLES_SEARCH_KEY) {
+    let search_focused = app
+        .settings_dialog
+        .actions
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.examples_query.focused);
+    if search_focused {
         if press.is(ENTER) {
             if let Some(example) = first_match {
                 pick_example(app, example, tx);
@@ -158,7 +194,12 @@ fn popover_key(
     false
 }
 
-fn search_bar(look: &Look, edit: &TextEdit, divider: Color) -> El {
+fn search_bar(
+    look: &Look,
+    edit: &TextEdit,
+    divider: Color,
+    first_match: Option<&'static ActionExample>,
+) -> El {
     let label = tr("Search templates");
     let mut input = TextInput::new(edit)
         .label(label.clone())
@@ -177,6 +218,9 @@ fn search_bar(look: &Look, edit: &TextEdit, divider: Color) -> El {
             if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
                 editor.pending_example = None;
             }
+        })
+        .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            popover_key(app, ev, tx, first_match)
         });
     if !edit.text.is_empty() {
         input = input.trailing(search_clear_button(look, EXAMPLES_CLEAR_KEY, |app, tx| {
