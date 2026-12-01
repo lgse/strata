@@ -37,6 +37,7 @@ macro_rules! in_each_view {
 }
 
 mod menu_key;
+mod nav_jumps;
 mod navigate_up;
 mod places;
 mod refresh_anchor;

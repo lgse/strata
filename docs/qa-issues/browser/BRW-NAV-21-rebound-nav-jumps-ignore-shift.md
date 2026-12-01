@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-21
 title: "Rebound navigation jump bindings (`parent_folder`, `history_back`, `history_forward`, `home_folder`) ignore `Shift`"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -49,3 +49,7 @@ The browser navigation commands `history_back`, `history_forward`, `parent_folde
 
 1. Only apply `.ignoring(SHIFT)` when matching the built-in default `Alt+Arrow`/`Alt+Home` bindings (or check whether the user overrode the command in `settings.toml` and match overridden bindings with exact modifiers).
 2. Add a key-dispatch unit test binding `parent_folder = ["<Control>e"]` and asserting `Ctrl+Shift+E` does not trigger `parent-folder` while `Ctrl+E` does.
+
+## Resolution
+
+Added `Command::ignoring_defaults` / `Matcher::ignoring_defaults` in `crates/strata-desktop/src/keys/command.rs` and switched `HISTORY_BACK`, `HISTORY_FORWARD`, `PARENT_FOLDER`, and `HOME_FOLDER` in `crates/strata-app/src/commands/browser.rs` to `.ignoring_defaults(SHIFT)` so `Shift` tolerance applies only to their shipped `Alt+Arrow`/`Alt+Home` defaults while user-rebound chords match exact modifiers. Updated `crates/strata-desktop/src/keys/conflicts.rs` (`TOLERATED_ON_DEFAULTS`) so conflict checking matches the same rule and does not falsely flag shifted siblings of rebound navigation chords. Added regression tests in `crates/strata-desktop/src/keys/command/matcher/tests.rs`, `crates/strata-desktop/src/keys/conflicts/tests.rs`, and `crates/strata-app/src/commands/tests/nav_jumps.rs`.

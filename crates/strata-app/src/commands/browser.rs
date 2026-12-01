@@ -268,21 +268,23 @@ pub(super) const ACTIONS: &[Action<App>] = &[
         .command(HISTORY_BACK)
         .keys(&[Keys::at(
             Stage::ItemNavigation,
-            &[HISTORY_BACK.in_map(Map::Default).ignoring(SHIFT)],
+            &[HISTORY_BACK.in_map(Map::Default).ignoring_defaults(SHIFT)],
         )
         .when(default_mode)]),
     Action::new("history-forward", forward)
         .command(HISTORY_FORWARD)
         .keys(&[Keys::at(
             Stage::ItemNavigation,
-            &[HISTORY_FORWARD.in_map(Map::Default).ignoring(SHIFT)],
+            &[HISTORY_FORWARD
+                .in_map(Map::Default)
+                .ignoring_defaults(SHIFT)],
         )
         .when(default_mode)]),
     Action::new("parent-folder", parent)
         .command(PARENT_FOLDER)
         .keys(&[Keys::at(
             Stage::ItemNavigation,
-            &[PARENT_FOLDER.ignoring(SHIFT)],
+            &[PARENT_FOLDER.ignoring_defaults(SHIFT)],
         )]),
     Action::new("navigate-up", up).keys(&[Keys {
         stage: Stage::ItemNavigation,
@@ -293,7 +295,7 @@ pub(super) const ACTIONS: &[Action<App>] = &[
         .command(HOME_FOLDER)
         .keys(&[Keys::at(
             Stage::ItemNavigation,
-            &[HOME_FOLDER.ignoring(SHIFT)],
+            &[HOME_FOLDER.ignoring_defaults(SHIFT)],
         )]),
     views::SHOW_COLUMNS,
     views::SHOW_ICONS,

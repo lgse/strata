@@ -17,6 +17,11 @@ impl Matcher {
     pub const fn ignored(&self) -> Modifiers {
         self.ignored
     }
+
+    /// The modifiers that may be held beside a shipped default binding's own.
+    pub const fn ignored_defaults(&self) -> Modifiers {
+        self.ignored_defaults
+    }
 }
 
 #[cfg(test)]
