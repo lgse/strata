@@ -1342,3 +1342,97 @@ fn search_and_jump_palettes_show_item_customizations_and_refresh_live() {
         },
     );
 }
+
+fn right_click_key(host: &mut Offscreen, key: &str) {
+    let (x, y) = middle_of(host, key);
+    host.runtime().pointer_move(x, y);
+    host.runtime().secondary_down(x, y);
+    host.turn();
+    host.runtime().secondary_up(x, y);
+    idle(host);
+}
+
+fn assert_jump_blocked_over_menu(
+    host: &mut Offscreen,
+    label: &str,
+    is_open: fn(&Offscreen) -> bool,
+) {
+    assert!(is_open(host), "{label} context menu opened");
+    assert_eq!(holds(host), Some(Holds::Menu));
+
+    press(host, Key::Command('k'), ctrl_shift());
+    assert!(
+        !host.app().palette.state.is_open(),
+        "Ctrl+Shift+K must not open Jump to a folder over a {label} context menu"
+    );
+    assert!(
+        is_open(host),
+        "{label} context menu must stay open after Ctrl+Shift+K"
+    );
+    assert_eq!(holds(host), Some(Holds::Menu));
+
+    press(host, Key::Escape, Mods::default());
+    assert!(!is_open(host), "Escape closed {label} context menu");
+}
+
+#[test]
+fn ctrl_shift_k_is_blocked_over_open_context_menus_and_opens_after_close() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "ctrl_shift_k_is_blocked_over_open_context_menus_and_opens_after_close",
+        |mut host| {
+            let folder = ready(&mut host);
+            let readme = crate::shell::id_of(
+                host.app(),
+                &strata_core::model::Location::local(folder.path().join("readme.md")),
+            );
+            let readme_row = strata_components::collection::element::row_key(readme);
+
+            right_click_key(&mut host, &readme_row);
+            assert_jump_blocked_over_menu(&mut host, "file", |h| h.app().menu.state.is_open());
+
+            host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                crate::menus::open(
+                    app,
+                    crate::menus::Request {
+                        depth: 0,
+                        entry: None,
+                        anchor: strata_components::contract::Rect::new(40.0, 80.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            idle(&mut host);
+            assert_jump_blocked_over_menu(&mut host, "folder", |h| h.app().menu.state.is_open());
+
+            let has_sidebar = host.run_until(PATIENCE, |host| {
+                host.elements()
+                    .iter()
+                    .any(|el| !el.exiting && el.key.as_deref() == Some("sidebar-place-home"))
+            });
+            assert!(has_sidebar, "sidebar home item mounted");
+            right_click_key(&mut host, "sidebar-place-home");
+            assert_jump_blocked_over_menu(&mut host, "sidebar", |h| {
+                h.elements()
+                    .iter()
+                    .any(|el| !el.exiting && el.key.as_deref() == Some("sidebar-menu-menu"))
+            });
+
+            assert_eq!(holds(&mut host), None);
+
+            press(&mut host, Key::Command('k'), ctrl_shift());
+            assert!(
+                host.app().palette.state.is_open() && super::jump::is_open(host.app()),
+                "Ctrl+Shift+K opens Jump to a folder once menus close"
+            );
+            assert_eq!(focused(&mut host).as_deref(), Some("palette-field"));
+
+            press(&mut host, Key::Command('k'), ctrl_shift());
+            assert!(
+                !host.app().palette.state.is_open(),
+                "Ctrl+Shift+K toggles Jump to a folder closed"
+            );
+        },
+    );
+}

@@ -179,7 +179,8 @@ impl Part for Palette {
                 Keys::at(
                     Stage::AfterYield,
                     &[JUMP_TO_FOLDER.ignoring(Modifiers::empty())],
-                ),
+                )
+                .when(outside_menu),
             ]),
     ];
 
