@@ -1,7 +1,7 @@
 ---
 id: APP-22
 title: "Default-table overrides for Hidden files and Back/Forward still fire in 10xer mode"
-status: open
+status: fixed
 severity: P3
 area: app
 source_pass: pass1
@@ -46,3 +46,9 @@ A known bug from `main` (`lgse/strata#1885`) remains present in `strata-next`: c
 
 - Add a `!shell::preferences(app).tenxer_mode` guard (e.g., `when: |app, _| !shell::preferences(app).tenxer_mode`) to all `Map::Default`-only registrations in `crates/strata-app/src/commands/browser.rs:170-200`.
 - Add a unit test in `crates/strata-app/src/commands/` verifying that a custom `[keymap.default]` binding for `toggle_hidden_files`, `history_back`, and `history_forward` fires in Default mode and does not fire in 10xer mode.
+
+## Resolution
+
+- Guarded the `Map::Default`-scoped `HIDDEN_FILES`, `HISTORY_BACK`, and `HISTORY_FORWARD` registrations in `crates/strata-app/src/commands/browser.rs` with `default_mode` (`!shell::preferences(app).tenxer_mode`) so `[keymap.default]` overrides no longer fire in 10xer mode.
+- Updated `crates/strata-app/src/tenxer/preview_keys.rs` and `crates/strata-app/src/tenxer/keys.rs` so non-typed `Map::Tenxer` bindings for hidden files and history navigation continue working from focused previews and window chrome without reading `[keymap.default]`.
+- Updated `docs/keymap.md` and added behavioral regression tests in `crates/strata-app/src/commands/tests.rs` and `crates/strata-app/src/tenxer/preview_keys/tests.rs`.

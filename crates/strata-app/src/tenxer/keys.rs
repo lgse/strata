@@ -342,7 +342,29 @@ fn listing_or_unbound(
     if in_view && let Some(outcome) = listing_keys(app, press, tx) {
         return Some(outcome);
     }
+    if !in_view
+        && !at.within("preview")
+        && let Some(outcome) = chrome_browser_keys(app, press, tx)
+    {
+        return Some(outcome);
+    }
     claims_unbound_command(press).then_some(Outcome::Ran)
+}
+
+fn chrome_browser_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if press.binding().is_none_or(|binding| binding.is_typed()) {
+        return None;
+    }
+    let id = if press.is(HIDDEN_FILES) {
+        "hidden"
+    } else if press.is(HISTORY_BACK) {
+        "history-back"
+    } else if press.is(HISTORY_FORWARD) {
+        "history-forward"
+    } else {
+        return None;
+    };
+    Some(commands::run(app, id, On::Focus, tx))
 }
 
 fn routes_typing_to_listing(in_view: bool, at: &Situation, press: &KeyPress) -> bool {

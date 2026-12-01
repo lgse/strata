@@ -183,6 +183,10 @@ fn backspace(press: &KeyPress) -> bool {
     press.is(BACKSPACE.ignoring(SHIFT.union(SUPER)))
 }
 
+fn default_mode(app: &App, _: &Situation) -> bool {
+    !shell::preferences(app).tenxer_mode
+}
+
 fn from_the_listing(_: &App, at: &Situation) -> bool {
     at.in_view()
 }
@@ -242,10 +246,9 @@ pub(super) const ACTIONS: &[Action<App>] = &[
         ]),
     Action::new("hidden", toggle_hidden)
         .command(HIDDEN_FILES)
-        .keys(&[Keys::at(
-            Stage::FileCommands,
-            &[HIDDEN_FILES.in_map(Map::Default)],
-        )]),
+        .keys(&[
+            Keys::at(Stage::FileCommands, &[HIDDEN_FILES.in_map(Map::Default)]).when(default_mode),
+        ]),
     Action::new("refresh", refresh).command(REFRESH).keys(&[
         Keys::at(Stage::FileCommands, &[REFRESH.ignoring(SHORTCUT_MODIFIERS)]),
         Keys::at(Stage::AfterYield, &[REFRESH.ignoring(Modifiers::empty())]),
@@ -266,13 +269,15 @@ pub(super) const ACTIONS: &[Action<App>] = &[
         .keys(&[Keys::at(
             Stage::ItemNavigation,
             &[HISTORY_BACK.in_map(Map::Default).ignoring(SHIFT)],
-        )]),
+        )
+        .when(default_mode)]),
     Action::new("history-forward", forward)
         .command(HISTORY_FORWARD)
         .keys(&[Keys::at(
             Stage::ItemNavigation,
             &[HISTORY_FORWARD.in_map(Map::Default).ignoring(SHIFT)],
-        )]),
+        )
+        .when(default_mode)]),
     Action::new("parent-folder", parent)
         .command(PARENT_FOLDER)
         .keys(&[Keys::at(

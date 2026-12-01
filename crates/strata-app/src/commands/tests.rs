@@ -356,3 +356,147 @@ fn arrow_scope_toggles_in_default_mode_and_stays_blocked_over_rename_modals_and_
         },
     );
 }
+
+fn wait_location(host: &mut Offscreen, target: &Location, why: &str) {
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app().browser().active_location() == Some(target.clone())
+        }),
+        "{why}"
+    );
+    while host.turn() {}
+}
+
+fn focus_listing(host: &mut Offscreen) {
+    act(host, |app, tx| {
+        let view = shell::view_focus(app).expect("a shown view");
+        tx.focus(view, true);
+    });
+}
+
+fn assert_default_table_overrides_work_in_default_mode(
+    host: &mut Offscreen,
+    root: &Location,
+    sub: &Location,
+) {
+    let hidden = |h: &Offscreen| h.app().browser().preferences().show_hidden;
+    let ctrl = Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    };
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+
+    press(host, Key::Function(9), Mods::default());
+    assert!(hidden(host), "default F9 toggles hidden files on");
+    press(host, Key::Command('h'), ctrl);
+    assert!(!hidden(host), "default Ctrl+H toggles hidden files off");
+
+    press(host, Key::Function(7), Mods::default());
+    wait_location(host, root, "default F7 navigates back to root");
+    press(host, Key::Function(8), Mods::default());
+    wait_location(host, sub, "default F8 navigates forward to sub");
+
+    press(host, Key::Left, alt);
+    wait_location(host, root, "default Alt+Left navigates back to root");
+    press(host, Key::Right, alt);
+    wait_location(host, sub, "default Alt+Right navigates forward to sub");
+}
+
+fn assert_default_table_overrides_stay_inert_in_10xer_mode(
+    host: &mut Offscreen,
+    root: &Location,
+    sub: &Location,
+) {
+    let hidden = |h: &Offscreen| h.app().browser().preferences().show_hidden;
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    };
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+
+    // Default-only overrides stay inert in the 10xer listing while 10xer keys still work.
+    press(host, Key::Function(9), Mods::default());
+    assert!(!hidden(host), "default F9 must not fire in 10xer mode");
+    press(host, Key::Text(".".to_owned()), Mods::default());
+    assert!(hidden(host), "10xer . still toggles hidden files on");
+    press(host, Key::Command('h'), ctrl);
+    assert!(!hidden(host), "10xer Ctrl+H still toggles hidden files off");
+
+    press(host, Key::Function(7), Mods::default());
+    assert_eq!(
+        host.app().browser().active_location(),
+        Some(sub.clone()),
+        "default F7 must not navigate back in 10xer mode"
+    );
+    press(host, Key::Text("H".to_owned()), shift);
+    wait_location(host, root, "10xer Shift+H still navigates back to root");
+
+    press(host, Key::Function(8), Mods::default());
+    assert_eq!(
+        host.app().browser().active_location(),
+        Some(root.clone()),
+        "default F8 must not navigate forward in 10xer mode"
+    );
+    press(host, Key::Text("L".to_owned()), shift);
+    wait_location(host, sub, "10xer Shift+L still navigates forward to sub");
+
+    // Non-typed 10xer bindings still work from header focus while default-only overrides do not.
+    act(host, |_, tx| tx.focus("header-sidebar-toggle", true));
+    press(host, Key::Function(9), Mods::default());
+    assert!(!hidden(host), "default F9 stays inert from header in 10xer");
+    press(host, Key::Command('h'), ctrl);
+    assert!(hidden(host), "10xer Ctrl+H works from header");
+    press(host, Key::Left, alt);
+    wait_location(host, root, "10xer Alt+Left works from header");
+    press(host, Key::Right, alt);
+    wait_location(host, sub, "10xer Alt+Right works from header");
+}
+
+#[test]
+fn default_table_overrides_for_hidden_and_history_stay_inert_in_10xer_mode() {
+    hosted_after(
+        MODULE,
+        "default_table_overrides_for_hidden_and_history_stay_inert_in_10xer_mode",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("settings folder");
+            let saved = concat!(
+                "[keymap.default]\n",
+                "toggle_hidden_files = [\"<Control>h\", \"<Control>period\", \"F9\"]\n",
+                "history_back = [\"<Alt>Left\", \"F7\"]\n",
+                "history_forward = [\"<Alt>Right\", \"F8\"]\n",
+            );
+            std::fs::write(file, saved).expect("settings");
+        },
+        |mut host| {
+            let folder = listed(&mut host);
+            let root = Location::local(folder.path());
+            let sub = Location::local(folder.path().join("documents"));
+            host.app().browser().navigate(sub.clone());
+            wait_location(&mut host, &sub, "navigated into documents");
+            focus_listing(&mut host);
+
+            assert_default_table_overrides_work_in_default_mode(&mut host, &root, &sub);
+
+            act(&mut host, |app, _| {
+                shell::saved(app).change(|saved| saved.tenxer_mode = true);
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            focus_listing(&mut host);
+
+            assert_default_table_overrides_stay_inert_in_10xer_mode(&mut host, &root, &sub);
+        },
+    );
+}

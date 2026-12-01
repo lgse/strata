@@ -37,9 +37,9 @@ table works only in 10xer mode.
 
 In 10xer mode, a key the 10xer table does not claim goes on to the default
 map's handling, which reads the default table, changes included. A key added
-there for hidden files, paging, the first or last item, preview or Back
-therefore also works in 10xer mode; one added for Rename, Duplicate, Filter,
-the sidebar or global search does not. The file chooser's own keys and
+there for paging, the first or last item, or preview therefore also works in
+10xer mode; one added for Rename, Duplicate, Filter, hidden files, Back,
+Forward, the sidebar or global search does not. The file chooser's own keys and
 thumbnail resizing use the default table in both modes.
 
 An action only one mode ships a key for usually has no handler in the other. The
