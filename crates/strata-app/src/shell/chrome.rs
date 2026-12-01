@@ -609,7 +609,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         &chrome,
     );
     rune_kit::root(window, layer)
-        .on_key_preview(commands::key_preview)
+        .on_key_preview(on_key_preview)
         .on_key(commands::from_element)
         .on_layout(record_window_size)
         // The window's zoom wheel, bubbling up from any scroll view (`appearance::wheel`).
@@ -621,6 +621,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
             app.window.settings.set_window_active(focused);
             if focused {
                 live_keys(app);
+            } else {
+                app.columns.clear_location_hold();
+                super::tabs::release_any_pressed_location_hold(app, tx);
             }
             presence::follow(app);
             if focus_changed && transparency(app).varies_with_focus() {
@@ -631,6 +634,14 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
             }
             location::window_focused(app, focused, tx);
         })
+}
+
+fn on_key_preview(app: &mut App, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == rune::Key::Escape {
+        app.columns.clear_location_hold();
+        super::tabs::release_any_pressed_location_hold(app, tx);
+    }
+    commands::key_preview(app, event, tx)
 }
 
 fn mouse_history_blocked(app: &App) -> bool {

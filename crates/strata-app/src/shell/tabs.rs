@@ -6,7 +6,10 @@ use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::app::{Browser, Presence};
 
-use super::{App, preferences, publish, settle};
+use super::{
+    App, preferences, publish, settle,
+    tab_location::{HoldId, TabLocation},
+};
 use crate::{
     TabParts, pane,
     slots::{Queued, Registry, Setup, ShownView, Slot, Source, TabKey, Update},
@@ -33,6 +36,8 @@ pub(crate) struct Here {
     awaited: Option<Location>,
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
+    /// Per-tab published location hold state across Columns folder presses and remote validation.
+    pub(super) tab_location: TabLocation,
     /// Shared with this tab's [`Browser::set_freshness_hold`] callback.
     pub(super) freshness_hold: Rc<Cell<bool>>,
 }
@@ -48,6 +53,7 @@ impl Here {
             focus: None,
             awaited: None,
             observed: None,
+            tab_location: TabLocation::default(),
             freshness_hold: Rc::new(Cell::new(false)),
         }
     }
@@ -282,8 +288,85 @@ fn here_of(app: &App, key: TabKey) -> Option<&Here> {
 
 pub(crate) fn located(app: &App, key: TabKey) -> Option<Location> {
     let browser = tab_browser(app, key)?;
-    let awaited = || here_of(app, key).and_then(|here| here.awaited.clone());
-    browser.active_location().or_else(awaited)
+    let here = here_of(app, key)?;
+    here.tab_location.current(browser, here.awaited.as_ref())
+}
+
+pub(crate) fn hold_location(app: &mut App) -> HoldId {
+    let here = &mut app.window.here;
+    here.tab_location.hold(&app.browser, here.awaited.as_ref())
+}
+
+pub(crate) fn release_pressed_location_hold(app: &mut App, id: HoldId, tx: &mut Tx) -> bool {
+    let changed = {
+        let here = &mut app.window.here;
+        here.tab_location
+            .release_pressed(id, &app.browser, here.awaited.as_ref())
+    };
+    app.retitle(tx) || changed
+}
+
+pub(crate) fn release_any_pressed_location_hold(app: &mut App, tx: &mut Tx) -> bool {
+    let changed = {
+        let here = &mut app.window.here;
+        here.tab_location
+            .release_any_pressed(&app.browser, here.awaited.as_ref())
+    };
+    app.retitle(tx) || changed
+}
+
+pub(crate) fn cancel_location_hold(app: &mut App, tx: &mut Tx) -> bool {
+    let changed = {
+        let here = &mut app.window.here;
+        here.tab_location
+            .cancel(&app.browser, here.awaited.as_ref())
+    };
+    app.retitle(tx) || changed
+}
+
+pub(crate) fn navigate_held_location(
+    app: &mut App,
+    id: HoldId,
+    parent_depth: usize,
+    tx: &mut Tx,
+    action: impl FnOnce(&mut App),
+) {
+    let token = app
+        .window
+        .here
+        .tab_location
+        .begin_navigate(id, &app.browser, parent_depth);
+    action(app);
+    if let Some(token) = token {
+        let here = &mut app.window.here;
+        here.tab_location
+            .finish_navigate(token, &app.browser, here.awaited.as_ref());
+        app.retitle(tx);
+    }
+}
+
+pub(super) fn refresh_tab_location(app: &mut App, key: TabKey) -> bool {
+    if key == app.window.here.key {
+        let here = &mut app.window.here;
+        return here
+            .tab_location
+            .refresh(&app.browser, here.awaited.as_ref());
+    }
+    app.window.tabs.parked_mut(key).is_some_and(|parked| {
+        parked
+            .here
+            .tab_location
+            .refresh(&parked.browser, parked.here.awaited.as_ref())
+    })
+}
+
+pub(super) fn refresh_location(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
+    let changed = refresh_tab_location(app, key);
+    if key == app.window.here.key {
+        app.retitle(tx) || changed
+    } else {
+        changed
+    }
 }
 
 pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
@@ -567,6 +650,9 @@ pub(crate) fn show(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
 
 fn leave(app: &mut App, tx: &mut Tx) {
     publish(app);
+    let here = &mut app.window.here;
+    here.tab_location
+        .release_any_pressed(&app.browser, here.awaited.as_ref());
     let parts = app.window.here.parts;
     let owned = parts.active().any(|part| (part.keyboard)(app).is_some());
     let focus = tx.focused().filter(|key| !owned && parts.in_panes(key));

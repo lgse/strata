@@ -202,6 +202,7 @@ impl Columns {
     }
 
     pub(crate) fn end_gestures(&mut self) {
+        self.location_hold = None;
         self.state.reset();
         for depth in 0..self.state.len() {
             if let Some(column) = self.state.column_mut(depth) {
