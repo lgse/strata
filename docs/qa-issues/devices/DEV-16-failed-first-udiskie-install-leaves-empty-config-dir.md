@@ -1,7 +1,7 @@
 ---
 id: DEV-16
 title: "Failed first udiskie install leaves empty `~/.config/udiskie/` directory behind"
-status: open
+status: fixed
 severity: P3
 area: devices
 source_pass: pass1
@@ -59,3 +59,9 @@ If a first-time `udiskie` unlock integration install creates `~/.config/udiskie/
    ```
    (`fs::remove_dir` only removes an empty directory, safely preserving anything unexpected.)
 2. Add a unit test in `crates/strata-desktop/src/portal_setup/udiskie/tests.rs` simulating a failure after `create_directories` on a fresh config dir and asserting that `$XDG_CONFIG_HOME/udiskie/` does not exist after rollback.
+
+## Resolution
+
+- Tracked newly created `udiskie` config and install state directories in `CreatedDirectories` inside `crates/strata-desktop/src/portal_setup/udiskie.rs`.
+- Cleaned up newly created empty directories via `remove_empty_directory` (`fs::remove_dir`) on partial `create_directories` failures, `back_up_original` failures, and `written` rollback (also restoring any newly created original-config backup file before directory cleanup), while preserving pre-existing directories and non-empty directories.
+- Added behavioral regression tests in `crates/strata-desktop/src/portal_setup/udiskie/tests.rs` covering first-install rollback cleanup (and subsequent install/uninstall directory tracking), pre-existing config directory preservation, partial `create_directories` failures, and newly created state directory cleanup.
