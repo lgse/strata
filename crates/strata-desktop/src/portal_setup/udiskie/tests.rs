@@ -407,6 +407,227 @@ fn reinstall_failure_preserves_current_configuration_and_restore_state() {
 }
 
 #[test]
+fn first_install_failure_removes_newly_created_config_directory() {
+    let fixture = fixture();
+    let context = context(fixture.path());
+    let executable = executable(fixture.path());
+    let yml = config_yml(&context);
+    let config_dir = yml
+        .parent()
+        .expect("udiskie config directory")
+        .to_path_buf();
+    let state_dir = state_directory(&context);
+    fs::create_dir_all(&state_dir).expect("pre-existing state directory");
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o555))
+        .expect("read-only state directory");
+
+    let result = install_at(&context, &executable);
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o755))
+        .expect("restore permissions");
+
+    assert!(
+        result.is_err(),
+        "install should fail when state dir is read-only"
+    );
+    assert!(!yml.exists(), "rollback should remove config.yml");
+    assert!(
+        !config_dir.exists(),
+        "rollback should remove the newly created empty udiskie config directory"
+    );
+    assert!(
+        state_dir.is_dir(),
+        "rollback should preserve a pre-existing state directory"
+    );
+
+    install_at(&context, &executable).expect("retry install");
+    assert!(
+        load_state(&context).created_config_directory,
+        "subsequent install should still record that it created the udiskie config directory"
+    );
+    uninstall_at(&context).expect("uninstall");
+    assert!(
+        !config_dir.exists(),
+        "uninstall after retried first install should remove the empty udiskie config directory"
+    );
+}
+
+#[test]
+fn install_failure_preserves_preexisting_config_directory() {
+    for (existing_file, expected_contents) in [
+        (None, None),
+        (Some("notes.txt"), Some("mine\n")),
+        (Some("config.yml"), Some("program_options: {}\n")),
+    ] {
+        let fixture = fixture();
+        let context = context(fixture.path());
+        let executable = executable(fixture.path());
+        let yml = config_yml(&context);
+        let config_dir = yml
+            .parent()
+            .expect("udiskie config directory")
+            .to_path_buf();
+        fs::create_dir_all(&config_dir).expect("pre-existing udiskie directory");
+        if let (Some(name), Some(contents)) = (existing_file, expected_contents) {
+            fs::write(config_dir.join(name), contents).expect("pre-existing file");
+        }
+        let state_dir = state_directory(&context);
+        fs::create_dir_all(&state_dir).expect("pre-existing state directory");
+        fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o555))
+            .expect("read-only state directory");
+
+        let result = install_at(&context, &executable);
+        fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+
+        assert!(result.is_err(), "install should fail for {existing_file:?}");
+        assert!(
+            config_dir.is_dir(),
+            "rollback should preserve pre-existing udiskie directory for {existing_file:?}"
+        );
+        if let (Some(name), Some(contents)) = (existing_file, expected_contents) {
+            assert_eq!(
+                fs::read_to_string(config_dir.join(name)).expect("preserved file"),
+                contents,
+                "rollback should preserve {name}"
+            );
+        } else {
+            assert!(
+                !yml.exists(),
+                "rollback should remove newly written config.yml"
+            );
+        }
+    }
+}
+
+#[test]
+fn create_directories_failure_cleans_up_only_newly_created_config_directory() {
+    for config_dir_existed in [false, true] {
+        let fixture = fixture();
+        let context = context(fixture.path());
+        let executable = executable(fixture.path());
+        let config_dir = config_yml(&context)
+            .parent()
+            .expect("udiskie config directory")
+            .to_path_buf();
+        if config_dir_existed {
+            fs::create_dir_all(&config_dir).expect("pre-existing udiskie directory");
+        }
+        let state_dir = state_directory(&context);
+        let state_parent = state_dir.parent().expect("strata data directory");
+        fs::create_dir_all(state_parent).expect("strata data directory");
+        fs::set_permissions(state_parent, fs::Permissions::from_mode(0o555))
+            .expect("read-only strata data directory");
+
+        let result = install_at(&context, &executable);
+        fs::set_permissions(state_parent, fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+
+        let error = result.expect_err("install should fail when state directory cannot be created");
+        assert!(
+            error.contains(&format!("Could not create {}", state_dir.display())),
+            "failure should come from create_directories on state_directory, got: {error}"
+        );
+        assert_eq!(
+            config_dir.exists(),
+            config_dir_existed,
+            "config_dir_existed={config_dir_existed}"
+        );
+    }
+}
+
+#[test]
+fn install_failure_removes_newly_created_state_directory() {
+    let fixture = fixture();
+    let context = context(fixture.path());
+    let executable = executable(fixture.path());
+    let config_dir = config_yml(&context)
+        .parent()
+        .expect("udiskie config directory")
+        .to_path_buf();
+    let state_dir = state_directory(&context);
+    fs::create_dir_all(&config_dir).expect("pre-existing udiskie directory");
+    fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o555))
+        .expect("read-only udiskie directory");
+
+    let result = install_at(&context, &executable);
+    fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o755))
+        .expect("restore permissions");
+
+    assert!(
+        result.is_err(),
+        "install should fail when config dir is read-only"
+    );
+    assert!(
+        config_dir.is_dir(),
+        "rollback should preserve pre-existing udiskie directory"
+    );
+    assert!(
+        !state_dir.exists(),
+        "rollback should remove the newly created empty state directory"
+    );
+}
+
+#[test]
+fn install_failure_rolls_back_original_backup_snapshot() {
+    let original = "program_options:\n  file_manager: thunar\n";
+    for orphaned_backup in [None, Some("# orphaned backup\n")] {
+        let fixture = fixture();
+        let context = context(fixture.path());
+        let executable = executable(fixture.path());
+        write_yml(&context, original);
+        let yml = config_yml(&context);
+        let config_dir = yml
+            .parent()
+            .expect("udiskie config directory")
+            .to_path_buf();
+        let state_dir = state_directory(&context);
+        let backup = state_dir.join(super::YAML_BACKUP);
+        if let Some(contents) = orphaned_backup {
+            fs::create_dir_all(&state_dir).expect("pre-existing state directory");
+            fs::write(&backup, contents).expect("orphaned backup");
+        }
+        fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o555))
+            .expect("read-only udiskie directory");
+
+        let result = install_at(&context, &executable);
+        fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+
+        assert!(
+            result.is_err(),
+            "install should fail when config dir is read-only for orphaned_backup={orphaned_backup:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(&yml).expect("preserved config.yml"),
+            original
+        );
+        match orphaned_backup {
+            None => {
+                assert!(
+                    !backup.exists(),
+                    "rollback should remove newly written config.yml.bak"
+                );
+                assert!(
+                    !state_dir.exists(),
+                    "rollback should remove newly created empty state directory after deleting backup"
+                );
+            }
+            Some(contents) => {
+                assert!(
+                    state_dir.is_dir(),
+                    "rollback should preserve pre-existing state directory"
+                );
+                assert_eq!(
+                    fs::read_to_string(&backup).expect("restored orphaned backup"),
+                    contents,
+                    "rollback should restore pre-existing config.yml.bak bytes"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn json_restore_refuses_to_overwrite_a_new_configuration() {
     let fixture = fixture();
     let context = context(fixture.path());
