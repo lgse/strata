@@ -425,8 +425,12 @@ fn settings_scrollbars_mount_track_scroll_and_stay_idle_at_rest() {
             click(&mut host, "settings-action-editor-tabs-tab-2");
             assert!(is_mounted(&host, "settings-action-editor-tab-2-scrollbar"));
 
-            // Dismissing the editor leaves Settings idle with no spurious poll churn.
+            // Dismissing the editor and letting its close animation settle leaves Settings idle
+            // with no spurious poll churn.
             press(&mut host, Key::Escape, Mods::default());
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
             idle(&mut host);
             let mut tx = rune::Tx::default();
             assert!(
@@ -1625,6 +1629,114 @@ fn settings_search_query_persists_across_close_reopen_refreshes_and_clears_expli
                 "reopening Settings refreshes preserved search matches against updated keymap"
             );
             assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+        },
+    );
+}
+
+#[test]
+fn stacked_animated_dialog_closing_over_instant_settings_shields_underlying_settings_controls() {
+    hosted(
+        MODULE,
+        "stacked_animated_dialog_closing_over_instant_settings_shields_underlying_settings_controls",
+        |mut host| {
+            use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::RENAME};
+            assert!(
+                host.app().look.animations,
+                "test requires interface animations enabled"
+            );
+            host.runtime().update(|app: &mut crate::App, _| {
+                shell::saved(app).change(|s| {
+                    s.keymap.set_bindings(
+                        Map::Default,
+                        RENAME,
+                        vec![Binding::plain(DesktopKey::F12)],
+                    );
+                });
+            });
+            idle(&mut host);
+
+            let has_key = |host: &Offscreen, key: &str| {
+                host.runtime_ref()
+                    .elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(key))
+            };
+
+            click(&mut host, "header-settings");
+            assert!(host.app().settings_dialog.is_open());
+            click(&mut host, "settings-nav-keyboard");
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+            assert!(
+                !has_key(&host, strata_components::dialog::CLOSING_SHIELD_KEY)
+                    && !has_key(&host, super::STACKED_CLOSING_SHIELD_KEY),
+                "instant Settings alone must mount neither outer nor stacked closing shield"
+            );
+
+            let appearance_nav = node_bounds(&host.tree(), "settings-nav-theme")
+                .expect("Appearance nav button bounds");
+            let ax = appearance_nav[0] + appearance_nav[2] * 0.5;
+            let ay = appearance_nav[1] + appearance_nav[3] * 0.5;
+
+            click(&mut host, "settings-keymap-reset-all");
+            assert!(is_mounted(&host, "settings-keymap-reset-all-dialog"));
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                has_key(&host, super::STACKED_CLOSING_SHIELD_KEY),
+                "stacked closing shield arms while animated sub-dialog is open over Settings"
+            );
+            assert!(
+                !has_key(&host, strata_components::dialog::CLOSING_SHIELD_KEY),
+                "outer closing shield stays disarmed while instant Settings is open"
+            );
+
+            let step_click = |host: &mut Offscreen, x: f32, y: f32| {
+                host.runtime().pointer_move(x, y);
+                host.runtime().pointer_down(x, y);
+                host.runtime().pointer_up(x, y);
+                let _ = host.step_virtual(1.0 / 60.0);
+            };
+
+            // First click over Appearance nav dismisses the stacked confirmation and starts exit.
+            step_click(&mut host, ax, ay);
+            assert!(!is_mounted(&host, "settings-keymap-reset-all-dialog"));
+            assert!(host.app().settings_dialog.is_open());
+            assert_eq!(host.app().settings_dialog.page, PageId::Keyboard);
+
+            // Second click 20 ms later must be swallowed by the stacked closing shield.
+            let _ = host.step_virtual(0.02);
+            assert!(
+                has_key(&host, super::STACKED_CLOSING_SHIELD_KEY),
+                "stacked closing shield remains mounted while sub-dialog exit animation fades"
+            );
+            step_click(&mut host, ax, ay);
+            step_click(&mut host, 10.0, 10.0);
+            assert!(
+                host.app().settings_dialog.is_open(),
+                "rapid click inside or outside Settings during sub-dialog close must not dismiss Settings"
+            );
+            assert_eq!(
+                host.app().settings_dialog.page,
+                PageId::Keyboard,
+                "rapid click during sub-dialog close must not leak through to Appearance nav"
+            );
+
+            // Once the exit animation finishes, the stacked shield unmounts and Appearance works.
+            for _ in 0..30 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                !has_key(&host, super::STACKED_CLOSING_SHIELD_KEY),
+                "stacked closing shield must unmount once sub-dialog exit settles"
+            );
+            step_click(&mut host, ax, ay);
+            idle(&mut host);
+            assert_eq!(
+                host.app().settings_dialog.page,
+                PageId::Appearance,
+                "Appearance nav must respond once stacked sub-dialog close animation finishes"
+            );
         },
     );
 }

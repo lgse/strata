@@ -1529,6 +1529,22 @@ fn dnd_hit_testing_succeeds_at_rest_and_while_motion_layer_is_playing() {
                 "c23-motion is mounted while animation plays"
             );
 
+            // Wait for the delete confirmation dialog's close fade (~300 ms) to finish while the
+            // 560 ms dissolve remains actively playing on `c23-motion`.
+            for _ in 0..17 {
+                host.runtime().frame(1.0 / 60.0);
+            }
+            assert!(
+                host.app().motion.is_dissolving(),
+                "dissolve animation is still active after dialog close finishes"
+            );
+            assert!(
+                host.elements().iter().any(|el| {
+                    !el.exiting && el.key.as_deref() == Some(strata_components::motion::LAYER)
+                }),
+                "c23-motion is still mounted while dissolve plays"
+            );
+
             // Restore the local operation provider so the DnD move executes on disk while the
             // dissolve remains active on `c23-motion`.
             host.app()
@@ -1687,6 +1703,115 @@ fn content_drop_hover_accepts_image_with_non_file_or_credentialed_uris_and_refus
                     "{label}"
                 );
             }
+        },
+    );
+}
+
+#[test]
+fn animated_dialog_closing_shield_does_not_block_dnd_at_startup_or_after_close() {
+    hosted(
+        MODULE,
+        "animated_dialog_closing_shield_does_not_block_dnd_at_startup_or_after_close",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            std::fs::write(root.join("second.txt"), "second\n").expect("second.txt");
+            open_listed(&mut host, root);
+            assert!(
+                host.app().look.animations,
+                "test requires interface animations enabled"
+            );
+
+            let has_shield = |host: &Offscreen| {
+                host.runtime_ref().elements().iter().any(|el| {
+                    el.key.as_deref() == Some(strata_components::dialog::CLOSING_SHIELD_KEY)
+                })
+            };
+            assert!(
+                !has_shield(&host),
+                "no closing shield may mount at startup before any dialog opens"
+            );
+
+            // At startup with animations enabled, dragging a file into a folder succeeds.
+            let from = label_centre(&mut host, "todo.txt");
+            let dest = label_centre(&mut host, "archive");
+            drag_steps(&mut host, from, dest, true);
+            wait_path(&mut host, &root.join("archive/todo.txt"), true);
+            wait_path(&mut host, &root.join("todo.txt"), false);
+
+            let dest = label_centre(&mut host, "documents");
+            let pick_top = |host: &mut Offscreen, at: (f32, f32)| -> Option<String> {
+                let picked_path = std::rc::Rc::new(std::cell::RefCell::new(None));
+                let out = std::rc::Rc::clone(&picked_path);
+                host.runtime().update(move |_, tx| {
+                    tx.elements_at_with(
+                        at.0,
+                        at.1,
+                        rune::Pick::new().transparent(true),
+                        move |_: &mut crate::App, picked: Vec<rune::Picked>, _| {
+                            *out.borrow_mut() = strata_platform::dnd::top_target(&picked)
+                                .map(|p| p.path().to_owned());
+                        },
+                    );
+                });
+                let _ = host.step_virtual(1.0 / 60.0);
+                picked_path.borrow().clone()
+            };
+
+            // While an animated modal dialog is open, its backdrop/layer blocks drops underneath.
+            host.runtime().update(|app, _| {
+                error_dialog::show(app, DialogError::new("Failed", "Disk full"));
+            });
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                has_shield(&host),
+                "closing shield arms behind open animated dialog"
+            );
+            let while_open = pick_top(&mut host, dest);
+            assert!(
+                while_open
+                    .as_deref()
+                    .is_some_and(|p| p.contains("error-layer") || p.contains("dialog-backdrop")),
+                "open modal must still block drop targets underneath, got {while_open:?}"
+            );
+
+            // Dismiss the modal and verify mid-close that `pass_through` keeps the mounted
+            // closing shield transparent to DnD `top_target` hit-testing.
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            let _ = host.step_virtual(0.02);
+            assert!(
+                has_shield(&host),
+                "closing shield remains mounted during exit fade"
+            );
+            let while_closing = pick_top(&mut host, dest);
+            assert!(
+                while_closing
+                    .as_deref()
+                    .is_none_or(|p| { !p.contains(strata_components::dialog::CLOSING_SHIELD_KEY) }),
+                "mounted closing shield must be marked DnD pass_through, got {while_closing:?}"
+            );
+
+            // Once the exit animation finishes, the shield unmounts cleanly and DnD succeeds again.
+            for _ in 0..30 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                !has_shield(&host),
+                "closing shield must unmount once exit animation settles"
+            );
+            let from = label_centre(&mut host, "second.txt");
+            let dest = label_centre(&mut host, "documents");
+            drag_steps(&mut host, from, dest, true);
+            wait_path(&mut host, &root.join("documents/second.txt"), true);
+            wait_path(&mut host, &root.join("second.txt"), false);
         },
     );
 }

@@ -744,3 +744,123 @@ fn confirmation_list_container_scales_corner_roundness_and_applies_to_tenxer_tra
         },
     );
 }
+
+fn has_closing_shield(host: &Offscreen) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|el| el.key.as_deref() == Some(strata_components::dialog::CLOSING_SHIELD_KEY))
+}
+
+#[test]
+fn repeated_backdrop_clicks_during_delete_dialog_close_animation_do_not_navigate_sidebar() {
+    hosted(
+        MODULE,
+        "repeated_backdrop_clicks_during_delete_dialog_close_animation_do_not_navigate_sidebar",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join("todo.txt"), "todo\n").expect("todo.txt");
+            let fixture = Location::local(folder.path());
+            open_folder(&mut host, folder.path(), 1);
+            set_viewport(&mut host, (1200.0, 760.0));
+            assert!(
+                host.app().look.animations,
+                "test requires interface animations enabled"
+            );
+            assert!(
+                !has_closing_shield(&host),
+                "no closing shield may mount at startup before a dialog opens"
+            );
+
+            let home_row = find_el(&host.runtime_ref().elements(), "sidebar-place-home");
+            let hx = home_row.rect[0] + home_row.rect[2] * 0.5;
+            let hy = home_row.rect[1] + home_row.rect[3] * 0.5;
+
+            open_permanent_delete_all(&mut host);
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                has_closing_shield(&host),
+                "closing shield arms while animated delete dialog is open"
+            );
+
+            let click = |host: &mut Offscreen, x: f32, y: f32| {
+                host.runtime().pointer_move(x, y);
+                host.runtime().pointer_down(x, y);
+                host.runtime().pointer_up(x, y);
+                let _ = host.step_virtual(1.0 / 60.0);
+            };
+
+            // First click over Sidebar Home dismisses the dialog and starts the exit fade.
+            click(&mut host, hx, hy);
+            assert!(
+                !host.app().trash.open,
+                "first backdrop click dismisses dialog"
+            );
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&fixture),
+                "dismissing backdrop click must not navigate away"
+            );
+
+            // Second click 20 ms later during the exit animation must be swallowed by the shield.
+            let _ = host.step_virtual(0.02);
+            assert!(
+                has_closing_shield(&host),
+                "closing shield remains mounted while exit animation fades"
+            );
+            click(&mut host, hx, hy);
+            while host.turn() {}
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&fixture),
+                "backdrop click during close animation must not leak to Sidebar Home"
+            );
+
+            // Once the exit animation finishes with no further input, the shield unmounts and
+            // clicking Home navigates.
+            for _ in 0..30 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
+            assert!(
+                !has_closing_shield(&host),
+                "closing shield must unmount once the exit transition settles"
+            );
+            click(&mut host, hx, hy);
+            let left_fixture = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() != Some(&fixture)
+            });
+            assert!(
+                left_fixture,
+                "Sidebar Home must respond once the dialog close animation finishes"
+            );
+
+            // Under system reduced motion, opening and dismissing the dialog mounts no shield
+            // and a follow-up click 20 ms later navigates immediately.
+            open_folder(&mut host, folder.path(), 1);
+            host.runtime().set_system_reduced_motion(true);
+            let _ = host.step_virtual(1.0 / 60.0);
+            open_permanent_delete_all_generation(&mut host, 2);
+            assert!(
+                !has_closing_shield(&host),
+                "system reduced motion must not mount a dialog closing shield"
+            );
+            click(&mut host, hx, hy);
+            assert!(!host.app().trash.open);
+            assert!(
+                !has_closing_shield(&host),
+                "system reduced motion keeps no closing shield after dismiss"
+            );
+            let _ = host.step_virtual(0.02);
+            click(&mut host, hx, hy);
+            let left_under_reduced = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() != Some(&fixture)
+            });
+            assert!(
+                left_under_reduced,
+                "under system reduced motion, second click 20 ms after dismiss reaches Sidebar Home immediately"
+            );
+        },
+    );
+}

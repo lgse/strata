@@ -145,6 +145,8 @@ pub(crate) struct Window {
     grab: grab::Grab,
     /// In-flight background activities shown in the header bar ([`activity`]).
     activity: activity::ActivityState,
+    /// Closing shield lifecycle for animated top-level dialogs built in `Slot::Dialogs`.
+    dialog_shield: strata_components::dialog::ClosingShield,
     size: (f32, f32),
 }
 
@@ -862,6 +864,7 @@ impl Window {
             recent_removal: RecentRemovalState::new(),
             grab: grab::Grab::default(),
             activity: activity::ActivityState::default(),
+            dialog_shield: strata_components::dialog::ClosingShield::default(),
             size: (0.0, 0.0),
         };
         (first.built, window, look)
@@ -1077,6 +1080,7 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     if !app.window.events.is_empty() {
         ran |= settle(app, tx);
     }
+    ran |= app.window.dialog_shield.poll::<App>(clock, tx);
     ran |= sync_listing_focus(app, tx);
     grab::follow(app);
     sync_freshness_hold(app);
