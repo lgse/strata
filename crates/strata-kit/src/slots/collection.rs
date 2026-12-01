@@ -16,6 +16,8 @@ pub struct Collection {
     pub peek_fill: Option<Color>,
     pub active_path_fill: Option<Color>,
     pub active_parent_fill: Option<Color>,
+    pub active_path_unfocused_fill: Option<Color>,
+    pub active_path_pulse_fill: Option<Color>,
 }
 
 pub fn row_inset(look: &Look) -> f32 {
@@ -62,6 +64,31 @@ pub fn active_parent_fill(look: &Look) -> Color {
     })
 }
 
+/// Fill for an older open-path ancestor row that is also selected in an unfocused column
+/// without an open context menu: `collection.active_path_unfocused.fill`, else the accent at 17 %.
+pub fn active_path_unfocused_fill(look: &Look) -> Color {
+    look.slots
+        .collection
+        .active_path_unfocused_fill
+        .unwrap_or_else(|| {
+            let accent = look.kit.c.bg_accent;
+            look.kit.alpha(accent, accent.a * 0.17)
+        })
+}
+
+/// Peak pulse overlay painted over [`active_parent_fill`] during the 420 ms parent-folder pulse:
+/// `collection.active_path_pulse.fill`, else accent at 1/3 alpha so Porter-Duff src-over 28 %
+/// reaches 52 % at 0 %.
+pub fn active_path_pulse_fill(look: &Look) -> Color {
+    look.slots
+        .collection
+        .active_path_pulse_fill
+        .unwrap_or_else(|| {
+            let accent = look.kit.c.bg_accent;
+            look.kit.alpha(accent, accent.a * (0.24 / 0.72))
+        })
+}
+
 pub const TOKENS: &[Token] = &[
     Token::length("collection.row.inset", row_inset, |l, v| {
         l.slots.collection.row_inset = Some(v)
@@ -92,5 +119,15 @@ pub const TOKENS: &[Token] = &[
         "collection.active_parent.fill",
         active_parent_fill,
         |l, v| l.slots.collection.active_parent_fill = Some(v),
+    ),
+    Token::color(
+        "collection.active_path_unfocused.fill",
+        active_path_unfocused_fill,
+        |l, v| l.slots.collection.active_path_unfocused_fill = Some(v),
+    ),
+    Token::color(
+        "collection.active_path_pulse.fill",
+        active_path_pulse_fill,
+        |l, v| l.slots.collection.active_path_pulse_fill = Some(v),
     ),
 ];

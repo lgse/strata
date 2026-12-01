@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-21
 title: "Columns view omits 420 ms parent-folder pulse on empty-space click and 17% unfocused-selected open-path fill nuance"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -52,3 +52,9 @@ Columns view in `strata-next` omits two visual-feedback nuances from `main`: (1)
 - Add a 420 ms parent-row pulse state to `ColumnsState` triggered on empty-space click when `depth > 0` (no-op when `!look.animations`), driving a brief highlight transition on the parent folder row in column `depth - 1`.
 - Add the unfocused-selected older open-path fill token and hover gating in `strata-components/src/collection/element/row.rs:481-497`, verifying contrast across light, dark, and high-contrast themes.
 - Add unit/offscreen tests in `crates/strata-components/src/columns/` verifying pulse start/expiry and reduced-motion bypass.
+
+## Resolution
+
+- Added a 420 ms parent-folder pulse state to `ColumnsState` triggered on empty-space click in columns at `depth > 0`, gated on `look.animations && !cx.is_reduced_motion()`, rendered as an eased-out `Sequence` overlay (`collection.active_path_pulse.fill` over `collection.active_parent.fill` matching `main`'s 52% -> 38% -> 28% keyframes), expiring cleanly with zero lingering wakeups and clearing on column truncation/reset or mid-pulse motion disable while invalidating only the pulsing parent row's memo.
+- Added `collection.active_path_unfocused.fill` (17% accent) in `strata-kit` and wired `row_fill()` / `row_hover_enabled()` / `hover_fill()` in `crates/strata-components/src/collection/element/row.rs` with `CollectionState::set_context_selection` synced from open context menus so selected older open-path rows in unfocused columns paint the 17% fill and drop it under pointer hover unless in keyboard navigation or held by an open context menu.
+- Added behavioral tests in `crates/strata-components/src/columns/tests/drawn.rs`, `crates/strata-components/src/collection/element/tests.rs`, and `crates/strata-kit/src/slots/tests.rs`.

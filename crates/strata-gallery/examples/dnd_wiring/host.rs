@@ -1372,7 +1372,7 @@ impl Win {
         let wiring = self.wiring.clone();
         match &self.tab(tab).pane {
             Pane::Columns { key, .. } => {
-                let strip = Win::columns_view(tab, &wiring).build(self);
+                let strip = Win::columns_view(tab, &wiring).build(self, cx);
                 let host = col()
                     .key(format!("{key}-host"))
                     .w_full()

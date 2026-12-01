@@ -43,6 +43,7 @@ pub struct CollectionState {
     pub(super) keyboard: bool,
     pub(super) active: bool,
     pub(super) focused: bool,
+    pub(super) context_selection: bool,
     pub(super) layout: u64,
     pub(super) pending: Option<Position>,
     pub(super) pending_offset: f32,
@@ -86,6 +87,7 @@ impl Default for CollectionState {
             keyboard: false,
             active: true,
             focused: false,
+            context_selection: false,
             layout: 0,
             pending: None,
             pending_offset: 0.0,
@@ -201,6 +203,11 @@ impl CollectionState {
         self.focused
     }
 
+    /// Whether an open context menu currently holds this collection's selection active.
+    pub fn context_selection(&self) -> bool {
+        self.context_selection
+    }
+
     /// Whether the collection draws the keyboard cursor outline.
     pub fn cursor_shown(&self) -> bool {
         self.keyboard && self.active && self.focused
@@ -267,6 +274,11 @@ impl CollectionState {
     /// Records whether this collection (or its keyboard host) currently owns keyboard focus.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
+    }
+
+    /// Records whether an open context menu holds this collection's selection active.
+    pub fn set_context_selection(&mut self, context_selection: bool) {
+        self.context_selection = context_selection;
     }
 
     /// Holds rest reports (`Collection::rest`) until the pointer next arrives on a row.

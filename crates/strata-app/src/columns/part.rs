@@ -40,7 +40,7 @@ impl Part for Columns {
             app.columns.rebuilding.set(false);
             app.columns.scale.set(scale);
             app.columns.thumbs.set_scale(scale);
-            let built = view(app).build(app);
+            let built = view(app).build(app, frame.cx);
             let host = rune::col()
                 .key("columns-host")
                 .w_full()

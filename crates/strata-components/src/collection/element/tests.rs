@@ -3657,3 +3657,196 @@ fn a11y_click_on_an_option_selects_it_and_focuses_the_collection() {
         .collect();
     assert_eq!(focused, [SCOPE]);
 }
+
+#[test]
+fn unfocused_selected_open_path_row_uses_17_percent_fill_and_drops_on_hover() {
+    use strata_kit::slots::collection::{
+        active_parent_fill, active_path_fill, active_path_unfocused_fill,
+    };
+
+    struct OpenPathHost {
+        src: FastSource,
+        coll: CollectionState,
+        look: Look,
+        built: Rc<Cell<usize>>,
+    }
+
+    fn view(s: &OpenPathHost, _: &mut Cx<OpenPathHost>) -> El {
+        let built = s.built.clone();
+        let c = Collection::new(
+            SCOPE,
+            |s: &OpenPathHost| (&s.src, &s.coll),
+            |s: &mut OpenPathHost| (&s.src, &mut s.coll),
+            |s: &OpenPathHost| &s.look,
+            |_: &OpenPathHost| 1,
+        )
+        .marks(|_: &OpenPathHost, entry| {
+            let mut m = RowMarks::default();
+            if entry == id(0) {
+                m.active_path = true;
+            } else if entry == id(1) {
+                m.active_path = true;
+                m.active_parent = true;
+            }
+            m
+        })
+        .label(Slot::pure(move |_: &OpenPathHost, rcx| {
+            built.set(built.get() + 1);
+            rune::text(rcx.entry.name.to_owned())
+        }));
+        col().size(W, H).child(c.build(s))
+    }
+
+    fn row_fill_of(rt: &Runtime<OpenPathHost>, key: &str) -> Option<rune::Color> {
+        let row_path = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))?
+            .path;
+        let prefix = format!("{row_path}/");
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&prefix) && e.fill != rune::Color::TRANSPARENT)
+            .map(|e| e.fill)
+    }
+
+    fn painted_fill_alpha(rt: &Runtime<OpenPathHost>, row_rect: [f32; 4]) -> Option<f32> {
+        let [rx, ry, rw, rh] = row_rect;
+        rt.instances
+            .iter()
+            .find(|inst| {
+                inst.params[1] == rune::render::KIND_RECT
+                    && inst.fill[3] > 0.0
+                    && inst.rect[0] >= rx - 1.0
+                    && inst.rect[1] >= ry - 1.0
+                    && inst.rect[0] + inst.rect[2] <= rx + rw + 1.0
+                    && inst.rect[1] + inst.rect[3] <= ry + rh + 1.0
+            })
+            .map(|inst| inst.fill[3])
+    }
+
+    let looks = [
+        ("dark", Look::fallback(true)),
+        ("light", Look::fallback(false)),
+        (
+            "bundled-dark",
+            strata_kit::theme::bundled_theme("tokyo-night")
+                .expect("tokyo-night")
+                .look(),
+        ),
+        (
+            "bundled-light",
+            strata_kit::theme::bundled_theme("atelier-cave-light")
+                .expect("atelier-cave-light")
+                .look(),
+        ),
+    ];
+
+    for (label, look) in looks {
+        let mut state = OpenPathHost {
+            src: FastSource::new(6),
+            coll: CollectionState::new(),
+            look,
+            built: Rc::new(Cell::new(0)),
+        };
+        state.coll.set_focused(false);
+        let mut rt = Runtime::new(state, view, (W, H), Env::new(false, 1.0));
+        rt.set_system_reduced_motion(false);
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let generic = active_path_fill(&rt.state.look);
+        let parent = active_parent_fill(&rt.state.look);
+        let unfocused = active_path_unfocused_fill(&rt.state.look);
+        assert!(
+            unfocused.a < generic.a && generic.a < parent.a,
+            "{label}: expected 17% < 24% < 28% alphas ({}, {}, {})",
+            unfocused.a,
+            generic.a,
+            parent.a
+        );
+
+        // Unselected older open-path row keeps 24% active_path_fill; active parent keeps 28%.
+        assert_eq!(row_fill_of(&rt, "row-0"), Some(generic), "{label}");
+        assert_eq!(row_fill_of(&rt, "row-1"), Some(parent), "{label}");
+
+        // Selecting row 0 while unfocused switches it to 17% active_path_unfocused_fill.
+        rt.update(|s, _| {
+            s.coll.selection.select_only(&s.src, 0);
+            s.coll.note_selection(&s.src);
+        });
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            row_fill_of(&rt, "row-0"),
+            Some(unfocused),
+            "{label}: unfocused-selected older open-path row gets 17% fill"
+        );
+
+        // Hovering row 0 drops the 17% fill in favor of the theme hover fill.
+        let r0 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("row-0"))
+            .expect("row-0")
+            .rect;
+        rt.pointer_move(r0[0] + r0[2] * 0.5, r0[1] + r0[3] * 0.5);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let hover_alpha = painted_fill_alpha(&rt, r0).expect("painted hover fill");
+        assert!(
+            (hover_alpha - rt.state.look.kit.c.hover.a).abs() < 1e-3,
+            "{label}: pointer hover drops 17% fill to hover alpha {} (got {hover_alpha})",
+            rt.state.look.kit.c.hover.a
+        );
+
+        // Keyboard navigation suppresses hover so the 17% fill stays steady under the pointer.
+        rt.update(|s, _| s.coll.keyboard_moved());
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let kbd_alpha = painted_fill_alpha(&rt, r0).expect("painted kbd fill");
+        assert!(
+            (kbd_alpha - unfocused.a).abs() < 1e-3,
+            "{label}: keyboard navigation preserves 17% fill alpha {} (got {kbd_alpha})",
+            unfocused.a
+        );
+
+        // Context-menu selection restores generic 24% fill without hover-drop, rebuilding only row-0.
+        let before = rt.state.built.get();
+        rt.update(|s, _| s.coll.set_context_selection(true));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.built.get() - before,
+            1,
+            "{label}: only the affected older open-path row should invalidate on context_selection toggle"
+        );
+        rt.pointer_move(r0[0] + r0[2] * 0.5 + 2.0, r0[1] + r0[3] * 0.5);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let menu_alpha = painted_fill_alpha(&rt, r0).expect("painted menu fill");
+        assert!(
+            (menu_alpha - generic.a).abs() < 1e-3,
+            "{label}: context-menu selection keeps 24% fill alpha {} without hover drop (got {menu_alpha})",
+            generic.a
+        );
+
+        // Focused collection also keeps generic 24% fill without hover-drop.
+        rt.update(|s, _| {
+            s.coll.set_context_selection(false);
+            s.coll.set_focused(true);
+        });
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let focused_alpha = painted_fill_alpha(&rt, r0).expect("painted focused fill");
+        assert!(
+            (focused_alpha - generic.a).abs() < 1e-3,
+            "{label}: focused collection keeps 24% fill alpha {} without hover drop (got {focused_alpha})",
+            generic.a
+        );
+    }
+}

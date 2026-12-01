@@ -177,7 +177,24 @@ pub struct ColumnsState {
     pub(super) header_peek: Option<HeaderPeek>,
     /// Whether a single-click folder press is armed and has not ended yet.
     pub(super) folder_press: bool,
+    /// Whether motion is currently enabled (`look.animations && !cx.is_reduced_motion()`).
+    pub(super) motion: std::cell::Cell<bool>,
+    /// Active 420 ms parent-folder pulse triggered by clicking empty space in a child column.
+    pub(super) parent_pulse: std::cell::Cell<Option<ParentPulse>>,
+    pulse_gen: u64,
 }
+
+/// Active 420 ms pulse on column `serial`'s open parent row `entry`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ParentPulse {
+    pub(super) serial: u64,
+    pub(super) entry: EntryId,
+    pub(super) generation: u64,
+    pub(super) since: f64,
+}
+
+/// Duration of the parent-folder pulse on empty-space click (Strata's 420 ms `active-path-pulse`).
+pub(super) const PARENT_PULSE_SECS: f64 = 0.42;
 
 /// A recent reveal of the active column ([`ColumnsState::tick_reveal`]).
 #[derive(Clone, Copy, Debug)]
@@ -255,6 +272,9 @@ impl ColumnsState {
             peek_seq: None,
             header_peek: None,
             folder_press: false,
+            motion: std::cell::Cell::new(true),
+            parent_pulse: std::cell::Cell::new(None),
+            pulse_gen: 0,
         }
     }
 
@@ -538,6 +558,13 @@ impl ColumnsState {
         if self.opened.is_some_and(|(d, _)| d + 1 >= len) {
             self.opened = None;
         }
+        if self
+            .parent_pulse
+            .get()
+            .is_some_and(|p| self.depth_of(p.serial).is_none_or(|d| d + 1 >= len))
+        {
+            self.parent_pulse.set(None);
+        }
     }
 
     /// Replaces every column with fresh ones for `sources` (another location, a rebuilt strip, a switch back to Columns).
@@ -647,6 +674,19 @@ impl ColumnsState {
             c.collection.set_focused(focused);
         }
         self.spare.set_focused(focused);
+    }
+
+    /// Marks column `depth` as holding an open context menu's selection (`None` clears all).
+    pub fn set_context_selection(&mut self, depth: Option<usize>) -> bool {
+        let mut changed = false;
+        for (i, c) in self.columns.iter_mut().enumerate() {
+            let on = depth == Some(i);
+            if c.collection.context_selection() != on {
+                c.collection.set_context_selection(on);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Makes column `depth` the one that holds the keyboard cursor, and reveals it.
@@ -1010,12 +1050,83 @@ impl ColumnsState {
         self.drag.over(at)
     }
 
+    /// Starts a 420 ms pulse on the parent folder row in column `child_depth - 1`.
+    pub(super) fn pulse_parent(
+        &mut self,
+        child_depth: usize,
+        sources: &dyn ColumnSources,
+        look: &Look,
+        tx: &mut Tx,
+    ) {
+        if child_depth == 0 || !look.animations || !self.motion.get() {
+            return;
+        }
+        let parent_depth = child_depth - 1;
+        let Some(parent) = self.columns.get(parent_depth) else {
+            return;
+        };
+        if parent_depth >= sources.len() {
+            return;
+        }
+        let Some(entry) = sources.open_child(parent_depth) else {
+            return;
+        };
+        self.pulse_gen += 1;
+        let since = tx.clock();
+        self.parent_pulse.set(Some(ParentPulse {
+            serial: parent.serial,
+            entry,
+            generation: self.pulse_gen,
+            since,
+        }));
+        tx.wake_at(since + PARENT_PULSE_SECS);
+    }
+
+    /// Expires or clears the active parent-folder pulse when its 420 ms window ends,
+    /// animations are disabled, or the pulsing parent row is no longer active.
+    pub(super) fn tick_pulse(
+        &mut self,
+        now: f64,
+        sources: &dyn ColumnSources,
+        look: &Look,
+        tx: &mut Tx,
+    ) -> bool {
+        let Some(pulse) = self.parent_pulse.get() else {
+            return false;
+        };
+        let valid = look.animations
+            && self.motion.get()
+            && self.depth_of(pulse.serial).is_some_and(|d| {
+                d + 1 < self.columns.len()
+                    && d + 1 == self.active
+                    && d < sources.len()
+                    && sources.open_child(d) == Some(pulse.entry)
+            });
+        if !valid || pulse.since + PARENT_PULSE_SECS - now <= 1e-9 {
+            self.parent_pulse.set(None);
+            return true;
+        }
+        tx.wake_at(pulse.since + PARENT_PULSE_SECS);
+        false
+    }
+
+    pub(super) fn parent_pulse_generation(&self, serial: u64, entry: EntryId, look: &Look) -> u64 {
+        if !look.animations || !self.motion.get() {
+            return 0;
+        }
+        self.parent_pulse
+            .get()
+            .filter(|p| p.serial == serial && p.entry == entry)
+            .map_or(0, |p| p.generation)
+    }
+
     /// Ends a column-edge resize, a held drag or a scroll-bar drag.
     pub fn reset(&mut self) {
         self.resize = None;
         self.edge_hover = None;
         self.edge_lit = None;
         self.folder_press = false;
+        self.parent_pulse.set(None);
         self.drag.reset();
         self.strip_bar.release();
         for c in &mut self.columns {
