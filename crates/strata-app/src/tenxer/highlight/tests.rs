@@ -158,8 +158,11 @@ fn filter_marks_its_results(mode: &'static str, name: &str) {
             let app = host.app();
             app.columns.shows_hits(0) || app.filter.pane.shows()
         };
+        let alpha = shell::id_of(host.app(), &Location::local(root.path().join("alpha.txt")));
         assert!(
-            host.run_until(PATIENCE, |h| shows(h)),
+            host.run_until(PATIENCE, |h| {
+                shows(h) && crate::filter::entry(h.app(), alpha).is_some()
+            }),
             "the filter's results show"
         );
         while host.turn() {}

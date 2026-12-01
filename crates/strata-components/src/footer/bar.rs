@@ -187,7 +187,9 @@ impl<S: 'static> Footer<S> {
             .border_sides(
                 [1.0, 0.0, 0.0, 0.0],
                 look.transparency.frosted_border(k.c.border_base),
-            );
+            )
+            // Snap sibling layout changes so appearing or disappearing pills never overlap text.
+            .instant_changes();
         if let Some(prompt) = self.prompt {
             return Some(base.child(prompt));
         }

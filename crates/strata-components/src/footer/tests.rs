@@ -620,4 +620,80 @@ mod bar_layout {
             "1200x760 default text: expected wide spacer between left and right groups, got shortcuts={shortcuts:?} clipboard={clipboard:?}"
         );
     }
+
+    fn drawn_rect_of(rt: &Runtime<BarScene>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect)
+    }
+
+    #[test]
+    fn toggling_tenxer_pill_with_animations_never_overlaps_footer_count() {
+        let mut scene = BarScene::full_tenxer(13, RangeKind::Select);
+        scene.look.animations = true;
+        scene.tenxer = false;
+        scene.range = None;
+        scene.chord = ChordState::new();
+        scene.count = Some(Count {
+            text: "alpha_folder — Nov 14, 2023".into(),
+            description: "1 of 5 items selected".into(),
+        });
+
+        let mut rt = mount(scene, (1200.0, 760.0));
+        rt.set_system_reduced_motion(false);
+        assert!(rt.state.look.animations);
+        let initial_count = drawn_rect_of(&rt, "footer-count").expect("initial footer-count");
+
+        // Toggle 10xer mode ON in an animated commit and inspect drawn rects across the full
+        // transition window (~650 ms at 60 fps).
+        rt.update(|s, tx| {
+            s.tenxer = true;
+            tx.animated();
+        });
+        for step in 0..40 {
+            rt.frame(if step == 0 { 0.0 } else { 1.0 / 60.0 });
+            let clip = drawn_rect_of(&rt, "footer-clipboard").expect("footer-clipboard mounted");
+            let count = drawn_rect_of(&rt, "footer-count").expect("footer-count mounted");
+            let tenxer = drawn_rect_of(&rt, "footer-tenxer").expect("footer-tenxer mounted");
+            assert!(
+                count[0] < initial_count[0],
+                "enable frame {step}: footer-count {count:?} should shift left from {initial_count:?}"
+            );
+            assert!(
+                clip[0] + clip[2] <= count[0],
+                "enable frame {step}: footer-clipboard {clip:?} overlaps footer-count {count:?}"
+            );
+            assert!(
+                count[0] + count[2] <= tenxer[0],
+                "enable frame {step}: footer-count {count:?} overlaps footer-tenxer {tenxer:?}"
+            );
+        }
+
+        // Toggle 10xer mode OFF in an animated commit: count must never cross over a lingering
+        // exiting 10X pill or collide with sibling right-aligned badges.
+        rt.update(|s, tx| {
+            s.tenxer = false;
+            tx.animated();
+        });
+        for step in 0..40 {
+            rt.frame(if step == 0 { 0.0 } else { 1.0 / 60.0 });
+            let clip = drawn_rect_of(&rt, "footer-clipboard").expect("footer-clipboard mounted");
+            let count = drawn_rect_of(&rt, "footer-count").expect("footer-count mounted");
+            assert!(
+                (count[0] - initial_count[0]).abs() <= 0.5,
+                "disable frame {step}: footer-count {count:?} should return to {initial_count:?}"
+            );
+            assert!(
+                clip[0] + clip[2] <= count[0],
+                "disable frame {step}: footer-clipboard {clip:?} overlaps footer-count {count:?}"
+            );
+            if let Some(tenxer) = drawn_rect_of(&rt, "footer-tenxer") {
+                assert!(
+                    count[0] + count[2] <= tenxer[0],
+                    "disable frame {step}: footer-count {count:?} overlaps exiting footer-tenxer {tenxer:?}"
+                );
+            }
+        }
+    }
 }
