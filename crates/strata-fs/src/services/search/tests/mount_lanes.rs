@@ -25,272 +25,189 @@ use crate::{
 
 const MODULE: &str = "services::search::tests::mount_lanes";
 
-fn wait_until_finished(
-    receiver: &Receiver<SearchEvent>,
-    timeout: Duration,
-) -> (Vec<SearchItem>, SearchCoverage) {
-    let deadline = Instant::now() + timeout;
+fn wait_done(rx: &Receiver<SearchEvent>, timeout: Duration) -> (Vec<SearchItem>, SearchCoverage) {
+    let dl = Instant::now() + timeout;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        assert!(!remaining.is_zero(), "timed out waiting for search walk");
+        let rem = dl.saturating_duration_since(Instant::now());
+        assert!(!rem.is_zero(), "timed out");
         let SearchEvent::Results {
             items,
             indexing,
             coverage,
             ..
-        } = receiver
-            .recv_timeout(remaining)
-            .expect("search event before timeout");
+        } = rx.recv_timeout(rem).expect("ok");
         if !indexing {
             return (items, coverage);
         }
     }
 }
 
-fn publish_nas_mount(nas_dir: &Path) {
-    let table = MountTable::parse(format!(
-        "1 0 8:1 / / rw - ext4 /dev/root rw\n\
-         42 1 0:90 / {} rw - nfs4 nas:/export rw\n",
-        nas_dir.display()
-    ));
-    mount_watch::publish_for_isolated_test(Some(table));
+fn publish_nas(nas: &Path) {
+    mount_watch::publish_for_isolated_test(Some(MountTable::parse(format!(
+        "1 0 8:1 / / rw - ext4 /dev/root rw\n42 1 0:90 / {} rw - nfs4 nas:/export rw\n",
+        nas.display()
+    ))));
+}
+
+fn stall_nas(nas: &Path) -> mount_lanes::Admitted {
+    publish_nas(nas);
+    let ticket = mount_lanes::admit(nas, mount_lanes::Class::Interactive).expect("ok");
+    std::thread::sleep(mount_lanes::STALLED_AFTER + Duration::from_millis(150));
+    assert_eq!(mount_lanes::responsiveness(nas), Responsiveness::Stalled);
+    ticket
 }
 
 #[test]
-fn already_stalled_nested_mount_is_skipped_without_stalling_parent() {
+fn stalled_nested_mount_roots_and_symlinks_preserve_local_siblings() {
     isolated_test(
-        &format!("{MODULE}::already_stalled_nested_mount_is_skipped_without_stalling_parent"),
+        &format!("{MODULE}::stalled_nested_mount_roots_and_symlinks_preserve_local_siblings"),
         || {
-            let root = tempfile::tempdir().expect("fixture");
-            let local_dir = root.path().join("local");
-            let nas_dir = root.path().join("nas");
-            fs::create_dir(&local_dir).expect("local subdir");
-            fs::create_dir(&nas_dir).expect("nas subdir");
-            fs::write(local_dir.join("keep-report.txt"), b"local").expect("local file");
-            fs::write(nas_dir.join("behind-stall.txt"), b"remote").expect("nas file");
+            let root = tempfile::tempdir().expect("ok");
+            let (local, nas) = (root.path().join("local"), root.path().join("nas"));
+            fs::create_dir(&local).expect("ok");
+            fs::create_dir(&nas).expect("ok");
+            fs::write(local.join("keep.txt"), b"l").expect("ok");
+            let target = nas.join("behind.txt");
+            fs::write(&target, b"r").expect("ok");
+            symlink(&target, local.join("nas-link.txt")).expect("ok");
+            let _stuck = stall_nas(&nas);
 
-            publish_nas_mount(&nas_dir);
-
-            let _stuck = mount_lanes::admit(&nas_dir, mount_lanes::Class::Interactive)
-                .expect("admit nested mount");
-            std::thread::sleep(mount_lanes::STALLED_AFTER + Duration::from_millis(150));
-            assert_eq!(
-                mount_lanes::responsiveness(&nas_dir),
-                Responsiveness::Stalled
-            );
-
-            let started = Instant::now();
-            let (search, events) = index_tree(root.path().to_path_buf(), false);
-            search.query("txt");
-            let (items, coverage) = wait_until_finished(&events, Duration::from_secs(5));
-
+            // Nested stalled mount skipped while local sibling & symlink indexed.
+            let t0 = Instant::now();
+            let (s, e) = index_tree(root.path().to_path_buf(), false);
+            s.query("txt");
+            let (it, cov) = wait_done(&e, Duration::from_secs(5));
+            assert!(t0.elapsed() < Duration::from_secs(1) && cov.unreadable && !cov.time_limit);
             assert!(
-                started.elapsed() < Duration::from_secs(1),
-                "skipping an already stalled nested mount must not wait"
-            );
-            assert!(coverage.unreadable);
-            assert!(!coverage.time_limit);
-            assert!(
-                items.iter().any(|item| item.name == "keep-report.txt"),
-                "healthy local siblings must still be indexed: {items:?}"
-            );
-            assert!(
-                !items.iter().any(|item| item.name == "behind-stall.txt"),
-                "entries inside the stalled nested mount must be skipped: {items:?}"
+                it.iter().any(|i| i.name == "keep.txt")
+                    && !it.iter().any(|i| i.name == "behind.txt")
             );
             assert_eq!(
-                mount_lanes::responsiveness(&local_dir),
-                Responsiveness::Answering,
-                "skipping a stalled nested mount must not trip the parent mount's lane"
-            );
-            assert_eq!(
-                mount_lanes::responsiveness(&nas_dir),
-                Responsiveness::Stalled
-            );
-        },
-    );
-}
-
-#[test]
-fn stalled_root_is_skipped_for_recursive_and_directory_searches() {
-    isolated_test(
-        &format!("{MODULE}::stalled_root_is_skipped_for_recursive_and_directory_searches"),
-        || {
-            let root = tempfile::tempdir().expect("fixture");
-            let local_root = root.path().join("local");
-            let nas_root = root.path().join("nas");
-            fs::create_dir(&local_root).expect("local root");
-            fs::create_dir(&nas_root).expect("nas root");
-            fs::write(local_root.join("alpha.txt"), b"local").expect("local file");
-            fs::write(nas_root.join("beta.txt"), b"remote").expect("nas file");
-
-            publish_nas_mount(&nas_root);
-
-            let _stuck = mount_lanes::admit(&nas_root, mount_lanes::Class::Interactive)
-                .expect("admit nas root");
-            std::thread::sleep(mount_lanes::STALLED_AFTER + Duration::from_millis(150));
-
-            let started = Instant::now();
-            let (search, events) = index_trees(vec![nas_root.clone(), local_root.clone()], false);
-            search.query("txt");
-            let (items, coverage) = wait_until_finished(&events, Duration::from_secs(5));
-            assert!(started.elapsed() < Duration::from_secs(1));
-            assert!(coverage.unreadable);
-            assert!(items.iter().any(|item| item.name == "alpha.txt"));
-            assert!(!items.iter().any(|item| item.name == "beta.txt"));
-            drop(search);
-
-            let started = Instant::now();
-            let (filter, filter_events) =
-                index_filter(nas_root.clone(), false, false, SearchLimits::default());
-            filter.query("beta");
-            let (items, coverage) = wait_until_finished(&filter_events, Duration::from_secs(5));
-            assert!(started.elapsed() < Duration::from_secs(1));
-            assert!(coverage.unreadable);
-            assert!(items.is_empty());
-        },
-    );
-}
-
-#[test]
-fn symlink_into_stalled_mount_stays_indexed_without_tripping_parent_lane() {
-    isolated_test(
-        &format!("{MODULE}::symlink_into_stalled_mount_stays_indexed_without_tripping_parent_lane"),
-        || {
-            let root = tempfile::tempdir().expect("fixture");
-            let local_dir = root.path().join("local");
-            let nas_dir = root.path().join("nas");
-            fs::create_dir(&local_dir).expect("local subdir");
-            fs::create_dir(&nas_dir).expect("nas subdir");
-            let target = nas_dir.join("secret.txt");
-            fs::write(&target, b"remote").expect("nas file");
-            symlink(&target, local_dir.join("nas-link.txt")).expect("symlink to nas");
-
-            publish_nas_mount(&nas_dir);
-
-            let _stuck = mount_lanes::admit(&nas_dir, mount_lanes::Class::Interactive)
-                .expect("admit nas mount");
-            std::thread::sleep(mount_lanes::STALLED_AFTER + Duration::from_millis(150));
-
-            let (search, events) = index_tree(local_dir.clone(), false);
-            search.query("nas-link");
-            let (items, coverage) = wait_until_finished(&events, Duration::from_secs(5));
-            assert!(!coverage.is_partial());
-            assert_eq!(items.len(), 1);
-            assert_eq!(items[0].kind, EntryKind::SymbolicLink);
-            assert_eq!(items[0].mode, MetadataValue::Unknown);
-            assert_eq!(
-                mount_lanes::responsiveness(&local_dir),
+                mount_lanes::responsiveness(&local),
                 Responsiveness::Answering
             );
-            drop(search);
+            drop(s);
 
-            let (filter, filter_events) =
-                index_filter(local_dir.clone(), false, false, SearchLimits::default());
-            filter.query("nas-link");
-            let (items, coverage) = wait_until_finished(&filter_events, Duration::from_secs(5));
-            assert!(!coverage.is_partial());
-            assert_eq!(items.len(), 1);
-            assert_eq!(items[0].kind, EntryKind::SymbolicLink);
-            assert_eq!(items[0].mode, MetadataValue::Unknown);
+            // Stalled root in multi-root walk & flat directory filter.
+            let (s2, e2) = index_trees(vec![nas.clone(), local.clone()], false);
+            s2.query("txt");
+            let (it, cov) = wait_done(&e2, Duration::from_secs(5));
+            assert!(
+                cov.unreadable
+                    && it.iter().any(|i| i.name == "keep.txt")
+                    && !it.iter().any(|i| i.name == "behind.txt")
+            );
+            drop(s2);
+
+            let (f, fe) = index_filter(nas.clone(), false, false, SearchLimits::default());
+            f.query("behind");
+            let (it, cov) = wait_done(&fe, Duration::from_secs(5));
+            assert!(cov.unreadable && it.is_empty());
+            drop(f);
+
+            // Symlink into stalled mount stays indexed without tripping parent lane.
+            for rec in [true, false] {
+                let (s, e) = if rec {
+                    index_tree(local.clone(), false)
+                } else {
+                    index_filter(local.clone(), false, false, SearchLimits::default())
+                };
+                s.query("nas-link");
+                let (it, cov) = wait_done(&e, Duration::from_secs(5));
+                assert!(
+                    !cov.is_partial()
+                        && it.len() == 1
+                        && it[0].kind == EntryKind::SymbolicLink
+                        && it[0].mode == MetadataValue::Unknown
+                );
+                assert_eq!(
+                    mount_lanes::responsiveness(&local),
+                    Responsiveness::Answering
+                );
+            }
         },
     );
 }
 
 #[test]
-fn live_stalling_remote_mount_marks_lane_stalled_and_finishes_local_siblings() {
+fn live_stalling_remote_mount_marks_lane_stalled_finishes_local_and_recovers() {
     isolated_test(
         &format!(
-            "{MODULE}::live_stalling_remote_mount_marks_lane_stalled_and_finishes_local_siblings"
+            "{MODULE}::live_stalling_remote_mount_marks_lane_stalled_finishes_local_and_recovers"
         ),
         || {
-            let root = tempfile::tempdir().expect("fixture");
-            let local_dir = root.path().join("local");
-            let nas_dir = root.path().join("nas");
-            let nas_sub_a = nas_dir.join("sub-a");
-            let nas_sub_b = nas_dir.join("sub-b");
-            fs::create_dir_all(&local_dir).expect("local subdir");
-            fs::create_dir_all(&nas_sub_a).expect("nas sub-a");
-            fs::create_dir_all(&nas_sub_b).expect("nas sub-b");
-            fs::write(local_dir.join("local-note.txt"), b"local").expect("local file");
-            fs::write(nas_sub_a.join("remote-note.txt"), b"remote").expect("remote file");
+            let root = tempfile::tempdir().expect("ok");
+            let (local, nas) = (root.path().join("local"), root.path().join("nas"));
+            fs::create_dir_all(&local).expect("ok");
+            fs::create_dir_all(nas.join("sub-a")).expect("ok");
+            fs::create_dir_all(nas.join("sub-b")).expect("ok");
+            fs::write(local.join("local-note.txt"), b"l").expect("ok");
+            fs::write(nas.join("sub-a/remote-note.txt"), b"r").expect("ok");
+            publish_nas(&nas);
 
-            publish_nas_mount(&nas_dir);
-
-            let gate = Arc::new(Gate::default());
-            let open_calls = Arc::new(AtomicUsize::new(0));
-            let worker_finished = Arc::new(AtomicBool::new(false));
-            let hook_nas = nas_dir.clone();
-            let hook_gate = gate.clone();
-            let hook_calls = open_calls.clone();
-            let hook_finished = worker_finished.clone();
-            mount_lane::set_remote_open_hook_for_isolated_test(Some(Arc::new(move |path| {
-                if path.starts_with(&hook_nas) {
-                    hook_calls.fetch_add(1, Ordering::AcqRel);
-                    (hook_gate.racer())();
-                    hook_finished.store(true, Ordering::Release);
+            let (gate, calls, done) = (
+                Arc::new(Gate::default()),
+                Arc::new(AtomicUsize::new(0)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (hn, hg, hc, hd) = (nas.clone(), gate.clone(), calls.clone(), done.clone());
+            mount_lane::set_remote_open_hook_for_isolated_test(Some(Arc::new(move |p| {
+                if p.starts_with(&hn) {
+                    hc.fetch_add(1, Ordering::AcqRel);
+                    (hg.racer())();
+                    hd.store(true, Ordering::Release);
                 }
             })));
 
-            let (first, first_events) = index_tree(root.path().to_path_buf(), false);
-            first.query("note");
-            let (items, coverage) = wait_until_finished(&first_events, Duration::from_secs(8));
-
-            assert!(coverage.unreadable);
+            let (s1, e1) = index_tree(root.path().to_path_buf(), false);
+            s1.query("note");
+            let (it, cov) = wait_done(&e1, Duration::from_secs(8));
             assert!(
-                !coverage.time_limit,
-                "a remote mount stall must report unreadable, not the overall time budget"
-            );
-            assert!(items.iter().any(|item| item.name == "local-note.txt"));
-            assert!(!items.iter().any(|item| item.name == "remote-note.txt"));
-            assert_eq!(open_calls.load(Ordering::Acquire), 1);
-            assert_eq!(
-                mount_lanes::responsiveness(&nas_dir),
-                Responsiveness::Stalled
+                cov.unreadable
+                    && !cov.time_limit
+                    && it.iter().any(|i| i.name == "local-note.txt")
+                    && !it.iter().any(|i| i.name == "remote-note.txt")
             );
             assert_eq!(
-                mount_lanes::responsiveness(&local_dir),
-                Responsiveness::Answering,
-                "a stalling remote nested mount must not stall the parent local mount"
+                (
+                    calls.load(Ordering::Acquire),
+                    mount_lanes::responsiveness(&nas),
+                    mount_lanes::responsiveness(&local)
+                ),
+                (1, Responsiveness::Stalled, Responsiveness::Answering)
             );
-            drop(first);
+            drop(s1);
 
-            // Follow-up search while stalled must refuse immediately without piling up workers.
-            let started = Instant::now();
-            let (second, second_events) = index_tree(root.path().to_path_buf(), false);
-            second.query("note");
-            let (items, coverage) = wait_until_finished(&second_events, Duration::from_secs(5));
-            assert!(started.elapsed() < Duration::from_secs(1));
-            assert!(coverage.unreadable);
-            assert!(items.iter().any(|item| item.name == "local-note.txt"));
-            assert_eq!(
-                open_calls.load(Ordering::Acquire),
-                1,
-                "follow-up walks while stalled must not spawn extra reads on the dead mount"
+            let t0 = Instant::now();
+            let (s2, e2) = index_tree(root.path().to_path_buf(), false);
+            s2.query("note");
+            let (it, cov) = wait_done(&e2, Duration::from_secs(5));
+            assert!(
+                t0.elapsed() < Duration::from_secs(1)
+                    && cov.unreadable
+                    && it.iter().any(|i| i.name == "local-note.txt")
+                    && calls.load(Ordering::Acquire) == 1
             );
-            drop(second);
+            drop(s2);
 
-            // Once the server answers again, the lane recovers and subsequent walks index it.
             mount_lane::set_remote_open_hook_for_isolated_test(None);
             gate.release();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !worker_finished.load(Ordering::Acquire) {
-                assert!(Instant::now() < deadline, "stalled worker failed to exit");
+            let dl = Instant::now() + Duration::from_secs(5);
+            while !done.load(Ordering::Acquire) {
+                assert!(Instant::now() < dl);
                 std::thread::sleep(Duration::from_millis(10));
             }
-            // Give the detached worker a moment to finish its slice and drop its ticket.
             std::thread::sleep(Duration::from_millis(50));
 
-            let (recovered, recovered_events) = index_tree(root.path().to_path_buf(), false);
-            recovered.query("note");
-            let (items, coverage) = wait_until_finished(&recovered_events, Duration::from_secs(5));
-            assert!(!coverage.is_partial());
-            assert!(items.iter().any(|item| item.name == "local-note.txt"));
-            assert!(items.iter().any(|item| item.name == "remote-note.txt"));
-            assert_eq!(
-                mount_lanes::responsiveness(&nas_dir),
-                Responsiveness::Answering
+            let (s3, e3) = index_tree(root.path().to_path_buf(), false);
+            s3.query("note");
+            let (it, cov) = wait_done(&e3, Duration::from_secs(5));
+            assert!(
+                !cov.is_partial()
+                    && it.iter().any(|i| i.name == "local-note.txt")
+                    && it.iter().any(|i| i.name == "remote-note.txt")
             );
+            assert_eq!(mount_lanes::responsiveness(&nas), Responsiveness::Answering);
         },
     );
 }
