@@ -228,7 +228,7 @@ fn an_error_clears_the_password_typed() {
 // The element, in a runtime.
 
 mod prompt {
-    use rune::accesskit::{Action, Live};
+    use rune::accesskit::{Action, Live, Role};
     use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
     use strata_kit::look::Look;
 
@@ -238,6 +238,8 @@ mod prompt {
         prompt: PromptState,
         look: Look,
         escaped: bool,
+        submitted: Vec<String>,
+        reject: bool,
     }
 
     fn view(s: &App, _cx: &mut Cx<App>) -> El {
@@ -249,9 +251,12 @@ mod prompt {
                 }
                 false
             })
-            .on_unlock(|s: &mut App, _, _| {
-                s.prompt
-                    .set_error(Some("The password is incorrect.".into()));
+            .on_unlock(|s: &mut App, password, _| {
+                s.submitted.push(password);
+                if s.reject {
+                    s.prompt
+                        .set_error(Some("The password is incorrect.".into()));
+                }
             })
             .build(&s.look)
     }
@@ -273,8 +278,30 @@ mod prompt {
         rt.accessibility_tree()
             .nodes
             .iter()
-            .find(|(_, n)| n.role() == rune::accesskit::Role::PasswordInput)
+            .find(|(_, n)| n.role() == Role::PasswordInput)
             .and_then(|(_, n)| n.description().map(str::to_owned))
+    }
+
+    fn reveal_button(rt: &Runtime<App>) -> Option<(String, Option<String>)> {
+        rt.accessibility_tree().nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            (n.role() == Role::Button && (label == "Show password" || label == "Hide password"))
+                .then(|| (label.to_owned(), n.description().map(str::to_owned)))
+        })
+    }
+
+    fn reveal_element(rt: &mut Runtime<App>) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("archive-prompt-reveal"))
+            .expect("archive-prompt-reveal element")
+    }
+
+    fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     fn unlock(rt: &mut Runtime<App>) -> Vec<u64> {
@@ -291,6 +318,8 @@ mod prompt {
             prompt: PromptState::default(),
             look: Look::fallback(false),
             escaped: false,
+            submitted: Vec::new(),
+            reject: true,
         };
         let mut rt = Runtime::new(app, view, (420.0, 400.0), Env::new(false, 1.0));
         rt.frame(1.0 / 60.0);
@@ -318,6 +347,8 @@ mod prompt {
             prompt,
             look: Look::fallback(false),
             escaped: false,
+            submitted: Vec::new(),
+            reject: true,
         };
         let mut rt = Runtime::new(app, view, (420.0, 400.0), Env::new(false, 1.0));
         for _ in 0..3 {
@@ -334,6 +365,125 @@ mod prompt {
             rt.state.prompt.edit.focused,
             "consuming Escape prevents TextInput from blurring on its own"
         );
+    }
+
+    #[test]
+    fn password_reveal_toggle_switches_masking_and_resets() {
+        let mut prompt = PromptState::default();
+        prompt.focus();
+        let app = App {
+            prompt,
+            look: Look::fallback(false),
+            escaped: false,
+            submitted: Vec::new(),
+            reject: false,
+        };
+        let mut rt = Runtime::new(app, view, (420.0, 400.0), Env::new(false, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Starts masked with "Show password" accessible name and no duplicate description.
+        assert!(!rt.state.prompt.is_revealed());
+        assert!(rt.state.prompt.edit.is_secure());
+        assert!(rt.state.prompt.edit.is_masked());
+        assert_eq!(
+            reveal_button(&rt),
+            Some(("Show password".into(), None)),
+            "reveal button exposes name without duplicate description"
+        );
+
+        // Tab from the field focuses the reveal button with a visible focus ring.
+        press(&mut rt, Key::Text("hunter2".into()), Mods::default());
+        press(&mut rt, Key::Tab, Mods::default());
+        let info = reveal_element(&mut rt);
+        assert!(info.focusable, "reveal button is keyboard-focusable");
+        assert!(
+            info.focused,
+            "Tab from password input focuses reveal button"
+        );
+        assert!(info.focus_visible, "Tab shows visible focus ring");
+
+        // Space reveals plaintext while keeping secure protections and not submitting.
+        press(&mut rt, Key::Text(" ".into()), Mods::default());
+        assert!(rt.state.prompt.is_revealed());
+        assert!(rt.state.prompt.edit.is_secure());
+        assert!(rt.state.prompt.edit.is_revealed());
+        assert!(!rt.state.prompt.edit.is_masked());
+        assert_eq!(reveal_button(&rt), Some(("Hide password".into(), None)));
+        assert!(rt.state.submitted.is_empty());
+
+        // Return conceals the password again without submitting.
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.prompt.is_revealed());
+        assert!(rt.state.prompt.edit.is_masked());
+        assert_eq!(reveal_button(&rt), Some(("Show password".into(), None)));
+        assert!(rt.state.submitted.is_empty());
+
+        // Activating via accessibility click reveals, and reset restores masked state.
+        assert!(rt.accessibility_action("archive-prompt-reveal", Action::Click, None));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.prompt.is_revealed());
+        assert_eq!(reveal_button(&rt), Some(("Hide password".into(), None)));
+
+        rt.update(|s, _| s.prompt.reset());
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.prompt.is_revealed());
+        assert!(rt.state.prompt.edit.is_secure());
+        assert!(rt.state.prompt.edit.is_masked());
+        assert!(rt.state.prompt.edit.text.is_empty());
+        assert_eq!(reveal_button(&rt), Some(("Show password".into(), None)));
+    }
+
+    #[test]
+    fn enter_and_unlock_submit_password_in_masked_and_revealed_states() {
+        let mut prompt = PromptState::default();
+        prompt.focus();
+        let app = App {
+            prompt,
+            look: Look::fallback(false),
+            escaped: false,
+            submitted: Vec::new(),
+            reject: false,
+        };
+        let mut rt = Runtime::new(app, view, (420.0, 400.0), Env::new(false, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Masked: Enter submits the typed password.
+        press(&mut rt, Key::Text("masked-pw".into()), Mods::default());
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.submitted, ["masked-pw"]);
+
+        // Revealed: Unlock button and Enter both submit the typed password.
+        assert!(rt.accessibility_action("archive-prompt-reveal", Action::Click, None));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.prompt.is_revealed());
+        rt.update(|s, _| s.prompt.edit.replace_text("plain-pw"));
+        rt.frame(1.0 / 60.0);
+
+        assert!(rt.accessibility_action("archive-prompt-unlock", Action::Click, None));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.submitted, ["masked-pw", "plain-pw"]);
+
+        rt.update(|s, tx| {
+            s.prompt.focus();
+            tx.focus("archive-prompt-field", true);
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.submitted, ["masked-pw", "plain-pw", "plain-pw"]);
     }
 }
 
