@@ -23,7 +23,9 @@ pub(super) fn cancels_pending_bookmark(browser: &Browser, event: &BrowserEvent) 
         BrowserEvent::NavigationStarting { .. } => true,
         BrowserEvent::FocusChanged { .. }
         | BrowserEvent::SelectionSetChanged { .. }
-        | BrowserEvent::SelectionSynced { .. } => !browser.focus_follows_external_change(),
+        | BrowserEvent::SelectionSynced { .. } => {
+            !browser.focus_follows_external_change() && !browser.focus_follows_background_load()
+        }
         _ => false,
     }
 }
@@ -225,3 +227,6 @@ fn apply_jump_outcome(app: &mut App, letter: char, outcome: JumpOutcome, tx: &mu
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

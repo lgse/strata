@@ -305,8 +305,16 @@ impl Browser {
         self.external_change_focus.get()
     }
 
+    /// Whether the focus or selection event being observed comes from a folder load or rescan.
     pub fn focus_follows_background_load(&self) -> bool {
         self.background_load_focus.get()
+    }
+
+    /// Marks focus and selection events emitted by `publish` as following a folder load or rescan.
+    pub(super) fn publish_background_load(&self, publish: impl FnOnce()) {
+        let was = self.background_load_focus.replace(true);
+        publish();
+        self.background_load_focus.set(was);
     }
 
     pub fn commit_peek(self: &Rc<Self>) {

@@ -182,6 +182,11 @@ impl Browser {
         }
     }
 
+    /// Syncs a selection the view restored across a folder reload without treating it as user input.
+    pub fn restore_selection(&self, depth: usize, positions: &[usize], focused: Option<usize>) {
+        self.publish_background_load(|| self.set_selection(depth, positions, focused));
+    }
+
     pub fn select_all(&self, depth: usize) {
         let Some(focused) = self.state.borrow_mut().select_all(depth) else {
             return;

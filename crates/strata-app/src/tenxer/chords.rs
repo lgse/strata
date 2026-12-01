@@ -80,6 +80,7 @@ fn sort_choice(press: &KeyPress) -> Option<(SortKey, SortDirection)> {
         .or_else(|| {
             STEPS
                 .into_iter()
+                .filter(|(_, sort_key)| *sort_key != SortKey::Unsorted)
                 .find(|(step, _)| reversed(*step))
                 .map(|(_, sort_key)| (sort_key, SortDirection::Descending))
         })
@@ -332,3 +333,6 @@ fn extract_targets(app: &mut App, one: bool) -> Result<Vec<FileEntry>, &'static 
         Err(Refused::NotArchives) => Err("Can’t extract these items"),
     }
 }
+
+#[cfg(test)]
+mod tests;

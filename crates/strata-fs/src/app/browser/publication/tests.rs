@@ -64,7 +64,10 @@ impl Fixture {
     fn publish(&self) {
         self.browser.publish_staged(
             0,
-            self.plan(PublishTerminal::SortingFinished { generation: None }),
+            self.plan(PublishTerminal::SortingFinished {
+                generation: None,
+                background: false,
+            }),
         );
     }
 
@@ -174,7 +177,10 @@ fn chunks_are_bounded_by_budget_snapshot_and_current_model() {
                 focused: None,
                 positions: vec![],
                 take_focus: false,
-                terminal: PublishTerminal::SortingFinished { generation: None },
+                terminal: PublishTerminal::SortingFinished {
+                    generation: None,
+                    background: false,
+                },
             },
         };
         assert_eq!(staged.next_chunk(available), (published, expected));
@@ -506,4 +512,63 @@ fn configured_large_tail_chunks_publish_remainder_in_one_tail() {
         vec![(FIRST_PUBLISH_COUNT, total - FIRST_PUBLISH_COUNT)]
     );
     assert_selection_then_sorting(&events, total - 1);
+}
+
+#[test]
+fn background_load_flag_distinguishes_loads_and_restores_from_explicit_selection() {
+    let _guard = ASYNC_MAIN_CONTEXT_DEFAULT.lock().expect("async test lock");
+    let fixture = Fixture::new(4);
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let seen = observed.clone();
+    let weak = Rc::downgrade(&fixture.browser);
+    fixture.browser.observe(move |event| {
+        let browser = weak.upgrade().expect("live browser");
+        if matches!(
+            event,
+            BrowserEvent::SelectionSetChanged { .. } | BrowserEvent::SelectionSynced { .. }
+        ) {
+            seen.borrow_mut()
+                .push(browser.focus_follows_background_load());
+        }
+    });
+
+    // Directory load / reload publication without reveal flags background load.
+    fixture.browser.publish_staged(
+        0,
+        fixture.plan(PublishTerminal::LoadFinished {
+            truncated: false,
+            retry_metadata: false,
+        }),
+    );
+    // Explicit reveal load (take_focus: true) does not flag background load.
+    let mut reveal = fixture.plan(PublishTerminal::LoadFinished {
+        truncated: false,
+        retry_metadata: false,
+    });
+    reveal.take_focus = true;
+    fixture.browser.publish_staged(0, reveal);
+    // Background metadata sort flags background load; user-chosen sort does not.
+    fixture.browser.publish_staged(
+        0,
+        fixture.plan(PublishTerminal::SortingFinished {
+            generation: None,
+            background: true,
+        }),
+    );
+    fixture.browser.publish_staged(
+        0,
+        fixture.plan(PublishTerminal::SortingFinished {
+            generation: None,
+            background: false,
+        }),
+    );
+    // Restored selection sync flags background load; direct selection sync does not.
+    fixture.browser.restore_selection(0, &[1], Some(1));
+    fixture.browser.set_selection(0, &[2], Some(2));
+
+    assert_eq!(
+        *observed.borrow(),
+        vec![true, false, true, false, true, false]
+    );
+    assert!(!fixture.browser.focus_follows_background_load());
 }

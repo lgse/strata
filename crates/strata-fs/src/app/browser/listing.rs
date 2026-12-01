@@ -193,12 +193,19 @@ impl Browser {
             if last.get(&depth) != Some(&current) {
                 last.insert(depth, current);
                 drop(last);
-                self.emit(BrowserEvent::SelectionSetChanged {
-                    depth,
-                    selection: SelectionUpdate::Positions(positions),
-                    focused,
-                    take_focus,
-                });
+                let emit = || {
+                    self.emit(BrowserEvent::SelectionSetChanged {
+                        depth,
+                        selection: SelectionUpdate::Positions(positions),
+                        focused,
+                        take_focus,
+                    });
+                };
+                if take_focus {
+                    emit();
+                } else {
+                    self.publish_background_load(emit);
+                }
             }
         }
     }

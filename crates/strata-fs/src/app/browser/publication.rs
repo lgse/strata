@@ -26,6 +26,7 @@ pub(super) enum PublishTerminal {
     },
     SortingFinished {
         generation: Option<u64>,
+        background: bool,
     },
 }
 
@@ -36,6 +37,16 @@ pub(super) struct PublicationPlan {
     pub(super) positions: Vec<usize>,
     pub(super) take_focus: bool,
     pub(super) terminal: PublishTerminal,
+}
+
+impl PublicationPlan {
+    fn is_background_load(&self) -> bool {
+        !self.take_focus
+            && match self.terminal {
+                PublishTerminal::LoadFinished { .. } => true,
+                PublishTerminal::SortingFinished { background, .. } => background,
+            }
+    }
 }
 
 /// Progress is separate from the captured selection and terminal payload.
@@ -53,7 +64,7 @@ impl StagedPublish {
 
     fn sorting_generation(&self) -> Option<u64> {
         match self.plan.terminal {
-            PublishTerminal::SortingFinished { generation } => generation,
+            PublishTerminal::SortingFinished { generation, .. } => generation,
             PublishTerminal::LoadFinished { .. } => None,
         }
     }
@@ -135,13 +146,21 @@ impl Browser {
     }
 
     fn complete_publication(self: &Rc<Self>, depth: usize, plan: PublicationPlan) {
+        let background = plan.is_background_load();
         if let Some(focused) = plan.focused {
-            self.emit(BrowserEvent::SelectionSetChanged {
-                depth,
-                selection: SelectionUpdate::Positions(plan.positions),
-                focused,
-                take_focus: plan.take_focus,
-            });
+            let emit = || {
+                self.emit(BrowserEvent::SelectionSetChanged {
+                    depth,
+                    selection: SelectionUpdate::Positions(plan.positions),
+                    focused,
+                    take_focus: plan.take_focus,
+                });
+            };
+            if background {
+                self.publish_background_load(emit);
+            } else {
+                emit();
+            }
         }
         match plan.terminal {
             PublishTerminal::LoadFinished {
@@ -155,7 +174,7 @@ impl Browser {
                     self.ensure_sorted_after_load(depth);
                 }
             }
-            PublishTerminal::SortingFinished { generation } => {
+            PublishTerminal::SortingFinished { generation, .. } => {
                 if let Some(generation) = generation {
                     self.clear_pending_sort(depth, generation);
                 }
