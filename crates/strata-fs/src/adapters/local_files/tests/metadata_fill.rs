@@ -253,3 +253,17 @@ fn parallel_fill_cancellation_reports_cancelled_without_chunks() {
         finished_or_timed_out(&events, Duration::from_secs(1)).await;
     });
 }
+
+#[test]
+fn admin_metadata_fill_is_unsupported_without_querying_gio() {
+    let admin = Location::uri("admin:///root/secret");
+    assert!(!LocalFileSource.supports_metadata_fill(&admin));
+    assert!(LocalFileSource.supports_metadata_fill(&Location::local("/tmp/file")));
+    assert!(LocalFileSource.supports_metadata_fill(&Location::uri("sftp://host/share/photo.jpg")));
+
+    let events = run_fill(metadata_request(vec![admin]));
+    assert_eq!(
+        fill_summary(&events),
+        (Some(MetadataOutcome::Unsupported), 0)
+    );
+}

@@ -360,7 +360,11 @@ impl Browser {
             }
             // Size/date sorts need the metadata streaming enumeration skipped:
             // fill the whole column first instead of sorting placeholders.
-            let batch = SortFillBatch::new(&state, depth, preferences.sort_key);
+            let request_id = state.request_id_for_depth(depth);
+            let batch = SortFillBatch::new(&state, depth, preferences.sort_key, |location| {
+                self.sort_resync
+                    .is_media_probed(depth, request_id, preferences.sort_key, location)
+            });
             if !batch.is_empty() {
                 drop(state);
                 let pass = SortPass {
@@ -373,7 +377,6 @@ impl Browser {
                 return;
             }
             self.sort_resync.note_attempt(origin, depth, preferences);
-            let request_id = state.request_id_for_depth(depth);
             if preferences.sort_key.uses_media_metadata()
                 && let Some(request) = request_id
             {

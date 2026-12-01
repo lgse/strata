@@ -388,7 +388,12 @@ impl Browser {
             }
             LoadSelection::Target(filled)
         } else {
-            cursor.map_or(LoadSelection::FirstEntry, LoadSelection::Prefer)
+            cursor.map_or(LoadSelection::FirstEntry, |location| {
+                LoadSelection::Prefer {
+                    location,
+                    fallback_position: None,
+                }
+            })
         };
         let target = self.state.borrow_mut().go_to_column(depth);
         let Some(target) = target else {
@@ -399,15 +404,43 @@ impl Browser {
     }
 
     pub(super) fn restore_path(self: &Rc<Self>, path: NavigationPath) {
-        let preferred = path
-            .locations()
-            .last()
-            .and_then(|destination| self.came_from_child(destination));
         let Some(depth) = path.locations().len().checked_sub(1) else {
             return;
         };
-        let selection = preferred.map_or(LoadSelection::FirstEntry, LoadSelection::Prefer);
+        let destination = &path.locations()[depth];
+        let (preferred, fallback_position) = self.preferred_child_on_restore(depth, destination);
+        let selection = match preferred {
+            Some(location) => LoadSelection::Prefer {
+                location,
+                fallback_position,
+            },
+            None => LoadSelection::FirstEntry,
+        };
         self.restore_path_focused(path, depth, selection);
+    }
+
+    fn preferred_child_on_restore(
+        &self,
+        depth: usize,
+        destination: &Location,
+    ) -> (Option<Location>, Option<usize>) {
+        let open_child = {
+            let state = self.state.borrow();
+            state
+                .columns
+                .get(depth)
+                .filter(|column| column.location == *destination)
+                .and_then(|_| state.columns.get(depth + 1))
+                .map(|child| child.location.clone())
+        };
+        let preferred = open_child.or_else(|| self.came_from_child(destination));
+        let fallback_position = preferred.as_ref().and_then(|child| {
+            let state = self.state.borrow();
+            (state.location_at(depth).as_ref() == Some(destination))
+                .then(|| state.location_position(depth, child))
+                .flatten()
+        });
+        (preferred, fallback_position)
     }
 
     fn restore_path_focused(

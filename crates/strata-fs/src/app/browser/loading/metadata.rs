@@ -169,6 +169,14 @@ impl Browser {
         {
             return;
         }
+        if fill.media.is_some() {
+            self.sort_resync.note_media_batch_updates(
+                fill.depth,
+                fill.fill_request,
+                fill.preferences.sort_key,
+                &updates,
+            );
+        }
         // Full sort fills apply by location, independently of viewport positions.
         let mut state = self.state.borrow_mut();
         if let Some((depth, positions)) = state.apply_metadata(fill.directory_request, updates) {

@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-09
 title: "Shared strata-fs directory-monitoring bugs remain present in Rune"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -54,3 +54,11 @@ Track and resolve in shared `crates/strata-fs`:
 2. Mark failed/unresolvable media probes as attempted so subsequent batches advance past broken symlinks (`loading/metadata.rs`).
 3. Gate or bypass interactive GIO metadata fills on `admin://` locations when the admin session is no longer active (`metadata_fills.rs`).
 4. Add targeted `strata-fs` unit tests for each scenario.
+
+## Resolution
+
+Resolved all three shared `strata-fs` issues:
+1. **Open-folder removal cursor landing (`lgse/strata#1874`)**: Preserved the removed child folder's prior index in its parent column across `Browser::restore_path` and landed focus on the nearest surviving visible neighbor (`visible_neighbor(previous.min(len - 1))`, or `None` when empty) instead of resetting to row 0.
+2. **Media sort batch probing (`lgse/strata#2603`)**: Tracked attempted media sort probes per `(depth, directory_request, sort_key)` (cleared for spliced entries on live updates), advanced past unresolvable/failed media batches instead of re-probing the leading 256 entries or stalling, and skipped redundant full-column re-sorts when a media batch resolves no values under unchanged sort preferences.
+3. **`admin://` metadata fills (`lgse/strata#1837`)**: Requested `FULL_ATTRIBUTES` during initial `admin://` enumeration and gated background/visible metadata fills for `admin://` locations in both `Browser::queue_metadata_fill` and `LocalFileSource` (`supports_metadata_fill` / `fill_queried`) so scrolling never triggers unrequested post-expiry polkit prompts.
+4. Added unit tests covering all three scenarios in `directory_changes/tests.rs`, `tests/metadata.rs`, and `local_files/tests/metadata_fill.rs`.

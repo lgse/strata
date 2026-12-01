@@ -510,8 +510,8 @@ impl FileSource for LocalFileSource {
         crate::model::administrator_access_available()
     }
 
-    fn supports_metadata_fill(&self, _location: &Location) -> bool {
-        true
+    fn supports_metadata_fill(&self, location: &Location) -> bool {
+        !location.is_administrator()
     }
 
     fn fill_metadata(

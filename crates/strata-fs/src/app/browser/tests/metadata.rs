@@ -1109,3 +1109,419 @@ fn restoring_default_sort_supersedes_an_awaiting_created_sort() {
     );
     assert_eq!(column_names(&browser, 0), ["alpha", "beta"]);
 }
+
+fn unknown_media_update(location: Location) -> MetadataUpdate {
+    MetadataUpdate {
+        location,
+        size: MetadataValue::Unknown,
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+    }
+}
+
+fn dimensions_update(name: &str, width: u32, height: u32) -> MetadataUpdate {
+    MetadataUpdate {
+        location: Location::local(format!("/fixture/{name}")),
+        image_dimensions: MetadataValue::Known((width, height)),
+        ..unknown_media_update(Location::local(format!("/fixture/{name}")))
+    }
+}
+
+#[test]
+fn media_sort_advances_past_leading_broken_symlinks_without_resorting_empty_batches() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    for broken_outcome in [MetadataOutcome::Failed, MetadataOutcome::Complete] {
+        let (browser, events, source) = scripted_browser(ScriptedSource::manual(
+            vec![],
+            (0..6).map(|_| FillAnswer::Never).collect(),
+        ));
+        let folder = Location::local("/fixture");
+        browser.navigate(folder.clone());
+        let (request_id, emit) = source.enumerate_calls.borrow()[0].clone();
+        let mut entries: Vec<_> = (0..600)
+            .map(|index| batch_entry(&format!("broken-{index:03}.mp4")))
+            .collect();
+        entries.push(batch_entry("z-long.mp4"));
+        entries.push(batch_entry("z-short.mp4"));
+        emit(DirectoryEvent::Batch {
+            request_id,
+            entries,
+        });
+        emit(DirectoryEvent::Finished {
+            request_id,
+            truncated: false,
+            can_trash: None,
+            can_delete: None,
+        });
+        super::folder_sorts::poll_until(|| browser.staged_publishes.borrow().is_empty());
+
+        browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+
+        // Batch 1: first 256 broken entries resolve nothing, but record the chosen sort key.
+        super::folder_sorts::poll_until(|| source.fill_calls.borrow().len() == 1);
+        let (id1, emit1, batch1_entries) = {
+            let calls = source.fill_calls.borrow();
+            (calls[0].id, calls[0].emit.clone(), calls[0].entries.clone())
+        };
+        assert_eq!(batch1_entries.len(), 256);
+        assert_eq!(
+            batch1_entries[0],
+            Location::local("/fixture/broken-000.mp4")
+        );
+        emit1(DirectoryEvent::MetadataFilled {
+            request_id: id1,
+            updates: batch1_entries
+                .into_iter()
+                .map(unknown_media_update)
+                .collect(),
+        });
+        emit1(DirectoryEvent::MetadataFinished {
+            request_id: id1,
+            outcome: broken_outcome,
+        });
+        super::folder_sorts::poll_until(|| browser.staged_publishes.borrow().is_empty());
+
+        // Batch 2: next 256 broken entries advance past Batch 1 and skip redundant column re-sort.
+        super::folder_sorts::poll_until(|| source.fill_calls.borrow().len() == 2);
+        let replaced_before_batch2 = replaced_count(&events);
+        let (id2, emit2, batch2_entries) = {
+            let calls = source.fill_calls.borrow();
+            (calls[1].id, calls[1].emit.clone(), calls[1].entries.clone())
+        };
+        assert_eq!(batch2_entries.len(), 256);
+        assert_eq!(
+            batch2_entries[0],
+            Location::local("/fixture/broken-256.mp4")
+        );
+        emit2(DirectoryEvent::MetadataFilled {
+            request_id: id2,
+            updates: batch2_entries
+                .into_iter()
+                .map(unknown_media_update)
+                .collect(),
+        });
+        emit2(DirectoryEvent::MetadataFinished {
+            request_id: id2,
+            outcome: broken_outcome,
+        });
+
+        // Batch 3: remaining 88 broken entries plus the two valid videos behind them.
+        super::folder_sorts::poll_until(|| source.fill_calls.borrow().len() == 3);
+        assert_eq!(
+            replaced_count(&events),
+            replaced_before_batch2,
+            "zero-resolution batch under unchanged sort key must skip full column re-sort"
+        );
+        let (id3, emit3, batch3_entries) = {
+            let calls = source.fill_calls.borrow();
+            (calls[2].id, calls[2].emit.clone(), calls[2].entries.clone())
+        };
+        assert_eq!(batch3_entries.len(), 90);
+        assert_eq!(
+            batch3_entries[0],
+            Location::local("/fixture/broken-512.mp4")
+        );
+        assert!(batch3_entries.contains(&Location::local("/fixture/z-long.mp4")));
+        assert!(batch3_entries.contains(&Location::local("/fixture/z-short.mp4")));
+        emit_duration(id3, &emit3, "z-long.mp4", 120);
+        emit_duration(id3, &emit3, "z-short.mp4", 30);
+        emit3(DirectoryEvent::MetadataFinished {
+            request_id: id3,
+            outcome: MetadataOutcome::Complete,
+        });
+        super::folder_sorts::poll_until(|| {
+            browser.sort_resync_settled() && browser.staged_publishes.borrow().is_empty()
+        });
+
+        assert_eq!(
+            &column_names(&browser, 0)[..2],
+            ["z-short.mp4", "z-long.mp4"],
+            "valid videos behind 600 broken symlinks must be probed and sorted first ({broken_outcome:?})"
+        );
+        assert_eq!(source.fill_calls.borrow().len(), 3);
+
+        // Repairing one previously broken entry re-probes only that entry.
+        browser.handle_directory_change(
+            0,
+            &folder,
+            DirectoryChange::Upsert(FileEntry {
+                modified_unix_seconds: MetadataValue::Known(200),
+                ..batch_entry("broken-010.mp4")
+            }),
+        );
+        let (id4, emit4) = await_media_fill(&source, 3, &["broken-010.mp4"]);
+        emit_duration(id4, &emit4, "broken-010.mp4", 10);
+        emit4(DirectoryEvent::MetadataFinished {
+            request_id: id4,
+            outcome: MetadataOutcome::Complete,
+        });
+        super::folder_sorts::poll_until(|| {
+            browser.sort_resync_settled() && browser.staged_publishes.borrow().is_empty()
+        });
+        assert_eq!(
+            &column_names(&browser, 0)[..3],
+            ["broken-010.mp4", "z-short.mp4", "z-long.mp4"]
+        );
+        drain_main_context();
+    }
+}
+
+#[test]
+fn dimensions_sort_advances_past_300_unresolvable_images() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let (browser, _, source) = scripted_browser(ScriptedSource::manual(
+        vec![],
+        (0..3).map(|_| FillAnswer::Never).collect(),
+    ));
+    browser.navigate(Location::local("/fixture"));
+    let (request_id, emit) = source.enumerate_calls.borrow()[0].clone();
+    let mut entries: Vec<_> = (0..300)
+        .map(|index| batch_entry(&format!("broken-{index:03}.png")))
+        .collect();
+    entries.push(batch_entry("z-large.png"));
+    entries.push(batch_entry("z-small.png"));
+    emit(DirectoryEvent::Batch {
+        request_id,
+        entries,
+    });
+    emit(DirectoryEvent::Finished {
+        request_id,
+        truncated: false,
+        can_trash: None,
+        can_delete: None,
+    });
+    super::folder_sorts::poll_until(|| browser.staged_publishes.borrow().is_empty());
+
+    browser.set_sort(0, SortKey::Dimensions, SortDirection::Ascending);
+
+    super::folder_sorts::poll_until(|| source.fill_calls.borrow().len() == 1);
+    let (id1, emit1) = {
+        let calls = source.fill_calls.borrow();
+        assert_eq!(calls[0].entries.len(), 256);
+        (calls[0].id, calls[0].emit.clone())
+    };
+    emit1(DirectoryEvent::MetadataFinished {
+        request_id: id1,
+        outcome: MetadataOutcome::Failed,
+    });
+
+    super::folder_sorts::poll_until(|| source.fill_calls.borrow().len() == 2);
+    let (id2, emit2) = {
+        let calls = source.fill_calls.borrow();
+        assert_eq!(calls[1].entries.len(), 46);
+        (calls[1].id, calls[1].emit.clone())
+    };
+    emit2(DirectoryEvent::MetadataFilled {
+        request_id: id2,
+        updates: vec![
+            dimensions_update("z-large.png", 1920, 1080),
+            dimensions_update("z-small.png", 320, 240),
+        ],
+    });
+    emit2(DirectoryEvent::MetadataFinished {
+        request_id: id2,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| {
+        browser.sort_resync_settled() && browser.staged_publishes.borrow().is_empty()
+    });
+    assert_eq!(
+        &column_names(&browser, 0)[..2],
+        ["z-small.png", "z-large.png"]
+    );
+    drain_main_context();
+}
+
+struct AdminEnumerateSpySource {
+    include_metadata: RefCell<Vec<bool>>,
+    fill_calls: RefCell<Vec<Vec<Location>>>,
+}
+
+impl FileSource for AdminEnumerateSpySource {
+    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+
+    fn supports_metadata_fill(&self, _location: &Location) -> bool {
+        true
+    }
+
+    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        self.include_metadata
+            .borrow_mut()
+            .push(request.include_metadata);
+        emit(DirectoryEvent::Batch {
+            request_id: request.id,
+            entries: vec![FileEntry {
+                location: Location::uri("admin:///etc/hosts"),
+                ..batch_entry("hosts")
+            }],
+        });
+        emit(DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: false,
+            can_trash: Some(false),
+            can_delete: Some(true),
+        });
+        LoadHandle::new(|| {})
+    }
+
+    fn fill_metadata(
+        &self,
+        request: MetadataRequest,
+        emit: Rc<dyn Fn(DirectoryEvent)>,
+    ) -> LoadHandle {
+        self.fill_calls.borrow_mut().push(request.entries);
+        emit(DirectoryEvent::MetadataFinished {
+            request_id: request.id,
+            outcome: MetadataOutcome::Complete,
+        });
+        LoadHandle::new(|| {})
+    }
+}
+
+#[test]
+fn admin_locations_suppress_visible_metadata_fills_and_enumerate_with_metadata() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let source = Rc::new(AdminEnumerateSpySource {
+        include_metadata: RefCell::new(Vec::new()),
+        fill_calls: RefCell::new(Vec::new()),
+    });
+    let browser = Browser::new(source.clone());
+    browser.navigate(Location::uri("admin:///etc"));
+    assert_eq!(
+        source.include_metadata.borrow().as_slice(),
+        &[true],
+        "admin:// listings must fetch stat attributes upfront even under Name sort"
+    );
+
+    let hosts = Location::uri("admin:///etc/hosts");
+    browser.request_metadata_fill(0, 0, hosts.clone(), false);
+    browser.request_visible_metadata_fill(0, 0, hosts.clone(), true);
+    browser.flush_metadata_fills();
+    drain_main_context();
+
+    assert!(
+        source.fill_calls.borrow().is_empty(),
+        "visible/background metadata fills must never query admin:// rows"
+    );
+}
+
+#[test]
+fn truncated_media_batch_requeues_valid_entries_with_stat_only_phase_one_updates() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let (browser, _, source) = scripted_browser(ScriptedSource::scripted(
+        vec!["a-broken.mp4", "b-pending.mp4", "c-done.mp4"],
+        (0..3).map(|_| FillAnswer::Never).collect(),
+    ));
+    browser.navigate(Location::local("/fixture"));
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+
+    let (id1, emit1) =
+        await_media_fill(&source, 0, &["a-broken.mp4", "b-pending.mp4", "c-done.mp4"]);
+    // Phase 1: failed stat for broken symlink + stat-only updates for valid files.
+    let stat_only = |name: &str| MetadataUpdate {
+        size: MetadataValue::Known(4096),
+        modified_unix_seconds: MetadataValue::Known(100),
+        mode: MetadataValue::Known(0o100644),
+        ..unknown_media_update(Location::local(format!("/fixture/{name}")))
+    };
+    emit1(DirectoryEvent::MetadataFilled {
+        request_id: id1,
+        updates: vec![
+            unknown_media_update(Location::local("/fixture/a-broken.mp4")),
+            stat_only("b-pending.mp4"),
+            stat_only("c-done.mp4"),
+        ],
+    });
+    // Phase 2 finishes only c-done.mp4 before time budget truncates b-pending.mp4.
+    emit_duration(id1, &emit1, "c-done.mp4", 60);
+    emit1(DirectoryEvent::MetadataFinished {
+        request_id: id1,
+        outcome: MetadataOutcome::Truncated,
+    });
+
+    // Next batch skips a-broken.mp4 (failed stat) and c-done.mp4, and re-queues b-pending.mp4.
+    let (id2, emit2) = await_media_fill(&source, 1, &["b-pending.mp4"]);
+    emit_duration(id2, &emit2, "b-pending.mp4", 15);
+    emit2(DirectoryEvent::MetadataFinished {
+        request_id: id2,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+    assert_eq!(
+        column_names(&browser, 0),
+        ["b-pending.mp4", "c-done.mp4", "a-broken.mp4"]
+    );
+    drain_main_context();
+}
+
+#[test]
+fn entry_repaired_while_sorted_by_name_is_reprobed_on_return_to_duration_sort() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let (browser, _, source) = scripted_browser(ScriptedSource::scripted(
+        vec!["a-broken.mp4", "b-valid.mp4"],
+        (0..3).map(|_| FillAnswer::Never).collect(),
+    ));
+    let folder = Location::local("/fixture");
+    browser.navigate(folder.clone());
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+
+    let (id1, emit1) = await_media_fill(&source, 0, &["a-broken.mp4", "b-valid.mp4"]);
+    emit1(DirectoryEvent::MetadataFilled {
+        request_id: id1,
+        updates: vec![
+            unknown_media_update(Location::local("/fixture/a-broken.mp4")),
+            duration_update("b-valid.mp4", 60),
+        ],
+    });
+    emit1(DirectoryEvent::MetadataFinished {
+        request_id: id1,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+
+    // Switch to Name sort, then repair a-broken.mp4 via a live directory splice.
+    browser.set_sort(0, SortKey::Name, SortDirection::Ascending);
+    super::folder_sorts::poll_until(|| {
+        browser
+            .column_preferences(0)
+            .is_some_and(|prefs| prefs.sort_key == SortKey::Name)
+            && browser.sort_resync_settled()
+    });
+    browser.handle_directory_change(
+        0,
+        &folder,
+        DirectoryChange::Upsert(FileEntry {
+            modified_unix_seconds: MetadataValue::Known(200),
+            ..batch_entry("a-broken.mp4")
+        }),
+    );
+
+    // Switching back to Duration must re-probe the repaired entry and sort it first.
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+    let (id2, emit2) = await_media_fill(&source, 1, &["a-broken.mp4"]);
+    emit_duration(id2, &emit2, "a-broken.mp4", 10);
+    emit2(DirectoryEvent::MetadataFinished {
+        request_id: id2,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+    assert_eq!(column_names(&browser, 0), ["a-broken.mp4", "b-valid.mp4"]);
+    drain_main_context();
+}

@@ -22,6 +22,21 @@ impl NavigationState {
     pub fn prefer_location_on_load(&mut self, depth: usize, location: Location) {
         if let Some(column) = self.columns.get_mut(depth) {
             column.preferred_on_load = Some(location);
+            column.preferred_fallback_position = None;
+            column.select_first_on_load = false;
+        }
+    }
+
+    /// Like `prefer_location_on_load`, landing near `fallback_position` when `location` is gone.
+    pub fn prefer_location_or_position_on_load(
+        &mut self,
+        depth: usize,
+        location: Location,
+        fallback_position: usize,
+    ) {
+        if let Some(column) = self.columns.get_mut(depth) {
+            column.preferred_on_load = Some(location);
+            column.preferred_fallback_position = Some(fallback_position);
             column.select_first_on_load = false;
         }
     }
@@ -29,6 +44,7 @@ impl NavigationState {
     pub fn select_locations_on_load(&mut self, depth: usize, targets: Vec<Location>) {
         if let Some(column) = self.columns.get_mut(depth) {
             column.preferred_on_load = None;
+            column.preferred_fallback_position = None;
             column.selected = None;
             column.selected_locations.clear();
             column.selection_anchor = None;
@@ -281,6 +297,7 @@ impl ColumnState {
         self.pending_reveal.clear();
         self.selection_from_reveal = false;
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.open_child_on_load = None;
         self.reload_cursor = None;
     }
@@ -318,6 +335,7 @@ impl ColumnState {
             return;
         };
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.pending_selection.clear();
         self.select_loaded_entry(position);
     }
@@ -344,9 +362,10 @@ impl ColumnState {
     pub(super) fn complete_load_selection(&mut self) -> bool {
         let before = self.selected;
         self.open_child_on_load = None;
-        let wants_first_row = self.preferred_on_load.take().is_some() || self.select_first_on_load;
-        if wants_first_row && self.awaits_fallback_cursor() {
-            self.select_first_displayed_entry();
+        let preferred_fallback = self.preferred_fallback_position.take();
+        let wants_fallback = self.preferred_on_load.take().is_some() || self.select_first_on_load;
+        if wants_fallback && self.awaits_fallback_cursor() {
+            self.select_fallback_entry(preferred_fallback);
         }
         if let Some(previous) = self.reload_cursor.take()
             && self.awaits_fallback_cursor()
@@ -357,6 +376,19 @@ impl ColumnState {
             }
         }
         self.selected != before
+    }
+
+    fn select_fallback_entry(&mut self, fallback_position: Option<usize>) {
+        match fallback_position {
+            Some(previous) => {
+                self.pending_selection.clear();
+                if let Some(position) = self.visible_neighbor(previous.min(self.entries.len() - 1))
+                {
+                    self.select_loaded_entry(position);
+                }
+            }
+            None => self.select_first_displayed_entry(),
+        }
     }
 
     pub(super) fn resolve_pending_reveal(&mut self) {
@@ -386,6 +418,7 @@ impl ColumnState {
         self.load_cursor = None;
         self.selection_from_reveal = true;
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.open_child_on_load = None;
         self.reload_cursor = None;
     }

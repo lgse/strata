@@ -738,6 +738,9 @@ pub(super) fn fill_queried(request: FillRequest, emit: Rc<dyn Fn(DirectoryEvent)
                 tally.truncated = true;
                 break;
             }
+            if location.is_administrator() {
+                continue;
+            }
             let Some(file) = location_file(location) else {
                 continue;
             };

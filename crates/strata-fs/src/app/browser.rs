@@ -92,8 +92,11 @@ enum LoadSelection {
     Nothing,
     FirstEntry,
     Target(Vec<Location>),
-    /// Selected if it is listed, otherwise the first visible entry; never revealed.
-    Prefer(Location),
+    /// Selected if it is listed, otherwise near `fallback_position` or the first visible entry; never revealed.
+    Prefer {
+        location: Location,
+        fallback_position: Option<usize>,
+    },
 }
 
 fn load_selection(select_first: bool) -> LoadSelection {
@@ -108,7 +111,14 @@ fn select_on_load(state: &mut NavigationState, depth: usize, selection: LoadSele
     match selection {
         LoadSelection::FirstEntry => state.select_first_on_load(depth),
         LoadSelection::Target(targets) => state.select_locations_on_load(depth, targets),
-        LoadSelection::Prefer(location) => state.prefer_location_on_load(depth, location),
+        LoadSelection::Prefer {
+            location,
+            fallback_position: Some(fallback_position),
+        } => state.prefer_location_or_position_on_load(depth, location, fallback_position),
+        LoadSelection::Prefer {
+            location,
+            fallback_position: None,
+        } => state.prefer_location_on_load(depth, location),
         LoadSelection::Nothing => {}
     }
 }
@@ -438,7 +448,6 @@ struct SortFill {
 #[derive(Clone, Copy)]
 struct MediaSortFill {
     revision: Option<RequestId>,
-    remaining_before: usize,
 }
 
 struct PendingSort {

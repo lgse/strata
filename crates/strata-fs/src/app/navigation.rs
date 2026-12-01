@@ -108,6 +108,7 @@ pub struct ColumnState {
     request_id: RequestId,
     select_first_on_load: bool,
     preferred_on_load: Option<Location>,
+    preferred_fallback_position: Option<usize>,
     open_child_on_load: Option<Location>,
     reload_cursor: Option<usize>,
     // Auto-selection must not redirect paste into the first folder.
@@ -312,6 +313,10 @@ impl NavigationState {
     pub fn active_child_position(&self, depth: usize) -> Option<usize> {
         let child = &self.columns.get(depth + 1)?.location;
         self.columns.get(depth)?.location_position(child)
+    }
+
+    pub fn location_position(&self, depth: usize, location: &Location) -> Option<usize> {
+        self.columns.get(depth)?.location_position(location)
     }
 
     pub fn cursor_entry(&self, depth: usize) -> Option<FileEntry> {
