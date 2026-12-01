@@ -6,7 +6,7 @@ use gio::prelude::FileExt;
 use rune::{El, Tx, col, el, row, text};
 use strata_components::dialog::{Focus, StrataDialog, Tone, keep_words_whole};
 use strata_core::i18n::{file_size, tr};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{
     ActiveDialog, dismiss,
@@ -212,16 +212,19 @@ fn mount_point_text(path: Option<&std::path::Path>) -> String {
 
 fn detail_row(look: &Look, heading: &str, value: &str) -> El {
     let kit = &look.kit;
+    let heading_offset =
+        ((typography::line_of(kit.ty.ui) - typography::line_of(look.ty.heading)) * 0.5).max(0.0);
     row()
         .w_full()
         .gap(look.space.md)
-        .center_y()
+        .items_start()
         .child(
             text(keep_words_whole(heading))
                 .label(heading.to_owned())
                 .font(look.ty.heading)
                 .color(kit.c.text_muted)
-                .w(LABEL_WIDTH),
+                .w(LABEL_WIDTH)
+                .mt(heading_offset),
         )
         .child(
             text(keep_words_whole(value))

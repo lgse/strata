@@ -2466,3 +2466,101 @@ fn entry_icon_renders_custom_color_folder_badge_emoji_and_catalog_icons_in_heade
         );
     }
 }
+
+#[test]
+fn long_title_clamps_to_two_lines_keeps_body_room_and_preserves_accessible_name() {
+    struct TitleCase {
+        title: String,
+        elide_middle: bool,
+    }
+
+    let view = |s: &TitleCase, _cx: &mut Cx<TitleCase>| {
+        let look = Look::fallback(false).with_params(&LookParams {
+            animations: false,
+            ..LookParams::default()
+        });
+        let mut layer = Vec::new();
+        super::StrataDialog::new("d", s.title.clone(), |_: &mut TitleCase| {})
+            .open(true)
+            .title_elide_middle(s.elide_middle)
+            .subtitle("Plain text document")
+            .icon(IconName::Info)
+            .close_label("Close")
+            .message("Row 1\nRow 2\nRow 3\nRow 4\nRow 5\nRow 6\nRow 7\nRow 8")
+            .action("open", "Open", |_: &mut TitleCase| {})
+            .action("rename", "Rename", |_: &mut TitleCase| {})
+            .action("copy", "Copy path", |_: &mut TitleCase| {})
+            .build(&look, &mut layer);
+        rune_kit::root(col().w_full().h_full(), layer)
+    };
+
+    let look = Look::fallback(false);
+    let max_title_h = 2.0 * typography::line_of(look.ty.title) + 1.0;
+    let long_hyphenated = "super-long-filename-that-should-wrap-or-truncate-cleanly-across-columns-list-icons-and-properties-dialog-0123456789-abcdefghijklmnopqrstuvwxyz-end.txt";
+    let long_unbroken = format!("{}.txt", "a".repeat(120));
+
+    for (title, elide_middle, expect_cut) in [
+        (long_hyphenated.to_owned(), true, true),
+        (long_unbroken, true, true),
+        (long_hyphenated.to_owned(), false, true),
+        ("Permanently delete 1 item?".to_owned(), false, false),
+    ] {
+        let mut rt = Runtime::new(
+            TitleCase {
+                title: title.clone(),
+                elide_middle,
+            },
+            view,
+            (360.0, 320.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let elements = rt.elements();
+        let find = |k: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .unwrap_or_else(|| panic!("missing {k}"))
+        };
+        let dialog = find("d-dialog");
+        let title_el = find("d-title");
+        let body = find("d-body");
+        let header_h = body.rect[1] - dialog.rect[1];
+
+        assert!(
+            title_el.rect[3] <= max_title_h,
+            "title height {:.1} exceeded two-line cap {max_title_h:.1} for {title:?}",
+            title_el.rect[3]
+        );
+        assert!(
+            title_el.rect[0] + title_el.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5,
+            "title {:?} overflowed dialog {:?}",
+            title_el.rect,
+            dialog.rect
+        );
+        assert_eq!(
+            title_el.text_cut, expect_cut,
+            "unexpected text_cut for {title:?} (elide_middle={elide_middle})"
+        );
+        assert!(
+            body.rect[3] >= 120.0 && body.rect[3] > header_h,
+            "body height {:.1} was crushed by header height {:.1} for {title:?}",
+            body.rect[3],
+            header_h
+        );
+        assert_eq!(
+            dialog.label.as_deref(),
+            Some(title.as_str()),
+            "dialog accessible name must preserve full title {title:?}"
+        );
+        assert!(
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(title.as_str())),
+            "accessibility tree must expose full unclipped title {title:?}"
+        );
+    }
+}

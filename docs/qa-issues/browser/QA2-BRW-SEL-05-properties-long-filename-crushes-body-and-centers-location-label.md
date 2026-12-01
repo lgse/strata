@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-05
 title: "Properties dialog with a long filename at narrow/short sizes crushes the body to a ~34 px slit, and vertically centers LOCATION on multi-line paths"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -67,3 +67,9 @@ Two layout defects affect the Properties dialog when displaying long filenames o
 1. Cap the `StrataDialog` header title (or Properties title via middle-ellipsizing / `.max_lines(2)` or `3` with full title preserved on `dialog` accessible name and tooltip if truncated) in `crates/strata-components/src/dialog/action.rs:404-412` so headers cannot consume the dialog body at small heights.
 2. In `crates/strata-app/src/properties/view.rs:243-258` (`DetailRow::build`) and `crates/strata-app/src/raw_details.rs:152-172`, replace `.center_y()` with top alignment (`.items_start()` with optical top offset matching heading-to-body baseline) so key labels stay anchored to line 1 of wrapped values (while keeping single-line rows and trailing spinner/warning icons aligned).
 3. Add a layout test in `crates/strata-app/src/properties/tests.rs` opening Properties for a 150-char filename at `360×320` and asserting `scroll-view#properties-*-body` retains a usable height (e.g., `>= 120 px`) and `LOCATION` aligns with the top of its value.
+
+## Resolution
+
+- Bounded `StrataDialog` header titles to `TITLE_MAX_LINES` (2 lines) with `.wrap_anywhere().max_lines(2)` and added `StrataDialog::title_elide_middle(bool)` so Properties preserves both the leading name and file extension when clamping long filenames while keeping the full unclipped filename on the dialog's accessible name.
+- Switched detail rows in `properties::view::DetailRow::build`, `raw_details::section_el`, and `drive_dialogs::properties::detail_row` from `.center_y()` to `.items_start()` with semantic line-height-derived top alignment for the heading label (and line-1 vertical centering for trailing spinner/warning suffixes), so headings anchor to the first line of wrapped values across all text sizes.
+- Added headless regression tests in `crates/strata-components/src/dialog/tests.rs`, `crates/strata-app/src/properties/tests.rs`, and `crates/strata-app/src/raw_details/tests.rs`.
