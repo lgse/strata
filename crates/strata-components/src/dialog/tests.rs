@@ -1730,6 +1730,7 @@ struct ShieldState {
     second_instant_open: bool,
     animations: bool,
     reduced_motion: bool,
+    freeze_motion: bool,
     motion: ShieldMotion,
     host: ShieldHost,
     shield: super::ClosingShield,
@@ -1750,6 +1751,7 @@ impl ShieldState {
             second_instant_open: false,
             animations,
             reduced_motion,
+            freeze_motion: false,
             motion,
             host,
             shield: super::ClosingShield::default(),
@@ -1802,7 +1804,10 @@ fn has_closing_shield(rt: &Runtime<ShieldState>, host: ShieldHost) -> bool {
         .any(|e| e.key.as_deref() == Some(wanted))
 }
 
-fn shield_view(s: &ShieldState, _cx: &mut Cx<ShieldState>) -> El {
+fn shield_view(s: &ShieldState, cx: &mut Cx<ShieldState>) -> El {
+    if s.freeze_motion {
+        cx.time_scale(0.0);
+    }
     let mut look = Look::fallback(false);
     look.animations = s.animations;
     let kit = &look.kit;
@@ -2213,5 +2218,113 @@ fn closed_standalone_dialogs_mount_no_closing_shields() {
         count_shields(&rt),
         0,
         "standalone closing shield unmounts once its exit fade finishes"
+    );
+}
+
+#[test]
+fn frozen_animation_closing_shield_disarms_at_safety_deadline_without_infinite_wakes() {
+    for host in [ShieldHost::Standalone, ShieldHost::HostScope] {
+        let mut rt = shield_runtime(true, false, ShieldMotion::Scale, host);
+        rt.frame(0.0);
+        let (hx, hy) = shield_center(&rt, "under-home");
+
+        rt.update(|s, _| s.open = true);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Freeze animation springs (simulating a hidden/covered/minimized/frozen window where
+        // presented opacity stays at 1.0 > 0.001) before dismissing the dialog.
+        rt.update(|s, _| s.freeze_motion = true);
+        rt.frame(1.0 / 60.0);
+        click_point(&mut rt, hx, hy);
+        assert!(!rt.state.open, "{host:?}: backdrop click dismisses dialog");
+
+        // Past the initial 0.31 s check delay, opacity is still frozen at 1.0 so the shield is
+        // still closing and waiting on a bounded retry wake.
+        for _ in 0..22 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            has_closing_shield(&rt, host),
+            "{host:?}: shield remains mounted while opacity is frozen before safety deadline"
+        );
+        assert!(
+            rt.wake_deadline().is_some(),
+            "{host:?}: shield schedules a retry wake before safety deadline"
+        );
+
+        // Once the 1.5 s safety deadline elapses, the shield disarms cleanly, unmounts from
+        // elements(), stops scheduling wakes, and exposes underlying controls again.
+        for _ in 0..85 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            !has_closing_shield(&rt, host),
+            "{host:?}: frozen closing shield must disarm and unmount once safety deadline expires"
+        );
+        assert!(
+            rt.wake_deadline().is_none(),
+            "{host:?}: disarmed closing shield must not reschedule wake_after indefinitely"
+        );
+        click_point(&mut rt, hx, hy);
+        assert_eq!(
+            rt.state.underlying_presses, 1,
+            "{host:?}: underlying button must respond once frozen shield disarms"
+        );
+    }
+}
+
+#[test]
+fn standalone_shield_poll_ignores_other_state_types_on_same_thread() {
+    struct OtherState;
+
+    let mut primary = shield_runtime(true, false, ShieldMotion::Scale, ShieldHost::Standalone);
+    primary.frame(0.0);
+    let (hx, hy) = shield_center(&primary, "under-home");
+    primary.update(|s, _| s.open = true);
+    for _ in 0..20 {
+        primary.frame(1.0 / 60.0);
+    }
+    click_point(&mut primary, hx, hy);
+    primary.frame(0.02);
+    assert!(
+        has_closing_shield(&primary, ShieldHost::Standalone),
+        "primary standalone shield is actively closing"
+    );
+
+    // A second runtime with a different state type polling standalone shields on the same thread
+    // must neither inherit stray wakes nor disarm the first runtime's closing shield.
+    let mut other = Runtime::new(
+        OtherState,
+        |_, _| rune_kit::root(col().w_full().h_full(), Vec::new()),
+        (400.0, 300.0),
+        Env::new(false, 1.0),
+    );
+    other.poll =
+        Some(|_, clock, tx| super::poll_standalone_closing_shields::<OtherState>(clock, tx));
+    other.frame(0.0);
+    for _ in 0..35 {
+        other.frame(1.0 / 60.0);
+    }
+    assert!(
+        other.wake_deadline().is_none(),
+        "unrelated state type must not receive stray closing-shield wakes"
+    );
+
+    // Primary runtime's shield must still be armed and swallowing clicks mid-close.
+    click_point(&mut primary, hx, hy);
+    assert_eq!(
+        primary.state.underlying_presses, 0,
+        "polling an unrelated state type must not disarm another runtime's closing shield"
+    );
+
+    // Advancing the primary runtime settles and unmounts its own shield cleanly.
+    for _ in 0..30 {
+        primary.frame(1.0 / 60.0);
+    }
+    assert!(
+        !has_closing_shield(&primary, ShieldHost::Standalone),
+        "primary runtime unmounts its own shield once settled"
     );
 }

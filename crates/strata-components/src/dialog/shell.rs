@@ -2,6 +2,7 @@
 
 //! The modal shell: backdrop, motion, dismissal, sizing and key routing around any panel.
 
+use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,7 +25,13 @@ const MAX_KEPT_STANDALONE_SHIELDS: usize = 64;
 /// so waiting `0.31 s` avoids per-frame commits during the fade and usually unmounts in one read.
 const SHIELD_POLL_INITIAL_DELAY: f64 = 0.31;
 const SHIELD_POLL_RETRY_STEP: f64 = 1.0 / 60.0;
+/// Hard safety cap for `ClosingShield::poll` so a hidden, covered, minimized, or frozen window
+/// (`time_scale == 0.0`) whose presented opacity never advances still disarms cleanly instead of
+/// rescheduling `wake_after` indefinitely.
+const SHIELD_POLL_MAX_DURATION: f64 = 1.5;
 const HIT_TEST_OPACITY_CUTOFF: f32 = 0.001;
+
+type StandaloneKey = (TypeId, u64, String);
 
 #[derive(Clone, Copy, Default)]
 struct ShieldPass {
@@ -39,6 +46,7 @@ enum ShieldPhase {
     Open,
     Closing {
         generation: u64,
+        started_at: Option<f64>,
         next_check_at: Option<f64>,
     },
 }
@@ -126,24 +134,33 @@ impl ClosingShield {
     }
 
     /// Polls an active closing shield so it unmounts once its exit fade crosses Rune's hit-test
-    /// cutoff (`opacity <= 0.001`). Call from the host's `poll(state, clock, tx)`.
+    /// cutoff (`opacity <= 0.001`), or after [`SHIELD_POLL_MAX_DURATION`] if animation progress is
+    /// stalled (e.g. a hidden, covered, minimized, or frozen window). Call from the host's
+    /// `poll(state, clock, tx)`.
     pub fn poll<S: 'static>(&self, clock: f64, tx: &mut Tx) -> bool {
         self.core.last_clock.set(Some(clock));
         let ShieldPhase::Closing {
             generation,
+            started_at,
             next_check_at,
         } = self.core.phase.get()
         else {
             return false;
         };
-        let due = next_check_at.unwrap_or_else(|| {
-            let at = clock + SHIELD_POLL_INITIAL_DELAY;
+        let started = started_at.unwrap_or(clock);
+        let due = next_check_at.unwrap_or(started + SHIELD_POLL_INITIAL_DELAY);
+        if started_at.is_none() || next_check_at.is_none() {
             self.core.phase.set(ShieldPhase::Closing {
                 generation,
-                next_check_at: Some(at),
+                started_at: Some(started),
+                next_check_at: Some(due),
             });
-            at
-        });
+        }
+        let deadline = started + SHIELD_POLL_MAX_DURATION;
+        if clock + 1e-6 >= deadline {
+            self.core.phase.set(ShieldPhase::Idle);
+            return true;
+        }
         if clock + 1e-6 < due {
             let wait = (due - clock).max(SHIELD_POLL_RETRY_STEP);
             tx.wake_after(Duration::from_secs_f64(wait));
@@ -163,11 +180,13 @@ impl ClosingShield {
                 if current != generation {
                     return;
                 }
-                if drawn.is_none_or(|(_, opacity)| opacity <= HIT_TEST_OPACITY_CUTOFF) {
+                let expired = clock + SHIELD_POLL_RETRY_STEP + 1e-6 >= deadline;
+                if expired || drawn.is_none_or(|(_, opacity)| opacity <= HIT_TEST_OPACITY_CUTOFF) {
                     core.phase.set(ShieldPhase::Idle);
                 } else {
                     core.phase.set(ShieldPhase::Closing {
                         generation,
+                        started_at: Some(started),
                         next_check_at: Some(clock + SHIELD_POLL_RETRY_STEP),
                     });
                     tx.wake_after(Duration::from_secs_f64(SHIELD_POLL_RETRY_STEP));
@@ -197,13 +216,11 @@ impl ClosingShield {
             ShieldPhase::Open => {
                 let generation = self.core.generation.get().wrapping_add(1);
                 self.core.generation.set(generation);
-                let next_check_at = self
-                    .core
-                    .last_clock
-                    .get()
-                    .map(|t| t + SHIELD_POLL_INITIAL_DELAY);
+                let started_at = self.core.last_clock.get();
+                let next_check_at = started_at.map(|t| t + SHIELD_POLL_INITIAL_DELAY);
                 self.core.phase.set(ShieldPhase::Closing {
                     generation,
+                    started_at,
                     next_check_at,
                 });
                 Some(closing_shield::<S>(
@@ -223,7 +240,7 @@ impl ClosingShield {
 
 thread_local! {
     static SHIELD_PASS: Cell<Option<ShieldPass>> = const { Cell::new(None) };
-    static STANDALONE_SHIELDS: RefCell<HashMap<(u64, String), ClosingShield>> =
+    static STANDALONE_SHIELDS: RefCell<HashMap<StandaloneKey, ClosingShield>> =
         RefCell::new(HashMap::new());
 }
 
@@ -235,13 +252,21 @@ impl Drop for RestoreShieldPass {
     }
 }
 
-/// Polls closing shields armed by standalone [`DialogShell`] callers (outside
+/// Polls closing shields armed by standalone [`DialogShell`] callers for state type `S` (outside
 /// [`ClosingShield::scope`]) so they unmount cleanly once their exit fade settles.
+///
+/// Multi-runtime hosts sharing the same state type `S` on one thread should own a per-window
+/// [`ClosingShield`] with [`ClosingShield::scope`] and [`ClosingShield::poll`] instead.
 pub fn poll_standalone_closing_shields<S: 'static>(clock: f64, tx: &mut Tx) -> bool {
+    let state_type = TypeId::of::<S>();
     let active: Vec<ClosingShield> = STANDALONE_SHIELDS.with(|shields| {
         let mut shields = shields.borrow_mut();
         shields.retain(|_, shield| !shield.is_idle());
-        shields.values().map(ClosingShield::clone_handle).collect()
+        shields
+            .iter()
+            .filter(|((ty, _, _), _)| *ty == state_type)
+            .map(|(_, shield)| shield.clone_handle())
+            .collect()
     });
     let mut changed = false;
     for shield in active {
@@ -509,8 +534,10 @@ fn backdrop(kit: &rune_kit::Kit, motion: Transition) -> El {
 }
 
 fn standalone_shield<S: 'static>(dialog_key: &str, open: bool, animated_shell: bool) -> Option<El> {
+    let state_type = TypeId::of::<S>();
+    let runtime_id = rune::current_runtime_id();
     let shield_key = format!("{dialog_key}-closing-shield");
-    let id = (rune::current_runtime_id(), shield_key.clone());
+    let id = (state_type, runtime_id, shield_key.clone());
     STANDALONE_SHIELDS.with(|shields| {
         let mut shields = shields.borrow_mut();
         shields.retain(|_, shield| !shield.is_idle());
@@ -520,7 +547,10 @@ fn standalone_shield<S: 'static>(dialog_key: &str, open: bool, animated_shell: b
         }
         if open {
             if shields.len() >= MAX_KEPT_STANDALONE_SHIELDS && !shields.contains_key(&id) {
-                shields.clear();
+                shields.retain(|(ty, rt, _), _| *ty == state_type && *rt == runtime_id);
+                if shields.len() >= MAX_KEPT_STANDALONE_SHIELDS {
+                    shields.retain(|_, shield| !shield.is_closing());
+                }
             }
             let shield = shields
                 .entry(id)

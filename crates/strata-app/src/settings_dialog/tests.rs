@@ -425,8 +425,12 @@ fn settings_scrollbars_mount_track_scroll_and_stay_idle_at_rest() {
             click(&mut host, "settings-action-editor-tabs-tab-2");
             assert!(is_mounted(&host, "settings-action-editor-tab-2-scrollbar"));
 
-            // Dismissing the editor leaves Settings idle with no spurious poll churn.
+            // Dismissing the editor and letting its close animation settle leaves Settings idle
+            // with no spurious poll churn.
             press(&mut host, Key::Escape, Mods::default());
+            for _ in 0..20 {
+                let _ = host.step_virtual(1.0 / 60.0);
+            }
             idle(&mut host);
             let mut tx = rune::Tx::default();
             assert!(
