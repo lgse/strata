@@ -1,7 +1,7 @@
 ---
 id: APP-21
 title: "CLI parsing diverges for trailing --version (strata <dir> --version) and --qa on non-qa builds"
-status: open
+status: fixed
 severity: P3
 area: app
 source_pass: pass1
@@ -46,3 +46,9 @@ CLI argument parsing in `strata-next`'s `launch.rs` diverges from `main` in two 
 
 - Confirm with maintainers whether `strata-next`'s stricter getopt-style CLI parsing is an intentional UX improvement (in which case update the `app/packaging` and `app/infrastructure` specs/probes — users can pass `strata -- --version` for literal filenames) or restrict `--version` matching to `argv[1]` (when `paths.is_empty()`) to match `main` verbatim.
 - Ensure unit tests in `crates/strata-app/src/launch.rs` explicitly assert the chosen behavior for `strata --version <dir>`, `strata <dir> --version`, `strata -- --version`, and `strata --qa` on non-`qa` builds.
+
+## Resolution
+
+- Restricted `--version` / `-V` recognition in `crates/strata-app/src/launch.rs` (`parse`) to `argv[1]` so `strata --version` and `strata --version <dir>` print the version and exit `0`, `strata -- --version` treats `--version` as a literal path, and trailing `strata <dir> --version` (or `--version` after another option) is rejected as an unknown option with `ExitCode::FAILURE` (`1`). This matches `main`'s actual runtime behavior (`src/main.rs:69-86, 264-267, 361-374, 438`), where `launch_mode` only recognizes `--version` at `argv[1]` and `gtk::Application::run_with_args_os` / GLib `GOptionContext` rejects any trailing `--version` before `--` with `Unknown option --version` and exit code `1`.
+- Confirmed `strata --qa` on builds without the `qa` feature already matches `main`'s runtime behavior: in `main` (`src/main.rs:82-84, 438`), `launch_mode` returns `LaunchMode::Application` and GLib `GOptionContext` then rejects `--qa` as `Unknown option --qa` with exit code `1` (rather than falling through to a plain launch); `launch::run` likewise rejects `--qa` with `unknown option --qa` and `ExitCode::FAILURE` (`1`).
+- Added behavioral tests in `crates/strata-app/src/launch/tests.rs` covering `strata --version <dir>`, `strata <dir> --version`, `strata -- --version`, `strata <dir> --qa`, `strata -- --qa`, and feature-gated `strata --qa` under both `#[cfg(not(feature = "qa"))]` and `#[cfg(feature = "qa")]`.

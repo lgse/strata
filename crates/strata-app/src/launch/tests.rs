@@ -26,9 +26,31 @@ fn arguments_name_paths_the_portal_or_ask_for_help() {
         (&["--help"], Ok(Command::Help)),
         (&["/srv/files", "-h"], Ok(Command::Help)),
         (&["--version"], Ok(Command::Version)),
+        (&["--version", "/srv/files"], Ok(Command::Version)),
+        (&["--version", "--help"], Ok(Command::Version)),
         (&["-V"], Ok(Command::Version)),
+        (&["-V", "/srv/files"], Ok(Command::Version)),
+        (&["--help", "--version"], Ok(Command::Help)),
+        (
+            &["/srv/files", "--version"],
+            Err("unknown option --version".to_owned()),
+        ),
+        (&["/srv/files", "-V"], Err("unknown option -V".to_owned())),
+        (
+            &["--gapplication-service", "--version"],
+            Err("unknown option --version".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "/dev/sdb1", "--version"],
+            Err("unknown option --version".to_owned()),
+        ),
         (&["--", "--version"], open(&["--version"])),
         (&["--qa"], Err("unknown option --qa".to_owned())),
+        (
+            &["/srv/files", "--qa"],
+            Err("unknown option --qa".to_owned()),
+        ),
+        (&["--", "--qa"], open(&["--qa"])),
         (&["--portal"], Ok(Command::Portal)),
         (&["--", "--portal"], open(&["--portal"])),
         (&["--portal", "--help"], Ok(Command::Help)),
@@ -162,11 +184,41 @@ fn cli_usage_errors_exit_with_failure_status_matching_main() {
         &["strata", "--unlock-volume", "not-a-device"][..],
         &["strata", "--unlock-volume="],
         &["strata", "--unlock-volume=/dev/sdb1", "/srv/files"],
+        &["strata", "/srv/files", "--version"],
+        &["strata", "/srv/files", "-V"],
+        &["strata", "/srv/files", "--qa"],
         &["strata", "--unknown-option"],
     ] {
         let actual = format!("{:?}", run(arguments(list)));
         assert_eq!(actual, expected_failure, "{list:?}");
     }
+
+    let expected_success = format!("{:?}", ExitCode::SUCCESS);
+    for list in [
+        &["strata", "--version"][..],
+        &["strata", "--version", "/srv/files"],
+    ] {
+        let actual = format!("{:?}", run(arguments(list)));
+        assert_eq!(actual, expected_success, "{list:?}");
+    }
+}
+
+#[cfg(not(feature = "qa"))]
+#[test]
+fn qa_flag_exits_with_failure_when_qa_feature_is_disabled() {
+    assert_eq!(
+        format!("{:?}", run(arguments(&["strata", "--qa"]))),
+        format!("{:?}", ExitCode::FAILURE)
+    );
+}
+
+#[cfg(feature = "qa")]
+#[test]
+fn qa_flag_without_target_uses_qa_usage_exit_status_when_qa_feature_is_enabled() {
+    assert_eq!(
+        format!("{:?}", run(arguments(&["strata", "--qa"]))),
+        format!("{:?}", ExitCode::from(2))
+    );
 }
 
 #[test]

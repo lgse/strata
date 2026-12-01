@@ -74,7 +74,6 @@ fn apply_option(
 ) -> Result<OptionStep, String> {
     match option {
         "--help" | "-h" => Ok(OptionStep::Immediate(Command::Help)),
-        "--version" | "-V" => Ok(OptionStep::Immediate(Command::Version)),
         "--portal" => {
             parsed.portals += 1;
             Ok(OptionStep::Continue)
@@ -113,8 +112,17 @@ fn finish_parse(parsed: ParsedOptions) -> Result<Command, String> {
 }
 
 /// Byte-safe: non-UTF-8 arguments are paths unless they carry a `--unlock-volume=` prefix before `--`.
+/// Matches `main`'s `launch_mode`: `--version`/`-V` only applies as `argv[1]`; a later occurrence
+/// before `--` is rejected as an unknown option.
 fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
-    let mut arguments = arguments.into_iter();
+    let mut arguments = arguments.into_iter().peekable();
+    if arguments
+        .peek()
+        .and_then(|argument| argument.to_str())
+        .is_some_and(|option| matches!(option, "--version" | "-V"))
+    {
+        return Ok(Command::Version);
+    }
     let mut parsed = ParsedOptions::default();
     let mut options_ended = false;
     while let Some(argument) = arguments.next() {
