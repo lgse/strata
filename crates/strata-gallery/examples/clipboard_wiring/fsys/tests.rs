@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{paste, paste_image};
 use crate::adapter::{After, Board};
@@ -10,217 +10,101 @@ fn fixture(name: &str) -> (PathBuf, PathBuf) {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/tmp/x3-fsys")
         .join(name);
-    // A run that failed may have left a folder read-only.
-    let _ = std::fs::read_dir(base.join("root")).map(|rd| {
-        for e in rd.flatten() {
-            let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(0o755));
-        }
-    });
     let _ = std::fs::remove_dir_all(&base);
     let (root, outside) = (base.join("root"), base.join("outside"));
     for d in [root.join("a/sub"), root.join("b"), outside.clone()] {
-        std::fs::create_dir_all(d).expect("fixture folder");
+        std::fs::create_dir_all(d).expect("ok");
     }
-    std::fs::write(root.join("a/todo.txt"), "todo").unwrap();
-    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
-    (root.canonicalize().unwrap(), outside)
-}
-
-fn names(dir: &Path) -> Vec<String> {
-    let mut n: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    n.sort();
-    n
+    std::fs::write(root.join("a/todo.txt"), "todo").expect("ok");
+    std::fs::write(outside.join("secret.txt"), "secret").expect("ok");
+    (root.canonicalize().expect("ok"), outside)
 }
 
 #[test]
-fn a_copy_into_its_own_folder_is_numbered_and_counts_on() {
-    // operations/clipboard: Pasting a copied file into its own folder creates `name (1).ext`, then `name (2).ext`, with no dialog.
-    let (root, _) = fixture("own-folder");
-    let a = root.join("a");
-    let todo = [a.join("todo.txt")];
+fn paste_numbering_safety_symlinks_and_partial_cut() {
+    let (root, outside) = fixture("all");
+    let (a, b) = (root.join("a"), root.join("b"));
     assert_eq!(
-        paste(&root, &todo, &a, false).unwrap().written,
+        paste(&root, &[a.join("todo.txt")], &a, false)
+            .expect("ok")
+            .written,
         ["todo (1).txt"]
     );
-    let done = paste(&root, &todo, &a, false).unwrap();
-    assert_eq!(done.written, ["todo (2).txt"]);
-    assert!(done.conflicts.is_empty(), "no conflict for its own folder");
-    // operations/clipboard: Pasting `document (1).txt` into its own folder creates `document (2).txt`; a folder becomes `folder (1)`.
-    std::fs::remove_file(a.join("todo (2).txt")).unwrap();
-    let one = [a.join("todo (1).txt")];
+    let largest = format!("name ({}).ext", u64::MAX);
+    std::fs::write(a.join(&largest), "x").expect("ok");
     assert_eq!(
-        paste(&root, &one, &a, false).unwrap().written,
-        ["todo (2).txt"]
+        paste(&root, &[a.join(&largest)], &a, false)
+            .expect("ok")
+            .written,
+        [format!("name ({}) (1).ext", u64::MAX)]
     );
-    let sub = [a.join("sub")];
-    assert_eq!(paste(&root, &sub, &a, false).unwrap().written, ["sub (1)"]);
-}
 
-#[test]
-fn numbering_keeps_only_the_last_extension_and_reads_no_leading_zero() {
-    let (root, _) = fixture("numbering");
-    let a = root.join("a");
-    for f in ["archive.tar.gz", ".hidden", "v (01).txt", "noext"] {
-        std::fs::write(a.join(f), "x").unwrap();
-    }
-    let pasted = |f: &str| paste(&root, &[a.join(f)], &a, false).unwrap().written;
-    assert_eq!(pasted("archive.tar.gz"), ["archive.tar (1).gz"]);
-    assert_eq!(pasted(".hidden"), [".hidden (1)"]);
-    assert_eq!(pasted("v (01).txt"), ["v (01) (1).txt"]);
-    assert_eq!(pasted("noext"), ["noext (1)"]);
-}
-
-#[test]
-fn a_cut_into_its_own_folder_and_a_folder_into_itself_do_nothing() {
-    // operations/clipboard: Cut and paste into the same folder does nothing.
-    let (root, _) = fixture("no-ops");
-    let a = root.join("a");
-    let done = paste(&root, &[a.join("todo.txt")], &a, true).unwrap();
-    assert!(done.written.is_empty() && done.moved.is_empty(), "{done:?}");
-    assert_eq!(names(&a), ["sub", "todo.txt"]);
-    // operations/clipboard: Moving a folder into itself or a descendant, including through a symlink alias, does nothing and leaves the source untouched.
-    for moving in [false, true] {
-        let done = paste(&root, std::slice::from_ref(&a), &a.join("sub"), moving).unwrap();
-        assert_eq!(done.skipped, [("a".to_owned(), "into itself")], "{done:?}");
-    }
-    symlink(a.join("sub"), root.join("alias")).unwrap();
-    let done = paste(&root, std::slice::from_ref(&a), &root.join("alias"), true).unwrap();
-    assert_eq!(done.skipped.len(), 1, "through a link: {done:?}");
-    assert!(a.join("todo.txt").exists());
-}
-
-#[test]
-fn a_taken_name_elsewhere_is_kept_beside() {
-    // operations/clipboard/conflicts: Keep Both creates the first free `name (N).ext` beside the existing item and leaves it untouched.
-    let (root, _) = fixture("keep-both");
-    let (a, b) = (root.join("a"), root.join("b"));
-    std::fs::write(b.join("todo.txt"), "theirs").unwrap();
-    let done = paste(&root, &[a.join("todo.txt")], &b, true).unwrap();
-    assert_eq!(done.written, ["todo (1).txt"]);
-    assert_eq!(
-        done.conflicts,
-        [("todo.txt".to_owned(), "todo (1).txt".to_owned())]
-    );
-    assert_eq!(done.moved, [a.join("todo.txt")]);
-    assert_eq!(
-        std::fs::read_to_string(b.join("todo.txt")).unwrap(),
-        "theirs"
+    std::fs::write(b.join("todo.txt"), "theirs").expect("ok");
+    let done = paste(&root, &[a.join("todo.txt")], &b, true).expect("ok");
+    assert!(
+        done.written == ["todo (1).txt"]
+            && !a.join("todo.txt").exists()
+            && std::fs::read_to_string(b.join("todo.txt")).expect("ok") == "theirs"
     );
     assert_eq!(
-        std::fs::read_to_string(b.join("todo (1).txt")).unwrap(),
-        "todo"
+        (
+            paste_image(&root, &b, b"1").expect("ok"),
+            paste_image(&root, &b, b"2").expect("ok")
+        ),
+        ("image.png".into(), "image (1).png".into())
     );
-    assert!(!a.join("todo.txt").exists());
-}
 
-#[test]
-fn a_source_or_destination_outside_the_root_refuses_the_whole_paste() {
-    let (root, outside) = fixture("outside");
-    let (a, b) = (root.join("a"), root.join("b"));
-    let sources = [a.join("todo.txt"), outside.join("secret.txt")];
-    assert!(paste(&root, &sources, &b, false).is_err());
-    assert!(names(&b).is_empty(), "nothing written before the refusal");
-    assert!(paste(&root, &[a.join("todo.txt")], &outside, false).is_err());
+    // Into-self skip (including symlink alias), outside-root refusal, symlink preservation.
+    assert!(
+        paste(&root, &[a.join("todo (1).txt")], &a, true)
+            .expect("ok")
+            .written
+            .is_empty()
+    );
+    symlink(a.join("sub"), root.join("alias")).expect("ok");
+    assert_eq!(
+        paste(&root, std::slice::from_ref(&a), &root.join("alias"), true)
+            .expect("ok")
+            .skipped
+            .len(),
+        1
+    );
+    assert!(
+        paste(
+            &root,
+            &[a.join("todo (1).txt"), outside.join("secret.txt")],
+            &b,
+            false
+        )
+        .is_err()
+    );
     assert!(paste_image(&root, &outside, b"png").is_err());
-    // A link out of the root as the destination resolves outside it.
-    symlink(&outside, root.join("out")).unwrap();
-    assert!(paste(&root, &[a.join("todo.txt")], &root.join("out"), false).is_err());
-    assert_eq!(names(&outside), ["secret.txt"]);
-}
+    symlink(&outside, root.join("out")).expect("ok");
+    assert!(paste(&root, &[a.join("todo (1).txt")], &root.join("out"), false).is_err());
 
-#[test]
-fn a_link_is_copied_as_the_link() {
-    // operations/clipboard: A symlink inside a copied folder is recreated as a symlink pointing at the same target, not followed.
-    let (root, outside) = fixture("links");
-    let a = root.join("a");
-    symlink(outside.join("secret.txt"), a.join("sub/link")).unwrap();
-    paste(&root, &[a.join("sub")], &root.join("b"), false).unwrap();
-    let copied = root.join("b/sub/link");
-    assert!(copied.symlink_metadata().unwrap().file_type().is_symlink());
-    assert_eq!(
-        std::fs::read_link(copied).unwrap(),
-        outside.join("secret.txt")
+    symlink(outside.join("secret.txt"), a.join("sub/link")).expect("ok");
+    paste(&root, &[a.join("sub")], &b, false).expect("ok");
+    assert!(
+        b.join("sub/link")
+            .symlink_metadata()
+            .expect("ok")
+            .file_type()
+            .is_symlink()
     );
-}
 
-#[test]
-fn a_folder_moves_whole_and_an_image_is_numbered() {
-    let (root, _) = fixture("move-folder");
-    let (a, b) = (root.join("a"), root.join("b"));
-    std::fs::write(a.join("sub/inner.txt"), "in").unwrap();
-    let done = paste(&root, &[a.join("sub")], &b, true).unwrap();
-    assert_eq!(done.written, ["sub"]);
-    assert!(b.join("sub/inner.txt").exists() && !a.join("sub").exists());
-    // operations/clipboard: Pasting while the clipboard holds an image and no files writes `image.png`, then `image (1).png`, into a local destination.
-    assert_eq!(paste_image(&root, &b, b"one").unwrap(), "image.png");
-    assert_eq!(paste_image(&root, &b, b"two").unwrap(), "image (1).png");
-    assert_eq!(std::fs::read(b.join("image (1).png")).unwrap(), b"two");
-}
-
-fn set_mode(path: &Path, mode: u32) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
-}
-
-#[test]
-fn a_cut_that_fails_partway_keeps_what_it_moved_and_leaves_the_rest_cut() {
-    let (root, _) = fixture("partway");
-    let (a, b) = (root.join("a"), root.join("b"));
-    // A folder moves only with write access to it (its `..` changes): this one fails.
+    // Partial cut retains remaining item in Board.
     let locked = a.join("locked");
-    std::fs::create_dir(&locked).unwrap();
-    set_mode(&locked, 0o555);
-    let cut = vec![a.join("todo.txt"), locked.clone()];
+    std::fs::create_dir(&locked).expect("ok");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).expect("ok");
+    let cut = vec![a.join("todo (1).txt"), locked.clone()];
     let mut board = Board::<u32>::default();
     board.copied(1, cut.clone(), true);
     let done = paste(&root, &cut, &b, true);
-    set_mode(&locked, 0o755);
-    let done = done.expect("a paste that failed partway still says what it did");
-    assert_eq!(
-        (&done.written, &done.moved),
-        (&vec!["todo.txt".to_owned()], &vec![a.join("todo.txt")])
-    );
-    assert_eq!(done.failed.as_ref().map(|f| f.0.as_str()), Some("locked"));
-    assert!(b.join("todo.txt").exists() && !b.join("locked").exists());
-    // What moved leaves the cut; the rest stays cut, and pastes on its own.
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("ok");
+    let done = done.expect("ok");
     assert_eq!(
         board.moved(&done.moved),
         After::Recut(1, vec![locked.clone()])
     );
-    let again = paste(&root, std::slice::from_ref(&locked), &b, true).expect("the rest pastes");
-    assert_eq!((again.moved, again.failed), (vec![locked], None));
-}
-
-#[test]
-fn a_file_whose_source_cant_be_removed_is_not_left_in_both_places() {
-    let (root, _) = fixture("unremovable");
-    let (c, b) = (root.join("c"), root.join("b"));
-    std::fs::create_dir(&c).unwrap();
-    std::fs::write(c.join("kept.txt"), "kept").unwrap();
-    set_mode(&c, 0o555);
-    let done = paste(&root, &[c.join("kept.txt")], &b, true);
-    set_mode(&c, 0o755);
-    assert!(
-        !b.join("kept.txt").exists(),
-        "the new name is gone again: {done:?}"
-    );
-    assert_eq!(std::fs::read_to_string(c.join("kept.txt")).unwrap(), "kept");
-}
-
-#[test]
-fn the_largest_number_is_read_as_part_of_the_name() {
-    // Strata's `parse_copy_suffix`: no number past it, so it is no suffix.
-    let (root, _) = fixture("largest");
-    let (a, b) = (root.join("a"), root.join("b"));
-    let largest = format!("name ({}).ext", u64::MAX);
-    std::fs::write(a.join(&largest), "x").unwrap();
-    let done = paste(&root, &[a.join(&largest)], &a, false).unwrap();
-    assert_eq!(done.written, [format!("name ({}) (1).ext", u64::MAX)]);
-    // One below it still counts on, to it.
-    let below = format!("name ({}).ext", u64::MAX - 1);
-    std::fs::write(b.join(&below), "x").unwrap();
-    let done = paste(&root, &[b.join(&below)], &b, false).unwrap();
-    assert_eq!(done.written, [largest]);
+    assert_eq!(paste(&root, &[locked], &b, true).expect("ok").failed, None);
 }

@@ -16,155 +16,96 @@ pub(in crate::settings) fn isolated(name: &str, file: Option<&str>, run: impl Fn
 
 pub(in crate::settings) fn write_file(contents: &str) {
     let path = folder_views_path();
-    fs::create_dir_all(path.parent().expect("a state folder")).expect("state folder");
-    fs::write(path, contents).expect("folder views fixture");
+    fs::create_dir_all(path.parent().expect("ok")).expect("ok");
+    fs::write(path, contents).expect("ok");
 }
 
 pub(in crate::settings) fn file() -> Option<String> {
     fs::read_to_string(folder_views_path()).ok()
 }
 
-/// One folder with an icon size, as the file holds it. A larger `used` is a later use.
 pub(in crate::settings) fn folder(path: &str, icons_size: i32, used: u64) -> String {
     format!("[[folder]]\npath = \"{path}\"\nicons_size = {icons_size}\nused = {used}\n\n")
 }
 
 pub(in crate::settings) fn views(contents: &str) -> FolderViews {
-    let (views, repaired) = FolderViews::parse(contents).expect("a folder views fixture");
-    assert!(!repaired, "the fixture needed repair: {contents}");
+    let (views, repaired) = FolderViews::parse(contents).expect("ok");
+    assert!(!repaired, "fixture needed repair: {contents}");
     views
 }
 
-/// What the file holds now, as values.
 pub(in crate::settings) fn saved() -> FolderViews {
-    views(&file().expect("a saved file"))
+    views(&file().expect("ok"))
 }
 
-const MODULE: &str = "settings::folder_view_file::tests";
-
-fn own_process(name: &str, file: Option<&str>, run: impl FnOnce()) {
-    isolated(&format!("{MODULE}::{name}"), file, run);
-}
-
-#[test]
-fn loading_reads_the_file_and_no_file_is_no_values() {
-    own_process(
-        "loading_reads_the_file_and_no_file_is_no_values",
-        None,
-        || {
-            let (none, failure) = load_folder_views();
-            assert!(none.is_empty() && failure.is_none());
-            assert_eq!(file(), None, "loading wrote nothing");
-
-            let downloads = folder("/home/me/Downloads", 96, 1);
-            write_file(&downloads);
-            let (loaded, failure) = load_folder_views();
-            assert!(failure.is_none());
-            assert!(loaded.same_views(&views(&downloads)));
-            assert!(!loaded.has_unsaved(), "what was loaded is saved");
-        },
-    );
-}
-
-#[test]
-fn a_file_that_cannot_be_read_loads_as_no_values_with_the_reason() {
-    for unreadable in ["folder = [", "version = 99\n"] {
-        own_process(
-            "a_file_that_cannot_be_read_loads_as_no_values_with_the_reason",
-            Some(unreadable),
-            || {
-                let (views, failure) = load_folder_views();
-                assert!(views.is_empty());
-                let failure = failure.expect("the reason saving is off");
-                assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
-            },
-        );
-    }
-}
-
-/// A snapshot with one unsaved change: `/home/me/Pictures` lost its icon size.
 fn changed(before: &str) -> FolderViews {
     let mut snapshot = views(before);
-    assert!(snapshot.prune_default_icons_size(128));
-    assert!(snapshot.has_unsaved());
+    assert!(snapshot.prune_default_icons_size(128) && snapshot.has_unsaved());
     snapshot
 }
 
 #[test]
-fn a_save_writes_the_snapshot_and_keeps_what_another_process_saved() {
+fn load_save_merge_lock_and_unreadable_protection() {
     let downloads = folder("/home/me/Downloads", 96, 1);
     let pictures = folder("/home/me/Pictures", 128, 2);
     let ours = format!("{downloads}{pictures}");
-    own_process(
-        "a_save_writes_the_snapshot_and_keeps_what_another_process_saved",
+    isolated(
+        "settings::folder_view_file::tests::load_save_merge_lock_and_unreadable_protection",
         None,
         || {
             let path = folder_views_path();
-            // No file yet: the snapshot is written as it is.
-            let FolderViewsSave::Saved(None) = save_folder_views(&path, views(&ours), false) else {
-                panic!("the first save was not written as asked");
-            };
-            assert!(saved().same_views(&views(&ours)));
+            let (none, failure) = load_folder_views();
+            assert!(none.is_empty() && failure.is_none() && file().is_none());
+
+            assert!(matches!(
+                save_folder_views(&path, views(&ours), false),
+                FolderViewsSave::Saved(None)
+            ));
+            let (loaded, failure) = load_folder_views();
+            assert!(failure.is_none() && loaded.same_views(&views(&ours)) && !loaded.has_unsaved());
 
             let music = folder("/home/me/Music", 64, 3);
             write_file(&format!("{ours}{music}"));
             let FolderViewsSave::Saved(Some(merged)) =
                 save_folder_views(&path, changed(&ours), false)
             else {
-                panic!("the merged values did not come back");
+                panic!("expected merged values");
             };
             let expected = views(&format!("{downloads}{music}"));
-            assert!(merged.same_views(&expected));
-            assert!(saved().same_views(&expected));
-        },
-    );
-}
+            assert!(merged.same_views(&expected) && saved().same_views(&expected));
 
-#[test]
-fn a_save_never_overwrites_a_file_it_cannot_read() {
-    let ours = folder("/home/me/Pictures", 128, 1);
-    for unreadable in ["folder = [", "version = 99\n"] {
-        own_process(
-            "a_save_never_overwrites_a_file_it_cannot_read",
-            Some(unreadable),
-            || {
-                let saved = save_folder_views(&folder_views_path(), changed(&ours), false);
-                let FolderViewsSave::Failed(error) = saved else {
-                    panic!("an unreadable file was saved over");
-                };
-                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-                assert_eq!(file().as_deref(), Some(unreadable));
-            },
-        );
-    }
-}
-
-#[test]
-fn a_save_stands_back_for_another_process_except_at_exit() {
-    let ours = folder("/home/me/Pictures", 128, 1);
-    own_process(
-        "a_save_stands_back_for_another_process_except_at_exit",
-        Some(&ours),
-        || {
-            let path = folder_views_path();
-            let other_process = lock_saves(&path, Duration::ZERO).expect("the save lock");
+            // Lock blocks normal saves; exit saves proceed.
+            write_file(&pictures);
+            let lock = lock_saves(&path, Duration::ZERO).expect("ok");
             assert!(matches!(
-                save_folder_views(&path, changed(&ours), false),
+                save_folder_views(&path, changed(&pictures), false),
                 FolderViewsSave::Busy
             ));
-            assert_eq!(
-                file().as_deref(),
-                Some(ours.as_str()),
-                "nothing was written"
-            );
-
-            // At exit the save waits briefly and then goes ahead without the lock.
+            assert_eq!(file().as_deref(), Some(pictures.as_str()));
             assert!(matches!(
-                save_folder_views(&path, changed(&ours), true),
+                save_folder_views(&path, changed(&pictures), true),
                 FolderViewsSave::Saved(None)
             ));
             assert!(saved().is_empty());
-            drop(other_process);
+            drop(lock);
+
+            // Unreadable files fail load and are never overwritten.
+            for unreadable in ["folder = [", "version = 99\n"] {
+                write_file(unreadable);
+                let (loaded, failure) = load_folder_views();
+                assert!(
+                    loaded.is_empty() && failure.expect("ok").kind() == io::ErrorKind::InvalidData
+                );
+                let FolderViewsSave::Failed(err) =
+                    save_folder_views(&path, changed(&pictures), false)
+                else {
+                    panic!("unreadable file must not be overwritten");
+                };
+                assert!(
+                    err.kind() == io::ErrorKind::InvalidData
+                        && file().as_deref() == Some(unreadable)
+                );
+            }
         },
     );
 }

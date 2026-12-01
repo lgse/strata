@@ -5,23 +5,17 @@ use std::path::{Path, PathBuf};
 use super::{Preferences, SEND_TO_RECENT_DESTINATIONS_LIMIT, is_valid_send_to_relative_path};
 
 #[test]
-fn send_to_relative_path_accepts_only_non_empty_normal_relative_paths() {
+fn send_to_path_validation_and_recent_destinations() {
     for valid in ["Photos", "Photos/2026", "a/b/c"] {
-        assert!(
-            is_valid_send_to_relative_path(Path::new(valid)),
-            "{valid} must be valid"
-        );
+        assert!(is_valid_send_to_relative_path(Path::new(valid)), "{valid}");
     }
     for invalid in ["", ".", "..", "../escape", "Photos/../Other", "/abs/path"] {
         assert!(
             !is_valid_send_to_relative_path(Path::new(invalid)),
-            "{invalid} must be rejected"
+            "{invalid}"
         );
     }
-}
 
-#[test]
-fn remember_send_to_destination_is_device_scoped_deduplicated_and_capped() {
     let mut prefs = Preferences::default();
     for path in ["A", "B", "C", "B", "D"] {
         assert!(prefs.remember_send_to_destination("volume:kingston", Path::new(path), None));
@@ -31,7 +25,7 @@ fn remember_send_to_destination_is_device_scoped_deduplicated_and_capped() {
     assert!(!prefs.remember_send_to_destination(
         "volume:drive-root",
         Path::new("../outside"),
-        None,
+        None
     ));
 
     assert_eq!(SEND_TO_RECENT_DESTINATIONS_LIMIT, 3);
@@ -60,7 +54,7 @@ fn remember_send_to_destination_is_device_scoped_deduplicated_and_capped() {
         [
             PathBuf::from("Canonical"),
             PathBuf::from("D"),
-            PathBuf::from("C"),
+            PathBuf::from("C")
         ]
     );
 }
