@@ -173,10 +173,10 @@ impl<S: 'static> DockView<S> {
             );
         let accent_kit = look.accent_icon_kit();
         if let Some(end) = ended {
+            // Help alone names the icon button and provides its tooltip without duplicating description.
             let pin = IconButton::new(look.icon(IconName::Pin))
                 .variant(IconButtonVariant::Ghost)
                 .control_size(ControlSize::Mini)
-                .label(words.keep.clone())
                 .help(words.keep.clone())
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
                 .build(&accent_kit)
@@ -374,7 +374,6 @@ impl<S: 'static> DockView<S> {
             IconButton::new(look.icon(IconName::Close))
                 .variant(IconButtonVariant::Ghost)
                 .control_size(ControlSize::Mini)
-                .label(words.dismiss.clone())
                 .help(words.dismiss.clone())
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                     if get_mut(s).dismiss(id) {
@@ -382,17 +381,22 @@ impl<S: 'static> DockView<S> {
                     }
                 })
         } else {
-            IconButton::new(look.icon(IconName::Close))
+            let mut button = IconButton::new(look.icon(IconName::Close))
                 .variant(IconButtonVariant::Ghost)
                 .control_size(ControlSize::Mini)
-                .label(op.spec.cancel_label.clone())
                 .help(words.cancel_operation.clone())
                 .disabled(!op.shown.cancel_enabled)
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                     if get_mut(s).cancel(id, tx) {
                         intent(s, DockIntent::Cancel(id), tx);
                     }
-                })
+                });
+            if !op.spec.cancel_label.trim().is_empty()
+                && op.spec.cancel_label.trim() != words.cancel_operation.trim()
+            {
+                button = button.label(op.spec.cancel_label.clone());
+            }
+            button
         }
     }
 }

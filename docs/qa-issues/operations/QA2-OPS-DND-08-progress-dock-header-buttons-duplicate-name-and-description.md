@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-DND-08
 title: "Progress Dock header buttons duplicate name into description, causing double screen-reader announcements"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass2
@@ -65,3 +65,9 @@ On completed Progress Dock cards, the header icon buttons (`Keep notification` p
 
 1. In `crates/strata-components/src/progress_dock/view.rs:171-172` and `333-334`, clear redundant accessible description when `.help(...)` repeats `.label(...)` verbatim (e.g., use `.description("")` if Rune supports suppressing `help` from `description`, or drop duplicate `.help(...)` / provide distinct descriptive help text, matching how Strata handles icon buttons elsewhere in `strata-components`).
 2. Add an accessibility unit test in `crates/strata-components/src/progress_dock/` asserting `node.description() != node.label()` on completed card header buttons.
+
+## Resolution
+
+- Updated the completed card pin (`Keep notification`) and dismiss (`Dismiss notification`) `IconButton` builders in `crates/strata-components/src/progress_dock/view.rs` to set `.help(...)` without repeating the same string in `.label(...)`, letting `rune_kit::IconButton` supply both the accessible name and hover tooltip while omitting a duplicate accessible description.
+- Guarded the running card cancel button in `DockView::card_close_button` so `.label(op.spec.cancel_label)` is only attached when it is non-empty and differs from `words.cancel_operation`, preserving distinct descriptions (e.g., `"Cancel deleting"` / `"Cancel operation"`) while suppressing duplicates when `cancel_label` matches the default `"Cancel operation"`.
+- Added regression test `dock_header_buttons_omit_duplicate_a11y_descriptions_while_keeping_tooltips` in `crates/strata-components/src/progress_dock/tests.rs` verifying AccessKit names/descriptions and hover tooltips across completed and running cards.

@@ -1499,3 +1499,93 @@ fn a_card_that_finishes_with_keyboard_focus_starts_its_countdown_paused() {
         "full 5 s after blur: {end}"
     );
 }
+
+#[test]
+fn dock_header_buttons_omit_duplicate_a11y_descriptions_while_keeping_tooltips() {
+    struct Host {
+        look: strata_kit::look::Look,
+        dock: Dock,
+    }
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        DockView::new("dock", |s: &Host| &s.dock, |s: &mut Host| &mut s.dock)
+            .build(s, &s.look, &mut layer);
+        rune_kit::root(rune::col().w_full().h_full(), layer)
+    }
+
+    let mut host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        dock: Dock::new(),
+    };
+    let mut tx = Tx::default();
+    host.dock.start(1, copy(1), &mut tx);
+    host.dock.complete(1, "Copy complete", &mut tx);
+    let mut delete_spec = OpSpec::new(IconName::Trash, "Deleting items", "archive.tar");
+    delete_spec.cancel_label = "Cancel deleting".into();
+    host.dock.start(2, delete_spec, &mut tx);
+    // Default `cancel_label` matches `Words::default().cancel_operation`.
+    host.dock.start(3, copy(3), &mut tx);
+
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    let tree = rt.accessibility_tree();
+    let expected = [
+        ("dock-card-1-pin", "Keep notification", None),
+        ("dock-card-1-cancel", "Dismiss notification", None),
+        (
+            "dock-card-1-complete",
+            "Dismiss completed notification",
+            None,
+        ),
+        (
+            "dock-card-2-cancel",
+            "Cancel deleting",
+            Some("Cancel operation"),
+        ),
+        ("dock-card-3-cancel", "Cancel operation", None),
+    ];
+    for (key, name, desc) in expected {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap_or_else(|| panic!("missing a11y node {key}"));
+        assert_eq!(
+            (node.label(), node.description()),
+            (Some(name), desc),
+            "{key}"
+        );
+    }
+    for (_, node) in &tree.nodes {
+        if node.role() == rune::accesskit::Role::Button {
+            assert!(
+                node.description().is_none_or(|d| node.label() != Some(d)),
+                "button {:?} duplicated name into description: {:?}",
+                node.author_id(),
+                node.label()
+            );
+        }
+    }
+
+    let mut now = 1.0;
+    for (key, expected_tip) in [
+        ("dock-card-1-pin", "Keep notification"),
+        ("dock-card-1-cancel", "Dismiss notification"),
+        ("dock-card-2-cancel", "Cancel operation"),
+        ("dock-card-3-cancel", "Cancel operation"),
+    ] {
+        let rect = find_el(&rt.elements(), key).visible;
+        rt.pointer_move(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+        now += 1.0 / 60.0;
+        rt.frame(now);
+        now += rt.help_delay + 0.1;
+        rt.frame(now);
+        assert_eq!(
+            rt.help_tooltip().map(|(tip, _)| tip),
+            Some(expected_tip),
+            "{key}: hover tooltip should remain visible"
+        );
+    }
+}
