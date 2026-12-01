@@ -1433,6 +1433,8 @@
   "Blank": "Üres",
   "Show password": "Jelszó megjelenítése",
   "Hide password": "Jelszó elrejtése",
+  "Show passphrase": "Jelmondat megjelenítése",
+  "Hide passphrase": "Jelmondat elrejtése",
   "Document": "Dokumentum",
   "Sheets": "Munkalapok",
   "Table": "Táblázat",

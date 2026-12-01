@@ -593,3 +593,63 @@ fn host_key_question_renders_identity_dialog_and_converts_decline_to_cancelled()
         },
     );
 }
+
+#[test]
+fn reveal_toggle_accessible_name_matches_passphrase_and_password_prompts() {
+    hosted(
+        MODULE,
+        "reveal_toggle_accessible_name_matches_passphrase_and_password_prompts",
+        |mut host| {
+            let cases = [
+                (
+                    Secret::Passphrase,
+                    "Enter passphrase",
+                    "Show passphrase",
+                    "Hide passphrase",
+                ),
+                (
+                    Secret::Password,
+                    "Enter password",
+                    "Show password",
+                    "Hide password",
+                ),
+            ];
+            for (secret, message, show_label, hide_label) in cases {
+                let id = next_id();
+                let ticket = PromptTicket::new(id, Rc::new(Cell::new(false)), |_| {});
+                let request = MountRequest::Password(PasswordRequest {
+                    message: message.into(),
+                    needs_password: true,
+                    secret,
+                    ..PasswordRequest::default()
+                });
+                host.runtime().update(|app, _| {
+                    open_prompt(app, request, ticket);
+                });
+                assert!(host.run_until(PATIENCE, |h| {
+                    keyed(&h.tree(), "mount-password-reveal").is_some()
+                }));
+                idle(&mut host);
+
+                let tree = host.tree();
+                let reveal = keyed(&tree, "mount-password-reveal").expect("reveal toggle");
+                assert_eq!(text(reveal, "name"), show_label);
+
+                click_key(&mut host, "mount-password-reveal");
+                let tree = host.tree();
+                let reveal = keyed(&tree, "mount-password-reveal").expect("reveal toggle");
+                assert_eq!(text(reveal, "name"), hide_label);
+
+                click_key(&mut host, "mount-password-reveal");
+                let tree = host.tree();
+                let reveal = keyed(&tree, "mount-password-reveal").expect("reveal toggle");
+                assert_eq!(text(reveal, "name"), show_label);
+
+                host.runtime().update(|app, _| withdraw_prompt(app, id));
+                assert!(host.run_until(PATIENCE, |h| {
+                    keyed(&h.tree(), "mount-password-dialog").is_none()
+                }));
+            }
+        },
+    );
+}

@@ -1433,6 +1433,8 @@
   "Blank": "空白",
   "Show password": "パスワードを表示",
   "Hide password": "パスワードを非表示",
+  "Show passphrase": "パスフレーズを表示",
+  "Hide passphrase": "パスフレーズを非表示",
   "Document": "ドキュメント",
   "Sheets": "シート",
   "Table": "表",

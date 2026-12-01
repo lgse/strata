@@ -1433,6 +1433,8 @@
   "Blank": "Leer",
   "Show password": "Passwort anzeigen",
   "Hide password": "Passwort ausblenden",
+  "Show passphrase": "Passphrase anzeigen",
+  "Hide passphrase": "Passphrase ausblenden",
   "Document": "Dokument",
   "Sheets": "Tabellenblätter",
   "Table": "Tabelle",

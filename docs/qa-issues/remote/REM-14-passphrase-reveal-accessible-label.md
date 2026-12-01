@@ -1,7 +1,7 @@
 ---
 id: REM-14
 title: "Passphrase reveal toggle accessible label says 'Show password'/'Hide password' instead of 'Show passphrase'/'Hide passphrase'"
-status: open
+status: fixed
 severity: P3
 area: remote
 source_pass: pass1
@@ -65,3 +65,9 @@ On `"Passphrase required"` dialogs (such as SSH private key passphrase prompts w
    ```
    and ensure `"Show passphrase"` and `"Hide passphrase"` exist in the locale message catalogs.
 2. Add an accessibility-tree assertion in `crates/strata-app/src/mount_prompts/tests.rs` on a `Secret::Passphrase` prompt verifying `button#mount-password-reveal` reports `"Show passphrase"` before toggling and `"Hide passphrase"` after toggling.
+
+## Resolution
+
+- Updated `translated_labels()` in `crates/strata-app/src/mount_prompts/view.rs` to pass `tr("Show passphrase")` and `tr("Hide passphrase")` for `show_passphrase` and `hide_passphrase` while keeping `show_password` / `hide_password` for password prompts.
+- Added `"Show passphrase"` and `"Hide passphrase"` translations to all 13 locale catalogs under `data/locales/`.
+- Added a behavioral accessibility regression test (`reveal_toggle_accessible_name_matches_passphrase_and_password_prompts`) in `crates/strata-app/src/mount_prompts/tests.rs` covering toggle labels for both `Secret::Passphrase` and `Secret::Password`.
