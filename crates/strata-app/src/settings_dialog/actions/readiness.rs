@@ -173,7 +173,6 @@ pub(super) fn indicator(look: &Look, state: &ReadinessState) -> Option<El> {
             .key("settings-action-readiness")
             .gap(6.0)
             .items_center()
-            .help(detail.clone())
             .child(icon(look.icon(glyph), 15.0).color(icon_color).a11y_hidden())
             .child(
                 text(label.clone())

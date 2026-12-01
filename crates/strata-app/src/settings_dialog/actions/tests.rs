@@ -2009,3 +2009,104 @@ fn action_editor_tab_strip_arrows_segmented_arrows_and_down_to_open_popovers() {
         },
     );
 }
+
+fn assert_readiness_indicator_has_no_tooltip(
+    host: &mut Offscreen,
+    status: readiness::ReadinessStatus,
+    expected_label: &str,
+    expected_detail: &str,
+) {
+    host.runtime().update(|app, _| {
+        app.settings_dialog
+            .actions
+            .editor
+            .as_mut()
+            .expect("editor open")
+            .readiness
+            .status = status;
+    });
+    idle(host);
+
+    let indicator = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("settings-action-readiness"))
+        .expect("readiness indicator mounted");
+    let [x, y, w, h] = indicator.visible;
+    assert!(w > 0.0 && h > 0.0, "readiness indicator is visible");
+
+    let rt = host.runtime();
+    rt.pointer_move(0.0, 0.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+    let delay = rt.help_delay;
+    rt.frame(delay + 0.1);
+    assert_eq!(
+        rt.help_tooltip(),
+        None,
+        "hovering the labelled readiness indicator must not open a tooltip"
+    );
+    assert_eq!(
+        element_help(host, "settings-action-readiness"),
+        None,
+        "labelled readiness indicator must not attach a tooltip"
+    );
+
+    let tree = host.tree();
+    let label_node = find_by_role_and_name(&tree, "label", expected_label)
+        .expect("readiness label node in accessibility tree");
+    assert_eq!(
+        view::text(label_node, "description"),
+        expected_detail,
+        "readiness indicator retains accessible description"
+    );
+}
+
+#[test]
+fn readiness_indicator_exposes_a11y_description_without_hover_tooltip() {
+    hosted(
+        MODULE,
+        "readiness_indicator_exposes_a11y_description_without_hover_tooltip",
+        |mut host| {
+            open_actions(&mut host);
+            click(&mut host, NEW_ACTION_KEY);
+            click(&mut host, "settings-action-editor-tabs-tab-1");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app()
+                        .settings_dialog
+                        .actions
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| {
+                            !matches!(
+                                editor.readiness.status,
+                                readiness::ReadinessStatus::Checking
+                            )
+                        })
+                }),
+                "initial readiness lookup settles"
+            );
+
+            assert_readiness_indicator_has_no_tooltip(
+                &mut host,
+                readiness::ReadinessStatus::Available {
+                    text: "Python available".to_owned(),
+                    detail: "Executable: /usr/bin/python3".to_owned(),
+                },
+                "Python available",
+                "Executable: /usr/bin/python3",
+            );
+            assert_readiness_indicator_has_no_tooltip(
+                &mut host,
+                readiness::ReadinessStatus::Unavailable {
+                    text: "Python not found — cannot run".to_owned(),
+                    detail: "Executable not found: python3.".to_owned(),
+                },
+                "Python not found — cannot run",
+                "Executable not found: python3.",
+            );
+        },
+    );
+}
