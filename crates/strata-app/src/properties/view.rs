@@ -4,7 +4,7 @@ use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Spinner};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
 use strata_core::i18n::tr;
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{
     Dialog, Notice, Selection, Single,
@@ -39,6 +39,7 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
     let pin_state = app.sidebar.pin_state(&single.location);
     let mut dialog = StrataDialog::new(&key, single.name.clone(), dismiss)
         .open(open)
+        .title_elide_middle(true)
         .subtitle(single.subtitle.clone())
         .expose_subtitle(true)
         .entry_icon(single.header_icon.clone())
@@ -234,6 +235,8 @@ impl<'a> DetailRow<'a> {
 
     fn build(self, look: &Look) -> El {
         let kit = &look.kit;
+        let value_line = typography::line_of(kit.ty.ui);
+        let heading_offset = ((value_line - typography::line_of(look.ty.heading)) * 0.5).max(0.0);
         let mut val = text(keep_words_whole(self.value))
             .label(self.value.to_owned())
             .font(kit.ty.ui)
@@ -247,17 +250,18 @@ impl<'a> DetailRow<'a> {
         let mut line = row()
             .w_full()
             .gap(look.space.md)
-            .center_y()
+            .items_start()
             .child(
                 text(keep_words_whole(self.heading))
                     .label(self.heading.to_owned())
                     .font(look.ty.heading)
                     .color(kit.c.text_muted)
-                    .w(LABEL_WIDTH),
+                    .w(LABEL_WIDTH)
+                    .mt(heading_offset),
             )
             .child(val);
         if let Some(end) = self.suffix {
-            line = line.child(end);
+            line = line.child(row().min_h(value_line).center_y().child(end));
         }
         line
     }

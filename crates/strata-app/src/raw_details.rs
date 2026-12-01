@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rune::{El, Tx, col, row, text};
 use strata_components::dialog::keep_words_whole;
 use strata_core::{i18n::tr, model::FileEntry};
-use strata_kit::look::Look;
+use strata_kit::{look::Look, typography};
 use strata_preview::sandbox::{
     self, Cancellation, MediaPreviewBackend, ParseOperation, raw_metadata::RawMetadata,
 };
@@ -146,19 +146,22 @@ pub(crate) fn spawn(
 
 pub(crate) fn section_el(look: &Look, key: &str, values: &RawRows, label_width: f32) -> El {
     let kit = &look.kit;
+    let heading_offset =
+        ((typography::line_of(kit.ty.ui) - typography::line_of(look.ty.heading)) * 0.5).max(0.0);
     let mut section = col().key(key.to_owned()).w_full().gap(look.space.xs);
     for (name, value) in values {
         let heading = tr(name);
         let line = row()
             .w_full()
             .gap(look.space.md)
-            .center_y()
+            .items_start()
             .child(
                 text(heading.clone())
                     .label(heading.clone())
                     .font(look.ty.heading)
                     .color(kit.c.text_muted)
-                    .w(label_width),
+                    .w(label_width)
+                    .mt(heading_offset),
             )
             .child(
                 text(keep_words_whole(value))

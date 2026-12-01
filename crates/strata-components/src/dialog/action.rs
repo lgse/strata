@@ -161,6 +161,9 @@ struct Action<S> {
 /// Cap wrapped button labels at two lines so very long names never blow up the dialog footer.
 const BUTTON_MAX_LINES: usize = 2;
 
+/// Cap wrapped header titles at two lines so very long names never crush the dialog body.
+const TITLE_MAX_LINES: usize = 2;
+
 impl<S: 'static> Action<S> {
     fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color, stacked: bool) -> El {
         let visible_label = self.label.clone();
@@ -308,6 +311,7 @@ enum HeaderIcon {
 pub struct StrataDialog<S> {
     key: String,
     title: String,
+    title_elide_middle: bool,
     subtitle: Option<String>,
     icon: Option<HeaderIcon>,
     tone: Tone,
@@ -343,6 +347,7 @@ impl<S: 'static> StrataDialog<S> {
                 .on_dismiss_tx(move |s: &mut S, tx: &mut Tx| shell_dismiss(s, tx)),
             key,
             title,
+            title_elide_middle: false,
             subtitle: None,
             icon: None,
             tone: Tone::Accent,
@@ -376,6 +381,13 @@ impl<S: 'static> StrataDialog<S> {
     /// Shown while true.
     pub fn open(mut self, open: bool) -> Self {
         self.shell = self.shell.open(open);
+        self
+    }
+
+    /// Places the ellipsis in the middle when a title is clamped to [`TITLE_MAX_LINES`],
+    /// keeping both the start and trailing characters (such as a file extension).
+    pub fn title_elide_middle(mut self, elide_middle: bool) -> Self {
+        self.title_elide_middle = elide_middle;
         self
     }
 
@@ -734,15 +746,18 @@ impl<S: 'static> StrataDialog<S> {
             });
         }
 
-        let mut heading = col().grow(1.0).min_w(0.0).gap(space.xxs).child(
-            text(keep_words_whole(&self.title))
-                .key(format!("{}-title", self.key))
-                .font(look.ty.title)
-                .color(kit.c.text_base)
-                .wrap()
-                // The dialog carries the title as its name.
-                .a11y_hidden(),
-        );
+        let mut title = text(keep_words_whole(&self.title))
+            .key(format!("{}-title", self.key))
+            .font(look.ty.title)
+            .color(kit.c.text_base)
+            .wrap_anywhere()
+            .max_lines(TITLE_MAX_LINES)
+            // The dialog carries the title as its name.
+            .a11y_hidden();
+        if self.title_elide_middle {
+            title = title.elide_middle();
+        }
+        let mut heading = col().grow(1.0).min_w(0.0).gap(space.xxs).child(title);
         if let Some(sub) = &self.subtitle {
             heading = heading.child(subtitle_el(&self.key, sub, look, self.expose_subtitle));
         }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Env, Runtime};
-use strata_kit::look::Look;
+use strata_kit::{
+    look::{Look, LookParams},
+    typography,
+};
 use strata_preview::sandbox::raw_metadata::RawMetadata;
 
 use super::{default_rows, rows, section_el};
@@ -98,4 +101,66 @@ fn raw_details_localizes_headings_units_and_fallback_in_french() {
             }
         },
     );
+}
+
+#[test]
+fn raw_details_top_aligns_heading_with_first_line_of_wrapped_value() {
+    let mut meta = sample_metadata();
+    meta.lens = Some(
+        "Super Wide Angle Telephoto Macro Prime Cinema Lens 24-70mm f/2.8 Optical Stabilized Pro II"
+            .into(),
+    );
+    let values = rows(&meta);
+
+    for text_size in [13u16, 24u16] {
+        let look = Look::fallback(true).with_params(&LookParams {
+            text_size,
+            animations: false,
+            ..LookParams::default()
+        });
+        let value_line = typography::line_of(look.kit.ty.ui);
+        let heading_line = typography::line_of(look.ty.heading);
+        let expected_offset = ((value_line - heading_line) * 0.5).max(0.0);
+
+        let mut rt = Runtime::new(
+            (look, values.clone()),
+            |(look, rows), _| section_el(look, "raw-section", rows, 128.0),
+            (320.0, 400.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(1.0 / 60.0);
+
+        let elements = rt.elements();
+        let label = elements
+            .iter()
+            .find(|el| !el.exiting && el.label.as_deref() == Some("LENS"))
+            .expect("LENS heading");
+        let row_parent = label.parent.expect("LENS sits in a row");
+        let value = elements
+            .iter()
+            .find(|el| {
+                !el.exiting
+                    && el.parent == Some(row_parent)
+                    && el.label.as_deref() != Some("LENS")
+                    && el.text.is_some()
+            })
+            .expect("LENS value");
+
+        assert!(
+            value.rect[3] >= value_line * 1.8,
+            "text_size={text_size}: expected wrapped multi-line lens value, got height {:.1}",
+            value.rect[3]
+        );
+        let top_delta = label.rect[1] - value.rect[1];
+        assert!(
+            (top_delta - expected_offset).abs() <= 1.5,
+            "text_size={text_size}: LENS top offset {top_delta:.1} must match optical line-1 offset {expected_offset:.1}"
+        );
+        let label_mid = label.rect[1] + label.rect[3] * 0.5;
+        let value_mid = value.rect[1] + value.rect[3] * 0.5;
+        assert!(
+            label_mid < value_mid - 2.0,
+            "text_size={text_size}: LENS label midpoint {label_mid:.1} must stay near line 1 above value midpoint {value_mid:.1}"
+        );
+    }
 }

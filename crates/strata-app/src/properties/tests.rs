@@ -764,3 +764,144 @@ fn properties_header_shows_saved_customizations_file_icons_and_refreshes_live() 
         },
     );
 }
+
+fn find_el<'a>(elements: &'a [rune::ElementInfo], key: &str) -> &'a rune::ElementInfo {
+    elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected live element keyed {key:?}"))
+}
+
+fn detail_row_pair<'a>(
+    elements: &'a [rune::ElementInfo],
+    heading: &str,
+) -> (&'a rune::ElementInfo, &'a rune::ElementInfo) {
+    let label = elements
+        .iter()
+        .find(|el| !el.exiting && el.label.as_deref() == Some(heading))
+        .unwrap_or_else(|| panic!("expected detail row heading {heading:?}"));
+    let row_parent = label.parent.expect("detail row heading sits inside a row");
+    let value = elements
+        .iter()
+        .find(|el| {
+            !el.exiting
+                && el.parent == Some(row_parent)
+                && el.label.as_deref() != Some(heading)
+                && el.text.is_some()
+        })
+        .unwrap_or_else(|| panic!("expected value sibling for detail row {heading:?}"));
+    (label, value)
+}
+
+fn assert_detail_heading_aligned(
+    host: &Offscreen,
+    heading: &str,
+    expect_multiline: bool,
+    context: &str,
+) {
+    let look = &host.app().look;
+    let value_line = strata_kit::typography::line_of(look.kit.ty.ui);
+    let heading_line = strata_kit::typography::line_of(look.ty.heading);
+    let expected_offset = ((value_line - heading_line) * 0.5).max(0.0);
+    let elements = host.elements();
+    let (label, value) = detail_row_pair(&elements, heading);
+    let top_delta = label.rect[1] - value.rect[1];
+    assert!(
+        (top_delta - expected_offset).abs() <= 1.5,
+        "{context}: {heading} top offset {top_delta:.1} must match optical line-1 offset {expected_offset:.1} (label={:?}, value={:?})",
+        label.rect,
+        value.rect
+    );
+    if expect_multiline {
+        assert!(
+            value.rect[3] >= value_line * 1.8,
+            "{context}: expected {heading} value to wrap across multiple lines, got height {:.1} (line={value_line:.1})",
+            value.rect[3]
+        );
+        let label_mid = label.rect[1] + label.rect[3] * 0.5;
+        let value_mid = value.rect[1] + value.rect[3] * 0.5;
+        assert!(
+            label_mid < value_mid - 2.0,
+            "{context}: {heading} label midpoint {label_mid:.1} must stay near line 1 above multi-line value midpoint {value_mid:.1}"
+        );
+    }
+}
+
+#[test]
+fn long_filename_bounds_header_keeps_body_visible_and_top_aligns_detail_labels() {
+    const LONG_NAME: &str = "super-long-filename-that-should-wrap-or-truncate-cleanly-across-columns-list-icons-and-properties-dialog-0123456789-abcdefghijklmnopqrstuvwxyz-end.txt";
+
+    hosted(
+        MODULE,
+        "long_filename_bounds_header_keeps_body_visible_and_top_aligns_detail_labels",
+        |mut host| {
+            let folder = fixture();
+            let deep = folder
+                .path()
+                .join("deep-parent-directory-segment")
+                .join("nested-archive-subfolder")
+                .join("long-location-branch-name")
+                .join("extra-nested-directory-for-multiline-location");
+            fs::create_dir_all(&deep).expect("create deep directory");
+            let file = deep.join(LONG_NAME);
+            fs::write(&file, b"hello").expect("write long filename");
+
+            open_fixture(&mut host, &deep);
+            let id = shell::id_of(host.app(), &Location::local(&file));
+            assert_eq!(run_on(&mut host, On::Row((0, id))), Outcome::Ran);
+            let opened = host.app().properties.opened;
+
+            // Narrow/short 360x320 viewport: header stays capped and body retains usable space.
+            host.runtime().set_viewport((360.0, 320.0), 1.0);
+            idle(&mut host);
+
+            let elements = host.elements();
+            let dialog = find_el(&elements, &format!("properties-{opened}-dialog"));
+            let title = find_el(&elements, &format!("properties-{opened}-title"));
+            let body = find_el(&elements, &format!("properties-{opened}-body"));
+            let (location_label, _) = detail_row_pair(&elements, "LOCATION");
+            let max_title_h = 2.0 * strata_kit::typography::line_of(host.app().look.ty.title) + 1.0;
+            let header_h = body.rect[1] - dialog.rect[1];
+
+            assert!(
+                find_a11y_node(&host.tree(), "dialog", LONG_NAME).is_some(),
+                "dialog accessible name must keep the full unclipped filename"
+            );
+            assert!(
+                title.truncate && title.text_cut && title.rect[3] <= max_title_h,
+                "long filename title must clamp within two lines ({max_title_h:.1}): rect={:?}, truncate={}, cut={}",
+                title.rect,
+                title.truncate,
+                title.text_cut
+            );
+            assert!(
+                body.rect[3] >= 120.0 && body.rect[3] > header_h,
+                "properties body height {:.1} was crushed by header height {:.1}",
+                body.rect[3],
+                header_h
+            );
+            assert!(
+                location_label.visible[3] >= location_label.rect[3] - 0.5,
+                "LOCATION must be visible in the body viewport without scrolling: visible={:?}, rect={:?}",
+                location_label.visible,
+                location_label.rect
+            );
+
+            // Wide 1200x760 viewport at default and scaled text sizes: LOCATION top-aligns with
+            // line 1 of its wrapped path while single-line rows stay optically aligned.
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            idle(&mut host);
+            assert_detail_heading_aligned(&host, "LOCATION", true, "1200x760 text_size=13");
+            assert_detail_heading_aligned(&host, "HIDDEN", false, "1200x760 text_size=13");
+
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app)
+                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(24));
+                shell::follow_look(app);
+            });
+            idle(&mut host);
+            assert_detail_heading_aligned(&host, "LOCATION", true, "1200x760 text_size=24");
+            assert_detail_heading_aligned(&host, "HIDDEN", false, "1200x760 text_size=24");
+        },
+    );
+}
