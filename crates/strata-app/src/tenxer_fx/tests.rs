@@ -168,6 +168,11 @@ fn assert_static_splash_lifecycle(test_name: &str, mode: StaticMotionMode) {
         }
         assert!(!host.app().look.animations);
 
+        // Drain short startup wakes (loading spinner / grace timers left queued from opening the
+        // initial folder) so `wake_deadline()` below reflects the static splash dismissal wake.
+        host.runtime().frame(0.25);
+        idle(&mut host);
+
         // Toggling 10xer mode ON mounts the static splash card at full opacity with zero shader
         // layers and schedules a single wake for the 1.5 s static duration (no 60 fps spin).
         toggle_tenxer(&mut host);

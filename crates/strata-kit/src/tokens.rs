@@ -278,6 +278,8 @@ const _: fn(Kit) = |Kit {
                         blend_over: _,
                         ring: _,
                         invalid_text: _,
+                        segments_fit_labels: _,
+                        popover_escape: _,
                         forced: _,
                         metrics: _,
                     }| {};
