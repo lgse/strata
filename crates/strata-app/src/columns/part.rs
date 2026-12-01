@@ -58,7 +58,11 @@ impl Part for Columns {
         supports_type_grouping: false,
         rechecks: VisibleDepths::All,
         apply,
-        returns: Some(|app| app.columns.mirrors()),
+        returns: Some(|app| {
+            app.columns
+                .refresh_mirror_preferences(shell::preferences(app));
+            app.columns.mirrors()
+        }),
         pointer_at: Some(|app, at| app.columns.pointer_at(at)),
         end_gestures: |app| app.columns.end_gestures(),
         rows: Rows {

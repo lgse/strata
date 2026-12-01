@@ -20,6 +20,7 @@ impl NavigationState {
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
         self.visual = None;
+        self.bump_selection_revision();
         true
     }
 
@@ -48,13 +49,15 @@ impl NavigationState {
             column.selected_locations.clear();
             column.load_cursor = None;
         }
-        if filled {
+        let outcome = if filled {
             column.selected_locations.remove(&location);
             CursorToggle::Removed
         } else {
             column.selected_locations.insert(location);
             CursorToggle::Added
-        }
+        };
+        self.bump_selection_revision();
+        outcome
     }
 
     pub fn select_visible(&mut self, depth: usize) -> Option<(usize, Vec<usize>)> {
@@ -76,6 +79,7 @@ impl NavigationState {
         column.load_cursor = None;
         column.drop_load_intents();
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some(focused)
     }
 
@@ -113,6 +117,7 @@ impl NavigationState {
         column.selected = Some(focused);
         self.active_column = Some(depth);
         let positions = column.selected_positions().to_vec();
+        self.bump_selection_revision();
         Some((focused, positions))
     }
 
@@ -130,6 +135,7 @@ impl NavigationState {
         adopt_selected_positions(column, positions.to_vec(), true);
         column.selected = Some(cursor);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         true
     }
 
@@ -139,8 +145,12 @@ impl NavigationState {
         if position >= column.entries.len() {
             return None;
         }
+        let moved = column.selected != Some(position) || self.active_column != Some(depth);
         let cleared = place_cursor(column, position);
         self.active_column = Some(depth);
+        if moved || cleared {
+            self.bump_selection_revision();
+        }
         Some(cleared)
     }
 
@@ -183,6 +193,7 @@ impl NavigationState {
             column.selection_anchor = column.cursor_location();
         }
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         true
     }
 
@@ -195,6 +206,7 @@ impl NavigationState {
         let focused = column.selected.unwrap_or(0);
         adopt_selected_locations(column, HashSet::new(), true);
         self.visual = None;
+        self.bump_selection_revision();
         Some((depth, focused))
     }
 

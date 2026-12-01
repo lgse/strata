@@ -163,7 +163,9 @@ pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
-    let format = DateFormat::parse(&preferences(app).date_format);
+    let saved = preferences(app);
+    app.columns.refresh_mirror_preferences(saved);
+    let format = DateFormat::parse(&saved.date_format);
     strata_core::util::set_date_format(format);
     app.columns.sync_date_format(format);
     app.icons.sync_date_format(format);

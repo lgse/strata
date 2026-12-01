@@ -154,6 +154,7 @@ pub struct NavigationState {
     preferences: ViewPreferences,
     folder_sorts: Option<FolderSortResolver>,
     selection_commit: bool,
+    selection_revision: u64,
     selectionless_removals: HashSet<Location>,
     preserve_fill_on_removal: bool,
     visual: Option<VisualRange>,
@@ -208,6 +209,14 @@ impl NavigationState {
 
     pub fn can_delete_at(&self, depth: usize) -> Option<bool> {
         self.columns.get(depth)?.can_delete
+    }
+
+    pub fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
+
+    pub(super) fn bump_selection_revision(&mut self) {
+        self.selection_revision = self.selection_revision.wrapping_add(1);
     }
 
     pub fn begin_peek(

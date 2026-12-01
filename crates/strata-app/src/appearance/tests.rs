@@ -125,6 +125,79 @@ fn columns_shown_again_opens_no_folder_while_it_does_not_mirror() {
     );
 }
 
+#[test]
+fn unmirrored_columns_round_trip_through_list_and_icons_keeps_unchanged_child() {
+    let saved = "columns_mirror_selection = false\n".to_owned();
+    let name = "unmirrored_columns_round_trip_through_list_and_icons_keeps_unchanged_child";
+    hosted_with(MODULE, "columns", saved, name, |mut host| {
+        let folder = fixture();
+        host.app()
+            .open(strata_core::model::Location::local(folder.path()));
+        let browser = host.app().browser().clone();
+        let listed = host.run_until(PATIENCE, |_| {
+            browser
+                .column_snapshot(0)
+                .is_some_and(|column| !column.loading)
+        });
+        assert!(listed, "root folder to be listed");
+        idle(&mut host);
+
+        press(&mut host, Key::Down, Mods::default());
+        assert_eq!(browser_holds(&host).0, ["documents"]);
+        press(&mut host, Key::Enter, Mods::default());
+        let child_listed = host.run_until(PATIENCE, |_| {
+            browser
+                .column_snapshot(1)
+                .is_some_and(|column| !column.loading)
+        });
+        assert!(child_listed, "documents child column to open");
+        press(&mut host, Key::Left, Mods::default());
+        press(&mut host, Key::Up, Mods::default());
+        idle(&mut host);
+        assert_eq!(browser_holds(&host).0, ["archive"]);
+        assert_eq!(
+            browser
+                .location_at(1)
+                .map(|location| location.display_name()),
+            Some("documents".to_owned()),
+            "moving selection without mirroring keeps documents open"
+        );
+
+        // Columns -> List -> Icons -> Columns with no selection change keeps documents open.
+        press(&mut host, Key::Command('3'), ctrl());
+        assert_eq!(shown(&host), Some("List"));
+        idle(&mut host);
+        press(&mut host, Key::Command('2'), ctrl());
+        assert_eq!(shown(&host), Some("Icons"));
+        idle(&mut host);
+        press(&mut host, Key::Command('1'), ctrl());
+        assert_eq!(shown(&host), Some("Columns"));
+        idle(&mut host);
+        assert_eq!(browser_holds(&host).0, ["archive"]);
+        assert_eq!(
+            browser
+                .location_at(1)
+                .map(|location| location.display_name()),
+            Some("documents".to_owned()),
+            "unchanged round-trip preserves the open child column"
+        );
+
+        // Changing selection in List and even moving back closes the mismatched child on return.
+        press(&mut host, Key::Command('3'), ctrl());
+        assert_eq!(shown(&host), Some("List"));
+        press(&mut host, Key::Down, Mods::default());
+        press(&mut host, Key::Up, Mods::default());
+        idle(&mut host);
+        assert_eq!(seen(&host, LIST).selected, ["archive"]);
+
+        press(&mut host, Key::Command('1'), ctrl());
+        assert_eq!(shown(&host), Some("Columns"));
+        idle(&mut host);
+        assert_eq!(browser.location_at(1), None);
+        assert_eq!(browser_holds(&host).0, ["archive"]);
+    });
+}
+
 fn returning_to_columns(mirrors: bool, name: &str) {
     let saved = format!("columns_mirror_selection = {mirrors}\n");
     hosted_with(MODULE, "list", saved, name, |mut host| {

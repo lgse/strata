@@ -273,6 +273,9 @@ impl Browser {
                 .borrow_mut()
                 .relocate_column(*depth, location.clone(), *request_id);
         }
+        if let Some(departure) = self.columns_departure.borrow_mut().as_mut() {
+            departure.rebase(from, to);
+        }
         self.emit(BrowserEvent::ColumnsRelocated { from_depth });
         for (depth, location, request_id) in loads {
             self.start_load(depth, location, request_id);

@@ -3,7 +3,7 @@
 use std::rc::{Rc, Weak};
 
 use crate::{
-    app::navigation::{LoadState, NavigationPath},
+    app::navigation::{LoadState, NavigationPath, NavigationState},
     model::Location,
     services::{DirectoryRequest, LocationValidationError},
 };
@@ -219,25 +219,44 @@ impl Browser {
         self.truncate_columns(depth, true);
     }
 
-    pub fn follow_selection_on_return(self: &Rc<Self>) -> Option<(usize, Location)> {
+    pub fn leave_columns(&self) {
+        let state = self.state.borrow();
+        let departure = state.active_depth().and_then(|depth| {
+            Some(ColumnsDeparture {
+                depth,
+                parent_location: state.location_at(depth)?,
+                open_child: state.location_at(depth + 1)?,
+                selection_revision: state.selection_revision(),
+                navigation_generation: self.navigation_generation(),
+            })
+        });
+        self.columns_departure.replace(departure);
+    }
+
+    pub fn follow_selection_on_return(self: &Rc<Self>, mirrors: bool) -> Option<(usize, Location)> {
         // Closing or opening a column would drop a navigation still validating.
         if self.pending_navigation_generation().is_some() {
             return None;
         }
         let depth = self.active_depth()?;
-        let (open_child, selected, load_cursor) = {
+        let (open_child, keep_open_child, selected, load_cursor) = {
             let state = self.state.borrow();
             // A loading column has not restored its selection yet.
             if state.columns.get(depth)?.load_state == LoadState::Loading {
                 return None;
             }
+            let open_child = state.location_at(depth + 1);
             let selected: Vec<_> = state
                 .selected_positions(depth)
                 .into_iter()
                 .filter_map(|position| state.entry_at(depth, position))
                 .collect();
+            let departure = self.columns_departure.borrow_mut().take();
+            let keep_open_child = !mirrors
+                && departure.is_some_and(|left| left.matches(&state, self.navigation_generation()));
             (
-                state.location_at(depth + 1),
+                open_child,
+                keep_open_child,
                 selected,
                 state.selection_is_load_cursor(),
             )
@@ -245,11 +264,15 @@ impl Browser {
         if open_child
             .as_ref()
             .is_some_and(|child| selected.iter().any(|entry| &entry.location == child))
+            || keep_open_child
         {
             return None;
         }
         if open_child.is_some() {
             self.truncate_columns(depth + 1, false);
+        }
+        if !mirrors {
+            return None;
         }
         // A cursor a load placed on its own is not a choice to open that folder.
         match selected.as_slice() {
@@ -541,4 +564,43 @@ struct PendingDescent {
     generation: u64,
     parent_location: Option<Location>,
     descent: Descent,
+}
+
+/// Open child snapshot captured when leaving Columns view.
+#[derive(Clone, Debug)]
+pub(super) struct ColumnsDeparture {
+    depth: usize,
+    parent_location: Location,
+    open_child: Location,
+    selection_revision: u64,
+    navigation_generation: u64,
+}
+
+impl ColumnsDeparture {
+    fn matches(&self, state: &NavigationState, navigation_generation: u64) -> bool {
+        let Some(depth) = state.active_depth() else {
+            return false;
+        };
+        if self.depth != depth
+            || self.selection_revision != state.selection_revision()
+            || self.navigation_generation != navigation_generation
+        {
+            return false;
+        }
+        let Some(column) = state.columns.get(depth) else {
+            return false;
+        };
+        column.location == self.parent_location
+            && state.location_at(depth + 1).as_ref() == Some(&self.open_child)
+            && column.lists_directory(&self.open_child)
+    }
+
+    pub(super) fn rebase(&mut self, from: &Location, to: &Location) {
+        if let Some(relocated) = self.parent_location.rebase(from, to) {
+            self.parent_location = relocated;
+        }
+        if let Some(relocated) = self.open_child.rebase(from, to) {
+            self.open_child = relocated;
+        }
+    }
 }
