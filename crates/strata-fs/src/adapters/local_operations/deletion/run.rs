@@ -277,16 +277,32 @@ fn is_trash_item(location: &Location) -> bool {
         .is_some_and(|uri| uri.starts_with("trash:"))
 }
 
-async fn delete_trash_item(
+pub(in crate::adapters::local_operations) async fn delete_trash_item(
     file: &gio::File,
     cancellable: &gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    await_cancellable(file, cancellable, |file, cancellable, result| {
+    let result = await_cancellable(file, cancellable, |file, cancellable, result| {
         file.delete_async(glib::Priority::DEFAULT, Some(cancellable), move |output| {
             result.resolve(output)
         });
     })
-    .await
+    .await;
+    resolve_trash_delete(file, result, cancellable).await
+}
+
+pub(in crate::adapters::local_operations) async fn resolve_trash_delete(
+    file: &gio::File,
+    result: Result<(), glib::Error>,
+    cancellable: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    if crate::adapters::trash::already_removed(file, &error, cancellable).await {
+        return Ok(());
+    }
+    cancellable.set_error_if_cancelled()?;
+    Err(error)
 }
 
 struct Progress {

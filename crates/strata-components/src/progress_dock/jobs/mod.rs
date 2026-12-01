@@ -129,6 +129,7 @@ pub enum JobsIntent {
 #[derive(Clone, Debug, Default)]
 pub struct JobsState {
     open: bool,
+    opened_from_trigger: bool,
     expanded: BTreeSet<JobId>,
     now: f64,
     /// When the next elapsed second starts for an active row, while the list is open.
@@ -149,12 +150,21 @@ impl JobsState {
 
     pub fn open(&mut self, tx: &mut Tx) {
         self.open = true;
+        self.opened_from_trigger = false;
+        self.stale = true;
+        tx.wake_after(Duration::ZERO);
+    }
+
+    fn open_from_trigger(&mut self, tx: &mut Tx) {
+        self.open = true;
+        self.opened_from_trigger = true;
         self.stale = true;
         tx.wake_after(Duration::ZERO);
     }
 
     pub fn close(&mut self) {
         self.open = false;
+        self.opened_from_trigger = false;
         self.due = None;
     }
 
@@ -273,12 +283,13 @@ impl<S: 'static> Jobs<S> {
             .hover(k.alpha(accent, BUTTON_HOVER_ALPHA))
             .press(k.alpha(accent, BUTTON_CHECKED_ALPHA))
             .focus_ring(BUTTON_RING, -BUTTON_RING, accent)
+            .press_on_return()
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 let st = get_mut(s);
                 if st.open {
                     st.close();
                 } else {
-                    st.open(tx);
+                    st.open_from_trigger(tx);
                 }
             })
             .child(
@@ -402,10 +413,15 @@ impl<S: 'static> Jobs<S> {
                 .max_w(LIST_WIDTH)
                 .max_h(LIST_MAX_HEIGHT)
                 .min_h(0.0)
-                .focus_return(match (&self.fallback, rows.is_empty()) {
-                    (Some(f), true) => f.clone(),
-                    _ => key.clone(),
-                })
+                .focus_return(
+                    match (
+                        &self.fallback,
+                        rows.is_empty() || !state.opened_from_trigger,
+                    ) {
+                        (Some(f), true) => f.clone(),
+                        _ => key.clone(),
+                    },
+                )
                 // Escape and a press outside hide it, as Minimize does; no job is cancelled.
                 .modal(true, move |s: &mut S| get_mut(s).close())
                 .modal_wheel_outside(true)

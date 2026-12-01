@@ -965,3 +965,79 @@ fn stale_confirmation_size_updates_are_discarded_after_close_and_reopen() {
         },
     );
 }
+
+#[test]
+fn shift_delete_respects_can_delete_capability_on_readonly_and_writable_folders() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    hosted(
+        MODULE,
+        "shift_delete_respects_can_delete_capability_on_readonly_and_writable_folders",
+        |mut host| {
+            use std::os::unix::fs::PermissionsExt;
+
+            let root = tempfile::tempdir().expect("tempdir");
+            let ro_dir = root.path().join("readonly-dir");
+            std::fs::create_dir(&ro_dir).expect("ro_dir");
+            let locked = ro_dir.join("locked.txt");
+            std::fs::write(&locked, b"locked").expect("locked file");
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555))
+                .expect("chmod 0555");
+
+            let rw_dir = root.path().join("writable-dir");
+            std::fs::create_dir(&rw_dir).expect("rw_dir");
+            let ro_file = rw_dir.join("readonly-file.txt");
+            std::fs::write(&ro_file, b"readonly").expect("ro_file");
+            std::fs::set_permissions(&ro_file, std::fs::Permissions::from_mode(0o444))
+                .expect("chmod 0444");
+
+            // 1. Read-only directory (`can_delete == Some(false)`): Shift+Delete and 10xer
+            //    permanent delete must NOT open the confirmation dialog.
+            open_dir_and_wait(&mut host, &ro_dir, 1);
+            assert_eq!(
+                host.app().browser().can_delete_at(0),
+                Some(false),
+                "read-only directory must report can_delete == Some(false)"
+            );
+            select(&mut host, &Location::local(&locked));
+            key(&mut host, Key::Delete, shift());
+            assert!(
+                dialog(&host).is_none() && !host.app().trash.open,
+                "Shift+Delete must not open confirmation when can_delete is false"
+            );
+            host.runtime().update(|app: &mut App, _| {
+                let entry = app
+                    .browser
+                    .entry_at(0, 0)
+                    .expect("listed entry in read-only dir");
+                super::request_confirmed_delete(app, vec![entry], true);
+            });
+            while host.turn() {}
+            assert!(
+                dialog(&host).is_none() && !host.app().trash.open,
+                "confirmed permanent delete must not open when can_delete is false"
+            );
+
+            // 2. Writable directory containing a read-only (0o444) file (`can_delete == Some(true)`):
+            //    POSIX unlinking depends on parent write permission, so Shift+Delete MUST still open.
+            open_dir_and_wait(&mut host, &rw_dir, 1);
+            assert_eq!(
+                host.app().browser().can_delete_at(0),
+                Some(true),
+                "writable directory with 0o444 file must report can_delete == Some(true)"
+            );
+            select(&mut host, &Location::local(&ro_file));
+            key(&mut host, Key::Delete, shift());
+            let (title, _) = wait_for_dialog(&mut host);
+            assert_eq!(title, "Permanently delete 1 item?");
+            key(&mut host, Key::Escape, Mods::default());
+            wait_for_no_dialog(&mut host);
+
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755))
+                .expect("restore ro_dir perms");
+            std::fs::set_permissions(&ro_file, std::fs::Permissions::from_mode(0o644))
+                .expect("restore ro_file perms");
+        },
+    );
+}

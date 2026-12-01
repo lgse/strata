@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-19
 title: "Carried-over main known gaps: Jobs Escape focus, 2 s stalled-mount blocker thread, and ungated Shift+Delete"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -62,3 +62,9 @@ Track and resolve alongside upstream `main` issues `lgse/strata#1826`, `lgse/str
 1. Update `progress_dock/jobs/mod.rs:404-407` to return focus to `self.fallback` (file view) on Escape per `#1826`.
 2. Make delete-blocker probing non-blocking or lane-guarded so hung mounts do not leak `spawn_blocking` threads (`#2837`).
 3. Gate `DELETE_PERMANENTLY` on `can_delete_at` (`#66`) and treat `NotFound` during `trash:///` permanent delete as already removed (`#2093`).
+
+## Resolution
+
+- **Jobs Escape focus (`#1826`)**: `JobsState` (`crates/strata-components/src/progress_dock/jobs/mod.rs`) now distinguishes programmatic opens (launching a custom action via `JobsState::open`) from footer-button toggles (`open_from_trigger`). Closing a programmatically opened Jobs dashboard with `Escape` or Minimize returns focus directly to `self.fallback` (the active file listing) even while job rows remain; activating the footer `"jobs"` button still follows APG disclosure focus return to `"jobs"` while rows exist and falls back to `self.fallback` when emptied.
+- **Stalled-mount delete-blocker verification (`#2837`)**: `delete_blocker::verify()` (`crates/strata-fs/src/adapters/delete_blocker.rs`) now routes probes through `mount_lanes::run(..., Class::Interactive, ...)` and reports `openat2` progress via `progress.answered(...)`. Already-stalled mounts are refused immediately without spawning blocked worker threads or delaying error dialogs by 2 s, and `first_revealable` shares a single 2 s budget across blockers so a stalled blocker does not block subsequent healthy blockers.
+- **Capability-gated `Shift+Delete` (`#66`) & already-removed `trash:///` items (`#2093`)**: `crates/strata-app/src/trash.rs` now gates permanent delete (`request` and `request_confirmed`) when the entry's open parent column reports `can_delete_at(depth) == Some(false)` (preserving top-level `trash:///` deletion and POSIX deletion of read-only files in writable directories). `crates/strata-fs/src/adapters/local_operations/deletion/run.rs` now reuses `adapters::trash::already_removed` in `delete_trash_item` so already-removed `trash:///` entries (`NotFound` or confirmed-absent generic failures) succeed without false failure counts.

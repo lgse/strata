@@ -426,12 +426,12 @@ fn assert_numbered_and_slot_runs(host: &mut Offscreen, ran_path: &Path) {
     );
     while host.turn() {}
     assert!(!host.app().custom_actions.jobs_state.is_open());
-    host.runtime().update(|app, tx| {
-        if let Some(view) = shell::view_focus(app) {
-            tx.focus(view.to_owned(), true);
-        }
-    });
-    while host.turn() {}
+    let view = shell::view_focus(host.app()).expect("a shown view");
+    assert_eq!(
+        focused_key(host).as_deref(),
+        Some(view),
+        "Escape from action-opened Jobs must return focus directly to the active file listing"
+    );
     send_key(
         host,
         KeyEvent {

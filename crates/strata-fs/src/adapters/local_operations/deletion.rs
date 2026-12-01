@@ -30,7 +30,7 @@ pub(super) use queue::PinnedEntry;
 pub(super) use queue::{LocalDeleteJob, LocalDeleteQueue, process_local_delete_job};
 pub(super) use run::{DeletionTarget, run_deletion};
 #[cfg(test)]
-pub(super) use run::{RemovedReporter, run_deletion_in};
+pub(super) use run::{RemovedReporter, delete_trash_item, resolve_trash_delete, run_deletion_in};
 pub(super) use workers::{
     bounded_local_worker_count, local_delete_worker_count, local_device_is_rotational,
     local_parent_worker_count,
