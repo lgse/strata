@@ -624,3 +624,143 @@ fn media_and_raw_rows_format_streams_tracks_and_camera_fields() {
             .all(|(_, val)| val == "N/A")
     );
 }
+
+#[test]
+fn properties_header_shows_saved_customizations_file_icons_and_refreshes_live() {
+    use strata_components::{
+        contract::{EntryKind, OwnedGlyph},
+        thumbnails::GLYPH,
+    };
+    use strata_core::model::{FolderColor, FolderColorValue};
+
+    hosted(
+        MODULE,
+        "properties_header_shows_saved_customizations_file_icons_and_refreshes_live",
+        |mut host| {
+            let folder = fixture();
+            let docs = folder.path().join("documents");
+            let rust_file = folder.path().join("lib.rs");
+            fs::write(&rust_file, "pub fn hi() {}\n").expect("rust file");
+            open_fixture(&mut host, folder.path());
+
+            let red = FolderColorValue::Preset(FolderColor::Red);
+            let green = FolderColorValue::Preset(FolderColor::Green);
+            let expected_red = crate::slots::color_of(&red);
+            let expected_green = crate::slots::color_of(&green);
+
+            host.runtime().update(|app: &mut App, _| {
+                shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&docs), Some(&red));
+                    settings.set_item_icon(&docs, Some("strata-terminal"));
+                });
+            });
+            idle(&mut host);
+
+            // 1. Customized folder shows saved color + bundled icon in Properties header.
+            let docs_id = shell::id_of(host.app(), &Location::local(&docs));
+            assert_eq!(run_on(&mut host, On::Row((0, docs_id))), Outcome::Ran);
+            let header_icon = |host: &Offscreen| match &host.app().properties.dialog {
+                Some(Dialog::Single(single)) => single.header_icon.clone(),
+                _ => panic!("expected Single Properties dialog"),
+            };
+            let initial = header_icon(&host);
+            assert_eq!(initial.kind, EntryKind::Folder);
+            assert_eq!(initial.icon, crate::entry_icon::FOLDER);
+            assert_eq!(initial.color, expected_red);
+            assert_eq!(
+                initial.glyph,
+                Some(OwnedGlyph::Icon("strata-terminal".into()))
+            );
+            let dialog_key = format!("properties-{}-dialog", host.app().properties.opened);
+            let dialog_needle = format!("/{dialog_key}/");
+            assert!(
+                host.elements().iter().any(|el| {
+                    !el.exiting
+                        && el.path.contains(&dialog_needle)
+                        && el.key.as_deref() == Some(GLYPH)
+                }),
+                "Properties header mounts the customized folder glyph"
+            );
+
+            // 2. Live customization change updates open Properties header via Part::customized.
+            host.runtime().update(|app: &mut App, _| {
+                shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&docs), Some(&green));
+                    settings.set_item_icon(&docs, Some("emoji:🚀"));
+                });
+            });
+            idle(&mut host);
+            let live_emoji = header_icon(&host);
+            assert_eq!(live_emoji.color, expected_green);
+            assert_eq!(live_emoji.glyph, Some(OwnedGlyph::Emoji("🚀".into())));
+            assert!(
+                host.elements().iter().any(|el| {
+                    !el.exiting
+                        && el.path.contains(&dialog_needle)
+                        && el.text.as_deref() == Some("🚀")
+                }),
+                "live customization renders the updated emoji inside the open Properties header"
+            );
+
+            // 3. Clearing customization reverts the open Properties header live.
+            host.runtime().update(|app: &mut App, _| {
+                shell::change_customization(app, |settings| {
+                    settings.clear_item_customization(&docs);
+                });
+            });
+            idle(&mut host);
+            let cleared = header_icon(&host);
+            assert_eq!(cleared.color, None);
+            assert_eq!(cleared.glyph, None);
+            assert!(
+                !host.elements().iter().any(|el| {
+                    !el.exiting
+                        && el.path.contains(&dialog_needle)
+                        && el.text.as_deref() == Some("🚀")
+                }),
+                "clearing customization removes the emoji from the open Properties header"
+            );
+
+            // 4. Uncustomized Rust file uses its Catppuccin icon key, and live file customization applies.
+            press(&mut host, Key::Escape, Mods::default());
+            let rust_id = shell::id_of(host.app(), &Location::local(&rust_file));
+            assert_eq!(run_on(&mut host, On::Row((0, rust_id))), Outcome::Ran);
+            let rust_header = header_icon(&host);
+            assert_eq!(rust_header.kind, EntryKind::File);
+            assert_eq!(rust_header.icon, crate::entry_icon::catppuccin::RUST);
+            assert_eq!(rust_header.color, None);
+            assert_eq!(rust_header.glyph, None);
+
+            host.runtime().update(|app: &mut App, _| {
+                shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&rust_file), Some(&red));
+                    settings.set_item_icon(&rust_file, Some("strata-file-code"));
+                });
+            });
+            idle(&mut host);
+            let custom_file = header_icon(&host);
+            assert_eq!(custom_file.color, expected_red);
+            assert_eq!(
+                custom_file.glyph,
+                Some(OwnedGlyph::Icon("strata-file-code".into()))
+            );
+
+            // 5. Location-only Properties (e.g. Sidebar place / column) also reads customization.
+            press(&mut host, Key::Escape, Mods::default());
+            host.runtime().update(|app: &mut App, _| {
+                shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&docs), Some(&green));
+                });
+            });
+            idle(&mut host);
+            assert_eq!(
+                run_on(&mut host, On::Place(Location::local(&docs))),
+                Outcome::Ran
+            );
+            let place_header = header_icon(&host);
+            assert_eq!(place_header.kind, EntryKind::Folder);
+            assert_eq!(place_header.color, expected_green);
+            assert_eq!(place_header.glyph, None);
+        },
+    );
+}

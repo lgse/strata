@@ -12,12 +12,16 @@ use std::path::Path;
 
 use gio::prelude::*;
 use rune::Tx;
+use strata_components::{contract::EntryKind, dialog::EntryIcon};
 use strata_core::{
     i18n::{count, file_size, tr},
-    model::{ArchiveFormat, FileEntry, Location},
+    model::{FileEntry, Location},
     util::{DateDisplay, modified_date_for_seconds},
 };
-use strata_desktop::keys::{Modifiers, bindings::PROPERTIES};
+use strata_desktop::{
+    keys::{Modifiers, bindings::PROPERTIES},
+    settings::Preferences,
+};
 use strata_fs::{
     adapters::{
         CONTENT_TYPE_ATTRIBUTES, content_type_of, directory_summary::DirectorySummary,
@@ -26,14 +30,13 @@ use strata_fs::{
     app::{Browser, BrowserEvent},
     services::{LocationValidationError, refine_reported_content_type},
 };
-use strata_kit::icons::IconName;
 
 use crate::{
     App,
     clipboard::paths::is_trash_root,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
-    filter, menus,
-    slots::{Heard, Later, Listener, Part, Place, Setup},
+    filter, menus, shell,
+    slots::{Heard, Later, Listener, Part, Place, SavedGlyph, Setup, path_customization},
 };
 
 #[derive(Default)]
@@ -69,7 +72,7 @@ struct Single {
     is_directory: bool,
     name: String,
     subtitle: String,
-    icon: IconName,
+    header_icon: EntryIcon,
     size: String,
     spinning: bool,
     contains: Option<String>,
@@ -142,6 +145,10 @@ impl Part for Properties {
 
     fn keyboard(app: &App) -> Option<Holds> {
         (app.properties.open || app.properties.notice_open).then_some(Holds::Modal { field: false })
+    }
+
+    fn customized(app: &mut App) {
+        refresh_customization(app);
     }
 
     fn tab_hidden(app: &mut App, _tx: &mut Tx) {
@@ -417,7 +424,12 @@ fn open_single(
     );
     let initial_size = initial_size_text(entry.as_ref(), measuring);
     let modified = initial_modified_text(entry.as_ref());
-    let icon = entry_icon(entry.as_ref());
+    let header_icon = single_header_icon(
+        &location,
+        entry.as_ref(),
+        is_directory,
+        shell::preferences(app),
+    );
     let state = &mut app.properties;
     state.tasks.abort_all();
     state.notice_open = false;
@@ -436,7 +448,7 @@ fn open_single(
         rename_depth,
         is_directory,
         subtitle: tr(if is_directory { "Folder" } else { "File" }),
-        icon,
+        header_icon,
         size: initial_size,
         spinning: measuring,
         contains: measuring.then(|| measure::directory_counts_label(&DirectorySummary::default())),
@@ -478,18 +490,40 @@ fn initial_modified_text(entry: Option<&FileEntry>) -> String {
     }
 }
 
-fn entry_icon(entry: Option<&FileEntry>) -> IconName {
-    let Some(entry) = entry else {
-        return IconName::Folder;
-    };
-    if entry.is_locked_folder() {
-        IconName::Lock
-    } else if entry.is_directory() {
-        IconName::Folder
-    } else if ArchiveFormat::for_entry(entry).is_some() {
-        IconName::Archive
+fn single_header_icon(
+    location: &Location,
+    entry: Option<&FileEntry>,
+    is_directory: bool,
+    preferences: &Preferences,
+) -> EntryIcon {
+    let kind = if is_directory {
+        EntryKind::Folder
     } else {
-        IconName::File
+        EntryKind::File
+    };
+    let icon = entry.map_or(crate::entry_icon::FOLDER, crate::entry_icon::entry_icon);
+    let (color, glyph) = location
+        .native_path()
+        .map(|path| path_customization(preferences, path))
+        .unwrap_or((None, None));
+    EntryIcon::new(kind, icon)
+        .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph))
+        .maybe_color(color)
+}
+
+fn refresh_customization(app: &mut App) {
+    let Some(Dialog::Single(single)) = app.properties.dialog.as_ref() else {
+        return;
+    };
+    let (color, glyph) = single
+        .location
+        .native_path()
+        .map(|path| path_customization(shell::preferences(app), path))
+        .unwrap_or((None, None));
+    let glyph = glyph.map(SavedGlyph::into_owned_glyph);
+    if let Some(Dialog::Single(single)) = app.properties.dialog.as_mut() {
+        single.header_icon.color = color;
+        single.header_icon.glyph = glyph;
     }
 }
 

@@ -8,10 +8,13 @@ use strata_components::{
     search_palette::{Answer, Hint, IdleText, PaletteItem, PaletteMode, PaletteQuery},
 };
 use strata_core::i18n::{count, tr};
-use strata_desktop::keys::{
-    Keys,
-    bindings::{DOWN, OPEN_CONTAINING_FOLDER, UP},
-    shown,
+use strata_desktop::{
+    keys::{
+        Keys,
+        bindings::{DOWN, OPEN_CONTAINING_FOLDER, UP},
+        shown,
+    },
+    settings::Preferences,
 };
 use strata_fs::services::{SearchItem, SearchLimits};
 use strata_kit::icons::IconName;
@@ -24,6 +27,7 @@ use crate::{
     },
     location::labels::with_keys,
     shell,
+    slots::{SavedGlyph, path_customization},
 };
 
 /// Ctrl+K's mode over `roots` ([`super::roots`]), in the catalogs' words.
@@ -154,12 +158,15 @@ fn delivered(app: &mut App, batch: Batch, tx: &mut Tx) -> bool {
     let generation = app.palette.asked;
     app.palette.found = found.iter().map(|item| (id(item), item.clone())).collect();
     super::thumbs::replace(app, &found, generation);
-    let palette = &mut app.palette;
+    let preferences = shell::preferences(app);
     let items = found
         .iter()
         .enumerate()
-        .map(|(index, found)| item_with_thumb(found, palette.thumbs.thumbnail_at(index)))
+        .map(|(index, found)| {
+            item_with_thumb(found, app.palette.thumbs.thumbnail_at(index), preferences)
+        })
         .collect();
+    let palette = &mut app.palette;
     let mut answer = Answer::new(palette.asked, items);
     if !batch.indexing && !extended {
         answer = answer.done();
@@ -179,11 +186,15 @@ pub(super) fn id(item: &SearchItem) -> String {
 }
 
 /// `result_row`: the name over the full path, which names the row; no characters marked.
-pub(super) fn item(found: &SearchItem) -> PaletteItem {
-    item_with_thumb(found, None)
+pub(super) fn item(found: &SearchItem, preferences: &Preferences) -> PaletteItem {
+    item_with_thumb(found, None, preferences)
 }
 
-fn item_with_thumb(found: &SearchItem, thumb: Option<ThumbKey>) -> PaletteItem {
+fn item_with_thumb(
+    found: &SearchItem,
+    thumb: Option<ThumbKey>,
+    preferences: &Preferences,
+) -> PaletteItem {
     let icon = match found.is_directory {
         true => IconName::Folder,
         false => IconName::File,
@@ -192,10 +203,13 @@ fn item_with_thumb(found: &SearchItem, thumb: Option<ThumbKey>) -> PaletteItem {
         true => crate::entry_icon::FOLDER,
         false => crate::entry_icon::icon_for_name(&found.name),
     };
+    let (color, glyph) = path_customization(preferences, &found.path);
     let path = id(found);
     let built = PaletteItem::new(path.clone(), found.name.clone(), path)
         .icon(icon)
-        .icon_key(icon_key);
+        .icon_key(icon_key)
+        .maybe_color(color)
+        .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph));
     match thumb {
         Some(key) => built.thumb(key),
         None => built,

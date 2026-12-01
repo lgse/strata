@@ -9,7 +9,7 @@ mod text;
 #[cfg(test)]
 mod tests;
 
-pub use action::{Focus, RESERVED, StrataDialog, Tone};
+pub use action::{EntryIcon, Focus, RESERVED, StrataDialog, Tone};
 pub use keys::{newline_on_enter, text_area};
 pub use limit::{Measure, fit, limit_on_change, remaining, trim_insertion, trim_to_fit};
 pub use shell::{ClosingShield, DialogShell, poll_standalone_closing_shields};

@@ -103,6 +103,11 @@ impl PaletteState {
         self.model.shown()
     }
 
+    /// Updates the shown results in place without disturbing query state, highlight, or scroll.
+    pub fn update_items(&mut self, f: impl FnMut(usize, &mut PaletteItem)) -> bool {
+        self.is_open() && self.model.update_items(f)
+    }
+
     /// The highlighted result.
     pub fn highlighted(&self) -> Option<usize> {
         self.model.highlighted()

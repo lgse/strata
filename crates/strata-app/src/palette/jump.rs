@@ -5,7 +5,7 @@ use strata_components::search_palette::{Answer, PaletteMode, PaletteQuery, Resul
 use strata_core::i18n::tr;
 
 use super::search;
-use crate::App;
+use crate::{App, shell};
 
 pub(super) fn mode() -> PaletteMode {
     let prompt = tr("Jump to a folder…");
@@ -37,13 +37,17 @@ pub(super) fn is_open(app: &App) -> bool {
 
 pub(super) fn asked(app: &mut App, query: &PaletteQuery, tx: &mut Tx) {
     super::thumbs::clear(app);
+    let found = app.palette.history.search(&query.text);
+    let preferences = shell::preferences(app);
+    let items = found
+        .iter()
+        .map(|found| search::item(found, preferences))
+        .collect();
     let palette = &mut app.palette;
-    let found = palette.history.search(&query.text);
     palette.found = found
         .iter()
         .map(|item| (search::id(item), item.clone()))
         .collect();
-    let items = found.iter().map(search::item).collect();
     let answer = Answer::new(query.generation, items).done();
     let _ = palette.state.deliver(answer, tx);
 }

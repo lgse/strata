@@ -4,11 +4,12 @@
 
 use std::ops::Range;
 
+use rune::Color;
 use strata_kit::icons::IconName;
 
-use crate::contract::ThumbKey;
+use crate::contract::{OwnedGlyph, ThumbKey};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PaletteItem {
     pub id: String,
     /// The first line: the name.
@@ -21,6 +22,10 @@ pub struct PaletteItem {
     /// The row's icon, drawn under the thumbnail while one loads.
     pub icon: IconName,
     pub icon_key: Option<String>,
+    /// A custom icon or emoji worn over `icon` / `icon_key`.
+    pub glyph: Option<OwnedGlyph>,
+    /// A custom colour worn over the default icon colour.
+    pub color: Option<Color>,
     pub thumb: Option<ThumbKey>,
 }
 
@@ -35,6 +40,8 @@ impl PaletteItem {
             detail_matched: Vec::new(),
             icon: IconName::File,
             icon_key: None,
+            glyph: None,
+            color: None,
             thumb: None,
         }
     }
@@ -60,6 +67,30 @@ impl PaletteItem {
     /// The same result with catalog icon key `key`.
     pub fn icon_key(mut self, key: impl Into<String>) -> Self {
         self.icon_key = Some(key.into());
+        self
+    }
+
+    /// The same result wearing custom `glyph`.
+    pub fn glyph(mut self, glyph: OwnedGlyph) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    /// The same result wearing `glyph` when `Some`.
+    pub fn maybe_glyph(mut self, glyph: Option<OwnedGlyph>) -> Self {
+        self.glyph = glyph;
+        self
+    }
+
+    /// The same result coloured `color`.
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// The same result coloured `color` when `Some`.
+    pub fn maybe_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
         self
     }
 

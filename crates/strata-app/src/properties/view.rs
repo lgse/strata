@@ -41,7 +41,7 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
         .open(open)
         .subtitle(single.subtitle.clone())
         .expose_subtitle(true)
-        .icon(single.icon)
+        .entry_icon(single.header_icon.clone())
         .default_button(false)
         .initial_focus(Focus::Close)
         .close_label(tr("Close dialog"))
