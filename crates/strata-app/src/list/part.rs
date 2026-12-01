@@ -16,6 +16,7 @@ use super::{List, VIEW, view};
 use crate::slots::Probe;
 use crate::{
     App,
+    commands::Holds,
     rename::Rename,
     shell,
     single::{self, Single, SinglePane},
@@ -179,6 +180,14 @@ impl Part for List {
         fill(app, clock, tx);
         let pruned = super::thumbs::poll(app, clock, tx);
         ticked | said | pruned | redate(app, clock, tx)
+    }
+
+    fn keyboard(app: &App) -> Option<Holds> {
+        app.list
+            .table
+            .columns_menu()
+            .is_some()
+            .then_some(Holds::Popover)
     }
 }
 

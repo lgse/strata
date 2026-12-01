@@ -7,6 +7,7 @@ use strata_kit::look::Look;
 
 use super::state::{ContextMenuState, MenuIntent, MenuTarget};
 use super::view::{HoverHooks, KeyHook, MIN_WIDTH, Render, width_with_min};
+use crate::scroll::WheelHandoff;
 
 type Emit<S> = Rc<dyn Fn(&mut S, MenuIntent, &mut Tx)>;
 type Dismissed<S> = Rc<dyn Fn(&mut S, MenuTarget, &mut Tx)>;
@@ -19,6 +20,7 @@ pub struct ContextMenu<S> {
     min_width: f32,
     max_height: Option<f32>,
     keeps_text_selection: bool,
+    wheel_handoff: Option<WheelHandoff>,
     before_keys: Option<KeyHook<S>>,
     emit: Option<Emit<S>>,
     dismissed: Option<Dismissed<S>>,
@@ -38,6 +40,7 @@ impl<S: 'static> ContextMenu<S> {
             min_width: MIN_WIDTH,
             max_height: None,
             keeps_text_selection: false,
+            wheel_handoff: None,
             before_keys: None,
             emit: None,
             dismissed: None,
@@ -63,6 +66,13 @@ impl<S: 'static> ContextMenu<S> {
 
     pub fn keeps_text_selection(mut self, on: bool) -> Self {
         self.keeps_text_selection = on;
+        self
+    }
+
+    /// Dismisses the menu on an outside wheel tick and hands wheels inside `handoff`
+    /// to their viewports (consuming wheels elsewhere, such as over the sidebar).
+    pub fn wheel_handoff(mut self, handoff: WheelHandoff) -> Self {
+        self.wheel_handoff = Some(handoff);
         self
     }
 
@@ -111,6 +121,7 @@ impl<S: 'static> ContextMenu<S> {
             top_width,
             max_height: self.max_height,
             keeps_text_selection: self.keeps_text_selection,
+            wheel_handoff: self.wheel_handoff,
             scroll_bars,
             look,
             before_keys: self.before_keys,

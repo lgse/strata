@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{
-    Align, El, Key, KeyEvent, Mods, Side, SurfaceFit, TextStyle, Tx, col, el, icon, row, text,
+    Align, El, Key, KeyEvent, Mods, Side, SurfaceFit, TextStyle, Tx, WheelEvent, col, el, icon,
+    row, text,
 };
 use rune_kit::{Palette, Placement, popover};
 use strata_kit::icons::IconName;
@@ -15,7 +16,7 @@ use strata_kit::look::Look;
 use super::model::{Item, MenuIcon, Section};
 use crate::contract::Point;
 use crate::location_bar::elide_middle;
-use crate::scroll::{Bar, BarLook, anchor};
+use crate::scroll::{Bar, BarLook, WheelHandoff, anchor};
 
 /// Strata's menu corners before roundness (`.item-context-menu`, 9 px).
 pub(super) const RADIUS: f32 = 9.0;
@@ -93,6 +94,8 @@ pub(super) struct Render<'a, S> {
     pub max_height: Option<f32>,
     /// Keeps underlying selectable text non-inert while open (omits Rune's modal trap).
     pub keeps_text_selection: bool,
+    /// Opt-in outside-wheel dismissal and viewport handoff (uses a non-modal scrim).
+    pub wheel_handoff: Option<WheelHandoff>,
     pub scroll_bars: Vec<Bar>,
     pub look: &'a Look,
     /// Runs before the menu's own key handler; returning `true` consumes the key.
@@ -294,7 +297,11 @@ fn push_submenu_anchors(layer: &mut Vec<El>, anchor: &SubmenuAnchor<'_>) -> Stri
 }
 
 impl<S: 'static> Render<'_, S> {
-    pub fn build(self, layer: &mut Vec<El>) -> El {
+    fn non_modal(&self) -> bool {
+        self.keeps_text_selection || self.wheel_handoff.is_some()
+    }
+
+    pub fn build(mut self, layer: &mut Vec<El>) -> El {
         let kit = &self.look.kit;
         let anchor_key = format!("{}-trigger", self.key);
         let trigger = row()
@@ -303,6 +310,8 @@ impl<S: 'static> Render<'_, S> {
             .absolute(0.0, 0.0);
 
         let edge_key = push_point_anchors(layer, self.key, self.at, self.top_width);
+        let non_modal = self.non_modal();
+        let wheel_handoff = self.wheel_handoff.take();
         let scrim_dismiss = self.on_dismiss.clone();
         let mut scrim = el()
             .key(format!("{}-scrim", self.key))
@@ -310,12 +319,20 @@ impl<S: 'static> Render<'_, S> {
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .keeps_text_selection()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx));
-        if self.keeps_text_selection {
+            .keeps_text_selection();
+        scrim = if non_modal {
             let scrim_secondary = self.on_dismiss.clone();
-            scrim =
-                scrim.on_secondary_press(move |s: &mut S, _, tx: &mut Tx| scrim_secondary(s, tx));
+            scrim
+                .on_background_press_tx(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
+                .on_secondary_press(move |s: &mut S, _, tx: &mut Tx| scrim_secondary(s, tx))
+        } else {
+            scrim.on_press_tx(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
+        };
+        if let Some(handoff) = wheel_handoff {
+            let scrim_wheel = self.on_dismiss.clone();
+            scrim = handoff.attach(scrim.a11y_hidden(), move |s: &mut S, tx: &mut Tx| {
+                scrim_wheel(s, tx);
+            });
         }
         layer.push(scrim);
 
@@ -341,8 +358,8 @@ impl<S: 'static> Render<'_, S> {
             width: self.top_width,
             max_height: self.max_height,
         };
-        let top = self.build_surface(&top_spec, &rows, &mut subs);
-        let top = if self.keeps_text_selection {
+        let top = self.build_surface(&top_spec, &rows, &mut subs, non_modal);
+        let top = if non_modal {
             top
         } else {
             let modal_dismiss = self.on_dismiss.clone();
@@ -360,11 +377,17 @@ impl<S: 'static> Render<'_, S> {
         trigger
     }
 
-    fn build_surface(&self, spec: &SurfaceSpec<'_>, rows: &Rc<Vec<Row>>, subs: &mut Vec<El>) -> El {
+    fn build_surface(
+        &self,
+        spec: &SurfaceSpec<'_>,
+        rows: &Rc<Vec<Row>>,
+        subs: &mut Vec<El>,
+        non_modal: bool,
+    ) -> El {
         let look = self.look;
         let kit = &look.kit;
         let has_body = spec.sections.iter().any(|s| !s.items.is_empty());
-        let list = self.build_list(spec, has_body, rows, subs);
+        let list = self.build_list(spec, has_body, rows, subs, non_modal);
         let bar = self
             .scroll_bars
             .get(spec.depth)
@@ -414,18 +437,18 @@ impl<S: 'static> Render<'_, S> {
             // Left (or a click on its row) closes it: the keyboard goes back to its row.
             surface = surface.focus_return(owner.key.clone());
         }
-        if self.keeps_text_selection
-            && spec.depth == 0
-            && !super::model::items(spec.sections).any(|i| i.enabled)
-        {
+        if non_modal && spec.depth == 0 && !super::model::items(spec.sections).any(|i| i.enabled) {
             surface = surface.focusable(true).no_focus_ring();
+        }
+        if non_modal {
+            surface = surface.on_wheel(|_: &mut S, wheel: WheelEvent, _: &mut Tx| wheel.mods.ctrl);
         }
         let depth = spec.depth;
         let rows = rows.clone();
         let hands = Hands {
             open: self.on_submenu.clone(),
             close_to: self.close_to.clone(),
-            dismiss: self.keeps_text_selection.then(|| self.on_dismiss.clone()),
+            dismiss: non_modal.then(|| self.on_dismiss.clone()),
             before_keys: self.before_keys.clone(),
             suppress_hover: self.hover.as_ref().map(|h| h.suppress.clone()),
         };
@@ -441,6 +464,7 @@ impl<S: 'static> Render<'_, S> {
         has_body: bool,
         rows: &Rc<Vec<Row>>,
         subs: &mut Vec<El>,
+        non_modal: bool,
     ) -> El {
         let has_icons = super::model::items(spec.sections).any(|i| i.icon.is_some());
         let has_submenus = !spec.open.is_empty()
@@ -493,7 +517,7 @@ impl<S: 'static> Render<'_, S> {
                         row: &row_spec,
                         rows,
                     };
-                    self.mount_submenu(&mount, subs);
+                    self.mount_submenu(&mount, subs, non_modal);
                 }
                 item_index += 1;
             }
@@ -502,7 +526,7 @@ impl<S: 'static> Render<'_, S> {
     }
 
     /// Mounts an open submenu surface anchored to its owning row and appends deeper submenus.
-    fn mount_submenu(&self, mount: &SubmenuMount<'_>, subs: &mut Vec<El>) {
+    fn mount_submenu(&self, mount: &SubmenuMount<'_>, subs: &mut Vec<El>, non_modal: bool) {
         let Some(sub) = mount.row.item.submenu.as_deref() else {
             return;
         };
@@ -519,7 +543,7 @@ impl<S: 'static> Render<'_, S> {
             max_height: None,
         };
         let mut deeper = Vec::new();
-        let sub_surface = self.build_surface(&sub_spec, mount.rows, &mut deeper);
+        let sub_surface = self.build_surface(&sub_spec, mount.rows, &mut deeper, non_modal);
         let edge_key = push_submenu_anchors(
             subs,
             &SubmenuAnchor {

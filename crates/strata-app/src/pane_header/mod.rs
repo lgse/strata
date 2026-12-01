@@ -5,6 +5,7 @@ use strata_components::{
     context_menu::{ContextMenu, ContextMenuState, MenuIntent, MenuTarget, menu_chord},
     contract::Point,
     header,
+    scroll::WheelHandoff,
 };
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
@@ -50,6 +51,10 @@ pub(crate) struct PaneHeader {
     swallow: bool,
     /// Back's box in window points, where the history opens under it.
     back: [f32; 4],
+    /// Where keyboard focus returns when the non-modal history menu closes.
+    return_focus: Option<String>,
+    /// Whether the history menu was opened from the keyboard (controls focus ring on return).
+    opened_by_keys: bool,
     thumbnails: thumbnail_size::ThumbnailSize,
     /// One-shot pass-through so a synthetic `Shift+Tab` from `"columns"` leaves before the strip.
     pass_through_tab: bool,
@@ -217,7 +222,9 @@ fn navigation(app: &App, view: &str, button: &Button) -> El {
     buttons::on_return(key, built)
         .on_layout_tx(|app: &mut App, rect, _: &mut Tx| app.pane_header.back = rect)
         .on_drag(held)
-        .on_secondary_press_local(|app: &mut App, _: PointerEvent, _: &mut Tx| open(app))
+        .on_secondary_press_local(|app: &mut App, _: PointerEvent, tx: &mut Tx| {
+            open(app, tx, false);
+        })
         .on_key(back_key)
 }
 
@@ -228,8 +235,11 @@ fn pressed(app: &mut App, command: &str, tx: &mut Tx) {
     commands::run(app, command, On::Focus, tx);
 }
 
-fn closed(app: &mut App) {
+fn closed(app: &mut App, tx: &mut Tx) {
     app.pane_header.swallow = false;
+    if let Some(key) = app.pane_header.return_focus.take() {
+        tx.focus(key, app.pane_header.opened_by_keys);
+    }
 }
 
 /// A press held on Back: its start, until it is let go or dragged past the threshold.
@@ -254,7 +264,7 @@ fn back_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     let at = Situation::of(app, tx);
     if commands::read(app, event, &at, tx).is(CONTEXT_MENU) {
         if !tx.key_repeat() {
-            open(app);
+            open(app, tx, true);
         }
         return true;
     }
@@ -262,7 +272,7 @@ fn back_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// Opens the back history under Back.
-fn open(app: &mut App) {
+fn open(app: &mut App, tx: &mut Tx, by_keys: bool) {
     let back = app.browser.back_locations();
     if back.is_empty() {
         return;
@@ -270,14 +280,17 @@ fn open(app: &mut App) {
     let home = glib::home_dir();
     let model = history::model(&app.pane_header.heading, &back, &home);
     let [x, y, _, h] = app.pane_header.back;
+    app.pane_header.return_focus = tx.focused().map(str::to_owned);
+    app.pane_header.opened_by_keys = by_keys;
     app.pane_header
         .menu
         .open(MenuTarget::Background, Point::new(x, y + h), model);
+    tx.focus("pane-history-item-back-0", by_keys);
 }
 
 /// A history entry was chosen: the browser goes back to it in one step.
 fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
-    closed(app);
+    closed(app, tx);
     let MenuIntent::Activate { action, .. } = intent;
     let Some(index) = history::index_of(&action) else {
         return;
@@ -295,7 +308,7 @@ fn history_menu_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     let press = commands::read(app, event, &at, tx);
     if press.is(BACKSPACE.ignoring(DISMISS_MODIFIERS)) {
         if !tx.key_repeat() && app.pane_header.menu.close().is_some() {
-            closed(app);
+            closed(app, tx);
         }
         return true;
     }
@@ -318,6 +331,11 @@ fn history_menu_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The history's surfaces, in the layer while it is open.
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+    let listing = shell::view_focus(app).and_then(|key| frame.cx.window_layout(key));
+    let viewports = shell::listing_viewports(app)
+        .into_iter()
+        .filter_map(|path| Some((path.clone(), frame.cx.window_layout(&path)?)))
+        .collect();
     let menu = ContextMenu::new(
         "pane-history",
         |app: &App| &app.pane_header.menu,
@@ -325,9 +343,10 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     )
     .name(tr("Back history"))
     .max_height(history::MAX_HEIGHT)
+    .wheel_handoff(WheelHandoff::new(listing, viewports))
     .before_keys(history_menu_key)
     .on_intent(chosen)
-    .on_dismiss(|app: &mut App, _| closed(app))
+    .on_dismiss_tx(|app: &mut App, _, tx| closed(app, tx))
     .build(app, &app.look, frame.layer);
     thumbnail_size::build(app, frame);
     Some(menu)
@@ -358,6 +377,8 @@ impl Part for PaneHeader {
             held: None,
             swallow: false,
             back: [0.0; 4],
+            return_focus: None,
+            opened_by_keys: false,
             thumbnails: thumbnail_size::ThumbnailSize::new(),
             pass_through_tab: false,
         }
@@ -375,7 +396,7 @@ impl Part for PaneHeader {
         }
         app.pane_header.held = None;
         app.pane_header.swallow = true;
-        open(app);
+        open(app, tx, false);
         true
     }
 

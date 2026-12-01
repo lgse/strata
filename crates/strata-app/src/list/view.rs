@@ -8,6 +8,7 @@ use rune::{El, col, text};
 use strata_components::{
     collection::element::{Collection, LABEL, Roles, RowCx, Slot},
     list_table::{ListParts, ListTable},
+    scroll::WheelHandoff,
 };
 use strata_kit::look::Look;
 
@@ -143,14 +144,26 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let scale = frame.cx.env().scale;
     app.list.single.set_scale(scale);
     app.list.thumbs.set_scale(scale);
-    let columns = columns_button(app, frame.layer);
+    let handoff = wheel_handoff(app, frame.cx);
+    let columns = columns_button(app, handoff.clone(), frame.layer);
     let body = match app.filter.pane.shows() {
         true => results(app).build(app),
-        false => table(app).build(app, base(app), frame.layer),
+        false => table(app)
+            .wheel_handoff(handoff)
+            .build(app, base(app), frame.layer),
     };
     Some(single::group::<List>(app, body, Some(columns)))
 }
 
-fn columns_button(app: &App, layer: &mut Vec<El>) -> El {
-    table(app).columns_button(app, layer)
+fn wheel_handoff(app: &App, cx: &rune::Cx<App>) -> WheelHandoff {
+    let listing = crate::shell::view_focus(app).and_then(|key| cx.window_layout(key));
+    let viewports = crate::shell::listing_viewports(app)
+        .into_iter()
+        .filter_map(|path| Some((path.clone(), cx.window_layout(&path)?)))
+        .collect();
+    WheelHandoff::new(listing, viewports)
+}
+
+fn columns_button(app: &App, handoff: WheelHandoff, layer: &mut Vec<El>) -> El {
+    table(app).wheel_handoff(handoff).columns_button(app, layer)
 }

@@ -49,8 +49,15 @@ pub(super) fn strip<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>,
             (layout_shared.table_mut)(s).strip = Rect::from(r);
             tx.live_only();
         })
-        .on_secondary_press(move |s: &mut S, at: PointerPress, _tx: &mut Tx| {
-            (menu_shared.table_mut)(s).menu = Some(MenuAt::Headings(Some((at.x, at.y))));
+        .on_secondary_press(move |s: &mut S, at: PointerPress, tx: &mut Tx| {
+            let return_focus = tx.focused().map(|key| (key.to_owned(), false));
+            super::menu::open(
+                &menu_shared,
+                s,
+                MenuAt::Headings(Some((at.x, at.y))),
+                return_focus,
+                tx,
+            );
         });
     for p in &resolved.cols {
         strip = strip.child(heading(shared, resolved, s, p));
