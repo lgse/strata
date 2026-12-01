@@ -50,6 +50,20 @@ fn update_resolves_media_sort_key(key: SortKey, update: &MetadataUpdate) -> bool
     }
 }
 
+/// Phase-1 stat-only updates leave media fields `Unknown`; only settled media
+/// probes or failed stat queries (`unknown_update`) count as probed on truncation.
+fn update_probed_media_sort_key(key: SortKey, update: &MetadataUpdate) -> bool {
+    let media_settled = match key {
+        SortKey::Duration => update.duration_seconds != MetadataValue::Unknown,
+        SortKey::Dimensions => update.image_dimensions != MetadataValue::Unknown,
+        _ => false,
+    };
+    let stat_failed = update.size == MetadataValue::Unknown
+        && update.modified_unix_seconds == MetadataValue::Unknown
+        && update.mode == MetadataValue::Unknown;
+    media_settled || stat_failed
+}
+
 #[derive(Default)]
 pub(super) struct SortResync {
     pending: Cell<bool>,
@@ -104,14 +118,14 @@ impl SortResync {
             })
     }
 
-    pub(super) fn clear_probed_media(
+    pub(super) fn clear_probed_media<'a>(
         &self,
         depth: usize,
-        locations: impl IntoIterator<Item = Location>,
+        locations: impl IntoIterator<Item = &'a Location>,
     ) {
         if let Some(probed) = self.media_probed.borrow_mut().get_mut(&depth) {
             for location in locations {
-                probed.locations.remove(&location);
+                probed.locations.remove(location);
             }
         }
     }
@@ -148,7 +162,9 @@ impl SortResync {
             return;
         };
         for update in updates {
-            batch.seen_updates.insert(update.location.clone());
+            if update_probed_media_sort_key(key, update) {
+                batch.seen_updates.insert(update.location.clone());
+            }
             if update_resolves_media_sort_key(key, update) {
                 batch.resolved_any = true;
             }
@@ -264,25 +280,27 @@ impl Browser {
     }
 
     pub(super) fn note_media_sort_changes(self: &Rc<Self>, depth: usize, splices: &[EntrySplice]) {
+        self.sort_resync.clear_probed_media(
+            depth,
+            splices
+                .iter()
+                .flat_map(|splice| &splice.entries)
+                .map(|entry| &entry.location),
+        );
         let Some(key) = self
             .requested_column_preferences(depth)
             .map(|prefs| prefs.sort_key)
         else {
             return;
         };
-        if !key.uses_media_metadata() {
+        if !key.uses_media_metadata()
+            || !splices
+                .iter()
+                .flat_map(|splice| &splice.entries)
+                .any(|entry| sort_metadata_missing(key, entry))
+        {
             return;
         }
-        let changed: Vec<Location> = splices
-            .iter()
-            .flat_map(|splice| &splice.entries)
-            .filter(|entry| sort_metadata_missing(key, entry))
-            .map(|entry| entry.location.clone())
-            .collect();
-        if changed.is_empty() {
-            return;
-        }
-        self.sort_resync.clear_probed_media(depth, changed);
         self.schedule_media_sort(depth);
     }
 

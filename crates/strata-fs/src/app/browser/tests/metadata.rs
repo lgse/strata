@@ -1417,3 +1417,111 @@ fn admin_locations_suppress_visible_metadata_fills_and_enumerate_with_metadata()
         "visible/background metadata fills must never query admin:// rows"
     );
 }
+
+#[test]
+fn truncated_media_batch_requeues_valid_entries_with_stat_only_phase_one_updates() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let (browser, _, source) = scripted_browser(ScriptedSource::scripted(
+        vec!["a-broken.mp4", "b-pending.mp4", "c-done.mp4"],
+        (0..3).map(|_| FillAnswer::Never).collect(),
+    ));
+    browser.navigate(Location::local("/fixture"));
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+
+    let (id1, emit1) =
+        await_media_fill(&source, 0, &["a-broken.mp4", "b-pending.mp4", "c-done.mp4"]);
+    // Phase 1: failed stat for broken symlink + stat-only updates for valid files.
+    let stat_only = |name: &str| MetadataUpdate {
+        size: MetadataValue::Known(4096),
+        modified_unix_seconds: MetadataValue::Known(100),
+        mode: MetadataValue::Known(0o100644),
+        ..unknown_media_update(Location::local(format!("/fixture/{name}")))
+    };
+    emit1(DirectoryEvent::MetadataFilled {
+        request_id: id1,
+        updates: vec![
+            unknown_media_update(Location::local("/fixture/a-broken.mp4")),
+            stat_only("b-pending.mp4"),
+            stat_only("c-done.mp4"),
+        ],
+    });
+    // Phase 2 finishes only c-done.mp4 before time budget truncates b-pending.mp4.
+    emit_duration(id1, &emit1, "c-done.mp4", 60);
+    emit1(DirectoryEvent::MetadataFinished {
+        request_id: id1,
+        outcome: MetadataOutcome::Truncated,
+    });
+
+    // Next batch skips a-broken.mp4 (failed stat) and c-done.mp4, and re-queues b-pending.mp4.
+    let (id2, emit2) = await_media_fill(&source, 1, &["b-pending.mp4"]);
+    emit_duration(id2, &emit2, "b-pending.mp4", 15);
+    emit2(DirectoryEvent::MetadataFinished {
+        request_id: id2,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+    assert_eq!(
+        column_names(&browser, 0),
+        ["b-pending.mp4", "c-done.mp4", "a-broken.mp4"]
+    );
+    drain_main_context();
+}
+
+#[test]
+fn entry_repaired_while_sorted_by_name_is_reprobed_on_return_to_duration_sort() {
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("the async test lock should not be poisoned");
+    let (browser, _, source) = scripted_browser(ScriptedSource::scripted(
+        vec!["a-broken.mp4", "b-valid.mp4"],
+        (0..3).map(|_| FillAnswer::Never).collect(),
+    ));
+    let folder = Location::local("/fixture");
+    browser.navigate(folder.clone());
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+
+    let (id1, emit1) = await_media_fill(&source, 0, &["a-broken.mp4", "b-valid.mp4"]);
+    emit1(DirectoryEvent::MetadataFilled {
+        request_id: id1,
+        updates: vec![
+            unknown_media_update(Location::local("/fixture/a-broken.mp4")),
+            duration_update("b-valid.mp4", 60),
+        ],
+    });
+    emit1(DirectoryEvent::MetadataFinished {
+        request_id: id1,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+
+    // Switch to Name sort, then repair a-broken.mp4 via a live directory splice.
+    browser.set_sort(0, SortKey::Name, SortDirection::Ascending);
+    super::folder_sorts::poll_until(|| {
+        browser
+            .column_preferences(0)
+            .is_some_and(|prefs| prefs.sort_key == SortKey::Name)
+            && browser.sort_resync_settled()
+    });
+    browser.handle_directory_change(
+        0,
+        &folder,
+        DirectoryChange::Upsert(FileEntry {
+            modified_unix_seconds: MetadataValue::Known(200),
+            ..batch_entry("a-broken.mp4")
+        }),
+    );
+
+    // Switching back to Duration must re-probe the repaired entry and sort it first.
+    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
+    let (id2, emit2) = await_media_fill(&source, 1, &["a-broken.mp4"]);
+    emit_duration(id2, &emit2, "a-broken.mp4", 10);
+    emit2(DirectoryEvent::MetadataFinished {
+        request_id: id2,
+        outcome: MetadataOutcome::Complete,
+    });
+    super::folder_sorts::poll_until(|| browser.sort_resync_settled());
+    assert_eq!(column_names(&browser, 0), ["a-broken.mp4", "b-valid.mp4"]);
+    drain_main_context();
+}
