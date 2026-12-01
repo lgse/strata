@@ -9,77 +9,55 @@ use super::{download_icon, fetch, fetch_icon_bytes, read_icon, render_bytes};
 
 fn sample_png() -> Vec<u8> {
     let mut png = Vec::new();
-    let image = image::RgbaImage::from_pixel(32, 24, image::Rgba([20, 120, 220, 255]));
-    image
+    image::RgbaImage::from_pixel(32, 24, image::Rgba([20, 120, 220, 255]))
         .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-        .expect("encode png");
+        .expect("png");
     png
 }
 
 #[test]
-fn read_icon_enforces_the_byte_limit() {
-    let context = PrivateContext::new();
-    context
-        .with_thread_default(|| {
-            let within =
-                gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(vec![0xab; 16]));
-            let bytes = context
-                .block_on(read_icon(&within, 16))
-                .expect("exact limit accepted");
-            assert_eq!(bytes.len(), 16);
+fn camera_icon_size_limit_cancellation_and_missing_fallback() {
+    let ctx = PrivateContext::new();
+    ctx.with_thread_default(|| {
+        let within = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(vec![0xab; 16]));
+        assert_eq!(
+            ctx.block_on(read_icon(&within, 16)).expect("exact").len(),
+            16
+        );
+        let over = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(vec![0xab; 17]));
+        assert!(
+            ctx.block_on(read_icon(&over, 16))
+                .unwrap_err()
+                .contains("size limit")
+        );
 
-            let oversized =
-                gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(vec![0xab; 17]));
-            let error = context
-                .block_on(read_icon(&oversized, 16))
-                .expect_err("oversized icon rejected");
-            assert!(error.contains("size limit"), "unexpected error: {error}");
-        })
-        .expect("thread default context");
-}
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        let uri = "gphoto2://camera/DCIM/IMG_0001.JPG";
+        assert!(
+            ctx.block_on(fetch(uri, &cancel))
+                .unwrap_err()
+                .contains("cancelled")
+        );
+        assert!(
+            ctx.block_on(fetch_icon_bytes(&gio::File::for_uri(uri), &cancel))
+                .unwrap_err()
+                .contains("cancelled")
+        );
+        assert!(
+            render_bytes(&sample_png(), &cancel)
+                .unwrap_err()
+                .contains("cancelled")
+        );
 
-#[test]
-fn cancelled_camera_thumbnail_stops_before_touching_gio_or_sandbox() {
-    let context = PrivateContext::new();
-    context
-        .with_thread_default(|| {
-            let cancellation = Cancellation::default();
-            cancellation.cancel();
-
-            let error = context
-                .block_on(fetch("gphoto2://camera/DCIM/IMG_0001.JPG", &cancellation))
-                .expect_err("cancelled fetch");
-            assert!(error.contains("cancelled"), "unexpected error: {error}");
-
-            let missing = gio::File::for_uri("gphoto2://camera/DCIM/IMG_0001.JPG");
-            let error = context
-                .block_on(fetch_icon_bytes(&missing, &cancellation))
-                .expect_err("cancelled fetch");
-            assert!(error.contains("cancelled"), "unexpected error: {error}");
-
-            let error =
-                render_bytes(&sample_png(), &cancellation).expect_err("cancelled sandbox decode");
-            assert!(error.contains("cancelled"), "unexpected error: {error}");
-        })
-        .expect("thread default context");
-}
-
-#[test]
-fn missing_preview_icon_falls_back_cleanly() {
-    let context = PrivateContext::new();
-    context
-        .with_thread_default(|| {
-            let directory = tempfile::tempdir().expect("tempdir");
-            let path = directory.path().join("photo.png");
-            std::fs::write(&path, sample_png()).expect("write png");
-            let file = gio::File::for_path(&path);
-            let error = context
-                .block_on(download_icon(&file))
-                .expect_err("plain local file has no preview::icon");
-            assert!(
-                error.contains("did not provide a thumbnail"),
-                "unexpected error: {error}"
-            );
-        })
-        .expect("thread default context");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.png");
+        std::fs::write(&path, sample_png()).expect("png");
+        assert!(
+            ctx.block_on(download_icon(&gio::File::for_path(&path)))
+                .unwrap_err()
+                .contains("did not provide a thumbnail")
+        );
+    })
+    .expect("thread default context");
 }

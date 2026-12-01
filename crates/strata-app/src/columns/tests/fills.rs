@@ -8,91 +8,52 @@ use crate::{
     test_support::{PATIENCE, hosted_after},
 };
 
-/// Column `depth`'s entry named `name`, as the browser holds it.
 fn entry(host: &Offscreen, depth: usize, name: &str) -> Option<FileEntry> {
     host.app()
         .browser()
-        .with_column_entries(depth, |entries| {
-            entries
-                .iter()
-                .find(|entry| entry.display_name == name)
-                .cloned()
+        .with_column_entries(depth, |es| {
+            es.iter().find(|e| e.display_name == name).cloned()
         })
         .flatten()
 }
-
 fn filled(host: &Offscreen, depth: usize, name: &str) -> bool {
-    entry(host, depth, name).is_some_and(|entry| {
-        entry.modified_unix_seconds != MetadataValue::Unknown
-            && entry.mode != MetadataValue::Unknown
+    entry(host, depth, name).is_some_and(|e| {
+        e.modified_unix_seconds != MetadataValue::Unknown && e.mode != MetadataValue::Unknown
     })
 }
 
-fn sizes_follow_the_setting(name: &str, show_sizes: bool) {
-    let seed = format!("columns_show_sizes = {show_sizes}\n");
+#[test]
+fn columns_metadata_fill_respects_show_sizes_setting_and_reload() {
     hosted_after(
         MODULE,
-        name,
-        move || save_settings(&seed),
+        "fills::columns_metadata_fill_respects_show_sizes_setting_and_reload",
+        || save_settings("columns_show_sizes = false\n"),
         |mut host| {
             let folder = fixture();
             open(&mut host, folder.path());
-            let reached = host.run_until(PATIENCE, |host| {
-                filled(host, 0, "readme.md") && filled(host, 0, "documents")
-            });
-            assert!(reached, "the first column's rows were never filled");
+            assert!(host.run_until(PATIENCE, |h| filled(h, 0, "readme.md")
+                && filled(h, 0, "documents")));
             click(&mut host, &folder_name(folder.path()), "documents");
-            let reached = host.run_until(PATIENCE, |host| filled(host, 1, "notes.txt"));
-            assert!(reached, "an opened column's rows were never filled");
+            assert!(host.run_until(PATIENCE, |h| filled(h, 1, "notes.txt")));
             rest(&mut host);
-
-            let file = entry(&host, 0, "readme.md").expect("readme.md");
-            assert_ne!(file.size, MetadataValue::Unknown, "a file's size");
-            let count = entry(&host, 0, "documents").expect("documents").child_count;
+            assert!(entry(&host, 0, "readme.md").unwrap().size != MetadataValue::Unknown);
             assert_eq!(
-                count != MetadataValue::Unknown,
-                show_sizes,
-                "a folder's item count with sizes shown {show_sizes}: {count:?}"
+                entry(&host, 0, "documents").unwrap().child_count,
+                MetadataValue::Unknown
             );
-        },
-    );
-}
 
-#[test]
-fn a_column_fills_its_rows_and_a_folders_count_while_sizes_show() {
-    sizes_follow_the_setting(
-        "fills::a_column_fills_its_rows_and_a_folders_count_while_sizes_show",
-        true,
-    );
-}
-
-#[test]
-fn a_column_asks_no_folder_count_while_sizes_are_hidden() {
-    sizes_follow_the_setting(
-        "fills::a_column_asks_no_folder_count_while_sizes_are_hidden",
-        false,
-    );
-}
-
-#[test]
-fn a_reload_during_in_flight_fills_still_fills_folder_counts() {
-    hosted_after(
-        MODULE,
-        "fills::a_reload_during_in_flight_fills_still_fills_folder_counts",
-        || save_settings("columns_show_sizes = true\n"),
-        |mut host| {
-            let folder = fixture();
-            open(&mut host, folder.path());
-            host.app().browser().reload_active();
-            let reached = host.run_until(PATIENCE, |host| {
-                filled(host, 0, "readme.md")
-                    && entry(host, 0, "documents")
-                        .is_some_and(|e| e.child_count != MetadataValue::Unknown)
+            host.runtime().update(|a, _| {
+                crate::shell::saved(a).change(|s| s.columns_show_sizes = true);
+                a.columns.show_sizes(true);
             });
-            assert!(
-                reached,
-                "reloaded column must still fill metadata and folder counts"
-            );
+            rest(&mut host);
+            let f2 = fixture();
+            open(&mut host, f2.path());
+            host.app().browser().reload_active();
+            assert!(host.run_until(PATIENCE, |h| {
+                filled(h, 0, "documents")
+                    && entry(h, 0, "documents").unwrap().child_count != MetadataValue::Unknown
+            }));
         },
     );
 }

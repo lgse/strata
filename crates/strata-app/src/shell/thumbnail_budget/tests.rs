@@ -10,7 +10,6 @@ use crate::{
     test_support::in_own_process,
 };
 
-/// Lets each window apply what its queue holds.
 fn settle(hosts: &mut [&mut Offscreen]) {
     for host in hosts {
         while host.turn() {}
@@ -18,29 +17,28 @@ fn settle(hosts: &mut [&mut Offscreen]) {
 }
 
 #[test]
-fn the_windows_split_the_process_s_thumbnail_budget() {
+fn windows_split_thumbnail_budget() {
     in_own_process(
-        "shell::thumbnail_budget::tests::the_windows_split_the_process_s_thumbnail_budget",
+        "shell::thumbnail_budget::tests::windows_split_thumbnail_budget",
         &[],
         || {
             let whole = Settings::default().budget_bytes;
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut first = Offscreen::new(ui, startup::load_settings());
-            assert_eq!(budget(first.app()), whole);
+            let ui = UiThread::claim().expect("UI thread");
+            let mut a = Offscreen::new(ui, startup::load_settings());
+            assert_eq!(budget(a.app()), whole);
 
-            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
-            let mut third = Offscreen::new(ui, shell::share_settings(first.app()));
-            settle(&mut [&mut first, &mut second, &mut third]);
-            let budgets = [first.app(), second.app(), third.app()].map(budget);
-            assert_eq!(budgets, [whole / 3; 3]);
+            let mut b = Offscreen::new(ui, shell::share_settings(a.app()));
+            let mut c = Offscreen::new(ui, shell::share_settings(a.app()));
+            settle(&mut [&mut a, &mut b, &mut c]);
+            assert_eq!([a.app(), b.app(), c.app()].map(budget), [whole / 3; 3]);
 
-            drop(third);
-            settle(&mut [&mut first, &mut second]);
-            assert_eq!([first.app(), second.app()].map(budget), [whole / 2; 2]);
+            drop(c);
+            settle(&mut [&mut a, &mut b]);
+            assert_eq!([a.app(), b.app()].map(budget), [whole / 2; 2]);
 
-            drop(second);
-            settle(&mut [&mut first]);
-            assert_eq!(budget(first.app()), whole);
+            drop(b);
+            settle(&mut [&mut a]);
+            assert_eq!(budget(a.app()), whole);
         },
     );
 }

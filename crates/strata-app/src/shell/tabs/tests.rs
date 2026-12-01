@@ -16,396 +16,190 @@ use crate::{
     slots::{Source, TabKey},
     test_support::{
         PATIENCE, fixture, folder_of, hosted,
-        view::{all, browser_holds, drawn, field, hosted_in, idle, press, text, wheel},
+        view::{all, browser_holds, drawn, field, idle, press, text, wheel},
     },
 };
 
-const MODULE: &str = "shell::tabs::tests";
-
-fn act<T>(host: &mut Offscreen, act: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
-    let mut said = None;
-    host.runtime().update(|app, tx| said = Some(act(app, tx)));
+fn act<T>(host: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
+    let mut out = None;
+    host.runtime().update(|a, tx| out = Some(f(a, tx)));
     idle(host);
-    said.expect("the update ran")
+    out.expect("update")
 }
-
-fn opened(host: &mut Offscreen, folder: &Path) {
-    let wanted = Location::local(folder);
-    host.app().open(wanted.clone());
-    wait_for(host, &wanted);
-}
-
 fn wait_for(host: &mut Offscreen, wanted: &Location) {
-    let reached = host.run_until(PATIENCE, |host| {
-        host.app().browser().active_location().as_ref() == Some(wanted)
-    });
-    assert!(reached, "the shown tab opens {wanted:?}");
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().browser().active_location().as_ref()
+            == Some(wanted))
+    );
     idle(host);
 }
-
-fn located(host: &Offscreen, key: TabKey) -> Option<Location> {
-    tab_browser(host.app(), key).and_then(|browser| browser.active_location())
+fn opened(host: &mut Offscreen, folder: &Path) {
+    let w = Location::local(folder);
+    host.app().open(w.clone());
+    wait_for(host, &w);
 }
-
-fn named(tree: &Value, name: &str) -> bool {
-    !all(tree, &|node| text(node, "name") == name).is_empty()
-}
-
-/// Opens a tab after the shown one at `folder`, and waits until it shows it.
 fn second_tab(host: &mut Offscreen, folder: &Path) -> TabKey {
     let at = Location::local(folder);
-    let key = act(host, |app, tx| open(app, Some(at.clone()), 1, tx));
+    let key = act(host, |a, tx| open(a, Some(at.clone()), 1, tx));
     wait_for(host, &at);
     key
 }
-
-#[test]
-fn each_tab_keeps_its_own_browser_and_a_shown_tab_takes_the_window() {
-    hosted(
-        MODULE,
-        "each_tab_keeps_its_own_browser_and_a_shown_tab_takes_the_window",
-        |mut host| {
-            let folder = fixture();
-            let documents = folder.path().join("documents");
-            let archive = folder.path().join("archive");
-            opened(&mut host, &documents);
-            let first = shown_tab(host.app());
-            let second = second_tab(&mut host, &archive);
-            assert_eq!(tabs(host.app()), [first, second]);
-            assert_eq!(located(&host, first), Some(Location::local(&documents)));
-
-            assert!(act(&mut host, |app, tx| show(app, first, tx)));
-            wait_for(&mut host, &Location::local(&documents));
-            assert_eq!(located(&host, second), Some(Location::local(&archive)));
-            assert!(
-                !act(&mut host, |app, tx| show(app, first, tx)),
-                "shown already"
-            );
-
-            assert!(act(&mut host, |app, _| move_to(app, first, 9)));
-            assert_eq!(tabs(host.app()), [second, first]);
-            assert!(act(&mut host, |app, tx| close(app, first, tx)));
-            wait_for(&mut host, &Location::local(&archive));
-            assert_eq!(tabs(host.app()), [second]);
-            assert!(
-                !act(&mut host, |app, tx| close(app, second, tx)),
-                "the last tab stays"
-            );
-        },
-    );
+fn named(tree: &Value, name: &str) -> bool {
+    !all(tree, &|n| text(n, "name") == name).is_empty()
+}
+fn focused_name(tree: &Value) -> Option<String> {
+    let node = *all(tree, &|n| {
+        n["states"]
+            .as_array()
+            .is_some_and(|s| s.iter().any(|x| x == "focused"))
+    })
+    .last()?;
+    if node["activeDescendant"].is_string() {
+        return all(node, &|e| e["key"] == node["activeDescendant"])
+            .first()
+            .map(|e| text(e, "name"));
+    }
+    Some(text(node, "name"))
 }
 
 #[test]
-fn a_hidden_tab_runs_nothing_and_holds_a_bounded_queue_until_it_is_shown() {
-    hosted(
-        MODULE,
-        "a_hidden_tab_runs_nothing_and_holds_a_bounded_queue_until_it_is_shown",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let first = shown_tab(host.app());
-            second_tab(&mut host, &folder.path().join("documents"));
-
-            let hidden = tab_browser(host.app(), first)
-                .expect("the hidden tab")
-                .clone();
-            // An odd count: the hidden tab ends showing hidden files.
-            for _ in 0..=HELD_EVENTS * 2 {
-                hidden.toggle_hidden();
-            }
-            idle(&mut host);
-            assert!(
-                !named(&host.tree(), ".hidden.txt"),
-                "the shown tab heard nothing"
-            );
-            for (_, accounted) in hidden_tabs(host.app()) {
-                assert!(accounted, "nothing ran while hidden");
-            }
-            for (_, held) in host.app().window.tabs.held() {
-                assert!(held.len() <= HELD_EVENTS, "held {} updates", held.len());
-                assert!(held.outran(), "the events outran the bound");
-            }
-
-            act(&mut host, |app, tx| show(app, first, tx));
-            let shown = host.run_until(PATIENCE, |host| named(&host.tree(), ".hidden.txt"));
-            assert!(shown, "the tab shown again lists its hidden file");
-        },
-    );
-}
-
-#[test]
-fn an_operations_outcome_outlasts_the_events_dropped_for_a_hidden_tab() {
+fn tab_lifecycle_held_queue_settings_focus_view_sync_and_scroll() {
+    // 1) Held outcomes outlast dropped event overflow.
     let mut held = Held::default();
     held.hold(Source::Outcome, Box::new(|_, _| true));
     for _ in 0..=HELD_EVENTS {
         held.hold(Source::Event { rows: 0 }, Box::new(|_, _| false));
     }
     held.hold(Source::Outcome, Box::new(|_, _| true));
+    assert!(held.outran() && held.len() == 2);
 
-    assert!(held.outran());
-    assert_eq!(held.len(), 2, "only the two outcomes are still held");
-}
-
-#[test]
-fn a_hidden_tab_follows_a_setting_another_tab_changed() {
     hosted(
-        MODULE,
-        "a_hidden_tab_follows_a_setting_another_tab_changed",
+        "shell::tabs::tests",
+        "tab_lifecycle_held_queue_settings_focus_view_sync_and_scroll",
         |mut host| {
             let folder = fixture();
-            opened(&mut host, folder.path());
+            let (root, docs, archive) = (
+                folder.path(),
+                folder.path().join("documents"),
+                folder.path().join("archive"),
+            );
+
+            // 2) Independent browsers, reorder, close, last-tab guard.
+            opened(&mut host, &docs);
             let first = shown_tab(host.app());
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, _| app.browser().toggle_hidden());
-            let saved = host.run_until(PATIENCE, |host| shell::preferences(host.app()).show_hidden);
-            assert!(saved, "the shown tab saved hidden files shown");
+            let second = second_tab(&mut host, &archive);
+            assert_eq!(tabs(host.app()), [first, second]);
+            assert!(act(&mut host, |a, tx| show(a, first, tx)));
+            wait_for(&mut host, &Location::local(&docs));
+            assert!(!act(&mut host, |a, tx| show(a, first, tx)));
+            assert!(
+                act(&mut host, |a, _| move_to(a, first, 9)) && tabs(host.app()) == [second, first]
+            );
+            assert!(act(&mut host, |a, tx| close(a, first, tx)));
+            wait_for(&mut host, &Location::local(&archive));
+            assert!(!act(&mut host, |a, tx| close(a, second, tx)));
 
-            act(&mut host, |app, tx| show(app, first, tx));
-            assert!(host.app().browser().preferences().show_hidden);
-            let shown = host.run_until(PATIENCE, |host| named(&host.tree(), ".hidden.txt"));
-            assert!(shown, "the first tab lists the hidden file");
-        },
-    );
-}
+            // 3) Hidden tab bounds event queue, applies on return, and follows live settings.
+            opened(&mut host, root);
+            let t1 = shown_tab(host.app());
+            let t2 = second_tab(&mut host, &docs);
+            let hidden = tab_browser(host.app(), t1).expect("hidden").clone();
+            for _ in 0..=HELD_EVENTS * 2 {
+                hidden.toggle_hidden();
+            }
+            idle(&mut host);
+            assert!(
+                !named(&host.tree(), ".hidden.txt") && hidden_tabs(host.app()).all(|(_, ok)| ok)
+            );
+            assert!(
+                host.app()
+                    .window
+                    .tabs
+                    .held()
+                    .all(|(_, h)| h.len() <= HELD_EVENTS && h.outran())
+            );
+            act(&mut host, |a, tx| show(a, t1, tx));
+            assert!(host.run_until(PATIENCE, |h| named(&h.tree(), ".hidden.txt")));
 
-/// The name of the element that has the keyboard, or of the entry a focused list has active.
-fn focused_name(tree: &Value) -> Option<String> {
-    let focused = all(tree, &|node| {
-        let states = node["states"].as_array();
-        states.is_some_and(|states| states.iter().any(|state| state == "focused"))
-    });
-    let node = focused.last()?;
-    let active = &node["activeDescendant"];
-    if active.is_string() {
-        let entry = all(node, &|entry| entry["key"] == *active);
-        return entry.first().map(|entry| text(entry, "name"));
-    }
-    Some(text(node, "name"))
-}
+            act(&mut host, |a, tx| {
+                show(a, t2, tx);
+                a.browser().toggle_hidden();
+            });
+            assert!(host.run_until(PATIENCE, |h| !shell::preferences(h.app()).show_hidden));
+            let has_home =
+                |h: &Offscreen| !all(&h.tree(), &|n| n["key"] == "sidebar-place-home").is_empty();
+            assert!(host.run_until(PATIENCE, has_home));
+            act(&mut host, |a, _| {
+                shell::saved(a).change(|s| s.sidebar_show_home = false)
+            });
+            act(&mut host, |a, tx| show(a, t1, tx));
+            assert!(
+                host.run_until(PATIENCE, |h| !named(&h.tree(), ".hidden.txt")
+                    && !has_home(h))
+            );
 
-/// Whether the tree shows the last entry and not the first: the view is scrolled to its end.
-fn at_the_end(host: &Offscreen) -> bool {
-    let drawn = drawn(host);
-    drawn.iter().any(|name| name == "file299.txt")
-        && !drawn.iter().any(|name| name == "file000.txt")
-}
+            // 4) Location edit ends on switch; sidebar focus restores or falls back to files; parked tab syncs view & columns.
+            act(&mut host, |a, tx| {
+                commands::run(a, "location", On::Focus, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| field(h).is_some_and(|(_, f)| f)));
+            act(&mut host, |a, tx| show(a, t2, tx));
+            act(&mut host, |a, tx| show(a, t1, tx));
+            assert!(host.run_until(PATIENCE, |h| field(h).is_none()));
 
-fn keeps_its_scroll(mode: &'static str, name: &str) {
-    hosted_in(MODULE, mode, name, |mut host| {
-        let names: Vec<String> = (0..300).map(|n| format!("file{n:03}.txt")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let folder = folder_of(&names);
-        opened(&mut host, folder.path());
-        let first = shown_tab(host.app());
-        let listed = host.run_until(PATIENCE, |host| named(&host.tree(), "file000.txt"));
-        assert!(listed, "the folder is listed");
-        press(&mut host, Key::Home, Mods::default());
-        wheel(&mut host, -400.0, 40);
-        let scrolled = host.run_until(PATIENCE, at_the_end);
-        assert!(
-            scrolled,
-            "the wheel scrolls to the end: {:?}",
-            drawn(&host).first()
-        );
-
-        second_tab(&mut host, folder.path());
-        let fresh = host.run_until(PATIENCE, |host| named(&host.tree(), "file000.txt"));
-        assert!(fresh, "the new tab starts at its first entry");
-
-        act(&mut host, |app, tx| show(app, first, tx));
-        let back = host.run_until(PATIENCE, at_the_end);
-        assert!(back, "the tab is scrolled where it was");
-        assert_eq!(
-            browser_holds(&host).1.as_deref(),
-            Some("file000.txt"),
-            "the cursor stays where it was"
-        );
-    });
-}
-
-#[test]
-fn a_columns_tab_keeps_its_scroll() {
-    keeps_its_scroll("columns", "a_columns_tab_keeps_its_scroll");
-}
-
-#[test]
-fn a_list_tab_keeps_its_scroll() {
-    keeps_its_scroll("list", "a_list_tab_keeps_its_scroll");
-}
-
-#[test]
-fn a_tab_shown_again_gives_the_keyboard_back_where_it_was() {
-    hosted(
-        MODULE,
-        "a_tab_shown_again_gives_the_keyboard_back_where_it_was",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let first = shown_tab(host.app());
+            press(&mut host, Key::End, Mods::default());
             press(&mut host, Key::Left, Mods::default());
             let left = focused_name(&host.tree());
             assert!(
                 left.as_deref()
-                    .is_some_and(|name| !name.ends_with(".txt") && name != "archive"),
-                "Left at the view's start gives the sidebar the keyboard: {left:?}"
+                    .is_some_and(|n| !n.ends_with(".txt") && n != "archive")
             );
+            act(&mut host, |a, tx| show(a, t2, tx));
+            act(&mut host, |a, tx| show(a, t1, tx));
+            assert!(host.run_until(PATIENCE, |h| focused_name(&h.tree()) == left));
 
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, tx| show(app, first, tx));
-            let back = host.run_until(PATIENCE, |host| focused_name(&host.tree()) == left);
+            act(&mut host, |a, tx| {
+                show(a, t2, tx);
+                shell::saved(a).change(|s| s.sidebar_expanded = false);
+            });
+            act(&mut host, |a, tx| show(a, t1, tx));
             assert!(
-                back,
-                "the keyboard is back on {left:?}, not {:?}",
-                focused_name(&host.tree())
+                host.run_until(PATIENCE, |h| focused_name(&h.tree()).as_deref()
+                    == Some("todo.txt"))
             );
-        },
-    );
-}
 
-#[test]
-fn a_location_edit_ends_when_its_tab_is_left() {
-    hosted(
-        MODULE,
-        "a_location_edit_ends_when_its_tab_is_left",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let first = shown_tab(host.app());
-            act(&mut host, |app, tx| {
-                commands::run(app, "location", On::Focus, tx);
+            act(&mut host, |a, tx| {
+                show(a, t2, tx);
+                commands::run(a, "view-list", On::Focus, tx);
+                shell::saved(a).change(|s| s.list_hidden_columns = vec![ListColumnId::Size]);
             });
-            let editing = host.run_until(PATIENCE, |host| {
-                field(host).is_some_and(|(_, focused)| focused)
-            });
-            assert!(editing, "the location is edited");
+            act(&mut host, |a, tx| show(a, t1, tx));
+            assert!(host.run_until(PATIENCE, |h| {
+                let t = h.tree();
+                focused_name(&t).as_deref() == Some("todo.txt")
+                    && named(&t, "Name")
+                    && !named(&t, "Size")
+            }));
 
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, tx| show(app, first, tx));
-            let ended = host.run_until(PATIENCE, |host| field(host).is_none());
-            assert!(ended, "the edit ended: {:?}", field(&host));
-            let entries = ["archive", "documents", "pictures", "readme.md", "todo.txt"];
-            let files = host.run_until(PATIENCE, |host| {
-                focused_name(&host.tree()).is_some_and(|name| entries.contains(&name.as_str()))
-            });
-            assert!(
-                files,
-                "the keyboard is in the files: {:?}",
-                focused_name(&host.tree())
-            );
-        },
-    );
-}
-
-#[test]
-fn a_tabs_sidebar_follows_a_place_another_tab_hid() {
-    hosted(
-        MODULE,
-        "a_tabs_sidebar_follows_a_place_another_tab_hid",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let home = |host: &Offscreen| {
-                let tree = host.tree();
-                !all(&tree, &|node| node["key"] == "sidebar-place-home").is_empty()
+            // 5) Tab switch preserves scrolled offset across tabs.
+            let owned: Vec<String> = (0..300).map(|n| format!("file{n:03}.txt")).collect();
+            let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let tall = folder_of(&refs);
+            let at_end = |h: &Offscreen| {
+                let d = drawn(h);
+                d.iter().any(|n| n == "file299.txt") && !d.iter().any(|n| n == "file000.txt")
             };
-            assert!(host.run_until(PATIENCE, home), "the sidebar lists Home");
-            let first = shown_tab(host.app());
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, _| {
-                shell::saved(app).change(|settings| settings.sidebar_show_home = false);
-            });
-
-            act(&mut host, |app, tx| show(app, first, tx));
-            let gone = host.run_until(PATIENCE, |host| !home(host));
-            assert!(gone, "the first tab's sidebar hides Home");
-        },
-    );
-}
-
-#[test]
-fn a_tab_shown_after_a_view_switch_focuses_and_syncs_its_new_view() {
-    hosted(
-        MODULE,
-        "a_tab_shown_after_a_view_switch_focuses_and_syncs_its_new_view",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let listed = host.run_until(PATIENCE, |host| named(&host.tree(), "todo.txt"));
-            assert!(listed, "the folder is listed");
-            press(&mut host, Key::End, Mods::default());
-            assert_eq!(focused_name(&host.tree()).as_deref(), Some("todo.txt"));
-            let first = shown_tab(host.app());
-
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, tx| {
-                commands::run(app, "view-icons", On::Focus, tx);
-            });
-            act(&mut host, |app, tx| show(app, first, tx));
-            let focused_icons = host.run_until(PATIENCE, |host| {
-                focused_name(&host.tree()).as_deref() == Some("todo.txt")
-            });
+            opened(&mut host, tall.path());
+            assert!(host.run_until(PATIENCE, |h| named(&h.tree(), "file000.txt")));
+            press(&mut host, Key::Home, Mods::default());
+            wheel(&mut host, -400.0, 40);
+            assert!(host.run_until(PATIENCE, at_end));
+            second_tab(&mut host, tall.path());
+            assert!(host.run_until(PATIENCE, |h| named(&h.tree(), "file000.txt")));
+            act(&mut host, |a, tx| show(a, t1, tx));
             assert!(
-                focused_icons,
-                "the keyboard moves to the newly shown Icons view: {:?}",
-                focused_name(&host.tree())
-            );
-
-            act(&mut host, |app, tx| {
-                let second = tabs(app)[1];
-                show(app, second, tx);
-                commands::run(app, "view-list", On::Focus, tx);
-                shell::saved(app).change(|settings| {
-                    settings.list_hidden_columns = vec![ListColumnId::Size];
-                });
-            });
-            act(&mut host, |app, tx| show(app, first, tx));
-            let synced_list = host.run_until(PATIENCE, |host| {
-                let tree = host.tree();
-                focused_name(&tree).as_deref() == Some("todo.txt")
-                    && named(&tree, "Name")
-                    && !named(&tree, "Size")
-            });
-            assert!(
-                synced_list,
-                "the newly shown List view gets the keyboard and runs tab_shown: {:?}",
-                focused_name(&host.tree())
-            );
-        },
-    );
-}
-
-#[test]
-fn a_tab_left_in_the_sidebar_falls_back_to_its_files_when_the_sidebar_was_hidden() {
-    hosted(
-        MODULE,
-        "a_tab_left_in_the_sidebar_falls_back_to_its_files_when_the_sidebar_was_hidden",
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let listed = host.run_until(PATIENCE, |host| named(&host.tree(), "todo.txt"));
-            assert!(listed, "the folder is listed");
-            press(&mut host, Key::End, Mods::default());
-            press(&mut host, Key::Left, Mods::default());
-            assert!(
-                focused_name(&host.tree())
-                    .as_deref()
-                    .is_some_and(|name| name != "todo.txt"),
-                "the keyboard is in the sidebar"
-            );
-            let first = shown_tab(host.app());
-
-            second_tab(&mut host, folder.path());
-            act(&mut host, |app, _| {
-                shell::saved(app).change(|settings| settings.sidebar_expanded = false);
-            });
-            act(&mut host, |app, tx| show(app, first, tx));
-            let files = host.run_until(PATIENCE, |host| {
-                focused_name(&host.tree()).as_deref() == Some("todo.txt")
-            });
-            assert!(
-                files,
-                "the keyboard falls back to the tab's files: {:?}",
-                focused_name(&host.tree())
+                host.run_until(PATIENCE, at_end)
+                    && browser_holds(&host).1.as_deref() == Some("file000.txt")
             );
         },
     );

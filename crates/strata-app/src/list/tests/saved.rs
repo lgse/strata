@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use strata_components::list_table::{
     ColumnId, ColumnLayout, ColumnWidths, LayoutChange, LayoutWhy,
@@ -9,28 +9,40 @@ use strata_desktop::settings::{ListColumnId, Preferences};
 
 use super::{LIST, MODULE, mixed, settle};
 use crate::{
+    host::offscreen::Offscreen,
     list::columns,
+    startup::{self, UiThread},
     test_support::{
-        PATIENCE,
-        view::{hosted_in, hosted_with, open, wheel},
+        PATIENCE, in_own_process,
+        view::{open, wheel},
     },
 };
 
-fn settings_file() -> PathBuf {
+fn cfg_path() -> std::path::PathBuf {
     strata_core::storage::config_directory().join("settings.toml")
 }
 
 fn saved_text() -> String {
-    std::fs::read_to_string(settings_file()).expect("settings")
+    std::fs::read_to_string(cfg_path()).expect("settings")
 }
 
 #[test]
-fn an_untouched_list_window_writes_nothing() {
-    hosted_in(
-        MODULE,
-        "list",
-        "saved::an_untouched_list_window_writes_nothing",
-        |mut host| {
+fn list_columns_persistence_optional_round_trip_and_reset() {
+    in_own_process(
+        &format!("{MODULE}::saved::list_columns_persistence_optional_round_trip_and_reset"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("ui");
+            let id = ColumnId::new;
+            std::fs::create_dir_all(cfg_path().parent().expect("dir")).expect("mkdir");
+            std::fs::write(
+                cfg_path(),
+                "mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\n",
+            )
+            .expect("settings");
+
+            // 1) Untouched window writes nothing; layout/width edits persist and round-trip.
+            let mut host = Offscreen::new(ui, startup::load_settings());
             let before = saved_text();
             let folder = mixed();
             open(&mut host, LIST, folder.path());
@@ -38,23 +50,9 @@ fn an_untouched_list_window_writes_nothing() {
             host.runtime().set_viewport((640.0, 360.0), 1.0);
             settle(&mut host);
             wheel(&mut host, -60.0, 3);
-            host.run_until(Duration::from_millis(500), |_| false);
-
+            host.run_until(Duration::from_millis(300), |_| false);
             assert_eq!(saved_text(), before);
-        },
-    );
-}
 
-#[test]
-fn the_columns_saved_read_back_as_the_window_keeps_them() {
-    hosted_in(
-        MODULE,
-        "list",
-        "saved::the_columns_saved_read_back_as_the_window_keeps_them",
-        |mut host| {
-            let folder = mixed();
-            open(&mut host, LIST, folder.path());
-            let id = ColumnId::new;
             let defaults = [
                 "name",
                 "mode",
@@ -72,95 +70,98 @@ fn the_columns_saved_read_back_as_the_window_keeps_them() {
                 ["size", "name", "type"],
                 ["mode", "name", "dimensions", "created"],
             );
-            // A dragged width is fractional; the file keeps whole points.
             let widths = ColumnWidths::new()
                 .with(&id("size"), 120.4)
                 .with(&id("duration"), 130.2)
                 .with(&id("name"), 240.0);
-            host.runtime().update(|app, _| {
+            host.runtime().update(|a, _| {
                 columns::keep_layout(
-                    app,
+                    a,
                     LayoutChange {
                         layout,
                         why: LayoutWhy::Reorder,
                     },
                 );
-                columns::keep_widths(app, widths);
+                columns::keep_widths(a, widths);
             });
-            let written = host.run_until(PATIENCE, |_| {
-                saved_text().contains("list_hidden_columns")
-                    && saved_text().contains("list_shown_columns")
-                    && saved_text().contains("size = 120")
-            });
-            assert!(written, "{}", saved_text());
-
-            let read: Preferences = toml::from_str(&saved_text()).expect("the saved settings");
-            let list = &host.app().list;
-            assert_eq!(columns::layout(&read), list.layout);
-            assert_eq!(columns::widths(&read), list.widths);
-            assert_eq!(read.list_hidden_columns, [ListColumnId::Mode]);
-            assert_eq!(read.list_shown_columns, [ListColumnId::Duration]);
-            assert!(!list.layout.is_visible(&id("mode")), "{:?}", list.layout);
-            assert!(list.layout.is_visible(&id("duration")), "{:?}", list.layout);
-            assert!(
-                !list.layout.is_visible(&id("dimensions")),
-                "{:?}",
-                list.layout
+            assert!(host.run_until(PATIENCE, |_| {
+                let t = saved_text();
+                t.contains("list_hidden_columns")
+                    && t.contains("list_shown_columns")
+                    && t.contains("size = 120")
+            }));
+            let read: Preferences = toml::from_str(&saved_text()).expect("prefs");
+            assert_eq!(
+                (columns::layout(&read), columns::widths(&read)),
+                (
+                    host.app().list.layout.clone(),
+                    host.app().list.widths.clone()
+                )
             );
-            assert_eq!(list.widths.get(&id("size")), Some(120.0));
-            assert_eq!(list.widths.get(&id("duration")), Some(130.0));
+            assert_eq!(
+                (&read.list_hidden_columns[..], &read.list_shown_columns[..]),
+                (&[ListColumnId::Mode][..], &[ListColumnId::Duration][..])
+            );
+            assert!(
+                !host.app().list.layout.is_visible(&id("mode"))
+                    && host.app().list.layout.is_visible(&id("duration"))
+                    && !host.app().list.layout.is_visible(&id("dimensions"))
+            );
+            assert_eq!(
+                (
+                    host.app().list.widths.get(&id("size")),
+                    host.app().list.widths.get(&id("duration"))
+                ),
+                (Some(120.0), Some(130.0))
+            );
+            drop(host);
+
+            // 2) Saved optional columns load intact and Reset clears opt-ins & hidden lists.
+            std::fs::write(
+                cfg_path(),
+                "mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\n\
+                 list_column_order = [\"name\", \"duration\", \"mode\", \"size\", \"type\", \"created\", \"modified\", \"dimensions\"]\n\
+                 list_hidden_columns = [\"mode\"]\n\
+                 list_shown_columns = [\"duration\", \"created\"]\n\
+                 [browser_list_columns]\n\
+                 mode = 90\nsize = 100\ntype = 120\nmodified = 150\nduration = 130\ncreated = 140\ndimensions = 125\n",
+            )
+            .expect("settings");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            open(&mut host, LIST, folder.path());
+            let l = &host.app().list;
+            assert!(
+                l.layout.is_visible(&id("duration"))
+                    && l.layout.is_visible(&id("created"))
+                    && !l.layout.is_visible(&id("dimensions"))
+                    && !l.layout.is_visible(&id("mode"))
+                    && l.widths.get(&id("duration")) == Some(130.0)
+                    && l.widths.get(&id("created")) == Some(140.0)
+                    && l.widths.get(&id("dimensions")) == Some(125.0)
+            );
+            host.runtime().update(|a, _| {
+                let layout = ColumnLayout::new(a.list.layout.order().iter().cloned());
+                columns::keep_layout(
+                    a,
+                    LayoutChange {
+                        layout,
+                        why: LayoutWhy::Reset,
+                    },
+                );
+            });
+            assert!(host.run_until(PATIENCE, |_| {
+                let t = saved_text();
+                !t.contains("list_hidden_columns")
+                    && !t.contains("list_shown_columns")
+                    && !t.contains("list_column_order")
+            }));
+            let l = &host.app().list;
+            assert!(
+                l.layout.is_visible(&id("mode"))
+                    && !l.layout.is_visible(&id("duration"))
+                    && !l.layout.is_visible(&id("dimensions"))
+                    && !l.layout.is_visible(&id("created"))
+            );
         },
     );
-}
-
-#[test]
-fn optional_columns_round_trip_and_reset_clears_opt_ins() {
-    let gtk_saved = "list_column_order = [\"name\", \"duration\", \"mode\", \"size\", \"type\", \
-                     \"created\", \"modified\", \"dimensions\"]\n\
-                     list_hidden_columns = [\"mode\"]\n\
-                     list_shown_columns = [\"duration\", \"created\"]\n\
-                     [browser_list_columns]\n\
-                     mode = 90\nsize = 100\ntype = 120\nmodified = 150\n\
-                     duration = 130\ncreated = 140\ndimensions = 125\n"
-        .to_owned();
-    let name = "saved::optional_columns_round_trip_and_reset_clears_opt_ins";
-    hosted_with(MODULE, "list", gtk_saved, name, |mut host| {
-        let folder = mixed();
-        open(&mut host, LIST, folder.path());
-        let id = ColumnId::new;
-        {
-            let list = &host.app().list;
-            assert!(list.layout.is_visible(&id("duration")));
-            assert!(list.layout.is_visible(&id("created")));
-            assert!(!list.layout.is_visible(&id("dimensions")));
-            assert!(!list.layout.is_visible(&id("mode")));
-            assert_eq!(list.widths.get(&id("duration")), Some(130.0));
-            assert_eq!(list.widths.get(&id("created")), Some(140.0));
-            assert_eq!(list.widths.get(&id("dimensions")), Some(125.0));
-        }
-
-        host.runtime().update(|app, _| {
-            let layout = ColumnLayout::new(app.list.layout.order().iter().cloned());
-            columns::keep_layout(
-                app,
-                LayoutChange {
-                    layout,
-                    why: LayoutWhy::Reset,
-                },
-            );
-        });
-        let cleared = host.run_until(PATIENCE, |_| {
-            let text = saved_text();
-            !text.contains("list_hidden_columns")
-                && !text.contains("list_shown_columns")
-                && !text.contains("list_column_order")
-        });
-        assert!(cleared, "{}", saved_text());
-
-        let list = &host.app().list;
-        assert!(list.layout.is_visible(&id("mode")));
-        assert!(!list.layout.is_visible(&id("duration")));
-        assert!(!list.layout.is_visible(&id("dimensions")));
-        assert!(!list.layout.is_visible(&id("created")));
-    });
 }

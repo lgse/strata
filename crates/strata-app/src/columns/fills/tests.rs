@@ -5,73 +5,45 @@ use strata_core::model::Location;
 use super::ColumnFills;
 use crate::fills::{SCROLL_SETTLE as SETTLE, ScrollSettle};
 
-fn first(fills: &mut ColumnFills) -> &mut ScrollSettle {
-    fills.columns[0].settle_mut()
+fn first(f: &mut ColumnFills) -> &mut ScrollSettle {
+    f.columns[0].settle_mut()
 }
 
 #[test]
-fn a_scrolling_column_is_asked_for_once_it_settles() {
+fn scroll_settle_waits_after_scroll_and_resets_immediately_on_folder_change() {
     let mut fills = ColumnFills::new(true);
     fills.fit(1);
 
     fills.see(0, 0..10);
-    assert_eq!(
-        first(&mut fills).settled(0.0, false),
-        Ok(()),
-        "a first range"
-    );
+    assert_eq!(first(&mut fills).settled(0.0, false), Ok(()));
     fills.see(0, 0..20);
-    assert_eq!(
-        first(&mut fills).settled(0.01, false),
-        Ok(()),
-        "rows arriving"
-    );
+    assert_eq!(first(&mut fills).settled(0.01, false), Ok(()));
 
     fills.see(0, 5..25);
-    let waiting = first(&mut fills).settled(1.0, false);
-    assert!(waiting.is_err(), "scrolled just now: {waiting:?}");
+    assert!(first(&mut fills).settled(1.0, false).is_err());
     assert!(
         first(&mut fills)
             .settled(1.0 + SETTLE / 2.0, false)
-            .is_err(),
-        "still settling"
+            .is_err()
     );
     assert_eq!(
         first(&mut fills).settled(1.0 + SETTLE + 0.001, false),
-        Ok(()),
-        "settled"
+        Ok(())
     );
-}
 
-#[test]
-fn another_folder_in_a_column_is_asked_for_at_once() {
-    let mut fills = ColumnFills::new(true);
-    fills.fit(1);
-    let scrolled_in = |fills: &mut ColumnFills, folder: &str, clock: f64| {
-        first(fills).visit(&Location::local(folder));
+    // Visiting a new folder clears pending scroll settle whether range arrives before or after visit.
+    for (a, b, range_first, clock) in [("/a", "/b", true, 2.0), ("/c", "/d", false, 3.0)] {
+        first(&mut fills).visit(&Location::local(a));
         fills.see(0, 0..10);
         fills.see(0, 40..50);
-        assert!(
-            first(fills).settled(clock, false).is_err(),
-            "scrolled in {folder}"
-        );
-    };
-
-    scrolled_in(&mut fills, "/a", 1.0);
-    fills.see(0, 0..10);
-    first(&mut fills).visit(&Location::local("/b"));
-    assert_eq!(
-        first(&mut fills).settled(1.01, false),
-        Ok(()),
-        "range, then /b"
-    );
-
-    scrolled_in(&mut fills, "/c", 2.0);
-    first(&mut fills).visit(&Location::local("/d"));
-    fills.see(0, 0..10);
-    assert_eq!(
-        first(&mut fills).settled(2.01, false),
-        Ok(()),
-        "/d, then its range"
-    );
+        assert!(first(&mut fills).settled(clock, false).is_err());
+        if range_first {
+            fills.see(0, 0..10);
+            first(&mut fills).visit(&Location::local(b));
+        } else {
+            first(&mut fills).visit(&Location::local(b));
+            fills.see(0, 0..10);
+        }
+        assert_eq!(first(&mut fills).settled(clock + 0.01, false), Ok(()));
+    }
 }

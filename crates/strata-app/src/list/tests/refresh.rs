@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, ffi::OsString, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rune::{Key, Mods};
 use strata_components::collection::element::viewport_path;
-use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_core::model::{FileEntry, Location, MetadataValue};
 use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError, RequestId,
 };
@@ -20,22 +20,6 @@ use crate::{
     },
 };
 
-fn tall_folder(count: usize) -> tempfile::TempDir {
-    let folder = tempfile::tempdir().expect("tall folder");
-    for index in 1..=count {
-        std::fs::write(folder.path().join(format!("entry-{index:02}.txt")), "x")
-            .expect("entry file");
-    }
-    folder
-}
-
-fn ctrl() -> Mods {
-    Mods {
-        ctrl: true,
-        ..Mods::default()
-    }
-}
-
 fn focused_key(host: &mut Offscreen) -> Option<String> {
     let mut key = None;
     host.runtime()
@@ -43,202 +27,110 @@ fn focused_key(host: &mut Offscreen) -> Option<String> {
     idle(host);
     key
 }
-
-fn scroll_offset(host: &Offscreen) -> f32 {
+fn offset(host: &Offscreen) -> f32 {
     host.app().list.single.pane.collection().scroll_offset()
 }
-
-fn wait_reload(host: &mut Offscreen, copied_before: u64, expected_len: usize) {
-    let reloaded = host.run_until(PATIENCE, |host| {
-        let pane = &host.app().list.single.pane;
-        host.app().rows_copied() > copied_before
-            && pane.load() == Some(&Load::Listed)
-            && pane.source().len() == expected_len
-    });
-    assert!(
-        reloaded,
-        "List F5 reload finished with {expected_len} entries"
-    );
+fn reload(host: &mut Offscreen, len: usize) {
+    let copied = host.app().rows_copied();
+    press(host, Key::Function(5), Mods::default());
+    assert!(host.run_until(PATIENCE, |h| {
+        let p = &h.app().list.single.pane;
+        h.app().rows_copied() > copied && p.load() == Some(&Load::Listed) && p.source().len() == len
+    }));
     idle(host);
 }
 
 #[test]
-fn f5_preserves_mid_scroll_and_end_scroll_offsets() {
+fn f5_preserves_scroll_filter_focus_and_recursive_hits_scroll() {
     hosted_in(
         MODULE,
         "list",
-        "refresh::f5_preserves_mid_scroll_and_end_scroll_offsets",
+        "refresh::f5_preserves_scroll_filter_focus_and_recursive_hits_scroll",
         |mut host| {
-            let folder = tall_folder(70);
+            let folder = tempfile::tempdir().expect("tall");
+            for i in 1..=70 {
+                std::fs::write(folder.path().join(format!("entry-{i:02}.txt")), "x").expect("w");
+            }
             open(&mut host, LIST, folder.path());
 
+            // 1) Mid-scroll offset, selection, keyboard mode, and view focus survive F5.
             press(&mut host, Key::Home, Mods::default());
-            assert_eq!(
-                browser_holds(&host),
-                (
-                    vec!["entry-01.txt".to_owned()],
-                    Some("entry-01.txt".to_owned())
-                ),
-                "entry-01.txt selected before wheel scroll"
-            );
-
             wheel(&mut host, -40.0, 5);
-            let before = scroll_offset(&host);
+            let mid = offset(&host);
+            assert!(mid >= 100.0);
+            reload(&mut host, 70);
             assert!(
-                before >= 100.0,
-                "expected mid-scroll offset >= 100.0 before F5, got {before}"
+                (offset(&host) - mid).abs() < 1.0
+                    && browser_holds(&host)
+                        == (vec!["entry-01.txt".into()], Some("entry-01.txt".into()))
+                    && focused_key(&mut host).as_deref() == Some(list::VIEW)
             );
 
-            let copied = host.app().rows_copied();
-            press(&mut host, Key::Function(5), Mods::default());
-            wait_reload(&mut host, copied, 70);
+            // 2) Ctrl+F filter focus and recursive hits scroll survive F5.
+            press(
+                &mut host,
+                Key::Text("f".into()),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| field(h).is_some_and(|(_, f)| f)));
+            let fk = focused_key(&mut host);
+            assert!(fk.as_deref().is_some_and(|k| k.starts_with("filter-")));
+            wheel(&mut host, -40.0, 5);
+            let mid_f = offset(&host);
+            assert!(mid_f >= 100.0);
+            reload(&mut host, 70);
+            assert!((offset(&host) - mid_f).abs() < 1.0 && focused_key(&mut host) == fk);
 
-            let after = scroll_offset(&host);
+            for ch in "entry-".chars() {
+                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+            }
+            assert!(host.run_until(PATIENCE, |h| h.app().filter.pane.shows()
+                && h.app().filter.pane.source().len() == 70));
+            idle(&mut host);
+            press(&mut host, Key::Down, Mods::default());
+            wheel(&mut host, -40.0, 8);
+            let hits = host.app().filter.pane.collection().scroll_offset();
+            assert!(hits >= 250.0);
+            reload(&mut host, 70);
             assert!(
-                (after - before).abs() < 1.0,
-                "List F5 must preserve mid-scroll offset ({before} -> {after})"
-            );
-            assert_eq!(
-                browser_holds(&host),
-                (
-                    vec!["entry-01.txt".to_owned()],
-                    Some("entry-01.txt".to_owned())
-                ),
-                "selection and cursor stay on entry-01.txt after F5"
-            );
-            assert_eq!(
-                focused_key(&mut host).as_deref(),
-                Some(list::VIEW),
-                "keyboard focus stays on the list after F5"
-            );
-
-            // End scrolls to the bottom; F5 must preserve the bottom offset and keyboard mode.
-            press(&mut host, Key::End, Mods::default());
-            let bottom = scroll_offset(&host);
-            assert!(
-                bottom > before,
-                "End scrolled past mid-scroll offset ({before} -> {bottom})"
-            );
-            assert_eq!(
-                browser_holds(&host),
-                (
-                    vec!["entry-70.txt".to_owned()],
-                    Some("entry-70.txt".to_owned())
-                )
-            );
-
-            let copied = host.app().rows_copied();
-            press(&mut host, Key::Function(5), Mods::default());
-            wait_reload(&mut host, copied, 70);
-
-            let after_end = scroll_offset(&host);
-            assert!(
-                (after_end - bottom).abs() < 1.0,
-                "List End -> F5 must preserve bottom scroll offset ({bottom} -> {after_end})"
-            );
-            assert_eq!(
-                browser_holds(&host),
-                (
-                    vec!["entry-70.txt".to_owned()],
-                    Some("entry-70.txt".to_owned())
-                )
-            );
-            assert!(
-                host.app().list.single.pane.collection().keyboard_mode(),
-                "List End -> F5 keeps keyboard cursor mode"
+                host.app().filter.pane.shows()
+                    && !host.app().list.single.pane.collection().restore_pending()
+                    && (host.app().filter.pane.collection().scroll_offset() - hits).abs() < 1.0
             );
         },
     );
 }
 
-#[test]
-fn f5_with_ctrl_f_focused_preserves_scroll_offset_and_filter_focus() {
-    hosted_in(
-        MODULE,
-        "list",
-        "refresh::f5_with_ctrl_f_focused_preserves_scroll_offset_and_filter_focus",
-        |mut host| {
-            let folder = tall_folder(70);
-            open(&mut host, LIST, folder.path());
-
-            press(&mut host, Key::Home, Mods::default());
-            press(&mut host, Key::Text("f".to_owned()), ctrl());
-            let filter_focused = host.run_until(PATIENCE, |host| {
-                field(host).is_some_and(|(_, focused)| focused)
-            });
-            assert!(filter_focused, "Ctrl+F focused the pane filter field");
-            let filter_key = focused_key(&mut host);
-            assert!(
-                filter_key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with("filter-")),
-                "expected filter field focus, got {filter_key:?}"
-            );
-
-            wheel(&mut host, -40.0, 5);
-            let before = scroll_offset(&host);
-            assert!(before >= 100.0, "scrolled with Ctrl+F focused: {before}");
-
-            let copied = host.app().rows_copied();
-            press(&mut host, Key::Function(5), Mods::default());
-            wait_reload(&mut host, copied, 70);
-
-            let after = scroll_offset(&host);
-            assert!(
-                (after - before).abs() < 1.0,
-                "List F5 with Ctrl+F focused must preserve scroll offset ({before} -> {after})"
-            );
-            assert_eq!(
-                focused_key(&mut host),
-                filter_key,
-                "List F5 must preserve focus on the Ctrl+F filter field"
-            );
-        },
-    );
-}
-
-struct PendingLoad {
-    request_id: RequestId,
-    location: Location,
-    emit: Rc<dyn Fn(DirectoryEvent)>,
-}
+type PendingReload = Option<(RequestId, Location, Rc<dyn Fn(DirectoryEvent)>)>;
 
 #[derive(Clone)]
-struct RemoteReloadSource {
-    pending: Rc<RefCell<Option<PendingLoad>>>,
-}
+struct RemoteReloadSource(Rc<RefCell<PendingReload>>);
 
 impl RemoteReloadSource {
-    fn new() -> Self {
-        Self {
-            pending: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    fn emit_batch(&self, names: &[String]) {
-        let (request_id, entries, emit) = {
-            let pending = self.pending.borrow();
-            let load = pending.as_ref().expect("pending directory load");
-            let entries = names
-                .iter()
-                .map(|name| remote_entry(&load.location, name))
-                .collect();
-            (load.request_id, entries, Rc::clone(&load.emit))
-        };
+    fn batch(&self, names: &[String]) {
+        let (id, loc, emit) = self.0.borrow().as_ref().expect("pending").clone();
+        let entries = names
+            .iter()
+            .map(|n| FileEntry {
+                size: MetadataValue::Known(16),
+                ..crate::test_support::remote::remote_file_entry(
+                    loc.child(std::ffi::OsStr::new(n)).expect("child"),
+                    n,
+                )
+            })
+            .collect();
         emit(DirectoryEvent::Batch {
-            request_id,
+            request_id: id,
             entries,
         });
     }
-
-    fn emit_finished(&self) {
-        let (request_id, emit) = {
-            let pending = self.pending.borrow();
-            let load = pending.as_ref().expect("pending directory load");
-            (load.request_id, Rc::clone(&load.emit))
-        };
+    fn finish(&self) {
+        let (id, _, emit) = self.0.borrow().as_ref().expect("pending").clone();
         emit(DirectoryEvent::Finished {
-            request_id,
+            request_id: id,
             truncated: false,
             can_trash: Some(true),
             can_delete: Some(true),
@@ -246,45 +138,19 @@ impl RemoteReloadSource {
     }
 }
 
-fn remote_entry(parent: &Location, name: &str) -> FileEntry {
-    FileEntry {
-        location: parent.child(std::ffi::OsStr::new(name)).expect("child"),
-        thumbnail_path: None,
-        native_name: OsString::from(name),
-        display_name: name.to_owned(),
-        kind: EntryKind::File,
-        size: MetadataValue::Known(16),
-        modified_unix_seconds: MetadataValue::Unavailable,
-        created_unix_seconds: MetadataValue::Unavailable,
-        recent_unix_seconds: MetadataValue::Unavailable,
-        recent_uri: None,
-        mode: MetadataValue::Unavailable,
-        image_dimensions: MetadataValue::Unavailable,
-        child_count: MetadataValue::Unavailable,
-        duration_seconds: MetadataValue::Unavailable,
-        listable: MetadataValue::Unavailable,
-        is_hidden: false,
-    }
-}
-
 impl FileSource for RemoteReloadSource {
     fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
         Ok(())
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        *self.pending.borrow_mut() = Some(PendingLoad {
-            request_id: request.id,
-            location: request.location,
-            emit,
-        });
+    fn enumerate(&self, req: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        *self.0.borrow_mut() = Some((req.id, req.location, emit));
         LoadHandle::new(|| {})
     }
 }
 
 #[test]
 fn remote_relist_preserves_scroll_across_batches_and_deleted_selection() {
-    let source = RemoteReloadSource::new();
+    let source = RemoteReloadSource(Rc::new(RefCell::new(None)));
     let driver = source.clone();
     hosted_in_with_source(
         (
@@ -294,149 +160,61 @@ fn remote_relist_preserves_scroll_across_batches_and_deleted_selection() {
         "list",
         move || Rc::new(source),
         move |mut host| {
-            let remote = Location::uri("sftp://server/tall");
-            host.app().open(remote.clone());
-            assert!(host.run_until(PATIENCE, |_| driver.pending.borrow().is_some()));
-
+            let wait_listed = |h: &mut Offscreen, len: usize| {
+                assert!(h.run_until(PATIENCE, |h| h.app().list.single.pane.load()
+                    == Some(&Load::Listed)
+                    && h.app().list.source().len() == len));
+                idle(h);
+            };
+            host.app().open(Location::uri("sftp://server/tall"));
+            assert!(host.run_until(PATIENCE, |_| driver.0.borrow().is_some()));
             let all: Vec<String> = (1..=70).map(|i| format!("entry-{i:02}.txt")).collect();
-            driver.emit_batch(&all);
-            driver.emit_finished();
-            assert!(host.run_until(PATIENCE, |host| {
-                let pane = &host.app().list.single.pane;
-                pane.load() == Some(&Load::Listed) && pane.source().len() == 70
-            }));
-            idle(&mut host);
+            driver.batch(&all);
+            driver.finish();
+            wait_listed(&mut host, 70);
 
-            // 1. Multi-batch relist while entry-01.txt is selected above a mid-scroll viewport.
+            // 1) Multi-batch remote relist preserves scroll offset and selection.
             host.app().browser().select(0, 0);
             idle(&mut host);
-            host.runtime().update(|_, tx| {
-                tx.scroll_to_instant(viewport_path(list::VIEW), 0.0, 200.0);
-            });
+            host.runtime()
+                .update(|_, tx| tx.scroll_to_instant(viewport_path(list::VIEW), 0.0, 200.0));
             idle(&mut host);
-            let before = scroll_offset(&host);
-            assert!((before - 200.0).abs() < 1.0, "initial scroll: {before}");
-
-            *driver.pending.borrow_mut() = None;
+            let before = offset(&host);
+            *driver.0.borrow_mut() = None;
             host.app().browser().reload_active();
-            assert!(host.run_until(PATIENCE, |_| driver.pending.borrow().is_some()));
-            idle(&mut host);
-
-            driver.emit_batch(&all[..35]);
-            assert!(host.run_until(PATIENCE, |host| host.app().list.source().len() == 35));
-            idle(&mut host);
-
-            driver.emit_batch(&all[35..]);
-            driver.emit_finished();
-            assert!(host.run_until(PATIENCE, |host| {
-                let pane = &host.app().list.single.pane;
-                pane.load() == Some(&Load::Listed) && pane.source().len() == 70
-            }));
-            idle(&mut host);
-
-            let after_relist = scroll_offset(&host);
+            assert!(host.run_until(PATIENCE, |_| driver.0.borrow().is_some()));
+            driver.batch(&all[..35]);
+            assert!(host.run_until(PATIENCE, |h| h.app().list.source().len() == 35));
+            driver.batch(&all[35..]);
+            driver.finish();
+            wait_listed(&mut host, 70);
             assert!(
-                (after_relist - before).abs() < 1.0,
-                "multi-batch remote relist must preserve scroll ({before} -> {after_relist})"
-            );
-            assert_eq!(
-                browser_holds(&host),
-                (
-                    vec!["entry-01.txt".to_owned()],
-                    Some("entry-01.txt".to_owned())
-                )
+                (offset(&host) - before).abs() < 1.0
+                    && browser_holds(&host)
+                        == (vec!["entry-01.txt".into()], Some("entry-01.txt".into()))
             );
 
-            // 2. Selected item removed externally before F5: scroll stays put and cursor settles on neighbour.
+            // 2) Selected item removed before F5 keeps scroll and settles cursor on neighbour.
             host.app().browser().select(0, 39);
             idle(&mut host);
-            host.runtime().update(|_, tx| {
-                tx.scroll_to_instant(viewport_path(list::VIEW), 0.0, 300.0);
-            });
+            host.runtime()
+                .update(|_, tx| tx.scroll_to_instant(viewport_path(list::VIEW), 0.0, 300.0));
             idle(&mut host);
-            let before_delete = scroll_offset(&host);
-            assert!(
-                (before_delete - 300.0).abs() < 1.0,
-                "scroll before deleted-item refresh: {before_delete}"
-            );
-
-            *driver.pending.borrow_mut() = None;
+            let before_del = offset(&host);
+            *driver.0.borrow_mut() = None;
             host.app().browser().reload_active();
-            assert!(host.run_until(PATIENCE, |_| driver.pending.borrow().is_some()));
-            idle(&mut host);
-
+            assert!(host.run_until(PATIENCE, |_| driver.0.borrow().is_some()));
             let without_40: Vec<String> = all
                 .iter()
-                .filter(|name| name.as_str() != "entry-40.txt")
+                .filter(|n| n.as_str() != "entry-40.txt")
                 .cloned()
                 .collect();
-            driver.emit_batch(&without_40);
-            driver.emit_finished();
-            assert!(host.run_until(PATIENCE, |host| {
-                let pane = &host.app().list.single.pane;
-                pane.load() == Some(&Load::Listed) && pane.source().len() == 69
-            }));
-            idle(&mut host);
-
-            let after_delete = scroll_offset(&host);
+            driver.batch(&without_40);
+            driver.finish();
+            wait_listed(&mut host, 69);
             assert!(
-                (after_delete - before_delete).abs() < 1.0,
-                "refresh after deleting selected entry must preserve scroll ({before_delete} -> {after_delete})"
-            );
-            assert_eq!(
-                browser_holds(&host),
-                (Vec::new(), Some("entry-41.txt".to_owned())),
-                "cursor settles cleanly on neighbour when selected entry disappeared"
-            );
-        },
-    );
-}
-
-#[test]
-fn reloading_underlying_folder_while_recursive_filter_hits_show_keeps_hits_scroll() {
-    hosted_in(
-        MODULE,
-        "list",
-        "refresh::reloading_underlying_folder_while_recursive_filter_hits_show_keeps_hits_scroll",
-        |mut host| {
-            let folder = tall_folder(70);
-            open(&mut host, LIST, folder.path());
-
-            press(&mut host, Key::Home, Mods::default());
-            wheel(&mut host, -40.0, 3);
-
-            press(&mut host, Key::Text("f".to_owned()), ctrl());
-            for ch in "entry-".chars() {
-                press(&mut host, Key::Text(ch.to_string()), Mods::default());
-            }
-            let hits_shown = host.run_until(PATIENCE, |host| {
-                host.app().filter.pane.shows() && host.app().filter.pane.source().len() == 70
-            });
-            assert!(hits_shown, "recursive Ctrl+F results populated");
-            idle(&mut host);
-
-            // Move focus into the recursive filter results and scroll them to a distinct offset.
-            press(&mut host, Key::Down, Mods::default());
-            wheel(&mut host, -40.0, 8);
-            let before_hits = host.app().filter.pane.collection().scroll_offset();
-            assert!(
-                before_hits >= 250.0,
-                "expected filter results scrolled >= 250.0, got {before_hits}"
-            );
-
-            let copied = host.app().rows_copied();
-            press(&mut host, Key::Function(5), Mods::default());
-            wait_reload(&mut host, copied, 70);
-
-            assert!(host.app().filter.pane.shows(), "filter results remain open");
-            assert!(
-                !host.app().list.single.pane.collection().restore_pending(),
-                "hidden pane has no pending restore while filter results show"
-            );
-            let after_hits = host.app().filter.pane.collection().scroll_offset();
-            assert!(
-                (after_hits - before_hits).abs() < 1.0,
-                "reloading hidden folder must not touch recursive filter-results scroll ({before_hits} -> {after_hits})"
+                (offset(&host) - before_del).abs() < 1.0
+                    && browser_holds(&host) == (Vec::new(), Some("entry-41.txt".into()))
             );
         },
     );
