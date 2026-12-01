@@ -15,6 +15,7 @@ use crate::contract::{
     Dnd, DragSource, EntryId,
     dnd::{DragPayload, ElementKey},
 };
+use crate::viewers::{layout::MAX_UPSCALE, viewport::Mode};
 
 const DT: f64 = 1.0 / 60.0;
 
@@ -158,6 +159,7 @@ struct Host {
     drag_uri: Option<String>,
     drags: DragLog,
     handed_off: Vec<Option<Duration>>,
+    decode_sizes: Vec<[u32; 2]>,
 }
 
 struct Rig(Runtime<Host>);
@@ -179,6 +181,7 @@ impl Rig {
             drag_uri: None,
             drags: Rc::default(),
             handed_off: Vec::new(),
+            decode_sizes: Vec::new(),
         };
         let mut rt = Runtime::new(
             h,
@@ -221,8 +224,10 @@ impl Rig {
             h.clock.advance(t);
             let ch = h.media.tick(&h.clock, t, tx);
             for i in h.media.drain_intents() {
-                if let MediaIntent::HandOff { at } = i {
-                    h.handed_off.push(at);
+                match i {
+                    MediaIntent::HandOff { at } => h.handed_off.push(at),
+                    MediaIntent::DecodeSize(sz) => h.decode_sizes.push(sz),
+                    _ => {}
                 }
                 h.clock.apply(&i);
             }
@@ -432,25 +437,44 @@ fn seek_volume_cancel_ambient_fit_chapters_drag_promote_and_toggle_a11y() {
     r.0.state.clock.play_now();
     r.m().toggle_mute();
     r.f(1);
-    assert_eq!(
-        (
-            r.a11y("media-play").unwrap().toggled(),
-            r.a11y("media-mute").unwrap().toggled()
-        ),
-        (Some(Toggled::True), Some(Toggled::True))
+    assert!(
+        r.a11y("media-play").unwrap().toggled() == Some(Toggled::True)
+            && r.a11y("media-mute").unwrap().toggled() == Some(Toggled::True)
     );
     r.m().set_keys(MediaKeys::new());
     let mut kl = Labels::default();
     (kl.play_tooltip, kl.mute_tooltip) = (kl.play.clone(), kl.mute.clone());
     r.m().set_labels(kl);
     r.redraw();
-    assert_eq!(
-        (
-            r.a11y("media-play").unwrap().description(),
-            r.a11y("media-mute").unwrap().description()
-        ),
-        (None, None)
+    assert!(
+        r.a11y("media-play").unwrap().description().is_none()
+            && r.a11y("media-mute").unwrap().description().is_none()
     );
+
+    // FitMax(2x) cap on small frames, scale-down on oversized frames, and decode restart on pane widen.
+    r.0.set_viewport((1000.0, 1000.0), 1.0);
+    r.clip(MediaKind::Video, "tiny.mp4");
+    r.m().set_frame(Some([200, 200]));
+    r.f(2);
+    assert!(
+        r.m().viewport.mode() == Mode::FitMax(MAX_UPSCALE)
+            && (r.m().viewport.level().unwrap() - MAX_UPSCALE).abs() < 1e-4
+            && (r.rect("media-frame")[2] - 400.0).abs() < 0.5
+    );
+    r.m().set_frame(Some([2000, 2000]));
+    r.redraw();
+    r.f(1);
+    assert!(r.m().viewport.level().unwrap() < 1.0);
+    r.0.set_viewport((360.0, 600.0), 1.0);
+    r.clip(MediaKind::Video, "hd.mp4");
+    r.f(2);
+    let init_dec = r.m().decode_size().unwrap();
+    r.m().set_frame(Some(init_dec));
+    r.redraw();
+    r.0.state.decode_sizes.clear();
+    r.0.set_viewport((1000.0, 1000.0), 1.0);
+    r.f(4);
+    assert!(r.0.state.decode_sizes.len() == 1 && r.0.state.decode_sizes[0][0] > init_dec[0] * 2);
 }
 
 #[test]

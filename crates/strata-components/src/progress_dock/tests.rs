@@ -456,7 +456,7 @@ fn mounted_a11y_focus_pause_return_focus_notices_jobs_escape_and_elision() {
         assert!(!rt.state.jobs_ui.is_open() && focused(&mut rt).as_deref() == Some(want));
     }
 
-    // Long unspaced names elide in cards/notices/ProgressDialog/Jobs while safety prose wraps.
+    // Long unspaced names elide in cards/notices/Jobs while safety prose wraps.
     let long = "very_long_unspaced_item_name_for_progress_dock_overflow_truncation_regression_test_0123456789_abcdef";
     let mut h2 = UiHost::new();
     let mut sp = OpSpec::new(IconName::Archive, format!("Compressing_{long}"), long);

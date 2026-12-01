@@ -379,9 +379,11 @@ fn route_limits_focus_directional_nav_and_responsive_body() {
             break;
         }
     }
+    let (body, pin) = (find(&rt, "d-body"), find(&rt, "d-pin"));
     assert!(
-        find(&rt, "d-pin").focused
-            && find(&rt, "d-pin").visible[3] >= find(&rt, "d-pin").rect[3] - 0.5
+        pin.focused
+            && pin.visible[3] >= pin.rect[3] - 0.5
+            && pin.rect[1] + pin.rect[3] < body.rect[1] + body.rect[3] - 0.5
     );
 }
 

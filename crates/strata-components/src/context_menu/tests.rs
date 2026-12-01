@@ -356,7 +356,7 @@ fn model_keyboard_submenus_and_live_refresh() {
     tap(&mut rt, "m-item-copy");
     assert_eq!(rt.state.o.heard, ["copy Some(4)"]);
 
-    // Submenus, nested all-disabled fallback, and live model refresh updates.
+    // Submenus, live model refresh, and anonymous submenu remapping.
     let mut rt = opened_with(model());
     key(&mut rt, Key::Down);
     key(&mut rt, Key::Right);
@@ -444,6 +444,25 @@ fn model_keyboard_submenus_and_live_refresh() {
     });
     step(&mut rt);
     assert!(rt.state.menu.submenu().is_empty() && rt.state.menu.scroll_bar_count() == 1);
+
+    // Anonymous ("") submenu remapping and scroll-bar draining.
+    let mut st = ContextMenuState::new();
+    let s2 = || sub("", "Second", [Item::new("b", "B")]);
+    st.open(
+        MenuTarget::Background,
+        Point::default(),
+        mm([sub("", "First", [Item::new("a", "A")]), s2()]),
+    );
+    assert!(st.open_submenu(&[1]));
+    let (top_bar, sub_bar) = (st.scroll_bar(0), st.scroll_bar(1));
+    st.update_model(mm([s2()]));
+    assert!(st.submenu() == [0] && sub_bar.same_handle(&st.scroll_bar(1)));
+    st.update_model(mm([Item::new("plain", "Plain")]));
+    assert!(
+        st.submenu().is_empty()
+            && st.scroll_bar_count() == 1
+            && st.scroll_bar(0).same_handle(&top_bar)
+    );
 }
 
 #[test]
