@@ -33,7 +33,6 @@ const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const OPEN_URI_IFACE: &str = "org.freedesktop.portal.OpenURI";
 const REQUEST_IFACE: &str = "org.freedesktop.portal.Request";
-const REQUEST_PREFIX: &str = "/org/freedesktop/portal/desktop/request";
 const CALL_TIMEOUT_MSEC: i32 = 15_000;
 const RESPONSE_SUCCESS: u32 = 0;
 const RESPONSE_CANCELLED: u32 = 1;
@@ -104,12 +103,12 @@ pub(super) async fn open_on_connection(
     };
 
     let token = next_handle_token();
-    let expected = expected_request_path(connection.unique_name().as_deref(), &token);
     let slot = Arc::new(Mutex::new(ResponseSlot::default()));
     let _closed = watch_connection_closed(connection, Arc::clone(&slot));
-    let mut subscription = expected
-        .as_deref()
-        .map(|path| subscribe_response(connection, path, Arc::clone(&slot)));
+    // Subscribe before invoking the portal without pinning a predicted object
+    // path so a fast Response cannot be dropped on a non-predicted legacy path
+    // between the method return arriving and the main loop resuming.
+    let subscription = subscribe_response(connection, Arc::clone(&slot));
 
     let request_path = match call_open_portal(connection, target, &token, always_ask).await {
         Ok(path) => path,
@@ -119,13 +118,7 @@ pub(super) async fn open_on_connection(
         }
     };
 
-    if expected.as_deref() != Some(request_path.as_str()) {
-        subscription = Some(subscribe_response(
-            connection,
-            &request_path,
-            Arc::clone(&slot),
-        ));
-    }
+    bind_request_path(&slot, request_path);
 
     let outcome = ResponseFuture { slot }.await;
     drop(subscription);
@@ -225,11 +218,6 @@ fn next_handle_token() -> String {
     )
 }
 
-fn expected_request_path(unique_name: Option<&str>, token: &str) -> Option<String> {
-    let sender = unique_name?.trim_start_matches(':').replace('.', "_");
-    (!sender.is_empty()).then(|| format!("{REQUEST_PREFIX}/{sender}/{token}"))
-}
-
 fn dbus_call_outcome(error: &glib::Error) -> PortalOutcome {
     if error.matches(gio::IOErrorEnum::Cancelled) {
         PortalOutcome::Cancelled
@@ -240,18 +228,21 @@ fn dbus_call_outcome(error: &glib::Error) -> PortalOutcome {
 
 fn subscribe_response(
     connection: &gio::DBusConnection,
-    path: &str,
     slot: Arc<Mutex<ResponseSlot>>,
 ) -> gio::SignalSubscription {
     connection.subscribe_to_signal(
         Some(PORTAL_BUS),
         Some(REQUEST_IFACE),
         Some("Response"),
-        Some(path),
+        None,
         None,
         gio::DBusSignalFlags::NONE,
         move |signal| {
-            resolve_slot(&slot, parse_open_response(signal.parameters));
+            record_response(
+                &slot,
+                signal.object_path,
+                parse_open_response(signal.parameters),
+            );
         },
     )
 }
@@ -285,8 +276,32 @@ fn parse_open_response(parameters: &glib::Variant) -> PortalOutcome {
     }
 }
 
+fn record_response(slot: &Mutex<ResponseSlot>, path: &str, outcome: PortalOutcome) {
+    let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    match guard.request_path.as_deref() {
+        Some(expected) if expected == path => resolve_locked(&mut guard, outcome),
+        Some(_) => {}
+        None => {
+            guard.buffered.entry(path.to_owned()).or_insert(outcome);
+        }
+    }
+}
+
+fn bind_request_path(slot: &Mutex<ResponseSlot>, path: String) {
+    let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(outcome) = guard.buffered.remove(&path) {
+        guard.result = Some(outcome);
+    }
+    guard.buffered.clear();
+    guard.request_path = Some(path);
+}
+
 fn resolve_slot(slot: &Mutex<ResponseSlot>, outcome: PortalOutcome) {
     let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    resolve_locked(&mut guard, outcome);
+}
+
+fn resolve_locked(guard: &mut ResponseSlot, outcome: PortalOutcome) {
     if guard.result.is_none() {
         guard.result = Some(outcome);
         if let Some(waker) = guard.waker.take() {
@@ -310,6 +325,8 @@ impl Drop for ClosedGuard<'_> {
 
 #[derive(Default)]
 struct ResponseSlot {
+    request_path: Option<String>,
+    buffered: HashMap<String, PortalOutcome>,
     result: Option<PortalOutcome>,
     waker: Option<Waker>,
 }

@@ -17,9 +17,10 @@ use glib::variant::{Handle, ObjectPath, ToVariant};
 use strata_test_support::PrivateContext;
 
 use super::{
-    OPEN_URI_IFACE, PORTAL_BUS, PORTAL_PATH, PortalOutcome, REQUEST_IFACE, REQUEST_PREFIX,
-    open_on_connection,
+    OPEN_URI_IFACE, PORTAL_BUS, PORTAL_PATH, PortalOutcome, REQUEST_IFACE, open_on_connection,
 };
+
+const REQUEST_PREFIX: &str = "/org/freedesktop/portal/desktop/request";
 
 const MOCK_OPEN_URI_XML: &str = r#"
 <node>
@@ -130,6 +131,11 @@ pub(in crate::open_with) enum MockReply {
     },
     EmitBeforeReturn {
         code: u32,
+        custom_path: Option<String>,
+    },
+    EmitAfterUnrelatedResponses {
+        code: u32,
+        custom_path: Option<String>,
     },
     DbusError(&'static str, &'static str),
     Hang,
@@ -195,9 +201,10 @@ impl MockState {
             MockReply::Hang => {
                 return_handle(call.invocation, &predicted);
             }
-            MockReply::EmitBeforeReturn { code } => {
-                emit_response(&call.connection, call.sender, &predicted, code);
-                return_handle(call.invocation, &predicted);
+            MockReply::EmitBeforeReturn { code, custom_path } => {
+                let path = custom_path.unwrap_or(predicted);
+                emit_response(&call.connection, call.sender, &path, code);
+                return_handle(call.invocation, &path);
             }
             MockReply::EmitAfterReturn { code, custom_path } => {
                 let path = custom_path.unwrap_or(predicted);
@@ -205,6 +212,18 @@ impl MockState {
                 let sender = call.sender.to_owned();
                 let connection = call.connection;
                 glib::MainContext::ref_thread_default().invoke_local(move || {
+                    emit_response(&connection, &sender, &path, code);
+                });
+            }
+            MockReply::EmitAfterUnrelatedResponses { code, custom_path } => {
+                let path = custom_path.unwrap_or(predicted);
+                let unrelated = format!("{REQUEST_PREFIX}/other/99");
+                emit_response(&call.connection, call.sender, &unrelated, 1);
+                return_handle(call.invocation, &path);
+                let sender = call.sender.to_owned();
+                let connection = call.connection;
+                glib::MainContext::ref_thread_default().invoke_local(move || {
+                    emit_response(&connection, &sender, &unrelated, 2);
                     emit_response(&connection, &sender, &path, code);
                 });
             }
@@ -513,16 +532,39 @@ fn response_race_before_return_and_custom_request_path_both_resolve() {
         let client = connect_bus(bus.address());
 
         // Response emitted BEFORE OpenFile returns must still be captured by the pre-call subscription.
-        portal.queue_reply(MockReply::EmitBeforeReturn { code: 0 });
+        portal.queue_reply(MockReply::EmitBeforeReturn {
+            code: 0,
+            custom_path: None,
+        });
         assert_eq!(
             open_on_connection(&client, &file, true).await,
             PortalOutcome::Opened
         );
 
-        // Legacy portal returning a non-predicted handle path must re-subscribe and receive Response.
+        // Legacy portal emitting Response BEFORE returning a non-predicted handle path must resolve.
+        portal.queue_reply(MockReply::EmitBeforeReturn {
+            code: 0,
+            custom_path: Some("/org/freedesktop/portal/desktop/request/legacy/41".to_owned()),
+        });
+        assert_eq!(
+            open_on_connection(&client, &file, true).await,
+            PortalOutcome::Opened
+        );
+
+        // Legacy portal emitting Response immediately AFTER returning a non-predicted path must resolve.
         portal.queue_reply(MockReply::EmitAfterReturn {
             code: 0,
             custom_path: Some("/org/freedesktop/portal/desktop/request/legacy/42".to_owned()),
+        });
+        assert_eq!(
+            open_on_connection(&client, &file, true).await,
+            PortalOutcome::Opened
+        );
+
+        // Unrelated Request::Response signals on other paths before and after return must be ignored.
+        portal.queue_reply(MockReply::EmitAfterUnrelatedResponses {
+            code: 0,
+            custom_path: Some("/org/freedesktop/portal/desktop/request/legacy/43".to_owned()),
         });
         assert_eq!(
             open_on_connection(&client, &file, true).await,
