@@ -117,7 +117,33 @@ fn tooltip_version_in(p: &ColumnsParts<'_>, depth: Option<usize>, rcx: &RowCx<'_
     p.sources.tooltip_version(depth, rcx.index)
 }
 
-/// Column `serial`'s unconditional hover tooltip text for `rcx` (for example `"{name}\n{date}"`).
+fn column_width_in(p: &ColumnsParts<'_>, depth: Option<usize>) -> Option<f32> {
+    let depth = depth?;
+    let column = p.state.column(depth)?;
+    Some(
+        p.state
+            .drawn_width(depth, column, super::width::scale(p.look)),
+    )
+}
+
+fn name_truncated(col_w: f32, rcx: &RowCx<'_>) -> bool {
+    let look = rcx.look;
+    let row_chrome = 2.0 * strata_kit::slots::collection::row_inset(look)
+        + 2.0 * look.space.xs
+        + look.icon_size.md
+        + look.space.sm;
+    let chevron = if rcx.entry.kind.is_folder_like() {
+        look.space.sm + look.icon_size.sm
+    } else {
+        0.0
+    };
+    let room = (col_w - row_chrome - chevron).max(0.0);
+    rune::text::advance(rcx.entry.shown_name(), look.kit.ty.ui_compact) > room + 0.5
+}
+
+/// Column `serial`'s hover tooltip text for `rcx`: the source's tooltip (for example
+/// `"{name}\n{date}"`), or the full shown name when no source tooltip exists and the label
+/// truncates.
 fn row_tooltip_in<'s>(
     p: &ColumnsParts<'s>,
     depth: Option<usize>,
@@ -127,9 +153,15 @@ fn row_tooltip_in<'s>(
         return None;
     }
     let depth = depth?;
-    p.sources
+    if let Some(tip) = p
+        .sources
         .tooltip(depth, rcx.index)
         .filter(|t| !t.is_empty())
+    {
+        return Some(tip);
+    }
+    let col_w = column_width_in(p, Some(depth))?;
+    name_truncated(col_w, rcx).then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
 }
 
 pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlot<S> {
@@ -141,6 +173,8 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let mut h = std::hash::DefaultHasher::new();
             detail_text_in(&p, depth, rcx).hash(&mut h);
             tooltip_version_in(&p, depth, rcx).hash(&mut h);
+            column_width_in(&p, depth).map(f32::to_bits).hash(&mut h);
+            rune::text::font_epoch().hash(&mut h);
             h.finish()
                 ^ version_of(
                     shown_text_in(&p, depth, rcx, (v.show_sizes)(s)).as_deref(),
@@ -152,13 +186,6 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let p = (b.parts)(s);
             let depth = depth_in(&p, serial);
             let tooltip = row_tooltip_in(&p, depth, rcx);
-            let label = if tooltip.is_none() && shows_tooltip(rcx) {
-                label.help_when_truncated(
-                    crate::tooltip::wrappable(rcx.entry.shown_name()).into_owned(),
-                )
-            } else {
-                label
-            };
             let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), look);
             let mut middle = row().grow(1.0).h_full().min_w(0.0).center_y().child(label);
             let shown = shown_text_in(&p, depth, rcx, (b.show_sizes)(s));
