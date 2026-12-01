@@ -102,17 +102,13 @@ impl<'a, S: 'static> ModelView<'a, S> {
             picture = picture.drag_source(dnd, source);
         }
         let rendering = st.rendering();
-        // Rune has no wait cursor (draft R-C14b-2, module docs): the default stands in for it.
+        let busy = st.busy().is_some();
         let picture = col()
             .w_full()
             .h_full()
-            .cursor(if rendering {
-                Cursor::Default
-            } else {
-                Cursor::Grab
-            })
+            .cursor(if busy { Cursor::Wait } else { Cursor::Grab })
             .opacity(if rendering { RENDERING_OPACITY } else { 1.0 })
-            .child(picture.build(look, cx).busy(st.busy().is_some()));
+            .child(picture.build(look, cx).busy(busy));
 
         if st.plain() {
             let aspect = st

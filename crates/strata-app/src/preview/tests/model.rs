@@ -79,6 +79,19 @@ hosted_test!(
             "sample.stl",
         );
         shows(&mut h, |s| s.busy().is_some() && !s.has_image());
+        let hover_picture = |h: &mut Offscreen| {
+            let r = h
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("preview-model-picture"))
+                .expect("model picture element")
+                .rect;
+            let rt = h.runtime();
+            rt.pointer_move(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+            rt.frame(1.0 / 60.0);
+            rt.cursor()
+        };
+        assert_eq!(hover_picture(&mut h), rune::Cursor::Wait);
         assert_eq!(
             state(&h)
                 .and_then(|s| s.file().position)
@@ -90,6 +103,7 @@ hosted_test!(
         shows(&mut h, |s| s.busy() == Some("Rendering 1 triangle…"));
         p.answer(0, mesh_rgba(Camera::FrontLeft, [255; 4]));
         shows(&mut h, ModelState::has_image);
+        assert_eq!(hover_picture(&mut h), rune::Cursor::Grab);
         assert_eq!(
             state(&h).map(|s| (s.format_badge(), s.triangle_badge())),
             Some(("ASCII STL".into(), Some("1 triangle".into())))
@@ -98,10 +112,12 @@ hosted_test!(
         next_cam(&mut h);
         p.wait_for(&mut h, 1);
         assert_eq!(p.request(1).model_view, Camera::BackLeft);
+        assert_eq!(hover_picture(&mut h), rune::Cursor::Wait);
         p.answer(1, mesh_rgba(Camera::BackLeft, [255; 4]));
         shows(&mut h, |s| {
             s.camera() == CameraView::BackLeft && !s.rendering()
         });
+        assert_eq!(hover_picture(&mut h), rune::Cursor::Grab);
 
         next_cam(&mut h);
         p.wait_for(&mut h, 2);

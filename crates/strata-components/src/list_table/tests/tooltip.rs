@@ -81,7 +81,7 @@ fn hover_el(rt: &mut Runtime<Host>, pred: impl Fn(&rune::ElementInfo) -> bool) -
     let r = rt.elements().into_iter().find(pred).unwrap().rect;
     rt.pointer_move(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     rt.help_tooltip().map(|(text, _)| text.to_owned())
 }
 
@@ -115,9 +115,33 @@ fn list_tooltip_visibility_updates_and_suppression() {
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
 
-    // Modified visible -> only truncated names show tooltip; group headers never do.
+    // Modified visible -> only truncated names show tooltip, waiting 900 ms (resetting on drift).
     assert_eq!(hover_name(&mut rt, "row-1"), None);
-    assert_eq!(hover_name(&mut rt, "row-2").as_deref(), Some(LONG_NAME));
+    let r2 = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("cell-name") && e.path.contains("row-2"))
+        .unwrap()
+        .rect;
+    let y2 = r2[1] + r2[3] * 0.5;
+    rt.pointer_move(r2[0] + 20.0, y2);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(
+        rt.help_tooltip(),
+        None,
+        "must wait past default delay for 900 ms rest"
+    );
+    rt.pointer_move(r2[0] + 40.0, y2);
+    rt.frame(1.0 / 60.0);
+    rt.frame(0.6);
+    assert_eq!(
+        rt.help_tooltip(),
+        None,
+        "intra-row drift resets 900 ms rest timer"
+    );
+    rt.frame(0.4);
+    assert_eq!(rt.help_tooltip().map(|(t, _)| t), Some(LONG_NAME));
     assert_eq!(
         hover_el(&mut rt, |e| e.key.as_deref() == Some("head-1")),
         None
@@ -162,7 +186,7 @@ fn list_tooltip_visibility_updates_and_suppression() {
     // Keyboard & wheel suppress tooltip until pointer moves again.
     rt.update(|s, _| s.coll.keyboard_moved());
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     assert_eq!(rt.help_tooltip(), None);
     assert_eq!(
         hover_name(&mut rt, "row-2").as_deref(),
@@ -176,7 +200,7 @@ fn list_tooltip_visibility_updates_and_suppression() {
         .rect;
     rt.wheel_event(rune::WheelEvent::new(0.0, -60.0).at(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5));
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     assert_eq!(rt.help_tooltip(), None);
     assert_eq!(
         hover_name(&mut rt, "row-1").as_deref(),

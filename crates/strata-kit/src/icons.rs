@@ -50,6 +50,46 @@ pub const PLACEHOLDER: IconSet = IconSet {
     all: &PLACEHOLDERS,
 };
 
+/// Prefix shared by Catppuccin file-type icons (`16×16`, stroke-width `1`).
+pub const CATPPUCCIN_PREFIX: &str = "strata-ctp-";
+
+/// Whether `icon` is a Catppuccin file-type icon (`strata-ctp-*`).
+pub fn is_catppuccin(icon: &Icon) -> bool {
+    icon.name.starts_with(CATPPUCCIN_PREFIX)
+}
+
+/// Visual context controlling optical stroke-weight compensation for vector icons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum IconStrokeContext {
+    /// Lists, columns, and chrome (`1.0×` base weight, thinned above 64 logical pt).
+    #[default]
+    Interface,
+    /// Icons-view tiles (`0.5×` base weight for Lucide, `2/3×` for Catppuccin, thinned above 64 pt).
+    Grid,
+}
+
+/// Optical [`rune::El::icon_stroke_scale`] multiplier for `icon` drawn at `points` in `context`.
+///
+/// Icons-view tiles halve Lucide's 2-on-24 stroke weight (`0.5×`) while equalizing Catppuccin's
+/// 1-on-16 strokes by `4/3` (`0.5 × 4/3 = 2/3`), and sizes above 64 logical pt thin by
+/// `(64 / size)^0.35`.
+pub fn stroke_scale(icon: &Icon, points: f32, context: IconStrokeContext) -> f32 {
+    let base = match context {
+        IconStrokeContext::Interface => 1.0_f32,
+        IconStrokeContext::Grid => 0.5_f32,
+    };
+    let large = if points.is_finite() && points > 64.0 {
+        (64.0_f32 / points).powf(0.35)
+    } else {
+        1.0
+    };
+    let catppuccin = match (context, is_catppuccin(icon)) {
+        (IconStrokeContext::Grid, true) => 4.0_f32 / 3.0_f32,
+        _ => 1.0,
+    };
+    base * large * catppuccin
+}
+
 fn placeholder(name: IconName) -> &'static Icon {
     &PLACEHOLDERS[name as usize]
 }

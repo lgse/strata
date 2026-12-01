@@ -33,7 +33,9 @@ fn hover_rect_with_box(host: &mut Offscreen, rect: [f32; 4]) -> Option<(String, 
     let rt = host.runtime();
     rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
     rt.frame(1.0 / 60.0);
-    let delay = rt.help_delay;
+    let delay = rt
+        .help_delay
+        .max(strata_components::tooltip::ENTRY_DELAY_SECS);
     rt.frame(delay + 0.1);
     rt.help_tooltip()
         .map(|(text, bounds)| (text.to_owned(), bounds))
@@ -44,7 +46,11 @@ fn hover_rect(host: &mut Offscreen, rect: [f32; 4]) -> Option<String> {
 }
 
 fn wait_stationary(host: &mut Offscreen) {
-    let wait = host.runtime_ref().help_delay.max(0.6) + 0.15;
+    let wait = host
+        .runtime_ref()
+        .help_delay
+        .max(strata_components::tooltip::ENTRY_DELAY_SECS)
+        + 0.15;
     let _ = host.step_virtual(1.0 / 60.0);
     let _ = host.step_virtual(wait);
 }
@@ -764,7 +770,9 @@ fn assert_scroll_suppresses_tooltips(
             let rt = host.runtime();
             rt.pointer_move(top_x, top_y);
             rt.frame(1.0 / 60.0);
-            let delay = rt.help_delay;
+            let delay = rt
+                .help_delay
+                .max(strata_components::tooltip::ENTRY_DELAY_SECS);
             rt.frame(delay + 0.1);
             let initial = rt
                 .help_tooltip()

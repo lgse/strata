@@ -4,7 +4,10 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use rune::{El, Pixels, SurfaceFit, TextStyle, el, icon, row, text};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{
+    icons::{IconName, IconStrokeContext, stroke_scale},
+    look::Look,
+};
 
 use super::step::Step;
 use super::store::{Thumb, ThumbnailStore};
@@ -248,7 +251,25 @@ pub(crate) fn folder_badge_hover(
     points: f32,
     (folder_color, hover_color): (rune::Color, Option<rune::Color>),
 ) -> El {
-    let mut base = icon(look.icon(IconName::FolderFilled), points)
+    folder_badge_in(
+        look,
+        badge,
+        points,
+        (folder_color, hover_color),
+        IconStrokeContext::Interface,
+    )
+}
+
+fn folder_badge_in(
+    look: &Look,
+    badge: EntryGlyph<'_>,
+    points: f32,
+    (folder_color, hover_color): (rune::Color, Option<rune::Color>),
+    context: IconStrokeContext,
+) -> El {
+    let base_art = look.icon(IconName::FolderFilled);
+    let mut base = icon(base_art, points)
+        .icon_stroke_scale(stroke_scale(base_art, points, context))
         .color(folder_color)
         .a11y_hidden();
     if let Some(hover) = hover_color {
@@ -263,6 +284,7 @@ pub(crate) fn folder_badge_hover(
                 .icon_named(name)
                 .unwrap_or_else(|| look.icon(IconName::Folder));
             let mut mark = icon(art, badge_pts)
+                .icon_stroke_scale(stroke_scale(art, points, context))
                 .color(look.ink_on(folder_color))
                 .absolute(x, y)
                 .a11y_hidden();
@@ -302,11 +324,28 @@ pub(crate) fn folder_badge_hover(
 
 /// `entry`'s icon or custom decoration at `points` square, keyed `GLYPH` and hidden from assistive technology.
 pub fn entry_glyph(look: &Look, entry: Entry<'_>, points: f32, default_color: rune::Color) -> El {
+    entry_glyph_in(
+        look,
+        entry,
+        points,
+        default_color,
+        IconStrokeContext::Interface,
+    )
+}
+
+/// [`entry_glyph`] with explicit optical stroke-weight compensation `context`.
+pub fn entry_glyph_in(
+    look: &Look,
+    entry: Entry<'_>,
+    points: f32,
+    default_color: rune::Color,
+    context: IconStrokeContext,
+) -> El {
     if let Some(badge) = entry.glyph
         && wears_folder_badge(look, entry)
     {
         let fill = entry.color.unwrap_or(look.kit.c.icon_accent);
-        return folder_badge(look, badge, points, fill).key(GLYPH);
+        return folder_badge_in(look, badge, points, (fill, None), context).key(GLYPH);
     }
     if let Some(EntryGlyph::Emoji(emoji)) = entry.glyph {
         let font_pts = points * 0.82;
@@ -341,6 +380,7 @@ pub fn entry_glyph(look: &Look, entry: Entry<'_>, points: f32, default_color: ru
         .icon_named(catalog_name)
         .unwrap_or_else(|| look.icon(fallback));
     icon(art, points)
+        .icon_stroke_scale(stroke_scale(art, points, context))
         .key(GLYPH)
         .color(entry.color.unwrap_or(default_color))
         .a11y_hidden()
@@ -349,10 +389,14 @@ pub fn entry_glyph(look: &Look, entry: Entry<'_>, points: f32, default_color: ru
 fn placeholder(rcx: &RowCx<'_>, points: f32, opacity: f32) -> El {
     let look = rcx.look;
     let glyph = match mark_icon(rcx.state.marks) {
-        Some(mark) => icon(look.icon(mark), points)
-            .key(GLYPH)
-            .color(look.kit.c.icon_accent)
-            .a11y_hidden(),
+        Some(mark) => {
+            let art = look.icon(mark);
+            icon(art, points)
+                .icon_stroke_scale(stroke_scale(art, points, IconStrokeContext::Interface))
+                .key(GLYPH)
+                .color(look.kit.c.icon_accent)
+                .a11y_hidden()
+        }
         None => entry_glyph(look, rcx.entry, points, look.kit.c.icon_accent),
     };
     match opacity < 1.0 {

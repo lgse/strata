@@ -92,7 +92,7 @@ fn hover_icon(rt: &mut Runtime<Host>, row: &str) -> Option<String> {
         .rect;
     rt.pointer_move(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     rt.help_tooltip().map(|(text, _)| text.to_owned())
 }
 
@@ -100,7 +100,22 @@ fn hover_icon(rt: &mut Runtime<Host>, row: &str) -> Option<String> {
 fn icons_tile_tooltip_lifecycle_truncation_and_suppression() {
     let mut rt = runtime(None);
     assert_eq!(hover_icon(&mut rt, "row-1"), None);
-    assert_eq!(hover_icon(&mut rt, "row-2").as_deref(), Some(LONG_NAME));
+    let r2 = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.ends_with("row-2/icon"))
+        .unwrap()
+        .rect;
+    rt.pointer_move(r2[0] + r2[2] * 0.5, r2[1] + r2[3] * 0.5);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(
+        rt.help_tooltip(),
+        None,
+        "icons tile waits 900 ms before opening"
+    );
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS);
+    assert_eq!(rt.help_tooltip().map(|(t, _)| t), Some(LONG_NAME));
 
     let mut rt = runtime(Some("2026-11-12 09:00"));
     assert_eq!(
@@ -132,7 +147,7 @@ fn icons_tile_tooltip_lifecycle_truncation_and_suppression() {
     // Keyboard navigation suppresses tooltip while preserving accessible name.
     rt.update(|s, _| s.coll.keyboard_moved());
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     assert_eq!(rt.help_tooltip(), None);
     assert!(
         rt.accessibility_tree()

@@ -401,3 +401,151 @@ fn thumbnail_queue_resync_trough_jump_and_wheel_priority() {
         assert_eq!(rt.state.size != 64.0, resizes, "{case}");
     }
 }
+
+#[test]
+fn icons_grid_and_large_entry_glyph_apply_optical_stroke_scale() {
+    use rune::row;
+    use strata_kit::icons::{IconName, IconStrokeContext, catppuccin, stroke_scale};
+
+    struct StrokeHost {
+        src: ListSource,
+        coll: CollectionState,
+        grid: IconsGridState,
+        look: Look,
+        size: f32,
+    }
+    for size in [64.0_f32, 128.0] {
+        let mut look = Look::fallback(false);
+        look.icons = catppuccin::MOCHA;
+        let host = StrokeHost {
+            src: ListSource::new(vec![
+                ListEntry::new(EntryId::new(1), "Docs", EntryKind::Folder, "strata-folder"),
+                ListEntry::new(
+                    EntryId::new(2),
+                    "main.rs",
+                    EntryKind::File,
+                    "strata-ctp-rust",
+                ),
+            ]),
+            coll: CollectionState::new(),
+            grid: IconsGridState::new(),
+            look,
+            size,
+        };
+        let mut rt = Runtime::new(
+            host,
+            |s: &StrokeHost, _: &mut Cx<StrokeHost>| {
+                let g = IconsGrid::new(
+                    "grid",
+                    |_: &StrokeHost| {
+                        Collection::new(
+                            "grid",
+                            |s: &StrokeHost| (&s.src, &s.coll),
+                            |s: &mut StrokeHost| (&s.src, &mut s.coll),
+                            |s: &StrokeHost| &s.look,
+                            |_: &StrokeHost| 1,
+                        )
+                    },
+                    |s: &StrokeHost| IconsParts {
+                        source: &s.src,
+                        collection: &s.coll,
+                        grid: &s.grid,
+                        size: s.size,
+                        listing: 1,
+                        look: &s.look,
+                        thumbs: None,
+                    },
+                    |s: &mut StrokeHost| &mut s.grid,
+                );
+                let folder = s.look.icon(IconName::Folder);
+                let rust = s.look.icon_named("strata-ctp-rust").unwrap();
+                let ink = s.look.kit.c.icon_accent;
+                let folder_entry = s.src.entry(0);
+                let ref_bar = row()
+                    .child(rune::icon(folder, s.size).color(ink).key("ref-folder-1x"))
+                    .child(
+                        rune::icon(folder, s.size)
+                            .color(ink)
+                            .icon_stroke_scale(stroke_scale(
+                                folder,
+                                s.size,
+                                IconStrokeContext::Grid,
+                            ))
+                            .key("ref-folder-grid"),
+                    )
+                    .child(rune::icon(rust, s.size).color(ink).key("ref-rust-1x"))
+                    .child(
+                        rune::icon(rust, s.size)
+                            .color(ink)
+                            .icon_stroke_scale(stroke_scale(rust, s.size, IconStrokeContext::Grid))
+                            .key("ref-rust-grid"),
+                    )
+                    .child(
+                        crate::thumbnails::entry_glyph(&s.look, folder_entry, s.size, ink)
+                            .key("ref-iface-glyph"),
+                    );
+                col()
+                    .size(800.0, 600.0)
+                    .child(ref_bar)
+                    .child(col().w(800.0).h(400.0).child(g.build(s)))
+            },
+            (800.0, 600.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(DT);
+
+        let icon_uv = |rt: &Runtime<StrokeHost>, pred: &dyn Fn(&rune::ElementInfo) -> bool| {
+            let r = rt.elements().into_iter().find(pred).expect("element").rect;
+            let inst = rt
+                .instances
+                .iter()
+                .find(|i| {
+                    i.params[1] > 0.5
+                        && (i.rect[0] - r[0]).abs() < 2.0
+                        && (i.rect[1] - r[1]).abs() < 2.0
+                        && (i.rect[2] - r[2]).abs() < 2.5
+                        && (i.rect[3] - r[3]).abs() < 2.5
+                })
+                .expect("drawn icon instance");
+            (inst.params[0], inst.uv)
+        };
+
+        let tile_folder = icon_uv(&rt, &|e| e.path.ends_with("row-1/icon/glyph"));
+        let ref_folder_1x = icon_uv(&rt, &|e| e.key.as_deref() == Some("ref-folder-1x"));
+        let ref_folder_grid = icon_uv(&rt, &|e| e.key.as_deref() == Some("ref-folder-grid"));
+        assert_ne!(
+            tile_folder, ref_folder_1x,
+            "size={size}: grid folder must thin strokes"
+        );
+        assert_eq!(
+            tile_folder, ref_folder_grid,
+            "size={size}: grid folder must reuse Grid scale tile"
+        );
+
+        let tile_rust = icon_uv(&rt, &|e| e.path.ends_with("row-2/icon/glyph"));
+        let ref_rust_1x = icon_uv(&rt, &|e| e.key.as_deref() == Some("ref-rust-1x"));
+        let ref_rust_grid = icon_uv(&rt, &|e| e.key.as_deref() == Some("ref-rust-grid"));
+        assert_ne!(
+            tile_rust, ref_rust_1x,
+            "size={size}: grid Catppuccin icon must scale strokes"
+        );
+        assert_eq!(
+            tile_rust, ref_rust_grid,
+            "size={size}: grid Catppuccin must reuse Grid scale tile"
+        );
+
+        let iface_folder = icon_uv(&rt, &|e| e.key.as_deref() == Some("ref-iface-glyph"));
+        if size > 64.0 {
+            assert_ne!(
+                iface_folder, ref_folder_1x,
+                "size={size}: large Interface glyph must thin strokes"
+            );
+        } else {
+            assert_eq!(
+                iface_folder, ref_folder_1x,
+                "size={size}: <=64 Interface glyph stays 1.0x"
+            );
+        }
+    }
+}

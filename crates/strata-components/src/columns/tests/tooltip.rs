@@ -118,7 +118,7 @@ fn runtime(entries: Vec<ListEntry>, date: Option<&str>, badge: Option<&str>) -> 
 fn hover_at(rt: &mut Runtime<Host>, x: f32, y: f32) -> Option<String> {
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     rt.help_tooltip().map(|(text, _)| text.to_owned())
 }
 
@@ -157,8 +157,18 @@ fn columns_tooltips_updates_regions_widening_and_suppression() {
         Some("2026-11-12 09:00"),
         None,
     );
+    let r1 = rect_of(&rt, "row-1");
+    rt.pointer_move(r1[0] + r1[2] * 0.5, r1[1] + r1[3] * 0.5);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
     assert_eq!(
-        hover_row(&mut rt, "row-1").as_deref(),
+        rt.help_tooltip(),
+        None,
+        "columns row waits 900 ms before opening"
+    );
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS);
+    assert_eq!(
+        rt.help_tooltip().map(|(t, _)| t),
         Some("short.txt\n2026-11-12 09:00")
     );
     rt.state.sources.date = Some("Nov 12, 2026".into());
@@ -193,7 +203,7 @@ fn columns_tooltips_updates_regions_widening_and_suppression() {
 
     rt.update(|s, _| s.columns.column_mut(0).unwrap().collection.keyboard_moved());
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     assert_eq!(rt.help_tooltip(), None);
     assert_eq!(
         hover_row(&mut rt, "row-2").as_deref(),
@@ -202,7 +212,7 @@ fn columns_tooltips_updates_regions_widening_and_suppression() {
     let r = rect_of(&rt, "row-2");
     rt.wheel_event(rune::WheelEvent::new(0.0, -60.0).at(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5));
     rt.frame(1.0 / 60.0);
-    rt.frame(rt.help_delay + 0.1);
+    rt.frame(crate::tooltip::ENTRY_DELAY_SECS + 0.1);
     assert_eq!(rt.help_tooltip(), None);
 
     // Dateless: truncated file covers icon+badge; truncated folder covers chevron; unbroken wraps; short none; widening clears.

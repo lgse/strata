@@ -128,7 +128,8 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
         .flatten();
     if can_tip && date_tip.is_none() {
         name = name
-            .help_when_truncated(strata_components::tooltip::wrappable(shown_name).into_owned());
+            .help_when_truncated(strata_components::tooltip::wrappable(shown_name).into_owned())
+            .help_delay(strata_components::tooltip::ENTRY_DELAY_SECS);
     }
     let mut label = col().shrink().min_w(0.0).child(name);
     if let Some(path) = crate::filter::pane::path_of(app, rcx.entry.id) {
@@ -136,7 +137,9 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
         label = label.child(col().key("path").min_w(0.0).child(path));
     }
     if let Some(tip) = date_tip {
-        label = label.help(tip);
+        label = label
+            .help(tip)
+            .help_delay(strata_components::tooltip::ENTRY_DELAY_SECS);
     }
     label
 }

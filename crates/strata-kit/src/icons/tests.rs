@@ -358,3 +358,69 @@ fn corner_down_right_resolves_and_points_opposite_enter() {
         );
     }
 }
+
+#[test]
+fn stroke_scale_compensates_grid_and_large_icons_and_monochrome_clip_path_clips() {
+    let folder = (lucide::SET.icon)(IconName::Folder);
+    let rust = (catppuccin::MOCHA.named)("strata-ctp-rust").expect("catppuccin rust");
+
+    // Interface stays 1.0 up to 64 pt and thins by (64 / size)^0.35 above 64 pt.
+    assert_eq!(
+        stroke_scale(folder, 16.0, IconStrokeContext::Interface),
+        1.0
+    );
+    assert_eq!(
+        stroke_scale(folder, 64.0, IconStrokeContext::Interface),
+        1.0
+    );
+    assert_eq!(stroke_scale(rust, 64.0, IconStrokeContext::Interface), 1.0);
+    let large_256 = (64.0_f32 / 256.0).powf(0.35);
+    assert!((stroke_scale(folder, 256.0, IconStrokeContext::Interface) - large_256).abs() < 1e-6);
+
+    // Grid halves Lucide and equalizes Catppuccin by 4/3 (2/3 overall), thinning above 64 pt.
+    assert_eq!(stroke_scale(folder, 64.0, IconStrokeContext::Grid), 0.5);
+    assert!((stroke_scale(rust, 64.0, IconStrokeContext::Grid) - (2.0 / 3.0)).abs() < 1e-6);
+    assert!((stroke_scale(folder, 256.0, IconStrokeContext::Grid) - 0.5 * large_256).abs() < 1e-6);
+    assert!(
+        (stroke_scale(rust, 256.0, IconStrokeContext::Grid) - (2.0 / 3.0) * large_256).abs() < 1e-6
+    );
+
+    // Scaled monochrome rasterization measurably thins strokes relative to 1.0x.
+    let mass = |scale: f32| -> u64 {
+        rune::text::icon_coverage_scaled(folder, 128, scale)
+            .into_iter()
+            .map(u64::from)
+            .sum()
+    };
+    let unscaled = mass(1.0);
+    let grid_64 = mass(stroke_scale(folder, 64.0, IconStrokeContext::Grid));
+    let grid_256 = mass(stroke_scale(folder, 256.0, IconStrokeContext::Grid));
+    assert!(
+        grid_256 < grid_64 && grid_64 < unscaled,
+        "expected grid_256 ({grid_256}) < grid_64 ({grid_64}) < unscaled ({unscaled})"
+    );
+
+    // Monochrome clip-path actually masks pixels outside the clip region (anomalyco/rune#2859).
+    let clipped = Icon {
+        name: "clip-test",
+        view: 16.0,
+        body: r##"<defs><clipPath id="left"><rect x="0" y="0" width="8" height="16"/></clipPath></defs><rect x="0" y="0" width="16" height="16" fill="currentColor" clip-path="url(#left)"/>"##,
+    };
+    let cov = rune::text::icon_coverage(&clipped, 32);
+    let mut left_sum = 0u64;
+    let mut right_sum = 0u64;
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let v = u64::from(cov[y * 32 + x]);
+            if x < 16 {
+                left_sum += v;
+            } else {
+                right_sum += v;
+            }
+        }
+    }
+    assert!(
+        left_sum > 0 && right_sum == 0,
+        "left={left_sum}, right={right_sum}"
+    );
+}

@@ -204,7 +204,9 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
                 content = content.child(folder_chevron(look, rcx));
             }
             if let Some(tip) = tooltip {
-                content = content.help(crate::tooltip::wrappable(&tip).into_owned());
+                content = content
+                    .help(crate::tooltip::wrappable(&tip).into_owned())
+                    .help_delay(crate::tooltip::ENTRY_DELAY_SECS);
             }
             if shown.is_some() {
                 let enter = if look.animations {
