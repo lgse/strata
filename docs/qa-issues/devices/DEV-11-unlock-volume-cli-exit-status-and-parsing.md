@@ -1,7 +1,7 @@
 ---
 id: DEV-11
 title: "`--unlock-volume` CLI usage error exit status (`2` vs `1`), `=` syntax, and duplicate-flag error diverge from `main`"
-status: open
+status: fixed
 severity: P3
 area: devices
 source_pass: pass1
@@ -57,3 +57,9 @@ consolidated_ids: []
 1. In `crates/strata-app/src/launch.rs:62-99`, also match `Some(opt) if opt.starts_with("--unlock-volume=")` and validate the suffix after `=` via `UnlockTarget::parse` (also forwarding the parsed target cleanly to the secondary/primary invocation).
 2. Separate `unlocks > 1` from `!paths.is_empty()` in the final match (either last-wins matching GLib, or a dedicated `"duplicate --unlock-volume option"` error).
 3. Align usage-error exit status (`ExitCode::FAILURE` / `1`) with `main` and `udiskie-unlock.md` (and update `crates/strata-app/src/launch/tests.rs` with cases for `--unlock-volume=/dev/sdb1`, repeated `--unlock-volume`, and exit code `1`).
+
+## Resolution
+
+- Accepted both `--unlock-volume VALUE` and `--unlock-volume=VALUE` (including empty `--unlock-volume=` validation and literal `-- --unlock-volume=...` handling) in `crates/strata-app/src/launch.rs` and `crates/strata-app/src/application.rs`.
+- Aligned repeated `--unlock-volume` flags with `main`'s GLib last-wins semantics in both CLI parsing and single-instance command-line dispatch, avoiding the inaccurate file-argument error when no file arguments are passed.
+- Changed `launch::run` CLI parse error exit status from `ExitCode::from(2)` to `ExitCode::FAILURE` (`1`) to match `main`, and added behavioral tests in `launch/tests.rs` and `application/tests.rs`.

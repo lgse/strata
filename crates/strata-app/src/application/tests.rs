@@ -20,7 +20,10 @@ use strata_platform::single_instance::{
     Activation, CommandLine, Event, Launch, Reveal, RevealMethod,
 };
 
-use super::{Asked, Opening, heard, openings, queue_first, queue_with, revealed, take, take_asked};
+use super::{
+    Asked, Opening, heard, openings, queue_first, queue_with, revealed, take, take_asked,
+    unlock_target,
+};
 use crate::{
     host::offscreen::Offscreen,
     launch::Initial,
@@ -47,7 +50,7 @@ type Case = (&'static [&'static [u8]], bool, Vec<Opening>);
 #[test]
 fn a_launch_asks_for_a_window_for_each_path_it_names() {
     let cwd = Path::new("/srv/launch");
-    let cases: [Case; 9] = [
+    let cases: [Case; 13] = [
         (&[], false, vec![Opening::Plain]),
         (&[], true, vec![Opening::Present]),
         (
@@ -77,12 +80,46 @@ fn a_launch_asks_for_a_window_for_each_path_it_names() {
             )],
         ),
         (
+            &[b"--unlock-volume=/dev/sdb1"],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("device operand"),
+            )],
+        ),
+        (
+            &[
+                b"--unlock-volume",
+                b"/dev/sda1",
+                b"--unlock-volume=/dev/sdb1",
+            ],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("last device operand"),
+            )],
+        ),
+        (
+            &[
+                b"--unlock-volume=/dev/sda1",
+                b"--unlock-volume",
+                b"/dev/sdb1",
+            ],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("last device operand"),
+            )],
+        ),
+        (
             &[b"--", b"--unlock-volume", b"/dev/sdb1"],
             true,
             vec![
                 argument("/srv/launch/--unlock-volume"),
                 argument("/dev/sdb1"),
             ],
+        ),
+        (
+            &[b"--", b"--unlock-volume=/dev/sdb1"],
+            true,
+            vec![argument("/srv/launch/--unlock-volume=/dev/sdb1")],
         ),
     ];
     for (arguments, handed_over, expected) in cases {
@@ -92,6 +129,24 @@ fn a_launch_asks_for_a_window_for_each_path_it_names() {
 
         assert_eq!(asked, expected, "{arguments:?}");
     }
+}
+
+#[test]
+fn a_later_non_utf8_inline_unlock_volume_overrides_an_earlier_valid_target() {
+    let inline = argv(&[
+        b"--unlock-volume",
+        b"/dev/sda1",
+        b"--unlock-volume=/dev/sdb\xff",
+    ]);
+    let separated = argv(&[
+        b"--unlock-volume",
+        b"/dev/sda1",
+        b"--unlock-volume",
+        b"/dev/sdb\xff",
+    ]);
+
+    assert_eq!(unlock_target(&inline), None);
+    assert_eq!(unlock_target(&separated), None);
 }
 
 #[test]

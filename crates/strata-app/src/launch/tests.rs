@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::ExitCode};
 
 use strata_core::model::Location;
 use strata_fs::adapters::RevealRequest;
 use strata_platform::single_instance::{Activation, Event, Reveal, RevealMethod};
 
 use super::{
-    Command, gvfs, is_browser_worker, is_preview_helper, parse, setup, take_initial_asked,
+    Command, gvfs, is_browser_worker, is_preview_helper, parse, run, setup, take_initial_asked,
 };
 use crate::application::{self, Asked, Opening};
 
@@ -54,8 +54,13 @@ fn arguments_name_paths_the_portal_or_ask_for_help() {
             Err("--gapplication-service takes no directory".to_owned()),
         ),
         (&["--unlock-volume", "/dev/sdb1"], Ok(Command::Unlock)),
+        (&["--unlock-volume=/dev/sdb1"], Ok(Command::Unlock)),
         (
             &["--unlock-volume", "01234567-89ab-cdef-0123-456789abcdef"],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume=01234567-89ab-cdef-0123-456789abcdef"],
             Ok(Command::Unlock),
         ),
         (
@@ -63,14 +68,81 @@ fn arguments_name_paths_the_portal_or_ask_for_help() {
             Err("invalid --unlock-volume operand".to_owned()),
         ),
         (
+            &["--unlock-volume="],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
             &["--unlock-volume", "sdb1"],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume=sdb1"],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume-extra=/dev/sdb1"],
+            Err("unknown option --unlock-volume-extra=/dev/sdb1".to_owned()),
+        ),
+        (
+            &[
+                "--unlock-volume",
+                "/dev/sda1",
+                "--unlock-volume",
+                "/dev/sdb1",
+            ],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume=/dev/sda1", "--unlock-volume=/dev/sdb1"],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume", "/dev/sda1", "--unlock-volume=/dev/sdb1"],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume", "sdb1", "--unlock-volume", "/dev/sdb1"],
+            Ok(Command::Unlock),
+        ),
+        (
+            &["--unlock-volume", "/dev/sda1", "--unlock-volume", "sdb1"],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "/dev/sda1", "--unlock-volume="],
+            Err("invalid --unlock-volume operand".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "/dev/sda1", "--unlock-volume"],
             Err("invalid --unlock-volume operand".to_owned()),
         ),
         (
             &["--unlock-volume", "/dev/sdb1", "/srv/files"],
             Err("cannot combine --unlock-volume with file arguments".to_owned()),
         ),
+        (
+            &["--unlock-volume=/dev/sdb1", "/srv/files"],
+            Err("cannot combine --unlock-volume with file arguments".to_owned()),
+        ),
+        (
+            &[
+                "--unlock-volume",
+                "/dev/sda1",
+                "--unlock-volume",
+                "/dev/sdb1",
+                "/srv/files",
+            ],
+            Err("cannot combine --unlock-volume with file arguments".to_owned()),
+        ),
+        (
+            &["--unlock-volume", "/dev/sdb1", "--gapplication-service"],
+            Err("cannot combine --unlock-volume with --gapplication-service".to_owned()),
+        ),
         (&["--", "--unlock-volume"], open(&["--unlock-volume"])),
+        (
+            &["--", "--unlock-volume=foo"],
+            open(&["--unlock-volume=foo"]),
+        ),
         (
             &["/srv/files", "--", "-x", "--"],
             open(&["/srv/files", "-x", "--"]),
@@ -81,10 +153,60 @@ fn arguments_name_paths_the_portal_or_ask_for_help() {
 }
 
 #[test]
+fn cli_usage_errors_exit_with_failure_status_matching_main() {
+    let expected_failure = format!("{:?}", ExitCode::FAILURE);
+    let legacy_exit_two = format!("{:?}", ExitCode::from(2));
+    assert_ne!(expected_failure, legacy_exit_two);
+
+    for list in [
+        &["strata", "--unlock-volume", "not-a-device"][..],
+        &["strata", "--unlock-volume="],
+        &["strata", "--unlock-volume=/dev/sdb1", "/srv/files"],
+        &["strata", "--unknown-option"],
+    ] {
+        let actual = format!("{:?}", run(arguments(list)));
+        assert_eq!(actual, expected_failure, "{list:?}");
+    }
+}
+
+#[test]
 fn an_argument_that_is_not_utf8_is_a_path() {
     let name = OsString::from_vec(b"-caf\xe9".to_vec());
 
     assert_eq!(parse([name.clone()]), Ok(Command::Open(vec![name])));
+}
+
+#[test]
+fn non_utf8_inline_unlock_volume_operand_matches_space_separated_form() {
+    let inline_non_utf8 = OsString::from_vec(b"--unlock-volume=/dev/sdb\xff".to_vec());
+    let operand_non_utf8 = OsString::from_vec(b"/dev/sdb\xff".to_vec());
+    let expected_err = Err("invalid --unlock-volume operand".to_owned());
+
+    assert_eq!(parse([inline_non_utf8.clone()]), expected_err);
+    assert_eq!(
+        parse([OsString::from("--unlock-volume"), operand_non_utf8]),
+        expected_err
+    );
+    assert_eq!(
+        parse([
+            inline_non_utf8.clone(),
+            OsString::from("--unlock-volume"),
+            OsString::from("/dev/sdb1"),
+        ]),
+        Ok(Command::Unlock)
+    );
+    assert_eq!(
+        parse([
+            OsString::from("--unlock-volume"),
+            OsString::from("/dev/sda1"),
+            inline_non_utf8.clone(),
+        ]),
+        expected_err
+    );
+    assert_eq!(
+        parse([OsString::from("--"), inline_non_utf8.clone()]),
+        Ok(Command::Open(vec![inline_non_utf8]))
+    );
 }
 
 #[test]
