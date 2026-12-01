@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Warten Sie, bis die Formatierung abgeschlossen ist, bevor Sie dieses Fenster schließen. Ziehen Sie das Laufwerk nicht ab.",
   "unknown device": "unbekanntes Gerät",
   "unknown size": "unbekannte Größe",
-  "Discard": "Verwerfen"
+  "Discard": "Verwerfen",
+  "Sorted ascending": "Aufsteigend sortiert",
+  "Sorted descending": "Absteigend sortiert"
 }

@@ -301,6 +301,7 @@ fn warning_el(look: &Look, key: String, message: &str) -> El {
         .size(size, size)
         .focusable(true)
         .label(message.to_owned())
+        .help(message.to_owned())
         .center()
         .child(
             icon(look.icon(IconName::Warning), size)

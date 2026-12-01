@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Espera a que termine el formateo antes de cerrar esta ventana. No desconectes la unidad.",
   "unknown device": "dispositivo desconocido",
   "unknown size": "tamaño desconocido",
-  "Discard": "Descartar"
+  "Discard": "Descartar",
+  "Sorted ascending": "Ordenado de forma ascendente",
+  "Sorted descending": "Ordenado de forma descendente"
 }

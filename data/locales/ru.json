@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "Дождитесь завершения форматирования перед закрытием окна. Не отключайте диск.",
   "unknown device": "неизвестное устройство",
   "unknown size": "размер неизвестен",
-  "Discard": "Отбросить"
+  "Discard": "Отбросить",
+  "Sorted ascending": "Отсортировано по возрастанию",
+  "Sorted descending": "Отсортировано по убыванию"
 }

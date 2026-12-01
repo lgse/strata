@@ -35,7 +35,7 @@ use crate::contract::{EntrySource, Rect};
 use crate::scroll::{BarLook, Target, WheelHandoff, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
-/// The words of the columns menu and its button, which the host translates; the defaults are English.
+/// The words of the columns menu, its button, and sort-direction descriptions, which the host translates; the defaults are English.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ListTableLabels {
@@ -47,6 +47,10 @@ pub struct ListTableLabels {
     pub fixed: Option<String>,
     /// The item that restores the default columns ("Reset to default columns").
     pub reset: String,
+    /// Accessible description for a column header sorted ascending ("Sorted ascending").
+    pub sorted_ascending: String,
+    /// Accessible description for a column header sorted descending ("Sorted descending").
+    pub sorted_descending: String,
 }
 
 impl Default for ListTableLabels {
@@ -56,6 +60,8 @@ impl Default for ListTableLabels {
             heading: "COLUMNS".into(),
             fixed: None,
             reset: "Reset to default columns".into(),
+            sorted_ascending: "Sorted ascending".into(),
+            sorted_descending: "Sorted descending".into(),
         }
     }
 }

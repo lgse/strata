@@ -1605,5 +1605,7 @@
   "Wait until formatting finishes before closing this window. Do not unplug the drive.": "格式化完成前，请勿关闭此窗口，也不要拔出驱动器。",
   "unknown device": "未知设备",
   "unknown size": "未知大小",
-  "Discard": "丢弃"
+  "Discard": "丢弃",
+  "Sorted ascending": "按升序排序",
+  "Sorted descending": "按降序排序"
 }

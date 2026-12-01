@@ -1006,3 +1006,130 @@ fn columns_button_and_menus_accessibility_and_idle_status() {
         Some((Role::Menu, Some("Spalten".to_owned()), None))
     );
 }
+
+#[test]
+fn sorted_column_header_exposes_accesskit_sort_direction_and_localized_description() {
+    use rune::accesskit::{Role, SortDirection};
+
+    fn view_with_sort(s: &Host, _: &mut Cx<Host>) -> El {
+        let mut layer = Vec::new();
+        let labels = ListTableLabels {
+            sorted_ascending: "Aufsteigend sortiert".to_owned(),
+            sorted_descending: "Absteigend sortiert".to_owned(),
+            ..ListTableLabels::default()
+        };
+        let t = table(0).labels(labels).on_sort(|s: &mut Host, intent, _| {
+            s.sort = Some(SortShown {
+                column: intent.column.clone(),
+                dir: intent.dir,
+            });
+            s.sorts.push(intent);
+        });
+        let page = col().size(W, H).child(t.build(s, base(0), &mut layer));
+        rune_kit::root(page, layer)
+    }
+
+    let heading_a11y = |rt: &Runtime<Host>, id: &str| {
+        rt.accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.author_id() == Some(id))
+            .map(|(_, n)| {
+                (
+                    n.role(),
+                    n.label().map(str::to_owned),
+                    n.description().map(str::to_owned),
+                    n.sort_direction(),
+                )
+            })
+    };
+
+    let click_heading = |rt: &mut Runtime<Host>, id: &str| {
+        let r = rect(rt, id);
+        let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+
+    let mut rt = Runtime::new(
+        Host::new(1, Look::fallback(false)),
+        view_with_sort,
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    settle(&mut rt);
+
+    // Initial state: Name sorted ascending; other headers expose no sort direction or description.
+    assert_eq!(
+        heading_a11y(&rt, "head-name"),
+        Some((
+            Role::Button,
+            Some("Name".to_owned()),
+            Some("Aufsteigend sortiert".to_owned()),
+            Some(SortDirection::Ascending),
+        ))
+    );
+    assert_eq!(
+        heading_a11y(&rt, "head-size"),
+        Some((Role::Button, Some("Size".to_owned()), None, None))
+    );
+    assert_eq!(
+        heading_a11y(&rt, "head-mode"),
+        Some((Role::Button, Some("Mode".to_owned()), None, None))
+    );
+
+    // Labelled column header buttons must not show hover tooltips.
+    let head = rect(&rt, "head-name");
+    rt.pointer_move(head[0] + head[2] * 0.5, head[1] + head[3] * 0.5);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    // Clicking the active column flips sort direction to descending.
+    click_heading(&mut rt, "head-name");
+    assert_eq!(
+        heading_a11y(&rt, "head-name"),
+        Some((
+            Role::Button,
+            Some("Name".to_owned()),
+            Some("Absteigend sortiert".to_owned()),
+            Some(SortDirection::Descending),
+        ))
+    );
+    assert_eq!(
+        heading_a11y(&rt, "head-size"),
+        Some((Role::Button, Some("Size".to_owned()), None, None))
+    );
+
+    // Clicking another sortable column moves both sort_direction and description to it.
+    click_heading(&mut rt, "head-size");
+    assert_eq!(
+        heading_a11y(&rt, "head-name"),
+        Some((Role::Button, Some("Name".to_owned()), None, None))
+    );
+    assert_eq!(
+        heading_a11y(&rt, "head-size"),
+        Some((
+            Role::Button,
+            Some("Size".to_owned()),
+            Some("Aufsteigend sortiert".to_owned()),
+            Some(SortDirection::Ascending),
+        ))
+    );
+
+    // Clearing the sort removes both sort_direction and description from every header.
+    rt.update(|s, _| s.sort = None);
+    settle(&mut rt);
+    assert_eq!(
+        heading_a11y(&rt, "head-name"),
+        Some((Role::Button, Some("Name".to_owned()), None, None))
+    );
+    assert_eq!(
+        heading_a11y(&rt, "head-size"),
+        Some((Role::Button, Some("Size".to_owned()), None, None))
+    );
+}

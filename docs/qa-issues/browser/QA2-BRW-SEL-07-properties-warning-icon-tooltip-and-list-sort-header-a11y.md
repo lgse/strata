@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-07
 title: "Properties incomplete-size warning icon lacks a hover tooltip, and List column sort headers omit sort direction on Linux AT-SPI2"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass2
@@ -73,3 +73,9 @@ Two minor UX/accessibility gaps appear in Properties and List view:
 1. In `crates/strata-app/src/properties/view.rs:271-284`, add `.help(message.to_owned())` to `warning_el` (this is an icon-only indicator without visible text, so a hover tooltip aligns with Strata's tooltip rules).
 2. In `crates/strata-components/src/list_table/header.rs:120-125`, in addition to `.sorted(...)`, expose a localized `.description(...)` (e.g., `"Sorted ascending"` / `"Sorted descending"`) when `sorted.is_some()` so Linux AT-SPI2 / Orca users immediately hear which column is sorted and in which direction (and consider filing an upstream `accesskit`/`rune` follow-up to map `sort_direction()` in `accesskit_atspi_common`).
 3. Add unit tests in `crates/strata-app/src/properties/tests.rs` (hovering `warning_el` shows tooltip) and `crates/strata-components/src/list_table/tests/` (sorted column header exposes accessible sort direction).
+
+## Resolution
+
+- Added `.help(message.to_owned())` to `warning_el` in `crates/strata-app/src/properties/view.rs` so hovering the incomplete-size warning icon in both Single and Selection Properties dialogs displays the warning explanation tooltip while preserving `role="image"`, `name=message`, and `description=None`.
+- Added `sorted_ascending` and `sorted_descending` fields to `ListTableLabels` in `crates/strata-components/src/list_table/mod.rs`, wired localized `"Sorted ascending"` / `"Sorted descending"` strings from `crates/strata-app/src/list/columns.rs` across all 13 `data/locales/*.json` catalogs, and exposed them as `.description(...)` alongside `.sorted(...)` on the actively sorted column header button in `crates/strata-components/src/list_table/header.rs` (leaving unsorted headers with `description: None` and adding no hover tooltips).
+- Added behavioral tests in `crates/strata-app/src/properties/tests.rs`, `crates/strata-components/src/list_table/tests/runtime.rs`, and `crates/strata-app/src/list/tests.rs`.
