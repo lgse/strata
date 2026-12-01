@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-20
 title: "Ctrl+Z / Ctrl+Shift+Z blocked in 10xer-mode file chooser"
-status: open
+status: wontfix
 severity: P3
 area: operations
 source_pass: pass1
@@ -48,3 +48,12 @@ consolidated_ids: []
 - Remove `UNDO` and `REDO` from `NOT_IN_CHOOSER` in `crates/strata-app/src/chooser/keys.rs:35-36` (allowing Undo/Redo in file choosers after Rename, New Folder, or Trash, or at minimum permitting them in 10xer mode to match `main` while confirming policy for default-mode choosers per `qa/sweeps/operations.md:392`).
 - Note that when focus is in the chooser's `Name` text input, standard text-input undo must continue to take precedence over filesystem undo.
 - Add a chooser unit test in `crates/strata-app/src/chooser/tests.rs` verifying `UNDO` / `REDO` works after renaming or creating a folder inside a 10xer-mode chooser.
+
+## Resolution
+
+- Closed as `wontfix` (not a parity bug): `upstream/main` intentionally keeps window-wide `UNDO` / `REDO` stages out of file choosers in both default mode and 10xer mode (`lgse/strata#1311`).
+- Ground truth on `upstream/main`:
+  - `src/ui/chooser/shortcuts.rs:18-75` (`PRESSED_STAGES` and `NAVIGATION_STAGES`) has no undo or redo stage; remaining `Ctrl` shortcuts fall through `control_keeps_key` (`src/ui/chooser/shortcuts/commands.rs:263-273`) to GTK widgets rather than filesystem undo/redo.
+  - `src/ui/window/keyboard.rs:387-409` (`Dispatcher::handle_chooser_key`) only invokes `rename_tab`, `input_owner` (in 10xer mode), and `tenxer_keys`; it never reaches `Dispatcher::text_input` (`src/ui/window/keyboard/commands.rs:179-184`), where `UNDO` and `REDO` live, and `tenxer_keys` does not handle `UNDO` or `REDO`.
+  - `src/ui/shortcut_reference.rs:1150-1190` (`chooser_files`) intentionally omits `UNDO` and `REDO` from the chooser's F1 shortcut reference in 10xer mode (mirrored by `crates/strata-app/src/shortcuts/tenxer.rs:575-615`).
+- `strata-next` matches `upstream/main` intentionally: commit `48d8a3d13` (*"fix(chooser): hold a 10xer chooser's keys to gtk's chooser handling"*) aligned chooser stage filtering (`crates/strata-app/src/chooser/keys.rs:30-82`) to `Dispatcher::handle_chooser_key` and pinned it in `crates/strata-app/src/qa/tests/floating/tenxer.rs:126-148` (`the_window_s_commands_leave_a_tenxer_chooser_open`).
