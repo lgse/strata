@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use rune::{Key, Mods, WheelEvent};
 use strata_core::util::{DateDisplay, DateFormat, modified_date_for_seconds, set_date_format};
 
 use super::LIST;
@@ -8,7 +9,7 @@ use crate::{
     shell,
     test_support::{
         PATIENCE,
-        view::{Shape, hosted_with, open},
+        view::{Shape, hosted_with, idle, open, press},
     },
 };
 
@@ -42,12 +43,31 @@ fn hover_rect(host: &mut Offscreen, rect: [f32; 4]) -> Option<String> {
     hover_rect_with_box(host, rect).map(|(text, _)| text)
 }
 
+fn wait_stationary(host: &mut Offscreen) {
+    let wait = host.runtime_ref().help_delay.max(0.6) + 0.15;
+    let _ = host.step_virtual(1.0 / 60.0);
+    let _ = host.step_virtual(wait);
+}
+
 fn find_rect(host: &Offscreen, pred: impl Fn(&rune::ElementInfo) -> bool) -> [f32; 4] {
     host.elements()
         .into_iter()
         .find(pred)
         .expect("mounted element")
         .rect
+}
+
+fn has_modified_for_mode(host: &Offscreen, mode: &str) -> bool {
+    let listing = match mode {
+        "columns" => host.app().columns.listing(0),
+        "icons" => host.app().icons.single.pane.listing(),
+        "list" => host.app().list.single.pane.listing(),
+        _ => None,
+    };
+    listing
+        .and_then(|col| col.row_at(0))
+        .and_then(|row| row.facts().modified)
+        .is_some()
 }
 
 fn set_live_date_format(host: &mut Offscreen, format: DateFormat) {
@@ -70,18 +90,13 @@ fn columns_rows_show_name_and_modified_date_tooltip_and_update_on_date_format_ch
             std::fs::write(folder.path().join("alpha.txt"), "hello\n").expect("write");
             open(&mut host, COLUMNS, folder.path());
             assert!(host.run_until(PATIENCE, |h| {
-                h.elements().iter().any(|e| {
-                    e.help
-                        .as_deref()
-                        .is_some_and(|tip| tip.starts_with("alpha.txt\n"))
-                })
+                has_modified_for_mode(h, "columns")
+                    && h.elements()
+                        .iter()
+                        .any(|e| e.label.as_deref() == Some("alpha.txt"))
             }));
 
-            let row_rect = find_rect(&host, |e| {
-                e.help
-                    .as_deref()
-                    .is_some_and(|tip| tip.starts_with("alpha.txt\n"))
-            });
+            let row_rect = find_rect(&host, |e| e.label.as_deref() == Some("alpha.txt"));
             let iso_tip = hover_rect(&mut host, row_rect).expect("iso tooltip");
             let mtime = host
                 .app()
@@ -121,18 +136,14 @@ fn icons_tiles_show_name_and_modified_date_tooltip_and_update_on_date_format_cha
             std::fs::write(folder.path().join("beta.txt"), "hello\n").expect("write");
             open(&mut host, ICONS, folder.path());
             assert!(host.run_until(PATIENCE, |h| {
-                h.elements().iter().any(|e| {
-                    e.help
-                        .as_deref()
-                        .is_some_and(|tip| tip.starts_with("beta.txt\n"))
-                })
+                has_modified_for_mode(h, "icons")
+                    && h.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("icon") && e.path.contains("/row-"))
             }));
 
             let icon_rect = find_rect(&host, |e| {
-                e.key.as_deref() == Some("icon")
-                    && e.help
-                        .as_deref()
-                        .is_some_and(|tip| tip.starts_with("beta.txt\n"))
+                e.key.as_deref() == Some("icon") && e.path.contains("/row-")
             });
             let iso_tip = hover_rect(&mut host, icon_rect).expect("iso tooltip");
             let mtime = host
@@ -219,12 +230,10 @@ fn list_rows_include_date_when_modified_column_is_hidden() {
             std::fs::write(folder.path().join("a.txt"), "short\n").expect("write");
             open(&mut host, LIST, folder.path());
             assert!(host.run_until(PATIENCE, |h| {
-                h.elements().iter().any(|e| {
-                    e.key.as_deref() == Some("cell-name")
-                        && e.help
-                            .as_deref()
-                            .is_some_and(|tip| tip.starts_with("a.txt\n"))
-                })
+                has_modified_for_mode(h, "list")
+                    && h.elements().iter().any(|e| {
+                        e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some("a.txt")
+                    })
             }));
 
             let short_cell = find_rect(&host, |e| {
@@ -298,19 +307,25 @@ fn assert_long_unbroken_tooltip_wraps_and_clamps(
             }
 
             assert!(host.run_until(PATIENCE, |h| {
-                h.elements().iter().any(|e| {
-                    e.help
-                        .as_deref()
-                        .is_some_and(|tip| tip.replace('\u{200B}', "").starts_with(UNBROKEN_240))
-                })
+                has_modified_for_mode(h, mode)
+                    && h.elements().iter().any(|e| match target_key {
+                        Some("icon") => {
+                            e.key.as_deref() == Some("icon") && e.path.contains("/row-")
+                        }
+                        Some(k) => {
+                            e.key.as_deref() == Some(k) && e.label.as_deref() == Some(UNBROKEN_240)
+                        }
+                        None => e.label.as_deref() == Some(UNBROKEN_240),
+                    })
             }));
 
             let find_target = |h: &Offscreen| {
-                find_rect(h, |e| {
-                    target_key.is_none_or(|k| e.key.as_deref() == Some(k))
-                        && e.help.as_deref().is_some_and(|tip| {
-                            tip.replace('\u{200B}', "").starts_with(UNBROKEN_240)
-                        })
+                find_rect(h, |e| match target_key {
+                    Some("icon") => e.key.as_deref() == Some("icon") && e.path.contains("/row-"),
+                    Some(k) => {
+                        e.key.as_deref() == Some(k) && e.label.as_deref() == Some(UNBROKEN_240)
+                    }
+                    None => e.label.as_deref() == Some(UNBROKEN_240),
                 })
             };
 
@@ -386,5 +401,411 @@ fn columns_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport() {
         COLUMNS,
         None,
         "columns_long_unbroken_filename_tooltip_wraps_and_clamps_to_viewport",
+    );
+}
+
+fn find_visible_entry_rect(host: &Offscreen, mode: &str, name: &str) -> [f32; 4] {
+    match mode {
+        "icons" => {
+            let row_path = host
+                .elements()
+                .into_iter()
+                .find(|e| e.label.as_deref() == Some(name))
+                .expect("mounted tile row")
+                .path;
+            let prefix = format!("{row_path}/");
+            find_rect(host, |e| {
+                e.key.as_deref() == Some("icon") && e.path.starts_with(&prefix)
+            })
+        }
+        "list" => find_rect(host, |e| {
+            e.key.as_deref() == Some("cell-name") && e.label.as_deref() == Some(name)
+        }),
+        _ => find_rect(host, |e| e.label.as_deref() == Some(name)),
+    }
+}
+
+fn first_visible_in_viewport(host: &Offscreen, mode: &str) -> [f32; 4] {
+    let predicate = |e: &rune::ElementInfo| match mode {
+        "icons" => e.key.as_deref() == Some("icon") && e.path.contains("/row-"),
+        "list" => e.key.as_deref() == Some("cell-name"),
+        _ => false,
+    };
+    host.elements()
+        .into_iter()
+        .find(|e| predicate(e) && e.visible[2] > 10.0 && e.visible[3] > 10.0)
+        .expect("visible entry in viewport")
+        .visible
+}
+
+fn has_visible_modified_for_mode(host: &Offscreen, mode: &str) -> bool {
+    let pane = match mode {
+        "icons" => &host.app().icons.single.pane,
+        "list" => &host.app().list.single.pane,
+        _ => return false,
+    };
+    let Some(listing) = pane.listing() else {
+        return false;
+    };
+    let vis = pane.collection().visible_range();
+    !vis.is_empty()
+        && vis.clone().all(|i| {
+            listing
+                .row_at(i)
+                .and_then(|row| row.facts().modified)
+                .is_some()
+        })
+}
+
+fn rect_contains(rect: [f32; 4], x: f32, y: f32) -> bool {
+    rect[2] > 0.0
+        && rect[3] > 0.0
+        && x >= rect[0]
+        && x <= rect[0] + rect[2]
+        && y >= rect[1]
+        && y <= rect[1] + rect[3]
+}
+
+fn entry_at_point(host: &Offscreen, mode: &str, x: f32, y: f32) -> Option<String> {
+    host.elements()
+        .into_iter()
+        .find(|e| {
+            let matches_kind = match mode {
+                "list" => e.key.as_deref() == Some("cell-name"),
+                _ => e.key.as_deref().is_some_and(|k| k.starts_with("row-")),
+            };
+            matches_kind && rect_contains(e.visible, x, y)
+        })
+        .and_then(|e| e.label)
+}
+
+fn click_rect(host: &mut Offscreen, rect: [f32; 4]) {
+    let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+    let rt = host.runtime();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    idle(host);
+}
+
+#[test]
+fn columns_keyboard_left_with_stationary_pointer_suppresses_tooltips_until_pointer_moves() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "date_format = \"iso\"\n".to_owned(),
+        "columns_keyboard_left_with_stationary_pointer_suppresses_tooltips_until_pointer_moves",
+        |mut host| {
+            let root = tempfile::tempdir().expect("tempdir");
+            let l1 = root.path().join("level-1");
+            let l2 = l1.join("level-2");
+            let l3 = l2.join("level-3");
+            let l4 = l3.join("level-4");
+            std::fs::create_dir_all(&l4).expect("nested dirs");
+            std::fs::write(l4.join("leaf.txt"), "leaf\n").expect("write leaf");
+            for (dir, label) in [
+                (root.path(), "root-pad.txt"),
+                (l1.as_path(), "l1-pad.txt"),
+                (l2.as_path(), "l2-pad.txt"),
+                (l3.as_path(), "l3-pad.txt"),
+            ] {
+                std::fs::write(dir.join(label), "pad\n").expect("write pad");
+            }
+
+            open(&mut host, COLUMNS, root.path());
+            let rt = host.runtime();
+            rt.set_viewport((760.0, 500.0), 1.0);
+            idle(&mut host);
+
+            // Drill down 4 levels via keyboard so 5 columns are open and strip overflows.
+            for expected_cols in 2..=5 {
+                press(&mut host, Key::Right, Mods::default());
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app().columns.open_count() >= expected_cols
+                        && h.app()
+                            .columns
+                            .listing(expected_cols - 1)
+                            .and_then(|c| c.row_at(0))
+                            .and_then(|r| r.facts().modified)
+                            .is_some()
+                }));
+                idle(&mut host);
+            }
+
+            // Hover a visible row in the strip and verify its tooltip opens normally.
+            let target_rect = find_rect(&host, |e| {
+                e.key.as_deref().is_some_and(|k| k.starts_with("row-"))
+                    && e.label.as_deref() == Some("leaf.txt")
+                    && e.visible[2] > 0.0
+                    && e.visible[3] > 0.0
+            });
+            let (px, py) = (
+                target_rect[0] + target_rect[2] * 0.5,
+                target_rect[1] + target_rect[3] * 0.5,
+            );
+            let shown = hover_rect(&mut host, target_rect).expect("initial columns tooltip");
+            assert!(shown.starts_with("leaf.txt\n"), "got {shown:?}");
+
+            // Press Left 3 times without moving the pointer; strip glides beneath stationary cursor.
+            for _ in 0..3 {
+                press(&mut host, Key::Left, Mods::default());
+            }
+            wait_stationary(&mut host);
+            let under_after = entry_at_point(&host, "columns", px, py);
+            assert!(
+                under_after.is_some() && under_after.as_deref() != Some("leaf.txt"),
+                "expected a different column row under stationary pointer ({px}, {py}), got {under_after:?}"
+            );
+            assert_eq!(
+                host.runtime_ref().help_tooltip(),
+                None,
+                "stationary pointer must not trigger tooltip after Columns Left navigation"
+            );
+
+            // Accessible name stays intact while hover tooltips are suppressed.
+            let tree = host.runtime_ref().accessibility_tree();
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some("level-2")),
+                "a11y row label must remain intact while hover tooltips are suppressed"
+            );
+
+            // Recovery: moving the pointer onto a visible entry restores its tooltip.
+            let recovery_rect = host
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.key.as_deref().is_some_and(|k| k.starts_with("row-"))
+                        && e.label.as_deref() == Some("level-2")
+                        && e.visible[2] > 0.0
+                        && e.visible[3] > 0.0
+                })
+                .expect("mounted visible level-2 row")
+                .visible;
+            let recovered =
+                hover_rect(&mut host, recovery_rect).expect("tooltip recovers on pointer move");
+            assert!(recovered.starts_with("level-2\n"), "got {recovered:?}");
+        },
+    );
+}
+
+fn assert_dir_entry_suppresses_tooltips(
+    mode: &'static str,
+    shape: Shape,
+    extra: &'static str,
+    test_name: &str,
+) {
+    hosted_with(
+        MODULE,
+        mode,
+        format!("date_format = \"iso\"\n{extra}"),
+        test_name,
+        |mut host| {
+            let root = tempfile::tempdir().expect("tempdir");
+            let sub = root.path().join("alpha-dir");
+            std::fs::create_dir(&sub).expect("mkdir");
+            std::fs::write(sub.join("inside.txt"), "inside\n").expect("write inside");
+            std::fs::write(root.path().join("readme.txt"), "root\n").expect("write readme");
+
+            open(&mut host, shape, root.path());
+            assert!(host.run_until(PATIENCE, |h| has_modified_for_mode(h, mode)));
+
+            let dir_rect = find_visible_entry_rect(&host, mode, "alpha-dir");
+            let (px, py) = (
+                dir_rect[0] + dir_rect[2] * 0.5,
+                dir_rect[1] + dir_rect[3] * 0.5,
+            );
+            let initial = hover_rect(&mut host, dir_rect).expect("initial folder tooltip");
+            assert!(initial.starts_with("alpha-dir\n"), "got {initial:?}");
+
+            // Select alpha-dir while leaving the pointer stationary over the first entry slot.
+            click_rect(&mut host, dir_rect);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                has_modified_for_mode(h, mode)
+                    && h.elements()
+                        .iter()
+                        .any(|e| e.label.as_deref() == Some("inside.txt"))
+            }));
+            wait_stationary(&mut host);
+            assert_eq!(
+                entry_at_point(&host, mode, px, py).as_deref(),
+                Some("inside.txt"),
+                "{mode}: inside.txt should sit directly under stationary pointer"
+            );
+            assert_eq!(
+                host.runtime_ref().help_tooltip(),
+                None,
+                "{mode}: Return directory entry must not pop tooltip under stationary pointer"
+            );
+
+            // Leave directory via Alt+Up without moving pointer.
+            press(
+                &mut host,
+                Key::Up,
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                has_modified_for_mode(h, mode)
+                    && h.elements()
+                        .iter()
+                        .any(|e| e.label.as_deref() == Some("alpha-dir"))
+            }));
+            wait_stationary(&mut host);
+            assert_eq!(
+                entry_at_point(&host, mode, px, py).as_deref(),
+                Some("alpha-dir"),
+                "{mode}: alpha-dir should sit directly under stationary pointer after Alt+Up"
+            );
+            assert_eq!(
+                host.runtime_ref().help_tooltip(),
+                None,
+                "{mode}: Alt+Up parent navigation must not pop tooltip under stationary pointer"
+            );
+
+            // Recovery: moving the pointer onto an entry shows its tooltip again.
+            let recovered_rect = find_visible_entry_rect(&host, mode, "alpha-dir");
+            let recovered =
+                hover_rect(&mut host, recovered_rect).expect("tooltip recovers after dir nav");
+            assert!(recovered.starts_with("alpha-dir\n"), "got {recovered:?}");
+        },
+    );
+}
+
+#[test]
+fn icons_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves() {
+    assert_dir_entry_suppresses_tooltips(
+        "icons",
+        ICONS,
+        "",
+        "icons_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves",
+    );
+}
+
+#[test]
+fn list_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves() {
+    assert_dir_entry_suppresses_tooltips(
+        "list",
+        LIST,
+        "list_hidden_columns = [\"modified\"]\n",
+        "list_directory_entry_and_parent_nav_suppress_tooltips_until_pointer_moves",
+    );
+}
+
+fn assert_scroll_suppresses_tooltips(
+    mode: &'static str,
+    shape: Shape,
+    extra: &'static str,
+    test_name: &str,
+) {
+    hosted_with(
+        MODULE,
+        mode,
+        format!("date_format = \"iso\"\n{extra}"),
+        test_name,
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            for i in 0..70 {
+                std::fs::write(folder.path().join(format!("item-{i:02}.txt")), "x\n")
+                    .expect("write item");
+            }
+            open(&mut host, shape, folder.path());
+            assert!(host.run_until(PATIENCE, |h| has_modified_for_mode(h, mode)));
+
+            let top_rect = find_visible_entry_rect(&host, mode, "item-02.txt");
+            // Stay near the leading edge so opening the preview drawer on click keeps the
+            // stationary pointer over the Name column rather than over the drawer.
+            let (top_x, top_y) = (
+                top_rect[0] + (top_rect[2] * 0.5).min(60.0),
+                top_rect[1] + top_rect[3] * 0.35,
+            );
+            let rt = host.runtime();
+            rt.pointer_move(top_x, top_y);
+            rt.frame(1.0 / 60.0);
+            let delay = rt.help_delay;
+            rt.frame(delay + 0.1);
+            let initial = rt
+                .help_tooltip()
+                .map(|(text, _)| text.to_owned())
+                .expect("initial top tooltip");
+            assert!(initial.starts_with("item-02.txt\n"), "got {initial:?}");
+
+            // Focus the collection and press End without moving the pointer.
+            let rt = host.runtime();
+            rt.pointer_down(top_x, top_y);
+            rt.pointer_up(top_x, top_y);
+            idle(&mut host);
+            press(&mut host, Key::End, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| has_visible_modified_for_mode(h, mode)));
+            wait_stationary(&mut host);
+            let under_after_end = entry_at_point(&host, mode, top_x, top_y);
+            assert!(
+                under_after_end.is_some() && under_after_end.as_deref() != Some("item-02.txt"),
+                "{mode}: a different scrolled entry must sit under stationary pointer, got {under_after_end:?}"
+            );
+            assert_eq!(
+                host.runtime_ref().help_tooltip(),
+                None,
+                "{mode}: End keyboard scroll must not pop tooltip under stationary pointer"
+            );
+
+            // Recovery after End: move pointer onto a currently visible entry.
+            let bottom_rect = first_visible_in_viewport(&host, mode);
+            let recovered =
+                hover_rect(&mut host, bottom_rect).expect("tooltip recovers after End scroll");
+            assert!(recovered.contains('\n'), "got {recovered:?}");
+
+            // Wheel scroll upward without moving the pointer.
+            let (px, py) = (
+                bottom_rect[0] + bottom_rect[2] * 0.5,
+                bottom_rect[1] + bottom_rect[3] * 0.5,
+            );
+            let before_wheel = entry_at_point(&host, mode, px, py);
+            host.runtime()
+                .wheel_event(WheelEvent::new(0.0, 240.0).at(px, py));
+            idle(&mut host);
+            assert!(host.run_until(PATIENCE, |h| has_visible_modified_for_mode(h, mode)));
+            wait_stationary(&mut host);
+            let after_wheel = entry_at_point(&host, mode, px, py);
+            assert!(
+                after_wheel.is_some() && after_wheel != before_wheel,
+                "{mode}: wheel scroll must bring a different entry under stationary pointer (before={before_wheel:?}, after={after_wheel:?})"
+            );
+            assert_eq!(
+                host.runtime_ref().help_tooltip(),
+                None,
+                "{mode}: wheel scroll must not pop tooltip under stationary pointer"
+            );
+
+            // Recovery after wheel scroll: moving pointer onto a visible entry restores tooltips.
+            let after_wheel_rect = first_visible_in_viewport(&host, mode);
+            let recovered_wheel = hover_rect(&mut host, after_wheel_rect)
+                .expect("tooltip recovers after wheel scroll");
+            assert!(recovered_wheel.contains('\n'), "got {recovered_wheel:?}");
+        },
+    );
+}
+
+#[test]
+fn icons_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves() {
+    assert_scroll_suppresses_tooltips(
+        "icons",
+        ICONS,
+        "",
+        "icons_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves",
+    );
+}
+
+#[test]
+fn list_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves() {
+    assert_scroll_suppresses_tooltips(
+        "list",
+        LIST,
+        "list_hidden_columns = [\"modified\"]\n",
+        "list_keyboard_end_and_wheel_scroll_suppress_tooltips_until_pointer_moves",
     );
 }

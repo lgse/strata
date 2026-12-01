@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-04
 title: "Keyboard navigation, directory entry, and horizontal/vertical scrolling trigger spurious hover tooltips under stationary pointers"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -51,3 +51,10 @@ Whenever keyboard navigation (`Left`, `Right`, `End`, `Return`, `Alt+Up`), direc
 - **Strata-side**: Gate row/tile `.help(...)` attachment (or suppress hover tooltips) when `collection.row_hover()` is `false` (i.e., while keyboard navigation/scrolling is active until the pointer next moves, matching `strata-components`'s existing `hover_live` suppression for row hover highlights!).
 - **Upstream Rune (complementary to `anomalyco/rune#2846`)**: Only arm `Tip::Waiting` for a new `Over::Help(at)` after real pointer motion, or dismiss/suppress tooltips on keyboard input and scroll changes until the pointer moves.
 - Add offscreen regression tests in `strata-app` pressing `Left` in deep Columns and `End`/`Return` in Icons with a stationary pointer and asserting `help_tooltip().is_none()`.
+
+## Resolution
+
+- Gated entry hover tooltips (`.help(...)` and `.help_when_truncated(...)`) on `rcx.hover_live` across Columns (`columns/badge.rs`), Icons (`icons_grid/tile.rs`), List (`list_table/rows.rs`), and filtered List results (`list/view.rs`), leveraging `Collection`'s existing `frame.hover_live` row memo key so toggling hover cleanly detaches and re-attaches tooltips without affecting accessible names or descriptions.
+- Suppressed `hover_live` until the next pointer move on directory entry (`CollectionState::enter`), handled keyboard navigation (`route::dispatch`, `route::on_key`), wheel scrolling (`Collection::build`, `columns/strip.rs`), and Columns strip navigation/glides/truncation (`columns/view.rs`, `columns/state.rs`).
+- Added offscreen and component behavioral regression tests covering Columns `Left`, Icons/List `Return` and `Alt+Up`, keyboard `End` and wheel scrolling, and pointer-move recovery.
+- Upstream `anomalyco/rune#2846` remains the complementary enhancement for intra-element pointer-motion rest reset tracked in `BRW-VIEW-14`.

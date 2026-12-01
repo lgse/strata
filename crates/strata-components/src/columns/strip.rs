@@ -14,6 +14,7 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
     let look = p.look;
     let (feed, bar) = (st.strip_feed.clone(), st.strip_bar.clone());
     let layout = sh.clone();
+    let wheel = sh.clone();
     let viewport = col()
         .key(keys::strip(&st.key))
         .w_full()
@@ -25,6 +26,13 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
         .on_scroll_offset(move |pos| {
             feed.set(pos);
             bar.follow(pos);
+        })
+        .on_wheel(move |s: &mut S, _e, tx| {
+            let st = (wheel.parts_mut)(s).state;
+            if st.suppress_hover() {
+                tx.invalidate_memos_by_prefix(&st.key);
+            }
+            false
         })
         .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
             let p = (layout.parts_mut)(s);

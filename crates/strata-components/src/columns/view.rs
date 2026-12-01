@@ -978,10 +978,14 @@ pub(super) fn strip_key<S: 'static>(
     match collection(sh, s, serial).key_taken(s, event, tx) {
         KeyTaken::ByController => {
             let p = (sh.parts_mut)(s);
+            p.state.suppress_hover();
             p.state.reveal(p.look, tx);
             return true;
         }
-        KeyTaken::ByHost => return true,
+        KeyTaken::ByHost => {
+            (sh.parts_mut)(s).state.suppress_hover();
+            return true;
+        }
         KeyTaken::No => {}
     }
     let m = event.mods;
@@ -990,6 +994,7 @@ pub(super) fn strip_key<S: 'static>(
         && len > 1
         && (sh.escape_closes)(s)
     {
+        (sh.parts_mut)(s).state.suppress_hover();
         sh.emit(s, ColumnsIntent::CloseFrom(len - 1), tx);
         return true;
     }

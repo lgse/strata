@@ -113,7 +113,8 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
         kit.c.text_base,
     )
     .spans(spans);
-    let can_tip = !rcx.state.renaming
+    let can_tip = rcx.hover_live
+        && !rcx.state.renaming
         && !rcx.state.marks.dragging
         && !rcx.state.marks.peek_anchor
         && !shown_name.is_empty();

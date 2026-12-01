@@ -183,3 +183,40 @@ fn list_tooltip_respects_modified_column_visibility_and_skips_headers_rename_and
     rt.frame(1.0 / 60.0);
     assert_eq!(hover_name_cell(&mut rt, "row-1"), None);
 }
+
+#[test]
+fn list_tooltip_suppresses_on_keyboard_and_wheel_until_pointer_moves() {
+    let mut rt = runtime(true);
+    assert_eq!(
+        hover_name_cell(&mut rt, "row-1").as_deref(),
+        Some("short.txt\n2026-11-12 09:00")
+    );
+
+    rt.update(|s, _| s.coll.keyboard_moved());
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    assert_eq!(
+        hover_name_cell(&mut rt, "row-2").as_deref(),
+        Some(format!("{LONG_NAME}\n2026-11-12 09:00")).as_deref()
+    );
+
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("cell-name") && e.path.contains("row-2"))
+        .expect("row-2 cell-name")
+        .rect;
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -60.0).at(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5),
+    );
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    assert_eq!(
+        hover_name_cell(&mut rt, "row-1").as_deref(),
+        Some("short.txt\n2026-11-12 09:00")
+    );
+}

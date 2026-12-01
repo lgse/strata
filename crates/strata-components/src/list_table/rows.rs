@@ -92,7 +92,8 @@ impl Fonts {
     ) -> Option<String> {
         let provide = shared.tooltip.as_ref()?;
         let shown_name = rcx.entry.shown_name();
-        if rcx.state.renaming
+        if !rcx.hover_live
+            || rcx.state.renaming
             || rcx.state.marks.dragging
             || rcx.state.marks.peek_anchor
             || shown_name.is_empty()

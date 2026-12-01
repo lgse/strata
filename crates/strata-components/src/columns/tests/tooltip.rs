@@ -169,3 +169,51 @@ fn columns_row_without_date_shows_tooltip_only_when_name_is_truncated() {
     assert_eq!(hover_row(&mut rt, "row-1"), None);
     assert_eq!(hover_row(&mut rt, "row-2").as_deref(), Some(LONG_NAME));
 }
+
+#[test]
+fn columns_row_suppresses_tooltip_on_keyboard_and_wheel_until_pointer_moves() {
+    let mut rt = runtime(Some("2026-11-12 09:00"));
+    assert_eq!(
+        hover_row(&mut rt, "row-1").as_deref(),
+        Some("short.txt\n2026-11-12 09:00")
+    );
+
+    // Keyboard navigation suppresses row tooltips without moving the pointer.
+    rt.update(|s, tx| {
+        s.columns
+            .column_mut(0)
+            .expect("col 0")
+            .collection
+            .keyboard_moved();
+        let _ = tx;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    // Moving the pointer onto a row re-enables its tooltip.
+    assert_eq!(
+        hover_row(&mut rt, "row-2").as_deref(),
+        Some(format!("{LONG_NAME}\n2026-11-12 09:00")).as_deref()
+    );
+
+    // Wheel scroll suppresses row tooltips until the pointer moves again.
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("row-2"))
+        .expect("row-2")
+        .rect;
+    rt.wheel_event(
+        rune::WheelEvent::new(0.0, -60.0).at(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5),
+    );
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+
+    // Pointer movement recovers tooltips.
+    assert_eq!(
+        hover_row(&mut rt, "row-1").as_deref(),
+        Some("short.txt\n2026-11-12 09:00")
+    );
+}
