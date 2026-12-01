@@ -119,7 +119,7 @@ pub(super) fn archive() -> ArchiveLabels {
     labels.root = tr("Contents");
     labels.up = tr("Go up one level");
     labels.empty = tr("This folder is empty");
-    labels.list = String::new();
+    labels.list = tr("Archive contents");
     labels.counts = archive_counts;
     labels.size = file_size;
     labels

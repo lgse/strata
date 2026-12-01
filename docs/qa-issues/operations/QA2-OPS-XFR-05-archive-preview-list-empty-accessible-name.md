@@ -1,7 +1,7 @@
 ---
 id: QA2-OPS-XFR-05
 title: "Archive preview file list (list-box#preview-archive) has an empty accessible name"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass2
@@ -64,3 +64,9 @@ The file list inside the Archive Preview drawer (`list-box#preview-archive`) is 
 
 - Set `labels.list = tr("Archive contents")` (or `tr("Contents")`, reusing existing translations or adding the key across locale files) in `crates/strata-app/src/preview/labels.rs:121`.
 - Add an accessibility assertion in `crates/strata-app/src/preview/tests.rs` (or `crates/strata-components/src/viewers/archive/tests.rs`) confirming `list-box#preview-archive` exposes a non-empty accessible name.
+
+## Resolution
+
+- Set `labels.list = tr("Archive contents")` in `crates/strata-app/src/preview/labels.rs` instead of clearing it to `String::new()`, matching `ArchiveLabels::default()`.
+- Added localized `"Archive contents"` translations across all 13 catalogs under `data/locales/`.
+- Added regression test `archive_preview_list_exposes_localized_accessible_name` in `crates/strata-app/src/preview/archive/tests.rs` asserting `list-box#preview-archive` exposes `name = "Archive contents"` in the AccessKit tree.

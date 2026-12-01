@@ -17,7 +17,7 @@ use crate::{
     preview::{load, viewer::Viewer},
     shell,
     slots::Part as _,
-    test_support::{PATIENCE, fixture, hosted, send_key},
+    test_support::{PATIENCE, fixture, hosted, send_key, view},
 };
 
 const MODULE: &str = "preview::archive::tests";
@@ -472,6 +472,43 @@ fn async_archive_and_prompt_focus_entry_clears_active_column_indicator() {
                 !has_indicator(&mut host),
                 "async archive focus suppresses the active column indicator immediately"
             );
+        },
+    );
+}
+
+#[test]
+fn archive_preview_list_exposes_localized_accessible_name() {
+    hosted(
+        MODULE,
+        "archive_preview_list_exposes_localized_accessible_name",
+        |mut host| {
+            let (_folder, entry) = setup_folder_with_archive(&mut host, "bundle.zip");
+            press_without_draining(&mut host, Key::Enter);
+
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                let req = app.preview.loader.current_request.expect("active request");
+                load::on_event(
+                    app,
+                    req,
+                    PreviewEvent::Ready(Preview {
+                        request_id: req,
+                        entry,
+                        content_type: "application/zip".to_owned(),
+                        content: PreviewContent::Archive {
+                            tree: sample_tree(),
+                        },
+                    }),
+                    tx,
+                );
+            });
+            while host.turn() {}
+
+            let tree = host.tree();
+            let lists = view::all(&tree, &|node| node["key"] == ARCHIVE_KEY);
+            assert_eq!(lists.len(), 1, "expected one archive preview list node");
+            let list = lists[0];
+            assert_eq!(list["role"], "list-box");
+            assert_eq!(list["name"], "Archive contents");
         },
     );
 }
