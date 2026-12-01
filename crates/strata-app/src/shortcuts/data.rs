@@ -4,7 +4,7 @@ use rune::{Chord, ChordKey, ChordMod};
 use strata_components::footer::reference::{
     self as reference, Context, ReferenceKeys, ReferenceLabels, ShortcutData,
 };
-use strata_core::i18n::{integer, tr};
+use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{
     self, Binding, Command, Key, Keys, Modifiers, Shown,
     bindings::{
@@ -117,7 +117,8 @@ pub(super) fn labels() -> ReferenceLabels {
         all: tr("All"),
         results: tr("Shortcuts"),
         no_match: tr("No matching shortcuts"),
-        count: std::rc::Rc::new(|count| integer(count as u64)),
+        count: std::rc::Rc::new(|n| count("shortcuts", n)),
+        matches: std::rc::Rc::new(|n| count("matching_shortcuts", n)),
         note: note(),
     }
 }

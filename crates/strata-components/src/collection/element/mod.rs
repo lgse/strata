@@ -789,7 +789,9 @@ impl<S: 'static> Collection<S> {
             Some(f) => f(s, &announcement),
             None => String::new(),
         };
-        root = root.child(a11y::status(&line));
+        if let Some(status) = a11y::status(&line) {
+            root = root.child(status);
+        }
         if let Some(on_drop) = &cfg.on_drop
             && !cfg.read_only
         {

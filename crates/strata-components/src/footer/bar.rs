@@ -225,7 +225,6 @@ impl<S: 'static> Footer<S> {
     }
 
     fn build_right(self, look: &Look) -> Vec<El> {
-        let k = &look.kit;
         let key = &self.key;
         let labels = &self.labels;
         let mut right = Vec::new();
@@ -258,18 +257,7 @@ impl<S: 'static> Footer<S> {
         }
         right.extend(self.flash);
         if let Some(count) = &self.count {
-            right.push(
-                text(count.text.clone())
-                    .key(format!("{key}-count"))
-                    .role("status")
-                    .label(count.text.clone())
-                    .description(count.description.clone())
-                    .font(k.ty.small)
-                    .color(k.c.text_base)
-                    .truncate_middle()
-                    .shrink()
-                    .min_w(0.0),
-            );
+            right.push(count_el(look, format!("{key}-count"), count));
         }
         right.extend(self.jobs);
         right.extend(self.chord);
@@ -284,6 +272,48 @@ impl<S: 'static> Footer<S> {
         }
         right
     }
+}
+
+fn count_el(look: &Look, key: String, count: &Count) -> El {
+    let k = &look.kit;
+    let Some((name, suffix)) = count.parts() else {
+        return text(count.text.clone())
+            .key(key)
+            .role("status")
+            .label(count.text.clone())
+            .description(count.description.clone())
+            .font(k.ty.small)
+            .color(k.c.text_base)
+            .truncate_middle()
+            .shrink()
+            .min_w(0.0);
+    };
+    row()
+        .key(key.clone())
+        .role("status")
+        .label(count.text.clone())
+        .description(count.description.clone())
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .clip_soft(0.0)
+        .child(
+            text(name.to_owned())
+                .key(format!("{key}-name"))
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .truncate_middle()
+                .shrink()
+                .min_w(0.0)
+                .a11y_hidden(),
+        )
+        .child(
+            text(suffix.to_owned())
+                .key(format!("{key}-suffix"))
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .a11y_hidden(),
+        )
 }
 
 fn space_items(items: Vec<El>, gap: f32, lead_first: bool) -> impl Iterator<Item = El> {

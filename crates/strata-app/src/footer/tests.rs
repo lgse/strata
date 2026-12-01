@@ -888,3 +888,59 @@ fn selecting_sole_item_in_one_item_folder_shows_item_details() {
         },
     );
 }
+
+#[test]
+fn idle_browser_panes_omit_unnamed_collection_status_and_announce_multi_selection() {
+    hosted(
+        MODULE,
+        "idle_browser_panes_omit_unnamed_collection_status_and_announce_multi_selection",
+        |mut host| {
+            let folder = folder_of(&["alpha.txt", "beta.txt", "gamma.txt"]);
+            host.app().open(Location::local(folder.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().column_entry_counts(0).map(|c| c.total) == Some(3)
+                }),
+                "folder listed"
+            );
+            while host.turn() {}
+
+            for mode in ["columns", "list", "icons"] {
+                host.runtime().update(|app: &mut App, tx: &mut Tx| {
+                    crate::appearance::views::switch(app, mode, tx);
+                    if let Some(view) = shell::view_focus(app) {
+                        tx.focus(view.to_owned(), true);
+                    }
+                });
+                while host.turn() {}
+
+                let idle_tree = host.tree();
+                let idle_status = all(&idle_tree, &|node| node["key"] == "status");
+                assert!(
+                    idle_status.is_empty(),
+                    "{mode}: idle pane must not expose unnamed label#status nodes: {idle_status:?}"
+                );
+
+                // Selecting multiple items mounts a polite status node with the selection count.
+                press(&mut host, Key::Command('a'), ctrl());
+                let multi_tree = host.tree();
+                let multi_status = all(&multi_tree, &|node| node["key"] == "status");
+                assert_eq!(
+                    multi_status.len(),
+                    1,
+                    "{mode}: expected one status node for multi-selection"
+                );
+                assert_eq!(text(multi_status[0], "role"), "status");
+                assert_eq!(text(multi_status[0], "name"), "3 items selected");
+
+                // Clearing selection removes the status node cleanly instead of leaving an unnamed label.
+                press(&mut host, Key::Escape, Mods::default());
+                let cleared_tree = host.tree();
+                assert!(
+                    all(&cleared_tree, &|node| node["key"] == "status").is_empty(),
+                    "{mode}: clearing selection removes status node"
+                );
+            }
+        },
+    );
+}

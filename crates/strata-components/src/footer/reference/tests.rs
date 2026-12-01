@@ -1117,3 +1117,58 @@ fn empty_note_omits_bottom_note_bar() {
         "empty note labels should omit ref-note"
     );
 }
+
+#[test]
+fn search_status_announces_matching_phrase_while_tabs_keep_count_descriptions_and_compact_badges() {
+    let mut rt = mounted_reference_at(13, (1440.0, 800.0));
+    let status_node = |rt: &Runtime<ScrollHost>| {
+        let tree = rt.accessibility_tree();
+        tree.nodes
+            .into_iter()
+            .find(|(_, node)| node.author_id() == Some("ref-status"))
+            .map(|(_, node)| (node.role(), node.label().map(str::to_owned), node.live()))
+            .expect("ref-status node in accessibility tree")
+    };
+
+    // Empty query keeps status quiet (no label) while category tabs carry descriptive counts.
+    let (role, label, live) = status_node(&rt);
+    assert_eq!(role, rune::accesskit::Role::Status);
+    assert_eq!(label, None, "empty query must keep ref-status quiet");
+    assert_eq!(live, Some(rune::accesskit::Live::Polite));
+
+    let a11y = rt.accessibility_tree();
+    let all_tab = a11y
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("ref-category-0"))
+        .map(|(_, n)| n)
+        .expect("All category tab");
+    assert_eq!(all_tab.description(), Some("14 shortcuts"));
+    // Visible sidebar badge remains a compact integer.
+    let all_tab_idx = rt
+        .elements()
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some("ref-category-0"))
+        .expect("All category element");
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting
+            && e.parent == Some(all_tab_idx)
+            && e.text.as_deref() == Some("14")),
+        "wide category tab keeps compact numeric badge"
+    );
+
+    // Query matching 1 shortcut announces singular matching phrase.
+    rt.update(|s, _| s.reference.set_query("Rename"));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(status_node(&rt).1.as_deref(), Some("1 matching shortcut"));
+
+    // Query matching multiple shortcuts announces plural matching phrase.
+    rt.update(|s, _| s.reference.set_query("Space"));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(status_node(&rt).1.as_deref(), Some("2 matching shortcuts"));
+
+    // Query matching nothing announces the no-match phrase.
+    rt.update(|s, _| s.reference.set_query("no-such-shortcut-xyz"));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(status_node(&rt).1.as_deref(), Some("No matching shortcuts"));
+}

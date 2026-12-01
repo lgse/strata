@@ -173,6 +173,7 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
     });
     let c = count(&l);
     assert_eq!(c.text, "README.md (803 B) — Aug 24, 15:45");
+    assert_eq!(c.parts(), Some(("README.md", " (803 B) — Aug 24, 15:45")));
     assert_eq!(
         c.description,
         "1 of 5 items selected. Size includes selected files only; folder contents are not counted."
@@ -185,7 +186,9 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
         size: Some(803),
         modified: None,
     });
-    assert_eq!(count(&l).text, "README.md (803 B)");
+    let list_c = count(&l);
+    assert_eq!(list_c.text, "README.md (803 B)");
+    assert_eq!(list_c.parts(), Some(("README.md", " (803 B)")));
 
     // Unavailable file size and empty or em-dash date placeholder.
     for placeholder in [String::new(), "—".to_owned()] {
@@ -195,7 +198,9 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
             size: None,
             modified: Some(placeholder),
         });
-        assert_eq!(count(&l).text, "broken (size unavailable)");
+        let broken = count(&l);
+        assert_eq!(broken.text, "broken (size unavailable)");
+        assert_eq!(broken.parts(), Some(("broken", " (size unavailable)")));
     }
 
     // Single folder omits size, keeps modified date when provided, and omits em-dash placeholder.
@@ -205,7 +210,9 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
         size: Some(4096),
         modified: Some("3w ago".to_owned()),
     });
-    assert_eq!(count(&l).text, "Projects — 3w ago");
+    let folder_c = count(&l);
+    assert_eq!(folder_c.text, "Projects — 3w ago");
+    assert_eq!(folder_c.parts(), Some(("Projects", " — 3w ago")));
 
     for modified in [None, Some("—".to_owned())] {
         l.selected = single(SingleSelection {
@@ -214,7 +221,9 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
             size: None,
             modified,
         });
-        assert_eq!(count(&l).text, "Projects");
+        let bare_folder = count(&l);
+        assert_eq!(bare_folder.text, "Projects");
+        assert_eq!(bare_folder.parts(), None);
     }
 
     // Selecting the sole item in a 1-item folder still names the item instead of "1 file selected".
@@ -330,6 +339,7 @@ mod bar_layout {
                 hit: None,
                 count: Some(Count {
                     text: "2 folders selected".into(),
+                    suffix: None,
                     description: "2 of 5 items selected".into(),
                 }),
                 flash: Flash::new(),
@@ -679,6 +689,7 @@ mod bar_layout {
         scene.chord = ChordState::new();
         scene.count = Some(Count {
             text: "alpha_folder — Nov 14, 2023".into(),
+            suffix: Some(" — Nov 14, 2023".into()),
             description: "1 of 5 items selected".into(),
         });
 
@@ -737,5 +748,112 @@ mod bar_layout {
                 );
             }
         }
+    }
+
+    #[test]
+    fn narrow_single_file_footer_middle_elides_filename_and_preserves_metadata_suffix() {
+        use super::{CountWords, Listing, Selected, SingleSelection, summary};
+
+        let name = "a_very_long_filename_for_testing_narrow_footer_ellipsizing_end.txt";
+        let listing = Listing {
+            total: 4,
+            files: 4,
+            folders: 0,
+            selected: Some(Selected {
+                count: 1,
+                details: None,
+                single: Some(SingleSelection {
+                    name: name.to_owned(),
+                    is_directory: false,
+                    size: Some(15),
+                    modified: Some("Nov 14, 2023".to_owned()),
+                }),
+            }),
+            filter: None,
+        };
+        let count = summary(&listing, &CountWords::default());
+        assert_eq!(count.parts(), Some((name, " (15 B) — Nov 14, 2023")));
+
+        let make_scene = || {
+            let mut scene = BarScene::full_tenxer(13, RangeKind::Select);
+            scene.tenxer = false;
+            scene.range = None;
+            scene.chord = ChordState::new();
+            scene.clipboard = true;
+            scene.count = Some(count.clone());
+            scene
+        };
+
+        // At 420x320 with F1 Shortcuts + Files on clipboard, the filename middle-elides while
+        // the size and date suffix stays completely uncut and inside footer bounds.
+        let narrow = mount(make_scene(), (420.0, 320.0));
+        assert_ordered_and_contained(
+            &narrow,
+            &["footer-shortcuts", "footer-clipboard", "footer-count"],
+            420.0,
+            "420x320 single-file footer",
+        );
+        let elements = narrow.elements();
+        let name_el = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("footer-count-name"))
+            .expect("footer-count-name");
+        let suffix_el = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("footer-count-suffix"))
+            .expect("footer-count-suffix");
+        assert!(
+            name_el.text_cut,
+            "long filename should middle-elide on 420x320 viewport"
+        );
+        assert!(
+            !suffix_el.text_cut,
+            "metadata suffix should stay intact while filename elides"
+        );
+        assert_eq!(suffix_el.text.as_deref(), Some(" (15 B) — Nov 14, 2023"));
+
+        // AccessKit exposes one clean status node with the full combined name and no child labels.
+        let a11y = narrow.accessibility_tree();
+        let status_node = a11y
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("footer-count"))
+            .map(|(_, n)| n)
+            .expect("footer-count status node");
+        assert_eq!(status_node.role(), rune::accesskit::Role::Status);
+        assert_eq!(status_node.label(), Some(count.text.as_str()));
+        assert!(
+            status_node.children().is_empty(),
+            "inner filename and suffix spans must stay hidden from AccessKit"
+        );
+        assert!(
+            a11y.nodes.iter().all(|(_, n)| !matches!(
+                n.author_id(),
+                Some("footer-count-name" | "footer-count-suffix")
+            )),
+            "a11y_hidden inner spans must not appear in the accessibility tree"
+        );
+
+        // Even when squeezed narrower than the suffix itself, footer-count clips cleanly without
+        // visually overflowing its box or pushing siblings out of the footer.
+        let cramped = mount(make_scene(), (180.0, 320.0));
+        let footer = rect_of(&cramped, "footer");
+        let count_rect = rect_of(&cramped, "footer-count");
+        assert!(
+            count_rect[0] >= footer[0] - 0.5
+                && count_rect[0] + count_rect[2] <= footer[0] + footer[2] + 0.5,
+            "cramped footer-count {count_rect:?} overflows footer {footer:?}"
+        );
+        let cramped_suffix = cramped
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("footer-count-suffix"))
+            .expect("cramped footer-count-suffix");
+        assert!(
+            cramped_suffix.visible[0] + cramped_suffix.visible[2]
+                <= count_rect[0] + count_rect[2] + 0.5,
+            "cramped suffix visible bounds {:?} must stay clipped inside footer-count {count_rect:?}",
+            cramped_suffix.visible
+        );
     }
 }

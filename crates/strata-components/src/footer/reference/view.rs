@@ -440,7 +440,7 @@ fn results<S: 'static>(
             },
         )
         .virtual_rows_version(version);
-    frame(view.child(rows), status((r.labels.count)(matches)))
+    frame(view.child(rows), status((r.labels.matches)(matches)))
 }
 
 fn frame(viewport: El, status: El) -> El {
