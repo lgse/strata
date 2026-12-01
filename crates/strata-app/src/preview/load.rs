@@ -352,6 +352,7 @@ fn start_request(
         app.preview.loader.focus_archive_on_ready = focus_archive;
         app.preview.viewer.stop();
         app.preview.viewer = Viewer::Empty;
+        app.preview.outgoing_audio_art = None;
         return;
     }
     let request_id = PreviewRequestId(app.preview.loader.next_request);
@@ -371,6 +372,7 @@ fn start_request(
     }
     if let Some(frame) = model::opening(app, &entry) {
         app.preview.viewer.stop();
+        app.preview.outgoing_audio_art = None;
         app.preview.viewer = frame;
     }
     let request = PreviewRequest {
@@ -545,6 +547,7 @@ fn render_password_prompt(
     tx: &mut Tx,
 ) {
     let focus = app.preview.loader.take_focus_archive(expected);
+    app.preview.outgoing_audio_art = None;
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, entry, None);
     let mut prompt = match std::mem::replace(&mut app.preview.viewer, Viewer::Empty) {
@@ -591,6 +594,7 @@ pub(super) fn handle_held_for_operation(app: &mut App, entry: &FileEntry, tx: &m
     app.preview.loader.reset_held_retry();
     app.preview.viewer.stop();
     app.preview.viewer = Viewer::Empty;
+    app.preview.outgoing_audio_art = None;
     app.preview.released_from = Some(super::Released::Entry {
         entry: Box::new(entry.clone()),
         depth: app.preview.current_depth,
@@ -621,6 +625,7 @@ fn render_failed(
     }
     let _ = app.preview.loader.take_focus_archive(expected);
     app.preview.viewer.stop();
+    app.preview.outgoing_audio_art = None;
     let offers_open = !app.browser.is_chooser_mode()
         && message == strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
     if !offers_open && let Some(family) = super::media::sequence::named_family(entry) {
@@ -637,6 +642,7 @@ pub(super) fn render_ready(app: &mut App, loaded: Preview, tx: &mut Tx) {
     app.preview.header_source = Some((loaded.entry.clone(), Some(loaded.content_type.clone())));
     app.preview.header = identity_for(&app.look, &loaded.entry, Some(&loaded.content_type));
     app.preview.viewer = build_ready_viewer(app, loaded, focus_archive, tx);
+    app.preview.outgoing_audio_art = None;
     if !matches!(app.preview.viewer, Viewer::Media(_)) {
         app.preview.media_checks.stop();
     }

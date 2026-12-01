@@ -221,8 +221,19 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         super::arm_focus_handoff(app, tx);
         app.preview.drawer.focus_content_when_shown(tx);
     }
+    let previous_art = app
+        .preview
+        .outgoing_audio_art
+        .take()
+        .or_else(|| previous_audio_art(app, family))
+        .filter(|_| family == Some(Family::Audio));
+    let mut state = player(&entry, family, &opening);
+    state.set_motion(app.look.animations);
+    if let Some(art) = previous_art {
+        state.seed_art(Some(art));
+    }
     let mut viewer = MediaViewer {
-        state: player(&entry, family, &opening),
+        state,
         keys: opening.keys,
         pixels: Pixels::new(),
         stream: Some(stream),
@@ -330,6 +341,20 @@ pub(super) fn sync_keys(app: &mut App) -> bool {
     media.state.set_labels(media_labels());
     media.keys = next;
     true
+}
+
+/// Carries the active audio artwork across consecutive audio tracks so `set_art` crossfades.
+fn previous_audio_art(
+    app: &App,
+    family: Option<Family>,
+) -> Option<strata_components::media_player::Art> {
+    if family != Some(Family::Audio) {
+        return None;
+    }
+    match &app.preview.viewer {
+        Viewer::Media(prev) if prev.family == Some(Family::Audio) => prev.state.art().cloned(),
+        _ => None,
+    }
 }
 
 /// The player's state for `entry`: its view, words, keys and volume.
@@ -544,6 +569,10 @@ fn shown(app: &mut App, viewer: u64) -> Option<&mut MediaViewer> {
 }
 
 impl MediaViewer {
+    pub(super) fn is_audio(&self) -> bool {
+        self.family == Some(Family::Audio)
+    }
+
     fn restore_cached_background(&mut self, tx: &mut Tx) {
         if self.family.is_some()
             && let Some(cached) = peaks::cached(&self.entry)

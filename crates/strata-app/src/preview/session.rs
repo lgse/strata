@@ -139,6 +139,13 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
     if other_file {
         evict_current(app);
         app.preview.drawer.reset_find();
+        match &app.preview.viewer {
+            Viewer::Media(media) if media.is_audio() => {
+                app.preview.outgoing_audio_art = media.state.art().cloned();
+            }
+            Viewer::Empty | Viewer::Loading => {}
+            _ => app.preview.outgoing_audio_art = None,
+        }
         app.preview.viewer.stop();
         app.preview.viewer = Viewer::Empty;
         app.preview.content_focus = super::ContentFocus::None;
@@ -280,6 +287,7 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     super::clear_focus_handoff(app);
     app.preview.viewer.stop();
     app.preview.viewer = Viewer::Empty;
+    app.preview.outgoing_audio_art = None;
     app.preview.header = HeaderInfo::default();
     sync_reservation(app);
     if app.preview.reserves_empty_preview(app) {

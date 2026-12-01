@@ -679,6 +679,7 @@ mod host {
             decode_sizes: Vec::new(),
         };
         let mut rt = Runtime::new(host, view, (640.0, 480.0), Env::new(false, 1.0));
+        rt.set_system_reduced_motion(false);
         rt.poll = Some(poll);
         for _ in 0..10 {
             rt.frame(DT);
@@ -1639,4 +1640,300 @@ fn stand_in_poster_clears_when_first_frame_settles_or_decode_fails() {
         rt.state.media.poster().is_none(),
         "error clears stand-in poster so broken videos do not hold a stale thumbnail"
     );
+}
+
+fn test_art(id: u64, rgba: [u8; 4]) -> Art {
+    let pixels = rune::Pixels::new();
+    pixels.set(8, 8, rgba.repeat(8 * 8));
+    Art {
+        id,
+        pixels,
+        size: [8, 8],
+    }
+}
+
+fn has_key(rt: &rune::Runtime<host::Host>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+}
+
+#[test]
+fn album_art_crossfade_advances_across_virtual_time_and_drops_outgoing_on_completion() {
+    let mut rt = host::mount();
+    rt.state.look.animations = true;
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Audio,
+        name: "track1.mp3".into(),
+        ..Clip::default()
+    });
+    rt.state
+        .media
+        .seed_art(Some(test_art(10, [200, 40, 40, 255])));
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert_eq!(rt.wake_deadline(), None, "settled audio player is idle");
+    assert!(has_key(&rt, "media-art-10"));
+    assert!(has_key(&rt, "media-art-incoming-10"));
+    assert!(!has_key(&rt, "media-art-outgoing-10"));
+
+    // Distinct artwork switch starts a crossfade retaining the outgoing cover beneath incoming.
+    rt.state
+        .media
+        .set_art(Some(test_art(20, [40, 80, 220, 255])));
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    assert_eq!(
+        rt.state.media.outgoing_art().map(|a| a.id),
+        Some(10),
+        "outgoing artwork handle is retained while fading"
+    );
+    assert!(has_key(&rt, "media-art-20"));
+    assert!(has_key(&rt, "media-art-outgoing-10"));
+    assert!(has_key(&rt, "media-art-incoming-20"));
+    assert_eq!(rt.state.media.live.art_in.get(), 0.0);
+    assert_eq!(
+        rt.state.media.live.art_out.get(),
+        1.0,
+        "outgoing cover stays opaque underneath incoming cover to avoid a brightness dip"
+    );
+    assert!(
+        rt.wake_deadline().is_some(),
+        "active crossfade schedules animation frames"
+    );
+
+    // Mid-crossfade (~0.12 s into 0.24 s) advances incoming opacity smoothly.
+    for _ in 0..7 {
+        rt.frame(host::DT);
+    }
+    let mid = rt.state.media.live.art_in.get();
+    assert!(
+        mid > 0.35 && mid < 0.65,
+        "mid-crossfade incoming opacity should be roughly halfway: {mid}"
+    );
+    assert!((rt.state.media.art_fade_progress() - mid).abs() < 1e-6);
+    assert_eq!(rt.state.media.live.art_out.get(), 1.0);
+    assert!(has_key(&rt, "media-art-outgoing-10"));
+
+    // Completing FADE_SECONDS drops the outgoing handle, unmounts its layer, and stops waking.
+    let remaining_frames = ((audio::FADE_SECONDS / host::DT).ceil() as usize) + 2;
+    for _ in 0..remaining_frames {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.art_fading());
+    assert!(
+        rt.state.media.outgoing_art().is_none(),
+        "outgoing Art handle is dropped once fade completes"
+    );
+    assert_eq!(rt.state.media.art_fade_progress(), 1.0);
+    assert_eq!(rt.state.media.live.art_in.get(), 1.0);
+    assert_eq!(rt.state.media.live.art_out.get(), 0.0);
+    assert!(!has_key(&rt, "media-art-outgoing-10"));
+    assert!(has_key(&rt, "media-art-incoming-20"));
+    assert_eq!(
+        rt.wake_deadline(),
+        None,
+        "paused audio stops scheduling 60 Hz wakeups once crossfade completes"
+    );
+}
+
+#[test]
+fn album_art_crossfade_skips_identical_art_and_reduced_motion() {
+    let mut rt = host::mount();
+    rt.state.look.animations = true;
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Audio,
+        name: "track1.mp3".into(),
+        ..Clip::default()
+    });
+    rt.state
+        .media
+        .seed_art(Some(test_art(10, [200, 40, 40, 255])));
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(host::DT);
+    }
+
+    // Identical artwork identity skips crossfade with no outgoing layer or wakeups.
+    rt.state
+        .media
+        .set_art(Some(test_art(10, [200, 40, 40, 255])));
+    rt.frame(host::DT);
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-10"));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // Reduced motion switches immediately with no outgoing layer.
+    rt.state.look.animations = false;
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.state
+        .media
+        .set_art(Some(test_art(20, [40, 200, 80, 255])));
+    rt.frame(host::DT);
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-10"));
+    assert!(has_key(&rt, "media-art-incoming-20"));
+    assert_eq!(rt.state.media.live.art_in.get(), 1.0);
+    assert_eq!(rt.wake_deadline(), None);
+
+    // Disabling animations mid-crossfade immediately settles and drops the outgoing handle.
+    rt.state.look.animations = true;
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.state
+        .media
+        .set_art(Some(test_art(30, [40, 80, 220, 255])));
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    assert!(has_key(&rt, "media-art-outgoing-20"));
+
+    rt.state.look.animations = false;
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.frame(host::DT);
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-20"));
+    assert!(has_key(&rt, "media-art-incoming-30"));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // OS/context reduced motion skips crossfading even when look.animations is true.
+    rt.state.look.animations = true;
+    rt.set_system_reduced_motion(true);
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.state
+        .media
+        .set_art(Some(test_art(40, [220, 180, 40, 255])));
+    rt.frame(host::DT);
+    assert!(
+        !rt.state.media.art_fading(),
+        "system reduced motion must skip album-art crossfade even when look.animations is true"
+    );
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-30"));
+    assert!(has_key(&rt, "media-art-incoming-40"));
+    assert_eq!(rt.state.media.live.art_in.get(), 1.0);
+    assert_eq!(rt.wake_deadline(), None);
+}
+
+#[test]
+fn album_art_crossfade_handles_rapid_mid_fade_switches_placeholders_and_kind_reset() {
+    let mut rt = host::mount();
+    rt.state.look.animations = true;
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Audio,
+        name: "track1.mp3".into(),
+        ..Clip::default()
+    });
+    rt.state
+        .media
+        .seed_art(Some(test_art(1, [200, 40, 40, 255])));
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(host::DT);
+    }
+
+    // Start 1 -> 2, then interrupt mid-fade with 3, then interrupt mid-fade back to 1.
+    rt.state
+        .media
+        .set_art(Some(test_art(2, [40, 200, 40, 255])));
+    for _ in 0..6 {
+        rt.frame(host::DT);
+    }
+    assert!(rt.state.media.art_fading());
+    assert_eq!(rt.state.media.outgoing_art().map(|a| a.id), Some(1));
+
+    rt.state
+        .media
+        .set_art(Some(test_art(3, [40, 40, 200, 255])));
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    assert_eq!(rt.state.media.outgoing_art().map(|a| a.id), Some(2));
+    assert!(!has_key(&rt, "media-art-outgoing-1"));
+    assert!(has_key(&rt, "media-art-outgoing-2"));
+    assert!(has_key(&rt, "media-art-incoming-3"));
+    assert_eq!(rt.state.media.live.art_in.get(), 0.0);
+
+    for _ in 0..5 {
+        rt.frame(host::DT);
+    }
+    rt.state
+        .media
+        .set_art(Some(test_art(1, [200, 40, 40, 255])));
+    rt.frame(host::DT);
+    assert_eq!(rt.state.media.outgoing_art().map(|a| a.id), Some(3));
+
+    for _ in 0..20 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert_eq!(rt.state.media.art().map(|a| a.id), Some(1));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // Art -> no-artwork placeholder dissolves outgoing sleeve over the vinyl record.
+    rt.state.media.set_art(None);
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    assert_eq!(rt.state.media.outgoing_art().map(|a| a.id), Some(1));
+    assert!(has_key(&rt, "media-record"));
+    assert!(has_key(&rt, "media-art-outgoing-1"));
+    assert_eq!(rt.state.media.live.art_out.get(), 1.0);
+    for _ in 0..7 {
+        rt.frame(host::DT);
+    }
+    let out_mid = rt.state.media.live.art_out.get();
+    assert!(
+        out_mid > 0.35 && out_mid < 0.65,
+        "outgoing sleeve dissolves halfway: {out_mid}"
+    );
+    for _ in 0..20 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-1"));
+    assert!(has_key(&rt, "media-record"));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // No-artwork placeholder -> Art fades incoming sleeve over the vinyl record, then unmounts it.
+    rt.state
+        .media
+        .set_art(Some(test_art(2, [40, 200, 40, 255])));
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(has_key(&rt, "media-record"));
+    assert!(has_key(&rt, "media-art-2"));
+    assert_eq!(rt.state.media.live.art_in.get(), 0.0);
+    for _ in 0..20 {
+        rt.frame(host::DT);
+    }
+    assert!(!rt.state.media.art_fading());
+    assert!(!has_key(&rt, "media-record"));
+    assert!(has_key(&rt, "media-art-2"));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // Switching clip away from Audio mid-crossfade clears both current and outgoing artwork.
+    rt.state
+        .media
+        .set_art(Some(test_art(3, [40, 40, 200, 255])));
+    rt.frame(host::DT);
+    assert!(rt.state.media.art_fading());
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "clip.mp4".into(),
+        ..Clip::default()
+    });
+    assert!(!rt.state.media.art_fading());
+    assert!(rt.state.media.art().is_none());
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert_eq!(rt.state.media.live.art_in.get(), 1.0);
+    assert_eq!(rt.state.media.live.art_out.get(), 0.0);
 }

@@ -156,7 +156,7 @@ impl<'a, S: 'static> MediaPlayer<'a, S> {
             emit,
             drag,
         } = self;
-        st.motion.set(look.animations);
+        st.motion.set(look.animations && !cx.is_reduced_motion());
         st.glow.set(look.glow.on);
         let e = match st.clip().kind {
             MediaKind::Video => video::video(

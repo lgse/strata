@@ -8,7 +8,9 @@ use rune::{Live, Pixels, Tx};
 use super::ambient::{self, AmbientGlow, EdgeGrid};
 use super::audio::layout::Plan;
 use super::audio::spectrum::Spectrum;
-use super::audio::{DISC_SLID_OUT, DISC_SLIDE_RATE, DISC_TUCK_RATE, DISC_TUCKED};
+use super::audio::{
+    DISC_SLID_OUT, DISC_SLIDE_RATE, DISC_TUCK_RATE, DISC_TUCKED, FADE_SECONDS as ART_FADE_SECONDS,
+};
 use super::clock::{PlaybackClock, PlaybackState};
 use super::data::{Art, AudioTags, Chapter, Clip, Details, MediaError, MediaKind};
 use super::intent::MediaIntent;
@@ -39,6 +41,15 @@ enum StandIn {
     Gone,
 }
 
+/// An active album-art crossfade from an optional outgoing cover to the current art (or record).
+struct ArtFade {
+    previous: Option<Art>,
+    /// Virtual-clock timestamp recorded on the first `tick` after the switch.
+    since: Option<f64>,
+    /// Linear crossfade progress in `0.0..=1.0`.
+    progress: f32,
+}
+
 /// The live values: positions the view binds and never reads.
 #[derive(Clone)]
 pub(crate) struct Lives {
@@ -59,6 +70,10 @@ pub(crate) struct Lives {
     pub(crate) ambient: Live<f32>,
     /// The peeking vinyl disc's offset behind the album cover.
     pub(crate) disc: Live<[f32; 2]>,
+    /// The incoming album cover's opacity during an artwork crossfade.
+    pub(crate) art_in: Live<f32>,
+    /// The outgoing album cover's opacity while dissolving to the vinyl record.
+    pub(crate) art_out: Live<f32>,
 }
 
 impl Default for Lives {
@@ -73,6 +88,8 @@ impl Default for Lives {
             stand_in: Live::new(1.0),
             ambient: Live::new(0.0),
             disc: Live::new([0.0; 2]),
+            art_in: Live::new(1.0),
+            art_out: Live::new(0.0),
         }
     }
 }
@@ -102,6 +119,7 @@ pub(crate) struct Shown {
     plan: Plan,
     volume: (u32, bool),
     art: Option<u64>,
+    art_fade: Option<Option<u64>>,
 }
 
 pub struct MediaState {
@@ -134,6 +152,7 @@ pub struct MediaState {
     frame: Option<[u32; 2]>,
     ambient: AmbientGlow,
     art: Option<Art>,
+    art_fade: Option<ArtFade>,
     /// The peeking vinyl disc's horizontal offset behind the album cover, as a share of side.
     disc_offset: f32,
     tags: AudioTags,
@@ -215,6 +234,7 @@ impl MediaState {
             frame: None,
             ambient: AmbientGlow::new(),
             art: None,
+            art_fade: None,
             disc_offset: DISC_TUCKED,
             tags: AudioTags::default(),
             spectrum: Spectrum::default(),
@@ -268,6 +288,11 @@ impl MediaState {
         self.aspect = None;
         self.frame = None;
         self.ambient.clear();
+        if self.clip.kind != MediaKind::Audio {
+            self.art = None;
+            self.clear_art_fade();
+            self.disc_offset = DISC_TUCKED;
+        }
         self.viewport
             .set_default_mode(viewport_mode(self.clip.kind));
         self.viewport.set_content(None);
@@ -302,6 +327,7 @@ impl MediaState {
         }
         self.clip.kind = MediaKind::Video;
         self.art = None;
+        self.clear_art_fade();
         self.disc_offset = DISC_TUCKED;
         self.tags = AudioTags::default();
         self.spectrum = Spectrum::default();
@@ -459,12 +485,71 @@ impl MediaState {
         if art.is_none() {
             self.disc_offset = DISC_TUCKED;
         }
-        self.art = art;
+        let same = match (&self.art, &art) {
+            (Some(cur), Some(next)) => cur.id == next.id,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            self.art = art;
+            self.place();
+            return;
+        }
+        let previous = std::mem::replace(&mut self.art, art);
+        if self.clip.kind == MediaKind::Audio && self.motion.get() {
+            self.art_fade = Some(ArtFade {
+                previous,
+                since: None,
+                progress: 0.0,
+            });
+            self.sync_art_opacity();
+        } else {
+            self.clear_art_fade();
+        }
         self.place();
+    }
+
+    /// Seeds initial album artwork without starting a crossfade (used when carrying art across audio tracks).
+    pub fn seed_art(&mut self, art: Option<Art>) {
+        if art.is_none() {
+            self.disc_offset = DISC_TUCKED;
+        }
+        self.art = art;
+        self.clear_art_fade();
+        self.place();
+    }
+
+    /// Updates whether motion animations are enabled before the next view build.
+    pub fn set_motion(&mut self, animations: bool) {
+        self.motion.set(animations);
+        if !animations {
+            self.clear_art_fade();
+        }
     }
 
     pub fn art(&self) -> Option<&Art> {
         self.art.as_ref()
+    }
+
+    /// The outgoing cover retained during an active album-art crossfade, if any.
+    pub fn outgoing_art(&self) -> Option<&Art> {
+        self.motion
+            .get()
+            .then(|| self.art_fade.as_ref().and_then(|f| f.previous.as_ref()))
+            .flatten()
+    }
+
+    /// Whether an album-art crossfade is currently active.
+    pub fn art_fading(&self) -> bool {
+        self.motion.get() && self.art_fade.is_some()
+    }
+
+    /// Current album-art crossfade progress in `0.0..=1.0` (`1.0` when idle).
+    pub fn art_fade_progress(&self) -> f32 {
+        if !self.motion.get() {
+            return 1.0;
+        }
+        self.art_fade.as_ref().map_or(1.0, |f| f.progress)
     }
 
     /// The peeking vinyl disc's current offset behind the album cover, as a fraction of cover side.
@@ -606,11 +691,13 @@ impl MediaState {
 
         let spectrum = self.clip.kind == MediaKind::Audio && self.spectrum.tick(elapsed);
         let disc_moving = self.step_disc(elapsed, motion);
+        let art_fading = self.step_art_fade(now, motion);
         self.check_decode();
         self.place();
 
         let fading = matches!(self.stand_in, StandIn::Fading(_));
-        if self.playing() || spectrum || self.levels.moving() || fading || disc_moving {
+        if self.playing() || spectrum || self.levels.moving() || fading || disc_moving || art_fading
+        {
             tx.wake_after(FRAME);
         }
         self.stale()
@@ -670,6 +757,48 @@ impl MediaState {
             moved
         };
         (self.disc_offset - target).abs() > 0.0
+    }
+
+    /// Advances an active album-art crossfade across `ART_FADE_SECONDS`. True while still fading.
+    fn step_art_fade(&mut self, now: f64, motion: bool) -> bool {
+        let Some(fade) = &mut self.art_fade else {
+            return false;
+        };
+        if self.clip.kind != MediaKind::Audio || !motion {
+            self.clear_art_fade();
+            return false;
+        }
+        let since = *fade.since.get_or_insert(now);
+        let progress = ((now - since) / ART_FADE_SECONDS).clamp(0.0, 1.0) as f32;
+        if progress >= 1.0 {
+            self.clear_art_fade();
+            return false;
+        }
+        fade.progress = progress;
+        self.sync_art_opacity();
+        true
+    }
+
+    fn sync_art_opacity(&self) {
+        let Some(fade) = &self.art_fade else {
+            self.live.art_in.set(1.0);
+            self.live.art_out.set(0.0);
+            return;
+        };
+        if self.art.is_some() {
+            // Keep the outgoing cover opaque beneath the incoming one to avoid a brightness dip.
+            self.live.art_in.set(fade.progress);
+            self.live.art_out.set(1.0);
+        } else {
+            self.live.art_in.set(1.0);
+            self.live.art_out.set(1.0 - fade.progress);
+        }
+    }
+
+    fn clear_art_fade(&mut self) {
+        self.art_fade = None;
+        self.live.art_in.set(1.0);
+        self.live.art_out.set(0.0);
     }
 
     fn read(&mut self, clock: &dyn PlaybackClock, now: f64) {
@@ -1099,6 +1228,11 @@ impl MediaState {
             plan: self.plan,
             volume: ((self.volume * 1000.0).round() as u32, self.muted),
             art: self.art.as_ref().map(|a| a.id),
+            art_fade: self.art_fading().then(|| {
+                self.art_fade
+                    .as_ref()
+                    .and_then(|f| f.previous.as_ref().map(|a| a.id))
+            }),
         }
     }
 
