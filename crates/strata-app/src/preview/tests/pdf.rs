@@ -1,320 +1,514 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, Mods, Tx};
+use std::{sync::Arc, time::Duration};
+
+use rune::{Key, Mods};
+use strata_components::{
+    pdf_view::PdfState,
+    preview_drawer::{FindStatus, HostedPreview},
+};
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::settings::{KeymapOverrides, TextSize};
-use strata_fs::services::PreviewContent;
+use strata_fs::services::{MediaPreviewSize, PdfTextIndex, PdfTextLayer, PreviewContent};
+use strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
 
-use super::{
-    super::pdf,
-    provider::{Recorded, install, png},
-    wait_for_code_preview,
-};
-use super::{MODULE, disable_auto_preview, focus_view, listed, press, select, space};
+use super::*;
 use crate::{
-    App, shell,
-    test_support::{PATIENCE, hosted, hosted_after},
+    host::offscreen::Offscreen,
+    preview::pdf,
+    shell,
+    test_support::{PATIENCE, hosted_after},
 };
 
 const PAGES: i32 = 30;
+const QUIET: Duration = Duration::from_millis(120);
 
-/// Answers request `index` with its page rendered at the width it asked, and says which page.
-fn answer_page(pages: &Recorded, index: usize) -> usize {
-    let request = pages.request(index);
-    let width = u32::try_from(request.media_size.width).expect("a width");
-    pages.answer(
-        index,
+fn page_png(w: u32) -> Vec<u8> {
+    png(w, w * 11 / 8)
+}
+fn text_layer(text: &str, width: f32, height: f32) -> Arc<PdfTextLayer> {
+    let glyphs = text
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let x = 10.0 + i as f32 * 8.0;
+            if c == '\n' {
+                [x, 12.0, x, 12.0]
+            } else {
+                [x, 12.0, x + 8.0, 26.0]
+            }
+        })
+        .collect();
+    Arc::new(PdfTextLayer {
+        width,
+        height,
+        text: text.to_owned(),
+        glyphs,
+    })
+}
+fn mount_pdf(h: &mut Offscreen, p: &Recorded, total: i32, page0: Option<&str>) {
+    install(h, p);
+    h.runtime().update(|a, _| a.preview.viewer = Viewer::Empty);
+    while h.turn() {}
+    let layer = page0.map(|t| text_layer(t, 400.0, 550.0));
+    h.runtime().update(move |a, _| {
+        let e: FileEntry = a.preview.current.clone().unwrap();
+        a.preview.viewer = pdf::viewer(e, (&page_png(80), 0, total), layer);
+    });
+    while h.turn() {}
+}
+fn show_pdf(h: &mut Offscreen, p: &Recorded, total: i32, page0: Option<&str>) -> tempfile::TempDir {
+    let dir = listed(h);
+    disable_auto_preview(h);
+    select(h, &Location::local(dir.path().join("todo.txt")));
+    focus_view(h);
+    space(h);
+    wait_for_code_preview(h);
+    mount_pdf(h, p, total, page0);
+    dir
+}
+fn pdf_state(h: &Offscreen) -> &PdfState {
+    match &h.app().preview.viewer {
+        Viewer::Pdf(p) => &p.state,
+        _ => panic!("pdf"),
+    }
+}
+fn find_st(h: &Offscreen) -> Option<FindStatus> {
+    h.app().preview.viewer.find_status()
+}
+fn st(cur: Option<usize>, total: usize) -> Option<FindStatus> {
+    Some(FindStatus {
+        current: cur,
+        total,
+    })
+}
+fn start_find(h: &mut Offscreen, q: &str) {
+    focus_key(h, pdf::PDF_KEY);
+    press(h, Key::Command('f'), CTRL_CMD);
+    type_text(h, q);
+}
+fn answer_page(p: &Recorded, i: usize, pages: i32, text_layer: Option<Arc<PdfTextLayer>>) -> usize {
+    let req = p.request(i);
+    let bytes = if req.media_size == MediaPreviewSize::new(16, 16) {
+        Vec::new()
+    } else {
+        page_png(u32::try_from(req.media_size.width).unwrap())
+    };
+    p.answer(
+        i,
         PreviewContent::Pdf {
-            png: page_png(width),
-            page: request.pdf_page,
-            pages: PAGES,
-            text_layer: None,
+            png: bytes,
+            page: req.pdf_page,
+            pages,
+            text_layer,
         },
     );
-    usize::try_from(request.pdf_page).expect("a page")
+    usize::try_from(req.pdf_page).unwrap()
 }
-
-/// A blank page `width` pixels wide, Letter-shaped.
-fn page_png(width: u32) -> Vec<u8> {
-    png(width, width * 11 / 8)
-}
-
-fn show_pdf(host: &mut crate::host::offscreen::Offscreen, pages: &Recorded) -> tempfile::TempDir {
-    let folder = listed(host);
-    disable_auto_preview(host);
-    select(host, &Location::local(folder.path().join("todo.txt")));
-    focus_view(host);
-    space(host);
-    wait_for_code_preview(host);
-    open_pdf(host, pages);
-    folder
-}
-
-fn open_pdf(host: &mut crate::host::offscreen::Offscreen, pages: &Recorded) {
-    install(host, pages);
-    host.runtime().update(move |app: &mut App, _: &mut Tx| {
-        let entry: FileEntry = app.preview.current.clone().expect("a previewed file");
-        app.preview.viewer = pdf::viewer(entry, (&page_png(80), 0, PAGES), None);
-    });
-    while host.turn() {}
-}
-
-fn held(host: &crate::host::offscreen::Offscreen, page: usize) -> Option<[u32; 2]> {
-    match &host.app().preview.viewer {
-        super::Viewer::Pdf(pdf) => pdf.state.held(page),
-        _ => None,
-    }
-}
-
-fn level(host: &crate::host::offscreen::Offscreen) -> f32 {
-    match &host.app().preview.viewer {
-        super::Viewer::Pdf(pdf) => pdf.state.level(),
-        _ => panic!("the PDF preview"),
-    }
-}
-
-#[test]
-fn pages_render_one_at_a_time_and_stale_or_unwanted_ones_are_dropped() {
-    hosted(
-        MODULE,
-        "pdf::pages_render_one_at_a_time_and_stale_or_unwanted_ones_are_dropped",
-        |mut host| {
-            let pages = Recorded::default();
-            let _folder = show_pdf(&mut host, &pages);
-            assert!(
-                host.run_until(PATIENCE, |_| pages.count() == 1),
-                "a page asked"
-            );
-            for _ in 0..5 {
-                host.turn();
-            }
-            assert_eq!(pages.count(), 1, "one render at a time");
-
-            let page = answer_page(&pages, 0);
-            let width = u32::try_from(pages.request(0).media_size.width).unwrap();
-            let landed = host.run_until(PATIENCE, |host| {
-                held(host, page).is_some_and(|[w, _]| w == width)
-            });
-            assert!(landed, "page {page} lands at the width it asked");
-            assert!(
-                host.run_until(PATIENCE, |_| pages.count() == 2),
-                "the next page"
-            );
-
-            host.runtime().update(|_: &mut App, tx: &mut Tx| {
-                tx.scroll_to_y(format!("{}-scroll", pdf::PDF_KEY), f32::MAX);
-            });
-            let dropped = host.run_until(PATIENCE, |_| pages.dropped_unanswered(1));
-            assert!(
-                dropped,
-                "a page scrolled out of view is no longer asked for"
-            );
-
-            let last = pages.count() - 1;
-            open_pdf(&mut host, &pages);
-            let stale = answer_page(&pages, last);
-            for _ in 0..20 {
-                host.turn();
-            }
-            assert_eq!(held(&host, stale), None, "an answer for the old viewer");
-        },
-    );
-}
-
-/// Writes `saved` as the test process's `settings.toml`.
-fn save(saved: &str) {
-    let file = strata_core::storage::config_directory().join("settings.toml");
-    std::fs::create_dir_all(file.parent().expect("a folder")).expect("settings folder");
-    std::fs::write(file, saved).expect("settings");
-}
-
-/// Zooms the PDF in, from the poll as a host restoring a zoom would.
-fn zoom_in(host: &mut crate::host::offscreen::Offscreen) {
-    host.runtime().update(|app: &mut App, tx: &mut Tx| {
-        if let super::Viewer::Pdf(pdf) = &mut app.preview.viewer {
-            pdf.state.set_level(2.0);
+fn answer_pages(
+    h: &mut Offscreen,
+    p: &Recorded,
+    total: i32,
+    texts: &[Option<&str>],
+    start: usize,
+) -> usize {
+    let mut i = start;
+    while h.run_until(QUIET, |_| p.count() > i) {
+        let req = p.request(i);
+        let pg = usize::try_from(req.pdf_page).unwrap();
+        let text = texts.get(pg).copied().flatten().map(|t| {
+            let (w, hh) = if req.media_size == MediaPreviewSize::new(16, 16) {
+                (16.0, 22.0)
+            } else {
+                (req.media_size.width as f32, req.media_size.height as f32)
+            };
+            text_layer(t, w, hh)
+        });
+        answer_page(p, i, total, text);
+        while h.turn() {}
+        i += 1;
+        if i >= start + total as usize * 2 {
+            break;
         }
-        tx.focus(pdf::PDF_KEY, true);
-    });
-    let zoomed = host.run_until(PATIENCE, |host| level(host) > 1.5);
-    assert!(zoomed, "the PDF zoomed in");
+    }
+    i
 }
 
-fn text_size(host: &crate::host::offscreen::Offscreen) -> TextSize {
-    shell::preferences(host.app()).text_size
-}
+hosted_test!(
+    pdf_renders_serially_drops_stale_pages_jumps_and_handles_escape,
+    |h| {
+        let p = Recorded::default();
+        let _dir = show_pdf(&mut h, &p, PAGES, None);
+
+        assert!(h.run_until(PATIENCE, |_| p.count() == 1));
+        for _ in 0..5 {
+            h.turn();
+        }
+        assert_eq!(p.count(), 1);
+        let pg = answer_page(&p, 0, PAGES, None);
+        let w = u32::try_from(p.request(0).media_size.width).unwrap();
+        wait_until(&mut h, |h| {
+            pdf_state(h).held(pg).is_some_and(|[hw, _]| hw == w)
+        });
+        assert!(h.run_until(PATIENCE, |_| p.count() == 2));
+
+        h.runtime()
+            .update(|_, tx| tx.scroll_to_y(format!("{}-scroll", pdf::PDF_KEY), f32::MAX));
+        assert!(h.run_until(PATIENCE, |_| p.dropped_unanswered(1)));
+
+        let last = p.count() - 1;
+        mount_pdf(&mut h, &p, PAGES, None);
+        let stale = answer_page(&p, last, PAGES, None);
+        for _ in 0..20 {
+            h.turn();
+        }
+        assert_eq!(pdf_state(&h).held(stale), None);
+
+        // Jump-to-page, Next button, Escape cancels edit then closes hovered preview.
+        let (input_k, next_k) = (
+            format!("{}-page-input", pdf::PDF_KEY),
+            format!("{}-page-next", pdf::PDF_KEY),
+        );
+        fn page(h: &Offscreen) -> (usize, &str) {
+            (pdf_state(h).current_page(), pdf_state(h).page_input_text())
+        }
+        assert_eq!(page(&h), (0, "1"));
+
+        focus_key(&mut h, &input_k);
+        assert!(pdf_state(&h).is_page_input_focused());
+        type_text(&mut h, "15");
+        key(&mut h, Key::Enter);
+        for _ in 0..8 {
+            h.turn();
+        }
+        assert!(
+            page(&h) == (14, "15")
+                && !pdf_state(&h).is_page_input_focused()
+                && h.app().preview.enabled
+        );
+
+        click_key(&mut h, &next_k);
+        assert_eq!(page(&h), (15, "16"));
+
+        focus_key(&mut h, &input_k);
+        ch(&mut h, "2");
+        esc(&mut h);
+        assert!(
+            h.app().preview.enabled
+                && !pdf_state(&h).is_page_input_focused()
+                && page(&h) == (15, "16")
+        );
+
+        let (hx, hy) = element_center(&mut h, &format!("{}-scroll", pdf::PDF_KEY));
+        h.runtime().pointer_move(hx, hy);
+        while h.turn() {}
+        focus_view(&mut h);
+        esc(&mut h);
+        assert!(!h.app().preview.enabled);
+    }
+);
 
 #[test]
 fn the_pdf_zoom_reset_follows_the_key_map_ahead_of_the_text_size() {
     hosted_after(
         MODULE,
         "pdf::the_pdf_zoom_reset_follows_the_key_map_ahead_of_the_text_size",
-        || save("text_size = 21\n[keymap.default]\npdf_zoom_reset = [\"<Control>e\"]\n"),
-        |mut host| {
-            let ctrl = Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            };
-            let _folder = show_pdf(&mut host, &Recorded::default());
-
-            zoom_in(&mut host);
-            press(&mut host, Key::Command('e'), ctrl);
-            assert!(level(&host) < 1.01, "the rebound key resets the PDF");
-            assert_eq!(text_size(&host), TextSize::new(21));
-
-            zoom_in(&mut host);
-            press(&mut host, Key::Command('0'), ctrl);
-            assert!(level(&host) > 1.5, "Ctrl+0 is no longer the PDF's");
-            assert_eq!(
-                text_size(&host),
-                TextSize::default(),
-                "Ctrl+0 resets the text"
-            );
-
-            host.runtime().update(|app: &mut App, _: &mut Tx| {
-                shell::saved(app).change(|settings| {
-                    settings.keymap = KeymapOverrides::default();
-                    settings.text_size = TextSize::new(21);
+        || {
+            let f = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(
+                f,
+                "text_size = 21\n[keymap.default]\npdf_zoom_reset = [\"<Control>e\"]\n",
+            )
+            .unwrap();
+        },
+        |mut h| {
+            let _dir = show_pdf(&mut h, &Recorded::default(), PAGES, None);
+            let zoom_in = |h: &mut Offscreen| {
+                h.runtime().update(|a, tx| {
+                    if let Viewer::Pdf(p) = &mut a.preview.viewer {
+                        p.state.set_level(2.0);
+                    }
+                    tx.focus(pdf::PDF_KEY, true);
                 });
+                wait_until(h, |h| pdf_state(h).level() > 1.5);
+            };
+            zoom_in(&mut h);
+            press(&mut h, Key::Command('e'), CTRL_CMD);
+            assert!(
+                pdf_state(&h).level() < 1.01
+                    && shell::preferences(h.app()).text_size == TextSize::new(21)
+            );
+
+            zoom_in(&mut h);
+            press(&mut h, Key::Command('0'), CTRL_CMD);
+            assert!(
+                pdf_state(&h).level() > 1.5
+                    && shell::preferences(h.app()).text_size == TextSize::default()
+            );
+
+            set_prefs(&mut h, |s| {
+                s.keymap = KeymapOverrides::default();
+                s.text_size = TextSize::new(21);
             });
-            zoom_in(&mut host);
-            press(&mut host, Key::Command('0'), ctrl);
-            assert!(level(&host) < 1.01, "the shipped Ctrl+0 resets the PDF");
+            zoom_in(&mut h);
+            press(&mut h, Key::Command('0'), CTRL_CMD);
+            assert!(
+                pdf_state(&h).level() < 1.01
+                    && shell::preferences(h.app()).text_size == TextSize::new(21)
+            );
+        },
+    );
+}
+
+hosted_test!(
+    pdf_find_per_page_fallback_stepping_offscreen_reveal_cancel_and_guards,
+    |h| {
+        // 1. Per-page TextOnly search, stepping/wrapping, Escape cleanup.
+        let p = Recorded::default();
+        let texts = [
+            Some("Alpha intro p1"),
+            Some("No match"),
+            Some("Second ALPHA p3"),
+            None,
+            Some("Final alpha TREASURE p5"),
+        ];
+        let dir = show_pdf(&mut h, &p, 5, texts[0]);
+        assert!(h.app().preview.viewer.searchable() && has_element_key(&h, "preview-find"));
+        let next_i = answer_pages(&mut h, &p, 5, &texts, 0);
+
+        start_find(&mut h, "alpha");
+        assert!(h.app().preview.drawer.is_finding() && has_element_key(&h, "preview-find-field"));
+        wait_until(&mut h, |h| find_st(h) == st(Some(1), 1));
+        assert_eq!(pdf_state(&h).selected_text(), "Alpha");
+
+        p.wait_for(&mut h, next_i);
+        let after_i = answer_pages(&mut h, &p, 5, &texts, next_i);
+        assert!(
+            (next_i..after_i).any(|i| p.request(i).media_size == MediaPreviewSize::new(16, 16))
+        );
+        wait_until(&mut h, |h| find_st(h) == st(Some(1), 3));
+        assert_eq!(pdf_state(&h).held(4), None);
+
+        for (mods, cur, sel) in [
+            (Mods::default(), 2, "ALPHA"),
+            (Mods::default(), 3, "alpha"),
+            (Mods::default(), 1, "Alpha"),
+            (SHIFT, 3, "alpha"),
+        ] {
+            press(&mut h, Key::Enter, mods);
             assert_eq!(
-                text_size(&host),
-                TextSize::new(21),
-                "and leaves the text size"
+                (find_st(&h), pdf_state(&h).selected_text().as_str()),
+                (st(Some(cur), 3), sel)
             );
-        },
-    );
-}
+        }
 
-/// Puts the pointer over the middle of the PDF's pages.
-fn hover_pages(host: &mut crate::host::offscreen::Offscreen) {
-    let scroll = format!("{}-scroll", pdf::PDF_KEY);
-    let elements = host.runtime().elements();
-    let pages = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(scroll.as_str()));
-    let [x, y, w, h] = pages.expect("the pages are mounted").visible;
-    host.runtime().pointer_move(x + w / 2.0, y + h / 2.0);
-    while host.turn() {}
-}
+        esc(&mut h);
+        assert!(
+            !h.app().preview.drawer.is_finding()
+                && h.app().preview.enabled
+                && focused_key(&h).as_deref() == Some(pdf::PDF_KEY)
+                && find_st(&h) == st(None, 0)
+                && pdf_state(&h).selected_text() == "alpha"
+        );
 
-#[test]
-fn escape_closes_a_pdf_preview_under_the_pointer() {
-    hosted(
-        MODULE,
-        "pdf::escape_closes_a_pdf_preview_under_the_pointer",
-        |mut host| {
-            let _folder = show_pdf(&mut host, &Recorded::default());
-            hover_pages(&mut host);
-            focus_view(&mut host);
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().preview.enabled, "Escape closes the preview");
-        },
-    );
-}
+        // 2. Offscreen async hit reveals page; 10xer `/` opens find & Escape returns focus.
+        let po = Recorded::default();
+        let off = [
+            Some("p0"),
+            Some("p1"),
+            Some("p2"),
+            Some("p3"),
+            Some("p4 TREASURE"),
+        ];
+        mount_pdf(&mut h, &po, 5, off[0]);
+        let idx = answer_pages(&mut h, &po, 5, &off, 0);
+        assert_eq!(pdf_state(&h).scroll_offset(), 0.0);
+        start_find(&mut h, "treasure");
+        assert_eq!(find_st(&h), st(None, 0));
+        po.wait_for(&mut h, idx);
+        answer_pages(&mut h, &po, 5, &off, idx);
+        wait_until(&mut h, |h| {
+            find_st(h) == st(Some(1), 1) && pdf_state(h).scroll_offset() > 0.0
+        });
+        assert_eq!(pdf_state(&h).selected_text(), "TREASURE");
+        esc(&mut h);
 
-fn current_page(host: &crate::host::offscreen::Offscreen) -> usize {
-    match &host.app().preview.viewer {
-        super::Viewer::Pdf(pdf) => pdf.state.current_page(),
-        _ => panic!("the PDF preview"),
-    }
-}
+        set_prefs(&mut h, |s| s.tenxer_mode = true);
+        focus_key(&mut h, pdf::PDF_KEY);
+        ch(&mut h, "/");
+        assert!(h.app().preview.drawer.is_finding() && h.app().preview.drawer.is_find_focused());
+        type_text(&mut h, "treasure");
+        assert_eq!(find_st(&h), st(Some(1), 1));
+        esc(&mut h);
+        assert_eq!(focused_key(&h).as_deref(), Some(pdf::PDF_KEY));
+        set_prefs(&mut h, |s| s.tenxer_mode = false);
 
-fn page_input_text(host: &crate::host::offscreen::Offscreen) -> String {
-    match &host.app().preview.viewer {
-        super::Viewer::Pdf(pdf) => pdf.state.page_input_text().to_owned(),
-        _ => panic!("the PDF preview"),
-    }
-}
-
-fn page_input_focused(host: &crate::host::offscreen::Offscreen) -> bool {
-    match &host.app().preview.viewer {
-        super::Viewer::Pdf(pdf) => pdf.state.is_page_input_focused(),
-        _ => panic!("the PDF preview"),
-    }
-}
-
-fn focus_key(host: &mut crate::host::offscreen::Offscreen, key: &str) {
-    let key = key.to_owned();
-    host.runtime().update(move |_: &mut App, tx: &mut Tx| {
-        tx.focus(key, true);
-    });
-    while host.turn() {}
-}
-
-fn click_key(host: &mut crate::host::offscreen::Offscreen, key: &str) {
-    let target = host
-        .runtime()
-        .elements()
-        .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("element `{key}` should be mounted"));
-    let [x, y, w, h] = target.visible;
-    host.runtime().pointer_move(x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_down(x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_up(x + w / 2.0, y + h / 2.0);
-    for _ in 0..8 {
-        host.turn();
-    }
-}
-
-#[test]
-fn jump_to_page_box_navigates_and_escape_cancels_without_closing_preview() {
-    hosted(
-        MODULE,
-        "pdf::jump_to_page_box_navigates_and_escape_cancels_without_closing_preview",
-        |mut host| {
-            let _folder = show_pdf(&mut host, &Recorded::default());
-            let input_key = format!("{}-page-input", pdf::PDF_KEY);
-            let next_key = format!("{}-page-next", pdf::PDF_KEY);
-
-            assert_eq!(current_page(&host), 0);
-            assert_eq!(page_input_text(&host), "1");
-
-            // Focus page input, type "15", press Enter -> jumps to page 15 and refocuses PDF.
-            focus_key(&mut host, &input_key);
-            assert!(page_input_focused(&host));
-            for ch in ['1', '5'] {
-                press(&mut host, Key::Text(ch.to_string()), Mods::default());
+        // 3. In-flight TextOnly cancels on Escape, file switch, and preview close.
+        let ct = [Some("First page text"); 8];
+        for action in 0..3 {
+            let pc = Recorded::default();
+            mount_pdf(&mut h, &pc, 8, ct[0]);
+            let ci = answer_pages(&mut h, &pc, 8, &ct, 0);
+            start_find(&mut h, "missing");
+            pc.wait_for(&mut h, ci);
+            assert_eq!(pc.request(ci).media_size, MediaPreviewSize::new(16, 16));
+            match action {
+                0 => esc(&mut h),
+                1 => select(&mut h, &Location::local(dir.path().join("readme.md"))),
+                _ => h.runtime().update(|a, tx| {
+                    super::super::dismiss_escape(a, tx);
+                }),
             }
-            press(&mut host, Key::Enter, Mods::default());
-            for _ in 0..8 {
-                host.turn();
+            assert!(h.run_until(PATIENCE, |_| pc.dropped_unanswered(ci)));
+            if action == 1 {
+                select(&mut h, &Location::local(dir.path().join("todo.txt")));
             }
-            assert_eq!(current_page(&host), 14, "jumped to page 15 (0-based 14)");
-            assert_eq!(page_input_text(&host), "15");
-            assert!(!page_input_focused(&host));
-            assert!(host.app().preview.enabled, "preview remains open");
+        }
 
-            // Next button steps to page 16.
-            click_key(&mut host, &next_key);
-            assert_eq!(current_page(&host), 15);
-            assert_eq!(page_input_text(&host), "16");
-
-            // Typing into page input and pressing Escape cancels edit without closing preview.
-            focus_key(&mut host, &input_key);
-            press(&mut host, Key::Text("2".into()), Mods::default());
-            press(&mut host, Key::Escape, Mods::default());
-            while host.turn() {}
-            assert!(
-                host.app().preview.enabled,
-                "Escape while editing page input must not close the preview drawer"
+        // 4. Locked and failed PDFs are not searchable and hide Find.
+        for (name, msg, exp_open) in [
+            ("readme.md", PDF_PASSWORD_PROTECTED, true),
+            ("todo.txt", "Unable to parse damaged PDF", false),
+        ] {
+            let pm = Recorded::default();
+            install(&mut h, &pm);
+            select(&mut h, &Location::local(dir.path().join(name)));
+            if !h.app().preview.enabled {
+                focus_view(&mut h);
+                space(&mut h);
+            }
+            pm.wait_for(&mut h, 0);
+            pm.fail(0, msg);
+            wait_until(
+                &mut h,
+                |h| matches!(h.app().preview.viewer, Viewer::Message { can_open, .. } if can_open == exp_open),
             );
-            assert!(!page_input_focused(&host));
-            assert_eq!(current_page(&host), 15);
-            assert_eq!(page_input_text(&host), "16");
+            assert!(!h.app().preview.viewer.searchable() && !has_element_key(&h, "preview-find"));
+            press(&mut h, Key::Command('f'), CTRL_CMD);
+            assert!(!h.app().preview.drawer.is_finding());
+        }
+    }
+);
 
-            // A subsequent Escape (outside the page input) closes the preview drawer.
-            press(&mut host, Key::Escape, Mods::default());
-            while host.turn() {}
+hosted_test!(
+    pdf_find_single_pass_index_cancel_failure_and_truncation,
+    |h| {
+        // 1. Single-pass index suppresses 16x16 TextOnly, reveals offscreen hit, upgrades glyphs, reuses index.
+        let p = Recorded::default();
+        p.enable_pdf_text();
+        let texts = [
+            Some("Page zero intro"),
+            Some("p1"),
+            Some("p2"),
+            Some("p3"),
+            Some("p4 TREASURE"),
+        ];
+        let dir = show_pdf(&mut h, &p, 5, texts[0]);
+        let after_init = answer_pages(&mut h, &p, 5, &texts, 0);
+
+        start_find(&mut h, "treasure");
+        p.wait_for_pdf_text(&mut h, 0);
+        wait_until(&mut h, |h| h.app().preview.viewer.busy().is_some());
+        assert_eq!(p.count(), after_init);
+
+        p.answer_pdf_text(
+            0,
+            Ok(PdfTextIndex {
+                pages: texts.iter().map(|t| t.map(str::to_owned)).collect(),
+                truncated: false,
+            }),
+        );
+        wait_until(&mut h, |h| {
+            find_st(h) == st(Some(1), 1)
+                && h.app().preview.viewer.busy().is_none()
+                && !h.app().preview.viewer.find_partial()
+                && pdf_state(h).scroll_offset() > 0.0
+        });
+        assert!(!has_element_key(&h, "preview-find-partial"));
+        p.wait_for(&mut h, after_init);
+        let after_jump = answer_pages(&mut h, &p, 5, &texts, after_init);
+        assert!(
+            (after_init..after_jump)
+                .all(|i| p.request(i).media_size != MediaPreviewSize::new(16, 16))
+        );
+        wait_until(&mut h, |h| pdf_state(h).selected_text() == "TREASURE");
+
+        esc(&mut h);
+        press(&mut h, Key::Command('f'), CTRL_CMD);
+        type_text(&mut h, "intro");
+        assert_eq!((find_st(&h), p.pdf_text_count()), (st(Some(1), 1), 1));
+        esc(&mut h);
+
+        // 2. Escape & file switch cancel in-flight index; single-page PDF skips extraction.
+        let p2 = Recorded::default();
+        p2.enable_pdf_text();
+        mount_pdf(&mut h, &p2, 4, Some("Page zero"));
+        let _ = answer_pages(&mut h, &p2, 4, &[Some("Page zero"); 4], 0);
+        start_find(&mut h, "missing");
+        p2.wait_for_pdf_text(&mut h, 0);
+        esc(&mut h);
+        assert!(h.run_until(PATIENCE, |_| p2.pdf_text_dropped_unanswered(0)));
+        press(&mut h, Key::Command('f'), CTRL_CMD);
+        p2.wait_for_pdf_text(&mut h, 1);
+        select(&mut h, &Location::local(dir.path().join("readme.md")));
+        assert!(h.run_until(PATIENCE, |_| p2.pdf_text_dropped_unanswered(1)));
+
+        let single = Recorded::default();
+        single.enable_pdf_text();
+        mount_pdf(&mut h, &single, 1, Some("Only page"));
+        start_find(&mut h, "only");
+        assert_eq!((find_st(&h), single.pdf_text_count()), (st(Some(1), 1), 0));
+        esc(&mut h);
+
+        // 3. Failed and truncated indexes mark partial without fanning out to 16x16 TextOnly.
+        let six = [
+            Some("Alpha p0"),
+            Some("No hit p1"),
+            Some("Alpha p2"),
+            Some("Alpha p3"),
+            Some("Alpha p4"),
+            Some("Alpha p5"),
+        ];
+        for (res, exp) in [
+            (Err("sandboxed PDF text extraction timed out".into()), 1),
+            (
+                Ok(PdfTextIndex {
+                    pages: vec![
+                        Some("Alpha p0".into()),
+                        Some("No hit p1".into()),
+                        Some("Alpha p2".into()),
+                    ],
+                    truncated: true,
+                }),
+                2,
+            ),
+        ] {
+            let pf = Recorded::default();
+            pf.enable_pdf_text();
+            mount_pdf(&mut h, &pf, 6, six[0]);
+            let init = answer_pages(&mut h, &pf, 6, &six, 0);
+            start_find(&mut h, "alpha");
+            pf.wait_for_pdf_text(&mut h, 0);
+            pf.answer_pdf_text(0, res);
+            wait_until(&mut h, |h| {
+                find_st(h) == st(Some(1), exp)
+                    && h.app().preview.viewer.busy().is_none()
+                    && h.app().preview.viewer.find_partial()
+            });
             assert!(
-                !host.app().preview.enabled,
-                "Escape outside page input closes the preview drawer"
+                has_element_key(&h, "preview-find-partial")
+                    && !h.run_until(QUIET, |_| pf.count() > init)
             );
-        },
-    );
-}
+
+            esc(&mut h);
+            press(&mut h, Key::Command('f'), CTRL_CMD);
+            assert!(
+                !h.run_until(QUIET, |_| pf.count() > init)
+                    && pf.pdf_text_count() == 1
+                    && h.app().preview.viewer.find_partial()
+            );
+            esc(&mut h);
+        }
+    }
+);

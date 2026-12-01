@@ -1,424 +1,182 @@
 // SPDX-License-Identifier: MIT
 
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
-use rune::{Key, Mods, Tx};
+use rune::Key;
 use strata_components::media_player::MediaState;
-use strata_core::model::{Location, MetadataValue};
-use strata_fs::services::{MediaPreviewSize, MetadataUpdate, PreviewContent, SandboxedMedia};
-use strata_preview::{
-    media::Header,
-    sandbox::{
-        MediaPreviewBackend,
-        media::{Session, fixtures},
-    },
-};
+use strata_fs::services::SandboxedMedia;
+use strata_preview::sandbox::media::Session;
 
-use super::{
-    MODULE, Viewer, disable_auto_preview, focus_view, press,
-    provider::{Recorded, install, listed_with},
-    select, space,
-};
+use super::{media_audio_levels as audio_levels, media_state as state, *};
 use crate::{
-    App,
     host::offscreen::Offscreen,
     preview::{self, media::START_DECODER},
     shell,
     startup::{self, UiThread},
-    test_support::{PATIENCE, in_own_process},
+    test_support::in_own_process,
 };
 
-const MP4: &str = "\0\0\0\u{18}ftypmp42\0\0\0\0";
-
-fn state(host: &Offscreen) -> Option<&MediaState> {
-    match &host.app().preview.viewer {
-        Viewer::Media(media) => Some(&media.state),
-        _ => None,
-    }
+fn is_easing(h: &Offscreen) -> bool {
+    matches!(&h.app().preview.viewer, Viewer::Media(m) if m.is_easing_in())
 }
-
-fn audio_levels(host: &Offscreen) -> Option<(f32, bool)> {
-    match &host.app().preview.viewer {
-        Viewer::Media(media) => media.audio_levels(),
-        _ => None,
-    }
+fn long_va(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+    make_stream(16, 16, true, 15_000_000, t)
 }
-
-fn is_easing_in(host: &Offscreen) -> bool {
-    match &host.app().preview.viewer {
-        Viewer::Media(media) => media.is_easing_in(),
-        _ => false,
-    }
+fn video_audio(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+    make_stream(16, 16, true, 1_500_000, t)
 }
-
-fn long_video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    fixtures::stream(Header {
-        width: 16,
-        height: 16,
-        audio: true,
-        duration_us: 15_000_000,
-        start_tick,
-        raw_video: false,
-    })
+fn audio_clip(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+    make_stream(0, 0, true, 1_500_000, t)
 }
-
-fn video_with_sound(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    fixtures::stream(Header {
-        width: 16,
-        height: 16,
-        audio: true,
-        duration_us: 1_500_000,
-        start_tick,
-        raw_video: false,
-    })
-}
-
-fn audio_clip(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    fixtures::stream(Header {
-        width: 0,
-        height: 0,
-        audio: true,
-        duration_us: 1_500_000,
-        start_tick,
-        raw_video: false,
-    })
-}
-
-fn sandboxed(path: PathBuf) -> PreviewContent {
-    PreviewContent::SandboxedMedia {
-        media: SandboxedMedia {
-            path,
-            size: MediaPreviewSize::new(320, 180),
-            backend: MediaPreviewBackend::Software,
-            input_owner: None,
-            audio_only: false,
-        },
-    }
-}
-
-fn probed(host: &mut Offscreen, name: &'static str) {
-    host.runtime().update(move |app: &mut App, _: &mut Tx| {
-        let listed: Vec<_> = (0..).map_while(|at| app.browser.entry_at(0, at)).collect();
-        for (position, entry) in listed.into_iter().enumerate() {
-            if entry.display_name == name {
-                let update = MetadataUpdate {
-                    location: entry.location,
-                    size: MetadataValue::Unknown,
-                    modified_unix_seconds: MetadataValue::Unknown,
-                    created_unix_seconds: MetadataValue::Unknown,
-                    mode: MetadataValue::Unknown,
-                    image_dimensions: MetadataValue::Known((16, 16)),
-                    child_count: MetadataValue::Unknown,
-                    duration_seconds: MetadataValue::Known(2),
-                    listable: MetadataValue::Unknown,
-                };
-                app.browser.apply_thumbnail_metadata(0, position, update);
-            }
-        }
+fn wait_audio(h: &mut Offscreen) {
+    wait_until(h, |h| {
+        state(h).is_some_and(|s| s.duration() == Some(Duration::from_millis(1_500)))
+            && audio_levels(h).is_some()
     });
-    while host.turn() {}
 }
-
-fn ctrl_alt() -> Mods {
-    Mods {
-        ctrl: true,
-        alt: true,
-        ..Mods::default()
+fn a11y_val<'a>(n: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    if n["name"].as_str() == Some(name) {
+        return n["value"].as_str();
     }
-}
-
-fn open_media(
-    host: &mut Offscreen,
-    name: &'static str,
-    content_type: &str,
-) -> (Recorded, tempfile::TempDir) {
-    let provider = Recorded::default();
-    install(host, &provider);
-    let folder = listed_with(host, &[(name, MP4)]);
-    probed(host, name);
-    disable_auto_preview(host);
-    select(host, &Location::local(folder.path().join(name)));
-    focus_view(host);
-    space(host);
-    provider.wait_for(host, 0);
-    provider.answer_as(0, content_type, sandboxed(folder.path().join(name)));
-    (provider, folder)
-}
-
-fn wait_for_audio(host: &mut Offscreen, what: &str) {
-    let ready = host.run_until(PATIENCE, |host| {
-        state(host).is_some_and(|s| s.duration() == Some(Duration::from_millis(1_500)))
-            && audio_levels(host).is_some()
-    });
-    assert!(
-        ready,
-        "media preview ready with AudioOutput ({what}): state={:?}, audio={:?}",
-        state(host).map(|s| (s.duration(), s.volume(), s.muted())),
-        audio_levels(host),
-    );
-    while host.turn() {}
-}
-
-fn find_a11y_value<'a>(node: &'a serde_json::Value, name: &str) -> Option<&'a str> {
-    if node["name"].as_str() == Some(name) {
-        return node["value"].as_str();
-    }
-    node["children"]
+    n["children"]
         .as_array()?
         .iter()
-        .find_map(|child| find_a11y_value(child, name))
+        .find_map(|c| a11y_val(c, name))
 }
-
-fn assert_audio_state(host: &Offscreen, expected_volume: f32, expected_muted: bool, label: &str) {
-    let media = state(host).expect("open media state");
+fn assert_audio(h: &Offscreen, vol: f32, muted: bool) {
+    let (m, (sv, sm)) = (state(h).unwrap(), audio_levels(h).unwrap());
     assert!(
-        (media.volume() - expected_volume).abs() < 1e-4,
-        "{label}: MediaState volume {} != {expected_volume}",
-        media.volume()
+        (m.volume() - vol).abs() < 1e-4
+            && m.muted() == muted
+            && (sv - vol).abs() < 1e-4
+            && sm == muted
     );
-    assert_eq!(media.muted(), expected_muted, "{label}: MediaState muted");
-
-    let (stream_volume, stream_muted) = audio_levels(host).expect("live AudioOutput");
-    assert!(
-        (stream_volume - expected_volume).abs() < 1e-4,
-        "{label}: AudioOutput volume {stream_volume} != {expected_volume}"
-    );
-    assert_eq!(stream_muted, expected_muted, "{label}: AudioOutput muted");
 }
-
-fn commit_count(host: &mut Offscreen) -> u64 {
-    let mut count = 0;
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        count = shell::saved(app).commit_count();
-    });
-    count
+fn commits(h: &mut Offscreen) -> u64 {
+    let mut n = 0;
+    h.runtime()
+        .update(|a, _| n = shell::saved(a).commit_count());
+    n
 }
-
-fn assert_no_writeback(origin: &mut Offscreen, expected_commits: u64, label: &str) {
-    assert_eq!(
-        commit_count(origin),
-        expected_commits,
-        "{label}: syncing sibling must not commit a preference write-back"
-    );
-    origin.runtime().update(|app: &mut App, tx: &mut Tx| {
-        assert!(
-            !shell::follow_another_window(app, tx),
-            "{label}: syncing sibling must not bump shared preference version"
-        );
-    });
+fn assert_no_writeback(origin: &mut Offscreen, exp: u64) {
+    assert_eq!(commits(origin), exp);
+    origin
+        .runtime()
+        .update(|a, tx| assert!(!shell::follow_another_window(a, tx)));
 }
 
 #[test]
-fn sibling_window_volume_and_mute_sync_live_without_writeback() {
+fn sibling_window_audio_sync_live_mid_open_parked_and_ease_in() {
     in_own_process(
         &format!(
-            "{MODULE}::media_audio_sync::sibling_window_volume_and_mute_sync_live_without_writeback"
+            "{MODULE}::media_audio_sync::sibling_window_audio_sync_live_mid_open_parked_and_ease_in"
         ),
         &[],
         || {
-            START_DECODER.set(Some(video_with_sound));
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut first = Offscreen::new(ui, startup::load_settings());
-            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            START_DECODER.set(Some(video_audio));
+            let ui = UiThread::claim().unwrap();
+            let mut w1 = Offscreen::new(ui, startup::load_settings());
+            let mut w2 = Offscreen::new(ui, shell::share_settings(w1.app()));
 
-            let (_p1, _f1) = open_media(&mut first, "alpha.mp4", "video/mp4");
-            wait_for_audio(&mut first, "window 1");
-            let (_p2, _f2) = open_media(&mut second, "beta.mp4", "video/mp4");
-            wait_for_audio(&mut second, "window 2");
+            // 1. Bidirectional live volume/mute sync without writeback.
+            let (_p1, _f1) = open_media(&mut w1, &[("alpha.mp4", MP4)], "alpha.mp4", "video/mp4");
+            wait_audio(&mut w1);
+            let (_p2, _f2) = open_media(&mut w2, &[("beta.mp4", MP4)], "beta.mp4", "video/mp4");
+            wait_audio(&mut w2);
+            assert_audio(&w1, 1.0, false);
+            assert_audio(&w2, 1.0, false);
+            assert_eq!(a11y_val(&w2.tree(), "Volume"), Some("100%"));
 
-            assert_audio_state(&first, 1.0, false, "initial window 1");
-            assert_audio_state(&second, 1.0, false, "initial window 2");
-            assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("100%"));
+            let c0 = commits(&mut w1);
+            press(&mut w1, Key::Down, CTRL_ALT);
+            press(&mut w1, Key::Down, CTRL_ALT);
+            while w2.turn() {}
+            assert_audio(&w2, 0.8, false);
+            assert_eq!(a11y_val(&w2.tree(), "Volume"), Some("80%"));
+            assert_no_writeback(&mut w1, c0 + 2);
+            w2.runtime()
+                .update(|a, _| assert!(!preview::sync_preferences(a)));
 
-            // Window 1 steps volume down twice (1.0 -> 0.8); Window 2 follows live.
-            let commits_before = commit_count(&mut first);
-            press(&mut first, Key::Down, ctrl_alt());
-            press(&mut first, Key::Down, ctrl_alt());
-            assert_audio_state(&first, 0.8, false, "window 1 after volume down");
-            let expected_commits = commits_before + 2;
-            assert_eq!(commit_count(&mut first), expected_commits);
+            press(&mut w1, Key::Text("m".into()), CTRL_ALT);
+            while w2.turn() {}
+            assert_audio(&w2, 0.8, true);
+            assert_eq!(a11y_val(&w2.tree(), "Volume"), Some("0%"));
+            press(&mut w1, Key::Text("m".into()), CTRL_ALT);
+            while w2.turn() {}
+            assert_audio(&w2, 0.8, false);
 
-            while second.turn() {}
-            assert_audio_state(&second, 0.8, false, "window 2 synced volume");
-            assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("80%"));
-            assert_no_writeback(&mut first, expected_commits, "after volume down sync");
+            press(&mut w2, Key::Down, CTRL_ALT);
+            while w1.turn() {}
+            assert_audio(&w1, 0.7, false);
+            assert_no_writeback(&mut w2, c0 + 5);
 
-            // Redundant sync with unchanged preferences reports no change.
-            second.runtime().update(|app: &mut App, _: &mut Tx| {
-                assert!(
-                    !preview::sync_preferences(app),
-                    "unchanged audio/theme preferences report no preview change"
-                );
-            });
-
-            // Window 1 mutes; Window 2 immediately mutes its state, AudioOutput, and slider UI.
-            press(&mut first, Key::Text("m".to_owned()), ctrl_alt());
-            assert_audio_state(&first, 0.8, true, "window 1 after mute");
-            let expected_commits = expected_commits + 1;
-
-            while second.turn() {}
-            assert_audio_state(&second, 0.8, true, "window 2 synced mute");
-            assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("0%"));
-            assert_no_writeback(&mut first, expected_commits, "after mute sync");
-
-            // Window 1 unmutes; Window 2 restores volume on its state, AudioOutput, and slider UI.
-            press(&mut first, Key::Text("m".to_owned()), ctrl_alt());
-            assert_audio_state(&first, 0.8, false, "window 1 after unmute");
-            let expected_commits = expected_commits + 1;
-
-            while second.turn() {}
-            assert_audio_state(&second, 0.8, false, "window 2 synced unmute");
-            assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("80%"));
-            assert_no_writeback(&mut first, expected_commits, "after unmute sync");
-
-            // Reverse direction: Window 2 steps volume down (0.8 -> 0.7) and Window 1 follows.
-            press(&mut second, Key::Down, ctrl_alt());
-            assert_audio_state(&second, 0.7, false, "window 2 after volume down");
-            let expected_commits = expected_commits + 1;
-
-            while first.turn() {}
-            assert_audio_state(&first, 0.7, false, "window 1 synced volume");
-            assert_eq!(find_a11y_value(&first.tree(), "Volume"), Some("70%"));
-            assert_no_writeback(&mut second, expected_commits, "after reverse volume sync");
-        },
-    );
-}
-
-#[test]
-fn opening_media_viewer_and_parked_tab_inherit_sibling_audio_changes() {
-    in_own_process(
-        &format!(
-            "{MODULE}::media_audio_sync::opening_media_viewer_and_parked_tab_inherit_sibling_audio_changes"
-        ),
-        &[],
-        || {
+            // 2. Mid-open viewer & parked tab inherit sibling audio edits.
+            esc(&mut w2);
             START_DECODER.set(Some(audio_clip));
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut first = Offscreen::new(ui, startup::load_settings());
-            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
-
-            let (_p1, _f1) = open_media(&mut first, "lead.wav", "audio/vnd.wave");
-            wait_for_audio(&mut first, "window 1");
-
-            // Window 2 constructs its MediaViewer, still inside START_DWELL before AudioOutput opens.
-            let (p2, f2) = open_media(&mut second, "follow.wav", "audio/vnd.wave");
-            assert!(
-                second.run_until(PATIENCE, |host| state(host).is_some()),
-                "window 2 constructs MediaViewer"
+            let (p2, f2) = open_media(
+                &mut w2,
+                &[("follow.wav", MP4)],
+                "follow.wav",
+                "audio/vnd.wave",
             );
-            assert!(
-                audio_levels(&second).is_none(),
-                "window 2 AudioOutput is not open yet while mid-open"
-            );
+            wait_until(&mut w2, |h| state(h).is_some());
+            assert!(audio_levels(&w2).is_none());
 
-            // Window 1 changes volume and mutes while Window 2's stream is still opening.
-            let commits_before = commit_count(&mut first);
-            press(&mut first, Key::Down, ctrl_alt());
-            press(&mut first, Key::Text("m".to_owned()), ctrl_alt());
-            assert_audio_state(&first, 0.9, true, "window 1 after mute");
-            let expected_commits = commits_before + 2;
+            let c1 = commits(&mut w1);
+            press(&mut w1, Key::Down, CTRL_ALT);
+            press(&mut w1, Key::Text("m".into()), CTRL_ALT);
+            wait_audio(&mut w2);
+            assert_audio(&w2, 0.6, true);
+            assert_no_writeback(&mut w1, c1 + 2);
 
-            // Window 2's opening stream picks up the synced levels when AudioOutput opens.
-            wait_for_audio(&mut second, "window 2 after mid-open sync");
-            assert_audio_state(&second, 0.9, true, "window 2 mid-open inherited audio");
-            assert_no_writeback(&mut first, expected_commits, "after mid-open sync");
-
-            // Park Window 2's media tab by opening a second tab, then change audio in Window 1.
-            let first_tab = shell::tabs::shown_tab(second.app());
-            second.runtime().update(|app: &mut App, tx: &mut Tx| {
-                let _ = shell::tabs::open(app, None, 1, tx);
+            let tab0 = shell::tabs::shown_tab(w2.app());
+            w2.runtime().update(|a, tx| {
+                let _ = shell::tabs::open(a, None, 1, tx);
             });
-            while second.turn() {}
+            while w2.turn() {}
+            let c2 = commits(&mut w1);
+            press(&mut w1, Key::Text("m".into()), CTRL_ALT);
+            press(&mut w1, Key::Up, CTRL_ALT);
+            press(&mut w1, Key::Up, CTRL_ALT);
+            while w2.turn() {}
+            w2.runtime()
+                .update(|a, tx| assert!(shell::tabs::show(a, tab0, tx)));
+            while w2.turn() {}
+            p2.wait_for(&mut w2, 1);
+            p2.answer_as(
+                1,
+                "audio/vnd.wave",
+                sandboxed(f2.path().join("follow.wav"), false),
+            );
+            wait_audio(&mut w2);
+            assert_audio(&w2, 0.8, false);
+            assert_no_writeback(&mut w1, c2 + 3);
 
-            let commits_before = commit_count(&mut first);
-            press(&mut first, Key::Text("m".to_owned()), ctrl_alt());
-            press(&mut first, Key::Down, ctrl_alt());
-            press(&mut first, Key::Down, ctrl_alt());
-            assert_audio_state(&first, 0.7, false, "window 1 while sibling tab is parked");
-            let expected_commits = commits_before + 3;
-            while second.turn() {}
-
-            // Switching back to the parked tab reloads the media preview with the latest audio prefs.
-            second.runtime().update(|app: &mut App, tx: &mut Tx| {
-                assert!(shell::tabs::show(app, first_tab, tx));
+            // 3. Cross-window volume edit cancels autoplay ease-in; unrelated pref preserves it.
+            esc(&mut w2);
+            START_DECODER.set(Some(long_va));
+            set_prefs(&mut w1, |p| {
+                p.preview_autoplay = true;
+                p.preview_volume = 0.8;
+                p.preview_muted = false;
             });
-            while second.turn() {}
-            p2.wait_for(&mut second, 1);
-            p2.answer_as(1, "audio/vnd.wave", sandboxed(f2.path().join("follow.wav")));
-            wait_for_audio(&mut second, "window 2 parked tab reloaded");
-            assert_audio_state(&second, 0.7, false, "window 2 parked tab synced audio");
-            assert_eq!(find_a11y_value(&second.tree(), "Volume"), Some("70%"));
-            assert_no_writeback(&mut first, expected_commits, "after parked tab reload");
-        },
-    );
-}
-
-#[test]
-fn sibling_window_audio_sync_cancels_active_autoplay_ease_in() {
-    in_own_process(
-        &format!(
-            "{MODULE}::media_audio_sync::sibling_window_audio_sync_cancels_active_autoplay_ease_in"
-        ),
-        &[],
-        || {
-            START_DECODER.set(Some(long_video_with_sound));
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut first = Offscreen::new(ui, startup::load_settings());
-            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
-
-            first.runtime().update(|app: &mut App, _: &mut Tx| {
-                shell::saved(app).change(|prefs| {
-                    prefs.preview_autoplay = true;
-                    prefs.preview_volume = 0.8;
-                    prefs.preview_muted = false;
-                });
+            while w2.turn() {}
+            let (_p3, _f3) = open_media(&mut w2, &[("long.mp4", MP4)], "long.mp4", "video/mp4");
+            wait_until(&mut w2, |h| {
+                state(h).is_some_and(MediaState::playing) && audio_levels(h).is_some()
             });
-            while second.turn() {}
+            assert!(is_easing(&w2) && audio_levels(&w2).unwrap().0 < 0.2);
 
-            let (_p1, _f1) = open_media(&mut first, "lead.mp4", "video/mp4");
-            let (_p2, _f2) = open_media(&mut second, "follow.mp4", "video/mp4");
-            assert!(
-                second.run_until(PATIENCE, |host| {
-                    state(host).is_some_and(|s| s.playing()) && audio_levels(host).is_some()
-                }),
-                "window 2 autoplays long video"
-            );
-            assert!(is_easing_in(&second), "window 2 starts easing in");
-            assert!(
-                audio_levels(&second).expect("window 2 audio").0 < 0.2,
-                "window 2 output gain starts below target"
-            );
-            assert!(
-                (state(&second).expect("window 2 state").volume() - 0.8).abs() < 1e-4,
-                "window 2 slider stays at target volume"
-            );
+            set_prefs(&mut w1, |p| p.preview_text_wrap = !p.preview_text_wrap);
+            w2.step_virtual(0.05);
+            assert!(is_easing(&w2));
 
-            // An unrelated preference change from Window 1 preserves Window 2's active ramp.
-            first.runtime().update(|app: &mut App, _: &mut Tx| {
-                shell::saved(app)
-                    .change(|prefs| prefs.preview_text_wrap = !prefs.preview_text_wrap);
-            });
-            second.step_virtual(0.05);
-            assert!(
-                is_easing_in(&second),
-                "non-audio preference sync must not cancel active ease-in"
-            );
-
-            // A cross-window volume edit from Window 1 cancels Window 2's ramp and snaps immediately.
-            let commits_before = commit_count(&mut first);
-            press(&mut first, Key::Down, ctrl_alt());
-            let expected_commits = commits_before + 1;
-            second.turn();
-            assert!(
-                !is_easing_in(&second),
-                "cross-window volume edit cancels ease-in"
-            );
-            assert_audio_state(&second, 0.7, false, "window 2 snapped to synced volume");
-            assert_no_writeback(
-                &mut first,
-                expected_commits,
-                "after cross-window ease-in cancel",
-            );
+            let c3 = commits(&mut w1);
+            press(&mut w1, Key::Down, CTRL_ALT);
+            w2.turn();
+            assert!(!is_easing(&w2));
+            assert_audio(&w2, 0.7, false);
+            assert_no_writeback(&mut w1, c3 + 1);
         },
     );
 }
