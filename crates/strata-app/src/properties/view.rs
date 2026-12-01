@@ -2,7 +2,9 @@
 
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Spinner};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
+use strata_components::dialog::{
+    Focus, MESSAGE_WIDTH, StrataDialog, Tone, WIDTH, keep_words_whole,
+};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look, typography};
 
@@ -16,6 +18,8 @@ use crate::{App, clipboard::paths::is_trash, raw_details, sidebar::PinState, slo
 
 const LABEL_WIDTH: f32 = 128.0;
 const BIT_WIDTH: f32 = 28.0;
+/// `rune_kit::Checkbox` 16 px indicator plus its 12 px row gap before the label text.
+const CHECKBOX_PREFIX_WIDTH: f32 = 28.0;
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let state = &app.properties;
@@ -50,7 +54,7 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
     if let Some(media) = media_section(look, &key, &single.media) {
         dialog = dialog.child(media);
     }
-    dialog = dialog.child(permissions_section(look, &key, single));
+    dialog = dialog.child(permissions_section(look, &key, single, app.window_size()));
     if interactive {
         dialog = dialog.action_tx("open", tr("Open"), actions::open_clicked);
     }
@@ -141,7 +145,11 @@ fn media_section(look: &Look, key: &str, section: &media::Section) -> Option<El>
                 .w_full()
                 .gap(look.space.xs);
             for (heading, value) in rows {
-                list = list.child(DetailRow::new(&tr(heading), value).build(look));
+                list = list.child(
+                    DetailRow::new(&tr(heading), value)
+                        .selectable(true)
+                        .build(look),
+                );
             }
             list
         }
@@ -211,6 +219,7 @@ struct DetailRow<'a> {
     value: &'a str,
     description: Option<&'a str>,
     suffix: Option<El>,
+    selectable: bool,
 }
 
 impl<'a> DetailRow<'a> {
@@ -220,6 +229,7 @@ impl<'a> DetailRow<'a> {
             value,
             description: None,
             suffix: None,
+            selectable: false,
         }
     }
 
@@ -230,6 +240,11 @@ impl<'a> DetailRow<'a> {
 
     fn maybe_suffix(mut self, suffix: Option<El>) -> Self {
         self.suffix = suffix;
+        self
+    }
+
+    fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = selectable;
         self
     }
 
@@ -244,6 +259,9 @@ impl<'a> DetailRow<'a> {
             .grow(1.0)
             .min_w(0.0)
             .wrap();
+        if self.selectable {
+            val = val.selectable(true).selection_color(kit.selection());
+        }
         if let Some(desc) = self.description {
             val = val.description(desc.to_owned());
         }
@@ -291,7 +309,29 @@ fn warning_el(look: &Look, key: String, message: &str) -> El {
         )
 }
 
-fn permissions_section(look: &Look, key: &str, single: &Single) -> El {
+fn use_compact_executable_label(
+    look: &Look,
+    window_size: Option<(i32, i32)>,
+    full_label: &str,
+) -> bool {
+    let dialog_width = match window_size {
+        Some((width, _)) => (width as f32 - look.space.lg * 2.0).clamp(0.0, WIDTH),
+        None => WIDTH,
+    };
+    if dialog_width < WIDTH - 0.5 {
+        return true;
+    }
+    let body_width = (dialog_width - look.space.xl * 2.0).max(0.0);
+    let text_width = rune::text::measure(full_label, &[], look.kit.ty.text_small, None).0;
+    CHECKBOX_PREFIX_WIDTH + text_width > body_width
+}
+
+fn permissions_section(
+    look: &Look,
+    key: &str,
+    single: &Single,
+    window_size: Option<(i32, i32)>,
+) -> El {
     let kit = &look.kit;
     let editor = &single.permissions;
     let mode_text = editor.mode_text();
@@ -324,12 +364,19 @@ fn permissions_section(look: &Look, key: &str, single: &Single) -> El {
     }
     if !single.is_directory {
         let executable = editor.mode.is_some_and(|mode| mode & 0o111 != 0);
+        let full_label = tr("Allow executing file as a program (+x)");
+        let visible_label = if use_compact_executable_label(look, window_size, &full_label) {
+            tr("Executable (+x)")
+        } else {
+            full_label.clone()
+        };
         section = section.child(
             Checkbox::new(executable)
-                .label(tr("Allow executing file as a program (+x)"))
+                .label(visible_label)
                 .disabled(!editor.sensitive())
                 .on_toggle(permissions::toggle_executable)
                 .build(kit)
+                .label(full_label)
                 .key(format!("{key}-executable")),
         );
     }

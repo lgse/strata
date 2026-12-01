@@ -365,6 +365,7 @@
   "Everything in Preview, plus daily development builds. May break.": "Tudo do canal Pré-lançamento, mais compilações diárias de desenvolvimento. Pode apresentar falhas.",
   "Exclude folder names or directory paths from global search.": "Excluir nomes de pastas ou caminhos de diretórios da busca global.",
   "Exclusions cannot contain NUL characters.": "As exclusões não podem conter caracteres NUL.",
+  "Executable (+x)": "Executável (+x)",
   "Export this action to a folder": "Exportar esta ação para uma pasta",
   "Export…": "Exportar…",
   "Extensions": "Extensões",

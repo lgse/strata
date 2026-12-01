@@ -365,6 +365,7 @@
   "Everything in Preview, plus daily development builds. May break.": "Minden, ami az előzetes kiadásban van, plusz napi fejlesztői összeállítások. Hibás működés előfordulhat.",
   "Exclude folder names or directory paths from global search.": "Mappanevek vagy könyvtárútvonalak kizárása a globális keresésből.",
   "Exclusions cannot contain NUL characters.": "A kizárások nem tartalmazhatnak NUL-karaktereket.",
+  "Executable (+x)": "Végrehajtható (+x)",
   "Export this action to a folder": "Művelet exportálása mappába",
   "Export…": "Exportálás…",
   "Extensions": "Kiterjesztések",

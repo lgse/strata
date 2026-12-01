@@ -352,6 +352,7 @@
   "Everything in Preview, plus daily development builds. May break.": "包含預覽版的所有內容，加上每日開發組建。可能會故障。",
   "Exclude folder names or directory paths from global search.": "從全域搜尋中排除資料夾名稱或目錄路徑。",
   "Exclusions cannot contain NUL characters.": "排除項目不能包含 NUL 字元。",
+  "Executable (+x)": "可執行檔 (+x)",
   "Export this action to a folder": "將此動作匯出至資料夾",
   "Export…": "匯出…",
   "Extensions": "副檔名",

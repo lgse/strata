@@ -365,6 +365,7 @@
   "Everything in Preview, plus daily development builds. May break.": "プレビュー版チャンネルのすべてに加え、毎日の開発ビルドを含みます。不安定な場合があります。",
   "Exclude folder names or directory paths from global search.": "グローバル検索から除外するフォルダー名またはディレクトリパスを指定します。",
   "Exclusions cannot contain NUL characters.": "除外項目に NUL 文字は使用できません。",
+  "Executable (+x)": "実行可能 (+x)",
   "Export this action to a folder": "このアクションをフォルダーにエクスポート",
   "Export…": "エクスポート…",
   "Extensions": "拡張子",

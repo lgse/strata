@@ -169,6 +169,8 @@ pub(crate) fn section_el(look: &Look, key: &str, values: &RawRows, label_width: 
                     .description(heading)
                     .font(kit.ty.ui)
                     .color(kit.c.text_base)
+                    .selectable(true)
+                    .selection_color(kit.selection())
                     .grow(1.0)
                     .min_w(0.0)
                     .wrap(),

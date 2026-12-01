@@ -905,3 +905,167 @@ fn long_filename_bounds_header_keeps_body_visible_and_top_aligns_detail_labels()
         },
     );
 }
+
+fn executable_visible_text(host: &Offscreen, opened: u64) -> String {
+    let prefix = format!("/properties-{opened}-executable/");
+    host.elements()
+        .iter()
+        .find(|el| !el.exiting && el.path.contains(&prefix) && el.key.as_deref() == Some("label"))
+        .and_then(|el| el.text.clone())
+        .expect("executable checkbox visible label")
+}
+
+fn drag_select_element(host: &mut Offscreen, el: &rune::ElementInfo) {
+    let [x, y, w, h] = el.visible;
+    let mid_y = y + h * 0.5;
+    let start_x = x + 1.0;
+    let end_x = x + w - 1.0;
+    host.runtime().pointer_move(start_x, mid_y);
+    host.runtime().pointer_down(start_x, mid_y);
+    host.runtime().pointer_move(end_x, mid_y);
+    host.runtime().pointer_up(end_x, mid_y);
+    idle(host);
+}
+
+fn resize_window(host: &mut Offscreen, size: (f32, f32)) {
+    host.runtime().set_viewport(size, 1.0);
+    host.runtime().frame(0.016);
+    host.runtime().frame(0.016);
+    idle(host);
+}
+
+#[test]
+fn narrow_properties_shortens_executable_label_and_keeps_full_accessible_name() {
+    const FULL_LABEL: &str = "Allow executing file as a program (+x)";
+    const COMPACT_LABEL: &str = "Executable (+x)";
+
+    hosted(
+        MODULE,
+        "narrow_properties_shortens_executable_label_and_keeps_full_accessible_name",
+        |mut host| {
+            let folder = fixture();
+            let target = folder.path().join("todo.txt");
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).expect("chmod 644");
+            open_fixture(&mut host, folder.path());
+
+            let id = shell::id_of(host.app(), &Location::local(&target));
+            assert_eq!(run_on(&mut host, On::Row((0, id))), Outcome::Ran);
+            assert!(host.run_until(PATIENCE, |h| {
+                matches!(
+                    &h.app().properties.dialog,
+                    Some(Dialog::Single(s)) if s.permissions.sensitive()
+                )
+            }));
+            let opened = host.app().properties.opened;
+
+            // Wide viewport: shows the full label visually and exposes it to assistive technology.
+            resize_window(&mut host, (1200.0, 760.0));
+            assert_eq!(executable_visible_text(&host, opened), FULL_LABEL);
+            assert!(has_a11y_node(&host.tree(), "check-box", FULL_LABEL, None));
+
+            // Narrow viewport: shortens the visible text while preserving the full accessible name.
+            resize_window(&mut host, (360.0, 760.0));
+            assert_eq!(executable_visible_text(&host, opened), COMPACT_LABEL);
+            assert!(has_a11y_node(&host.tree(), "check-box", FULL_LABEL, None));
+            assert!(!has_a11y_node(
+                &host.tree(),
+                "check-box",
+                COMPACT_LABEL,
+                None
+            ));
+
+            // Clicking the compact checkbox still updates execute permissions on disk.
+            click(&mut host, &format!("properties-{opened}-executable"));
+            assert!(host.run_until(PATIENCE, |_| {
+                fs::metadata(&target).expect("meta").permissions().mode() & 0o111 != 0
+            }));
+
+            // Widening back restores the full visible label.
+            resize_window(&mut host, (1200.0, 760.0));
+            assert_eq!(executable_visible_text(&host, opened), FULL_LABEL);
+            assert!(has_a11y_node(&host.tree(), "check-box", FULL_LABEL, None));
+        },
+    );
+}
+
+#[test]
+fn properties_media_and_raw_metadata_values_can_be_selected_and_copied() {
+    hosted(
+        MODULE,
+        "properties_media_and_raw_metadata_values_can_be_selected_and_copied",
+        |mut host| {
+            let clipboard = rune::clipboard::memory();
+            host.runtime().use_clipboard(&clipboard);
+
+            let folder = fixture();
+            open_fixture(&mut host, folder.path());
+
+            let id = shell::id_of(host.app(), &Location::local(folder.path().join("todo.txt")));
+            assert_eq!(run_on(&mut host, On::Row((0, id))), Outcome::Ran);
+
+            // Populate media metadata rows on the open Properties dialog.
+            host.runtime().update(|app: &mut App, _| {
+                if let Some(Dialog::Single(single)) = app.properties.dialog.as_mut() {
+                    single.media = super::media::Section::Media(vec![
+                        ("RESOLUTION", "1920 × 1080 pixels".into()),
+                        ("VIDEO CODEC", "h264".into()),
+                    ]);
+                }
+            });
+            idle(&mut host);
+
+            let elements = host.elements();
+            let (_, codec_val) = detail_row_pair(&elements, "VIDEO CODEC");
+            let codec_el = codec_val.clone();
+            drag_select_element(&mut host, &codec_el);
+            assert_eq!(host.runtime().selected_text().as_deref(), Some("h264"));
+
+            let cmd = Mods {
+                cmd: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('c'), cmd);
+            assert_eq!(
+                clipboard.text().as_deref().map(String::as_str),
+                Some("h264"),
+                "Ctrl+C must copy selected media metadata value"
+            );
+
+            // Switch to RAW metadata rows and verify GPS coordinates can be drag-selected and copied.
+            let raw = RawMetadata {
+                camera: Some("Strata Test Camera".into()),
+                gps: Some((-12.5, -45.25)),
+                ..RawMetadata::default()
+            };
+            host.runtime().update(|app: &mut App, _| {
+                if let Some(Dialog::Single(single)) = app.properties.dialog.as_mut() {
+                    single.media = super::media::Section::Raw(Box::new(raw_details::rows(&raw)));
+                }
+            });
+            idle(&mut host);
+
+            let elements = host.elements();
+            let (_, gps_val) = detail_row_pair(&elements, "GPS COORDINATES");
+            let gps_el = gps_val.clone();
+            drag_select_element(&mut host, &gps_el);
+            assert_eq!(
+                host.runtime().selected_text().as_deref(),
+                Some("-12.500000, -45.250000")
+            );
+
+            press(&mut host, Key::Command('c'), cmd);
+            assert_eq!(
+                clipboard.text().as_deref().map(String::as_str),
+                Some("-12.500000, -45.250000"),
+                "Ctrl+C must copy selected RAW GPS value"
+            );
+
+            // Regular general-section rows remain non-selectable (matching main).
+            let elements = host.elements();
+            let (_, hidden_val) = detail_row_pair(&elements, "HIDDEN");
+            let hidden_el = hidden_val.clone();
+            drag_select_element(&mut host, &hidden_el);
+            assert_eq!(host.runtime().selected_text(), None);
+        },
+    );
+}

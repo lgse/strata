@@ -1,7 +1,7 @@
 ---
 id: BRW-SEL-11
 title: "Properties visual/UX polish gaps: static header icon, no narrow Executable (+x) label, and non-selectable metadata values"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -55,3 +55,10 @@ Three minor UX/visual parity gaps remain in the Properties dialog relative to `m
 1. Resolve customized folder icon/color (coordinating with `BRW-VIEW-07`) and MIME-specific file icons in `properties/view.rs` header (allowing `StrataDialog` to accept a custom header icon `El` or tint).
 2. Add narrow-width detection in `properties/view.rs` to switch the checkbox visual text to `tr("Executable (+x)")` while keeping `.label(tr("Allow executing file as a program (+x)"))` for screen readers.
 3. Enable Rune selectable text on `DetailRow` and `raw_details::section_el` value labels so users can select and copy media/RAW metadata values.
+
+## Resolution
+
+- **Header icon**: Already resolved in PR #3167 (`d5038385c`), which wired `single_header_icon` through `entry_icon::entry_icon` (MIME/Catppuccin/locked/broken icons) and `path_customization` with `StrataDialog::entry_icon` and live `Part::customized` refresh.
+- **Narrow `Executable (+x)` label**: Restored `"Executable (+x)"` across all 13 `data/locales/<locale>.json` catalogs and updated `crates/strata-app/src/properties/view.rs` (`use_compact_executable_label` in `permissions_section`) to shorten the visible checkbox label when the Properties dialog is constrained below its full width (or when the full label would overflow the body width) while keeping the full `"Allow executing file as a program (+x)"` accessible name.
+- **Selectable media & RAW metadata values**: Enabled `.selectable(true).selection_color(kit.selection())` on media `DetailRow` value labels in `crates/strata-app/src/properties/view.rs` and on RAW metadata value labels in `crates/strata-app/src/raw_details.rs` (`section_el`), keeping general Properties rows non-selectable to match `main`.
+- Added behavioral tests in `crates/strata-app/src/properties/tests.rs` and `crates/strata-app/src/raw_details/tests.rs`.
