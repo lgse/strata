@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-03
 title: "Long-filename entry hover tooltips do not wrap or clamp to window width, spanning across the sidebar and clipping off-screen"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -52,3 +52,9 @@ Hovering an entry with a long unbroken filename (such as a 118–240 character f
 - Set a bounded `.max_width(Some(...))` (e.g., `420.0` scaled/clamped) in `crates/strata-kit/src/look.rs:158-167` (`Look::help_look()`).
 - Ensure unbroken filenames wrap cleanly inside `max_width`: either enable emergency character wrapping (`wrap_anywhere` / `WordBreak::BreakWord`) in Rune's `draw_tooltip` (`help.rs:568`) or format entry tooltip filenames in `strata-app` (`details::entry_tooltip`) with breakable line wrapping / soft break opportunities (preserving copy/a11y cleanliness).
 - Add a visual/offscreen regression test verifying a 240-char unbroken filename tooltip stays within `[margin, vw - margin]` and displays its `_END.txt` suffix.
+
+## Resolution
+
+- Added explicit bounded `max_width` (`420.0` pt) and `margin` (`4.0` pt) to `Look::help_look()` plus viewport-clamped `Look::help_look_in(viewport_width)` in `crates/strata-kit/src/look.rs`, wired from `crates/strata-app/src/shell/chrome.rs` so narrow windows clamp tooltips inside `[margin, vw - margin]`.
+- Added grapheme-aware soft-wrapping helper `strata_components::tooltip::wrappable` (`crates/strata-components/src/tooltip.rs`) that inserts zero-width space (`U+200B`) break opportunities inside long unbroken runs while leaving short names, naturally spaced/hyphenated names, and metadata lines untouched, and wired it into entry and sidebar tooltips (`details::entry_tooltip_text`, `list/view.rs`, `icons_grid/tile.rs`, `list_table/rows.rs`, `columns/badge.rs`, `sidebar/rows.rs`) without leaking `U+200B` into AccessKit labels or descriptions.
+- Added headless behavioral regression tests in `strata-kit`, `strata-components`, and `strata-app` covering `Look::help_look_in`, zero-advance `U+200B` shaping, Unicode/combining/CJK/emoji clusters, 240-char unbroken filenames across Icons/List/Columns views at `1200×760`, and narrow `400×300` viewports.

@@ -123,7 +123,8 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
         })
         .flatten();
     if can_tip && date_tip.is_none() {
-        name = name.help_when_truncated(shown_name.to_owned());
+        name = name
+            .help_when_truncated(strata_components::tooltip::wrappable(shown_name).into_owned());
     }
     let mut label = col().shrink().min_w(0.0).child(name);
     if let Some(path) = crate::filter::pane::path_of(app, rcx.entry.id) {

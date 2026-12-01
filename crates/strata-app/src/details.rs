@@ -105,9 +105,10 @@ pub(crate) fn entry_tooltip_text(
     if name.is_empty() {
         return None;
     }
+    let name = strata_components::tooltip::wrappable(name);
     match date.filter(|date| !date.is_empty()) {
         Some(date) => Some(format!("{name}\n{date}")),
-        None if truncated => Some(name.to_owned()),
+        None if truncated => Some(name.into_owned()),
         None => None,
     }
 }

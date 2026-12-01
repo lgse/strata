@@ -101,7 +101,9 @@ impl Fonts {
         }
         let room = (width - rcx.look.icon_size.md - self.gap - self.pad).max(0.0);
         let truncated = || rune::text::advance(shown_name, self.text) > room + 0.5;
-        provide(s, rcx, &truncated).filter(|tip| !tip.is_empty())
+        provide(s, rcx, &truncated)
+            .filter(|tip| !tip.is_empty())
+            .map(|tip| crate::tooltip::wrappable(&tip).into_owned())
     }
 }
 

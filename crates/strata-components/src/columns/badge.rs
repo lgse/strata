@@ -152,7 +152,9 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let depth = depth_in(&p, serial);
             let tooltip = row_tooltip_in(&p, depth, rcx);
             let label = if tooltip.is_none() && shows_tooltip(rcx) {
-                label.help_when_truncated(rcx.entry.shown_name().to_owned())
+                label.help_when_truncated(
+                    crate::tooltip::wrappable(rcx.entry.shown_name()).into_owned(),
+                )
             } else {
                 label
             };
@@ -177,7 +179,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
                 content = content.child(folder_chevron(look, rcx));
             }
             if let Some(tip) = tooltip {
-                content = content.help(tip.into_owned());
+                content = content.help(crate::tooltip::wrappable(&tip).into_owned());
             }
             if shown.is_some() {
                 let enter = if look.animations {

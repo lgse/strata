@@ -565,7 +565,7 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
     };
     let reduced = !look.animations || frame.cx.system_reduced_motion();
     frame.cx.reduced_motion(reduced);
-    frame.cx.help_look(look.help_look());
+    frame.cx.help_look(look.help_look_in(app.window.size.0));
     let chrome = WindowChrome::from_cx(frame.cx, app.window.active);
     app.window.chrome.set(chrome);
     sync_backdrop_from_cx(app, frame.cx);

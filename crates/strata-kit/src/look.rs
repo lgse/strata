@@ -14,6 +14,11 @@ use crate::transparency::{BaseSurfaces, Transparency};
 #[cfg(test)]
 mod tests;
 
+const HELP_PAD_X: f32 = 10.0;
+const HELP_PAD_Y: f32 = 6.0;
+const HELP_MARGIN: f32 = 4.0;
+const HELP_MAX_WIDTH: f32 = 420.0;
+
 pub fn fallback(dark: bool) -> Kit {
     Look::fallback(dark).kit
 }
@@ -156,13 +161,25 @@ impl Look {
     }
 
     pub fn help_look(&self) -> HelpLook {
+        self.help_look_in(f32::INFINITY)
+    }
+
+    /// [`Look::help_look`] clamped to fit within `viewport_width` points when positive.
+    pub fn help_look_in(&self, viewport_width: f32) -> HelpLook {
         let kit = &self.kit;
+        let available = if viewport_width.is_finite() && viewport_width > 0.0 {
+            (viewport_width - 2.0 * HELP_MARGIN - 2.0 * HELP_PAD_X).max(1.0)
+        } else {
+            HELP_MAX_WIDTH
+        };
         HelpLook::system(true)
             .fill(kit.alpha(kit.c.black, 0.8))
             .ink(kit.c.white)
             .ring(1.0, kit.light_on(0.1, kit.c.black))
             .radius(kit.radius.sm)
-            .padding(10.0, 6.0)
+            .padding(HELP_PAD_X, HELP_PAD_Y)
+            .margin(HELP_MARGIN)
+            .max_width(Some(HELP_MAX_WIDTH.min(available)))
             .font(kit.ty.ui_compact)
     }
 }

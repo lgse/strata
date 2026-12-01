@@ -250,10 +250,11 @@ fn tile_help<S>(shared: &Shared<S>, b: &Built, s: &S, rcx: &RowCx<'_>) -> Option
         return None;
     }
     let truncated = b.cut(shared, s, shown_name).cut;
-    match &shared.tooltip {
+    let tip = match &shared.tooltip {
         Some((_, text)) => text(s, rcx, truncated).filter(|t| !t.is_empty()),
         None => truncated.then(|| shown_name.to_owned()),
-    }
+    };
+    tip.map(|t| crate::tooltip::wrappable(&t).into_owned())
 }
 
 pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> ContentSlot<S> {
@@ -307,7 +308,7 @@ pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Cont
                     .min_w(0.0)
                     .shrink();
                 if let Some(name) = help {
-                    line = line.help(name);
+                    line = line.help(name).description("");
                 }
                 card = card.child(line);
             }
