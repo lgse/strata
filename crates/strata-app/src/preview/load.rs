@@ -628,11 +628,7 @@ fn render_failed(
         return;
     }
     app.preview.media_checks.stop();
-    app.preview.viewer = Viewer::Message {
-        title: tr("Preview unavailable"),
-        detail: Some(tr(message)),
-        can_open: offers_open,
-    };
+    app.preview.viewer = Viewer::unavailable_message(message, offers_open);
 }
 
 pub(super) fn render_ready(app: &mut App, loaded: Preview, tx: &mut Tx) {

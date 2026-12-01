@@ -123,11 +123,7 @@ pub(super) fn viewer(
 ) -> Viewer {
     match PdfViewer::open(entry, first, text) {
         Ok(pdf) => Viewer::Pdf(Box::new(pdf)),
-        Err(detail) => Viewer::Message {
-            title: tr("Preview unavailable"),
-            detail: Some(detail),
-            can_open: false,
-        },
+        Err(detail) => Viewer::unavailable(Some(detail), false),
     }
 }
 

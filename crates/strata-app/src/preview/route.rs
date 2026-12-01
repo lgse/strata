@@ -145,11 +145,7 @@ fn show(
                 next_request: 1,
             }))
         }
-        Err(detail) => Viewer::Message {
-            title: tr("Preview unavailable"),
-            detail: Some(detail),
-            can_open: false,
-        },
+        Err(detail) => Viewer::unavailable(Some(detail), false),
     };
     true
 }

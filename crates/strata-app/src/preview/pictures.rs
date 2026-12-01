@@ -56,11 +56,10 @@ pub(super) fn viewer(app: &mut App, loaded: Preview, tx: &mut Tx) -> Viewer {
     }
 }
 
-pub(super) fn unavailable(reason: Option<&str>) -> Viewer {
-    Viewer::Message {
-        title: tr("Preview unavailable"),
-        detail: reason.map(tr),
-        can_open: false,
+fn unavailable(reason: Option<&str>) -> Viewer {
+    match reason {
+        Some(reason) => Viewer::unavailable_message(reason, false),
+        None => Viewer::unavailable(None, false),
     }
 }
 
@@ -68,10 +67,6 @@ fn rasterized(app: &App, entry: &FileEntry, png: &[u8], source_size: Option<(u32
     let cache = app.window.image_cache().map(std::sync::Arc::as_ref);
     match ImageViewer::from_png(entry, png, source_size, cache) {
         Ok(img) => Viewer::Image(Box::new(img)),
-        Err(detail) => Viewer::Message {
-            title: tr("Preview unavailable"),
-            detail: Some(detail),
-            can_open: false,
-        },
+        Err(detail) => Viewer::unavailable(Some(detail), false),
     }
 }

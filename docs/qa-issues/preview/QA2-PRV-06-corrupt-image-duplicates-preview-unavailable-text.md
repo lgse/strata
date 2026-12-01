@@ -1,7 +1,7 @@
 ---
 id: QA2-PRV-06
 title: "Corrupt and lying-extension image previews display duplicate \"Preview unavailable\" heading and body text"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass2
@@ -68,3 +68,7 @@ When a corrupt or lying-extension image fails to decode and its error message is
 
 1. In `crates/strata-app/src/preview/load.rs:448-452`, compute `let title = tr("Preview unavailable"); let detail_text = tr(message); let detail = (!detail_text.is_empty() && detail_text != title).then_some(detail_text);`.
 2. Add a unit test in `crates/strata-app/src/preview/` verifying that calling `render_failed` with `"Preview unavailable"` produces `detail: None`, while distinct failure messages still populate `detail: Some(...)`.
+
+## Resolution
+
+Added `Viewer::unavailable` and `Viewer::unavailable_message` helpers in `crates/strata-app/src/preview/viewer.rs` (plus matching render-time filtering in `message_view`) so `Viewer::Message` omits `detail` whenever the detail text is empty, whitespace-only, or duplicates the `"Preview unavailable"` heading, while preserving distinct failure messages. Updated `load::render_failed`, `pictures::{unavailable, rasterized}`, `pdf::viewer`, and `route::show` to construct unavailable message cards through these helpers, and added behavioral regression tests in `crates/strata-app/src/preview/tests/unavailable_message.rs`.
