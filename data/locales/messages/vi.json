@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "Liên kết cứng “%{path}” trỏ tới “%{target}”, mục này không có trong lần giải nén này: %{error}",
   "Hide": "Ẩn",
   "Hide Hidden Files": "Ẩn tệp ẩn",
+  "Hide requirements for %{name}": "Ẩn yêu cầu của %{name}",
   "Home / ~/.config": "Thư mục chính / ~/.config",
   "Home directory": "Thư mục chính",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} thất bại: %{output}",

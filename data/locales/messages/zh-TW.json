@@ -430,6 +430,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "硬連結“%{path}”指向“%{target}”，但此解壓中無法使用：%{error}",
   "Hide": "隱藏",
   "Hide Hidden Files": "隱藏隱藏檔案",
+  "Hide requirements for %{name}": "隱藏 %{name} 的相依項目",
   "Home / ~/.config": "家目錄 / ~/.config",
   "Home directory": "家目錄",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} 失敗：%{output}",

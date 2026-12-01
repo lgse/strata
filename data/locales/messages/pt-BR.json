@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "O link físico “%{path}” aponta para “%{target}”, que não está disponível nesta extração: %{error}",
   "Hide": "Ocultar",
   "Hide Hidden Files": "Ocultar arquivos ocultos",
+  "Hide requirements for %{name}": "Ocultar requisitos de %{name}",
   "Home / ~/.config": "Pasta pessoal / ~/.config",
   "Home directory": "Pasta pessoal",
   "Hyprland %{command} failed: %{output}": "Falha no Hyprland %{command}: %{output}",

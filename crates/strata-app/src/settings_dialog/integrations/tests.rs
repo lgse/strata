@@ -1375,3 +1375,95 @@ fn catalog_grid_reflows_columns_and_stacks_card_actions_live() {
         },
     );
 }
+
+fn visible_text_under(host: &Offscreen, key: &str) -> String {
+    let elements = host.elements();
+    let container = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element keyed {key:?}"));
+    let prefix = format!("{}/", container.path);
+    elements
+        .iter()
+        .find_map(|el| {
+            (!el.exiting && el.path.starts_with(&prefix))
+                .then_some(el.text.as_deref())
+                .flatten()
+        })
+        .unwrap_or_else(|| panic!("expected visible text child under {key:?}"))
+        .to_owned()
+}
+
+#[test]
+fn requirements_toggle_keeps_accessible_name_aligned_with_visible_label() {
+    hosted(
+        MODULE,
+        "requirements_toggle_keeps_accessible_name_aligned_with_visible_label",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            let checks = Arc::new(AtomicUsize::new(0));
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new(|| vec![example(b"#!/bin/sh\ncat\n")]),
+                root: Some(root),
+                check: checker(&checks),
+                detect_manager: Arc::new(|| Some(PackageManager::Pacman)),
+                reload: Some(Rc::new(|_| {})),
+                open_folder: None,
+            };
+
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-example-requirements").is_some()
+            }));
+            idle(&mut host);
+
+            let collapsed_visible = tr("Requirements");
+            let collapsed_name =
+                rust_i18n::t!("Requirements for %{name}", name = "Example Cloud").into_owned();
+            let expanded_visible = tr("Hide requirements");
+            let expanded_name =
+                rust_i18n::t!("Hide requirements for %{name}", name = "Example Cloud").into_owned();
+
+            // Collapsed initially.
+            let tree = host.tree();
+            let toggle =
+                find_by_key(&tree, "integration-example-requirements").expect("requirements");
+            assert!(!has_state(toggle, "expanded"));
+            assert!(find_by_key(&tree, "integration-example-requirements-details").is_none());
+            assert_eq!(
+                visible_text_under(&host, "integration-example-requirements"),
+                collapsed_visible
+            );
+            assert_eq!(view::text(toggle, "name"), collapsed_name);
+            assert!(view::text(toggle, "name").contains(&collapsed_visible));
+
+            // Expanded: visible text and AccessKit name both switch to "Hide requirements".
+            click(&mut host, "integration-example-requirements");
+            let tree = host.tree();
+            let toggle =
+                find_by_key(&tree, "integration-example-requirements").expect("requirements");
+            assert!(has_state(toggle, "expanded"));
+            assert!(find_by_key(&tree, "integration-example-requirements-details").is_some());
+            assert_eq!(
+                visible_text_under(&host, "integration-example-requirements"),
+                expanded_visible
+            );
+            assert_eq!(view::text(toggle, "name"), expanded_name);
+            assert!(view::text(toggle, "name").contains(&expanded_visible));
+
+            // Collapsing restores both visible text and AccessKit name.
+            click(&mut host, "integration-example-requirements");
+            let tree = host.tree();
+            let toggle =
+                find_by_key(&tree, "integration-example-requirements").expect("requirements");
+            assert!(!has_state(toggle, "expanded"));
+            assert!(find_by_key(&tree, "integration-example-requirements-details").is_none());
+            assert_eq!(
+                visible_text_under(&host, "integration-example-requirements"),
+                collapsed_visible
+            );
+            assert_eq!(view::text(toggle, "name"), collapsed_name);
+        },
+    );
+}

@@ -442,6 +442,7 @@
   "Hard link “%{path}” refers to “%{target}”, which is not available in this extraction: %{error}": "ハードリンク「%{path}」の参照先「%{target}」は、この展開では利用できません: %{error}",
   "Hide": "非表示",
   "Hide Hidden Files": "隠しファイルを非表示",
+  "Hide requirements for %{name}": "%{name} の必要条件を隠す",
   "Home / ~/.config": "ホーム / ~/.config",
   "Home directory": "ホームディレクトリ",
   "Hyprland %{command} failed: %{output}": "Hyprland %{command} に失敗しました: %{output}",
