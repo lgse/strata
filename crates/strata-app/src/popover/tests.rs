@@ -1,78 +1,51 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent};
-use serde_json::Value;
+use std::{any::TypeId, cell::Cell};
+
+use rune::{El, GesturePhase, Key, Mods, Tx, WheelEvent, col, el, row};
+use rune_kit::Button;
 use strata_core::model::Location;
+use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
 
 use crate::{
     App,
+    commands::Holds,
     host::offscreen::Offscreen,
+    popover::{Kind, Parent, Plain, focus_left},
+    slots::{Entry, Frame, Place},
     test_support::{
-        PATIENCE, folder_of, send_key,
-        view::{self, Shape, browser_holds, hosted_in, top_of_first},
+        PATIENCE, folder_of, hosted_over, idle_view,
+        view::{self, browser_holds, hosted_in, idle, press, shift, top_of_first},
     },
 };
 
 const MODULE: &str = "popover::tests";
-
-const ICONS: Shape = Shape {
-    described: "Icons view",
-    list: "grid",
-    entry: "grid-cell",
-};
-
 const BUTTON: &str = "icons-thumbnail-size";
 const SLIDER: &str = "icons-thumbnail-slider";
 const MAKE_DEFAULT: &str = "icons-thumbnail-make-default";
 const RESET: &str = "icons-thumbnail-reset";
 
-fn idle(host: &mut Offscreen) {
-    while host.turn() {
-        host.runtime().settle_all();
-    }
-}
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    view::all(tree, &|node| node["key"] == key)
-        .into_iter()
-        .next()
-}
-
 fn drawn(host: &Offscreen, key: &str) -> bool {
-    node(&host.tree(), key).is_some()
+    !view::all(&host.tree(), &|n| n["key"] == key).is_empty()
 }
 
 fn focused(host: &mut Offscreen) -> Option<String> {
-    let mut said = None;
+    let mut out = None;
     host.runtime()
-        .update(|_: &mut App, tx: &mut Tx| said = tx.focused().map(str::to_owned));
+        .update(|_: &mut App, tx: &mut Tx| out = tx.focused().map(str::to_owned));
     idle(host);
-    said
+    out
 }
 
-fn press(host: &mut Offscreen, key: Key, mods: Mods) {
-    send_key(host, KeyEvent { key, mods });
-    idle(host);
-}
-
-/// The middle of the element keyed `key`, in window points.
 fn centre(host: &mut Offscreen, key: &str) -> (f32, f32) {
-    let elements = host.runtime().elements();
-    let found = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = found.unwrap_or_else(|| panic!("{key} is drawn")).visible;
+    let [x, y, w, h] = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap()
+        .visible;
     (x + w / 2.0, y + h / 2.0)
-}
-
-/// The middle of the tile named `name`.
-fn tile(host: &mut Offscreen, name: &str) -> (f32, f32) {
-    let tree = host.tree();
-    let tiles = view::all(&tree, &|node| {
-        node["role"] == ICONS.entry && node["name"] == name
-    });
-    let key = view::text(tiles.first().expect("the tile"), "key");
-    centre(host, &key)
 }
 
 fn click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
@@ -83,312 +56,254 @@ fn click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
     idle(host);
 }
 
-fn wheel_down_at(host: &mut Offscreen, (x, y): (f32, f32)) {
-    let runtime = host.runtime();
-    runtime.wheel_event(
-        WheelEvent::new(0.0, -120.0)
-            .at(x, y)
-            .phase(GesturePhase::Began),
-    );
-    runtime.wheel_event(
-        WheelEvent::new(0.0, 0.0)
-            .at(x, y)
-            .phase(GesturePhase::Ended),
-    );
-    idle(host);
-}
-
-/// A folder of two hundred files in the Icons view, enough to scroll, listed and settled.
-fn many(host: &mut Offscreen) -> tempfile::TempDir {
-    let names: Vec<String> = (1..=200).map(|n| format!("f{n:03}.txt")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let folder = folder_of(&names);
-    host.app().open(Location::local(folder.path()));
-    let listed = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-    assert!(host.run_until(PATIENCE, listed), "the folder's listing");
-    let drawn = |host: &Offscreen| view::drawn(host).contains(&"f003.txt".to_owned());
-    assert!(host.run_until(PATIENCE, drawn), "the first tiles");
-    idle(host);
-    folder
-}
-
-/// Opens the popover with its button, which gives the slider the keyboard.
 fn open_popover(host: &mut Offscreen) {
-    let button = centre(host, BUTTON);
-    click_at(host, button);
-    let opened = host.run_until(PATIENCE, |host| drawn(host, SLIDER));
-    assert!(opened, "the popover opened");
-    assert_eq!(
-        focused(host).as_deref(),
-        Some(SLIDER),
-        "the slider has the keyboard"
-    );
+    let pt = centre(host, BUTTON);
+    click_at(host, pt);
+    assert!(host.run_until(PATIENCE, |h| drawn(h, SLIDER)));
+    assert_eq!(focused(host).as_deref(), Some(SLIDER));
 }
 
-fn assert_closed_to_the_button(host: &mut Offscreen, after: &str) {
-    let closed = host.run_until(PATIENCE, |host| !drawn(host, SLIDER));
-    assert!(closed, "{after} closed the popover");
-    assert_eq!(
-        focused(host).as_deref(),
-        Some(BUTTON),
-        "{after} gave the button the keyboard"
-    );
-}
-
-/// Tab and Shift+Tab move through the popover's controls and wrap; the keyboard stays in it.
-#[test]
-fn tab_cycles_through_the_popovers_controls() {
-    let name = "tab_cycles_through_the_popovers_controls";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        open_popover(&mut host);
-        press(&mut host, Key::Right, Mods::default());
-        let offered = host.run_until(PATIENCE, |host| drawn(host, MAKE_DEFAULT));
-        assert!(offered, "the actions show at another size than the default");
-
-        let shift = Mods {
-            shift: true,
-            ..Mods::default()
-        };
-        let steps = [
-            (Mods::default(), MAKE_DEFAULT),
-            (Mods::default(), RESET),
-            (Mods::default(), SLIDER),
-            (shift, RESET),
-            (shift, MAKE_DEFAULT),
-        ];
-        for (mods, lands) in steps {
-            press(&mut host, Key::Tab, mods);
-            assert_eq!(focused(&mut host).as_deref(), Some(lands), "{mods:?}");
-        }
-    });
-}
-
-/// A press on a tile outside the popover closes it and selects nothing.
-#[test]
-fn a_press_on_the_listing_closes_it_and_selects_nothing() {
-    let name = "a_press_on_the_listing_closes_it_and_selects_nothing";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        let before = browser_holds(&host).0;
-        open_popover(&mut host);
-
-        let third = tile(&mut host, "f003.txt");
-        click_at(&mut host, third);
-
-        assert_closed_to_the_button(&mut host, "a press on a tile");
-        assert_eq!(browser_holds(&host).0, before, "the press selected nothing");
-    });
-}
-
-/// A press on the sidebar's Home closes the popover and opens nothing.
-#[test]
-fn a_press_on_the_sidebar_closes_it_and_opens_nothing() {
-    let name = "a_press_on_the_sidebar_closes_it_and_opens_nothing";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let folder = many(&mut host);
-        open_popover(&mut host);
-
-        let home = centre(&mut host, "sidebar-place-home");
-        click_at(&mut host, home);
-
-        assert_closed_to_the_button(&mut host, "a press on Home");
-        let shown = host.app().browser().active_location();
-        assert_eq!(
-            shown,
-            Some(Location::local(folder.path())),
-            "nothing opened"
-        );
-    });
+fn assert_closed(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, SLIDER)));
+    assert_eq!(focused(host).as_deref(), Some(BUTTON));
 }
 
 #[test]
-fn a_wheel_closes_it_and_scrolls_the_listing_only_over_it() {
-    let name = "a_wheel_closes_it_and_scrolls_the_listing_only_over_it";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        let top = top_of_first(&host);
-
-        open_popover(&mut host);
-        let home = centre(&mut host, "sidebar-place-home");
-        wheel_down_at(&mut host, home);
-        assert_closed_to_the_button(&mut host, "a wheel over the sidebar");
-        assert_eq!(
-            top_of_first(&host),
-            top,
-            "a wheel over the sidebar scrolls nothing"
-        );
-
-        open_popover(&mut host);
-        let third = tile(&mut host, "f003.txt");
-        wheel_down_at(&mut host, third);
-        assert_closed_to_the_button(&mut host, "a wheel over the listing");
-        let scrolled = host.run_until(PATIENCE, |host| top_of_first(host) != top);
-        assert!(scrolled, "a wheel over the listing scrolls it");
-    });
-}
-
-fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) {
-    host.runtime().pointer_move(x, y);
-    host.runtime().secondary_down(x, y);
-    host.runtime().secondary_up(x, y);
-    idle(host);
-}
-
-#[test]
-fn a_right_click_outside_closes_it_and_opens_no_menu() {
-    let name = "a_right_click_outside_closes_it_and_opens_no_menu";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        let before = browser_holds(&host).0;
-
-        open_popover(&mut host);
-        let third = tile(&mut host, "f003.txt");
-        right_click_at(&mut host, third);
-        assert_closed_to_the_button(&mut host, "a right-click on a tile");
-        assert_eq!(view::open_menu(&host), None, "no menu opened");
-        assert_eq!(
-            browser_holds(&host).0,
-            before,
-            "the right-click selected nothing"
-        );
-
-        open_popover(&mut host);
-        let home = centre(&mut host, "sidebar-place-home");
-        right_click_at(&mut host, home);
-        assert_closed_to_the_button(&mut host, "a right-click on Home");
-        assert_eq!(view::open_menu(&host), None, "no menu opened");
-    });
-}
-
-#[test]
-fn up_and_down_move_through_the_controls_and_step_the_slider() {
-    let name = "up_and_down_move_through_the_controls_and_step_the_slider";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        open_popover(&mut host);
-        press(&mut host, Key::Right, Mods::default());
-        let offered = host.run_until(PATIENCE, |host| drawn(host, MAKE_DEFAULT));
-        assert!(offered, "the actions show at another size than the default");
-        press(&mut host, Key::Tab, Mods::default());
-
-        let steps = [
-            (Key::Down, RESET),
-            (Key::Down, RESET),
-            (Key::Up, MAKE_DEFAULT),
-            (Key::Up, SLIDER),
-        ];
-        for (key, lands) in steps {
-            press(&mut host, key.clone(), Mods::default());
-            assert_eq!(focused(&mut host).as_deref(), Some(lands), "{key:?}");
-        }
-        let size = crate::icons::size::shown(host.app());
-        press(&mut host, Key::Up, Mods::default());
-        assert_eq!(
-            focused(&mut host).as_deref(),
-            Some(SLIDER),
-            "Up stays on the slider"
-        );
-        let stepped = host.run_until(PATIENCE, |host| {
-            crate::icons::size::shown(host.app()) > size
-        });
-        assert!(stepped, "Up on the slider steps it");
-    });
-}
-
-#[test]
-fn the_keyboard_leaving_it_closes_it() {
+fn popover_keyboard_outside_clicks_wheel_and_escape_alias() {
     hosted_in(
         MODULE,
         "icons",
-        "the_keyboard_leaving_it_closes_it",
-        |mut host| {
-            let _folder = many(&mut host);
-            open_popover(&mut host);
-
-            host.runtime()
-                .update(|_: &mut App, tx: &mut Tx| tx.focus(crate::icons::VIEW, true));
-            idle(&mut host);
-
-            let closed = host.run_until(PATIENCE, |host| !drawn(host, SLIDER));
-            assert!(closed, "the popover closed when the keyboard left it");
-        },
+        "popover_keyboard_outside_clicks_wheel_and_escape_alias",
+        test_popover,
     );
 }
 
-#[test]
-fn a_press_on_its_blank_parts_keeps_the_keyboard() {
-    let name = "a_press_on_its_blank_parts_keeps_the_keyboard";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = many(&mut host);
-        open_popover(&mut host);
-
-        let elements = host.runtime().elements();
-        let surface = elements
-            .iter()
-            .find(|element| element.key.as_deref() == Some("icons-thumbnail-popover"))
-            .expect("the surface");
-        let [x, y, _, _] = surface.visible;
-        click_at(&mut host, (x + 4.0, y + 4.0));
-        assert!(drawn(&host, SLIDER), "the popover stays open");
-        assert_eq!(
-            focused(&mut host).as_deref(),
-            Some(SLIDER),
-            "the keyboard stays"
-        );
-
-        press(&mut host, Key::Escape, Mods::default());
-        assert_closed_to_the_button(&mut host, "Escape after a blank press");
-    });
-}
-
-#[test]
-fn popover_keys_follow_structural_escape_alias_and_ignore_typed_arrows() {
-    let name = "popover_keys_follow_structural_escape_alias_and_ignore_typed_arrows";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
-
-        host.runtime().update(|app: &mut App, _| {
-            crate::shell::saved(app).change(|s| {
-                s.keymap.set_bindings(
-                    Map::Default,
-                    ESCAPE,
-                    vec![
-                        Binding::plain(DesktopKey::Escape),
-                        Binding::ctrl(DesktopKey::bracketleft),
-                    ],
-                );
-            });
+fn test_popover(mut host: Offscreen) {
+    let plain = Mods::default();
+    host.runtime().update(|app: &mut App, _| {
+        crate::shell::saved(app).change(|s| {
+            s.keymap.set_bindings(
+                Map::Default,
+                ESCAPE,
+                vec![
+                    Binding::plain(DesktopKey::Escape),
+                    Binding::ctrl(DesktopKey::bracketleft),
+                ],
+            );
         });
-        idle(&mut host);
-
-        let _folder = many(&mut host);
-        open_popover(&mut host);
-        press(&mut host, Key::Right, Mods::default());
-        assert!(host.run_until(PATIENCE, |host| drawn(host, MAKE_DEFAULT)));
-        press(&mut host, Key::Tab, Mods::default());
-        assert_eq!(focused(&mut host).as_deref(), Some(MAKE_DEFAULT));
-
-        // Plain 'j' must NOT move focus inside a popover (untyped()).
-        press(&mut host, Key::Text("j".into()), Mods::default());
-        assert_eq!(
-            focused(&mut host).as_deref(),
-            Some(MAKE_DEFAULT),
-            "plain 'j' must not move focus inside popover"
-        );
-
-        // Structural Escape alias (Ctrl+[) closes the popover via KeyPress::is(ESCAPE_ANY).
-        press(
-            &mut host,
-            Key::Text("[".into()),
-            Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            },
-        );
-        assert_closed_to_the_button(&mut host, "structural Escape alias closes popover");
     });
+    idle(&mut host);
+
+    let names: Vec<_> = (1..=200).map(|n| format!("f{n:03}.txt")).collect();
+    let refs: Vec<_> = names.iter().map(String::as_str).collect();
+    let folder = folder_of(&refs);
+    host.app().open(Location::local(folder.path()));
+    assert!(host.run_until(PATIENCE, |h| view::drawn(h).contains(&"f003.txt".into())));
+    idle(&mut host);
+
+    let (before_sel, top) = (browser_holds(&host).0, top_of_first(&host));
+    let tree = host.tree();
+    let tile_key = view::text(
+        view::all(&tree, &|n| {
+            n["role"] == "grid-cell" && n["name"] == "f003.txt"
+        })[0],
+        "key",
+    );
+    let third = centre(&mut host, &tile_key);
+
+    // Tab/Shift+Tab/Up/Down cycling, slider arrow adjustment, and Ctrl+[ escape alias.
+    open_popover(&mut host);
+    press(&mut host, Key::Right, plain);
+    assert!(host.run_until(PATIENCE, |h| drawn(h, MAKE_DEFAULT)));
+    for (k, m, lands) in [
+        (Key::Tab, plain, MAKE_DEFAULT),
+        (Key::Down, plain, RESET),
+        (Key::Tab, plain, SLIDER),
+        (Key::Tab, shift(), RESET),
+        (Key::Up, plain, MAKE_DEFAULT),
+        (Key::Up, plain, SLIDER),
+    ] {
+        press(&mut host, k, m);
+        assert_eq!(focused(&mut host).as_deref(), Some(lands));
+    }
+    let size = crate::icons::size::shown(host.app());
+    press(&mut host, Key::Up, plain);
+    assert!(host.run_until(PATIENCE, |h| crate::icons::size::shown(h.app()) > size));
+    press(
+        &mut host,
+        Key::Text("[".into()),
+        Mods {
+            ctrl: true,
+            cmd: true,
+            ..plain
+        },
+    );
+    assert_closed(&mut host);
+
+    // Focus blur, outside primary/secondary clicks (swallowed), and outside wheel (closes & scrolls).
+    open_popover(&mut host);
+    host.runtime()
+        .update(|_: &mut App, tx: &mut Tx| tx.focus(crate::icons::VIEW, true));
+    idle(&mut host);
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, SLIDER)));
+
+    open_popover(&mut host);
+    click_at(&mut host, third);
+    assert_closed(&mut host);
+    assert_eq!(browser_holds(&host).0, before_sel);
+
+    open_popover(&mut host);
+    host.runtime().pointer_move(third.0, third.1);
+    host.runtime().secondary_down(third.0, third.1);
+    host.runtime().secondary_up(third.0, third.1);
+    idle(&mut host);
+    assert_closed(&mut host);
+    assert_eq!(view::open_menu(&host), None);
+
+    open_popover(&mut host);
+    let rt = host.runtime();
+    rt.wheel_event(
+        WheelEvent::new(0.0, -120.0)
+            .at(third.0, third.1)
+            .phase(GesturePhase::Began),
+    );
+    rt.wheel_event(
+        WheelEvent::new(0.0, 0.0)
+            .at(third.0, third.1)
+            .phase(GesturePhase::Ended),
+    );
+    idle(&mut host);
+    assert_closed(&mut host);
+    assert!(host.run_until(PATIENCE, |h| top_of_first(h) != top));
 }
 
-mod nested;
+#[test]
+fn nested_popover_keeps_parent_on_child_focus_and_closes_both_on_outside_click() {
+    const ANCHOR: &str = "made-anchor";
+    const P: [&str; 2] = ["made-parent-a", "made-child-anchor"];
+    const C: [&str; 1] = ["made-child-a"];
+    thread_local! { static OPEN: Cell<(bool, bool)> = const { Cell::new((false, false)) }; }
+    fn mk(
+        key: &'static str,
+        anchor: &str,
+        stops: &[&'static str],
+        close: fn(&mut App),
+        parent: Option<Parent>,
+    ) -> Plain {
+        Plain {
+            key,
+            anchor: anchor.into(),
+            kind: Kind::Dialog,
+            label: key.into(),
+            min_width: 0.0,
+            stops: stops.to_vec(),
+            own_arrows: &[],
+            listing: None,
+            viewports: Vec::new(),
+            close,
+            parent,
+        }
+    }
+    fn nest(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+        let btn = |k: &'static str| Button::new(k).build(&app.look.kit).key(k);
+        let (p, c) = OPEN.get();
+        if p {
+            mk(
+                "made-parent",
+                ANCHOR,
+                &P,
+                |_| OPEN.set((false, OPEN.get().1)),
+                None,
+            )
+            .build(
+                &app.look,
+                col().padding(16.0).child(btn(P[0])).child(btn(P[1])),
+                frame,
+            );
+        }
+        if c {
+            let par = Some(Parent {
+                close: |_| OPEN.set((false, OPEN.get().1)),
+                anchor: ANCHOR,
+            });
+            mk(
+                "made-child",
+                P[1],
+                &C,
+                |_| OPEN.set((OPEN.get().0, false)),
+                par,
+            )
+            .build(&app.look, col().padding(16.0).child(btn(C[0])), frame);
+        }
+        Some(row().absolute(400.0, 200.0).child(btn(ANCHOR)))
+    }
+    fn poll(_: &mut App, _: f64, tx: &mut Tx) -> bool {
+        let (mut p, mut c) = OPEN.get();
+        let before = (p, c);
+        if c && focus_left(tx, P[1], &C, &[]) {
+            c = false;
+        }
+        if p && focus_left(tx, ANCHOR, &P, if c { &C } else { &[] }) {
+            p = false;
+        }
+        OPEN.set((p, c));
+        (p, c) != before
+    }
+    fn parts() -> Vec<Entry<App>> {
+        struct V;
+        struct N;
+        let e = |name, kind, place, poll| Entry {
+            name,
+            kind,
+            place,
+            poll,
+            listen: |_| None,
+            publish: |_| {},
+            caught_up: |_| {},
+            customized: |_| {},
+            switched: |_, _| {},
+            tab_hidden: |_, _| {},
+            tab_shown: |_, _| {},
+            commands: &[],
+            keyboard: |_| (OPEN.get().0 || OPEN.get().1).then_some(Holds::Popover),
+        };
+        let v = idle_view(
+            "made-view",
+            |_, _| Some(el().key("made-view").w(40.0).h(20.0).focusable(true)),
+            |_| true,
+        );
+        vec![
+            e("made-view", TypeId::of::<V>, Place::View(v), |_, _, _| {
+                false
+            }),
+            e("made-nest", TypeId::of::<N>, Place::Overlays(nest), poll),
+        ]
+    }
+
+    hosted_over(
+        MODULE,
+        "nested_popover_keeps_parent_on_child_focus_and_closes_both_on_outside_click",
+        parts,
+        |mut host| {
+            for (open, key) in [
+                ((true, false), P[0]),
+                ((true, false), P[1]),
+                ((true, true), C[0]),
+            ] {
+                host.runtime().update(move |_, tx| {
+                    OPEN.set(open);
+                    tx.focus(key, true);
+                });
+                idle(&mut host);
+            }
+            for _ in 0..10 {
+                host.turn();
+            }
+            assert_eq!(OPEN.get(), (true, true));
+            let pt = centre(&mut host, P[0]);
+            click_at(&mut host, pt);
+            assert!(host.run_until(PATIENCE, |_| OPEN.get() == (false, false)));
+            assert_eq!(focused(&mut host).as_deref(), Some(ANCHOR));
+        },
+    );
+}

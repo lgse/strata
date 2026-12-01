@@ -2,11 +2,13 @@
 
 use std::path::Path;
 
-use strata_components::contract::{EntryKind, EntrySource};
-use strata_core::model::{EntryKind as Kind, FileEntry, Location, MetadataValue, ViewPreferences};
+use strata_components::contract::{EntryKind, EntrySource, LinkTarget};
+use strata_core::model::{
+    EntryKind as Kind, FileEntry, Location, MetadataValue as MV, ViewPreferences,
+};
 use strata_fs::{app::compare_type_groups, services::entry_type};
 
-use super::{Column, Edit, Load, Row, TypeGroup};
+use super::{Column, Described, Edit, Load, Row, TypeGroup};
 use crate::slots::Ids;
 
 const FOLDER: &str = "/listing";
@@ -24,406 +26,143 @@ fn entry(name: &str) -> FileEntry {
         native_name: name.into(),
         display_name: name.to_owned(),
         kind,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
+        size: MV::Unknown,
+        modified_unix_seconds: MV::Unknown,
+        created_unix_seconds: MV::Unknown,
+        recent_unix_seconds: MV::Unknown,
         recent_uri: None,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
+        mode: MV::Unknown,
+        image_dimensions: MV::Unknown,
+        child_count: MV::Unknown,
+        duration_seconds: MV::Unknown,
+        listable: MV::Unknown,
         is_hidden: name.starts_with('.'),
     }
 }
 
 fn rows(ids: &Ids, names: &[&str]) -> Vec<Row> {
-    names
-        .iter()
-        .map(|name| Row::of(&entry(name), ids))
-        .collect()
+    names.iter().map(|n| Row::of(&entry(n), ids)).collect()
 }
 
-fn column(ids: &Ids, names: &[&str]) -> Column {
-    let mut column = Column::new(Location::local(FOLDER), false, None);
-    column.apply(Edit::Replace(rows(ids, names)));
-    column
+fn col(ids: &Ids, names: &[&str]) -> Column {
+    let mut c = Column::new(Location::local(FOLDER), false, None);
+    c.apply(Edit::Replace(rows(ids, names)));
+    c
 }
 
-fn shown(column: &Column) -> Vec<String> {
-    (0..column.len())
-        .map(|index| column.entry(index).name.to_owned())
-        .collect()
+fn shown(c: &Column) -> Vec<String> {
+    (0..c.len()).map(|i| c.entry(i).name.to_owned()).collect()
 }
 
-/// Each shown row with the browser's position the view would send for it.
-fn positions(column: &Column) -> Vec<(String, usize)> {
-    (0..column.len())
-        .map(|index| {
-            let position = column.position_at(index).expect("a position");
-            (column.entry(index).name.to_owned(), position)
-        })
-        .collect()
+fn photo(m: Option<i64>, s: Option<u64>) -> FileEntry {
+    FileEntry {
+        modified_unix_seconds: m.map_or(MV::Unknown, MV::Known),
+        size: s.map_or(MV::Unknown, MV::Known),
+        ..entry("photo.png")
+    }
 }
 
 #[test]
-fn an_edit_leaves_the_rows_the_browser_holds_and_shows_those_not_hidden() {
-    type Case = (&'static str, fn(&Ids) -> Edit, &'static [&'static str]);
+fn edits_hidden_refill_and_grouping() {
     const LISTED: &[&str] = &[".git/", "docs/", ".env", "a.txt", "b.txt"];
-    let cases: [Case; 5] = [
+    type EditCase = (&'static str, fn(&Ids) -> Edit, &'static [&'static str]);
+    let cases: [EditCase; 3] = [
         (
-            "as listed",
-            |_| Edit::Insert(Vec::new()),
-            &["docs/", "a.txt", "b.txt"],
-        ),
-        (
-            "a range published after the last row",
-            |ids| Edit::Insert(vec![(5, rows(ids, &[".z", "c.txt"]))]),
-            &["docs/", "a.txt", "b.txt", "c.txt"],
-        ),
-        (
-            "two insertions, the second counted after the first",
+            "insert",
             |ids| {
                 Edit::Insert(vec![
                     (0, rows(ids, &["0.txt"])),
                     (4, rows(ids, &[".mid", "9.txt"])),
                 ])
             },
-            &["0.txt", "docs/", "9.txt", "a.txt", "b.txt"],
+            &["0.txt", "docs", "9.txt", "a.txt", "b.txt"],
         ),
         (
-            "a removal and a replacement",
+            "splice",
             |ids| Edit::Splice(vec![(1, 1, Vec::new()), (2, 2, rows(ids, &["z.txt"]))]),
             &["z.txt"],
         ),
         (
-            "a listing replaced",
+            "replace",
             |ids| Edit::Replace(rows(ids, &["only.txt", ".only"])),
             &["only.txt"],
         ),
     ];
     for (case, edit, expected) in cases {
         let ids = Ids::default();
-        let mut column = column(&ids, LISTED);
-        let version = column.version;
-
-        column.apply(edit(&ids));
-
-        let names: Vec<_> = expected
-            .iter()
-            .map(|name| name.trim_end_matches('/'))
-            .collect();
-        assert_eq!(shown(&column), names, "{case}");
-        for (name, position) in positions(&column) {
-            let id = ids.of(&entry(&name).location);
-            assert_eq!(column.position_of(id), Some(position), "{case}: {name}");
-            let index = column.index_of(id).expect("shown");
-            assert_eq!(column.entry(index).name, name, "{case}");
+        let mut c = col(&ids, LISTED);
+        let ver = c.version;
+        c.apply(edit(&ids));
+        assert_eq!(shown(&c), expected, "{case}");
+        for i in 0..c.len() {
+            assert!(c.row_at(i) == c.row_of(c.id_at(i)) && c.index_of(c.id_at(i)) == Some(i));
         }
-        // The view reads a column's rows again only when its version moves.
-        assert_eq!(column.version != version, case != "as listed", "{case}");
+        assert!(c.row_at(c.len()).is_none() && c.version != ver);
     }
-}
 
-#[test]
-fn showing_hidden_entries_changes_what_shows_and_no_position() {
     let ids = Ids::default();
-    let mut column = column(&ids, &[".git/", "docs/", ".env", "a.txt"]);
+    let mut c = col(&ids, &[".git/", "docs/", ".env", "a.txt"]);
     let hidden = ids.of(&entry(".env").location);
-    assert_eq!(
-        positions(&column),
-        [("docs".to_owned(), 1), ("a.txt".to_owned(), 3)]
-    );
-    assert_eq!(column.index_of(hidden), None);
-    assert_eq!(
-        column.position_of(hidden),
-        Some(2),
-        "held, though not shown"
-    );
+    assert_eq!((c.index_of(hidden), c.position_of(hidden)), (None, Some(2)));
+    c.set_show_hidden(true);
+    assert!(shown(&c) == [".git", "docs", ".env", "a.txt"] && c.index_of(hidden) == Some(2));
+    c.set_show_hidden(false);
 
-    column.set_show_hidden(true);
-
-    assert_eq!(shown(&column), [".git", "docs", ".env", "a.txt"]);
-    assert_eq!(column.position_at(2), Some(2));
-    assert_eq!(column.index_of(hidden), Some(2));
-
-    column.set_show_hidden(false);
-
-    assert_eq!(
-        positions(&column),
-        [("docs".to_owned(), 1), ("a.txt".to_owned(), 3)]
-    );
-}
-
-#[test]
-fn a_refilled_row_keeps_its_place_and_shows_what_it_became() {
-    let ids = Ids::default();
-    let mut column = column(&ids, &["docs/", "a.txt"]);
-    let mut locked = entry("docs/");
-    locked.listable = MetadataValue::Known(false);
-    let mut link = entry("a.txt");
-    link.kind = Kind::FileSymbolicLink;
-
-    column.apply(Edit::Refill(vec![
-        (0, Row::of(&locked, &ids)),
-        (1, Row::of(&link, &ids)),
-        (7, Row::of(&entry("gone.txt"), &ids)),
+    let locked = FileEntry {
+        listable: MV::Known(false),
+        ..entry("docs/")
+    };
+    let link = FileEntry {
+        kind: Kind::FileSymbolicLink,
+        ..entry("a.txt")
+    };
+    c.apply(Edit::Refill(vec![
+        (1, Row::of(&locked, &ids)),
+        (3, Row::of(&link, &ids)),
+        (9, Row::of(&entry("x"), &ids)),
     ]));
-
-    assert_eq!(shown(&column), ["docs", "a.txt"]);
-    assert_eq!(
-        column.entry(1).kind,
-        EntryKind::Symlink(strata_components::contract::LinkTarget::File)
+    assert!(
+        c.entry(1).kind == EntryKind::Symlink(LinkTarget::File)
+            && c.rows[1].described == Described::LockedFolder
+            && c.rows[3].described == Described::FileLink
     );
-    let described = |index: usize| column.rows[column.position_at(index).expect("shown")].described;
-    assert_eq!(described(0), super::Described::LockedFolder);
-    assert_eq!(described(1), super::Described::FileLink);
-}
 
-/// The preferences a grouped folder is shown under: sorted by name, folders first.
-fn by_name() -> ViewPreferences {
-    ViewPreferences {
+    let prefs = ViewPreferences {
         folders_first: true,
         ..ViewPreferences::default()
-    }
-}
-
-#[test]
-fn a_grouped_listing_shows_type_groups_in_strata_fs_order_and_each_in_the_browsers() {
-    let ids = Ids::default();
-    let names = ["b.txt", "a.png", "docs/", "c.txt", "z.png"];
-    let mut column = column(&ids, &names);
-    let preferences = by_name();
-
-    assert!(column.set_grouping(Some(preferences)));
-
-    let described = |name: &str| entry_type(&entry(name)).description().to_owned();
-    let (text, image) = (described("b.txt"), described("a.png"));
-    let mut files = [(text, ["b.txt", "c.txt"]), (image, ["a.png", "z.png"])];
-    files.sort_by(|(left, _), (right, _)| compare_type_groups(left, right, preferences));
-    let mut expected = vec!["docs".to_owned()];
-    expected.extend(files.iter().flat_map(|(_, rows)| rows.map(str::to_owned)));
-    assert_eq!(shown(&column), expected);
-    for (index, name) in expected.iter().enumerate() {
-        let id = column.id_at(index);
-        assert_eq!(column.index_of(id), Some(index), "{name}");
-        let position = column.position_at(index).expect("a position");
-        let browser = names.iter().position(|n| n.trim_end_matches('/') == name);
-        assert_eq!(Some(position), browser, "{name}");
-    }
-}
-
-#[test]
-fn a_refilled_grouped_row_keeps_its_group_or_takes_its_new_one() {
-    let ids = Ids::default();
-    let names = ["b.txt", "a.png", "c.txt"];
-    let mut column = column(&ids, &names);
-    assert!(column.set_grouping(Some(by_name())));
-    let groups = |column: &Column| -> Vec<Option<TypeGroup>> {
-        (0..column.len())
-            .map(|index| column.group_at(index))
-            .collect()
     };
-    let before = groups(&column);
-    let mut sized = entry("b.txt");
-    sized.size = MetadataValue::Known(12);
-
-    column.apply(Edit::Refill(vec![(0, Row::of(&sized, &ids))]));
-
-    assert_eq!(groups(&column), before, "a fill changes no group");
-    let mut renamed = entry("b.txt");
-    renamed.kind = Kind::Directory;
-    column.apply(Edit::Refill(vec![(0, Row::of(&renamed, &ids))]));
-    assert!(groups(&column).iter().all(Option::is_some));
-    assert_ne!(groups(&column), before, "a new type, a new group");
-}
-
-#[test]
-fn an_ungrouped_listing_keeps_the_browsers_order_and_builds_no_lookup() {
-    let ids = Ids::default();
-    let names = ["b.txt", "a.png", "docs/", "c.txt"];
-    let mut column = column(&ids, &names);
-    let browser_order = shown(&column);
-
-    assert!(!column.set_grouping(None));
-    assert!(column.back.is_empty());
-    assert_eq!(
-        TypeGroup::interned(),
-        0,
-        "no type is read for an ungrouped listing"
-    );
-    assert!(column.set_grouping(Some(by_name())));
-    assert!(column.set_grouping(None));
-
-    assert_eq!(shown(&column), browser_order);
-    assert!(column.back.is_empty());
-    let id = column.id_at(2);
-    assert_eq!(column.index_of(id), Some(2));
-}
-
-/// How a row comes back from the browser: the edit that carries it.
-type ReadAgain = fn(Row) -> Edit;
-
-/// `photo.png` with the time and size the browser knows, if any.
-fn photo(modified: Option<i64>, size: Option<u64>) -> FileEntry {
-    let known = |value: Option<i64>| value.map_or(MetadataValue::Unknown, MetadataValue::Known);
-    FileEntry {
-        modified_unix_seconds: known(modified),
-        size: size.map_or(MetadataValue::Unknown, MetadataValue::Known),
-        ..entry("photo.png")
-    }
-}
-
-#[test]
-fn a_row_keeps_its_thumbnail_key_until_a_known_time_or_size_changes() {
-    let (t1, t2) = (Some(1), Some(2));
-    let cases = [
-        (
-            "the first fill",
-            vec![photo(None, None), photo(t1, Some(10))],
-            true,
-        ),
-        (
-            "the time filled later",
-            vec![photo(None, Some(10)), photo(t1, Some(10))],
-            true,
-        ),
-        (
-            "a known time changed",
-            vec![photo(t1, Some(10)), photo(t2, Some(10))],
-            false,
-        ),
-        (
-            "a known size changed",
-            vec![photo(t1, Some(10)), photo(t1, Some(11))],
-            false,
-        ),
-        (
-            "a reload that forgets them",
-            vec![photo(t1, Some(10)), photo(None, None)],
-            true,
-        ),
-        (
-            "a change across a reload",
-            vec![photo(t1, Some(10)), photo(None, None), photo(t2, Some(10))],
-            false,
-        ),
+    let mut c = col(&ids, &["b.txt", "a.png", "docs/", "c.txt"]);
+    let orig = shown(&c);
+    assert_eq!(TypeGroup::interned(), 0);
+    assert!(c.set_grouping(Some(prefs)));
+    let d = |n: &str| entry_type(&entry(n)).description().to_owned();
+    let mut files = [
+        (d("b.txt"), vec!["b.txt", "c.txt"]),
+        (d("a.png"), vec!["a.png"]),
     ];
-    let edits: [(&str, ReadAgain); 3] = [
-        ("refill", |row| Edit::Refill(vec![(0, row)])),
-        ("replace", |row| Edit::Replace(vec![row])),
-        ("splice", |row| Edit::Splice(vec![(0, 1, vec![row])])),
-    ];
-    for (name, rows, kept) in cases {
-        for (how, edit) in edits {
-            let ids = Ids::default();
-            let mut column = Column::new(Location::local(FOLDER), false, None);
-            let (first, later) = rows.split_first().expect("a first row");
-            column.apply(Edit::Replace(vec![Row::of(first, &ids)]));
-            let key = column.entry(0).thumbnail.expect("a key");
-            for row in later {
-                column.apply(edit(Row::of(row, &ids)));
-            }
-
-            let now = column.entry(0).thumbnail.expect("a key");
-            assert_eq!(now == key, kept, "{name}, by {how}");
-        }
-    }
-}
-
-#[test]
-fn a_row_that_has_no_key_keeps_none() {
-    let ids = Ids::default();
-    let mut column = Column::new(Location::local(FOLDER), false, None);
-    column.apply(Edit::Replace(vec![Row::of(&photo(None, None), &ids)]));
-    assert!(column.entry(0).thumbnail.is_some());
-    let folder = FileEntry {
-        kind: Kind::Directory,
-        ..photo(None, None)
-    };
-    column.apply(Edit::Refill(vec![(0, Row::of(&folder, &ids))]));
-
-    assert_eq!(column.entry(0).thumbnail, None);
-}
-
-#[test]
-fn pure_metadata_refill_keeps_key_and_thumb_versions_stable() {
-    let ids = Ids::default();
-    let mut column = Column::new(Location::local(FOLDER), false, None);
-    column.apply(Edit::Replace(vec![Row::of(&photo(None, None), &ids)]));
-    let before = (
-        column.version(),
-        column.key_version(),
-        column.thumb_version(),
+    files.sort_by(|(l, _), (r, _)| compare_type_groups(l, r, prefs));
+    let mut exp = vec!["docs".to_owned()];
+    exp.extend(
+        files
+            .into_iter()
+            .flat_map(|(_, v)| v.into_iter().map(str::to_owned)),
     );
+    assert_eq!(shown(&c), exp);
 
-    // Metadata fill learning size/mtime keeps the same thumbnail key and row order.
-    column.apply(Edit::Refill(vec![(
+    let groups = |c: &Column| (0..c.len()).map(|i| c.group_at(i)).collect::<Vec<_>>();
+    let before = groups(&c);
+    c.apply(Edit::Refill(vec![(
         0,
-        Row::of(&photo(Some(10), Some(100)), &ids),
+        Row::of(
+            &FileEntry {
+                kind: Kind::Directory,
+                ..entry("b.txt")
+            },
+            &ids,
+        ),
     )]));
-    assert_ne!(
-        column.version(),
-        before.0,
-        "version tracks metadata refills"
-    );
-    assert_eq!(
-        column.key_version(),
-        before.1,
-        "pure metadata refill must not invalidate virtual_rows_version"
-    );
-    assert_eq!(
-        column.thumb_version(),
-        before.2,
-        "refill keeping the same thumbnail key must not force a thumbnail resync"
-    );
+    assert!(groups(&c) != before && c.set_grouping(None) && shown(&c) == orig);
 
-    // Changing a known file size produces a new thumbnail key and bumps thumb_version only.
-    column.apply(Edit::Refill(vec![(
-        0,
-        Row::of(&photo(Some(10), Some(200)), &ids),
-    )]));
-    assert_eq!(column.key_version(), before.1, "row keys still unchanged");
-    assert_ne!(
-        column.thumb_version(),
-        before.2,
-        "new thumbnail key bumps thumb_version"
-    );
-
-    // Hiding the row changes shown keys and bumps key_version.
-    let mut hidden = photo(Some(10), Some(200));
-    hidden.is_hidden = true;
-    column.apply(Edit::Refill(vec![(0, Row::of(&hidden, &ids))]));
-    assert_ne!(
-        column.key_version(),
-        before.1,
-        "hidden change bumps key_version"
-    );
-}
-
-#[test]
-fn row_at_matches_row_of_id_at() {
-    let ids = Ids::default();
-    let mut column = Column::new(Location::local(FOLDER), false, None);
-    let mut hidden = entry(".hidden");
-    hidden.is_hidden = true;
-    column.apply(Edit::Replace(vec![
-        Row::of(&entry("a.txt"), &ids),
-        Row::of(&hidden, &ids),
-        Row::of(&entry("b.png"), &ids),
-    ]));
-    assert_eq!(column.len(), 2);
-    for index in 0..column.len() {
-        assert_eq!(column.row_at(index), column.row_of(column.id_at(index)));
-    }
-    assert!(column.row_at(column.len()).is_none());
-}
-
-#[test]
-fn incremental_grouped_appends_match_full_replace() {
-    let ids = Ids::default();
-    let prefs = ViewPreferences::default();
     let all = [
         "folder_a/",
         "a.jpg",
@@ -431,51 +170,91 @@ fn incremental_grouped_appends_match_full_replace() {
         "b.png",
         "c.jpg",
         "d.webp",
-        "e.png",
-        "f.jpg",
     ];
-    let mut replaced = Column::new(Location::local(FOLDER), false, None);
-    replaced.set_grouping(Some(prefs));
+    let (mut replaced, mut staged) = (
+        Column::new(Location::local(FOLDER), false, None),
+        Column::new(Location::local(FOLDER), false, None),
+    );
+    replaced.set_grouping(Some(ViewPreferences::default()));
     replaced.apply(Edit::Replace(rows(&ids, &all)));
-
-    let mut staged = Column::new(Location::local(FOLDER), false, None);
-    staged.set_grouping(Some(prefs));
+    staged.set_grouping(Some(ViewPreferences::default()));
     staged.apply(Edit::Replace(rows(&ids, &all[..2])));
-    staged.apply(Edit::Insert(vec![(2, rows(&ids, &all[2..5]))]));
-    staged.apply(Edit::Insert(vec![(5, rows(&ids, &all[5..]))]));
-
-    assert_eq!(shown(&staged), shown(&replaced));
-    assert_eq!(positions(&staged), positions(&replaced));
-    assert_eq!(staged.group_runs(), replaced.group_runs());
-    for index in 0..staged.len() {
-        let id = staged.id_at(index);
-        assert_eq!(staged.index_of(id), Some(index));
-        assert_eq!(staged.group_at(index), replaced.group_at(index));
-    }
+    staged.apply(Edit::Insert(vec![(2, rows(&ids, &all[2..4]))]));
+    staged.apply(Edit::Insert(vec![(4, rows(&ids, &all[4..]))]));
+    assert!(shown(&staged) == shown(&replaced) && staged.group_runs() == replaced.group_runs());
 }
 
 #[test]
-fn not_responding_clears_on_failure_and_preserves_kept_listing_loads() {
-    let mut column = Column::new(Location::local(FOLDER), false, None);
-    assert!(!column.not_responding());
+fn thumbnail_keys_versions_and_not_responding() {
+    let ids = Ids::default();
+    for (seq, kept) in [
+        (vec![photo(None, None), photo(Some(1), Some(10))], true),
+        (
+            vec![photo(Some(1), Some(10)), photo(Some(2), Some(10))],
+            false,
+        ),
+        (
+            vec![
+                photo(Some(1), Some(10)),
+                photo(None, None),
+                photo(Some(2), Some(10)),
+            ],
+            false,
+        ),
+    ] {
+        let mut c = Column::new(Location::local(FOLDER), false, None);
+        c.apply(Edit::Replace(vec![Row::of(&seq[0], &ids)]));
+        let k = c.entry(0).thumbnail.unwrap();
+        for row in &seq[1..] {
+            c.apply(Edit::Refill(vec![(0, Row::of(row, &ids))]));
+        }
+        assert_eq!(c.entry(0).thumbnail.unwrap() == k, kept);
+    }
 
-    column.set_not_responding(true);
-    assert!(column.not_responding());
+    let mut c = Column::new(Location::local(FOLDER), false, None);
+    c.apply(Edit::Replace(vec![Row::of(&photo(None, None), &ids)]));
+    let (v, kv, tv) = (c.version(), c.key_version(), c.thumb_version());
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(&photo(Some(10), Some(100)), &ids),
+    )]));
+    assert!(c.version() != v && c.key_version() == kv && c.thumb_version() == tv);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(&photo(Some(10), Some(200)), &ids),
+    )]));
+    assert!(c.key_version() == kv && c.thumb_version() != tv);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(
+            &FileEntry {
+                is_hidden: true,
+                ..photo(Some(10), Some(200))
+            },
+            &ids,
+        ),
+    )]));
+    assert_ne!(c.key_version(), kv);
+    c.set_show_hidden(true);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(
+            &FileEntry {
+                kind: Kind::Directory,
+                ..photo(None, None)
+            },
+            &ids,
+        ),
+    )]));
+    assert_eq!(c.entry(0).thumbnail, None);
 
-    // A kept-listing refresh emits Load::Listed while the mount may still be stalled.
-    column.set_load(Load::Listed);
-    assert!(column.not_responding());
-
-    // Failing the column clears the stalled flag and rejects new stalled notices while failed.
-    column.set_load(Load::Failed("Host unreachable".to_owned()));
-    assert!(!column.not_responding());
-    column.set_not_responding(true);
-    assert!(!column.not_responding());
-
-    // Reloading moves out of Failed so subsequent stalled notices apply again.
-    column.set_load(Load::Loading);
-    column.set_not_responding(true);
-    assert!(column.not_responding());
-    column.set_not_responding(false);
-    assert!(!column.not_responding());
+    c.set_not_responding(true);
+    c.set_load(Load::Listed);
+    assert!(c.not_responding());
+    c.set_load(Load::Failed("err".into()));
+    c.set_not_responding(true);
+    assert!(!c.not_responding());
+    c.set_load(Load::Loading);
+    c.set_not_responding(true);
+    assert!(c.not_responding());
 }

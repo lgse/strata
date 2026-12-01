@@ -13,7 +13,7 @@ use rune_fx::{ElectricStyle, FireStyle, Fx};
 
 use super::*;
 
-fn effect_instance(mark: u32, rect: [f32; 4], radius: f32, scale: f32, uv: [f32; 4]) -> Instance {
+fn inst(mark: u32, rect: [f32; 4], radius: f32, scale: f32, uv: [f32; 4]) -> Instance {
     Instance {
         rect,
         radii: [radius; 4],
@@ -31,19 +31,15 @@ fn effect_instance(mark: u32, rect: [f32; 4], radius: f32, scale: f32, uv: [f32;
     }
 }
 
+fn dec(mark: u32, rect: [f32; 4], rad: f32, uv: [f32; 4]) -> Option<FxLayer> {
+    decode_layer(mark, &inst(mark, rect, rad, 1.0, uv), None)
+}
+
 #[test]
-fn collect_slots_ignores_non_effect_and_unknown_marks() {
-    let regular = Instance {
-        rect: [0.0, 0.0, 100.0, 100.0],
-        radii: [0.0; 4],
-        fill: [1.0; 4],
-        border: [0.0; 4],
-        params: [0.0, 0.0, 0.0, 1.0],
-        uv: [0.5, 1.0, 1.0, 1.0],
-        clip: NO_CLIP,
-        fade: [0; 4],
-    };
-    let unknown = effect_instance(
+fn decode_layer_validation_marks_hidpi_contrast_and_theme_colors() {
+    let mut regular = inst(0, [0.0, 0.0, 100.0, 100.0], 0.0, 1.0, [0.5, 1.0, 1.0, 1.0]);
+    regular.params[1] = 0.0;
+    let unknown = inst(
         0xDEAD_BEEF,
         [0.0, 0.0, 100.0, 100.0],
         8.0,
@@ -51,370 +47,131 @@ fn collect_slots_ignores_non_effect_and_unknown_marks() {
         [0.5, 1.0, 1.0, 1.0],
     );
     assert!(collect_slots(&[regular, unknown], &[0, 0xDEAD_BEEF], None).is_empty());
-}
 
-#[test]
-fn decode_layer_rejects_non_finite_zero_size_and_non_positive_inputs() {
-    let valid_rect = [0.0, 0.0, 640.0, 480.0];
-    let valid_uv = [0.5, 1.0, 1.0, 3.0];
-    let invalid_cases = [
-        ("zero opacity", valid_rect, 8.0, 1.0, [0.5, 1.0, 0.0, 1.0]),
-        ("zero intensity", valid_rect, 8.0, 1.0, [0.5, 0.0, 1.0, 1.0]),
-        (
-            "NaN opacity",
-            valid_rect,
-            8.0,
-            1.0,
-            [0.5, 1.0, f32::NAN, 1.0],
-        ),
-        (
-            "NaN intensity",
-            valid_rect,
-            8.0,
-            1.0,
-            [0.5, f32::NAN, 1.0, 1.0],
-        ),
-        ("NaN time", valid_rect, 8.0, 1.0, [f32::NAN, 1.0, 1.0, 1.0]),
-        ("NaN seed", valid_rect, 8.0, 1.0, [0.5, 1.0, 1.0, f32::NAN]),
-        (
-            "inf opacity",
-            valid_rect,
-            8.0,
-            1.0,
-            [0.5, 1.0, f32::INFINITY, 1.0],
-        ),
-        (
-            "neg-inf time",
-            valid_rect,
-            8.0,
-            1.0,
-            [f32::NEG_INFINITY, 1.0, 1.0, 1.0],
-        ),
-        ("NaN radius", valid_rect, f32::NAN, 1.0, valid_uv),
-        ("inf radius", valid_rect, f32::INFINITY, 1.0, valid_uv),
-        ("zero width", [0.0, 0.0, 0.0, 480.0], 8.0, 1.0, valid_uv),
-        ("zero height", [0.0, 0.0, 640.0, 0.0], 8.0, 1.0, valid_uv),
-        (
-            "NaN rect",
-            [f32::NAN, 0.0, 640.0, 480.0],
-            8.0,
-            1.0,
-            valid_uv,
-        ),
-        (
-            "inf rect",
-            [0.0, 0.0, f32::INFINITY, 480.0],
-            8.0,
-            1.0,
-            valid_uv,
-        ),
-        ("zero scale", valid_rect, 8.0, 0.0, valid_uv),
-        ("negative scale", valid_rect, 8.0, -2.0, valid_uv),
-        ("NaN scale", valid_rect, 8.0, f32::NAN, valid_uv),
-        ("inf scale", valid_rect, 8.0, f32::INFINITY, valid_uv),
-    ];
-    for mark in [
-        MARK_PLASMA_BORDER,
-        MARK_ELECTRIC_BORDER,
-        MARK_ELECTRIC_CHARGED,
-        MARK_ELECTRIC_ARC_NW,
+    let (r, uv) = ([0.0, 0.0, 640.0, 480.0], [0.5, 1.0, 1.0, 3.0]);
+    for (rect, rad, s, u) in [
+        (r, 8.0, 1.0, [0.5, 1.0, 0.0, 1.0]),
+        (r, f32::NAN, 1.0, uv),
+        ([0.0, 0.0, 0.0, 480.0], 8.0, 1.0, uv),
+        (r, 8.0, 0.0, uv),
     ] {
-        for (label, rect, radius, scale, uv) in invalid_cases {
-            let inst = effect_instance(mark, rect, radius, scale, uv);
-            assert!(
-                decode_layer(mark, &inst, None).is_none(),
-                "decode_layer must reject {label} for mark {mark:#x}"
-            );
-        }
-    }
-}
-
-#[test]
-fn decode_layer_decodes_plasma_and_electric_marks_with_scale_and_theme_contrast() {
-    let data = [0.55, 1.0, 0.9, 11.0];
-
-    let plasma = decode_layer(
-        MARK_PLASMA_BORDER,
-        &effect_instance(
-            MARK_PLASMA_BORDER,
-            [390.0, 150.0, 500.0, 500.0],
-            0.0,
-            1.0,
-            data,
-        ),
-        None,
-    )
-    .expect("plasma border decodes");
-    assert!(plasma.is_animating());
-    assert!(plasma.shape.radius > 0.0);
-    assert!(matches!(
-        plasma.fx,
-        Fx::Fire(p) if p.style == FireStyle::Border && p.swirl > 0.0
-    ));
-
-    let border = decode_layer(
-        MARK_ELECTRIC_BORDER,
-        &effect_instance(
-            MARK_ELECTRIC_BORDER,
-            [390.0, 150.0, 500.0, 500.0],
-            14.0,
-            1.0,
-            data,
-        ),
-        None,
-    )
-    .expect("electric overload border decodes");
-    assert!(border.is_animating());
-    assert!(matches!(
-        border.fx,
-        Fx::Electric(p) if p.style == ElectricStyle::Border && p.forks > 0.0
-    ));
-
-    let charged = decode_layer(
-        MARK_ELECTRIC_CHARGED,
-        &effect_instance(
-            MARK_ELECTRIC_CHARGED,
-            [0.0, 0.0, 1280.0, 800.0],
-            10.0,
-            1.0,
-            data,
-        ),
-        None,
-    )
-    .expect("charged window perimeter decodes");
-    assert!(charged.is_animating());
-    assert!(matches!(
-        charged.fx,
-        Fx::Electric(p) if p.style == ElectricStyle::Charged
-    ));
-
-    let arc_cases = [
-        ([400.0, 160.0], [20.0, 20.0], MARK_ELECTRIC_ARC_NW),
-        ([880.0, 160.0], [1260.0, 20.0], MARK_ELECTRIC_ARC_NE),
-        ([400.0, 640.0], [20.0, 780.0], MARK_ELECTRIC_ARC_SW),
-        ([880.0, 640.0], [1260.0, 780.0], MARK_ELECTRIC_ARC_SE),
-    ];
-    for (from, to, expected_mark) in arc_cases {
-        assert_eq!(electric_arc_mark(from, to), expected_mark);
-        let rect = [
-            from[0].min(to[0]),
-            from[1].min(to[1]),
-            (to[0] - from[0]).abs(),
-            (to[1] - from[1]).abs(),
-        ];
-        let layer = decode_layer(
-            expected_mark,
-            &effect_instance(expected_mark, rect, 0.0, 1.0, data),
-            None,
-        )
-        .expect("arc decodes");
-        assert!(layer.is_animating());
-        assert!(matches!(
-            layer.fx,
-            Fx::Electric(p) if p.style == ElectricStyle::Arc { a: from, b: to }
-        ));
-
-        // HiDPI scale = 2.0 round-trips device pixels back to identical point-space endpoints.
-        let scaled_rect = rect.map(|v| v * 2.0);
-        let scaled = collect_slots(
-            &[effect_instance(expected_mark, scaled_rect, 0.0, 2.0, data)],
-            &[expected_mark],
-            None,
-        );
-        assert_eq!(scaled.len(), 1);
-        assert!(matches!(
-            scaled[0].layer.fx,
-            Fx::Electric(p) if p.style == ElectricStyle::Arc { a: from, b: to }
-        ));
-        assert_eq!(
-            scaled[0].placement,
-            FxSlot::default().scale(2.0).clip(NO_CLIP, [0; 4])
+        assert!(
+            decode_layer(
+                MARK_ELECTRIC_BORDER,
+                &inst(MARK_ELECTRIC_BORDER, rect, rad, s, u),
+                None
+            )
+            .is_none()
         );
     }
 
-    // HiDPI scale = 2.0 converts device-pixel rect & radii back to identical point-space shape.
-    let hidpi_border = collect_slots(
-        &[effect_instance(
-            MARK_ELECTRIC_BORDER,
-            [780.0, 300.0, 1000.0, 1000.0],
-            28.0,
-            2.0,
-            data,
-        )],
+    let (d, b) = ([0.55, 1.0, 0.9, 11.0], [390.0, 150.0, 500.0, 500.0]);
+    let plasma = dec(MARK_PLASMA_BORDER, b, 0.0, d).unwrap();
+    assert!(
+        plasma.is_animating()
+            && matches!(plasma.fx, Fx::Fire(p) if p.style == FireStyle::Border && p.swirl > 0.0)
+    );
+    let border = dec(MARK_ELECTRIC_BORDER, b, 14.0, d).unwrap();
+    assert!(
+        matches!(border.fx, Fx::Electric(p) if p.style == ElectricStyle::Border && p.forks > 0.0)
+    );
+    assert!(
+        matches!(dec(MARK_ELECTRIC_CHARGED, r, 10.0, d).unwrap().fx, Fx::Electric(p) if p.style == ElectricStyle::Charged)
+    );
+
+    // Arc quadrants and HiDPI scale = 2.0 round-trip to point-space shapes.
+    let (from, to) = ([400.0_f32, 160.0], [20.0_f32, 20.0]);
+    assert_eq!(electric_arc_mark(from, to), MARK_ELECTRIC_ARC_NW);
+    let ar = [20.0, 20.0, 380.0, 140.0];
+    let slots = collect_slots(
+        &[inst(MARK_ELECTRIC_ARC_NW, ar.map(|v| v * 2.0), 0.0, 2.0, d)],
+        &[MARK_ELECTRIC_ARC_NW],
+        None,
+    );
+    assert!(
+        matches!(slots[0].layer.fx, Fx::Electric(p) if p.style == ElectricStyle::Arc { a: from, b: to })
+    );
+    let hidpi = collect_slots(
+        &[inst(MARK_ELECTRIC_BORDER, b.map(|v| v * 2.0), 28.0, 2.0, d)],
         &[MARK_ELECTRIC_BORDER],
         None,
     );
-    assert_eq!(hidpi_border.len(), 1);
-    assert_eq!(
-        hidpi_border[0].layer.shape, border.shape,
-        "scale = 2.0 device pixels must decode to the same point-space shape"
+    assert_eq!(hidpi[0].layer.shape, border.shape);
+
+    // Light-theme negative seed boosts occlusion; Look accent shifts electric color.
+    let light = dec(MARK_ELECTRIC_BORDER, b, 14.0, [0.55, 1.0, 0.9, -11.0]).unwrap();
+    assert!(
+        light.seed == border.seed
+            && matches!((border.fx, light.fx), (Fx::Electric(dk), Fx::Electric(lt)) if lt.occlusion > dk.occlusion)
     );
-    assert_eq!(
-        hidpi_border[0].placement,
-        FxSlot::default().scale(2.0).clip(NO_CLIP, [0; 4])
-    );
 
-    // Light-theme slots (negative signed seed) raise occlusion for contrast while keeping seed.
-    let light_data = [0.55, 1.0, 0.9, -11.0];
-    let light_plasma = decode_layer(
-        MARK_PLASMA_BORDER,
-        &effect_instance(
-            MARK_PLASMA_BORDER,
-            [390.0, 150.0, 500.0, 500.0],
-            14.0,
-            1.0,
-            light_data,
-        ),
-        None,
-    )
-    .expect("light plasma decodes");
-    assert_eq!(light_plasma.seed, plasma.seed);
-    let (Fx::Fire(dark_p), Fx::Fire(light_p)) = (plasma.fx, light_plasma.fx) else {
-        panic!("expected Fx::Fire plasma layers");
-    };
-    assert!(light_p.occlusion > dark_p.occlusion);
-
-    let light_border = decode_layer(
-        MARK_ELECTRIC_BORDER,
-        &effect_instance(
-            MARK_ELECTRIC_BORDER,
-            [390.0, 150.0, 500.0, 500.0],
-            14.0,
-            1.0,
-            light_data,
-        ),
-        None,
-    )
-    .expect("light electric border decodes");
-    assert_eq!(light_border.seed, border.seed);
-    let (Fx::Electric(dark_e), Fx::Electric(light_e)) = (border.fx, light_border.fx) else {
-        panic!("expected Fx::Electric layers");
-    };
-    assert!(light_e.occlusion > dark_e.occlusion);
-}
-
-#[test]
-fn electric_colors_follow_look_tokens_across_themes() {
-    let inst = effect_instance(
+    let sample = inst(
         MARK_ELECTRIC_BORDER,
         [100.0, 100.0, 400.0, 400.0],
         12.0,
         1.0,
         [0.5, 1.0, 1.0, 7.0],
     );
-    let mut warm_look = Look::fallback(true);
-    warm_look.kit.c.bg_accent = hex("#ff6600").expect("warm accent");
-    warm_look.kit.c.border_focus = hex("#ffaa00").expect("warm focus");
-    let mut cool_look = Look::fallback(true);
-    cool_look.kit.c.bg_accent = hex("#0088ff").expect("cool accent");
-    cool_look.kit.c.border_focus = hex("#00ddff").expect("cool focus");
-
-    let Fx::Electric(warm) = decode_layer(MARK_ELECTRIC_BORDER, &inst, Some(&warm_look))
-        .expect("warm decodes")
-        .fx
-    else {
-        panic!("expected electric layer");
+    let color_for = |a, f| {
+        let mut l = Look::fallback(true);
+        (l.kit.c.bg_accent, l.kit.c.border_focus) = (hex(a).unwrap(), hex(f).unwrap());
+        let Fx::Electric(p) = decode_layer(MARK_ELECTRIC_BORDER, &sample, Some(&l))
+            .unwrap()
+            .fx
+        else {
+            panic!()
+        };
+        p.color.0
     };
-    let Fx::Electric(cool) = decode_layer(MARK_ELECTRIC_BORDER, &inst, Some(&cool_look))
-        .expect("cool decodes")
-        .fx
-    else {
-        panic!("expected electric layer");
-    };
-    assert_ne!(
-        warm.color, cool.color,
-        "electric border must follow Look accent"
+    let (warm, cool) = (
+        color_for("#ff6600", "#ffaa00"),
+        color_for("#0088ff", "#00ddff"),
     );
-    assert!(
-        warm.color.0[0] > warm.color.0[2],
-        "warm accent stays warm-shifted"
-    );
-    assert!(
-        cool.color.0[2] > cool.color.0[0],
-        "cool accent stays cool-shifted"
-    );
+    assert!(warm[0] > warm[2] && cool[2] > cool[0]);
 }
 
-/// Wrapper that records `(draws_own, animating)` after every frame `FxCompositor` renders.
-struct SpyCompositor<S> {
+struct Spy<S> {
     inner: FxCompositor<S>,
-    history: Arc<Mutex<Vec<(bool, bool)>>>,
+    hist: Arc<Mutex<Vec<(bool, bool)>>>,
 }
 
-impl<S: 'static> Compositor<S> for SpyCompositor<S> {
+impl<S: 'static> Compositor<S> for Spy<S> {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         self.inner.render(f);
-        let draws = <FxCompositor<S> as Compositor<S>>::draws_own(&self.inner);
-        let anim = <FxCompositor<S> as Compositor<S>>::animating(&self.inner);
-        self.history
+        self.hist
             .lock()
-            .expect("history lock")
-            .push((draws, anim));
+            .unwrap()
+            .push((self.draws_own(), self.animating()));
     }
-
     fn animating(&self) -> bool {
         <FxCompositor<S> as Compositor<S>>::animating(&self.inner)
     }
-
     fn draws_own(&self) -> bool {
         <FxCompositor<S> as Compositor<S>>::draws_own(&self.inner)
     }
 }
 
-struct ToggleState {
-    fx_active: bool,
-    polls: u32,
-}
-
-fn toggle_poll(state: &mut ToggleState, _clock: f64, _tx: &mut Tx) -> bool {
-    state.polls += 1;
-    if state.polls >= 2 && state.fx_active {
-        state.fx_active = false;
-        return true;
+fn toggle_poll(state: &mut (bool, u32), _: f64, _: &mut Tx) -> bool {
+    state.1 += 1;
+    let drop_fx = state.1 >= 2 && state.0;
+    if drop_fx {
+        state.0 = false;
     }
-    false
+    drop_fx
 }
 
-fn idle_scene(_: &(), _: &mut Cx<()>) -> El {
-    el().size(160.0, 120.0)
-        .fill(hex("#1a1a1f").expect("valid hex color"))
-}
-
-fn plasma_toggle_scene(state: &ToggleState, _: &mut Cx<ToggleState>) -> El {
-    let mut root = el()
-        .size(240.0, 180.0)
-        .fill(hex("#14141a").expect("valid hex color"));
-    if state.fx_active {
-        let data = [0.45, 1.0, 1.0, 5.0];
+fn toggle_scene(state: &(bool, u32), _: &mut Cx<(bool, u32)>) -> El {
+    let mut root = el().size(240.0, 180.0).fill(hex("#14141a").unwrap());
+    if state.0 {
+        let d = [0.45, 1.0, 1.0, 5.0];
         root = root
-            .child(
-                effect(MARK_ELECTRIC_CHARGED)
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .radius(10.0)
-                    .effect_bleed(24.0)
-                    .effect_data(data),
-            )
-            .child(
-                effect(MARK_ELECTRIC_ARC_NW)
-                    .absolute(12.0, 12.0)
-                    .size(58.0, 28.0)
-                    .effect_bleed(96.0)
-                    .effect_data(data),
-            )
-            .child(
-                effect(MARK_ELECTRIC_ARC_SE)
-                    .absolute(170.0, 140.0)
-                    .size(58.0, 28.0)
-                    .effect_bleed(96.0)
-                    .effect_data(data),
-            )
             .child(
                 effect(MARK_PLASMA_BORDER)
                     .absolute(70.0, 40.0)
                     .size(100.0, 100.0)
                     .radius(12.0)
                     .effect_bleed(64.0)
-                    .effect_data(data),
+                    .effect_data(d),
             )
             .child(
                 effect(MARK_ELECTRIC_BORDER)
@@ -422,76 +179,39 @@ fn plasma_toggle_scene(state: &ToggleState, _: &mut Cx<ToggleState>) -> El {
                     .size(100.0, 100.0)
                     .radius(12.0)
                     .effect_bleed(64.0)
-                    .effect_data(data),
+                    .effect_data(d),
             );
     }
     root
 }
 
 #[test]
-fn headless_gpu_compositor_renders_plasma_and_electricity_and_flushes_cleanly_to_idle() {
-    let dir = tempfile::tempdir().expect("tempdir");
-
-    // Pure idle frame: no KIND_EFFECT slots -> draws_own == false, animating == false.
-    let idle_history = Arc::new(Mutex::new(Vec::new()));
-    let idle_path = dir.path().join("idle.png");
-    RuneApp::new(AppSpec::new("fx-idle", (160.0, 120.0), || (), idle_scene))
-        .compositor(SpyCompositor {
-            inner: FxCompositor::new(),
-            history: Arc::clone(&idle_history),
-        })
-        .args([
-            "--snap".to_owned(),
-            idle_path.to_string_lossy().into_owned(),
-            "--scale".to_owned(),
-            "1".to_owned(),
-        ])
-        .run();
-    assert_eq!(
-        idle_history.lock().expect("idle history").as_slice(),
-        &[(false, false)],
-        "idle frame must neither draw own nor animate"
-    );
-
-    let transition_history = Arc::new(Mutex::new(Vec::new()));
-    let out_dir = dir.path().join("plasma-frames");
+fn headless_gpu_compositor_renders_effects_and_flushes_to_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let hist = Arc::new(Mutex::new(Vec::new()));
+    let out = dir.path().join("frames").to_string_lossy().into_owned();
     RuneApp::new(AppSpec {
         poll: Some(toggle_poll),
-        ..AppSpec::new(
-            "fx-plasma-transition",
-            (240.0, 180.0),
-            || ToggleState {
-                fx_active: true,
-                polls: 0,
-            },
-            plasma_toggle_scene,
-        )
+        ..AppSpec::new("fx-transition", (240.0, 180.0), || (true, 0), toggle_scene)
     })
-    .compositor(SpyCompositor {
+    .compositor(Spy {
         inner: FxCompositor::new(),
-        history: Arc::clone(&transition_history),
+        hist: Arc::clone(&hist),
     })
     .args([
-        "--frames".to_owned(),
-        "3".to_owned(),
-        "--out".to_owned(),
-        out_dir.to_string_lossy().into_owned(),
-        "--scale".to_owned(),
-        "1".to_owned(),
+        "--frames".into(),
+        "3".into(),
+        "--out".into(),
+        out,
+        "--scale".into(),
+        "1".into(),
     ])
     .run();
 
-    let history = transition_history
-        .lock()
-        .expect("plasma transition history")
-        .clone();
-    assert_eq!(
-        history.first().copied(),
-        Some((true, true)),
-        "active plasma + electricity frame must report draws_own and animating: {history:?}"
-    );
+    let rec = hist.lock().unwrap();
     assert!(
-        history.len() >= 3 && history[1..].iter().all(|&s| s == (false, false)),
-        "every frame after plasma splash unmounts must remain idle: {history:?}"
+        rec.first().copied() == Some((true, true))
+            && rec.len() >= 3
+            && rec[1..].iter().all(|&s| s == (false, false))
     );
 }

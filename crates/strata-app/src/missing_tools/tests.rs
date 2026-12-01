@@ -6,30 +6,32 @@ use super::*;
 
 #[test]
 fn install_guidance_uses_caller_package_mappings_or_falls_back() {
+    const PKGS: &[(PackageManager, &str)] = &[
+        (PackageManager::Pacman, "ntfsprogs"),
+        (PackageManager::Dnf, "ntfsprogs"),
+    ];
     let tools = [
         MissingTool {
             name: "mkfs.ntfs or mkntfs",
-            packages: &[
-                (PackageManager::Pacman, "ntfsprogs"),
-                (PackageManager::Dnf, "ntfsprogs"),
-            ],
+            packages: PKGS,
         },
         MissingTool {
             name: "ntfslabel",
-            packages: &[
-                (PackageManager::Pacman, "ntfsprogs"),
-                (PackageManager::Dnf, "ntfsprogs"),
-            ],
+            packages: PKGS,
         },
     ];
-    assert_eq!(
-        install_command(Some(PackageManager::Pacman), &tools).as_deref(),
-        Some("sudo pacman -S --needed ntfsprogs")
-    );
-    assert_eq!(
-        install_command(Some(PackageManager::Dnf), &tools).as_deref(),
-        Some("sudo dnf install ntfsprogs")
-    );
-    assert_eq!(install_command(Some(PackageManager::Apt), &tools), None);
-    assert_eq!(install_command(None, &tools), None);
+    for (pm, expected) in [
+        (
+            Some(PackageManager::Pacman),
+            Some("sudo pacman -S --needed ntfsprogs"),
+        ),
+        (
+            Some(PackageManager::Dnf),
+            Some("sudo dnf install ntfsprogs"),
+        ),
+        (Some(PackageManager::Apt), None),
+        (None, None),
+    ] {
+        assert_eq!(install_command(pm, &tools).as_deref(), expected);
+    }
 }

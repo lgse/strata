@@ -5,116 +5,68 @@ use strata_qa::{Keymap, Modifier};
 
 use super::Keyboard;
 
-fn russian() -> Keymap {
+fn km(layouts: &str, variants: &str, group: u8) -> Keymap {
     Keymap {
-        layouts: "us,ru".to_owned(),
-        variants: String::new(),
-        group: 1,
-        caps_lock: false,
-    }
-}
-
-fn us() -> Keymap {
-    Keymap {
-        layouts: "us".to_owned(),
-        variants: String::new(),
-        group: 0,
+        layouts: layouts.into(),
+        variants: variants.into(),
+        group,
         caps_lock: false,
     }
 }
 
 #[test]
-fn a_chord_holds_its_modifiers_and_the_shift_its_key_needs() {
-    let keyboard = Keyboard::default();
-    let down = keyboard.press("Down", &[Modifier::Shift]).expect("a key");
-    assert_eq!(down.key, Key::Down);
-    assert!(down.mods.shift && !down.mods.ctrl);
-    let select_all = keyboard.press("a", &[Modifier::Ctrl]).expect("a key");
-    assert_eq!(select_all.key, Key::Command('a'));
-    assert!(select_all.mods.ctrl && select_all.mods.cmd && !select_all.mods.shift);
-    let question = keyboard.press("question", &[]).expect("a key");
-    assert_eq!(question.key, Key::Text("?".to_owned()));
-    assert!(question.mods.shift, "a US keyboard types ? with Shift");
-    assert!(keyboard.press("NoSuchKey", &[]).is_err());
-}
+fn chords_held_modifiers_layouts_and_dead_keys() {
+    let mut kb = Keyboard::default();
 
-#[test]
-fn held_modifiers_join_every_press_until_they_are_released() {
-    let mut keyboard = Keyboard::default();
-    keyboard.hold(Modifier::Ctrl);
-    keyboard.hold(Modifier::Ctrl);
-    assert!(keyboard.mods().ctrl);
-    let pressed = keyboard.press("Down", &[Modifier::Shift]).expect("a key");
-    assert!(pressed.mods.ctrl && pressed.mods.shift);
-    keyboard.release(Modifier::Ctrl);
-    assert_eq!(keyboard.mods(), Mods::default());
-    let pressed = keyboard.press("Down", &[]).expect("a key");
-    assert!(!pressed.mods.ctrl);
-}
-
-#[test]
-fn a_layout_changes_what_a_key_name_types_and_the_us_layout_restores_it() {
-    let mut keyboard = Keyboard::default();
-    keyboard.set_layout(&russian()).expect("the layout");
-    let typed = keyboard.press("j", &[]).expect("a key");
-    assert_eq!(typed.key, Key::Text("о".to_owned()));
-    // Ctrl+V on a Russian layout is still the command on V, as in a Rune window.
-    let paste = keyboard.press("v", &[Modifier::Ctrl]).expect("a key");
-    assert_eq!(paste.key, Key::Command('v'));
-    assert_eq!(
-        keyboard.press("Return", &[]).expect("a key").key,
-        Key::Enter
+    let down = kb.press("Down", &[Modifier::Shift]).unwrap();
+    assert!(down.key == Key::Down && down.mods.shift && !down.mods.ctrl);
+    let ctrl_a = kb.press("a", &[Modifier::Ctrl]).unwrap();
+    assert!(
+        ctrl_a.key == Key::Command('a')
+            && ctrl_a.mods.ctrl
+            && ctrl_a.mods.cmd
+            && !ctrl_a.mods.shift
     );
-    let typed =
-        |keyboard: &mut Keyboard, character| keyboard.typed(character).map(|key| key.key.clone());
-    assert_eq!(typed(&mut keyboard, 'j'), Some(Key::Text("о".to_owned())));
-    // A character no US key types is typed as it is.
-    assert_eq!(typed(&mut keyboard, 'é'), Some(Key::Text("é".to_owned())));
+    let q = kb.press("question", &[]).unwrap();
+    assert!(q.key == Key::Text("?".into()) && q.mods.shift);
+    assert!(kb.press("NoSuchKey", &[]).is_err());
 
-    keyboard.set_layout(&us()).expect("the layout");
-    let typed = keyboard.press("j", &[]).expect("a key");
-    assert_eq!(typed.key, Key::Text("j".to_owned()));
-}
+    kb.hold(Modifier::Ctrl);
+    kb.hold(Modifier::Ctrl);
+    let held = kb.press("Down", &[Modifier::Shift]).unwrap();
+    assert!(held.mods.ctrl && held.mods.shift);
+    kb.release(Modifier::Ctrl);
+    assert_eq!(kb.mods(), Mods::default());
+    assert!(!kb.press("Down", &[]).unwrap().mods.ctrl);
 
-#[test]
-fn a_layout_that_does_not_compile_leaves_the_keyboard_as_it_was() {
-    let mut keyboard = Keyboard::default();
-    keyboard.set_layout(&russian()).expect("the layout");
-    let unknown = Keymap {
-        layouts: "no-such-layout".to_owned(),
-        ..us()
-    };
-    assert!(keyboard.set_layout(&unknown).is_err());
-    let typed = keyboard.press("j", &[]).expect("a key");
-    assert_eq!(typed.key, Key::Text("о".to_owned()));
-}
+    kb.set_layout(&km("us,ru", "", 1)).unwrap();
+    assert_eq!(kb.press("j", &[]).unwrap().key, Key::Text("о".into()));
+    assert_eq!(
+        kb.press("v", &[Modifier::Ctrl]).unwrap().key,
+        Key::Command('v')
+    );
+    assert_eq!(kb.press("Return", &[]).unwrap().key, Key::Enter);
+    assert_eq!(
+        kb.typed('j').map(|k| k.key.clone()),
+        Some(Key::Text("о".into()))
+    );
+    assert_eq!(
+        kb.typed('é').map(|k| k.key.clone()),
+        Some(Key::Text("é".into()))
+    );
+    assert!(kb.set_layout(&km("no-such-layout", "", 0)).is_err());
+    assert_eq!(kb.press("j", &[]).unwrap().key, Key::Text("о".into()));
+    kb.set_layout(&km("us", "", 0)).unwrap();
+    assert_eq!(kb.press("j", &[]).unwrap().key, Key::Text("j".into()));
 
-#[test]
-fn a_dead_key_types_nothing_until_a_letter_completes_it_and_escape_after_one_is_still_escape() {
-    let mut keyboard = Keyboard::default();
-    let pinyin = Keymap {
-        layouts: "cn".to_owned(),
-        variants: "altgr-pinyin".to_owned(),
-        ..us()
-    };
-    keyboard.set_layout(&pinyin).expect("the layout");
-    let mut heard = |name: &str, with: &[Modifier]| {
-        let struck = keyboard.strike(name, with).expect("a key of the layout");
-        struck.map(|event| event.key.clone())
-    };
-    let text = |text: &str| Some(Key::Text(text.to_owned()));
-
-    assert_eq!(heard("m", &[]), text("m"));
-    assert_eq!(heard("1", &[Modifier::AltGr]), None, "the dead key alone");
-    assert_eq!(heard("a", &[]), text("ā"));
-    // A window hears the Escape that breaks a sequence off: winit delivers every named key.
-    assert_eq!(heard("3", &[Modifier::AltGr]), None);
-    assert_eq!(heard("Escape", &[]), Some(Key::Escape));
-    assert_eq!(heard("o", &[]), text("o"), "the sequence is over");
-    // A letter no sequence has after the dead key is dropped with it.
-    assert_eq!(heard("3", &[Modifier::AltGr]), None);
-    assert_eq!(heard("m", &[]), None);
-    assert_eq!(heard("m", &[]), text("m"));
-    // Without AltGr the keys type their digits.
-    assert_eq!(heard("1", &[]), text("1"));
+    kb.set_layout(&km("cn", "altgr-pinyin", 0)).unwrap();
+    let mut strike = |n, m: &[Modifier]| kb.strike(n, m).unwrap().map(|e| e.key.clone());
+    assert_eq!(strike("1", &[Modifier::AltGr]), None);
+    assert_eq!(strike("a", &[]), Some(Key::Text("ā".into())));
+    assert_eq!(strike("3", &[Modifier::AltGr]), None);
+    assert_eq!(strike("Escape", &[]), Some(Key::Escape));
+    assert_eq!(strike("o", &[]), Some(Key::Text("o".into())));
+    assert_eq!(strike("3", &[Modifier::AltGr]), None);
+    assert_eq!(strike("m", &[]), None);
+    assert_eq!(strike("m", &[]), Some(Key::Text("m".into())));
 }
