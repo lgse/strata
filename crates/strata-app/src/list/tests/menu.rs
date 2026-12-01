@@ -390,3 +390,93 @@ fn customize_columns_while_pane_filter_active_opens_under_button_and_dismisses_c
         },
     );
 }
+
+fn find_a11y(
+    host: &mut Offscreen,
+    id: &str,
+) -> Option<(rune::accesskit::Role, Option<String>, Option<String>)> {
+    host.runtime()
+        .accessibility_tree()
+        .nodes
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some(id))
+        .map(|(_, node)| {
+            (
+                node.role(),
+                node.label().map(str::to_owned),
+                node.description().map(str::to_owned),
+            )
+        })
+}
+
+#[test]
+fn columns_button_popover_and_idle_status_accessibility() {
+    use rune::accesskit::Role;
+
+    hosted_in(
+        MODULE,
+        "list",
+        "menu::columns_button_popover_and_idle_status_accessibility",
+        |mut host| {
+            let folder = mixed();
+            open(&mut host, LIST, folder.path());
+            settle(&mut host);
+
+            // Columns trigger button has name="Columns", no duplicate description, and hover tooltip.
+            assert_eq!(
+                find_a11y(&mut host, "list-columns-button"),
+                Some((Role::Button, Some("Columns".to_owned()), None))
+            );
+            let (bx, by) = centre(&host, "list-columns-button");
+            host.runtime().pointer_move(bx, by);
+            host.runtime().frame(1.0 / 60.0);
+            let delay = host.runtime().help_delay + 0.1;
+            host.runtime().frame(delay);
+            assert_eq!(
+                host.runtime().help_tooltip().map(|(text, _)| text),
+                Some("Columns")
+            );
+
+            // Idle List view emits zero status nodes (unnamed empty label#status omitted).
+            assert_eq!(find_a11y(&mut host, "status"), None);
+            let idle_tree = host.tree();
+            let buttons = view::all(&idle_tree, &|node| node["key"] == "list-columns-button");
+            assert_eq!(buttons.len(), 1);
+            assert_eq!(buttons[0]["role"], "button");
+            assert_eq!(view::text(buttons[0], "name"), "Columns");
+            assert_eq!(view::text(buttons[0], "description"), "");
+            assert!(
+                view::all(&idle_tree, &|node| node["key"] == "status").is_empty(),
+                "idle List view must not expose an empty status node"
+            );
+
+            // Clicking Columns opens a named menu matching the trigger's localized label.
+            click_at(&mut host, (bx, by));
+            assert_eq!(
+                find_a11y(&mut host, "list-columns-menu-menu"),
+                Some((Role::Menu, Some("Columns".to_owned()), None))
+            );
+            let menu_tree = host.tree();
+            let menus = view::all(&menu_tree, &|node| node["key"] == "list-columns-menu-menu");
+            assert_eq!(menus.len(), 1);
+            assert_eq!(menus[0]["role"], "menu");
+            assert_eq!(view::text(menus[0], "name"), "Columns");
+
+            // Dismiss and right-click a column heading: context menu variant is also named.
+            press(&mut host, Key::Escape);
+            let heading = centre(&host, "head-name");
+            right_click_at(&mut host, heading);
+            assert_eq!(
+                find_a11y(&mut host, "list-headings-menu-menu"),
+                Some((Role::Menu, Some("Columns".to_owned()), None))
+            );
+            let headings_tree = host.tree();
+            let heading_menus = view::all(&headings_tree, &|node| {
+                node["key"] == "list-headings-menu-menu"
+            });
+            assert_eq!(heading_menus.len(), 1);
+            assert_eq!(heading_menus[0]["role"], "menu");
+            assert_eq!(view::text(heading_menus[0], "name"), "Columns");
+        },
+    );
+}

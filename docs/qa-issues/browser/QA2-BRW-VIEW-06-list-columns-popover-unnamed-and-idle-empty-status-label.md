@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-VIEW-06
 title: "List Columns popover is unnamed in accessibility tree, trigger duplicates name/description, and idle listings expose an unnamed 8x1 label#status node"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass2
@@ -64,3 +64,10 @@ Inspecting the AccessKit accessibility tree in List view (and idle Columns/Icons
 - Remove redundant identical `.help(...)` description from `button#list-columns-button` (or suppress duplicate `description == name` in AccessKit/IconButton tooltips).
 - Avoid emitting an unnamed `label#status` node in the accessibility tree when no status announcement is present (or mark it `.a11y_hidden()` while blank).
 - Add AccessKit tree assertions in `crates/strata-app/src/list/` verifying `menu#list-columns-menu-menu` has `name="Columns"`, `button#list-columns-button` does not duplicate `name == description`, and idle panes contain no unnamed empty `label#status`.
+
+## Resolution
+
+- Removed the duplicate `.label(shared.labels.button.clone())` call on `button#list-columns-button` in `crates/strata-components/src/list_table/menu.rs`, leaving `IconButton::help(shared.labels.button.clone())` to supply both the accessible name (`"Columns"`) and hover tooltip without repeating it into AccessKit `description`.
+- Verified that PR #3172 (`BRW-VIEW-10`) migrated the List Columns menu surface to a custom popover with `.role("menu").label(shared.labels.button.clone())` on both the button-anchored (`list-columns-menu-menu`) and heading-anchored (`list-headings-menu-menu`) menus.
+- Verified that PR #3226 (`QA2-APP-09`) omitted idle empty `status` live regions from `crates/strata-components/src/collection/element/a11y.rs`.
+- Added AccessKit and hover-tooltip regression tests in `crates/strata-components/src/list_table/tests/runtime.rs` and `crates/strata-app/src/list/tests/menu.rs` covering all three items.
