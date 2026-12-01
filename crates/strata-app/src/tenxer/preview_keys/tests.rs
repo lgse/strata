@@ -540,8 +540,14 @@ fn enter_from_focused_preview_activates_active_search_hit_not_underlying_folder(
             for ch in ["t", "a", "r", "g", "e", "t"] {
                 tap(&mut host, char_key(ch), Mods::default());
             }
+            let target_loc = Location::local(&target);
             assert!(
-                host.run_until(PATIENCE, |h| filter::results_shown(h.app())),
+                host.run_until(PATIENCE, |h| {
+                    filter::results_shown(h.app())
+                        && filter::targets::displayed_at(h.app(), 0).is_some_and(|entries| {
+                            entries.len() == 1 && entries[0].location == target_loc
+                        })
+                }),
                 "search results show target.txt"
             );
             tap(&mut host, Key::Enter, Mods::default());
@@ -551,7 +557,7 @@ fn enter_from_focused_preview_activates_active_search_hit_not_underlying_folder(
             focus_preview_via_l(&mut host, "preview-code");
             assert_eq!(
                 preview::current_entry(host.app()).map(|e| &e.location),
-                Some(&Location::local(&target)),
+                Some(&target_loc),
                 "preview shows the search hit"
             );
 
@@ -562,7 +568,7 @@ fn enter_from_focused_preview_activates_active_search_hit_not_underlying_folder(
             );
             assert_eq!(
                 opened.borrow().as_slice(),
-                &[Location::local(&target)],
+                &[target_loc],
                 "Enter must activate the previewed search hit, not the underlying folder entry"
             );
             assert!(preview::is_open(host.app()));
