@@ -297,3 +297,50 @@ fn a_refused_drag_still_drives_the_drag_over_hook() {
         );
     }
 }
+
+#[test]
+fn accepted_non_uri_content_drag_does_not_drive_drag_over_hook() {
+    use crate::contract::{DropHover, Point};
+    let mut rt = runtime();
+    let files = DropOffer::new(vec![URI_LIST.into()], DropActions::COPY);
+    let image = DropOffer::new(vec!["image/png".into()], DropActions::COPY);
+    let text = DropOffer::new(vec!["text/plain".into()], DropActions::COPY);
+    let at = |y: f32| {
+        let mut e = rune::PointerEvent::default();
+        (e.x, e.y, e.window_x, e.window_y) = (20.0, y, 20.0, y);
+        e
+    };
+
+    for key in ["row-10", SCOPE] {
+        let z = zone(key);
+        for offer in [&image, &text] {
+            rt.state.overs.clear();
+            rt.update(|s, tx| {
+                z.hover(s, DropHover::Accepting, offer, tx);
+                z.moved(s, at(280.0), tx);
+                z.moved(s, at(290.0), tx);
+            });
+            step(&mut rt);
+            assert!(
+                rt.state.overs.iter().all(Option::is_none),
+                "{key} ({:?}): accepted non-URI drag must not drive drag_over: {:?}",
+                offer.mime_types,
+                rt.state.overs
+            );
+            rt.update(|s, tx| z.hover(s, DropHover::Left, offer, tx));
+        }
+
+        rt.state.overs.clear();
+        rt.update(|s, tx| {
+            z.hover(s, DropHover::Accepting, &files, tx);
+            z.moved(s, at(280.0), tx);
+        });
+        step(&mut rt);
+        assert!(
+            rt.state.overs.contains(&Some(Point::new(20.0, 280.0))),
+            "{key}: accepted URI-list drag must drive drag_over: {:?}",
+            rt.state.overs
+        );
+        rt.update(|s, tx| z.hover(s, DropHover::Left, &files, tx));
+    }
+}

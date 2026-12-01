@@ -18,7 +18,7 @@ use strata_components::{
 };
 use strata_core::model::{FileEntry, Location};
 
-use super::Input;
+use super::{Input, StripHover};
 use crate::{
     App,
     commands::{self, On},
@@ -317,26 +317,36 @@ fn strip_dropped(app: &mut App, dropped: Dropped, tx: &mut Tx) {
     }
 }
 
+fn offer_has_uris(offer: &DropOffer) -> bool {
+    offer.uris.is_some() || offer.offers(URI_LIST)
+}
+
 fn strip_hover(app: &mut App, hover: DropHover, offer: &DropOffer, tx: &mut Tx) {
-    app.columns.strip_refused = (hover == DropHover::Rejecting).then(|| offer.offers(URI_LIST));
-    match hover {
-        DropHover::Left => strip_over(app, None, tx),
-        DropHover::Rejecting if app.columns.strip_refused == Some(false) => {
+    let uri_list = offer_has_uris(offer);
+    app.columns.strip_hover = match hover {
+        DropHover::Left => StripHover::Idle,
+        DropHover::Accepting => StripHover::Accepting { uri_list },
+        DropHover::Rejecting => StripHover::Rejecting { uri_list },
+    };
+    match app.columns.strip_hover {
+        StripHover::Idle
+        | StripHover::Accepting { uri_list: false }
+        | StripHover::Rejecting { uri_list: false } => {
             strip_over(app, None, tx);
         }
-        DropHover::Rejecting => {
+        StripHover::Rejecting { uri_list: true } => {
             for depth in 0..app.columns.state.len() {
                 if let Some(col) = app.columns.state.column_mut(depth) {
                     col.collection.set_drop_over(None);
                 }
             }
         }
-        DropHover::Accepting => {}
+        StripHover::Accepting { uri_list: true } => {}
     }
 }
 
 fn strip_move(app: &mut App, point: PointerEvent, tx: &mut Tx) {
-    if app.columns.strip_refused != Some(false) {
+    if app.columns.strip_hover.uri_list() {
         strip_over(app, Some(Point::new(point.window_x, point.window_y)), tx);
     } else {
         tx.live_only();
@@ -344,8 +354,12 @@ fn strip_move(app: &mut App, point: PointerEvent, tx: &mut Tx) {
 }
 
 fn strip_over(app: &mut App, at: Option<Point>, tx: &mut Tx) {
+    let accepted = matches!(
+        app.columns.strip_hover,
+        StripHover::Accepting { uri_list: true }
+    );
     let target = at
-        .filter(|_| app.columns.strip_refused.is_none())
+        .filter(|_| accepted)
         .and_then(|window| super::view(app).drop_target_at(app, window));
     let mut wake = app.columns.state.drag_over(at);
     for depth in 0..app.columns.state.len() {

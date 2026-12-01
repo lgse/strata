@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{ElementInfo, Key, KeyEvent, Mods};
-use strata_components::collection::element::DropOver;
+use rune::{ElementInfo, Key, KeyEvent, Mods, PointerEvent};
+use strata_components::{
+    collection::element::DropOver,
+    contract::dnd::{
+        DropAction, DropActions, DropData, DropHover, DropItem, DropOffer, Dropped, URI_LIST,
+    },
+};
 
 use super::{hosted, idle, open, press, wait};
 use crate::{
+    App,
+    columns::intents::strip_action,
     host::offscreen::Offscreen,
-    test_support::{fixture, send_key},
+    test_support::{PATIENCE, fixture, send_key},
 };
 
 fn visible(host: &mut Offscreen, what: &str, wanted: impl Fn(&ElementInfo) -> bool) -> [f32; 4] {
@@ -277,6 +284,232 @@ fn accepted_column_background_highlights_and_clears_on_row_or_cancel() {
             cancel_drag(&mut host, root_bg);
             assert_eq!(host.app().columns.state.drop_column(), None);
             assert!(!has_column_wash(&mut host, 0));
+        },
+    );
+}
+
+fn pointer_at((x, y): (f32, f32)) -> PointerEvent {
+    let mut e = PointerEvent::default();
+    e.x = x;
+    e.y = y;
+    e.window_x = x;
+    e.window_y = y;
+    e
+}
+
+fn step_autoscroll(host: &mut Offscreen, frames: usize) {
+    for _ in 0..frames {
+        let _ = host.step_virtual(1.0 / 60.0);
+    }
+    while host.turn() {}
+}
+
+fn open_deep_overflowing_strip(
+    host: &mut Offscreen,
+    root: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![root.to_path_buf()];
+    let mut cur = root.to_path_buf();
+    for depth in 1..=5 {
+        cur = cur.join(format!("level{depth}"));
+        std::fs::create_dir(&cur).expect("nested dir");
+        dirs.push(cur.clone());
+    }
+    host.runtime().set_viewport((760.0, 520.0), 1.0);
+    open(host, root);
+    for depth in 1..=5 {
+        let name = format!("level{depth}");
+        press(host, "Right");
+        wait(host, &format!("column {name}"), |seen| {
+            seen.pane(&name).is_some()
+        });
+    }
+    step_autoscroll(host, 20);
+    idle(host);
+    assert!(
+        host.app().columns.state.strip_overflows(),
+        "deep strip should overflow horizontally"
+    );
+    assert!(
+        host.app().columns.state.strip_offset() > 20.0,
+        "deep strip should start scrolled right: {}",
+        host.app().columns.state.strip_offset()
+    );
+    dirs
+}
+
+#[test]
+fn non_uri_content_drag_does_not_autoscroll_or_highlight_strip_but_still_drops() {
+    hosted(
+        "dnd::non_uri_content_drag_does_not_autoscroll_or_highlight_strip_but_still_drops",
+        |mut host| {
+            let root = tempfile::tempdir().expect("root");
+            let external = tempfile::tempdir().expect("external");
+            let ext_file = external.path().join("outside.txt");
+            std::fs::write(&ext_file, b"outside").expect("outside");
+            let dirs = open_deep_overflowing_strip(&mut host, root.path());
+
+            let strip = host.app().columns.state.strip_rect();
+            let left_edge = (strip.x + 8.0, strip.y + strip.h - 24.0);
+            let center_depth = host.app().columns.state.len() - 1;
+            let col_bg = column_background(&mut host, center_depth);
+            let col_key = host
+                .app()
+                .columns
+                .column_key(center_depth)
+                .expect("last column key");
+            let host_zone =
+                crate::dnd::drop_zone_for_test(host.app(), "columns-host").expect("columns-host");
+            let col_zone = crate::dnd::drop_zone_for_test(host.app(), &col_key)
+                .expect("column background zone");
+
+            let text_offer = DropOffer::new(vec!["text/plain".into()], DropActions::COPY);
+            let image_offer = DropOffer::new(vec!["image/png".into()], DropActions::COPY);
+            let edge_event = pointer_at(left_edge);
+            let bg_event = pointer_at(col_bg);
+
+            assert_eq!(
+                strip_action(host.app(), &text_offer, Mods::default(), bg_event),
+                Some(DropAction::Copy),
+                "plain text drop onto a local column must stay accepted"
+            );
+            assert_eq!(
+                strip_action(host.app(), &image_offer, Mods::default(), bg_event),
+                Some(DropAction::Copy),
+                "image/png drop onto a local column must stay accepted"
+            );
+            assert_eq!(
+                col_zone.choose(host.app(), &image_offer, Mods::default()),
+                Some(DropAction::Copy),
+                "column background zone must still accept image/png drops"
+            );
+
+            // Non-URI content drags must NOT highlight columns or trigger edge autoscroll.
+            for (zone_name, zone) in [("columns-host", &host_zone), ("column", &col_zone)] {
+                for offer in [&text_offer, &image_offer] {
+                    let before = host.app().columns.state.strip_offset();
+                    let offer_enter = offer.clone();
+                    let zone_enter = zone.clone();
+                    host.runtime().update(move |app: &mut App, tx| {
+                        zone_enter.hover(app, DropHover::Accepting, &offer_enter, tx);
+                        zone_enter.moved(app, bg_event, tx);
+                    });
+                    step_autoscroll(&mut host, 4);
+                    assert_eq!(
+                        host.app().columns.state.drop_column(),
+                        None,
+                        "{zone_name} ({:?}): non-URI drag over column background must not highlight",
+                        offer.mime_types
+                    );
+                    assert!(
+                        !has_column_wash(&mut host, center_depth),
+                        "{zone_name} ({:?}): unexpected wash on column {center_depth}",
+                        offer.mime_types
+                    );
+
+                    let zone_move = zone.clone();
+                    host.runtime().update(move |app: &mut App, tx| {
+                        zone_move.moved(app, edge_event, tx);
+                    });
+                    step_autoscroll(&mut host, 24);
+                    let after = host.app().columns.state.strip_offset();
+                    assert!(
+                        (after - before).abs() <= 0.5,
+                        "{zone_name} ({:?}): non-URI drag near edge must not autoscroll ({before} -> {after})",
+                        offer.mime_types
+                    );
+                    assert_eq!(host.app().columns.state.drop_column(), None);
+
+                    let offer_leave = offer.clone();
+                    let zone_leave = zone.clone();
+                    host.runtime().update(move |app: &mut App, tx| {
+                        zone_leave.hover(app, DropHover::Left, &offer_leave, tx);
+                    });
+                    idle(&mut host);
+                }
+            }
+
+            // URI-list drags MUST still highlight the hovered column AND drive edge autoscroll.
+            let uri_offer =
+                DropOffer::new(vec![URI_LIST.into()], DropActions::COPY | DropActions::MOVE)
+                    .uris(vec![format!("file://{}", ext_file.display())]);
+            for (zone_name, zone) in [("columns-host", &host_zone), ("column", &col_zone)] {
+                let offer_enter = uri_offer.clone();
+                let zone_enter = zone.clone();
+                host.runtime().update(move |app: &mut App, tx| {
+                    zone_enter.hover(app, DropHover::Accepting, &offer_enter, tx);
+                    zone_enter.moved(app, bg_event, tx);
+                });
+                step_autoscroll(&mut host, 2);
+                assert_eq!(
+                    host.app().columns.state.drop_column(),
+                    Some(center_depth),
+                    "{zone_name}: URI-list drag over column background must highlight column {center_depth}"
+                );
+                assert!(
+                    has_column_wash(&mut host, center_depth),
+                    "{zone_name}: URI-list drag must render column wash on column {center_depth}"
+                );
+
+                let before = host.app().columns.state.strip_offset();
+                assert!(
+                    before > 10.0,
+                    "{zone_name}: need positive strip_offset to test left edge autoscroll (got {before})"
+                );
+                let zone_edge = zone.clone();
+                host.runtime().update(move |app: &mut App, tx| {
+                    zone_edge.moved(app, edge_event, tx);
+                });
+                step_autoscroll(&mut host, 24);
+                let after = host.app().columns.state.strip_offset();
+                assert!(
+                    after < before - 5.0,
+                    "{zone_name}: URI-list drag near left edge must autoscroll left ({before} -> {after})"
+                );
+                let offer_leave = uri_offer.clone();
+                let zone_leave = zone.clone();
+                host.runtime().update(move |app: &mut App, tx| {
+                    zone_leave.hover(app, DropHover::Left, &offer_leave, tx);
+                });
+                idle(&mut host);
+                assert_eq!(host.app().columns.state.drop_column(), None);
+
+                // Re-reveal the rightmost column so the next zone iteration starts scrolled right.
+                host.runtime().update(|app: &mut App, tx| {
+                    app.columns.reveal_active(&app.look, tx);
+                });
+                step_autoscroll(&mut host, 20);
+                idle(&mut host);
+            }
+
+            // Dropping non-URI text content onto columns-host still saves into the target column.
+            let target_dir = dirs[center_depth].clone();
+            let dropped_text = Dropped::new(
+                text_offer,
+                DropData::new(vec![DropItem::new("text/plain", b"dropped note".to_vec())]),
+                Mods::default(),
+            )
+            .point(Some(pointer_at(column_background(&mut host, center_depth))));
+            host.runtime().update(move |app: &mut App, tx| {
+                host_zone.deliver(app, dropped_text, tx);
+            });
+            let saved_text = host.run_until(PATIENCE, |_| {
+                std::fs::read_dir(&target_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|entry| {
+                        entry.path().is_file()
+                            && std::fs::read(entry.path()).ok().as_deref()
+                                == Some(b"dropped note".as_slice())
+                    })
+            });
+            assert!(
+                saved_text,
+                "dropping text/plain onto a column must still save the file in {}",
+                target_dir.display()
+            );
         },
     );
 }

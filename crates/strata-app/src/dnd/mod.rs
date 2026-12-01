@@ -258,6 +258,14 @@ pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, 
 }
 
 #[cfg(test)]
+pub(crate) fn drop_zone_for_test(
+    app: &App,
+    key: &str,
+) -> Option<strata_components::contract::dnd::DropZone<App>> {
+    app.dnd.wiring.zone(key)
+}
+
+#[cfg(test)]
 pub(crate) fn install_entries_drag_for_test(app: &mut App, entries: &[FileEntry]) {
     let Some((_, active)) = build_entries_payload(app, entries) else {
         return;

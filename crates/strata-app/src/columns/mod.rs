@@ -62,6 +62,28 @@ struct Hands<'a> {
     tx: &'a mut Tx,
 }
 
+/// Hover state of a drag over `columns-host`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum StripHover {
+    #[default]
+    Idle,
+    Accepting {
+        uri_list: bool,
+    },
+    Rejecting {
+        uri_list: bool,
+    },
+}
+
+impl StripHover {
+    pub(super) fn uri_list(self) -> bool {
+        matches!(
+            self,
+            Self::Accepting { uri_list: true } | Self::Rejecting { uri_list: true }
+        )
+    }
+}
+
 pub(crate) struct Columns {
     listings: Listings,
     state: ColumnsState,
@@ -86,8 +108,8 @@ pub(crate) struct Columns {
     pub(super) rebuilding: Cell<bool>,
     /// The window's display scale at the last build, for drag preview icons.
     pub(super) scale: Cell<f32>,
-    /// Whether the drag over `columns-host` is refused (`Some(has_uris)`), or accepted (`None`).
-    pub(super) strip_refused: Option<bool>,
+    /// Whether a drag over `columns-host` is accepted or refused, and whether it offers `text/uri-list`.
+    pub(super) strip_hover: StripHover,
     /// Active tab-location hold while a single-click folder press is in progress.
     pub(super) location_hold: Option<crate::shell::tab_location::HoldId>,
     /// When relative modified dates in hover tooltips read the clock again.
@@ -149,7 +171,7 @@ impl Columns {
             fills: ColumnFills::new(settings.columns_show_sizes),
             rebuilding: Cell::new(true),
             scale: Cell::new(1.0),
-            strip_refused: None,
+            strip_hover: StripHover::Idle,
             location_hold: None,
             dates: Dates::default(),
         }
@@ -229,7 +251,7 @@ impl Columns {
     }
 
     pub(crate) fn clear_drag_over(&mut self) {
-        self.strip_refused = None;
+        self.strip_hover = StripHover::Idle;
         self.state.drag_over(None);
         for depth in 0..self.state.len() {
             if let Some(column) = self.state.column_mut(depth) {
