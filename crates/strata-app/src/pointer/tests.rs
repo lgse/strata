@@ -10,12 +10,15 @@ use strata_core::model::Location;
 
 use crate::{
     App,
+    chooser::source::ChooserFileSource,
     events::{Change, Marks},
     host::offscreen::Offscreen,
     listing::{Edit, Load},
+    portal::{ChooserKind, ChooserRequest},
     single,
+    startup::{self, UiThread},
     test_support::{
-        PATIENCE, send_key,
+        PATIENCE, in_own_process, send_key,
         view::{field, hosted_in},
     },
 };
@@ -719,6 +722,270 @@ fn marquee_updates_range_anchor_and_cursor_across_views() {
                     extended, expected_extended,
                     "{mode}: Shift+arrow extends from the marquee boundary instead of stale a.txt"
                 );
+            }
+        },
+    );
+}
+
+fn any_in_band(app: &App) -> bool {
+    app.list.single.in_band()
+        || app.icons.single.in_band()
+        || app.columns.in_band()
+        || app.filter.pane.in_band()
+}
+
+fn selected_names(host: &Offscreen) -> Vec<String> {
+    host.app()
+        .browser()
+        .selected_entries()
+        .into_iter()
+        .map(|entry| entry.display_name)
+        .collect()
+}
+
+fn entry_center(host: &mut Offscreen, path: &std::path::Path) -> (f32, f32) {
+    let rect = entry_rect_at(host, path);
+    (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+}
+
+fn sidebar_blank_point(host: &mut Offscreen) -> (f32, f32) {
+    let [sx, sy, sw, sh] = visible_rect(host, "sidebar-scroll");
+    (sx + sw / 2.0, sy + sh - 30.0)
+}
+
+fn header_blank_point(host: &mut Offscreen, mode: &str) -> (f32, f32) {
+    let header = visible_rect(host, &format!("{mode}-header"));
+    let actions = visible_rect(host, &format!("{mode}-header-actions"));
+    (actions[0] - 24.0, header[1] + header[3] / 2.0)
+}
+
+fn drag_between(host: &mut Offscreen, start: (f32, f32), end: (f32, f32)) -> bool {
+    host.runtime().pointer_move(start.0, start.1);
+    host.runtime().pointer_down(start.0, start.1);
+    host.turn();
+    let mut banded = false;
+    for step in 1..=6 {
+        let k = step as f32 / 6.0;
+        host.runtime().pointer_move(
+            start.0 + (end.0 - start.0) * k,
+            start.1 + (end.1 - start.1) * k,
+        );
+        host.turn();
+        banded |= any_in_band(host.app());
+    }
+    host.runtime().pointer_up(end.0, end.1);
+    idle(host);
+    banded
+}
+
+fn hosted_chooser(name: &str, kind: ChooserKind, body: impl FnOnce(Offscreen, tempfile::TempDir)) {
+    in_own_process(&format!("{MODULE}::{name}"), &[], || {
+        let config_file = strata_core::storage::config_directory().join("settings.toml");
+        std::fs::create_dir_all(config_file.parent().expect("config dir")).expect("dir");
+        std::fs::write(
+            config_file,
+            "mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\n",
+        )
+        .expect("settings");
+        let settings = startup::load_settings();
+        let ui = UiThread::claim().expect("UI thread");
+        let dir = make_many_files(6);
+        let request = ChooserRequest {
+            token: format!("pointer-chooser-{name}"),
+            title: "Choose".into(),
+            accept_label: "Accept".into(),
+            modal: true,
+            parent: None,
+            parent_size_hint: None,
+            initial_directory: dir.path().to_path_buf(),
+            kind,
+            filters: Vec::new(),
+            current_filter: None,
+            choices: Vec::new(),
+        };
+        let app = App::new_chooser(
+            &ui,
+            settings,
+            (
+                request,
+                ChooserFileSource::new(None),
+                None,
+                Box::new(|_| {}),
+            ),
+        );
+        let mut host = Offscreen::from_app(ui, app, (1200.0, 800.0));
+        let location = Location::local(dir.path());
+        host.app().open(location.clone());
+        let listed = host.run_until(PATIENCE, |host| {
+            host.app().browser().active_location().as_ref() == Some(&location)
+                && host
+                    .app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total == 6)
+        });
+        assert!(listed, "listed 6 chooser entries");
+        idle(&mut host);
+        body(host, dir);
+    });
+}
+
+fn switch_view(host: &mut Offscreen, mode: &'static str) {
+    host.runtime().update(move |app: &mut App, tx| {
+        crate::shell::show_view(app, mode, tx);
+    });
+    idle(host);
+}
+
+struct OriginDragCase<'a> {
+    mode: &'a str,
+    origin: &'a str,
+    start: (f32, f32),
+    end: (f32, f32),
+}
+
+fn assert_origin_blocked(host: &mut Offscreen, dir: &tempfile::TempDir, case: &OriginDragCase<'_>) {
+    let first = dir.path().join("000.txt");
+    select_file(host, &first);
+    let banded = drag_between(host, case.start, case.end);
+    assert!(
+        !banded,
+        "{} ({}): single-selection chooser must not start a marquee band",
+        case.mode, case.origin
+    );
+    assert!(
+        selected_names(host).is_empty(),
+        "{} ({}): plain press clears and drag leaves no selection: {:?}",
+        case.mode,
+        case.origin,
+        selected_names(host)
+    );
+
+    select_file(host, &first);
+    host.modifiers(Mods {
+        ctrl: true,
+        ..Mods::default()
+    });
+    let ctrl_banded = drag_between(host, case.start, case.end);
+    host.modifiers(Mods::default());
+    assert!(
+        !ctrl_banded,
+        "{} ({}): Ctrl-drag in single-selection chooser must not start a marquee band",
+        case.mode, case.origin
+    );
+    assert_eq!(
+        selected_names(host),
+        vec!["000.txt"],
+        "{} ({}): Ctrl-drag keeps the existing single selection without banding",
+        case.mode,
+        case.origin
+    );
+}
+
+fn assert_single_chooser_blocks_leading_origins(name: &str, kind: ChooserKind) {
+    hosted_chooser(name, kind, |mut host, dir| {
+        for mode in ["list", "icons", "columns"] {
+            switch_view(&mut host, mode);
+            let sidebar = OriginDragCase {
+                mode,
+                origin: "sidebar",
+                start: sidebar_blank_point(&mut host),
+                end: entry_center(
+                    &mut host,
+                    &dir.path().join(if mode == "icons" {
+                        "002.txt"
+                    } else {
+                        "000.txt"
+                    }),
+                ),
+            };
+            assert_origin_blocked(&mut host, &dir, &sidebar);
+
+            if mode != "columns" {
+                let header = OriginDragCase {
+                    mode,
+                    origin: "pane-header",
+                    start: header_blank_point(&mut host, mode),
+                    end: entry_center(
+                        &mut host,
+                        &dir.path().join(if mode == "icons" {
+                            "000.txt"
+                        } else {
+                            "003.txt"
+                        }),
+                    ),
+                };
+                assert_origin_blocked(&mut host, &dir, &header);
+            }
+        }
+    });
+}
+
+#[test]
+fn single_selection_open_chooser_blocks_sidebar_and_header_marquee() {
+    assert_single_chooser_blocks_leading_origins(
+        "single_selection_open_chooser_blocks_sidebar_and_header_marquee",
+        ChooserKind::Open {
+            multiple: false,
+            directory: false,
+        },
+    );
+}
+
+#[test]
+fn save_chooser_blocks_sidebar_and_header_marquee() {
+    assert_single_chooser_blocks_leading_origins(
+        "save_chooser_blocks_sidebar_and_header_marquee",
+        ChooserKind::SaveFile {
+            current_name: Some("out.txt".into()),
+        },
+    );
+}
+
+#[test]
+fn multi_selection_chooser_allows_sidebar_and_header_marquee() {
+    hosted_chooser(
+        "multi_selection_chooser_allows_sidebar_and_header_marquee",
+        ChooserKind::Open {
+            multiple: true,
+            directory: false,
+        },
+        |mut host, dir| {
+            for mode in ["list", "icons", "columns"] {
+                switch_view(&mut host, mode);
+                let sidebar_start = sidebar_blank_point(&mut host);
+                let sidebar_end = entry_center(
+                    &mut host,
+                    &dir.path().join(if mode == "icons" {
+                        "002.txt"
+                    } else {
+                        "000.txt"
+                    }),
+                );
+                let banded = drag_between(&mut host, sidebar_start, sidebar_end);
+                let selected = selected_names(&host);
+                assert!(
+                    banded && selected.len() >= 2,
+                    "{mode} (sidebar): multi-selection chooser must band and select multiple entries (banded={banded}, selected={selected:?})"
+                );
+
+                if mode != "columns" {
+                    let header_start = header_blank_point(&mut host, mode);
+                    let header_end = entry_center(
+                        &mut host,
+                        &dir.path().join(if mode == "icons" {
+                            "000.txt"
+                        } else {
+                            "003.txt"
+                        }),
+                    );
+                    let banded = drag_between(&mut host, header_start, header_end);
+                    let selected = selected_names(&host);
+                    assert!(
+                        banded && selected.len() >= 2,
+                        "{mode} (pane-header): multi-selection chooser must band and select multiple entries (banded={banded}, selected={selected:?})"
+                    );
+                }
             }
         },
     );

@@ -213,6 +213,11 @@ fn past_drag_threshold(start: Point, now: Point) -> bool {
 }
 
 fn begin_origin_band(app: &mut App, spec: StepSpec, mods: Mods, tx: &mut Tx) {
+    if !app.chooser.allows_multiple() {
+        app.pointer.origin.press = None;
+        tx.live_only();
+        return;
+    }
     if let Some(held) = &mut app.pointer.origin.press {
         held.dragging = true;
     }
@@ -307,11 +312,13 @@ pub(crate) fn leading_origin_drag(app: &mut App, drag: &mut Drag, tx: &mut Tx) {
                 return;
             };
             let mods = tx.mods();
-            app.pointer.origin.press = Some(OriginPress {
-                start: window,
-                mods,
-                dragging: false,
-            });
+            if app.chooser.allows_multiple() {
+                app.pointer.origin.press = Some(OriginPress {
+                    start: window,
+                    mods,
+                    dragging: false,
+                });
+            }
             if !clear_at_press(app, target, mods, tx) {
                 tx.live_only();
             }
