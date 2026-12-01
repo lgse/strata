@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, text};
+use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row, text};
 use strata_kit::look::Look;
 
 use super::state::{SliderChange, SliderState, takes_wheel};
@@ -229,11 +229,22 @@ impl<S: 'static> Slider<S> {
         let labels = self.labels(st, look, m, &widths);
         let reserve =
             widths.iter().sum::<f32>() + m.label_gap * widths.len().saturating_sub(1) as f32;
+        // Reserve natural width for localized snap labels without setting a hard min_w that
+        // would overflow when a popover or narrow viewport clamps the container below `reserve`.
+        let reserve_bar = (reserve > m.knob).then(|| {
+            row()
+                .w_full()
+                .min_w(0.0)
+                .h(0.0)
+                .a11y_hidden()
+                .child(el().w(reserve).h(0.0).shrink())
+        });
         let parts = |slider: El| {
             col()
                 .w_full()
-                .min_w(reserve.max(m.knob))
+                .min_w(m.knob)
                 .instant_changes()
+                .children(reserve_bar)
                 .children(std::iter::once(slider).chain(labels))
         };
         if self.disabled {
@@ -332,19 +343,21 @@ impl<S: 'static> Slider<S> {
         let height = line + 2.0 * look.space.xxs;
         let width = st.width();
         let range = st.range();
-        // Narrower than the track only before the first layout.
-        let widths: Vec<f32> = widths.iter().map(|w| w.min(width.max(0.0))).collect();
-        let gaps = m.label_gap * labelled.len().saturating_sub(1) as f32;
+        let (widths, label_gap) = fit_label_widths(widths, width, m.label_gap);
+        let gaps = label_gap * labelled.len().saturating_sub(1) as f32;
         let mut remaining = widths.iter().sum::<f32>() + gaps;
         let mut left = 0.0f32;
-        let mut row = el().w_full().h(height);
+        let mut strip = el().w_full().min_w(0.0).h(height);
         for ((i, snap, label), lw) in labelled.iter().zip(widths) {
             let centre = st.x_of(range.clamp(snap.value), m.knob);
-            let x = (centre - lw / 2.0).clamp(left, (width - remaining).max(left));
-            left = x.ceil() + lw + m.label_gap;
-            remaining -= lw + m.label_gap;
+            let x = (centre - lw / 2.0)
+                .clamp(left, (width - remaining).max(left))
+                .floor()
+                .max(left);
+            left = x + lw + label_gap;
+            remaining -= lw + label_gap;
             let current = range.clamp(snap.value) == st.value();
-            let mut b = el()
+            let mut b = row()
                 .key(format!("{}-snap-{i}", self.key))
                 .role("toggle")
                 .label((*label).to_owned())
@@ -361,6 +374,9 @@ impl<S: 'static> Slider<S> {
                         } else {
                             k.c.text_muted
                         })
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate()
                         .a11y_hidden(),
                 );
             if self.disabled {
@@ -383,8 +399,39 @@ impl<S: 'static> Slider<S> {
                         }
                     });
             }
-            row = row.child(b);
+            strip = strip.child(b);
         }
-        Some(row)
+        Some(strip)
     }
+}
+
+/// Keeps snap labels at their full width when `available` holds them plus `gap` between each
+/// pair, and scales them proportionally inside `available` when a clamped viewport is narrower.
+pub(super) fn fit_label_widths(widths: &[f32], available: f32, gap: f32) -> (Vec<f32>, f32) {
+    let available = available.max(0.0);
+    let gaps = widths.len().saturating_sub(1) as f32;
+    let effective_gap = if gaps > 0.0 {
+        gap.min((available / gaps).floor())
+    } else {
+        gap
+    };
+    let budget = (available - effective_gap * gaps).max(0.0);
+    let sum: f32 = widths.iter().sum();
+    if sum <= budget || sum <= 0.0 {
+        return (widths.to_vec(), effective_gap);
+    }
+    let scale = budget / sum;
+    let mut fitted: Vec<f32> = widths.iter().map(|w| (w * scale).floor()).collect();
+    let used: f32 = fitted.iter().sum();
+    let mut extra = (budget - used).floor().max(0.0) as usize;
+    for (w, orig) in fitted.iter_mut().zip(widths) {
+        if extra == 0 {
+            break;
+        }
+        if *w + 1.0 <= *orig {
+            *w += 1.0;
+            extra -= 1;
+        }
+    }
+    (fitted, effective_gap)
 }

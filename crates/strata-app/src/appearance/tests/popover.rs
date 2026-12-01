@@ -848,3 +848,134 @@ fn normal_window_fits_appearance_popover_without_vertical_overflow() {
         },
     );
 }
+
+fn assert_snap_buttons_separated_and_contained(host: &Offscreen, surface: [f32; 4], context: &str) {
+    let surface_left = surface[0];
+    let surface_right = surface[0] + surface[2];
+    let small_font = host.app().look.kit.ty.small;
+    for slider_key in ["appearance-frame", "appearance-content"] {
+        let slider = element_of(host, slider_key);
+        let snap0 = element_of(host, &format!("{slider_key}-snap-0"));
+        let snap1 = element_of(host, &format!("{slider_key}-snap-1"));
+        for (which, snap, expected_label) in [
+            ("snap-0", &snap0, "Компактная"),
+            ("snap-1", &snap1, "Просторная"),
+        ] {
+            assert_eq!(
+                snap.label.as_deref(),
+                Some(expected_label),
+                "{context}: {slider_key}-{which} should be localized to Russian"
+            );
+            assert!(
+                snap.rect[0] >= surface_left - 0.5
+                    && snap.rect[0] + snap.rect[2] <= surface_right + 0.5,
+                "{context}: {slider_key}-{which} {:?} must stay inside surface {surface:?}",
+                snap.rect
+            );
+            assert!(
+                snap.rect[0] >= slider.rect[0] - 0.5
+                    && snap.rect[0] + snap.rect[2] <= slider.rect[0] + slider.rect[2] + 0.5,
+                "{context}: {slider_key}-{which} {:?} must stay inside slider {:?}",
+                snap.rect,
+                slider.rect
+            );
+            let advance = rune::text::advance(expected_label, small_font);
+            assert!(
+                snap.rect[2] + 0.5 >= advance,
+                "{context}: {slider_key}-{which} width {} < text advance {advance}",
+                snap.rect[2]
+            );
+        }
+        let gap = snap1.rect[0] - (snap0.rect[0] + snap0.rect[2]);
+        assert!(
+            gap >= 8.0 - 0.01,
+            "{context}: {slider_key} snap buttons gap {gap:.2} < 8.0 (snap0 {:?}, snap1 {:?}, slider {:?}, surface {surface:?})",
+            snap0.rect,
+            snap1.rect,
+            slider.rect
+        );
+    }
+}
+
+#[test]
+fn russian_locale_density_snap_buttons_fit_with_gap_at_default_and_large_text_sizes() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "language = \"ru\"\ntext_size = 13\n".to_owned(),
+        "popover::russian_locale_density_snap_buttons_fit_with_gap_at_default_and_large_text_sizes",
+        |mut host| {
+            let folder = fixture();
+            open_in_columns(&mut host, folder.path());
+            host.runtime().set_viewport((1200.0, 760.0), 1.0);
+            idle(&mut host);
+
+            open_popover(&mut host);
+            let surface_13 = rect_of(&host, "appearance-popover");
+            assert_surface_and_texts_contained(&host, "appearance-popover", (1200.0, 760.0));
+            assert_snap_buttons_separated_and_contained(&host, surface_13, "ru 13px");
+
+            // Clicking the localized Airy snap button updates the Frame density preset.
+            click_visible(&mut host, "appearance-frame-snap-1");
+            assert_eq!(
+                host.app().look.frame.inset,
+                4.0,
+                "clicking Russian Airy snap button applies Airy frame density"
+            );
+
+            // Increase text size to 24 px: popover widens cleanly for Russian labels and snap buttons.
+            host.runtime().update(|app: &mut App, _| {
+                shell::saved(app)
+                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(24));
+                shell::follow_look(app);
+            });
+            for _ in 0..3 {
+                host.turn();
+            }
+            idle(&mut host);
+
+            let surface_24 = rect_of(&host, "appearance-popover");
+            assert!(
+                surface_24[2] > 260.0 && surface_24[2] > surface_13[2],
+                "Appearance popover must widen for Russian at 24 px: 13px={surface_13:?}, 24px={surface_24:?}"
+            );
+            assert_surface_and_texts_contained(&host, "appearance-popover", (1200.0, 760.0));
+            assert_snap_buttons_separated_and_contained(&host, surface_24, "ru 24px");
+
+            // Narrow viewport at 24 px and 48 px clamps width with zero horizontal bleed,
+            // including when the combined Russian snap labels exceed the clamped viewport width.
+            for (text_size, vp) in [(24u32, (320.0, 320.0)), (48u32, (420.0, 320.0))] {
+                host.runtime().update(move |app: &mut App, _| {
+                    shell::saved(app).change(|s| {
+                        s.text_size = strata_desktop::settings::TextSize::new(text_size);
+                    });
+                    shell::follow_look(app);
+                });
+                host.runtime().set_viewport(vp, 1.0);
+                for _ in 0..3 {
+                    host.turn();
+                }
+                idle(&mut host);
+
+                let surface = rect_of(&host, "appearance-popover");
+                assert_surface_and_texts_contained(&host, "appearance-popover", vp);
+                for slider_key in ["appearance-frame", "appearance-content"] {
+                    let snap0 = element_of(&host, &format!("{slider_key}-snap-0"));
+                    let snap1 = element_of(&host, &format!("{slider_key}-snap-1"));
+                    let gap = snap1.rect[0] - (snap0.rect[0] + snap0.rect[2]);
+                    assert!(
+                        gap >= 8.0 - 0.01,
+                        "ru {text_size}px at {vp:?}: {slider_key} gap {gap:.2} < 8.0"
+                    );
+                    assert!(
+                        snap0.rect[0] >= surface[0] - 0.5
+                            && snap1.rect[0] + snap1.rect[2] <= surface[0] + surface[2] + 0.5,
+                        "ru {text_size}px at {vp:?}: {slider_key} snaps {:?}/{:?} must stay inside {surface:?}",
+                        snap0.rect,
+                        snap1.rect
+                    );
+                }
+            }
+        },
+    );
+}

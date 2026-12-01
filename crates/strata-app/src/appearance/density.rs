@@ -185,6 +185,7 @@ impl Density {
             .build(app, look);
         col()
             .w_full()
+            .min_w(0.0)
             .gap(look.space.xs)
             .child(heading)
             .child(slider)
@@ -199,6 +200,7 @@ pub(crate) fn follow_saved(app: &mut App) -> bool {
 pub(super) fn sliders(app: &App) -> El {
     col()
         .w_full()
+        .min_w(0.0)
         .gap(app.look.space.md)
         .px(app.look.space.md)
         .py(app.look.space.xxs)
