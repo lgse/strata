@@ -361,7 +361,7 @@ fn assert_retry_connects_and_pins(host: &mut Offscreen, target: &Path) {
                 .any(|(loc, _)| *loc == opened)
             && h.elements()
                 .iter()
-                .any(|el| el.key.as_deref() == Some("sidebar-pin-0"))
+                .any(|el| el.key.as_deref() == Some(crate::sidebar::pin_key(&opened).as_str()))
     });
     assert!(connected, "connected folder opens and is pinned to sidebar");
     assert!(

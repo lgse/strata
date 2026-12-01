@@ -178,7 +178,9 @@ fn context_menu_pin_adds_sidebar_pin_disables_row_and_re_enables_after_unpin() {
             press(&mut host, Key::Escape, Mods::default());
 
             // Unpinning from the sidebar context menu removes the pin and re-enables Pin to sidebar.
-            right_click_key(&mut host, "sidebar-pin-0");
+            let archive_key =
+                crate::sidebar::pin_key(&Location::local(folder.path().join("archive")));
+            right_click_key(&mut host, &archive_key);
             click_key(&mut host, "sidebar-menu-item-unpin");
             let unpinned = host.run_until(PATIENCE, |host| {
                 sidebar_pin_names(host).is_empty() && !read_bookmarks_text().contains("archive")

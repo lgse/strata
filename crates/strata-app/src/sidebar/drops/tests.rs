@@ -210,7 +210,10 @@ fn chooser_external_remote_and_mixed_drags_refuse_pin_gaps_without_probing_while
         },
         |mut host| {
             assert!(host.app().browser().is_chooser_mode());
-            wait_for_key(&mut host, "sidebar-pin-0");
+            wait_for_key(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
             let original_bookmarks =
                 std::fs::read_to_string(bookmarks_file()).expect("seeded bookmarks");
 
@@ -355,7 +358,10 @@ fn chooser_internal_drag_rejects_remote_and_mixed_folders_while_accepting_local_
         },
         |mut host| {
             assert!(host.app().browser().is_chooser_mode());
-            wait_for_key(&mut host, "sidebar-pin-0");
+            wait_for_key(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
             let original_bookmarks =
                 std::fs::read_to_string(bookmarks_file()).expect("seeded bookmarks");
 
@@ -432,7 +438,10 @@ fn browser_mode_still_allows_remote_folders_to_probe_and_pin() {
         },
         |mut host| {
             assert!(!host.app().browser().is_chooser_mode());
-            wait_for_key(&mut host, "sidebar-pin-0");
+            wait_for_key(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
 
             for (serial, uri) in [(20, "sftp://host/share"), (21, "smb://host/share")] {
                 let uris = vec![uri.to_owned()];
@@ -499,7 +508,10 @@ fn chooser_two_phase_peek_refuses_remote_and_mixed_uris_and_validates_local_fold
         },
         |mut host| {
             assert!(host.app().browser().is_chooser_mode());
-            wait_for_key(&mut host, "sidebar-pin-0");
+            wait_for_key(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
 
             let local_dir = home().join("peeked-local");
             let local_uri = file_uri(&local_dir);

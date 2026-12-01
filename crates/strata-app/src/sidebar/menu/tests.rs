@@ -242,7 +242,10 @@ fn browser_sidebar_menus_offer_open_in_new_tab_across_places_trash_pins_and_devi
             );
             dismiss_menu(&mut host);
 
-            right_click(&mut host, "sidebar-pin-0");
+            right_click(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
             assert_menu(
                 &mut host,
                 &["Open in New Tab", "Unpin", "Customize…", "Properties"],
@@ -292,7 +295,10 @@ fn chooser_sidebar_menus_omit_open_in_new_tab_without_stray_separators_or_empty_
             );
             dismiss_menu(&mut host);
 
-            right_click(&mut host, "sidebar-pin-0");
+            right_click(
+                &mut host,
+                &crate::sidebar::pin_key(&Location::local(home().join("work"))),
+            );
             assert_menu(
                 &mut host,
                 &["Unpin", "Customize…", "Properties"],
@@ -368,8 +374,10 @@ fn unpin_shows_error_dialog_and_preserves_pins_when_bookmarks_cannot_be_saved() 
             std::fs::write(file, contents).expect("bookmarks file");
         },
         |mut host| {
-            wait_for_key(&mut host, "sidebar-pin-0");
-            wait_for_key(&mut host, "sidebar-pin-1");
+            let work_key = crate::sidebar::pin_key(&Location::local(home().join("work")));
+            let notes_key = crate::sidebar::pin_key(&Location::local(home().join("notes")));
+            wait_for_key(&mut host, &work_key);
+            wait_for_key(&mut host, &notes_key);
 
             let file = bookmarks::pinned_places_path();
             let original = std::fs::read_to_string(&file).expect("seeded bookmarks");
@@ -378,7 +386,7 @@ fn unpin_shows_error_dialog_and_preserves_pins_when_bookmarks_cannot_be_saved() 
                 .expect("read-only gtk-3.0");
             let _restore = RestorePermissions(dir);
 
-            right_click(&mut host, "sidebar-pin-0");
+            right_click(&mut host, &work_key);
             assert_menu(
                 &mut host,
                 &["Open in New Tab", "Unpin", "Customize…", "Properties"],
@@ -446,11 +454,12 @@ fn removing_or_renumbering_pinned_row_with_open_menu_preserves_live_focus() {
             std::fs::write(file, contents).expect("bookmarks file");
         },
         |mut host| {
-            wait_for_key(&mut host, "sidebar-pin-1");
+            let notes_key = crate::sidebar::pin_key(&Location::local(home().join("notes")));
+            wait_for_key(&mut host, &notes_key);
 
-            // Open menu on Notes (pin-1), then externally remove Work so Notes renumbers to pin-0.
-            // The menu stays open, and pressing Escape returns focus to Notes's new key (sidebar-pin-0).
-            right_click(&mut host, "sidebar-pin-1");
+            // Open menu on Notes, then externally remove Work so Notes moves to index 0.
+            // The menu stays open, and pressing Escape returns focus to Notes's stable key.
+            right_click(&mut host, &notes_key);
             assert!(host.app().sidebar.menu.is_open());
             let notes_only = format!("file://{} Notes\n", home().join("notes").display());
             glib::MainContext::default().spawn_local(async move {
@@ -464,10 +473,10 @@ fn removing_or_renumbering_pinned_row_with_open_menu_preserves_live_focus() {
             let mut focused = None;
             host.runtime()
                 .update(|_, tx| focused = tx.focused().map(str::to_owned));
-            assert_eq!(focused.as_deref(), Some("sidebar-pin-0"));
+            assert_eq!(focused.as_deref(), Some(notes_key.as_str()));
 
-            // Open menu on Notes (pin-0), then externally remove Notes: stale menu closes with live focus.
-            right_click(&mut host, "sidebar-pin-0");
+            // Open menu on Notes, then externally remove Notes: stale menu closes with live focus.
+            right_click(&mut host, &notes_key);
             assert!(host.app().sidebar.menu.is_open());
             glib::MainContext::default().spawn_local(async move {
                 bookmarks::update(|_| Some(Vec::new()))

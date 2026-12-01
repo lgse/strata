@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-09
 title: "Drag-reordering a pinned folder leaves keyboard focus on the old positional slot instead of the moved pin"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass2
@@ -56,3 +56,8 @@ After drag-reordering a pinned folder in the sidebar (for example, dragging `arc
 
 1. Key pinned sidebar rows by a stable identity derived from the pin's canonical location/URI (disambiguated only if duplicate locations exist) instead of its list index `index.to_string()` in `crates/strata-app/src/sidebar/places.rs:166-172` (or explicitly move focus to the destination key in `sidebar/reorder.rs` when the dragged pin completes reorder).
 2. Update any tests in `crates/strata-app/src/sidebar/tests.rs` and `places/tests.rs` that assert positional `sidebar-pin-0`/`sidebar-pin-1` keys if stable IDs are adopted, and add a regression test asserting that drag-reordering pin `archive` above `documents` keeps focus on `archive`.
+
+## Resolution
+
+- Keyed pinned sidebar rows in `crates/strata-app/src/sidebar/places.rs` by a stable 64-bit FNV-1a hex ID derived from each pin's `Location` (path bytes or URI bytes, with `#2`/`#3` disambiguation only for duplicate locations) instead of its list index `index.to_string()`.
+- Updated existing unit tests that asserted positional `sidebar-pin-0`/`sidebar-pin-1` keys to derive the stable key from the pin's `Location`, and added behavioral tests covering upward and downward drag-reordering, post-reorder arrow/Enter navigation, external reorder focus retention, and duplicate/non-UTF-8/URI pin ID stability.

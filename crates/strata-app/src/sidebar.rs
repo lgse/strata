@@ -586,6 +586,11 @@ impl Sidebar {
 }
 
 #[cfg(test)]
+pub(crate) fn pin_key(location: &Location) -> String {
+    ItemId::Pin(places::pin_id(location)).key(KEY)
+}
+
+#[cfg(test)]
 impl Sidebar {
     pub(crate) fn places(&self) -> &[strata_components::sidebar::Place] {
         &self.listed.places
