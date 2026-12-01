@@ -5,7 +5,6 @@ use super::*;
 #[test]
 fn same_fs_replacing_move_ntfs_aliases_substitution_and_rollback() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Same-FS replacing move places source directly without staging (default file & vboxsf dir).
     for (fs_type, preset, dir) in [
         (NFS_SUPER_MAGIC, Quirks::default as Preset, false),
         (FUSE_SUPER_MAGIC, Quirks::vboxsf, true),
@@ -29,7 +28,6 @@ fn same_fs_replacing_move_ntfs_aliases_substitution_and_rollback() -> Result<(),
         );
     }
 
-    // ntfs-3g cut-length names rename in place or restore original on placement failure.
     let (incoming, name) = ("y".repeat(237), "x".repeat(237));
     for fail_place in [false, true] {
         let root = tempfile::tempdir()?;
@@ -66,7 +64,6 @@ fn same_fs_replacing_move_ntfs_aliases_substitution_and_rollback() -> Result<(),
         );
     }
 
-    // Case alias is a no-op; separate hard link is replaced.
     let root = tempfile::tempdir()?;
     let (photo, link) = (root.path().join("Photo.txt"), root.path().join("link.txt"));
     fs::write(&photo, b"photo")?;
@@ -96,7 +93,6 @@ fn same_fs_replacing_move_ntfs_aliases_substitution_and_rollback() -> Result<(),
             && inode(&link)? != orig
     );
 
-    // Substituted source refused; placement failure restores aside original.
     for subst in [true, false] {
         let root = tempfile::tempdir()?;
         let (src, tgt) = setup_pair(root.path(), false)?;

@@ -131,54 +131,77 @@ fn verified_trash_learns_fuse_refusals_and_cleans_leftovers_on_both_worker_route
         let Some((_home, volume)) = crate::test_support::distinct_device_dirs(NAME) else {
             return;
         };
-        let root = tempfile::TempDir::new_in(volume.path()).expect("ok");
-        let dir = root.path().join("folder");
-        fs::create_dir(&dir).expect("ok");
-        fs::write(dir.join("keep"), b"keep").expect("ok");
-        let lo = trash_support::tests::leftover_trash(root.path());
-        let lo_c = lo.clone();
-        let racer: Racer = Box::new(move || {
-            fs::create_dir_all(lo_c.join("files")).expect("ok");
-            fs::create_dir_all(lo_c.join("info")).expect("ok");
-        });
-        let _q = FsQuirks::install(
-            root.path(),
-            Quirks {
-                trash: Trash::ProtocolRefused,
-                before: vec![(Op::Trash, "folder", 0, racer)],
-                ..Quirks::default()
-            },
-        );
-        crate::adapters::volume::set_mountinfo_for_isolated_test(Some(format!(
-            "9001 1 0:91 / {} rw - fuse.sshfs f rw\n",
-            root.path().display()
-        )));
-        let p = dir.clone();
-        let res = glib::MainContext::default()
-            .block_on(super::super::super::run_blocking(move || {
-                let parent = open_local_parent_directory(p.parent().expect("ok")).expect("ok");
-                let at = super::super::super::Entry::new(&parent, p.file_name().expect("ok"));
-                let st = super::super::super::fs().stat(at, false).expect("ok");
-                Ok(super::super::super::trash::trash_verified(
-                    at,
-                    &p,
-                    &st,
-                    &gio::Cancellable::new(),
-                )
-                .map(drop))
-            }))
-            .expect("ok");
-        assert_eq!(
-            res.expect_err("err").failure,
-            TrashFailure::Unsupported(UnsupportedReason::FuseRefused)
-        );
-        assert_eq!(
-            trash_support::unsupported_reason_for(&dir).map(|(_, r)| r),
-            Some(UnsupportedReason::FuseRefused)
-        );
-        assert!(!lo.exists() && fs::read(dir.join("keep")).expect("ok") == b"keep");
-        trash_support::forget_all();
-        crate::adapters::volume::set_mountinfo_for_isolated_test(None);
+        for synchronous in [false, true] {
+            for trash in [
+                Trash::FalseWithoutError,
+                Trash::SucceedsWithoutMoving,
+                Trash::ProtocolRefused,
+            ] {
+                let root = tempfile::TempDir::new_in(volume.path()).expect("ok");
+                let dir = root.path().join("folder");
+                fs::create_dir(&dir).expect("ok");
+                fs::write(dir.join("keep"), b"keep").expect("ok");
+                let lo = trash_support::tests::leftover_trash(root.path());
+                let lo_c = lo.clone();
+                let racer: Racer = Box::new(move || {
+                    fs::create_dir_all(lo_c.join("files")).expect("ok");
+                    fs::create_dir_all(lo_c.join("info")).expect("ok");
+                });
+                let _q = FsQuirks::install(
+                    root.path(),
+                    Quirks {
+                        trash,
+                        before: vec![(Op::Trash, "folder", 0, racer)],
+                        ..Quirks::default()
+                    },
+                );
+                crate::adapters::volume::set_mountinfo_for_isolated_test(Some(format!(
+                    "9001 1 0:91 / {} rw - fuse.sshfs f rw\n",
+                    root.path().display()
+                )));
+                let ctx = glib::MainContext::default();
+                let res = if !synchronous {
+                    ctx.block_on(trash_support::trash_with_cleanup(
+                        &gio::File::for_path(&dir),
+                        &gio::Cancellable::new(),
+                    ))
+                    .map(drop)
+                } else {
+                    let p = dir.clone();
+                    ctx.block_on(super::super::super::run_blocking(move || {
+                        let parent =
+                            open_local_parent_directory(p.parent().expect("ok")).expect("ok");
+                        let at =
+                            super::super::super::Entry::new(&parent, p.file_name().expect("ok"));
+                        let st = super::super::super::fs().stat(at, false).expect("ok");
+                        Ok(super::super::super::trash::trash_verified(
+                            at,
+                            &p,
+                            &st,
+                            &gio::Cancellable::new(),
+                        )
+                        .map(drop))
+                    }))
+                    .expect("ok")
+                };
+                let want = if matches!(trash, Trash::ProtocolRefused) {
+                    UnsupportedReason::FuseRefused
+                } else {
+                    UnsupportedReason::Reported
+                };
+                assert_eq!(
+                    res.expect_err("err").failure,
+                    TrashFailure::Unsupported(want)
+                );
+                assert_eq!(
+                    trash_support::unsupported_reason_for(&dir).map(|(_, r)| r),
+                    Some(want)
+                );
+                assert!(!lo.exists() && fs::read(dir.join("keep")).expect("ok") == b"keep");
+                trash_support::forget_all();
+                crate::adapters::volume::set_mountinfo_for_isolated_test(None);
+            }
+        }
     });
 }
 

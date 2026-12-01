@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn set_aside_names_stranded_item_and_probe_learns_mount_quirks() -> Result<(), Box<dyn Error>> {
-    // Racing substitution during set_aside reports Stranded { Unconfirmed } with hidden path.
     let r = tempfile::tempdir()?;
     let item = r.path().join("target");
     fs::write(&item, b"original")?;
@@ -38,7 +37,6 @@ fn set_aside_names_stranded_item_and_probe_learns_mount_quirks() -> Result<(), B
         })
     );
 
-    // Probe learns mount quirks cleanly and leaves unproven raced files untouched.
     use Feasibility::{No, Yes};
     use InodeNumbers::{Kept, Renewed};
     let p = |nr, hl, oe, lkn| Probed {

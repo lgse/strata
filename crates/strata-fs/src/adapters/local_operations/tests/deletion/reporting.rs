@@ -48,7 +48,6 @@ fn deletion_error_summaries_and_messages_cover_all_failure_kinds() {
 #[test]
 fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Single-root blocker (with partial deletion notice), multi-root blocker, nested cleanup, and GIO blocked path.
     let fix = tempfile::tempdir()?;
     let (del, nested) = (fix.path().join("del"), fix.path().join("del/nested"));
     fs::create_dir_all(&nested)?;
@@ -123,7 +122,6 @@ fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Er
         );
     }
 
-    // Refused trash is retryable & remembered only on FUSE.
     use crate::adapters::trash_support::{
         tests::{RefusingMount, leftover_trash},
         unsupported_reason_in,
@@ -163,7 +161,6 @@ fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Er
         );
     }
 
-    // Cancelled delete counts only untouched items as not_attempted.
     let root = tempfile::tempdir()?;
     let [denied, cut, rest] = ["denied", "cut", "rest"].map(|n| root.path().join(n));
     fs::create_dir(&cut)?;

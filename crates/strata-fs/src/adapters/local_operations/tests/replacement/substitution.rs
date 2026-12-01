@@ -8,7 +8,6 @@ use super::*;
 #[test]
 fn substituted_source_target_and_taken_name_safety() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Cross-volume replacing move keeps a substituted source and reports KeptCause::Changed.
     let root = tempfile::tempdir()?;
     let (s_dir, d_dir) = (root.path().join("s"), root.path().join("d"));
     fs::create_dir(&s_dir)?;
@@ -46,7 +45,6 @@ fn substituted_source_target_and_taken_name_safety() -> Result<(), Box<dyn Error
         }]
     );
 
-    // Replacement stops before exchanging a substituted target.
     let root = tempfile::tempdir()?;
     let (src, tgt) = setup_pair(root.path(), false)?;
     let orig_t = root.path().join("orig");
@@ -68,7 +66,6 @@ fn substituted_source_target_and_taken_name_safety() -> Result<(), Box<dyn Error
     );
     assert!(fs::read(&tgt)? == b"new arrival" && fs::read(&orig_t)? == b"old");
 
-    // Taken target name during aside replacement keeps original aside and names it.
     for (skip, saves_over) in [(1usize, false), (0, true)] {
         let root = tempfile::tempdir()?;
         let (src, tgt) = setup_pair(root.path(), false)?;

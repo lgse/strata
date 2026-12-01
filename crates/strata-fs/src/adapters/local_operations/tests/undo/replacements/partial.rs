@@ -7,7 +7,6 @@ fn partial_missing_cancelled_durable_and_copy_restore_undos() {
     crate::test_support::isolated_test(
         "adapters::local_operations::tests::undo::replacements::partial::partial_missing_cancelled_durable_and_copy_restore_undos",
         || {
-            // Partial conflict restores only completed originals.
             let (f1, f2) = (
                 ReplacingMove::new(false).expect("ok"),
                 ReplacingMove::new(false).expect("ok"),
@@ -24,7 +23,6 @@ fn partial_missing_cancelled_durable_and_copy_restore_undos() {
                     && fs::read(&f2.staged).expect("ok") == b"orig"
             );
 
-            // Missing staged original does not hold back other originals.
             let (gone, kept) = (
                 ReplacingMove::new(false).expect("ok"),
                 ReplacingMove::new(false).expect("ok"),
@@ -44,7 +42,6 @@ fn partial_missing_cancelled_durable_and_copy_restore_undos() {
                 matches!(ev.last(), Some(OperationEvent::TransferFailed { message, .. }) if message.contains("no longer available"))
             );
 
-            // Cancel after first move restores committed items only.
             let (f1, f2) = (
                 ReplacingMove::new(false).expect("ok"),
                 ReplacingMove::new(false).expect("ok"),
@@ -80,7 +77,6 @@ fn partial_missing_cancelled_durable_and_copy_restore_undos() {
                     && fs::read(&f2.staged).expect("ok") == b"orig"
             );
 
-            // Restores original only after cross-volume move-back is flushed durably.
             for flushed in [true, false] {
                 let f = ReplacingMove::new(false).expect("ok");
                 let (t, st) = (f.target().to_path_buf(), f.staged.clone());
@@ -123,7 +119,6 @@ fn partial_missing_cancelled_durable_and_copy_restore_undos() {
                 }
             }
 
-            // Cancel during Trash copy restore aborts partial copy and keeps Trash intact.
             let payload = vec![0x5a; 64 * 1024];
             let f1 = ReplacingMove::with_folders(&[("in.txt", b"in")], &[("orig.bin", &payload)])
                 .expect("ok");

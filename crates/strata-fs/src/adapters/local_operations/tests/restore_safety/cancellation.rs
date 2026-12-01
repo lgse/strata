@@ -32,7 +32,6 @@ fn drive_cancelled_restore(
 #[test]
 fn restore_cancelled_before_io_placement_or_during_copy() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Cancelled before IO counts items as not_attempted.
     let (p, loc) = (
         Path::new("/fixture/t.txt"),
         Location::local("/fixture/t.txt"),
@@ -54,7 +53,6 @@ fn restore_cancelled_before_io_placement_or_during_copy() -> Result<(), Box<dyn 
         (1, (vec![], vec![], vec![loc]))
     );
 
-    // Cut off before placement keeps item in Trash as not_attempted.
     let fx = tempfile::tempdir()?;
     let trash = VolumeTrash::create(fx.path())?;
     fs::create_dir(fx.path().join("Documents"))?;
@@ -73,7 +71,6 @@ fn restore_cancelled_before_io_placement_or_during_copy() -> Result<(), Box<dyn 
             && fs::symlink_metadata(&dst).is_err()
     );
 
-    // Cancelled mid-copy ends as Cancelled (normal & stuck partial cleanup).
     let payload = |n: &str| {
         if n == "cut" {
             vec![0x5a; 64 * 1024]

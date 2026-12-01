@@ -54,7 +54,6 @@ fn removable_flush_covers_cancellation_failure_errors_and_fat32_skip() -> Result
     fs::create_dir(&dest)?;
     fs::write(&src, b"pixels")?;
 
-    // Cancel during FlushingToDevice flushes written bytes and never emits Pasted.
     {
         let _g = RemovableFlushGuard::install(root.path(), None);
         let (ev, handle) = (
@@ -86,7 +85,6 @@ fn removable_flush_covers_cancellation_failure_errors_and_fat32_skip() -> Result
         );
     }
 
-    // Transfer failure still flushes bytes already written; FAT32 skip_flush skips device flush.
     let _ = fs::remove_file(dest.join("photo.bin"));
     {
         let _g = RemovableFlushGuard::install(root.path(), None);
@@ -111,7 +109,6 @@ fn removable_flush_covers_cancellation_failure_errors_and_fat32_skip() -> Result
         );
     }
 
-    // Failed final flush and failed cancel flush both warn about pending writes.
     let _ = fs::remove_file(dest.join("photo.bin"));
     let _g = RemovableFlushGuard::install(root.path(), Some(io::ErrorKind::Other));
     assert!(warns_pending(terminal_transfer(

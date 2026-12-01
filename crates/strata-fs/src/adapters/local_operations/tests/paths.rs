@@ -50,7 +50,6 @@ fn validated_children_and_parent_resolution_confinement() -> Result<(), Box<dyn 
         LocalFileIdentity::from_stat(&rustix::fs::stat(c"/")?)
     );
 
-    // Rejects procfs magic links, symlink loops, dangling aliases, and relative paths.
     let handle = fs::File::open(root.path())?;
     let magic = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
     assert!(magic.is_dir());

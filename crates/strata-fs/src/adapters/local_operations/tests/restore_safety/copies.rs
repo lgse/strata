@@ -11,7 +11,6 @@ fn cancels(c: &gio::Cancellable) -> Racer {
 fn restore_copies_special_files_metadata_substitution_and_partial_cleanup()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Copies dir, symlink, FIFO, permissions, mtime/atime, and user xattrs (ignoring refused security xattrs) without staging.
     let fx = RestoreFixture::new(true)?;
     symlink("missing", fx.source.join("link"))?;
     rustix::fs::mknodat(
@@ -68,7 +67,6 @@ fn restore_copies_special_files_metadata_substitution_and_partial_cleanup()
             && fm.mode() & 0o777 == 0o640
     );
 
-    // Refuses a trash item replaced after check.
     let fx = RestoreFixture::new(false)?;
     let orig = fx.root.path().join("original");
     let _s = FsQuirks::install(
@@ -87,7 +85,6 @@ fn restore_copies_special_files_metadata_substitution_and_partial_cleanup()
             && fs::read(&orig)? == b"original"
     );
 
-    // Failed folder copy removes only what it made, preserving foreign or replaced entries (and evictions on exFAT).
     let exfat_tick = || Quirks {
         coarse_clock: Some(SystemTime::now() - Duration::from_secs(1)),
         links: Support::Rejected(Errno::MLINK),
@@ -189,7 +186,6 @@ fn restore_copy_cancellation_and_flush_barrier() -> Result<(), Box<dyn Error>> {
         assert_eq!(fs::read(fx.source.join("contents"))?, data);
     }
 
-    // Cancelled after copy finishes still completes cleanly.
     let fx = RestoreFixture::new(true)?;
     let cancel = gio::Cancellable::new();
     let _s = FsQuirks::install(
@@ -210,7 +206,6 @@ fn restore_copy_cancellation_and_flush_barrier() -> Result<(), Box<dyn Error>> {
             && fs::symlink_metadata(&fx.source).is_err()
     );
 
-    // Trash copy is deleted only after destination is flushed (ext4 failed flush keeps source; fuseblk SyncData + SyncDir).
     for (fs_type, flush, each_file, failing) in [
         ("ext4", Op::SyncFs, false, true),
         ("fuseblk", Op::SyncDir, true, false),

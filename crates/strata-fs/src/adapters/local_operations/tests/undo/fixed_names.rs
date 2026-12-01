@@ -12,7 +12,6 @@ fn undo_move_and_fixed_names_keep_fix_aliases_native_and_gio() -> Result<(), Box
         })
     };
 
-    // Keep vs Fix modes on ntfs3, exfat-fuse (malformed UTF-8), and learned fuse.strictfs mount rule.
     fn refuses_ab(n: &OsStr) -> Option<Errno> {
         (n == "a:b").then_some(Errno::INVAL)
     }
@@ -71,7 +70,6 @@ fn undo_move_and_fixed_names_keep_fix_aliases_native_and_gio() -> Result<(), Box
         assert!(names(&disk.join("p"))? == expected && !moved.exists());
     }
 
-    // Native & GIO fixed-name + case-alias restore: restores nested/reserved/aliases, skips gone, reports Taken/TooLong/Invalid/NameNotRestored.
     fn refuses(n: &OsStr) -> Option<Errno> {
         n.as_encoded_bytes()
             .starts_with(b"refused:")

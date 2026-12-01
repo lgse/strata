@@ -87,7 +87,6 @@ fn placement_ladder_rungs_and_existing_destination_protection() -> Result<(), Bo
 
 #[test]
 fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn Error>> {
-    // Invalid name + EPERM hard_links learning does not poison future renames.
     let q = Quirks {
         invalid_name: Some(has_colon),
         links: Support::Rejected(Errno::PERM),
@@ -108,7 +107,6 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
         place_in(r.path(), "source", "valid", None) == Ok(Placed::Renamed) && s.calls().len() == 1
     );
 
-    // Moving a folder into itself returns IntoItself without learning extra flags.
     let r = tempfile::tempdir()?;
     let src = r.path().join("source");
     fs::create_dir_all(src.join("child"))?;
@@ -128,7 +126,6 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
         (Err(PlaceError::IntoItself), None)
     );
 
-    // Link refusal capability learning: mount EACCES -> false, probe EACCES -> None, item EPERM -> true.
     for (q, want, learned) in [
         (
             Quirks {
@@ -164,7 +161,6 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
         }
     }
 
-    // Lost link reply succeeds; failed unlink rolls back; CI alias collision; swapped source -> Changed.
     for (q, want, left) in [
         (
             q_lost(

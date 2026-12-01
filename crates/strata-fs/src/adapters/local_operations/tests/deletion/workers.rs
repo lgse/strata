@@ -5,7 +5,6 @@ use super::*;
 #[test]
 fn unlink_failures_moved_dir_spawn_failure_and_open_retries() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Unlink IO failure leaves item intact without retrying.
     let root = tempfile::tempdir()?;
     let p = root.path().join("item");
     fs::write(&p, b"keep")?;
@@ -18,7 +17,6 @@ fn unlink_failures_moved_dir_spawn_failure_and_open_retries() -> Result<(), Box<
     );
     assert!(perm_del(p.clone(), None).is_err() && p.exists() && q.count(Op::Unlink) == 1);
 
-    // Moved-dir substitution stops queue before deleting sibling or replacement.
     let root = tempfile::tempdir()?;
     let (target, moved, sib) = (
         root.path().join("target"),
@@ -46,7 +44,6 @@ fn unlink_failures_moved_dir_spawn_failure_and_open_retries() -> Result<(), Box<
         (b"keep".to_vec(), b"rep".to_vec(), b"sib".to_vec())
     );
 
-    // Worker spawn failure stops already-started workers and preserves files.
     let root = tempfile::tempdir()?;
     let keep = root.path().join("keep");
     fs::write(&keep, b"keep")?;
@@ -79,19 +76,25 @@ fn unlink_failures_moved_dir_spawn_failure_and_open_retries() -> Result<(), Box<
             && fs::read(keep)? == b"keep"
     );
 
-    // retry_local_open retries EAGAIN/EINTR and stops immediately on EACCES.
     use rustix::io::Errno;
-    let mut tries = 0;
-    assert_eq!(
-        retry_local_open(|| {
+    for err in [Errno::AGAIN, Errno::INTR, Errno::ACCESS] {
+        let mut tries = 0;
+        let got = retry_local_open(|| {
             tries += 1;
-            Err(Errno::ACCESS)
+            assert!(tries <= 32);
+            Err(err)
         })
-        .expect_err("err"),
-        Errno::ACCESS
-    );
-    assert_eq!(tries, 1);
-    tries = 0;
+        .expect_err("err");
+        assert!(
+            got == err
+                && if err == Errno::ACCESS {
+                    tries == 1
+                } else {
+                    tries > 1
+                }
+        );
+    }
+    let mut tries = 0;
     let fd = retry_local_open(|| {
         tries += 1;
         match tries {
@@ -111,7 +114,6 @@ fn unlink_failures_moved_dir_spawn_failure_and_open_retries() -> Result<(), Box<
 #[test]
 fn worker_cancellation_parallel_trees_and_removed_reporter() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // In-flight cancel stops workers cleanly without deleting remaining entries.
     let root = tempfile::tempdir()?;
     let target = root.path().join("target");
     fs::create_dir(&target)?;
@@ -163,7 +165,6 @@ fn worker_cancellation_parallel_trees_and_removed_reporter() -> Result<(), Box<d
         was_cancelled(&e1) && done.load(Ordering::Acquire) && fs::read_dir(&target)?.count() == 1
     );
 
-    // Parallel worker tree delete counts removed entries and never follows symlinks.
     let root = tempfile::tempdir()?;
     let (t, sent) = (root.path().join("t"), root.path().join("s"));
     fs::write(&sent, b"keep")?;
@@ -182,7 +183,6 @@ fn worker_cancellation_parallel_trees_and_removed_reporter() -> Result<(), Box<d
     )?;
     assert!(!t.exists() && fs::read(sent)? == b"keep" && dl.removed() == 1 + 8 * 4);
 
-    // RemovedReporter emits only on count increase and stops on drop.
     let (ev, dl) = (Rc::new(RefCell::new(Vec::new())), Deadline::default());
     let em = ev.clone();
     let rep = RemovedReporter::start(

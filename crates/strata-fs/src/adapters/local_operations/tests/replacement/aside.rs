@@ -10,7 +10,6 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 #[test]
 fn aside_fallback_exchange_learning_and_unsafe_mount_refusal() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Lying Trash, vboxsf, and FUSE (no exchange) all set aside originals without calling Op::Exchange.
     for (q, dir, mv, trashes) in [
         (
             without_trash(FUSE_SUPER_MAGIC, Quirks::vboxsf()),
@@ -51,7 +50,6 @@ fn aside_fallback_exchange_learning_and_unsafe_mount_refusal() -> Result<(), Box
         assert_eq!((s.count(Op::Exchange), s.count(Op::Trash)), (0, trashes));
     }
 
-    // Read-only target falls back without poisoning exchange; rejected exchange is remembered; unsafe mount refuses before staging.
     let root = tempfile::tempdir()?;
     let (src, tgt) = (root.path().join("source"), root.path().join("target"));
     write_item(&src, true, b"new")?;
@@ -168,7 +166,6 @@ fn aside_rollback_and_flush_durability_barrier() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // Original stays aside until flushed; failed flush keeps aside copy and names it.
     for flushed in [true, false] {
         let root = tempfile::tempdir()?;
         let (src, tgt) = setup_pair(root.path(), false)?;

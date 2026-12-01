@@ -137,7 +137,6 @@ fn open_file_leftovers_wait_and_report_holders_per_mount() -> Result<(), Box<dyn
 #[test]
 fn open_file_shared_budget_error_precedence_and_sparing() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Shared wait budget across two open folders + fatal IO precedence over open leftover.
     let t0 = SystemTime::UNIX_EPOCH + CLOCK_START;
     let _clk = ClockGuard::set(t0);
     let root = tempfile::tempdir()?;
@@ -172,7 +171,6 @@ fn open_file_shared_budget_error_precedence_and_sparing() -> Result<(), Box<dyn 
     .to_string();
     assert!(err.contains("broken") && !err.contains("open") && broken.exists() && open.is_dir());
 
-    // Foreign leftovers are spared on NFS, whereas lookalike names are deleted on ext4.
     for (preset, lookalike) in [(Quirks::nfs3 as Preset, false), (Quirks::ext4, true)] {
         let root = tempfile::tempdir()?;
         let (dir, holds) = (root.path().join("folder"), Holds::default());

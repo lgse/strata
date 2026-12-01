@@ -21,7 +21,6 @@ fn trashed_report(root: &Path) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Er
 fn restore_keeps_unrestorable_changed_occupied_and_confined_trash_items()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Skipped socket or changed file stays in Trash (restore & merge undo).
     for (changed, merge_undo) in [(false, false), (true, false), (false, true)] {
         let fx = tempfile::tempdir()?;
         let (item, info, dest) = trashed_report(fx.path())?;
@@ -92,7 +91,6 @@ fn restore_keeps_unrestorable_changed_occupied_and_confined_trash_items()
         );
     }
 
-    // Occupied dangling symlink preserves Trash; shared .Trash/<uid> restores; home trash fallback finds broken symlink & respects cancel.
     let fx = tempfile::tempdir()?;
     let dest = fx.path().join("report");
     symlink(fx.path().join("absent"), &dest)?;
@@ -155,7 +153,6 @@ fn restore_keeps_unrestorable_changed_occupied_and_confined_trash_items()
     cancel.cancel();
     assert!(lookup(&cancel).is_empty());
 
-    // Confirmation mismatch, physical_source via thumbnail_path, and cross-device confinement.
     for (use_uri, bad_confirm) in [(false, true), (true, false)] {
         let fx = tempfile::tempdir()?;
         fs::create_dir_all(fx.path().join("Documents"))?;
@@ -214,7 +211,6 @@ fn restore_keeps_unrestorable_changed_occupied_and_confined_trash_items()
         assert!(fs::read(&src)? == b"attacker" && !dest.exists());
     }
 
-    // Hard-linked files sharing names across sibling trashed folders are both restored whole.
     let fx = tempfile::tempdir()?;
     let trash = VolumeTrash::create(fx.path())?;
     let ns = ["daily.0", "daily.1"];

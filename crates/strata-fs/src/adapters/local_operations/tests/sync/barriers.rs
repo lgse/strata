@@ -87,7 +87,6 @@ fn the_barrier_before_deleting_a_moved_source_follows_the_destination_family()
 #[test]
 fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Merging move flushes each nested filesystem written to before deleting source.
     let root = tempfile::tempdir()?;
     let (src, dst) = make_dirs(root.path())?;
     fs::create_dir_all(src.join("m/sub"))?;
@@ -114,7 +113,6 @@ fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<d
             && outer.calls().iter().any(|c| c.op == Op::SyncFs)
     );
 
-    // SMB replace syncs copy only when original is deleted (no Trash).
     for (id, trash, want) in [(380, Trash::Supported, 0usize), (381, Trash::Refused, 1)] {
         let root = tempfile::tempdir()?;
         let (src, dst) = make_dirs(root.path())?;
@@ -154,7 +152,6 @@ fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<d
         assert!(syncs.len() == want && syncs.iter().all(|i| disp.is_some_and(|d| *i < d)));
     }
 
-    // Unreadable destination folder succeeds on ext4 (ancestor mount), fails on vfat.
     for (id, (fs_type, beneath, moved)) in
         (390..).zip([("ext4", true, true), ("vfat", false, false)])
     {
@@ -195,7 +192,6 @@ fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<d
         }
     }
 
-    // Lost writeback during move keeps every source in the batch.
     let _limits = LimitsGuard::set(NO_LIMITS);
     let root = tempfile::tempdir()?;
     let (src, dst) = make_dirs(root.path())?;

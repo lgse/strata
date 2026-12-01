@@ -49,7 +49,6 @@ fn recover(container: &Path) -> (Vec<OperationEvent>, TransferReport) {
 #[test]
 fn unplug_leaves_recoverable_leftovers_and_never_loses_originals() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Unplug mid-copy leaves incomplete stage; replug allows retry.
     let root = tempfile::tempdir()?;
     let (s, d) = (root.path().join("s"), root.path().join("d"));
     fs::write(&s, b"copied")?;
@@ -82,7 +81,6 @@ fn unplug_leaves_recoverable_leftovers_and_never_loses_originals() -> Result<(),
     copy()?;
     assert_eq!(fs::read(&t)?, b"copied");
 
-    // Unplug after setting aside or after exchange keeps original in .strata-originals-*.
     for (base, op) in [(Quirks::nfs3(), Op::Rename), (Quirks::ext4(), Op::Exchange)] {
         let r = tempfile::tempdir()?;
         let (s, t) = (r.path().join("s"), r.path().join("t"));
@@ -117,7 +115,6 @@ fn unplug_leaves_recoverable_leftovers_and_never_loses_originals() -> Result<(),
 #[test]
 fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Recover handles free, taken (Merge container), lost-reply, hard-linked same-file, and read-only NTFS.
     for case in ["free", "merge-taken", "lost", "same", "ro"] {
         let r = tempfile::tempdir()?;
         let cont = r.path().join(if case == "merge-taken" {
@@ -176,7 +173,6 @@ fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // Probe sweep deletes only old empty writable probes and remembers processed names.
     let r = tempfile::tempdir()?;
     let hour = Duration::from_secs(3600);
     let probes = [
@@ -209,7 +205,6 @@ fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
     sweep_probes(fs(), r.path(), &listed, &Progress::unlaned());
     assert!(sc.calls().is_empty());
 
-    // Review categorizes leftovers read-only, and recover leaves StillOpen containers untouched.
     let _clk = ClockGuard::set(SystemTime::now());
     let r = tempfile::tempdir()?;
     let [unr, orig, held, stage, gone] = [

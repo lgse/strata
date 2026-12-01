@@ -13,7 +13,6 @@ fn dirs(second: &str) -> io::Result<(tempfile::TempDir, PathBuf, PathBuf)> {
 #[test]
 fn undo_move_returns_handles_conflicts_and_flushes_cross_volume() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Same-FS undo preserves inode on vboxsf; stops at conflict; confirmed ReplaceExisting replaces.
     let (root, origin, archive) = dirs("archive")?;
     let _s = FsQuirks::install(root.path(), Quirks::vboxsf());
     let (first, second, blocked) = (
@@ -42,7 +41,6 @@ fn undo_move_returns_handles_conflicts_and_flushes_cross_volume() -> Result<(), 
     assert!(!second.exists() && fs::read(&blocked)? == b"second");
     drop(_s);
 
-    // Cross-volume undo shares one SyncFs barrier and keeps moved items if flush fails.
     let (_r, origin, archive) = dirs("archive")?;
     let pairs = ["a.txt", "b.txt"].map(|n| (origin.join(n), archive.join(n)));
     for (_, c) in &pairs {
@@ -81,7 +79,6 @@ fn undo_move_returns_handles_conflicts_and_flushes_cross_volume() -> Result<(), 
         matches!(terminal_transfer(&ev), Some(OperationEvent::TransferFailed { message, .. }) if message.contains("writes may still be pending"))
     );
 
-    // Undoing a move onto a CIFS share forces stats on moved entries.
     let started = SystemTime::now();
     let run = |preset: Preset| -> Result<Vec<usize>, Box<dyn Error>> {
         let _clock = ClockGuard::set(started);
@@ -124,6 +121,43 @@ fn undo_move_returns_handles_conflicts_and_flushes_cross_volume() -> Result<(), 
     assert_eq!(
         run(Quirks::cifs_posix)?,
         on_ext4.iter().map(|c| c + 1).collect::<Vec<_>>()
+    );
+
+    let (_r, orig, moved) = dirs("moved")?;
+    let ns = ["big.bin", "next.bin"];
+    for n in ns {
+        fs::write(moved.join(n), vec![0x5a; 64 * 1024])?;
+    }
+    let cancel = CancelFromMain::default();
+    let _m = FsQuirks::install(&moved, Quirks::default());
+    let _o = FsQuirks::install(
+        &orig,
+        Quirks {
+            before: vec![
+                (Op::CopyRange, "*", 0, cancel.racer()),
+                (Op::Write, "*", 0, cancel.racer()),
+            ],
+            reflink: Support::Rejected(Errno::OPNOTSUPP),
+            ..Quirks::default()
+        },
+    );
+    let items = ns
+        .map(|n| fail_if_exists(record(&orig.join(n), &moved.join(n))))
+        .into();
+    let ev = drive_cancelled_undo(undo_request(1615, items), cancel);
+    assert_eq!(
+        cancelled_outcome(&ev),
+        (
+            vec![],
+            vec![],
+            ns.map(|n| Location::local(moved.join(n))).to_vec()
+        )
+    );
+    assert!(
+        fs::read_dir(&orig)?.count() == 0
+            && ns
+                .iter()
+                .all(|n| fs::read(moved.join(n)).unwrap_or_default().len() == 64 * 1024)
     );
     Ok(())
 }

@@ -92,7 +92,6 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
 
-    // NFS delete releases preview before mutating folder.
     let root = tempfile::tempdir()?;
     let dir = root.path().join("folder");
     fs::create_dir(&dir)?;
@@ -117,7 +116,6 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
             && !dir.exists()
     );
 
-    // Unresponsive mount fences lexically within RELEASE_BUDGET.
     let root = tempfile::tempdir()?;
     let dir = root.path().join("folder");
     fs::create_dir(&dir)?;
@@ -160,7 +158,6 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
             && t0.elapsed() < super::super::release::RELEASE_BUDGET + Duration::from_secs(3)
     );
 
-    // Merge fences replaced originals, leaves siblings previewable, and activates targets.
     let root = tempfile::tempdir()?;
     let (src, dst) = (root.path().join("s"), root.path().join("d"));
     for (b, f, v) in [
@@ -217,7 +214,6 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
             && fs::read(dst.join("r/a"))? == b"na"
     );
 
-    // GVfs volume trash entry release stops preview and activates target folder.
     let root = tempfile::tempdir()?;
     let orig = root.path().join("music/song.ogg");
     let (trashed, _) =
@@ -243,7 +239,6 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
             && file_activity::is_active_in(&root.path().join("music"))
     );
 
-    // Symlink-aliased rename releases canonicalized preview before mutating target.
     let dir = tempfile::tempdir()?;
     let r = dir.path();
     fs::write(r.join("a.txt"), b"a")?;

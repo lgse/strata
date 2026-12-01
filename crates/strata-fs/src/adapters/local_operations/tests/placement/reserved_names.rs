@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn reserved_name_placement_races_cleanup_and_ntfs_3g_limit() -> Result<(), Box<dyn Error>> {
-    // vboxsf file & dir rungs + unsupported/ISDIR errors.
     for (folder, placed) in [
         (false, Placed::OverReservedFile),
         (true, Placed::AfterCheck),
@@ -31,7 +30,6 @@ fn reserved_name_placement_races_cleanup_and_ntfs_3g_limit() -> Result<(), Box<d
         Err(PlaceError::Exists)
     );
 
-    // Plain creator racing with reserved-name rung is never clobbered.
     for (folder, op, skip, may_win) in [
         (false, Op::Create, 0usize, false),
         (false, Op::Rename, 1, true),
@@ -71,7 +69,6 @@ fn reserved_name_placement_races_cleanup_and_ntfs_3g_limit() -> Result<(), Box<d
         }
     }
 
-    // Swapped reservation keeps intruder; failed rename removes only untouched placeholder.
     let r = tempfile::tempdir()?;
     let _s = FsQuirks::install(
         r.path(),
@@ -117,7 +114,6 @@ fn reserved_name_placement_races_cleanup_and_ntfs_3g_limit() -> Result<(), Box<d
         }
     }
 
-    // ntfs-3g 237-byte rename-over limit vs exfat and no-link refusal.
     use {
         PlaceError::{Exists, Unsupported},
         Placed::{AfterCheck, ReservedDirectory},

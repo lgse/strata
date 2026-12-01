@@ -64,7 +64,6 @@ fn case_only_renames_and_rollbacks() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    // Failed second step rolls back to original spelling.
     let r = tempfile::tempdir()?;
     let _s = FsQuirks::install(
         r.path(),
@@ -82,7 +81,6 @@ fn case_only_renames_and_rollbacks() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn hard_links_twin_spellings_and_raced_link_replacement() -> Result<(), Box<dyn Error>> {
-    // Hard-linked twin spelling (CI) and distinct twin spelling (CS) both return Exists.
     for link in [true, false] {
         let r = tempfile::tempdir()?;
         let s = FsQuirks::install(
@@ -113,7 +111,6 @@ fn hard_links_twin_spellings_and_raced_link_replacement() -> Result<(), Box<dyn 
         );
     }
 
-    // Swapped target during hard-link check returns Unconfirmed without poisoning hard_links=true.
     let r = tempfile::tempdir()?;
     let q = q_before(
         without_flags(Errno::NOSYS),

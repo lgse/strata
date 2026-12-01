@@ -5,14 +5,12 @@ use super::*;
 #[test]
 fn restore_placement_moves_collisions_pinning_and_symlink_escape() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Fallback rung moves directory preserving inode.
     let fx = RestoreFixture::new(true)?;
     let _s = FsQuirks::install(fx.root.path(), Quirks::without_rename_flags());
     let ino = fs::metadata(&fx.source)?.ino();
     fx.restore()?;
     assert!(!fx.source.exists() && fs::metadata(&fx.destination)?.ino() == ino);
 
-    // Concurrent destination arrival fails without clobbering (rename & copy fallback).
     for (preset, op, pat) in [
         (Quirks::default as Preset, Op::Rename, "destination"),
         (Quirks::without_placement, Op::OpenDir, "."),
@@ -33,7 +31,6 @@ fn restore_placement_moves_collisions_pinning_and_symlink_escape() -> Result<(),
         );
     }
 
-    // Keeps both parents pinned if renamed and symlinked outside allowed root mid-restore.
     let (allowed, outside) = (tempfile::tempdir()?, tempfile::tempdir()?);
     let (src_p, dst_p) = (allowed.path().join("trash"), allowed.path().join("docs"));
     fs::create_dir(&src_p)?;
@@ -70,7 +67,6 @@ fn restore_placement_moves_collisions_pinning_and_symlink_escape() -> Result<(),
             && fs::read(outside.path().join("report/contents"))? == b"unrelated"
     );
 
-    // Preserves a replaced source and refuses a parent symlink escape outside allowed root.
     let fx = RestoreFixture::new(false)?;
     let orig = fx.root.path().join("original");
     let _s = FsQuirks::install(

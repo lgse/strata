@@ -35,7 +35,6 @@ fn created_in(ev: &[OperationEvent]) -> Vec<Location> {
 #[test]
 fn paste_reporting_unremovable_originals_and_cancelled_accounting() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Copy reports created_location; move reports item_moves; untrashed replace omits replaced target.
     let root = tempfile::tempdir()?;
     let (s, d) = (root.path().join("s"), root.path().join("d"));
     fs::create_dir(&s)?;
@@ -79,7 +78,6 @@ fn paste_reporting_unremovable_originals_and_cancelled_accounting() -> Result<()
     );
     drop(_q);
 
-    // Unremovable replaced original is kept aside and reported (denied & open in program on CIFS).
     for (open, preset) in [(false, Quirks::ext4 as Preset), (true, Quirks::cifs_posix)] {
         let _clk = ClockGuard::set(SystemTime::now());
         let r = tempfile::tempdir()?;
@@ -135,7 +133,6 @@ fn paste_reporting_unremovable_originals_and_cancelled_accounting() -> Result<()
         );
     }
 
-    // Cancelled transfer accounting through Browser and local/remote undone_when_cancelled checks.
     let (loc, rem) = (
         gio::File::for_path("/tmp/x"),
         gio::File::for_uri("sftp://h/x"),

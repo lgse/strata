@@ -47,7 +47,6 @@ fn async_helpers_progress_tracker_and_fat32_checks() -> Result<(), Box<dyn Error
         matches!(&out[0], ("f", Ok(Err(_)))) && matches!(&out[1], ("d", Ok(Ok(())))) && done.get()
     );
 
-    // Progress tracker aggregates bytes across files and worker threads.
     let ev = Rc::new(RefCell::new(Vec::new()));
     let em = ev.clone();
     let tr = TransferProgressTracker::new(
@@ -85,7 +84,6 @@ fn async_helpers_progress_tracker_and_fat32_checks() -> Result<(), Box<dyn Error
         })
     ));
 
-    // FAT32 EFBIG skip_flush and >4 GiB transfer_sizes rejection.
     let err = glib::Error::new(gio::IOErrorEnum::Failed, "Error splicing file: EFBIG");
     let ((m1, s1), (m2, s2)) = (
         copy_failure_on_fat32(&err, true),
@@ -120,7 +118,6 @@ fn async_helpers_progress_tracker_and_fat32_checks() -> Result<(), Box<dyn Error
 fn bulk_stage_and_streaming_progress_with_links() -> Result<(), Box<dyn Error>> {
     use std::os::unix::fs::MetadataExt;
     let _serial = serial()?;
-    // Bulk copy streams mid-file bytes and preserves hard links, nested folders, and symlinks.
     let root = tempfile::tempdir()?;
     let (src, dst) = (root.path().join("s"), root.path().join("d"));
     fs::create_dir_all(src.join("tree/sub"))?;

@@ -32,7 +32,6 @@ fn rename_and_undo_preserve_bytes_handle_conflicts_cancel_and_fallbacks()
     fs::create_dir(&od)?;
     fs::create_dir(&cd)?;
 
-    // Non-UTF-8 raw bytes preserved across undo rename.
     let raw = OsString::from_vec(b"original-\xff.txt".to_vec());
     let (orig, cur) = (od.join(&raw), cd.join("renamed.txt"));
     fs::write(&cur, b"contents")?;
@@ -44,7 +43,6 @@ fn rename_and_undo_preserve_bytes_handle_conflicts_cancel_and_fallbacks()
         !cur.exists() && fs::read(&orig)? == b"contents" && orig.file_name().expect("ok") == raw
     );
 
-    // Conflict keeps occupant; dropping handle cancels; retry succeeds.
     let (o2, c2) = (od.join("item.txt"), cd.join("r2.txt"));
     fs::write(&o2, b"occupant")?;
     fs::write(&c2, b"renamed")?;
@@ -70,7 +68,6 @@ fn rename_and_undo_preserve_bytes_handle_conflicts_cancel_and_fallbacks()
         Some(OperationEvent::Renamed { .. })
     ));
 
-    // Fallback rungs (without_rename_flags, ntfs-3g cut name) keep inode across rename & undo.
     let ntfs = || Quirks {
         rename_flags: Support::Rejected(Errno::INVAL),
         ..Quirks::ntfs_3g()
@@ -98,10 +95,9 @@ fn rename_and_undo_preserve_bytes_handle_conflicts_cancel_and_fallbacks()
 
 #[test]
 fn typed_name_refusals_raced_renames_and_case_only_renames() -> Result<(), Box<dyn Error>> {
-    use super::super::super::{NameKept, restore_name};
+    use super::super::super::{NameKept, restore_name, typed_names::refused_in};
     let _serial = serial()?;
 
-    // Native mount refusal (vfat) vs allowed (ext4) and GDummyFile missing backend.
     for (preset, refused) in [(Quirks::vfat as Preset, true), (Quirks::ext4, false)] {
         let root = tempfile::tempdir()?;
         let item = root.path().join("item");
@@ -116,6 +112,18 @@ fn typed_name_refusals_raced_renames_and_case_only_renames() -> Result<(), Box<d
                     && names(root.path())? == ["a:b"]
             );
         }
+    }
+    for (uri, typed, refused) in [
+        ("smb://server/share", "a:b", true),
+        ("mtp://Phone/Internal", " x", true),
+        ("sftp://host/home", "a:b", false),
+    ] {
+        let got = glib::MainContext::default().block_on(refused_in(
+            &gio::File::for_uri(uri),
+            typed,
+            false,
+        ));
+        assert_eq!(got.is_some(), refused);
     }
     let uri = "smb://server/share/item.txt";
     let unsupported = crate::services::backend_unavailable_message(uri);
@@ -132,7 +140,6 @@ fn typed_name_refusals_raced_renames_and_case_only_renames() -> Result<(), Box<d
         matches!(&given, Err(NameKept::Failed(e)) if *e == crate::services::error_detail(unsupported.clone()))
     );
 
-    // Raced concurrent creation never clobbers arrival.
     let root = tempfile::tempdir()?;
     let (src, taken) = (root.path().join("item.txt"), root.path().join("new.txt"));
     fs::write(&src, b"mine")?;
@@ -155,7 +162,6 @@ fn typed_name_refusals_raced_renames_and_case_only_renames() -> Result<(), Box<d
     );
     assert!(fs::read(&src)? == b"mine" && fs::read(&taken)? == b"theirs");
 
-    // Case-only rename roundtrips inode, or reports stranded path on double failure.
     let root = tempfile::tempdir()?;
     let (src, ren) = (
         root.path().join("report.txt"),

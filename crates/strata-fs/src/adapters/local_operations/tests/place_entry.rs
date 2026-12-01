@@ -69,7 +69,6 @@ fn place_entry_paths_refusals_and_rollback() -> Result<(), Box<dyn Error>> {
         assert!(placed.is_dir() == (dir || typed.ends_with('/')));
     }
 
-    // Moves above its folder via `..`, refusing collisions there.
     let (r, _) = fixture(false, b"")?;
     fs::create_dir(r.path().join("inner"))?;
     let (src, src2) = (
@@ -88,7 +87,6 @@ fn place_entry_paths_refusals_and_rollback() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(fs::read(r.path().join("kept/other"))?, b"keep");
 
-    // Refusals keep source and clean created folders.
     for (typed, contents, new_item, needle) in [
         ("file/today.txt", &b""[..], true, "is not a folder"),
         ("link/today.txt", b"", true, "is not a folder"),
@@ -104,7 +102,6 @@ fn place_entry_paths_refusals_and_rollback() -> Result<(), Box<dyn Error>> {
         assert!(names(r.path())? == before && fs::read(&src)? == contents);
     }
 
-    // New file is restored if creating folder taking its name fails.
     let (r, src) = fixture(false, b"")?;
     let before = names(r.path())?;
     let _q = FsQuirks::install(

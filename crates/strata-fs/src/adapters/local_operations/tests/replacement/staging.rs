@@ -10,7 +10,6 @@ fn is_cancelled(r: &Result<(), glib::Error>) -> bool {
 #[test]
 fn staged_publication_arrivals_reporting_and_semantics() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Concurrent file/dir arrival wins and stage is removed; swapped stage dir is not clobbered.
     for dir in [false, true] {
         let root = tempfile::tempdir()?;
         let tgt = root.path().join("target");
@@ -84,7 +83,6 @@ fn staged_publication_arrivals_reporting_and_semantics() -> Result<(), Box<dyn E
     );
     fs::remove_dir(sp)?;
 
-    // Symlink replacement and directory no-merge + decoy symlink safety.
     let root = tempfile::tempdir()?;
     let (sl, tl) = (root.path().join("sl"), root.path().join("tl"));
     std::os::unix::fs::symlink("new-t", &sl)?;
@@ -114,7 +112,6 @@ fn staged_publication_arrivals_reporting_and_semantics() -> Result<(), Box<dyn E
 #[test]
 fn staged_replacement_cancellation() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Cancel on close preserves target; cross-volume cancel records both modified roots.
     let root = tempfile::tempdir()?;
     let (src, tgt) = setup_pair(root.path(), false)?;
     let cancel = gio::Cancellable::new();

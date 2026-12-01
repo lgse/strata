@@ -111,7 +111,6 @@ fn owed_deletions_close_by_item_byte_and_age_limits() -> Result<(), Box<dyn Erro
 #[test]
 fn failed_cancelled_parallel_and_hard_link_batches() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // Failed second barrier deletes nothing in its batch; cancel flushes its pending batch.
     for cancel in [false, true] {
         let _l = LimitsGuard::set(if cancel {
             NO_LIMITS
@@ -161,7 +160,6 @@ fn failed_cancelled_parallel_and_hard_link_batches() -> Result<(), Box<dyn Error
         }
     }
 
-    // Bulk move copies in parallel unless a disk spins, and keeps a rewritten source.
     {
         let _l = LimitsGuard::set(Limits {
             items: 12,
@@ -242,7 +240,6 @@ fn failed_cancelled_parallel_and_hard_link_batches() -> Result<(), Box<dyn Error
         }
     }
 
-    // Hard-linked folders moved as separate items are all deleted across chunked batches.
     let _l = LimitsGuard::set(Limits {
         items: 1,
         ..NO_LIMITS
