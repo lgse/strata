@@ -39,7 +39,7 @@ use crate::{
         media::{
             MEDIA_KEY, MockPeaks, MockStoryboard, PARSE_AUDIO_DETAILS, PARSE_VIDEO_DETAILS,
             START_DECODER, START_PEAKS, START_STORYBOARD, clear_audio_details_cache,
-            clear_peaks_cache, clear_storyboard_cache, deliver_peaks,
+            clear_peaks_cache, clear_storyboard_cache, clear_video_details_cache, deliver_peaks,
         },
         session,
     },
@@ -1707,6 +1707,7 @@ impl VideoDetailsHook {
         + Sync
         + 'static,
     ) -> Self {
+        clear_video_details_cache();
         PARSE_VIDEO_DETAILS.replace(Some(Arc::new(hook)));
         Self
     }
@@ -1715,6 +1716,7 @@ impl VideoDetailsHook {
 impl Drop for VideoDetailsHook {
     fn drop(&mut self) {
         PARSE_VIDEO_DETAILS.replace(None);
+        clear_video_details_cache();
     }
 }
 

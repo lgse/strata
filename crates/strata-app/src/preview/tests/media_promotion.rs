@@ -34,7 +34,7 @@ use crate::{
     preview::media::{
         MEDIA_KEY, MockPeaks, MockStoryboard, PARSE_AUDIO_DETAILS, PARSE_VIDEO_DETAILS,
         START_DECODER, START_PEAKS, START_STORYBOARD, clear_audio_details_cache, clear_peaks_cache,
-        clear_storyboard_cache,
+        clear_storyboard_cache, clear_video_details_cache,
     },
     test_support::{PATIENCE, hosted},
 };
@@ -123,6 +123,7 @@ impl Drop for Hooks {
         PARSE_AUDIO_DETAILS.replace(None);
         PARSE_VIDEO_DETAILS.replace(None);
         clear_audio_details_cache();
+        clear_video_details_cache();
         clear_storyboard_cache();
         clear_peaks_cache();
     }
