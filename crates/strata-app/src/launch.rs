@@ -205,6 +205,15 @@ pub(crate) fn configure_open_settings(settings: Saved, service: bool) -> Saved {
     settings
 }
 
+/// Takes the first asked opening for the initial window and re-queues any remaining ones at the
+/// front so they preserve their order and activation tokens.
+fn take_initial_asked() -> Option<application::Asked> {
+    let mut asked = application::take_asked().into_iter();
+    let first = asked.next()?;
+    application::queue_first(asked);
+    Some(first)
+}
+
 fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     gvfs::restart_with_local_vfs_if_unresponsive();
     let launch = Launch {
@@ -229,13 +238,11 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     if service {
         await_first_request();
     }
-    let mut openings = application::take().into_iter();
-    let Some(first) = openings.next() else {
+    let Some(application::Asked { opening, token }) = take_initial_asked() else {
         return Ok(0);
     };
-    application::queue_first(openings);
-    let initial = initial_for(first, &settings);
-    host::windowed::run(ui, settings, initial)?;
+    let initial = initial_for(opening, &settings);
+    host::windowed::run(ui, settings, initial, token)?;
     Ok(0)
 }
 

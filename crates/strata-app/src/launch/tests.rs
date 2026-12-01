@@ -2,7 +2,14 @@
 
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-use super::{Command, gvfs, is_browser_worker, is_preview_helper, parse, setup};
+use strata_core::model::Location;
+use strata_fs::adapters::RevealRequest;
+use strata_platform::single_instance::{Activation, Event, Reveal, RevealMethod};
+
+use super::{
+    Command, gvfs, is_browser_worker, is_preview_helper, parse, setup, take_initial_asked,
+};
+use crate::application::{self, Asked, Opening};
 
 fn arguments(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -162,4 +169,69 @@ fn stale_portal_refresh_runs_off_the_calling_thread_and_tolerates_errors() {
         .expect("error refresh thread")
         .join()
         .expect("error path completes without panicking");
+}
+
+#[test]
+fn initial_launch_preserves_activation_tokens_for_first_and_remaining_windows() {
+    let _ = application::take_asked();
+    assert_eq!(take_initial_asked(), None);
+
+    application::queue_event(Event::Reveal(Reveal {
+        method: RevealMethod::Items,
+        uris: vec![
+            "file:///srv/a/one.txt".to_owned(),
+            "file:///srv/b/two.txt".to_owned(),
+        ],
+        startup_id: "dbus-activation-token".to_owned(),
+    }));
+    application::queue_event(Event::Activate(Activation {
+        xdg_activation_token: Some("follow-up-token".to_owned()),
+        desktop_startup_id: None,
+    }));
+
+    let expected_first = Asked {
+        opening: Opening::Reveal(RevealRequest {
+            directory: Location::local("/srv/a"),
+            selection: vec![Location::local("/srv/a/one.txt")],
+            properties: false,
+        }),
+        token: Some("dbus-activation-token".to_owned()),
+    };
+    let expected_second = Asked {
+        opening: Opening::Reveal(RevealRequest {
+            directory: Location::local("/srv/b"),
+            selection: vec![Location::local("/srv/b/two.txt")],
+            properties: false,
+        }),
+        token: Some("dbus-activation-token".to_owned()),
+    };
+    let expected_third = Asked {
+        opening: Opening::Present,
+        token: Some("follow-up-token".to_owned()),
+    };
+
+    assert_eq!(take_initial_asked(), Some(expected_first));
+    assert_eq!(
+        application::take_asked(),
+        vec![expected_second, expected_third]
+    );
+    assert_eq!(application::take_asked(), Vec::new());
+
+    application::queue_event(Event::Reveal(Reveal {
+        method: RevealMethod::Folders,
+        uris: vec!["file:///srv/c".to_owned()],
+        startup_id: String::new(),
+    }));
+    assert_eq!(
+        take_initial_asked(),
+        Some(Asked {
+            opening: Opening::Reveal(RevealRequest {
+                directory: Location::local("/srv/c"),
+                selection: Vec::new(),
+                properties: false,
+            }),
+            token: None,
+        })
+    );
+    assert_eq!(application::take_asked(), Vec::new());
 }

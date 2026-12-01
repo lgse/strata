@@ -20,7 +20,7 @@ use strata_platform::single_instance::{
     Activation, CommandLine, Event, Launch, Reveal, RevealMethod,
 };
 
-use super::{Asked, Opening, heard, openings, queue, queue_first, revealed, take, take_asked};
+use super::{Asked, Opening, heard, openings, queue_first, queue_with, revealed, take, take_asked};
 use crate::{
     host::offscreen::Offscreen,
     launch::Initial,
@@ -96,13 +96,40 @@ fn a_launch_asks_for_a_window_for_each_path_it_names() {
 
 #[test]
 fn the_host_takes_what_was_asked_in_order_the_first_launch_first() {
-    queue([argument("/srv/later")]);
-    queue_first([Opening::Plain, argument("/srv/own")]);
+    let _ = take_asked();
+    queue_with([argument("/srv/later")], Some("later-token"));
+    queue_first([
+        Asked {
+            opening: Opening::Plain,
+            token: Some("first-token".to_owned()),
+        },
+        Asked {
+            opening: argument("/srv/own"),
+            token: None,
+        },
+    ]);
 
     assert_eq!(
-        take(),
-        vec![Opening::Plain, argument("/srv/own"), argument("/srv/later")]
+        take_asked(),
+        vec![
+            Asked {
+                opening: Opening::Plain,
+                token: Some("first-token".to_owned()),
+            },
+            Asked {
+                opening: argument("/srv/own"),
+                token: None,
+            },
+            Asked {
+                opening: argument("/srv/later"),
+                token: Some("later-token".to_owned()),
+            },
+        ]
     );
+    assert_eq!(take_asked(), Vec::new());
+
+    queue_with([argument("/srv/offscreen")], Some("ignored-by-take"));
+    assert_eq!(take(), vec![argument("/srv/offscreen")]);
     assert_eq!(take(), Vec::new());
 }
 

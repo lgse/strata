@@ -6,7 +6,7 @@ use strata_qa::{Backend as _, Outcome, Remembered, execute, parse_request};
 
 use super::{SIZE, harness_previews_off, now};
 use crate::{
-    application::{self, Opening},
+    application::{self, Asked, Opening},
     host::offscreen::Offscreen,
     qa::{backend::Rune, input_log::InputLog},
     startup::{self, UiThread},
@@ -38,7 +38,10 @@ fn a_launch_handed_over_opens_a_window_the_steps_reach() {
             let backend = Rune::new(host, log);
             now(backend.ready()).expect("the first listing");
             let documents = Location::local(folder.path().join("documents"));
-            application::queue_first([Opening::Argument(documents)]);
+            application::queue_first([Asked {
+                opening: Opening::Argument(documents),
+                token: None,
+            }]);
             let kept = Remembered::default();
 
             for step in [

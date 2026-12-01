@@ -151,6 +151,7 @@ struct WindowLaunch {
     ui: UiThread,
     settings: Saved,
     initial: launch::Initial,
+    activation_token: Option<String>,
     rune_args: Vec<String>,
     #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
     wait_ready: Option<Duration>,
@@ -159,11 +160,17 @@ struct WindowLaunch {
 }
 
 impl WindowLaunch {
-    fn browser(ui: UiThread, settings: Saved, initial: launch::Initial) -> Self {
+    fn browser(
+        ui: UiThread,
+        settings: Saved,
+        initial: launch::Initial,
+        activation_token: Option<String>,
+    ) -> Self {
         Self {
             ui,
             settings,
             initial,
+            activation_token,
             rune_args: Vec::new(),
             #[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
             wait_ready: None,
@@ -194,11 +201,7 @@ fn open_asked(app: &App) {
     for application::Asked { opening, token } in asked {
         let settings = shell::share_settings(app);
         let initial = launch::initial_for(opening, &settings);
-        let window = window(WindowLaunch::browser(ui, settings, initial));
-        // A window whose app's handle has the token is created with it.
-        if let Some(token) = token {
-            window.handle().activate(token);
-        }
+        let window = window(WindowLaunch::browser(ui, settings, initial, token));
         rune::open_window(WindowSpec::from_app(next_key(), window));
     }
 }
@@ -209,8 +212,16 @@ fn next_key() -> String {
     format!("window-{}", KEYS.fetch_add(1, Ordering::Relaxed))
 }
 
-pub(crate) fn run(ui: UiThread, settings: Saved, initial: launch::Initial) -> Result<(), String> {
-    run_initial(WindowLaunch::browser(ui, settings, initial), |app| app)
+pub(crate) fn run(
+    ui: UiThread,
+    settings: Saved,
+    initial: launch::Initial,
+    activation_token: Option<String>,
+) -> Result<(), String> {
+    run_initial(
+        WindowLaunch::browser(ui, settings, initial, activation_token),
+        |app| app,
+    )
 }
 
 #[cfg_attr(
@@ -226,7 +237,7 @@ pub(crate) fn run_with(
     initial: launch::Initial,
     extend: impl FnOnce(rune::App<App>) -> rune::App<App>,
 ) -> Result<(), String> {
-    run_initial(WindowLaunch::browser(ui, settings, initial), extend)
+    run_initial(WindowLaunch::browser(ui, settings, initial, None), extend)
 }
 
 /// Runs Strata through Rune's native headless/tooling CLI without single-instance or portal setup.
@@ -236,6 +247,7 @@ pub(crate) fn run_rune_tool(launch: RuneToolLaunch) -> Result<(), String> {
         ui: launch.ui,
         settings: launch.settings,
         initial: launch.initial,
+        activation_token: None,
         rune_args: launch.rune_args,
         wait_ready: launch.wait_ready,
         system_dark: launch.system_dark,
@@ -306,6 +318,7 @@ fn init_window(
 
 fn window(mut launch: WindowLaunch) -> rune::App<App> {
     let rune_args = std::mem::take(&mut launch.rune_args);
+    let activation_token = launch.activation_token.take();
     let clip =
         strata_platform::clipboard::Clipboard::<App>::new().on_change(crate::clipboard::changed);
     let clip_for_init = clip.clone();
@@ -335,6 +348,10 @@ fn window(mut launch: WindowLaunch) -> rune::App<App> {
         ..WindowOptions::default()
     });
     let handle = app.handle();
+    // A window whose app's handle has the token is created with it.
+    if let Some(token) = activation_token.filter(|token| !token.is_empty()) {
+        handle.activate(token);
+    }
     let registered = handle.clone();
     app.init(move || init_window(launch, clip_for_init, dnd_for_init, registered))
         .on_window(move |window: &WindowHandle| {

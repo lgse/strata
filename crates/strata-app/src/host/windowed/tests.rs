@@ -48,6 +48,7 @@ fn fresh_normal_launch_does_not_open_portal_offer_popup() {
                 ui,
                 settings,
                 launch::Initial::Plain(None),
+                None,
             ))
             .headless_runtime(SIZE, Env::new(true, 1.0));
 
