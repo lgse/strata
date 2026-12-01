@@ -40,12 +40,79 @@ pub struct Areas {
     pub controls: El,
 }
 
+/// Which element of a bounded section reported its laid-out size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotPart {
+    Section,
+    Lower,
+}
+
 /// The block, filling its parent. Key it with `key`.
 pub fn section(key: impl Into<String>, areas: Areas, look: &Look) -> El {
     section_with_inset(key, areas, 0.0, look)
 }
 
 pub fn section_with_inset(key: impl Into<String>, areas: Areas, inset: f32, look: &Look) -> El {
+    let (content, lower) = section_children(areas, inset, None, look);
+    section_root(key, content, lower, look)
+}
+
+pub(crate) fn section_with_slot<S: 'static>(
+    key: impl Into<String>,
+    areas: Areas,
+    inset: f32,
+    max_content: Option<[f32; 2]>,
+    on_layout: impl Fn(&mut S, SlotPart, [f32; 2], f32, &mut rune::Tx) + Clone + 'static,
+    look: &Look,
+) -> El {
+    let key = key.into();
+    let (content, lower) = section_children(areas, inset, max_content, look);
+    let on_lower = on_layout.clone();
+    let lower = lower.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut rune::Tx| {
+        on_lower(s, SlotPart::Lower, [r[2], r[3]], tx.scale(), tx);
+    });
+    // Keep `on_layout_tx` off the outer `key` so sibling views that reuse `key` (such as
+    // `MediaPlayer`'s audio view) still get their own initial layout callback on view switch.
+    let inner = section_root(format!("{key}-section"), content, lower, look).on_layout_tx(
+        move |s: &mut S, r: [f32; 4], tx: &mut rune::Tx| {
+            on_layout(s, SlotPart::Section, [r[2], r[3]], tx.scale(), tx);
+        },
+    );
+    col().key(key).w_full().h_full().min_h(0.0).child(inner)
+}
+
+/// The uncapped box `areas.content` would fill inside a section of size `section` above `lower_h`.
+pub(crate) fn uncapped_content_slot(
+    section: [f32; 2],
+    lower_h: f32,
+    inset: f32,
+    aspect: f32,
+    pad: f32,
+    gap: f32,
+) -> Option<[f32; 2]> {
+    let margin = 2.0 * inset;
+    let avail_w = (section[0] - 2.0 * pad - margin).clamp(0.0, MAX_CONTENT_WIDTH);
+    let aspect = aspect.max(f32::EPSILON);
+    let avail_h = (section[1] - 2.0 * pad - gap - lower_h - margin)
+        .max(0.0)
+        .min(MAX_CONTENT_WIDTH / aspect);
+    if avail_w <= 0.0 || avail_h <= 0.0 {
+        return None;
+    }
+    let h_from_w = avail_w / aspect;
+    Some(if h_from_w <= avail_h {
+        [avail_w, h_from_w]
+    } else {
+        [avail_h * aspect, avail_h]
+    })
+}
+
+fn section_children(
+    areas: Areas,
+    inset: f32,
+    max_content: Option<[f32; 2]>,
+    look: &Look,
+) -> (El, El) {
     let rows_w = |e: El| e.w_full().max_w(MAX_CONTENT_WIDTH).min_w(PANEL_MIN);
     let mut lower = col()
         .w_full()
@@ -59,14 +126,25 @@ pub fn section_with_inset(key: impl Into<String>, areas: Areas, inset: f32, look
         lower = lower.child(rows_w(timeline));
     }
     lower = lower.child(rows_w(areas.controls));
+    let mut max_w = MAX_CONTENT_WIDTH;
+    let mut max_h = MAX_CONTENT_WIDTH / areas.aspect.max(f32::EPSILON);
+    if let Some([cap_w, cap_h]) = max_content {
+        max_w = max_w.min(cap_w);
+        max_h = max_h.min(cap_h);
+    }
     let mut content = areas
         .content
         .aspect_fit(areas.aspect)
-        .max_h(MAX_CONTENT_WIDTH / areas.aspect.max(f32::EPSILON))
+        .max_w(max_w)
+        .max_h(max_h)
         .min_h(0.0);
     if inset > 0.0 {
         content = content.mx(inset).my(inset);
     }
+    (content, lower)
+}
+
+fn section_root(key: impl Into<String>, content: El, lower: El, look: &Look) -> El {
     col()
         .key(key.into())
         .w_full()

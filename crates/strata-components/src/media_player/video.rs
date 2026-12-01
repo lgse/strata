@@ -11,7 +11,7 @@ use super::state::MediaState;
 use super::time;
 use super::{Emit, commit_after};
 use crate::contract::{Dnd, DragSource};
-use crate::viewers::layout::{self, Areas};
+use crate::viewers::layout::{self, Areas, SlotPart};
 use crate::viewers::viewport::{Interaction, Viewport, ViewportState};
 
 /// The stand-in poster's opacity (`frame.rs`, `POSTER_OPACITY`).
@@ -54,14 +54,33 @@ pub(crate) fn video<S: 'static>(
         cx,
     );
     let aspect = st.aspect().unwrap_or(DEFAULT_ASPECT);
+    let scale = cx.env().scale.max(f32::EPSILON);
+    let content_cap = st
+        .viewport
+        .content()
+        .zip(st.viewport.mode().fit_cap())
+        .map(|(size, cap)| [size[0] * cap / scale, size[1] * cap / scale]);
+    let on_slot = {
+        let emit = emit.clone();
+        move |s: &mut S, part: SlotPart, size: [f32; 2], scale: f32, tx: &mut Tx| {
+            if access(s).set_slot_part(part, size, scale) {
+                commit_after(s, access, &emit, tx);
+            } else {
+                tx.live_only();
+            }
+        }
+    };
+    st.slot_pad.set(look.space.xl);
+    st.slot_gap.set(look.space.lg);
     if plain {
+        st.slot_inset.set(0.0);
         // Strata's plain media shows no title, and a GIF's bar is its play toggle alone.
         let controls = if st.clip().kind == MediaKind::Animation {
             super::transport::play(st, access, emit, key, look)
         } else {
             super::transport::plain_bar(st, access, emit, key, look)
         };
-        return layout::section(
+        return layout::section_with_slot(
             key.to_owned(),
             Areas {
                 content,
@@ -71,6 +90,9 @@ pub(crate) fn video<S: 'static>(
                 timeline: None,
                 controls,
             },
+            0.0,
+            content_cap,
+            on_slot,
             look,
         );
     }
@@ -91,7 +113,8 @@ pub(crate) fn video<S: 'static>(
     } else {
         0.0
     };
-    layout::section_with_inset(
+    st.slot_inset.set(glow_inset);
+    layout::section_with_slot(
         key.to_owned(),
         Areas {
             content,
@@ -109,6 +132,8 @@ pub(crate) fn video<S: 'static>(
             controls: super::transport::transport(st, access, emit, key, look),
         },
         glow_inset,
+        content_cap,
+        on_slot,
         look,
     )
 }
@@ -201,6 +226,7 @@ fn frame<S: 'static>(
         .h_full()
         .radius(radius)
         .clip_rounded(radius)
+        .instant_changes()
         .focusable(true)
         .no_focus_ring()
         .child_exit(rune::Transition::none())
@@ -274,6 +300,7 @@ fn wrap_with_ambient(st: &MediaState, key: &str, frame: El, look: &Look) -> El {
                 Some(-ambient::OUTSET),
             )
             .radius(radius)
+            .instant_changes()
             .pixels(st.ambient().pixels())
             .blur(ambient::BLUR_SIGMA)
             .live_opacity(&st.live.ambient)
@@ -283,6 +310,7 @@ fn wrap_with_ambient(st: &MediaState, key: &str, frame: El, look: &Look) -> El {
     el().key(format!("{key}-frame-wrap"))
         .w_full()
         .h_full()
+        .instant_changes()
         .child_exit(rune::Transition::none())
         .children(glow)
         .child(frame)

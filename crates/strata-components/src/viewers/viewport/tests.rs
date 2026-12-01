@@ -119,12 +119,18 @@ fn fit_max_caps_upscaling_follows_frame_and_preserves_zoom_and_pan() {
     st.reset();
     assert!(near(st.level().expect("restored level"), 2.0));
 
-    // Non-positive or non-finite FitMax bounds normalize to Mode::Fit.
-    for invalid in [0.0, -2.0, f32::NAN, f32::INFINITY] {
-        assert_eq!(
-            ViewportState::new(Mode::FitMax(invalid)).default_mode(),
-            Mode::Fit
-        );
+    // Non-positive or non-finite FitMax bounds normalize to Mode::Fit everywhere.
+    for invalid in [0.0, -2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let created = ViewportState::new(Mode::FitMax(invalid));
+        assert_eq!(created.default_mode(), Mode::Fit);
+        assert_eq!(created.mode(), Mode::Fit);
+
+        st.set_mode(Mode::FitMax(invalid));
+        assert_eq!(st.mode(), Mode::Fit);
+
+        st.set_default_mode(Mode::FitMax(invalid));
+        assert_eq!(st.default_mode(), Mode::Fit);
+        assert_eq!(st.mode(), Mode::Fit);
     }
 }
 

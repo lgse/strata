@@ -608,6 +608,7 @@ mod host {
         pub(super) drag_uri: Option<String>,
         pub(super) started_drags: DragLog,
         pub(super) handed_off: Vec<Option<Duration>>,
+        pub(super) decode_sizes: Vec<[u32; 2]>,
     }
 
     fn view(h: &Host, cx: &mut Cx<Host>) -> El {
@@ -644,8 +645,10 @@ mod host {
         h.clock.advance(t);
         let changed = h.media.tick(&h.clock, t, tx);
         for i in h.media.drain_intents() {
-            if let MediaIntent::HandOff { at } = i {
-                h.handed_off.push(at);
+            match i {
+                MediaIntent::HandOff { at } => h.handed_off.push(at),
+                MediaIntent::DecodeSize(size) => h.decode_sizes.push(size),
+                _ => {}
             }
             h.clock.apply(&i);
         }
@@ -673,6 +676,7 @@ mod host {
             drag_uri: None,
             started_drags: Rc::new(RefCell::new(Vec::new())),
             handed_off: Vec::new(),
+            decode_sizes: Vec::new(),
         };
         let mut rt = Runtime::new(host, view, (640.0, 480.0), Env::new(false, 1.0));
         rt.poll = Some(poll);
@@ -1060,10 +1064,10 @@ fn animation_and_video_clips_cap_fit_at_2x_and_scale_down_when_oversized() {
 
     for (kind, name) in [
         (MediaKind::Animation, "sticker.gif"),
-        (MediaKind::Animation, "loop.webp"),
+        (MediaKind::Plain, "anim.webp"),
         (MediaKind::Video, "clip.mp4"),
     ] {
-        // Small 200x200 media inside a 1000x1000 viewport caps at 2x (400x400).
+        // Small 200x200 media inside a 1000x1000 viewport caps at 2x (400x400), including its frame container.
         rt.state.media.set_clip(Clip {
             kind,
             name: name.into(),
@@ -1087,6 +1091,7 @@ fn animation_and_video_clips_cap_fit_at_2x_and_scale_down_when_oversized() {
             .viewport
             .drawn()
             .expect("laid-out small media drawn size");
+        let frame_rect = host::rect(&rt, "media-frame");
         assert!(
             (small_level - MAX_UPSCALE).abs() < 1e-4,
             "{name}: small 200x200 clip caps at 2x, got {small_level}"
@@ -1095,10 +1100,15 @@ fn animation_and_video_clips_cap_fit_at_2x_and_scale_down_when_oversized() {
             (small_drawn[0] - 400.0).abs() < 0.1 && (small_drawn[1] - 400.0).abs() < 0.1,
             "{name}: small 200x200 clip draws at 400x400, got {small_drawn:?}"
         );
+        assert!(
+            (frame_rect[2] - 400.0).abs() < 0.5 && (frame_rect[3] - 400.0).abs() < 0.5,
+            "{name}: media-frame caps at 400x400 to hug video, got {frame_rect:?}"
+        );
 
         // Oversized 2000x2000 media scales down below 100% to fit the viewport.
         rt.state.media.set_frame(Some([2000, 2000]));
         rt.invalidate();
+        rt.frame(host::DT);
         rt.frame(host::DT);
         let large_level = rt
             .state
@@ -1122,6 +1132,91 @@ fn animation_and_video_clips_cap_fit_at_2x_and_scale_down_when_oversized() {
             "{name}: oversized clip fits viewport {frame:?}, got {large_drawn:?}"
         );
     }
+
+    // Lit ambient glow hugs the capped 400x400 video frame instead of the uncapped pane.
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "tiny.mp4".into(),
+        ..Clip::default()
+    });
+    let lit_frame: Vec<u8> = [220u8, 60, 30, 255].repeat(16 * 16);
+    assert!(rt.state.media.feed_ambient(&lit_frame, [16, 16], 1.0));
+    rt.state.media.set_frame(Some([200, 200]));
+    rt.invalidate();
+    for _ in 0..15 {
+        rt.frame(host::DT);
+    }
+    let frame_rect = host::rect(&rt, "media-frame");
+    let ambient_rect = host::rect(&rt, "media-ambient");
+    let expected_ambient = 400.0 + 2.0 * super::ambient::OUTSET;
+    assert!(
+        (frame_rect[2] - 400.0).abs() < 0.5 && (frame_rect[3] - 400.0).abs() < 0.5,
+        "small video frame caps at 400x400, got {frame_rect:?}"
+    );
+    assert!(
+        (ambient_rect[2] - expected_ambient).abs() < 0.5
+            && (ambient_rect[3] - expected_ambient).abs() < 0.5,
+        "ambient glow hugs capped 400x400 video ({expected_ambient}x{expected_ambient}), got {ambient_rect:?}"
+    );
+
+    // Widening a narrow pane on a downscaled HD video still requests the full uncapped decode slot.
+    rt.set_viewport((360.0, 600.0), 1.0);
+    rt.state.media.set_clip(Clip {
+        kind: MediaKind::Video,
+        name: "hd.mp4".into(),
+        ..Clip::default()
+    });
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.frame(host::DT);
+    let initial_decode = rt
+        .state
+        .media
+        .decode_size()
+        .expect("initial narrow decode size");
+    rt.state.media.set_frame(Some(initial_decode));
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.state.decode_sizes.clear();
+
+    // Widen past 2x the narrow decoded width: frame caps at 2x temporarily while check_decode asks for full slot.
+    rt.set_viewport((1000.0, 1000.0), 1.0);
+    for _ in 0..4 {
+        rt.frame(host::DT);
+    }
+    let capped_frame = host::rect(&rt, "media-frame");
+    assert!(
+        (capped_frame[2] - initial_decode[0] as f32 * MAX_UPSCALE).abs() < 1.0,
+        "stale frame stays capped at 2x ({}) while restart decodes, got {capped_frame:?}",
+        initial_decode[0] as f32 * MAX_UPSCALE
+    );
+    let requested = *rt
+        .state
+        .decode_sizes
+        .last()
+        .expect("widening triggers a DecodeSize restart");
+    assert_eq!(
+        rt.state.decode_sizes.len(),
+        1,
+        "widening emits a single DecodeSize restart: {:?}",
+        rt.state.decode_sizes
+    );
+    assert!(
+        requested[0] > initial_decode[0] * 2,
+        "decode request {requested:?} must reach the full uncapped slot (> 2x {initial_decode:?})"
+    );
+
+    // Once the restarted frame arrives at the full slot size, media-frame expands to fill it.
+    rt.state.media.set_frame(Some(requested));
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.frame(host::DT);
+    let expanded_frame = host::rect(&rt, "media-frame");
+    assert!(
+        (expanded_frame[2] - requested[0] as f32).abs() < 1.5,
+        "expanded media-frame matches restarted decode width {}, got {expanded_frame:?}",
+        requested[0]
+    );
 
     // Promoting an audio clip with video switches its viewport to FitMax(2.0).
     let mut audio = MediaState::new(Clip {

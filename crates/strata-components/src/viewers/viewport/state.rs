@@ -49,10 +49,16 @@ impl Default for ViewportState {
     }
 }
 
-fn normalize_default(mode: Mode) -> Mode {
+fn normalize_mode(mode: Mode) -> Mode {
     match mode {
-        Mode::Free => Mode::Fit,
         Mode::FitMax(max) if !max.is_finite() || max <= 0.0 => Mode::Fit,
+        m => m,
+    }
+}
+
+fn normalize_default(mode: Mode) -> Mode {
+    match normalize_mode(mode) {
+        Mode::Free => Mode::Fit,
         m => m,
     }
 }
@@ -176,6 +182,7 @@ impl ViewportState {
 
     /// Changes the mode, centred. Reports when the level changes.
     pub fn set_mode(&mut self, mode: Mode) -> Option<ZoomReport> {
+        let mode = normalize_mode(mode);
         if mode == Mode::Free {
             self.free = self.level().unwrap_or(self.free);
         }
