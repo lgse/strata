@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-NAV-08
 title: "With zero pins, dragging a folder into blank sidebar space below `PINNED` fails to highlight or pin"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -59,3 +59,9 @@ When the user has zero pinned folders and drags a folder from the file listing t
 
 1. In `crates/strata-components/src/sidebar/build.rs:410-460`, when `shown.is_empty() && n == 0` during an active folder drag, give `gap(ctx, pins, 0, verdict)` a generous drop hit zone (e.g., at least one full row height or filling the empty space below `PINNED` up to `DEVICES`/bottom of the sidebar) so hovering anywhere below `PINNED` activates `DropSite::Gap(0)` and shows the insertion indicator.
 2. Add an offscreen drag-to-pin test in `crates/strata-app/src/sidebar/tests.rs` with zero pins, dropping a folder 30–40 px below the `PINNED` heading and asserting the folder is pinned.
+
+## Resolution
+
+- Added an empty-pins drop target (`empty_pin_gap`) in `crates/strata-components/src/sidebar/build.rs` that renders only while dragging with zero pins: when no `DEVICES` follow, the drop zone grows to fill the blank sidebar space below `PINNED` (without triggering scroll overflow or breaking overflow scrolling); when `DEVICES` are present, it reserves one row height above `DEVICES` without overlapping device rows. The insertion line always stays anchored immediately beneath the `PINNED` heading.
+- Recorded the active drag offer on `drops::background` and `drops::row` hovers in `crates/strata-components/src/sidebar/drops.rs` so local refused drags (such as plain files) never flash an insertion line, and triggered `dnd::repick` in `crates/strata-app/src/sidebar.rs` when blank sidebar space reveals the empty `PINNED` section so `DropSite::Gap(0)` activates immediately without requiring extra pointer motion.
+- Added behavioral regression tests in `crates/strata-components/src/sidebar/tests.rs` and `crates/strata-app/src/sidebar/tests.rs` covering Full and Rail modes, blank-space drops, `DEVICES` coexistence, plain-file rejection, overflow scrolling, and Full/Rail vertical alignment.

@@ -709,6 +709,14 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
         SidebarIntent::RowDragEnd {
             dropped_outside, ..
         } => drops::row_drag_end(app, dropped_outside, tx),
+        SidebarIntent::DropHover {
+            site: DropSite::Background,
+            hover,
+        } if hover != DropHover::Left && app.sidebar.listed.pins.is_empty() => {
+            // Entering blank sidebar space with zero pins mounts the revealed PINNED section on
+            // the next frame; repick so the empty pin drop zone underneath activates immediately.
+            crate::dnd::repick(app, tx);
+        }
         SidebarIntent::SectionToggled { section, collapsed } => {
             shell::saved(app).change(|settings| match section {
                 Section::Pinned => settings.sidebar_pinned_collapsed = collapsed,
