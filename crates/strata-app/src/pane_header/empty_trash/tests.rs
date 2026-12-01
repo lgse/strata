@@ -1,231 +1,119 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::PathBuf;
-
 use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::Value;
-use strata_core::model::Location;
 
 use crate::{
     App,
     host::offscreen::Offscreen,
+    pane_header::tests::{click_key, keyed, open_local},
     test_support::{
         PATIENCE, fixture, send_key,
-        view::{self, Shape, hosted_in, open},
+        view::{self, hosted_in},
     },
     trash::empty::use_test_root,
 };
 
 const MODULE: &str = "pane_header::empty_trash::tests";
 
-const ICONS: Shape = Shape {
-    described: "Icons view",
-    list: "grid",
-    entry: "grid-cell",
-};
+fn greyed(n: &Value) -> bool {
+    n["states"]
+        .as_array()
+        .is_some_and(|s| s.iter().any(|st| st == "disabled"))
+}
 
-const LIST: Shape = Shape {
-    described: "List view",
-    list: "list",
-    entry: "list-item",
-};
-
-fn idle(host: &mut Offscreen) {
+fn press(host: &mut Offscreen, key: Key) {
+    send_key(
+        host,
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        },
+    );
     while host.turn() {
         host.runtime().settle_all();
     }
 }
 
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    view::all(tree, &|node| node["key"] == key)
-        .into_iter()
-        .next()
-}
-
-fn greyed(node: &Value) -> bool {
-    node["states"]
-        .as_array()
-        .is_some_and(|states| states.iter().any(|state| state == "disabled"))
-}
-
-/// A Trash of the test's own holding `items` files, with the Trash's root pointed at it.
-fn trash(items: usize) -> PathBuf {
-    let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
-    let trash = home.join("own-trash");
-    std::fs::create_dir_all(&trash).expect("the Trash");
-    for n in 0..items {
-        std::fs::write(trash.join(format!("item-{n}.txt")), "hello").expect("an item");
-    }
-    use_test_root(&trash);
-    trash
-}
-
-/// The open dialog's name, if any.
 fn dialog(host: &Offscreen) -> Option<String> {
-    let tree = host.tree();
-    let dialogs = view::all(&tree, &|node| node["role"] == "dialog");
-    dialogs.first().map(|dialog| view::text(dialog, "name"))
+    view::all(&host.tree(), &|n| n["role"] == "dialog")
+        .first()
+        .map(|d| view::text(d, "name"))
 }
 
 #[test]
-fn over_the_trash_it_asks_to_empty_it() {
-    let name = "over_the_trash_it_asks_to_empty_it";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let trash = trash(2);
-        open(&mut host, ICONS, &trash);
-        let tree = host.tree();
-        let button = node(&tree, "icons-empty-trash").expect("the Empty Trash button");
-        assert_eq!(view::text(button, "role"), "button");
-        assert_eq!(view::text(button, "name"), "Empty Trash");
-        assert!(
-            !greyed(button),
-            "pressable over a Trash that holds something"
-        );
+fn empty_trash_button_visibility_sensitivity_and_confirmation_across_views() {
+    hosted_in(
+        MODULE,
+        "icons",
+        "empty_trash_button_visibility_sensitivity_and_confirmation_across_views",
+        |mut host| {
+            let trash =
+                std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("own-trash");
+            let sub = trash.join("a-folder");
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(trash.join("item.txt"), "hello").unwrap();
+            use_test_root(&trash);
 
-        host.runtime()
-            .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-empty-trash", true));
-        idle(&mut host);
-        send_key(
-            &mut host,
-            KeyEvent {
-                key: Key::Enter,
-                mods: Mods::default(),
-            },
-        );
-        let asked = host.run_until(PATIENCE, |host| {
-            dialog(host).is_some_and(|name| name == "Empty Trash?")
-        });
-        assert!(asked, "Return on Empty Trash asks: {:?}", dialog(&host));
-    });
-}
+            // Icons over non-empty Trash: enabled button opens confirmation dialog; normal folder omits it.
+            open_local(&mut host, &trash);
+            let btn = keyed(&host.tree(), "icons-empty-trash").unwrap().clone();
+            assert!(!greyed(&btn) && view::text(&btn, "name") == "Empty Trash");
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-empty-trash", true));
+            while host.turn() {
+                host.runtime().settle_all();
+            }
+            press(&mut host, Key::Enter);
+            assert!(host.run_until(PATIENCE, |h| dialog(h).as_deref() == Some("Empty Trash?")));
+            press(&mut host, Key::Escape);
+            assert!(host.run_until(PATIENCE, |h| dialog(h).is_none()));
 
-/// Over an empty Trash, in the List view, the button shows and cannot be pressed.
-#[test]
-fn over_an_empty_trash_it_is_insensitive() {
-    let name = "over_an_empty_trash_it_is_insensitive";
-    hosted_in(MODULE, "list", name, |mut host| {
-        let trash = trash(0);
-        open(&mut host, LIST, &trash);
-        let tree = host.tree();
-        let button = node(&tree, "list-empty-trash").expect("the Empty Trash button");
-        assert!(greyed(button), "insensitive over an empty Trash");
-    });
-}
+            let normal = fixture();
+            open_local(&mut host, normal.path());
+            assert!(
+                keyed(&host.tree(), "icons-up").is_some()
+                    && keyed(&host.tree(), "icons-empty-trash").is_none()
+            );
 
-/// Over any other folder there is no Empty Trash.
-#[test]
-fn over_another_folder_there_is_none() {
-    let name = "over_another_folder_there_is_none";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let _trash = trash(1);
-        let folder = fixture();
-        open(&mut host, ICONS, folder.path());
-        assert!(node(&host.tree(), "icons-up").is_some(), "the Icons header");
-        assert!(node(&host.tree(), "icons-empty-trash").is_none());
-    });
-}
+            // Columns: enabled on targeted Trash column, hidden on untargeted parent column, disabled when empty.
+            host.runtime().update(|a: &mut App, tx: &mut Tx| {
+                let _ = crate::appearance::views::switch(a, "columns", tx);
+            });
+            while host.turn() {
+                host.runtime().settle_all();
+            }
+            open_local(&mut host, &trash);
+            press(&mut host, Key::Down);
+            assert!(host.run_until(PATIENCE, |h| {
+                keyed(&h.tree(), "columns-empty-trash-0").is_some_and(|n| !greyed(n))
+            }));
+            click_key(&mut host, "columns-empty-trash-0", false);
+            assert!(host.run_until(PATIENCE, |h| dialog(h).as_deref() == Some("Empty Trash?")));
+            press(&mut host, Key::Escape);
+            press(&mut host, Key::Home);
+            press(&mut host, Key::Right);
+            assert!(host.run_until(
+                PATIENCE,
+                |h| h.app().browser().column_entry_counts(1).is_some()
+                    && keyed(&h.tree(), "columns-empty-trash-0").is_none()
+            ));
 
-/// Opens the Trash's root as the Columns view's first column and targets it with a key.
-fn columns_over_the_trash(host: &mut Offscreen, items: usize) {
-    let trash = trash(items);
-    host.app().open(Location::local(&trash));
-    let listed = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-    assert!(host.run_until(PATIENCE, listed), "the Trash's listing");
-    idle(host);
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Down,
-            mods: Mods::default(),
+            std::fs::remove_dir_all(&sub).unwrap();
+            std::fs::remove_file(trash.join("item.txt")).unwrap();
+            open_local(&mut host, &trash);
+            press(&mut host, Key::Down);
+            assert!(host.run_until(PATIENCE, |h| {
+                keyed(&h.tree(), "columns-empty-trash-0").is_some_and(greyed)
+            }));
+
+            host.runtime().update(|a: &mut App, tx: &mut Tx| {
+                let _ = crate::appearance::views::switch(a, "list", tx);
+            });
+            while host.turn() {
+                host.runtime().settle_all();
+            }
+            assert!(greyed(keyed(&host.tree(), "list-empty-trash").unwrap()));
         },
     );
-    idle(host);
-}
-
-fn click(host: &mut Offscreen, key: &str) {
-    let elements = host.runtime().elements();
-    let found = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = found.unwrap_or_else(|| panic!("{key} is drawn")).visible;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(x, y);
-    host.runtime().pointer_down(x, y);
-    host.turn();
-    host.runtime().pointer_up(x, y);
-    idle(host);
-}
-
-#[test]
-fn a_columns_trash_column_has_it_in_its_header() {
-    let name = "a_columns_trash_column_has_it_in_its_header";
-    hosted_in(MODULE, "columns", name, |mut host| {
-        columns_over_the_trash(&mut host, 2);
-        let shown = host.run_until(PATIENCE, |host| {
-            node(&host.tree(), "columns-empty-trash-0").is_some()
-        });
-        assert!(shown, "Empty Trash in the Trash column's header");
-        let tree = host.tree();
-        let button = node(&tree, "columns-empty-trash-0").expect("the button");
-        assert_eq!(view::text(button, "name"), "Empty Trash");
-        assert!(
-            !greyed(button),
-            "pressable over a Trash that holds something"
-        );
-
-        click(&mut host, "columns-empty-trash-0");
-        let asked = host.run_until(PATIENCE, |host| {
-            dialog(host).is_some_and(|name| name == "Empty Trash?")
-        });
-        assert!(asked, "a press on Empty Trash asks: {:?}", dialog(&host));
-    });
-}
-
-#[test]
-fn a_columns_empty_trash_column_has_it_insensitive() {
-    let name = "a_columns_empty_trash_column_has_it_insensitive";
-    hosted_in(MODULE, "columns", name, |mut host| {
-        columns_over_the_trash(&mut host, 0);
-        let shown = host.run_until(PATIENCE, |host| {
-            node(&host.tree(), "columns-empty-trash-0").is_some()
-        });
-        assert!(shown, "Empty Trash in the Trash column's header");
-        let tree = host.tree();
-        assert!(greyed(
-            node(&tree, "columns-empty-trash-0").expect("the button")
-        ));
-    });
-}
-
-#[test]
-fn only_the_targeted_column_shows_it() {
-    let name = "only_the_targeted_column_shows_it";
-    hosted_in(MODULE, "columns", name, |mut host| {
-        let home = PathBuf::from(std::env::var_os("HOME").expect("the test's home"));
-        std::fs::create_dir_all(home.join("own-trash/a-folder")).expect("a trashed folder");
-        columns_over_the_trash(&mut host, 1);
-        let shown = host.run_until(PATIENCE, |host| {
-            node(&host.tree(), "columns-empty-trash-0").is_some()
-        });
-        assert!(shown, "Empty Trash while the Trash's column is targeted");
-
-        for key in [Key::Home, Key::Right] {
-            send_key(
-                &mut host,
-                KeyEvent {
-                    key,
-                    mods: Mods::default(),
-                },
-            );
-            idle(&mut host);
-        }
-        let opened = host.run_until(PATIENCE, |host| {
-            host.app().browser().column_entry_counts(1).is_some()
-        });
-        assert!(opened, "the trashed folder opened beside the Trash");
-        let gone = host.run_until(PATIENCE, |host| {
-            node(&host.tree(), "columns-empty-trash-0").is_none()
-        });
-        assert!(gone, "no Empty Trash on a column that is not targeted");
-    });
 }

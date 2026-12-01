@@ -5,11 +5,11 @@ use std::cell::Cell;
 use rune::{ElementInfo, Key, Mods, Tx};
 use strata_desktop::keys::{Modifiers, bindings::OPEN_IN_NEW_TAB};
 
-use super::{OPERATIONS_ACTIVE, act, ctrl, dialog, held, opened, two_tabs_at};
+use super::{OPERATIONS_ACTIVE, act, ctrl, dialog, held, opened};
 use crate::{
     App,
     columns::Columns,
-    commands::{Action, Call, Keys, On, Outcome, Stage, run},
+    commands::{Action, Keys, On, Outcome, Stage, run},
     host::offscreen::Offscreen,
     shell::{self, tabs::tabs},
     slots::{Entry, Part, Place, Setup},
@@ -22,44 +22,31 @@ use crate::{
 
 const MODULE: &str = "tab_strip::tests::badges";
 
-fn ctrl_shift() -> Mods {
-    Mods {
-        ctrl: true,
-        shift: true,
-        ..Mods::default()
-    }
-}
-
-fn has_ancestor(elements: &[ElementInfo], mut index: Option<usize>, ancestor: usize) -> bool {
-    while let Some(at) = index {
+fn has_ancestor(els: &[ElementInfo], mut idx: Option<usize>, ancestor: usize) -> bool {
+    while let Some(at) = idx {
         if at == ancestor {
             return true;
         }
-        index = elements[at].parent;
+        idx = els[at].parent;
     }
     false
 }
-
-/// The badge digit drawn inside `tab`, if `tab` shows a badge.
-fn badge_under(elements: &[ElementInfo], tab: usize) -> Option<String> {
-    let badge = elements.iter().enumerate().find_map(|(index, element)| {
-        let is_badge = !element.exiting && element.key.as_deref() == Some("badge");
-        (is_badge && has_ancestor(elements, element.parent, tab)).then_some(index)
-    })?;
-    elements
-        .iter()
-        .find(|child| !child.exiting && child.parent == Some(badge))
-        .and_then(|child| child.text.clone())
-}
-
-/// For each tab in the strip, the number badge shown on it now (`None` when its icon shows).
 fn tab_badges(host: &mut Offscreen) -> Vec<Option<String>> {
-    let elements = host.runtime().elements();
-    elements
-        .iter()
+    let els = host.runtime().elements();
+    els.iter()
         .enumerate()
-        .filter(|(_, element)| !element.exiting && element.role == "tab")
-        .map(|(tab, _)| badge_under(&elements, tab))
+        .filter(|(_, e)| !e.exiting && e.role == "tab")
+        .map(|(tab, _)| {
+            let badge = els.iter().enumerate().find_map(|(i, e)| {
+                (!e.exiting
+                    && e.key.as_deref() == Some("badge")
+                    && has_ancestor(&els, e.parent, tab))
+                .then_some(i)
+            })?;
+            els.iter()
+                .find(|c| !c.exiting && c.parent == Some(badge))
+                .and_then(|c| c.text.clone())
+        })
         .collect()
 }
 
@@ -70,107 +57,79 @@ fn hold(host: &mut Offscreen, mods: Mods) -> Vec<Option<String>> {
 }
 
 #[test]
-fn ctrl_shift_alone_numbers_the_first_ten_tabs_until_released_or_blurred() {
+fn ctrl_shift_badges_number_first_ten_tabs_hide_on_blur_and_stay_live_over_modals() {
     hosted(
         MODULE,
-        "ctrl_shift_alone_numbers_the_first_ten_tabs_until_released_or_blurred",
+        "ctrl_shift_badges_number_first_ten_tabs_hide_on_blur_and_stay_live_over_modals",
         |mut host| {
             let folder = fixture();
             opened(&mut host, folder.path());
             for _ in 0..10 {
-                let ran = act(&mut host, |app, tx| run(app, "tab-new", On::Focus, tx));
-                assert_eq!(ran, Outcome::Ran);
+                assert_eq!(
+                    act(&mut host, |app, tx| run(app, "tab-new", On::Focus, tx)),
+                    Outcome::Ran
+                );
             }
-            assert_eq!(tabs(host.app()).len(), 11);
-            let none: Vec<Option<String>> = vec![None; 11];
-            assert_eq!(tab_badges(&mut host), none, "hidden at rest");
-
-            let shift = Mods {
+            let none = vec![None; 11];
+            let cs = Mods {
+                ctrl: true,
                 shift: true,
                 ..Mods::default()
             };
-            let with_alt = Mods {
-                alt: true,
-                ..ctrl_shift()
-            };
-            let with_super = Mods {
-                logo: true,
-                ..ctrl_shift()
-            };
-            for mods in [ctrl(), shift, with_alt, with_super] {
-                assert_eq!(hold(&mut host, mods), none, "hidden under {mods:?}");
+            for m in [
+                Mods::default(),
+                ctrl(),
+                Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+                Mods { alt: true, ..cs },
+                Mods { logo: true, ..cs },
+            ] {
+                assert_eq!(hold(&mut host, m), none);
             }
-
-            let mut expected: Vec<Option<String>> =
-                (1..=9).chain([0]).map(|n| Some(n.to_string())).collect();
-            expected.push(None);
-            assert_eq!(hold(&mut host, ctrl_shift()), expected);
-            assert_eq!(hold(&mut host, ctrl()), none, "releasing Shift hides them");
-
-            assert_eq!(hold(&mut host, ctrl_shift()), expected);
+            let expected: Vec<_> = (1..=9)
+                .chain([0])
+                .map(|n| Some(n.to_string()))
+                .chain([None])
+                .collect();
+            assert_eq!(hold(&mut host, cs), expected);
+            assert_eq!(hold(&mut host, ctrl()), none);
+            assert_eq!(hold(&mut host, cs), expected);
             host.runtime().window_focus(false);
             idle(&mut host);
-            assert_eq!(tab_badges(&mut host), none, "window blur hides them");
-        },
-    );
-}
+            assert_eq!(tab_badges(&mut host), none);
+            host.runtime().window_focus(true);
+            idle(&mut host);
 
-#[test]
-fn a_modal_dialog_leaves_the_number_badges_live_while_cutting_the_tab_keys() {
-    hosted(
-        MODULE,
-        "a_modal_dialog_leaves_the_number_badges_live_while_cutting_the_tab_keys",
-        |mut host| {
-            let folder = fixture();
-            two_tabs_at(&mut host, folder.path());
             act(&mut host, |app, _| held::busy(&app.browser, "todo.txt"));
             act(&mut host, |app, tx| run(app, "tab-close", On::Focus, tx));
-            let said = host.run_until(PATIENCE, |host| dialog(host).is_some());
-            assert!(said, "the modal notice opened");
-            assert_eq!(dialog(&host).as_deref(), Some(OPERATIONS_ACTIVE));
-
-            press(&mut host, Key::Text("t".to_owned()), ctrl());
-            assert_eq!(tabs(host.app()).len(), 2, "the modal cut Ctrl+T");
-
-            assert_eq!(
-                hold(&mut host, ctrl_shift()),
-                [Some("1".to_owned()), Some("2".to_owned())],
-            );
-            assert_eq!(hold(&mut host, Mods::default()), [None, None]);
+            assert!(host.run_until(PATIENCE, |h| dialog(h).as_deref()
+                == Some(OPERATIONS_ACTIVE)));
+            press(&mut host, Key::Text("t".into()), ctrl());
+            assert_eq!(tabs(host.app()).len(), 11);
+            assert_eq!(hold(&mut host, cs), expected);
+            assert_eq!(hold(&mut host, Mods::default()), none);
         },
     );
 }
 
-thread_local! {
-    static UNCLAIMED: Cell<u32> = const { Cell::new(0) };
-}
-
-fn saw_unclaimed(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    UNCLAIMED.set(UNCLAIMED.get() + 1);
-    Outcome::Ran
-}
+thread_local! { static UNCLAIMED: Cell<u32> = const { Cell::new(0) }; }
 
 struct Watch;
-
 impl Part for Watch {
     const PLACE: Place<App> = Place::Overlays(|_, _| None);
-    const COMMANDS: &'static [Action<App>] = &[Action::new("watch-ctrl-enter", saw_unclaimed)
-        .keys(&[Keys::at(
-            Stage::Unclaimed,
-            &[OPEN_IN_NEW_TAB.ignoring(Modifiers::SHIFT_MASK)],
-        )])];
-
+    const COMMANDS: &'static [Action<App>] = &[Action::new("watch-ctrl-enter", |_, _, _| {
+        UNCLAIMED.set(UNCLAIMED.get() + 1);
+        Outcome::Ran
+    })
+    .keys(&[Keys::at(
+        Stage::Unclaimed,
+        &[OPEN_IN_NEW_TAB.ignoring(Modifiers::SHIFT_MASK)],
+    )])];
     fn new(_: &Setup<'_>) -> Self {
         Self
     }
-}
-
-fn without_activate_and_watched() -> Vec<Entry<App>> {
-    vec![
-        Entry::of::<Columns>("columns"),
-        Entry::of::<TabStrip>("tab_strip"),
-        Entry::of::<Watch>("watch"),
-    ]
 }
 
 #[test]
@@ -178,32 +137,35 @@ fn ctrl_enter_on_a_file_stops_even_when_activate_declines() {
     hosted_over(
         MODULE,
         "ctrl_enter_on_a_file_stops_even_when_activate_declines",
-        without_activate_and_watched,
+        || {
+            vec![
+                Entry::of::<Columns>("columns"),
+                Entry::of::<TabStrip>("tab_strip"),
+                Entry::of::<Watch>("watch"),
+            ]
+        },
         |mut host| {
             UNCLAIMED.set(0);
-            let empty = tempfile::tempdir().expect("empty folder");
+            let empty = tempfile::tempdir().unwrap();
             opened(&mut host, empty.path());
-            let view = shell::view_focus(host.app()).expect("the view's key");
+            let view = shell::view_focus(host.app()).unwrap();
             act(&mut host, |_, tx| tx.focus(view, true));
             press(&mut host, Key::Enter, ctrl());
-            assert_eq!(UNCLAIMED.get(), 1, "with no focused entry, the key goes on");
+            assert_eq!(UNCLAIMED.get(), 1);
 
             let folder = fixture();
             opened(&mut host, folder.path());
-            act(&mut host, |app, _| {
-                assert_eq!(run_activate(app), Outcome::Declined);
+            act(&mut host, |app, tx| {
+                assert_eq!(
+                    run(app, "activate", On::Focus, &mut Tx::default()),
+                    Outcome::Declined
+                );
                 app.browser
                     .select_entries_by_name_at(0, &["todo.txt".into()]);
+                tx.focus(view, true);
             });
-            act(&mut host, |_, tx| tx.focus(view, true));
             press(&mut host, Key::Enter, ctrl());
-            assert_eq!(UNCLAIMED.get(), 1, "on a focused file, Ctrl+Enter stopped");
-            assert_eq!(tabs(host.app()).len(), 1, "a file opens no tab");
+            assert_eq!((UNCLAIMED.get(), tabs(host.app()).len()), (1, 1));
         },
     );
-}
-
-fn run_activate(app: &mut App) -> Outcome {
-    let mut tx = Tx::default();
-    run(app, "activate", On::Focus, &mut tx)
 }

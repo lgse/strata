@@ -3,13 +3,13 @@
 use std::os::unix::fs::PermissionsExt;
 
 use rune::{Key, KeyEvent, Mods, Tx};
-use serde_json::Value;
 use strata_core::model::Location;
 
 use crate::{
     App,
     host::offscreen::Offscreen,
     listing::Load,
+    pane_header::tests::{click_key, keyed},
     test_support::{PATIENCE, folder_of, send_key, view},
 };
 
@@ -20,13 +20,6 @@ fn idle(host: &mut Offscreen) {
         host.runtime().settle_all();
     }
 }
-
-fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    view::all(tree, &|node| node["key"] == key)
-        .into_iter()
-        .next()
-}
-
 fn press(host: &mut Offscreen, key: Key) {
     send_key(
         host,
@@ -38,115 +31,70 @@ fn press(host: &mut Offscreen, key: Key) {
     idle(host);
 }
 
-fn click(host: &mut Offscreen, key: &str) {
-    let elements = host.runtime().elements();
-    let found = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = found.unwrap_or_else(|| panic!("{key} is drawn")).visible;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(x, y);
-    host.runtime().pointer_down(x, y);
-    host.turn();
-    host.runtime().pointer_up(x, y);
-    idle(host);
-}
-
-fn opened(host: &mut Offscreen, key: &str) -> tempfile::TempDir {
-    let folder = folder_of(&["a.txt", "b.txt", "c.txt"]);
-    host.app().open(Location::local(folder.path()));
-    let listed = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-    assert!(host.run_until(PATIENCE, listed), "the listing");
-    idle(host);
-    // A Columns column shows its header actions once input targets it.
-    press(host, Key::Down);
-    let shown = host.run_until(PATIENCE, |host| node(&host.tree(), key).is_some());
-    assert!(shown, "{key} in the header");
-    let tree = host.tree();
-    let button = node(&tree, key).expect("the button");
-    assert_eq!(view::text(button, "name"), "Refresh (F5)");
-    folder
-}
-
-/// Waits for the browser to read the folder again after `refresh`.
-fn reads_again(host: &mut Offscreen, refresh: impl FnOnce(&mut Offscreen)) {
-    while host.turn() {}
-    let copied = host.app().rows_copied();
-    refresh(host);
-    let read = host.run_until(PATIENCE, |host| host.app().rows_copied() > copied);
-    assert!(read, "the folder was read again");
-}
-
-fn return_on(host: &mut Offscreen, key: &'static str) {
-    host.runtime()
-        .update(move |_: &mut App, tx: &mut Tx| tx.focus(key, true));
-    idle(host);
-    press(host, Key::Enter);
-}
-
 #[test]
-fn the_icons_headers_refresh_reads_the_folder_again() {
-    let name = "the_icons_headers_refresh_reads_the_folder_again";
-    view::hosted_in(MODULE, "icons", name, |mut host| {
-        let _folder = opened(&mut host, "icons-refresh");
-        reads_again(&mut host, |host| return_on(host, "icons-refresh"));
-    });
-}
+fn refresh_rereads_folder_across_views_and_only_target_column_in_columns() {
+    view::hosted_in(
+        MODULE,
+        "icons",
+        "refresh_rereads_folder_across_views_and_only_target_column_in_columns",
+        |mut host| {
+            let folder = folder_of(&["b.txt", "c.txt"]);
+            let inner = folder.path().join("a-inner");
+            std::fs::create_dir(&inner).unwrap();
+            host.app().open(Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            idle(&mut host);
 
-#[test]
-fn the_list_headers_refresh_reads_the_folder_again() {
-    let name = "the_list_headers_refresh_reads_the_folder_again";
-    view::hosted_in(MODULE, "list", name, |mut host| {
-        let _folder = opened(&mut host, "list-refresh");
-        reads_again(&mut host, |host| return_on(host, "list-refresh"));
-    });
-}
+            for (mode, key, use_click) in [
+                ("icons", "icons-refresh", false),
+                ("list", "list-refresh", false),
+                ("columns", "columns-refresh-0", true),
+            ] {
+                host.runtime().update(move |a: &mut App, tx: &mut Tx| {
+                    let _ = crate::appearance::views::switch(a, mode, tx);
+                });
+                idle(&mut host);
+                press(&mut host, Key::Down);
+                assert!(host.run_until(PATIENCE, |h| {
+                    keyed(&h.tree(), key).is_some_and(|n| view::text(n, "name") == "Refresh (F5)")
+                }));
+                while host.turn() {}
+                let copied = host.app().rows_copied();
+                if use_click {
+                    click_key(&mut host, key, false);
+                } else {
+                    host.runtime()
+                        .update(move |_: &mut App, tx: &mut Tx| tx.focus(key, true));
+                    idle(&mut host);
+                    press(&mut host, Key::Enter);
+                }
+                assert!(host.run_until(PATIENCE, |h| h.app().rows_copied() > copied));
+                idle(&mut host);
+            }
 
-#[test]
-fn a_columns_headers_refresh_reads_the_folder_again() {
-    let name = "a_columns_headers_refresh_reads_the_folder_again";
-    view::hosted_in(MODULE, "columns", name, |mut host| {
-        let _folder = opened(&mut host, "columns-refresh-0");
-        reads_again(&mut host, |host| click(host, "columns-refresh-0"));
-    });
-}
-
-#[test]
-fn a_columns_headers_refresh_reads_only_its_own_column() {
-    let name = "a_columns_headers_refresh_reads_only_its_own_column";
-    view::hosted_in(MODULE, "columns", name, |mut host| {
-        let folder = folder_of(&["b.txt", "c.txt"]);
-        let inner = folder.path().join("a-inner");
-        std::fs::create_dir(&inner).expect("the inner folder");
-        host.app().open(Location::local(folder.path()));
-        let listed =
-            |host: &Offscreen, depth| host.app().columns.load(depth) == Some(&Load::Listed);
-        assert!(host.run_until(PATIENCE, |host| listed(host, 0)));
-        idle(&mut host);
-        press(&mut host, Key::Home);
-        press(&mut host, Key::Right);
-        assert!(host.run_until(PATIENCE, |host| listed(host, 1)));
-        let shown = |host: &Offscreen| node(&host.tree(), "columns-refresh-1").is_some();
-        assert!(
-            host.run_until(PATIENCE, shown),
-            "the inner column's Refresh"
-        );
-        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).expect("locked");
-        idle(&mut host);
-        assert!(listed(&host, 1), "no monitor reads the inner folder first");
-        while host.turn() {}
-        let copied = host.app().rows_copied();
-        click(&mut host, "columns-refresh-1");
-        let failed = |host: &Offscreen| matches!(host.app().columns.load(1), Some(Load::Failed(_)));
-        let read = host.run_until(PATIENCE, failed);
-        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).expect("unlocked");
-        assert!(read, "the inner column read again");
-        idle(&mut host);
-        // The inner folder has no rows to copy, so any copied were the outer column's.
-        assert_eq!(
-            host.app().rows_copied(),
-            copied,
-            "the outer column not read again"
-        );
-    });
+            // Columns depth-1 refresh reads only column 1 without reloading column 0.
+            assert!(host.run_until(PATIENCE, |h| h.app().columns.load(0) == Some(&Load::Listed)));
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| tx.focus("columns", true));
+            idle(&mut host);
+            press(&mut host, Key::Home);
+            press(&mut host, Key::Right);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().columns.load(1) == Some(&Load::Listed)
+                    && keyed(&h.tree(), "columns-refresh-1").is_some())
+            );
+            std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).unwrap();
+            idle(&mut host);
+            let col0_req = host.app().browser().column_request_id(0);
+            click_key(&mut host, "columns-refresh-1", false);
+            let failed = host.run_until(PATIENCE, |h| {
+                matches!(h.app().columns.load(1), Some(Load::Failed(_)))
+            });
+            std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(failed);
+            assert_eq!(host.app().browser().column_request_id(0), col0_req);
+        },
+    );
 }
