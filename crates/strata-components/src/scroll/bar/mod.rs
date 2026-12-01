@@ -297,6 +297,11 @@ impl Bar {
         self.0.pos.get().offset
     }
 
+    #[cfg(test)]
+    pub(crate) fn same_handle(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn area(&self, listing: El) -> El {
         let bar = self.clone();
         col()

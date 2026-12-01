@@ -185,8 +185,13 @@ impl UniqueTokens {
     }
 }
 
-fn item_row_key(prefix: &str, tokens: &mut UniqueTokens, action: &str) -> String {
-    let token = tokens.next(action);
+fn item_row_key(prefix: &str, tokens: &mut UniqueTokens, item: &Item) -> String {
+    let raw = if item.action.is_empty() {
+        item.label.as_str()
+    } else {
+        item.action.as_ref()
+    };
+    let token = tokens.next(raw);
     format!("{prefix}-item-{token}")
 }
 
@@ -503,7 +508,7 @@ impl<S: 'static> Render<'_, S> {
                 ));
             }
             for item in &section.items {
-                let item_key = item_row_key(spec.prefix, &mut item_tokens, item.action.as_ref());
+                let item_key = item_row_key(spec.prefix, &mut item_tokens, item);
                 let mut here = spec.path.to_vec();
                 here.push(item_index);
                 let is_open = item.submenu.is_some() && spec.open.first() == Some(&item_index);
@@ -928,7 +933,7 @@ fn collect_rows(scope: &CollectScope<'_>, rows: &mut Vec<Row>) {
 
     for section in scope.sections.iter().filter(|s| !s.items.is_empty()) {
         for item in &section.items {
-            let key = item_row_key(scope.prefix, &mut item_tokens, item.action.as_ref());
+            let key = item_row_key(scope.prefix, &mut item_tokens, item);
             let mut here = scope.path.to_vec();
             here.push(item_index);
             let enterable = item

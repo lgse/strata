@@ -1738,3 +1738,257 @@ fn filtered_pane_badges_appear_unselected_and_past_200_in_icons() {
         "file_providers::tests::filtered_pane_badges_appear_unselected_and_past_200_in_icons",
     );
 }
+
+fn menu_scroll_y(host: &crate::host::offscreen::Offscreen, key: &str) -> f64 {
+    let tree = host.tree();
+    crate::test_support::view::all(&tree, &|node| node["key"] == key)
+        .into_iter()
+        .next()
+        .and_then(|node| node["scroll"].as_array()?.get(1)?.as_f64())
+        .unwrap_or(0.0)
+}
+
+fn wheel_scroll_menu_down(host: &mut crate::host::offscreen::Offscreen, scroll_key: &str) {
+    use rune::{GesturePhase, WheelEvent};
+
+    while host.turn() {}
+    let viewport = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(scroll_key))
+        .unwrap_or_else(|| panic!("menu scroll viewport `{scroll_key}` not mounted"));
+    let [x, y, w, h] = viewport.rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().wheel_event(
+        WheelEvent::new(0.0, -120.0)
+            .at(cx, cy)
+            .phase(GesturePhase::Began),
+    );
+    host.runtime().wheel_event(
+        WheelEvent::new(0.0, 0.0)
+            .at(cx, cy)
+            .phase(GesturePhase::Ended),
+    );
+    while host.turn() {}
+}
+
+fn live_menu_element(host: &mut crate::host::offscreen::Offscreen, key: &str) -> bool {
+    host.runtime()
+        .elements()
+        .iter()
+        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+}
+
+fn tall_items(prefix: &str, count: usize) -> Vec<Item> {
+    (0..count)
+        .map(|i| Item::new(format!("{prefix}-{i}"), format!("Entry {prefix} {i}")))
+        .collect()
+}
+
+fn tall_provider_submenu_actions(
+    leading: bool,
+    label: &str,
+    include_child: bool,
+) -> Vec<(usize, MenuAction)> {
+    let mut children: Vec<MenuAction> = (0..45)
+        .map(|i| action(&format!("opt-{i}"), &format!("Option {i}"), None, None))
+        .collect();
+    if include_child {
+        children.push(action(
+            "details",
+            "Details",
+            None,
+            Some(vec![action("info", "Inspect nested state", None, None)]),
+        ));
+    }
+    let mut actions = Vec::new();
+    if leading {
+        actions.push((0, action("inspect", "Inspect", None, None)));
+    }
+    actions.push((0, action("availability", label, None, Some(children))));
+    actions
+}
+
+fn submenu_thumb_center(host: &mut crate::host::offscreen::Offscreen, bar_key: &str) -> (f32, f32) {
+    let segment = format!("/{bar_key}/");
+    let thumb = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("thumb") && el.path.contains(&segment))
+        .unwrap_or_else(|| panic!("scrollbar thumb under `{bar_key}` not mounted"));
+    let [x, y, w, h] = thumb.rect;
+    (x + w / 2.0, y + h / 2.0)
+}
+
+#[test]
+fn open_menu_refresh_preserves_submenu_scroll_when_provider_sections_splice_before_and_after() {
+    crate::test_support::hosted(
+        "file_providers::tests",
+        "open_menu_refresh_preserves_submenu_scroll_when_provider_sections_splice_before_and_after",
+        |mut host| {
+            let providers = vec![dummy_provider("example", "Example Cloud")];
+            let key = (vec!["/work/todo.txt".to_owned()], false);
+            let mut open_menu = OpenMenu::default();
+            let initial =
+                open_menu.begin(Some(key), build_sections_and_leaves(&providers, Vec::new()));
+            let mut model = MenuModel::new()
+                .section(Section::new([Item::submenu(
+                    "leading-sub",
+                    "Leading Submenu",
+                    [Section::new(tall_items("lead", 45))],
+                )]))
+                .section(Section::new([Item::submenu(
+                    "open-with",
+                    "Open With…",
+                    [Section::new(tall_items("app", 45))],
+                )]));
+            splice_provider_sections(&mut model, 1, initial);
+
+            host.runtime().update(move |app, _| {
+                app.menu.state.open(
+                    MenuTarget::Entry(EntryId::new(1)),
+                    Point::new(20.0, 20.0),
+                    model,
+                );
+                assert!(app.menu.state.open_submenu(&[1]));
+            });
+            wheel_scroll_menu_down(&mut host, "menu-item-open-with-sub-scroll");
+            let open_with_before = menu_scroll_y(&host, "menu-item-open-with-sub-scroll");
+            assert!(open_with_before > 10.0, "got {open_with_before}");
+
+            // Hold the submenu scrollbar thumb across a refresh splicing provider sections BEFORE
+            // Open With…: both the scroll offset and the existing Bar handle stay intact.
+            let (tx, ty) = submenu_thumb_center(&mut host, "menu-item-open-with-sub-scrollbar");
+            host.runtime().pointer_move(tx, ty);
+            host.runtime().pointer_down(tx, ty);
+            host.turn();
+
+            let arrived = build_sections_and_leaves(
+                &providers,
+                vec![
+                    (0, action("sync", "Sync Now", None, None)),
+                    (0, action("pin", "Pin Offline", None, None)),
+                ],
+            );
+            host.runtime()
+                .update(|app, _| assert!(open_menu.refresh(&mut app.menu.state, 1, arrived)));
+            while host.turn() {}
+            assert_eq!(host.app().menu.state.submenu(), &[3]);
+            let open_with_after = menu_scroll_y(&host, "menu-item-open-with-sub-scroll");
+            assert!(
+                (open_with_after - open_with_before).abs() < 1.0,
+                "Open With… scroll offset must survive provider splice before it: before={open_with_before} after={open_with_after}"
+            );
+
+            // Continuing the active thumb drag proves the submenu's Bar handle was not recreated.
+            host.runtime().pointer_move(tx, ty + 40.0);
+            host.turn();
+            host.runtime().pointer_up(tx, ty + 40.0);
+            while host.turn() {}
+            let open_with_dragged = menu_scroll_y(&host, "menu-item-open-with-sub-scroll");
+            assert!(
+                open_with_dragged > open_with_after + 10.0,
+                "active scrollbar thumb drag must keep working across refresh: after={open_with_after} dragged={open_with_dragged}"
+            );
+
+            // Splicing updated provider sections AFTER an open leading submenu preserves its scroll too.
+            host.runtime()
+                .update(|app, _| assert!(app.menu.state.open_submenu(&[0])));
+            wheel_scroll_menu_down(&mut host, "menu-item-leading-sub-sub-scroll");
+            let leading_before = menu_scroll_y(&host, "menu-item-leading-sub-sub-scroll");
+            assert!(leading_before > 10.0, "got {leading_before}");
+
+            let updated_after = build_sections_and_leaves(
+                &providers,
+                vec![(0, action("sync", "Sync Updated", None, None))],
+            );
+            host.runtime().update(|app, _| {
+                assert!(open_menu.refresh(&mut app.menu.state, 1, updated_after));
+            });
+            while host.turn() {}
+            assert_eq!(host.app().menu.state.submenu(), &[0]);
+            let leading_after = menu_scroll_y(&host, "menu-item-leading-sub-sub-scroll");
+            assert!(
+                (leading_after - leading_before).abs() < 1.0,
+                "leading submenu scroll offset must survive provider splice after it: before={leading_before} after={leading_after}"
+            );
+        },
+    );
+}
+
+#[test]
+fn open_menu_refresh_truncates_missing_child_preserving_parent_scroll_and_closes_removed_submenu() {
+    crate::test_support::hosted(
+        "file_providers::tests",
+        "open_menu_refresh_truncates_missing_child_preserving_parent_scroll_and_closes_removed_submenu",
+        |mut host| {
+            let providers = vec![dummy_provider("example", "Example Cloud")];
+            let key = (vec!["/work/todo.txt".to_owned()], false);
+            let mut open_menu = OpenMenu::default();
+            let initial = open_menu.begin(
+                Some(key),
+                build_sections_and_leaves(
+                    &providers,
+                    tall_provider_submenu_actions(true, "Offline availability", true),
+                ),
+            );
+            let mut model = MenuModel::new().section(Section::new([Item::new("open", "Open")]));
+            splice_provider_sections(&mut model, 1, initial);
+
+            host.runtime().update(move |app, _| {
+                app.menu.state.open(
+                    MenuTarget::Entry(EntryId::new(1)),
+                    Point::new(20.0, 20.0),
+                    model,
+                );
+                assert!(app.menu.state.open_submenu(&[2]));
+            });
+            wheel_scroll_menu_down(&mut host, "menu-item-provider:0:availability-sub-scroll");
+            let parent_before =
+                menu_scroll_y(&host, "menu-item-provider:0:availability-sub-scroll");
+            assert!(parent_before > 10.0, "got {parent_before}");
+
+            host.runtime()
+                .update(|app, _| assert!(app.menu.state.open_submenu(&[2, 45])));
+            while host.turn() {}
+            assert_eq!(host.app().menu.state.submenu(), &[2, 45]);
+            assert!(live_menu_element(
+                &mut host,
+                "menu-item-provider:0:availability-sub-item-provider:0:details-sub-menu"
+            ));
+
+            // Drop leading sibling and missing nested child: parent shifts (2 -> 1) and keeps its scroll.
+            let without_child = build_sections_and_leaves(
+                &providers,
+                tall_provider_submenu_actions(false, "Cloud availability", false),
+            );
+            host.runtime().update(|app, _| {
+                assert!(open_menu.refresh(&mut app.menu.state, 1, without_child));
+            });
+            while host.turn() {}
+            assert_eq!(host.app().menu.state.submenu(), &[1]);
+            assert!(!live_menu_element(
+                &mut host,
+                "menu-item-provider:0:availability-sub-item-provider:0:details-sub-menu"
+            ));
+            let parent_after = menu_scroll_y(&host, "menu-item-provider:0:availability-sub-scroll");
+            assert!(
+                (parent_after - parent_before).abs() < 1.0,
+                "parent provider submenu scroll must survive child removal: before={parent_before} after={parent_after}"
+            );
+
+            // Removing the open provider submenu completely closes it cleanly.
+            let empty = build_sections_and_leaves(&providers, Vec::new());
+            host.runtime()
+                .update(|app, _| assert!(open_menu.refresh(&mut app.menu.state, 1, empty)));
+            while host.turn() {}
+            assert!(host.app().menu.state.submenu().is_empty());
+            assert!(!live_menu_element(
+                &mut host,
+                "menu-item-provider:0:availability-sub-menu"
+            ));
+        },
+    );
+}
