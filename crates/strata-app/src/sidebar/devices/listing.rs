@@ -51,6 +51,7 @@ pub(super) struct Seen {
     pub(super) can_format: bool,
     pub(super) has_properties: bool,
     pub(super) network: bool,
+    pub(super) can_disconnect: bool,
     pub(super) ids: DeviceIds,
     pub(super) source: Source,
 }
@@ -148,6 +149,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         release: release_action(volume.can_eject(), mount_can_eject, mount_can_unmount),
         lock,
         network: false,
+        can_disconnect: false,
         ids: ids_for_volume(volume),
         source: Source::Volume(volume.clone()),
     }
@@ -167,17 +169,29 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
         can_format: false,
         has_properties: false,
         network: false,
+        can_disconnect: false,
         ids: ids_for_drive(&drive),
         source: Source::PasswordDrive(drive),
     }
 }
 
+pub(super) fn mount_release_capabilities(
+    network: bool,
+    can_eject: bool,
+    can_unmount: bool,
+) -> (Option<MediaRelease>, bool) {
+    if network {
+        // A share is disconnected from its menu, never ejected (`append_network_share`).
+        (None, can_unmount)
+    } else {
+        (release_action(false, can_eject, can_unmount), false)
+    }
+}
+
 fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
     let uri = mount.root().uri();
-    // A share is disconnected from its menu, never ejected (`append_network_share`).
-    let release = (!network)
-        .then(|| release_action(false, mount.can_eject(), mount.can_unmount()))
-        .flatten();
+    let (release, can_disconnect) =
+        mount_release_capabilities(network, mount.can_eject(), mount.can_unmount());
     let lock = (!network && gio_mount_is_encrypted(&mount)).then_some(LockState::Unlocked);
     let can_format = !network && crate::drive_ops::is_eligible(mount.volume().as_ref());
     Seen {
@@ -192,6 +206,7 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         can_format,
         has_properties: !network,
         network,
+        can_disconnect,
         ids: ids_for_mount(&mount),
         source: Source::Mount(mount),
     }

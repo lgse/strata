@@ -1718,6 +1718,7 @@ fn zero_pins_with_devices_drops_into_device_row_and_pins_below_pinned_heading() 
                             can_label: false,
                             has_properties: true,
                             network: false,
+                            can_disconnect: false,
                             pending: false,
                         },
                     )],
