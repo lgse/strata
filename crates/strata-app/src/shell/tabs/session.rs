@@ -109,24 +109,49 @@ pub(crate) fn restore_session(app: &mut App, session: RestoredSession, tx: &mut 
 
 fn reopen_tab(app: &mut App, key: TabKey, location: Location, tx: &mut Tx) {
     if location.native_path().is_none() {
-        navigate_tab(app, key, location, tx);
+        reopen_remote_tab(app, key, location, tx);
         return;
     }
-    set_awaited(app, key, Some(location.clone()));
+    open_checked(
+        app,
+        CheckedTab {
+            key,
+            location: location.clone(),
+        },
+        tx,
+        |app, key, tx| {
+            set_awaited(app, key, None);
+            if tabs(app).len() > 1 && !super::super::modal_open(app) {
+                close(app, key, tx);
+            } else {
+                if key == shown_tab(app) {
+                    super::super::retitle_now(app, tx);
+                }
+                open_default_folder(app, key, tx);
+            }
+        },
+    );
+    set_awaited(app, key, Some(location));
     if key == shown_tab(app) {
         app.retitle(tx);
     }
-    open_checked(app, CheckedTab { key, location }, tx, |app, key, tx| {
-        set_awaited(app, key, None);
-        if tabs(app).len() > 1 && !super::super::modal_open(app) {
-            close(app, key, tx);
-        } else {
-            if key == shown_tab(app) {
-                super::super::retitle_now(app, tx);
-            }
-            open_default_folder(app, key, tx);
-        }
-    });
+}
+
+fn reopen_remote_tab(app: &mut App, key: TabKey, location: Location, tx: &mut Tx) {
+    if key == shown_tab(app) {
+        publish(app);
+    }
+    let Some(browser) = tab_browser(app, key).cloned() else {
+        return;
+    };
+    browser.navigate_location(location.clone(), true);
+    if browser.active_location().is_none() {
+        set_awaited(app, key, Some(location));
+    }
+    settle(app, tx);
+    if key == shown_tab(app) {
+        app.retitle(tx);
+    }
 }
 
 pub(crate) fn open_default_folder(app: &mut App, key: TabKey, tx: &mut Tx) {
@@ -224,13 +249,14 @@ pub(crate) fn observe_locations(app: &mut App) {
 }
 
 fn observe_tab(here: &mut Here, browser: &Browser) -> bool {
-    if browser.active_location().is_some() {
-        here.awaited = None;
-    }
+    here.prune_stale_awaited(browser);
     if browser.navigation_update_in_progress() {
         return false;
     }
-    here.tab_location.refresh(browser, here.awaited.as_ref());
+    here.tab_location.refresh(
+        browser,
+        super::awaited_location(here.awaited.as_ref(), browser),
+    );
     // Exclude `awaited` placeholders here so session restoration persists once the browser actually arrives.
     let current = here.tab_location.current(browser, None);
     if here.observed == current {

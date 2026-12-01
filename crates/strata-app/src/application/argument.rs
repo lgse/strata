@@ -424,7 +424,10 @@ fn finish_open(
             if is_shown {
                 shell::publish(app);
             }
-            browser.navigate_location(finished.location, true);
+            browser.navigate_location(finished.location.clone(), true);
+            if browser.active_location().is_none() {
+                shell::tabs::set_awaited(app, key, Some(finished.location));
+            }
             shell::settle(app, tx);
             true
         }
@@ -434,9 +437,17 @@ fn finish_open(
             }
             match reveal_target_for_file(&finished.file) {
                 Some((parent, item)) => {
-                    browser.reveal_locations(parent, vec![item]);
+                    browser.reveal_locations(parent.clone(), vec![item]);
+                    if browser.active_location().is_none() {
+                        shell::tabs::set_awaited(app, key, Some(parent));
+                    }
                 }
-                None => browser.navigate_location(finished.location, true),
+                None => {
+                    browser.navigate_location(finished.location.clone(), true);
+                    if browser.active_location().is_none() {
+                        shell::tabs::set_awaited(app, key, Some(finished.location));
+                    }
+                }
             }
             shell::settle(app, tx);
             true

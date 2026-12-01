@@ -281,6 +281,9 @@ fn complete_mount_success(
                 &mount.location,
                 &target,
             );
+            if app.browser.active_location().is_none() {
+                shell::tabs::set_awaited(app, shell::tabs::shown_tab(app), Some(target));
+            }
             shell::settle(app, tx);
         }
         MountGoal::Descend { parent_depth, .. } => {
@@ -302,6 +305,7 @@ fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error
         app.browser.cancel_deferred_reveal();
         crate::properties::clear_pending_reveal(app);
         crate::location::clear_typed(app);
+        shell::tabs::clear_awaited_and_retitle(app, shell::tabs::shown_tab(app), tx);
     }
     let message = mount_failure_message(&mount.location, error);
     let reported = mount
@@ -371,6 +375,7 @@ fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
     app.browser.cancel_deferred_reveal();
     crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);
+    shell::tabs::clear_awaited_and_retitle(app, shell::tabs::shown_tab(app), tx);
     let handled = mount
         .connect_attempt_id()
         .is_some_and(|id| connect_server::fail_attempt(app, id, None, tx));

@@ -206,6 +206,14 @@ fn badges_shown(app: &App) -> bool {
     held == TAB_NUMBERS.modifiers()
 }
 
+#[cfg(test)]
+pub(crate) fn tab_labels(app: &App) -> Vec<String> {
+    named(app)
+        .into_iter()
+        .map(|tab| tab.name.into_owned())
+        .collect()
+}
+
 fn named(app: &App) -> Vec<Tab<'static>> {
     let home = Location::local(launch::home_directory());
     let preferences = shell::preferences(app);

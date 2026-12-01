@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-25
 title: "Restored remote URI tabs display \"Home\" instead of their location name while validating"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -59,3 +59,7 @@ During tab session restore, remote URI tabs (`sftp://`, `smb://`, etc.) return e
 1. In `crates/strata-app/src/shell/tabs/session.rs:89-97`, call `set_awaited(app, key, Some(location.clone()))` and `if key == shown_tab(app) { app.retitle(tx); }` **before** the `if location.native_path().is_none()` check.
 2. Ensure `awaited` is cleared once the remote navigation settles or fails.
 3. Add a session-restore unit test with a pending `sftp://host/share` tab asserting its label is `"share"`, not `"Home"`.
+
+## Resolution
+
+Updated `reopen_tab` (`crates/strata-app/src/shell/tabs/session.rs`) so restored non-native URI tabs record their `awaited` location (bound to the browser's navigation generation) and refresh the window title while validation or mounting is in flight, preserving pending remote URIs during session saves. Cleared `awaited` cleanly whenever navigation arrives, fails (validation rejection, mount failure, abandoned auth retry, or cancelled mount), or is superseded by another navigation. Added behavioral tests in `crates/strata-app/src/shell/tabs/session/tests.rs`.
