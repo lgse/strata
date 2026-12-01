@@ -984,14 +984,23 @@ pub(crate) fn show_view(app: &mut App, mode: &str, tx: &mut Tx) -> bool {
     let Some(view) = parts.shown() else {
         return false;
     };
+    let leaving_columns = app
+        .window
+        .here
+        .parts
+        .shown()
+        .is_some_and(|leaving| leaving.returns.is_some());
     app.columns.clear_location_hold();
     tabs::release_any_pressed_location_hold(app, tx);
     publish(app);
     app.browser.leave_visual();
+    let returning_mirrors = view.returns.map(|mirrors| mirrors(app));
+    if leaving_columns && returning_mirrors.is_none() {
+        app.browser.leave_columns();
+    }
     // Heard by the view that leaves: the view that comes reads what it left.
-    let child = view
-        .returns
-        .and_then(|_| app.browser.follow_selection_on_return());
+    let child =
+        returning_mirrors.and_then(|mirrors| app.browser.follow_selection_on_return(mirrors));
     app.window.here.parts = parts;
     app.window.here.shown.follow(parts);
     app.window.shown.follow(parts);
@@ -999,8 +1008,7 @@ pub(crate) fn show_view(app: &mut App, mode: &str, tx: &mut Tx) -> bool {
     app.window.here.restore.set_replaying(true);
     rebuild(app, view, tx);
     app.window.here.restore.set_replaying(false);
-    let opens = view.returns.is_some_and(|mirrors| mirrors(app));
-    if let Some((depth, location)) = child.filter(|_| opens) {
+    if let Some((depth, location)) = child {
         app.browser.show_child(depth, location);
     }
     settle(app, tx);

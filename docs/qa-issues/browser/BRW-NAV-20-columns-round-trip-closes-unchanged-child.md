@@ -1,7 +1,7 @@
 ---
 id: BRW-NAV-20
 title: "Round-tripping through List with Mirror columns selection off closes an open child column even when selection did not change"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -57,3 +57,7 @@ With **Mirror columns selection** disabled (`mirror_columns_selection = false`),
 
 1. Track whether selection changed after leaving Columns (or record the pre-switch selection snapshot when switching away from Columns) and skip `follow_selection_on_return` truncation when returning unchanged with `mirror_columns_selection == false`.
 2. Add a unit test in `crates/strata-fs/src/app/browser/tests/navigation/returning_columns.rs` verifying that Columns → List → Columns with unchanged selection preserves an open child column differing from the selected folder.
+
+## Resolution
+
+Recorded a `ColumnsDeparture` snapshot (`depth`, `parent_location`, `open_child`, `selection_revision`, and `navigation_generation`) on `Browser::leave_columns()` whenever switching away from Columns view (`shell::show_view`). On return to Columns (`Browser::follow_selection_on_return(mirrors)`), when `columns_mirror_selection` is disabled, an open child column is preserved if neither selection nor navigation changed while away and the open child is still listed as a visible directory (rebasing the snapshot across external renames). Selection/navigation changes, missing/replaced child folders, or returning with mirroring enabled continue to truncate/reopen as before. Added unit coverage in `crates/strata-fs/src/app/browser/tests/navigation/returning_columns.rs` and an end-to-end view-switching test in `crates/strata-app/src/appearance/tests.rs`.

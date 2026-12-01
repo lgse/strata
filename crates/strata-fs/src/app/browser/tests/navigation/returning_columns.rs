@@ -110,7 +110,7 @@ fn returning_columns_reopen_only_the_child_the_selection_holds() {
         }
         let history = browser.back_locations().len();
 
-        let reopened = browser.follow_selection_on_return();
+        let reopened = browser.follow_selection_on_return(true);
 
         assert_eq!(
             reopened,
@@ -141,7 +141,7 @@ fn returning_columns_leave_a_validating_navigation_alone() {
     browser.navigate_location(share.clone(), true);
     assert!(browser.pending_navigation_generation().is_some());
 
-    assert_eq!(browser.follow_selection_on_return(), None);
+    assert_eq!(browser.follow_selection_on_return(true), None);
 
     assert_eq!(
         open_children(&browser),
@@ -172,7 +172,7 @@ fn returning_columns_wait_for_a_reloading_column_to_restore_its_selection() {
     };
     assert!(loading());
 
-    assert_eq!(browser.follow_selection_on_return(), None);
+    assert_eq!(browser.follow_selection_on_return(true), None);
 
     tree.release();
     pump_until(|| !loading());
@@ -193,4 +193,176 @@ fn returning_columns_wait_for_a_reloading_column_to_restore_its_selection() {
             .collect::<Vec<_>>(),
         "the selected child stays open through the reload"
     );
+}
+
+fn open_path() -> Vec<Location> {
+    OPEN_PATH
+        .iter()
+        .map(|path| Location::local(*path))
+        .collect()
+}
+
+fn wait_loaded(browser: &Browser, depth: usize) {
+    pump_until(|| {
+        browser
+            .column_snapshot(depth)
+            .is_some_and(|snapshot| !snapshot.loading)
+    });
+}
+
+#[test]
+fn unmirrored_unchanged_round_trip_preserves_an_open_child_column() {
+    for (case, selected) in [
+        ("other folder selected", LeftSelection::Names(&["art"])),
+        ("load cursor on another folder", LeftSelection::LoadCursor),
+        ("empty selection", LeftSelection::Cleared),
+        (
+            "multiple without the open child",
+            LeftSelection::Names(&["art", "pics"]),
+        ),
+    ] {
+        let (browser, _) = columns_with_open_child();
+        match selected {
+            LeftSelection::LoadCursor => assert!(browser.selection_is_load_cursor(), "{case}"),
+            LeftSelection::Cleared => assert!(browser.clear_active_selection(), "{case}"),
+            LeftSelection::Names(names) => {
+                let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+                assert!(browser.select_entries_by_name_at(0, &names), "{case}");
+            }
+        }
+        let history = browser.back_locations().len();
+
+        // Leaving Columns once covers Columns -> List -> Columns and Columns -> List -> Icons -> Columns.
+        browser.leave_columns();
+        let reopened = browser.follow_selection_on_return(false);
+
+        assert_eq!(reopened, None, "{case}");
+        assert_eq!(open_children(&browser), open_path(), "{case}");
+        assert_eq!(browser.active_depth(), Some(0), "{case}");
+        assert_eq!(browser.back_locations().len(), history, "{case}");
+    }
+}
+
+#[test]
+fn unmirrored_return_truncates_when_selection_or_location_changed_while_away() {
+    enum AwayChange {
+        DifferentFolder,
+        Cleared,
+        ChangedAndBack,
+        NavigatedAway,
+    }
+    for (case, change) in [
+        ("changed to another folder", AwayChange::DifferentFolder),
+        ("cleared selection", AwayChange::Cleared),
+        ("changed and restored selection", AwayChange::ChangedAndBack),
+        ("navigated away", AwayChange::NavigatedAway),
+    ] {
+        let (browser, _) = columns_with_open_child();
+        assert!(browser.select_entries_by_name_at(0, &["art".to_owned()]));
+        browser.leave_columns();
+
+        match change {
+            AwayChange::DifferentFolder => {
+                assert!(browser.select_entries_by_name_at(0, &["pics".to_owned()]));
+            }
+            AwayChange::Cleared => {
+                assert!(browser.clear_active_selection());
+            }
+            AwayChange::ChangedAndBack => {
+                assert!(browser.select_entries_by_name_at(0, &["pics".to_owned()]));
+                assert!(browser.select_entries_by_name_at(0, &["art".to_owned()]));
+            }
+            AwayChange::NavigatedAway => {
+                browser.navigate(Location::local("/fx/pics"));
+                wait_loaded(&browser, 0);
+            }
+        }
+
+        let reopened = browser.follow_selection_on_return(false);
+
+        assert_eq!(reopened, None, "{case}");
+        assert_eq!(open_children(&browser), Vec::<Location>::new(), "{case}");
+    }
+}
+
+#[test]
+fn unmirrored_return_truncates_when_the_open_child_left_the_listing() {
+    for (case, replace_with_file) in [
+        ("deleted from listing", false),
+        ("replaced by a file", true),
+    ] {
+        let (browser, tree) = columns_with_open_child();
+        assert!(browser.select_entries_by_name_at(0, &["art".to_owned()]));
+        browser.leave_columns();
+
+        if replace_with_file {
+            let mut entries = tree
+                .listings
+                .borrow()
+                .get(&Location::local("/fx"))
+                .cloned()
+                .unwrap_or_default();
+            if let Some(docs) = entries
+                .iter_mut()
+                .find(|entry| entry.location == Location::local("/fx/docs"))
+            {
+                docs.kind = EntryKind::File;
+            }
+            tree.listings
+                .borrow_mut()
+                .insert(Location::local("/fx"), entries);
+        } else {
+            tree.list("/fx", &["art", "pics"]);
+        }
+        browser.reload_active();
+        wait_loaded(&browser, 0);
+
+        let reopened = browser.follow_selection_on_return(false);
+
+        assert_eq!(reopened, None, "{case}");
+        assert_eq!(open_children(&browser), Vec::<Location>::new(), "{case}");
+        assert_eq!(browser.active_depth(), Some(0), "{case}");
+    }
+}
+
+#[test]
+fn unmirrored_return_preserves_a_relocated_open_child_column() {
+    let (browser, tree) = columns_with_open_child();
+    assert!(browser.select_entries_by_name_at(0, &["art".to_owned()]));
+    browser.leave_columns();
+
+    tree.list("/fx", &["art", "notes", "pics"]);
+    tree.list("/fx/notes", &["inner"]);
+    let moved = FileEntry {
+        kind: EntryKind::Directory,
+        ..super::location_input::listing_file(Location::local("/fx/notes"), "notes", false)
+    };
+    browser.publish_rename(&Location::local("/fx/docs"), moved);
+    wait_loaded(&browser, 1);
+    wait_loaded(&browser, 2);
+
+    let reopened = browser.follow_selection_on_return(false);
+
+    assert_eq!(reopened, None);
+    assert_eq!(
+        open_children(&browser),
+        vec![
+            Location::local("/fx/notes"),
+            Location::local("/fx/notes/inner"),
+        ]
+    );
+    assert_eq!(browser.active_depth(), Some(0));
+}
+
+#[test]
+fn mirrored_return_still_follows_selection_after_leaving_columns_unchanged() {
+    let (browser, _) = columns_with_open_child();
+    assert!(browser.select_entries_by_name_at(0, &["art".to_owned()]));
+    browser.leave_columns();
+
+    let reopened = browser.follow_selection_on_return(true);
+
+    assert_eq!(reopened, Some((0, Location::local("/fx/art"))));
+    assert_eq!(open_children(&browser), Vec::<Location>::new());
+    assert_eq!(browser.active_depth(), Some(0));
 }

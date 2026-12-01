@@ -13,6 +13,13 @@ impl ColumnState {
         self.preferences.show_hidden || !entry.is_hidden
     }
 
+    pub(crate) fn lists_directory(&self, location: &crate::model::Location) -> bool {
+        self.truncated
+            || self.entries.iter().any(|entry| {
+                entry.location == *location && entry.is_directory() && self.shows(entry)
+            })
+    }
+
     pub(super) fn first_visible(&self) -> Option<usize> {
         self.entries.iter().position(|entry| self.shows(entry))
     }
@@ -134,6 +141,7 @@ impl NavigationState {
         adopt_selected_positions(column, selected_positions.clone(), true);
         column.selected = Some(focused);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, focused, selected_positions))
     }
 
@@ -169,6 +177,7 @@ impl NavigationState {
         adopt_selected_positions(column, positions.clone(), true);
         column.selected = Some(focused);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some(positions)
     }
 
@@ -188,6 +197,7 @@ impl NavigationState {
         let position = column.stepped_cursor(direction)?;
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, position))
     }
 
@@ -202,6 +212,7 @@ impl NavigationState {
         self.visual = None;
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, position))
     }
 
@@ -213,8 +224,12 @@ impl NavigationState {
     ) -> Option<(usize, usize, bool)> {
         let (depth, _, position) = self.page_target(direction, page, order)?;
         let column = self.columns.get_mut(depth)?;
+        let moved = column.selected != Some(position) || self.active_column != Some(depth);
         let cleared = place_cursor(column, position);
         self.active_column = Some(depth);
+        if moved || cleared {
+            self.bump_selection_revision();
+        }
         Some((depth, position, cleared))
     }
 
@@ -299,7 +314,10 @@ impl NavigationState {
         {
             self.visual = None;
         }
-        self.active_column = Some(depth);
+        if self.active_column != Some(depth) {
+            self.active_column = Some(depth);
+            self.bump_selection_revision();
+        }
     }
 
     pub fn focus_parent(&mut self) -> Option<(usize, Option<usize>)> {
@@ -368,6 +386,7 @@ impl NavigationState {
         self.columns.truncate(depth);
         let parent_depth = depth - 1;
         self.active_column = Some(parent_depth);
+        self.bump_selection_revision();
         Some((parent_depth, self.columns[parent_depth].selected))
     }
 }
