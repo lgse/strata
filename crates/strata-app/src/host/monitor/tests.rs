@@ -133,12 +133,12 @@ fn placement_monitor_dimensions_uses_logical_work_area_and_rejects_invalid_scale
 }
 
 #[test]
-fn floating_monitor_prefers_parent_placement_lazily_and_falls_back_to_displays() {
+fn floating_monitor_prefers_parent_placement_and_display_lazily_and_falls_back_to_displays() {
     let secondary_small_placement = placement(Some((800, 600)), Some((800, 600)), 1.0);
     let queried_displays = Cell::new(false);
 
     // Valid placement resolves the parent window's exact monitor without re-querying displays.
-    let monitor = resolve_floating_monitor(Some(&secondary_small_placement), || {
+    let monitor = resolve_floating_monitor(Some(&secondary_small_placement), None, || {
         queried_displays.set(true);
         vec![display((3840, 2160), 1.5, true)]
     });
@@ -149,15 +149,31 @@ fn floating_monitor_prefers_parent_placement_lazily_and_falls_back_to_displays()
         (640, 468)
     );
 
-    // Wayland single monitor (no placement, non-primary display) expands up to 1000x680 on 1440p.
-    let monitor = resolve_floating_monitor(None, || vec![display((2560, 1440), 1.0, false)]);
+    // Multi-monitor Wayland: placement is None, so WindowHandle::display() resolves the parent's
+    // exact output without falling back to ambiguous displays().
+    let parent_display = display((3840, 2160), 1.5, false);
+    let queried_displays = Cell::new(false);
+    let monitor = resolve_floating_monitor(None, Some(&parent_display), || {
+        queried_displays.set(true);
+        vec![
+            display((800, 600), 1.0, false),
+            display((3840, 2160), 1.5, false),
+        ]
+    });
+    assert_eq!(monitor, Some((2560, 1440)));
+    assert!(!queried_displays.get());
+    assert_eq!(chooser_initial_dimensions(monitor, None), (1000, 680));
+
+    // Wayland single monitor (no placement, no handle display) expands up to 1000x680 on 1440p.
+    let monitor = resolve_floating_monitor(None, None, || vec![display((2560, 1440), 1.0, false)]);
     assert_eq!(monitor, Some((2560, 1440)));
     assert_eq!(chooser_initial_dimensions(monitor, None), (1000, 680));
 
-    // Degenerate placement falls back cleanly to displays.
+    // Degenerate placement and degenerate handle display fall back cleanly to displays().
     let broken_placement = placement(Some((1920, 1080)), None, f64::NAN);
+    let broken_display = display((1920, 1080), 0.0, false);
     assert_eq!(
-        resolve_floating_monitor(Some(&broken_placement), || {
+        resolve_floating_monitor(Some(&broken_placement), Some(&broken_display), || {
             vec![display((800, 600), 1.0, false)]
         }),
         Some((800, 600))

@@ -705,4 +705,107 @@ fn exiting_edit_mode_and_navigating_restore_end_pinning() {
     assert_current_visible(&rt, "narrowed after navigation");
 }
 
+#[test]
+fn ancestor_menu_dismisses_on_outside_wheel_and_reposts_secondary_click() {
+    struct MenuOverlayHost {
+        look: strata_kit::look::Look,
+        trail: Trail,
+        state: LocationBarState,
+        secondary_hits: u32,
+    }
+    fn view(h: &MenuOverlayHost, cx: &mut rune::Cx<MenuOverlayHost>) -> rune::El {
+        let mut layer = Vec::new();
+        let bar = LocationBar::new(
+            "loc",
+            &h.look,
+            &h.trail,
+            &h.state,
+            |h: &mut MenuOverlayHost| &mut h.state,
+            |_: &mut MenuOverlayHost, _, _| {},
+        )
+        .build(cx, &mut layer);
+        let mut list = rune::col().key("list-content").w_full();
+        for i in 0..30 {
+            list = list.child(rune::el().key(format!("row-{i}")).w_full().h(28.0));
+        }
+        let scroller = rune::col()
+            .key("below-scroll")
+            .w_full()
+            .h(140.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_secondary_press(|h: &mut MenuOverlayHost, _, _| h.secondary_hits += 1)
+            .child(list);
+        rune_kit::root(
+            rune::col().w_full().h_full().child(bar).child(scroller),
+            layer,
+        )
+    }
+
+    let mut look = strata_kit::look::Look::default();
+    look.animations = false;
+    let mut rt = rune::Runtime::new(
+        MenuOverlayHost {
+            look,
+            trail: deep_trail(3),
+            state: LocationBarState::new(),
+            secondary_hits: 0,
+        },
+        view,
+        (480.0, 220.0),
+        rune::Env::default(),
+    );
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    let row0_y = |rt: &rune::Runtime<MenuOverlayHost>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("row-0"))
+            .expect("row-0")
+            .rect[1]
+    };
+    let before_y = row0_y(&rt);
+
+    // Open the ancestor menu and wheel outside over the scroller beneath it.
+    rt.update(|h, _| h.state.open_menu(10.0, 10.0));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.state.menu().is_some());
+
+    let scroller = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("below-scroll"))
+        .expect("scroller");
+    let (sx, sy) = (scroller.rect[0] + 400.0, scroller.rect[1] + 100.0);
+    rt.wheel_xy(sx, sy, 0.0, -120.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.state.menu().is_none(),
+        "outside wheel must dismiss ancestor menu"
+    );
+    let after_y = row0_y(&rt);
+    assert!(
+        after_y < before_y,
+        "outside wheel must forward to scroller beneath ancestor menu: before={before_y} after={after_y}"
+    );
+
+    // Reopen and secondary-click outside: dismisses menu and reposts secondary press in one click.
+    rt.update(|h, _| h.state.open_menu(10.0, 10.0));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.state.menu().is_some());
+    rt.secondary_down(sx, sy);
+    rt.frame(1.0 / 60.0);
+    rt.secondary_up(sx, sy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.state.menu().is_none());
+    assert_eq!(
+        rt.state.secondary_hits, 1,
+        "outside secondary click must repost through ancestor menu"
+    );
+}
+
 mod perf;

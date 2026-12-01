@@ -477,6 +477,7 @@ impl<S: 'static> DialogShell<S> {
             .key(panel_key.clone())
             .role("dialog")
             .label(self.label)
+            .directional_focus()
             .w_full()
             .max_w(self.width)
             // Shrinks to the window's height; the body inside scrolls.

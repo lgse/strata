@@ -1553,3 +1553,78 @@ fn structural_aliases_work_in_chooser_list_dropdown_modal_and_name_field() {
         },
     );
 }
+
+#[test]
+fn open_chooser_filter_select_dismisses_and_scrolls_listing_on_outside_wheel() {
+    let all_filter = PortalFileFilter {
+        label: "All files".into(),
+        rules: vec![FilterRule::Pattern("*".into())],
+    };
+    let txt_filter = PortalFileFilter {
+        label: "Text files".into(),
+        rules: vec![FilterRule::Pattern("*.txt".into())],
+    };
+    run_chooser(
+        "open_chooser_filter_select_dismisses_and_scrolls_listing_on_outside_wheel",
+        "",
+        |dir| {
+            for i in 0..80 {
+                std::fs::write(dir.join(format!("item-{i:03}.txt")), "x").expect("file");
+            }
+            let req = chooser_request(
+                dir.to_path_buf(),
+                ChooserKind::Open {
+                    directory: false,
+                    multiple: false,
+                },
+                vec![all_filter, txt_filter],
+            );
+            (req, None)
+        },
+        |mut host, _chosen, _folder| {
+            click_node_by_key(&mut host, "chooser-filter-trigger");
+            assert!(
+                host.app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open,
+                "filter select modal opened"
+            );
+
+            let listing = host
+                .runtime()
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("list"))
+                .expect("chooser list viewport");
+            let (lx, ly) = (
+                listing.rect[0] + listing.rect[2] * 0.5,
+                listing.rect[1] + 60.0,
+            );
+            assert_eq!(
+                host.app().list.single.pane.collection().scroll_offset(),
+                0.0
+            );
+
+            host.runtime().wheel_xy(lx, ly, 0.0, -180.0);
+            idle(&mut host);
+
+            assert!(
+                !host
+                    .app()
+                    .chooser
+                    .active
+                    .as_ref()
+                    .expect("active")
+                    .filter_open,
+                "outside wheel over listing must dismiss chooser filter select"
+            );
+            assert!(
+                host.app().list.single.pane.collection().scroll_offset() > 0.0,
+                "outside wheel over listing must forward and scroll the chooser file list"
+            );
+        },
+    );
+}

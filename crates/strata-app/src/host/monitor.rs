@@ -3,21 +3,23 @@
 //! Logical monitor work-area resolution for chooser initial window sizing.
 //!
 //! Uses Rune's `WindowHandle::placement()` when available (X11, macOS, Windows),
-//! optional compositor hints (Hyprland focused monitor queried off-thread for
-//! portal requests), and `rune::displays()` (primary display or sole Wayland
-//! output). Multi-monitor Wayland without a primary output or compositor hint
-//! falls back to `None` until Rune exposes `WindowHandle::display()`
-//! (`anomalyco/rune#2854`).
+//! `WindowHandle::display()` for per-window monitor affinity (including
+//! multi-monitor Wayland `wl_output` / `zxdg_output_v1`), optional compositor
+//! hints (Hyprland focused monitor queried off-thread for portal requests), and
+//! `rune::displays()` (primary display or sole Wayland output).
 
 use rune::{Display, WindowPlacement};
 
-/// Resolves the logical monitor work area for a floating chooser from parent placement or displays.
+/// Resolves the logical monitor work area for a floating chooser from parent placement, parent
+/// display, or connected displays.
 pub(super) fn resolve_floating_monitor(
     placement: Option<&WindowPlacement>,
+    display: Option<&Display>,
     displays: impl FnOnce() -> Vec<Display>,
 ) -> Option<(i32, i32)> {
     placement
         .and_then(placement_monitor_dimensions)
+        .or_else(|| display.and_then(display_logical_work_area))
         .or_else(|| select_display_dimensions(&displays()))
 }
 

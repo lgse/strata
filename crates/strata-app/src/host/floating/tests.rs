@@ -168,7 +168,7 @@ fn pending_open(
 }
 
 #[test]
-fn floating_host_sizes_chooser_from_parent_placement_and_display_fallback() {
+fn floating_host_sizes_chooser_from_parent_placement_display_and_fallback() {
     let small_placement = WindowPlacement {
         scale: 1.0,
         work_area: Some(((0, 0), (800, 600))),
@@ -178,6 +178,7 @@ fn floating_host_sizes_chooser_from_parent_placement_and_display_fallback() {
     assert_eq!(
         resolved_chooser_size(
             Some(&small_placement),
+            None,
             || vec![display((2560, 1440), 1.0, true)],
             Some((1600, 1000)),
         ),
@@ -185,14 +186,30 @@ fn floating_host_sizes_chooser_from_parent_placement_and_display_fallback() {
         "floating chooser caps oversized parent against the parent window's X11 monitor work area"
     );
 
+    let wayland_parent_display = display((800, 600), 1.0, false);
     assert_eq!(
-        resolved_chooser_size(None, || vec![display((3840, 2160), 1.5, false)], None),
+        resolved_chooser_size(
+            None,
+            Some(&wayland_parent_display),
+            || vec![
+                display((800, 600), 1.0, false),
+                display((2560, 1440), 1.0, false),
+            ],
+            Some((1600, 1000)),
+        ),
+        (640.0, 468.0),
+        "multi-monitor Wayland floating chooser uses WindowHandle::display() to bound against the parent monitor"
+    );
+
+    assert_eq!(
+        resolved_chooser_size(None, None, || vec![display((3840, 2160), 1.5, false)], None),
         (1000.0, 680.0),
         "single-monitor Wayland floating chooser expands on 2560x1440 logical display"
     );
 
     assert_eq!(
         resolved_chooser_size(
+            None,
             None,
             || vec![
                 display((1920, 1080), 1.0, false),
@@ -201,7 +218,7 @@ fn floating_host_sizes_chooser_from_parent_placement_and_display_fallback() {
             None,
         ),
         (920.0, 580.0),
-        "multi-monitor Wayland without placement or parent hint falls back cleanly to 920x580"
+        "multi-monitor Wayland without placement, handle display, or parent hint falls back cleanly to 920x580"
     );
 }
 

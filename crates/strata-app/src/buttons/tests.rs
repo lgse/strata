@@ -144,3 +144,95 @@ fn return_presses_copy_path_and_a_crumb() {
         assert!(up, "Return on the parent's crumb opened it");
     });
 }
+
+#[test]
+fn window_wide_press_on_return_activates_unannotated_button_and_popover_close() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static BARE_HITS: AtomicUsize = AtomicUsize::new(0);
+    static POPOVER_OPEN: AtomicBool = AtomicBool::new(true);
+
+    fn overlays(app: &App, frame: &mut crate::slots::Frame<'_, App>) -> Option<rune::El> {
+        let kit = &app.look.kit;
+        let bare = rune_kit::Button::new("Bare")
+            .on_press(|_: &mut App| {
+                BARE_HITS.fetch_add(1, Ordering::SeqCst);
+            })
+            .build(kit)
+            .key("cx-bare-btn");
+        let popover = rune_kit::Popover::new("cx-pop")
+            .title("Details")
+            .trigger(rune::el().key("cx-pop-trigger").size(10.0, 10.0))
+            .open(POPOVER_OPEN.load(Ordering::SeqCst))
+            .on_close(|_: &mut App| POPOVER_OPEN.store(false, Ordering::SeqCst))
+            .child(rune::el().size(80.0, 24.0))
+            .build(kit, frame.layer);
+        Some(rune::col().child(bare).child(popover))
+    }
+
+    fn parts() -> Vec<crate::slots::Entry<App>> {
+        struct View;
+        struct Overlay;
+        let entry = |name, kind, place| crate::slots::Entry {
+            name,
+            kind,
+            place,
+            listen: |_| None,
+            publish: |_| {},
+            caught_up: |_| {},
+            customized: |_| {},
+            poll: |_, _, _| false,
+            switched: |_, _| {},
+            tab_hidden: |_, _| {},
+            tab_shown: |_, _| {},
+            commands: &[],
+            keyboard: |_| None,
+        };
+        vec![
+            entry(
+                "v",
+                std::any::TypeId::of::<View>,
+                crate::slots::Place::View(crate::test_support::idle_view(
+                    "v",
+                    |_, _| Some(rune::el().key("v-root").size(40.0, 20.0).focusable(true)),
+                    |_| true,
+                )),
+            ),
+            entry(
+                "o",
+                std::any::TypeId::of::<Overlay>,
+                crate::slots::Place::Overlays(overlays),
+            ),
+        ]
+    }
+
+    crate::test_support::hosted_over(
+        MODULE,
+        "window_wide_press_on_return_activates_unannotated_button_and_popover_close",
+        parts,
+        |mut host| {
+            BARE_HITS.store(0, Ordering::SeqCst);
+            POPOVER_OPEN.store(true, Ordering::SeqCst);
+            idle(&mut host);
+
+            // Bare rune_kit::Button without .press_on_return() activates on Return via Cx::press_on_return().
+            return_on(&mut host, "cx-bare-btn");
+            assert_eq!(BARE_HITS.load(Ordering::SeqCst), 1);
+
+            // Internal rune_kit::Popover close button also activates on Return.
+            assert!(
+                host.runtime().elements().into_iter().any(|e| {
+                    e.role == "button"
+                        && e.path.contains("cx-pop-content")
+                        && e.key.as_deref() == Some("close")
+                }),
+                "popover internal close button must be mounted"
+            );
+            return_on(&mut host, "close");
+            assert!(
+                !POPOVER_OPEN.load(Ordering::SeqCst),
+                "internal Popover close button must activate on Return under Cx::press_on_return()"
+            );
+        },
+    );
+}

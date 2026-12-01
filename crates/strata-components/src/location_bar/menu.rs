@@ -16,6 +16,8 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>, layer: &mut Vec<El>) -> El {
         .trigger(el().size(0.0, 0.0))
         .open(true)
         .at(x, y)
+        .modal_wheel_outside(true)
+        .modal_secondary_repost(true)
         .on_close(move |s: &mut S| access(s).close_menu());
     for (i, crumb) in cx.trail.crumbs.iter().rev().enumerate() {
         let (id, emit) = (crumb.id.clone(), cx.emit.clone());

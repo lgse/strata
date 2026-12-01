@@ -1479,6 +1479,75 @@ fn hovering_open_in_submenu_on_folder_context_menu_opens_and_sibling_hover_close
     );
 }
 
+#[test]
+fn secondary_click_on_another_entry_retargets_open_context_menu() {
+    hosted(
+        "menus::tests",
+        "secondary_click_on_another_entry_retargets_open_context_menu",
+        |mut host| {
+            let folder = fixture();
+            listed(&mut host, folder.path(), 5);
+
+            let right_click_at = |host: &mut Offscreen, (x, y): (f32, f32)| {
+                host.runtime().pointer_move(x, y);
+                host.runtime().secondary_down(x, y);
+                host.turn();
+                host.runtime().secondary_up(x, y);
+                while host.turn() {}
+            };
+
+            let todo_id = id_of(&host, folder.path(), "todo.txt");
+            let docs_id = id_of(&host, folder.path(), "documents");
+            let todo_pt = center_of(
+                &mut host,
+                &strata_components::collection::element::row_key(todo_id),
+            );
+            let docs_pt = center_of(
+                &mut host,
+                &strata_components::collection::element::row_key(docs_id),
+            );
+
+            let selected_names = |host: &Offscreen| -> Vec<String> {
+                let positions = host.app().browser().selected_positions(0);
+                host.app()
+                    .browser()
+                    .with_column_entries(0, |entries| {
+                        positions
+                            .iter()
+                            .filter_map(|&i| entries.get(i))
+                            .map(|e| e.display_name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+
+            // Open the context menu on one file, then right-click a different folder in one click.
+            right_click_at(&mut host, todo_pt);
+            assert!(host.app().menu.state.is_open());
+            assert_eq!(selected_names(&host), ["todo.txt"]);
+            assert!(
+                host.runtime().find("menu-item-open-in").is_none(),
+                "file menu has no Open in… folder submenu"
+            );
+
+            right_click_at(&mut host, docs_pt);
+            assert!(
+                host.app().menu.state.is_open(),
+                "secondary-clicking another entry must dismiss and open its menu in one click"
+            );
+            assert_eq!(
+                selected_names(&host),
+                ["documents"],
+                "retargeted secondary click must update selection to the newly clicked entry"
+            );
+            assert!(
+                host.runtime().find("menu-item-open-in").is_some(),
+                "retargeted folder menu must mount folder actions"
+            );
+        },
+    );
+}
+
 mod gating;
 mod rename_field;
 mod send_to;

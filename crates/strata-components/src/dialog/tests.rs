@@ -2776,3 +2776,133 @@ fn initial_focus_secondary_skips_disabled_secondary_button() {
     );
     assert!(a11y_disabled(&rt, "d-secondary"));
 }
+
+#[test]
+fn directional_focus_moves_vertically_and_horizontally_while_keeping_tab_and_text_arrows() {
+    struct DirCase {
+        name: rune::TextEdit,
+    }
+    fn view(s: &DirCase, _cx: &mut Cx<DirCase>) -> El {
+        let look = Look::fallback(false);
+        let mut layer = Vec::new();
+        let body = col()
+            .w_full()
+            .gap(12.0)
+            .child(
+                rune_kit::TextInput::new(&s.name)
+                    .label("Name")
+                    .on_edit(|s: &mut DirCase| &mut s.name)
+                    .build(&look.kit)
+                    .key("d-name")
+                    .w_full(),
+            )
+            .child(
+                rune::row()
+                    .w_full()
+                    .justify_end()
+                    .gap(12.0)
+                    .child(
+                        rune_kit::Button::new("Left")
+                            .on_press(|_: &mut DirCase| {})
+                            .build(&look.kit)
+                            .key("body-left"),
+                    )
+                    .child(
+                        rune_kit::Button::new("Right")
+                            .on_press(|_: &mut DirCase| {})
+                            .build(&look.kit)
+                            .key("body-right"),
+                    ),
+            );
+        super::StrataDialog::new("d", "Options", |_: &mut DirCase| {})
+            .open(true)
+            .reduced_motion(true)
+            .close_label("Close")
+            .child(body)
+            .secondary("Cancel", |_: &mut DirCase| {})
+            .primary("Apply", |_: &mut DirCase| {})
+            .initial_focus(super::Focus::Primary)
+            .build(&look, &mut layer);
+        rune_kit::root(col(), layer)
+    }
+
+    let mut name = rune::TextEdit::new("hello");
+    name.set_caret(5);
+    let mut rt = Runtime::new(DirCase { name }, view, (600.0, 420.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("d-primary"));
+
+    // Up from footer primary moves geometrically into the body row.
+    rt.key(key(Key::Up));
+    rt.frame(1.0 / 60.0);
+    let above_primary = focused_dialog_key(&rt);
+    assert!(
+        matches!(above_primary.as_deref(), Some("body-left" | "body-right")),
+        "Up from footer should reach body row, got {above_primary:?}"
+    );
+
+    // Horizontal arrows move across body buttons.
+    rt.update(|_, tx| tx.focus("body-right", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("body-left"));
+    rt.key(key(Key::Right));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("body-right"));
+
+    // Up from body row moves to the text input, where arrows stay inside the text field.
+    rt.key(key(Key::Up));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.name.focused,
+        "Up from body row should focus text input; focused={:?}",
+        focused_dialog_key(&rt)
+    );
+    let caret_before = rt.state.name.focus;
+    rt.key(key(Key::Left));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.name.focused);
+    assert!(rt.state.name.focus < caret_before);
+    rt.key(key(Key::Down));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.name.focused,
+        "text input must keep Down arrow instead of jumping focus out"
+    );
+
+    // Tab leaves the text input to the body row, Down returns to the footer, and Tab visits all.
+    rt.key(key(Key::Tab));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused_dialog_key(&rt).as_deref(), Some("body-left"));
+    rt.key(key(Key::Down));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        matches!(
+            focused_dialog_key(&rt).as_deref(),
+            Some("d-secondary" | "d-primary")
+        ),
+        "Down from body row should reach footer, got {:?}",
+        focused_dialog_key(&rt)
+    );
+    let mut visited = Vec::new();
+    let mut visited_name = false;
+    for _ in 0..10 {
+        if rt.state.name.focused {
+            visited_name = true;
+        }
+        if let Some(k) = focused_dialog_key(&rt) {
+            visited.push(k);
+        }
+        rt.key(key(Key::Tab));
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(visited_name, "Tab must still reach the text input");
+    for expected in ["body-left", "body-right", "d-secondary", "d-primary"] {
+        assert!(
+            visited.iter().any(|k| k == expected),
+            "Tab must still reach {expected}; visited={visited:?}"
+        );
+    }
+}
