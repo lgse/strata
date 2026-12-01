@@ -5,12 +5,12 @@ use super::*;
 #[test]
 fn the_planner_follows_strata() {
     let cwd = format!("{HOME}/Projects");
-    let labels = |t: &str| -> Vec<String> {
+    let labels = |t: &str| {
         suggest(t, &cwd)
             .0
             .into_iter()
             .map(|c| c.replacement)
-            .collect()
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         labels("~/D"),
@@ -18,7 +18,6 @@ fn the_planner_follows_strata() {
     );
     assert_eq!(labels("~"), ["~/"]);
     assert_eq!(labels("~/.c"), ["~/.config/"]);
-    // A folder that matches alone lists its children instead.
     assert_eq!(
         labels("~/Documents"),
         [

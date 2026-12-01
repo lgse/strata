@@ -9,7 +9,7 @@ const CONTENT: DensityPresets = DensityPresets {
 };
 
 #[test]
-fn a_density_reads_back_as_it_was_saved() {
+fn density_round_trip_fallback_and_clamping() {
     let mut mode = String::new();
     let mut custom = 11;
     for (px, saved_mode, saved_custom, read) in [
@@ -24,10 +24,6 @@ fn a_density_reads_back_as_it_was_saved() {
         assert_eq!((mode.as_str(), custom), (saved_mode, saved_custom), "{px}");
         assert_eq!(stored_density_px(CONTENT, &mode, custom), read, "{px}");
     }
-}
-
-#[test]
-fn an_unknown_mode_reads_as_compact_and_a_custom_value_is_clamped() {
     assert_eq!(stored_density_px(CONTENT, "roomy", 9), 4);
     assert_eq!(stored_density_px(CONTENT, "custom", 200), 16);
 }

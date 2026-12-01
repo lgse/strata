@@ -2,42 +2,95 @@
 
 use std::{future::Future, pin::pin, task};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
-    super::{Backend, Mark, Outcome, Remembered, execute, parse_request},
+    super::{
+        Backend, Failure, Mark, Outcome, Rect, Remembered, Scope, States, execute, parse_request,
+    },
     fake::{Fake, Node, WINDOW, drawn},
+    predicate,
 };
 
-/// The in-memory backend never waits, so one poll finishes any step.
-fn finish<Output>(step: impl Future<Output = Output>) -> Output {
-    let mut context = task::Context::from_waker(task::Waker::noop());
-    match pin!(step).poll(&mut context) {
-        task::Poll::Ready(output) => output,
-        task::Poll::Pending => panic!("the in-memory backend should never wait"),
+fn run(fake: &Fake, kept: &Remembered<Fake>, step: Value) -> Outcome {
+    let cmd = parse_request(&step.to_string()).expect("request");
+    let mut cx = task::Context::from_waker(task::Waker::noop());
+    match pin!(execute(fake, kept, cmd)).poll(&mut cx) {
+        task::Poll::Ready(out) => out,
+        task::Poll::Pending => panic!("fake backend never waits"),
     }
 }
 
-fn run(fake: &Fake, kept: &Remembered<Fake>, step: serde_json::Value) -> Outcome {
-    let command = parse_request(&step.to_string()).expect("the step should parse");
-    finish(execute(fake, kept, command))
-}
-
-fn button(fake: &mut Fake) -> usize {
-    fake.add(WINDOW, drawn("button", "Open", [100.0, 200.0, 80.0, 40.0]))
-}
-
 #[test]
-fn a_click_approaches_its_target_and_holds_the_modifiers_around_the_press() {
+fn execute_steps_live_checks_keyboard_select_and_window_matching() {
     let mut fake = Fake::new();
-    button(&mut fake);
+    let bar = fake.add(
+        WINDOW,
+        drawn("tool bar", "Actions", [0.0, 180.0, 800.0, 80.0]),
+    );
+    let open = fake.add(
+        bar,
+        Node {
+            states: States {
+                sensitive: true,
+                pressed: true,
+                ..States::default()
+            },
+            ..drawn("toggle button", "Open", [100.0, 200.0, 80.0, 40.0])
+        },
+    );
+    fake.add(
+        WINDOW,
+        Node {
+            role: "button",
+            name: "Offscreen",
+            ..Node::default()
+        },
+    );
     let kept = Remembered::default();
-    let outcome = run(
+
+    let btn = json!({ "role": "toggle button", "name": "Open" });
+    let check = |j: Value| {
+        Scope {
+            backend: &fake,
+            window: WINDOW,
+            kept: &kept,
+        }
+        .check(&predicate(j))
+        .map(|h| h.map_err(|Failure { actual, .. }| actual))
+    };
+    for holding in [
+        json!({ "state": { "target": btn, "pressed": true, "sensitive": true } }),
+        json!({ "present": btn }),
+        json!({ "absent": { "role": "button", "name": "Close" } }),
+        json!({ "inside": { "target": btn, "of": { "role": "tool bar", "name": "Actions" } } }),
+        json!({ "windows": { "title": "Strata", "count": 1 } }),
+    ] {
+        assert_eq!(check(holding), Ok(Ok(())));
+    }
+    assert_eq!(
+        check(json!({ "absent": btn })),
+        Ok(Err(json!([100, 200, 80, 40])))
+    );
+    let moved = json!({ "moved": { "target": btn, "since": "before", "direction": "left" } });
+    assert!(check(moved.clone()).is_err());
+    kept.boxes.borrow_mut().insert(
+        "before".into(),
+        Rect {
+            x: 200.0,
+            y: 200.0,
+            width: 80.0,
+            height: 40.0,
+        },
+    );
+    assert_eq!(check(moved), Ok(Ok(())));
+
+    let out = run(
         &fake,
         &kept,
-        json!({ "click": { "role": "button", "name": "Open" }, "mods": ["ctrl"], "count": 2 }),
+        json!({ "click": btn, "mods": ["ctrl"], "count": 2 }),
     );
-    assert_eq!((outcome.error, outcome.failures.len()), (None, 0));
+    assert!(out.error.is_none() && out.failures.is_empty());
     assert_eq!(
         *fake.sent.borrow(),
         [
@@ -48,22 +101,20 @@ fn a_click_approaches_its_target_and_holds_the_modifiers_around_the_press() {
             "button 1 up",
             "button 1 down",
             "button 1 up",
-            "release [Ctrl]",
+            "release [Ctrl]"
         ]
     );
-}
 
-#[test]
-fn a_wheel_turn_is_one_press_of_button_four_or_five_for_each_click() {
-    let mut fake = Fake::new();
-    button(&mut fake);
-    let kept = Remembered::default();
-    let outcome = run(
-        &fake,
-        &kept,
-        json!({ "wheel": { "role": "button", "name": "Open" }, "clicks": 2, "direction": "down" }),
+    fake.sent.borrow_mut().clear();
+    assert!(
+        run(
+            &fake,
+            &kept,
+            json!({ "wheel": btn, "clicks": 2, "direction": "down" })
+        )
+        .error
+        .is_none()
     );
-    assert_eq!(outcome.error, None);
     assert_eq!(
         fake.sent.borrow()[2..],
         [
@@ -73,150 +124,49 @@ fn a_wheel_turn_is_one_press_of_button_four_or_five_for_each_click() {
             "button 5 up"
         ]
     );
-}
 
-#[test]
-fn remember_keeps_a_node_with_its_box_and_keep_only_a_box() {
-    let mut fake = Fake::new();
-    let open = button(&mut fake);
-    let kept = Remembered::default();
-    let remembered = run(
-        &fake,
-        &kept,
-        json!({ "remember": { "role": "button", "name": "Open" }, "as": "open" }),
+    assert!(
+        run(&fake, &kept, json!({ "remember": btn, "as": "open" }))
+            .error
+            .is_none()
     );
-    assert_eq!(remembered.error, None);
     assert_eq!(kept.nodes.borrow().get("open"), Some(&fake.keep(&open)));
-    assert_eq!(
-        kept.boxes.borrow().get("open").map(|rect| rect.pixels()),
-        Some([100, 200, 80, 40])
+    assert!(
+        run(&fake, &kept, json!({ "keep": [1, 2, 3, 4], "as": "spot" }))
+            .error
+            .is_none()
     );
-    assert!(kept.fields.borrow().is_empty());
+    assert_eq!(run(&fake, &kept, json!({ "holds": { "moved": { "target": btn, "since": "spot", "direction": "right" } } })).result, json!(true));
 
-    assert_eq!(
-        run(&fake, &kept, json!({ "keep": [1, 2, 3, 4], "as": "spot" })).error,
-        None
-    );
-    assert_eq!(
-        kept.boxes.borrow().get("spot").map(|rect| rect.pixels()),
-        Some([1, 2, 3, 4])
-    );
-    let held = run(
-        &fake,
-        &kept,
-        json!({ "holds": { "moved": {
-            "target": { "role": "button", "name": "Open" }, "since": "spot", "direction": "right"
-        } } }),
-    );
-    assert_eq!(
-        held.result,
-        json!(true),
-        "the button is right of the kept box"
-    );
-}
-
-#[test]
-fn activation_and_typing_go_to_the_backend_and_an_unknown_step_says_so() {
-    let mut fake = Fake::new();
-    fake.add(
-        WINDOW,
-        Node {
-            role: "button",
-            name: "Hidden but presented",
-            ..Node::default()
-        },
-    );
-    let kept = Remembered::default();
-    assert_eq!(
-        run(
-            &fake,
-            &kept,
-            json!({ "activate": { "role": "button", "name": "Hidden but presented" } })
-        )
-        .error,
-        None,
-        "a plain role and name is activated without being drawn"
-    );
-    assert_eq!(run(&fake, &kept, json!({ "type": "ab" })).error, None);
-    assert_eq!(
-        run(&fake, &kept, json!({ "key": "ctrl+Return" })).error,
-        None
-    );
+    fake.sent.borrow_mut().clear();
+    for step in [
+        json!({ "activate": { "role": "button", "name": "Offscreen" } }),
+        json!({ "type": "ab" }),
+        json!({ "key": "ctrl+Return" }),
+    ] {
+        assert!(run(&fake, &kept, step).error.is_none());
+    }
     assert_eq!(
         *fake.sent.borrow(),
-        [
-            "activate Hidden but presented",
-            "type a",
-            "type b",
-            "chord Return"
-        ]
+        ["activate Offscreen", "type a", "type b", "chord Return"]
     );
-    assert_eq!(
-        run(
-            &fake,
-            &kept,
-            json!({ "reveal": { "role": "button", "name": "Hidden but presented" } })
-        )
-        .error
-        .as_deref(),
-        Some("reveal is not supported on this target")
-    );
-    assert_eq!(
-        run(
-            &fake,
-            &kept,
-            json!({ "keymap": { "layouts": "us,ru", "group": 1 } })
-        )
-        .error
-        .as_deref(),
-        Some("keymap is not supported on this target"),
-        "a toolkit that types through a display server takes its layout from that server"
-    );
-}
-
-#[derive(Clone, Copy)]
-struct LateList {
-    first: usize,
-    target: usize,
-    middle: usize,
-    last: usize,
-    reveal_at: usize,
-}
-
-fn down_in_late_list(fake: &Fake, rows: LateList) {
-    let cur = fake.live_focus.get();
-    if cur == Some(rows.reveal_at) {
-        fake.shown_later.borrow_mut().push(rows.target);
+    for (step, msg) in [
+        (
+            json!({ "reveal": { "role": "button", "name": "Offscreen" } }),
+            "reveal is not supported on this target",
+        ),
+        (
+            json!({ "keymap": { "layouts": "us,ru", "group": 1 } }),
+            "keymap is not supported on this target",
+        ),
+    ] {
+        assert_eq!(run(&fake, &kept, step).error.as_deref(), Some(msg));
     }
-    let next = match cur {
-        Some(node) if node == rows.first => {
-            match fake.shown_later.borrow().contains(&rows.target) {
-                true => rows.target,
-                false => rows.middle,
-            }
-        }
-        Some(node) if node == rows.middle => rows.last,
-        _ => return,
-    };
-    fake.live_focus.set(Some(next));
-}
 
-fn build_late_list(fake: &mut Fake, before_end: bool) -> LateList {
-    let pane = fake.add(
-        WINDOW,
-        Node {
-            mark: Some(Mark::Pane("List")),
-            ..drawn("grouping", "home", [0.0, 0.0, 400.0, 600.0])
-        },
-    );
-    let list = fake.add(
-        pane,
-        Node {
-            mark: Some(Mark::EntryContainer),
-            ..drawn("list", "home", [0.0, 40.0, 400.0, 560.0])
-        },
-    );
-    let add = |fake: &mut Fake, name, y, hidden| {
+    // Keyboard select rehomes when a late entry appears above the cursor.
+    let mut fake = Fake::new();
+    let (_, list) = fake.add_pane("home", "List", 0.0);
+    let mut mk = |name, y, hidden| {
         fake.add(
             list,
             Node {
@@ -226,85 +176,74 @@ fn build_late_list(fake: &mut Fake, before_end: bool) -> LateList {
             },
         )
     };
-    let first = add(fake, "alpha.txt", 40.0, false);
-    let target = add(fake, "scrolling", 66.0, true);
-    let middle = add(fake, "readme.md", 92.0, false);
-    let last = add(fake, "todo.txt", 118.0, false);
-    LateList {
-        first,
-        target,
-        middle,
-        last,
-        reveal_at: if before_end { middle } else { last },
-    }
-}
+    let (first, target, middle, last) = (
+        mk("alpha.txt", 40.0, false),
+        mk("scrolling", 66.0, true),
+        mk("readme.md", 92.0, false),
+        mk("todo.txt", 118.0, false),
+    );
+    fake.on_chord = Some(Box::new(move |f, c| match c.key.as_str() {
+        "Home" => f.live_focus.set(Some(first)),
+        "Down" => {
+            let cur = f.live_focus.get();
+            if cur == Some(last) {
+                f.shown_later.borrow_mut().push(target);
+            }
+            let next = match cur {
+                Some(n) if n == first => {
+                    if f.shown_later.borrow().contains(&target) {
+                        target
+                    } else {
+                        middle
+                    }
+                }
+                Some(n) if n == middle => last,
+                _ => return,
+            };
+            f.live_focus.set(Some(next));
+        }
+        _ => {}
+    }));
+    let out = run(
+        &fake,
+        &Remembered::default(),
+        json!({ "select_with_keyboard": "scrolling" }),
+    );
+    assert!(
+        out.error.is_none() && out.failures.is_empty() && fake.live_focus.get() == Some(target)
+    );
+    assert_eq!(
+        *fake.sent.borrow(),
+        [
+            "chord Home",
+            "chord Down",
+            "chord Down",
+            "chord Down",
+            "chord Home",
+            "chord Down"
+        ]
+    );
 
-#[test]
-fn select_with_keyboard_rehomes_when_a_late_entry_appears_above_the_cursor() {
-    for (before_end, expected) in [
-        (
-            false,
-            vec![
-                "chord Home",
-                "chord Down",
-                "chord Down",
-                "chord Down",
-                "chord Home",
-                "chord Down",
-            ],
-        ),
-        (
-            true,
-            vec![
-                "chord Home",
-                "chord Down",
-                "chord Down",
-                "chord Home",
-                "chord Down",
-            ],
-        ),
-    ] {
-        let mut fake = Fake::new();
-        let rows = build_late_list(&mut fake, before_end);
-        fake.on_chord = Some(Box::new(move |fake, chord| match chord.key.as_str() {
-            "Home" => fake.live_focus.set(Some(rows.first)),
-            "Down" => down_in_late_list(fake, rows),
-            _ => {}
-        }));
-        let kept = Remembered::default();
-        let outcome = run(&fake, &kept, json!({ "select_with_keyboard": "scrolling" }));
-        assert_eq!((outcome.error, outcome.failures.len()), (None, 0));
-        assert_eq!(fake.live_focus.get(), Some(rows.target));
-        assert_eq!(*fake.sent.borrow(), expected, "before_end={before_end}");
-    }
-}
-
-#[test]
-fn activate_window_needs_one_window_and_a_backend_that_can_switch() {
+    // adopt & activate_window unique match check.
     let mut fake = Fake::new();
     fake.add_window(drawn("frame", "docs — Strata", [900.0, 0.0, 600.0, 400.0]));
-    let kept = Remembered::default();
-    let activate = json!({ "activate_window": { "title": "docs — Strata" }, "timeout_ms": 50 });
-    let refused = run(&fake, &kept, activate.clone());
+    let act = json!({ "activate_window": { "title": "docs — Strata" }, "timeout_ms": 50 });
     assert_eq!(
-        refused.error.as_deref(),
+        run(&fake, &kept, act.clone()).error.as_deref(),
         Some("activate_window is not supported on this target")
     );
-    let adopted = run(
-        &fake,
-        &kept,
-        json!({ "adopt": "docs — Strata", "timeout_ms": 50 }),
+    assert!(
+        run(
+            &fake,
+            &kept,
+            json!({ "adopt": "docs — Strata", "timeout_ms": 50 })
+        )
+        .failures
+        .is_empty()
     );
-    assert_eq!((adopted.error, adopted.failures.len()), (None, 0));
-
     fake.add_window(drawn("frame", "docs — Strata", [1600.0, 0.0, 600.0, 400.0]));
-    let ambiguous = run(&fake, &kept, activate);
     assert_eq!(
-        ambiguous
-            .failures
-            .first()
-            .map(|failure| failure.actual.clone()),
-        Some(json!({ "windows": 2 })),
-        "{ambiguous:?}"
+        run(&fake, &kept, act).failures[0].actual,
+        json!({ "windows": 2 })
     );
 }

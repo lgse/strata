@@ -13,26 +13,16 @@ use crate::{
     settings::{KeymapOverrides, resolve_keymap},
 };
 
-fn with_xkb(test: &str, run: impl FnOnce()) {
-    crate::test_support::in_own_process(&format!("settings::keymap_edits::tests::{test}"), || {
-        assert!(install(&Xkb, conflicts::never_fires));
-        run();
-    });
-}
-
 #[test]
-fn edits_normalize_deduplicate_drop_shipped_and_keep_unknown_ids() {
-    with_xkb(
-        "edits_normalize_deduplicate_drop_shipped_and_keep_unknown_ids",
+fn edits_resolve_conflicts_and_log_through_xkb() {
+    crate::test_support::in_own_process(
+        "settings::keymap_edits::tests::edits_resolve_conflicts_and_log_through_xkb",
         || {
-            let mut overrides: KeymapOverrides = toml::from_str(
-                r#"
-[default]
-future_cmd = ["<Control>q"]
-"#,
-            )
-            .expect("overrides");
-            overrides.set_bindings(
+            assert!(install(&Xkb, conflicts::never_fires));
+
+            let mut ov: KeymapOverrides =
+                toml::from_str("[default]\nfuture_cmd = [\"<Control>q\"]\n").expect("ok");
+            ov.set_bindings(
                 Map::Default,
                 RENAME,
                 vec![
@@ -41,10 +31,10 @@ future_cmd = ["<Control>q"]
                     Binding::plain(Key::F2),
                 ],
             );
-            overrides.set_bindings(Map::Default, REFRESH, Vec::new());
-            overrides.set_bindings(Map::Tenxer, RENAME, vec![Binding::shift(Key::r)]);
+            ov.set_bindings(Map::Default, REFRESH, Vec::new());
+            ov.set_bindings(Map::Tenxer, RENAME, vec![Binding::shift(Key::r)]);
 
-            let resolved = resolve_keymap(&overrides, None);
+            let resolved = resolve_keymap(&ov, None);
             assert_eq!(
                 resolved.bindings(Map::Default, RENAME),
                 [Binding::ctrl(Key::e), Binding::plain(Key::F2)]
@@ -55,65 +45,60 @@ future_cmd = ["<Control>q"]
                 [Binding::shift(Key::r)]
             );
 
-            // Setting the shipped bindings removes the override entry.
-            overrides.set_bindings(Map::Default, RENAME, RENAME.defaults(Map::Default).to_vec());
-            assert!(!overrides.default.contains_key(RENAME.id()));
+            ov.set_bindings(Map::Default, RENAME, RENAME.defaults(Map::Default).to_vec());
+            assert!(!ov.default.contains_key(RENAME.id()));
+            ov.reset_binding(Map::Tenxer, RENAME);
+            assert!(ov.tenxer.is_empty());
+            ov.reset_map(Map::Default);
+            assert!(
+                !ov.default.contains_key(REFRESH.id()) && ov.default.contains_key("future_cmd")
+            );
 
-            overrides.reset_binding(Map::Tenxer, RENAME);
-            assert!(overrides.tenxer.is_empty());
+            let mut cov = KeymapOverrides::default();
+            cov.set_bindings(
+                Map::Default,
+                RENAME,
+                vec![Binding::plain(Key::F2), Binding::ctrl(Key::c)],
+            );
+            let keymap = resolve_keymap(&cov, None);
+            let policy = Policy {
+                type_to_search: true,
+            };
+            assert!(
+                conflicts::check(&keymap, Map::Default, RENAME, Binding::ctrl(Key::c), policy)
+                    .iter()
+                    .any(|f| f.severity == Severity::Error
+                        && f.kind == conflicts::Kind::Duplicate(COPY))
+            );
+            assert!(
+                TERMINAL.defaults(Map::Default) == [Binding::ctrl_alt(Key::t)]
+                    && TERMINAL.defaults(Map::Tenxer).is_empty()
+            );
+            assert!(
+                conflicts::check(
+                    &keymap,
+                    Map::Tenxer,
+                    TERMINAL,
+                    Binding::ctrl_alt(Key::t),
+                    policy
+                )
+                .iter()
+                .any(|f| f.severity == Severity::Error && f.kind == conflicts::Kind::NoPath)
+            );
 
-            overrides.reset_map(Map::Default);
-            assert!(!overrides.default.contains_key(REFRESH.id()));
-            assert!(overrides.default.contains_key("future_cmd"));
+            let logged = strata_test_support::capture_logs(|| {
+                report_keymap_conflicts(&keymap, Path::new("/settings/settings.toml"), policy)
+            });
+            let line = strata_test_support::captured_event(
+                &logged,
+                "keymap entry has a key that never fires there or stops another key working",
+            );
+            assert!(
+                line.contains("/settings/settings.toml")
+                    && line.contains("rename")
+                    && line.contains("<Control>c"),
+                "{line}"
+            );
         },
     );
-}
-
-#[test]
-fn conflict_check_and_log_work_through_xkb_backend() {
-    with_xkb("conflict_check_and_log_work_through_xkb_backend", || {
-        let mut overrides = KeymapOverrides::default();
-        overrides.set_bindings(
-            Map::Default,
-            RENAME,
-            vec![Binding::plain(Key::F2), Binding::ctrl(Key::c)],
-        );
-        let keymap = resolve_keymap(&overrides, None);
-        let policy = Policy {
-            type_to_search: true,
-        };
-        let findings =
-            conflicts::check(&keymap, Map::Default, RENAME, Binding::ctrl(Key::c), policy);
-        assert!(findings.iter().any(|finding| {
-            finding.severity == Severity::Error && finding.kind == conflicts::Kind::Duplicate(COPY)
-        }));
-
-        assert_eq!(TERMINAL.defaults(Map::Default), [Binding::ctrl_alt(Key::t)]);
-        assert_eq!(TERMINAL.defaults(Map::Tenxer), []);
-        let tenxer_terminal = conflicts::check(
-            &keymap,
-            Map::Tenxer,
-            TERMINAL,
-            Binding::ctrl_alt(Key::t),
-            policy,
-        );
-        assert!(tenxer_terminal.iter().any(|finding| {
-            finding.severity == Severity::Error && finding.kind == conflicts::Kind::NoPath
-        }));
-
-        let file = Path::new("/settings/settings.toml");
-        let logged = strata_test_support::capture_logs(|| {
-            report_keymap_conflicts(&keymap, file, policy);
-        });
-        let line = strata_test_support::captured_event(
-            &logged,
-            "keymap entry has a key that never fires there or stops another key working",
-        );
-        assert!(
-            line.contains("/settings/settings.toml")
-                && line.contains("rename")
-                && line.contains("<Control>c"),
-            "{line}"
-        );
-    });
 }

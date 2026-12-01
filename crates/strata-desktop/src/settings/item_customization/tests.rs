@@ -11,63 +11,7 @@ use crate::{
     settings::{Preferences, trashed::TrashedValues},
 };
 
-#[test]
-fn an_icon_is_kept_only_while_an_item_may_wear_it() {
-    let path = Path::new("/home/user/Projects");
-    let mut preferences = Preferences::default();
-    for (icon, kept) in [
-        ("strata-file-code", true),
-        ("emoji:🚀", true),
-        ("emoji:", false),
-        ("folder-from-system-theme", false),
-    ] {
-        preferences.set_item_icon(path, Some(icon));
-        assert_eq!(preferences.item_icon(path).is_some(), kept, "{icon}");
-    }
-    // A name the file holds that no item may wear any more reads as no icon.
-    preferences.custom_icons.insert(
-        path.to_string_lossy().into_owned(),
-        "strata-gone".to_owned(),
-    );
-    assert_eq!(preferences.item_icon(path), None);
-}
-
-#[test]
-fn colours_save_for_every_path_and_clearing_forgets_both() {
-    let paths = [PathBuf::from("/a"), PathBuf::from("/b")];
-    let mut preferences = Preferences::default();
-    let red = FolderColorValue::Preset(FolderColor::Red);
-    preferences.set_item_colors(&paths, Some(&red));
-    preferences.set_item_icon(&paths[0], Some("strata-pin"));
-    assert_eq!(
-        preferences.folder_colors.get("/b").map(String::as_str),
-        Some("red")
-    );
-    assert!(preferences.is_item_customized(&paths[0]));
-
-    preferences.clear_item_customization(&paths[0]);
-    assert!(!preferences.is_item_customized(&paths[0]));
-    assert_eq!(preferences.item_color(&paths[1]), Some(red));
-
-    let custom = FolderColorValue::Custom("#34D399".to_owned());
-    preferences.set_item_colors(&paths[1..], Some(&custom));
-    assert_eq!(
-        preferences.folder_colors.get("/b").map(String::as_str),
-        Some("#34d399")
-    );
-    preferences.set_item_colors(&paths[1..], None);
-    assert_eq!(preferences.item_color(&paths[1]), None);
-}
-
-#[test]
-fn a_saved_emoji_is_bounded_and_safe_to_draw() {
-    assert_eq!(custom_emoji("emoji:👨‍👩‍👧‍👦"), Some("👨‍👩‍👧‍👦"));
-    assert_eq!(custom_emoji("emoji:\n"), None);
-    assert_eq!(custom_emoji(&format!("emoji:{}", "x".repeat(65))), None);
-    assert!(!is_icon_choice("strata-folder"));
-}
-
-fn dir_identity(inode: u64) -> ItemIdentity {
+fn dir_id(inode: u64) -> ItemIdentity {
     ItemIdentity {
         evidence: Evidence {
             device: 1,
@@ -84,151 +28,155 @@ fn dir_identity(inode: u64) -> ItemIdentity {
     }
 }
 
-fn seed(preferences: &mut Preferences, path: &str, color: FolderColor, icon: Option<&str>) {
-    let path = PathBuf::from(path);
-    preferences.set_item_colors(
-        std::slice::from_ref(&path),
+fn seed(prefs: &mut Preferences, path: &str, color: FolderColor, icon: Option<&str>) {
+    let p = PathBuf::from(path);
+    prefs.set_item_colors(
+        std::slice::from_ref(&p),
         Some(&FolderColorValue::Preset(color)),
     );
-    preferences.set_item_icon(&path, icon);
+    prefs.set_item_icon(&p, icon);
 }
 
 #[test]
-fn relocation_rebases_subtrees_clears_stale_targets_preserves_merges_and_forgets_remote() {
-    let mut preferences = Preferences::default();
+fn validation_relocation_merge_remote_forget_and_trash_restore() {
+    let p = Path::new;
+    let mut prefs = Preferences::default();
+    for (icon, kept) in [
+        ("strata-file-code", true),
+        ("emoji:🚀", true),
+        ("emoji:", false),
+        ("folder-from-system-theme", false),
+    ] {
+        prefs.set_item_icon(p("/home/user/Projects"), Some(icon));
+        assert_eq!(
+            prefs.item_icon(p("/home/user/Projects")).is_some(),
+            kept,
+            "{icon}"
+        );
+    }
+    prefs
+        .custom_icons
+        .insert("/home/user/Projects".into(), "strata-gone".into());
+    assert!(
+        prefs.item_icon(p("/home/user/Projects")).is_none() && !is_icon_choice("strata-folder")
+    );
+    assert_eq!(
+        (
+            custom_emoji("emoji:👨‍👩‍👧‍👦"),
+            custom_emoji("emoji:\n"),
+            custom_emoji(&format!("emoji:{}", "x".repeat(65)))
+        ),
+        (Some("👨‍👩‍👧‍👦"), None, None)
+    );
+
+    let paths = [PathBuf::from("/a"), PathBuf::from("/b")];
+    let red = FolderColorValue::Preset(FolderColor::Red);
+    prefs.set_item_colors(&paths, Some(&red));
+    prefs.set_item_icon(&paths[0], Some("strata-pin"));
+    assert!(
+        prefs.folder_colors.get("/b").map(String::as_str) == Some("red")
+            && prefs.is_item_customized(&paths[0])
+    );
+    prefs.clear_item_customization(&paths[0]);
+    assert!(!prefs.is_item_customized(&paths[0]) && prefs.item_color(&paths[1]) == Some(red));
+    prefs.set_item_colors(
+        &paths[1..],
+        Some(&FolderColorValue::Custom("#34D399".into())),
+    );
+    assert_eq!(
+        prefs.folder_colors.get("/b").map(String::as_str),
+        Some("#34d399")
+    );
+    prefs.set_item_colors(&paths[1..], None);
+    assert_eq!(prefs.item_color(&paths[1]), None);
+
+    // Relocation overwrites destination subtree, skips sibling prefix, merges when asked, forgets on remote.
+    let mut prefs = Preferences::default();
     seed(
-        &mut preferences,
+        &mut prefs,
         "/w/docs",
         FolderColor::Red,
         Some("strata-file-code"),
     );
-    seed(&mut preferences, "/w/docs/inner", FolderColor::Blue, None);
-    seed(&mut preferences, "/w/docs2", FolderColor::Green, None);
+    seed(&mut prefs, "/w/docs/inner", FolderColor::Blue, None);
+    seed(&mut prefs, "/w/docs2", FolderColor::Green, None);
     seed(
-        &mut preferences,
+        &mut prefs,
         "/w/dest/docs",
         FolderColor::Yellow,
         Some("strata-pin"),
     );
-    seed(
-        &mut preferences,
-        "/w/dest/docs/old",
-        FolderColor::Orange,
-        None,
+    seed(&mut prefs, "/w/dest/docs/old", FolderColor::Orange, None);
+
+    assert!(prefs.relocate_item_customizations(p("/w/docs"), Some(p("/w/dest/docs")), false));
+    assert!(!prefs.relocate_item_customizations(p("/w/docs"), Some(p("/w/dest/docs")), false));
+    assert!(
+        !prefs.is_item_customized(p("/w/docs")) && !prefs.is_item_customized(p("/w/dest/docs/old"))
+    );
+    assert_eq!(
+        (
+            prefs.item_color(p("/w/dest/docs")),
+            prefs.item_icon(p("/w/dest/docs")),
+            prefs.item_color(p("/w/dest/docs/inner")),
+            prefs.item_color(p("/w/docs2"))
+        ),
+        (
+            Some(FolderColorValue::Preset(FolderColor::Red)),
+            Some("strata-file-code"),
+            Some(FolderColorValue::Preset(FolderColor::Blue)),
+            Some(FolderColorValue::Preset(FolderColor::Green))
+        )
     );
 
-    assert!(preferences.relocate_item_customizations(
-        Path::new("/w/docs"),
-        Some(Path::new("/w/dest/docs")),
-        false,
-    ));
-    assert!(!preferences.relocate_item_customizations(
-        Path::new("/w/docs"),
-        Some(Path::new("/w/dest/docs")),
-        false,
-    ));
-    assert!(!preferences.is_item_customized(Path::new("/w/docs")));
-    assert!(!preferences.is_item_customized(Path::new("/w/dest/docs/old")));
-    assert_eq!(
-        preferences.item_color(Path::new("/w/dest/docs")),
-        Some(FolderColorValue::Preset(FolderColor::Red))
-    );
-    assert_eq!(
-        preferences.item_icon(Path::new("/w/dest/docs")),
-        Some("strata-file-code")
-    );
-    assert_eq!(
-        preferences.item_color(Path::new("/w/dest/docs/inner")),
-        Some(FolderColorValue::Preset(FolderColor::Blue))
-    );
-    assert_eq!(
-        preferences.item_color(Path::new("/w/docs2")),
-        Some(FolderColorValue::Preset(FolderColor::Green))
-    );
-
-    // A merged move keeps the destination folder's own customization and carries descendants.
     seed(
-        &mut preferences,
+        &mut prefs,
         "/w/incoming",
         FolderColor::Purple,
         Some("emoji:🚀"),
     );
-    seed(
-        &mut preferences,
-        "/w/incoming/child",
-        FolderColor::Gray,
-        None,
-    );
-    assert!(preferences.relocate_item_customizations(
-        Path::new("/w/incoming"),
-        Some(Path::new("/w/dest/docs")),
-        true,
-    ));
+    seed(&mut prefs, "/w/incoming/child", FolderColor::Gray, None);
+    assert!(prefs.relocate_item_customizations(p("/w/incoming"), Some(p("/w/dest/docs")), true));
     assert_eq!(
-        preferences.item_color(Path::new("/w/dest/docs")),
-        Some(FolderColorValue::Preset(FolderColor::Red))
+        (
+            prefs.item_icon(p("/w/dest/docs")),
+            prefs.item_color(p("/w/dest/docs/child"))
+        ),
+        (
+            Some("strata-file-code"),
+            Some(FolderColorValue::Preset(FolderColor::Gray))
+        )
     );
-    assert_eq!(
-        preferences.item_icon(Path::new("/w/dest/docs")),
-        Some("strata-file-code")
-    );
-    assert_eq!(
-        preferences.item_color(Path::new("/w/dest/docs/child")),
-        Some(FolderColorValue::Preset(FolderColor::Gray))
+    assert!(
+        prefs.relocate_item_customizations(p("/w/dest/docs"), None, false)
+            && !prefs.is_item_customized(p("/w/dest/docs/child"))
     );
 
-    // Moving off local storage (`to: None`) forgets the subtree.
-    assert!(preferences.relocate_item_customizations(Path::new("/w/dest/docs"), None, false));
-    assert!(!preferences.is_item_customized(Path::new("/w/dest/docs")));
-    assert!(!preferences.is_item_customized(Path::new("/w/dest/docs/child")));
-}
-
-#[test]
-fn trash_keeps_customizations_by_identity_and_permanent_delete_drops_them() {
-    let mut preferences = Preferences::default();
+    // Trash restores only matching identity; permanent delete drops immediately.
     let mut trashed = TrashedValues::<TrashedCustomizations>::default();
+    seed(&mut prefs, "/w/notes", FolderColor::Red, Some("emoji:🎵"));
+    seed(&mut prefs, "/w/notes/sub", FolderColor::Blue, None);
     seed(
-        &mut preferences,
-        "/w/notes",
-        FolderColor::Red,
-        Some("emoji:🎵"),
-    );
-    seed(&mut preferences, "/w/notes/sub", FolderColor::Blue, None);
-    seed(
-        &mut preferences,
+        &mut prefs,
         "/w/gone",
         FolderColor::Green,
         Some("strata-pin"),
     );
-
-    let notes_id = dir_identity(10);
-    assert!(preferences.forget_item_customizations(
-        Path::new("/w/notes"),
-        Some(notes_id),
-        &mut trashed,
-    ));
-    assert!(!preferences.is_item_customized(Path::new("/w/notes")));
-
-    // Another item restored at the same path gets nothing; the original item gets its keys back.
-    assert!(!preferences.restore_item_customizations(
-        Path::new("/w/notes"),
-        dir_identity(99),
-        &mut trashed,
-    ));
+    let notes_id = dir_id(10);
+    assert!(prefs.forget_item_customizations(p("/w/notes"), Some(notes_id), &mut trashed));
+    assert!(!prefs.restore_item_customizations(p("/w/notes"), dir_id(99), &mut trashed));
+    assert!(prefs.restore_item_customizations(p("/w/notes"), notes_id, &mut trashed));
+    assert_eq!(
+        (
+            prefs.item_icon(p("/w/notes")),
+            prefs.item_color(p("/w/notes/sub"))
+        ),
+        (
+            Some("emoji:🎵"),
+            Some(FolderColorValue::Preset(FolderColor::Blue))
+        )
+    );
     assert!(
-        preferences.restore_item_customizations(Path::new("/w/notes"), notes_id, &mut trashed,)
+        prefs.forget_item_customizations(p("/w/gone"), None, &mut trashed)
+            && !prefs.restore_item_customizations(p("/w/gone"), dir_id(20), &mut trashed)
     );
-    assert_eq!(
-        preferences.item_icon(Path::new("/w/notes")),
-        Some("emoji:🎵")
-    );
-    assert_eq!(
-        preferences.item_color(Path::new("/w/notes/sub")),
-        Some(FolderColorValue::Preset(FolderColor::Blue))
-    );
-
-    // Permanent delete (`None`) keeps nothing in `trashed`.
-    let gone_id = dir_identity(20);
-    assert!(preferences.forget_item_customizations(Path::new("/w/gone"), None, &mut trashed));
-    assert!(!preferences.restore_item_customizations(Path::new("/w/gone"), gone_id, &mut trashed,));
 }

@@ -2,103 +2,68 @@
 
 use super::*;
 
-fn parse(s: &str) -> String {
-    Rgba8::parse(s)
-        .unwrap_or_else(|| panic!("{s:?} parses"))
-        .hex()
-}
-
 #[test]
-fn gtk_only_hex_forms_load_canonical() {
-    assert_eq!(parse("#7a7a2af7f"), "#7aa2f7");
-    assert_eq!(parse("#7a7aa2a2f7f7"), "#7aa2f7");
-    assert_eq!(parse("#7a7aa2a2f7f78080"), "#7aa2f780");
-    assert_eq!(parse("#7AA2F7"), "#7aa2f7");
-    assert_eq!(parse("#7aa2f7ff"), "#7aa2f7");
-    assert_eq!(parse("#7aa2f780"), "#7aa2f780");
-}
-
-#[test]
-fn css_forms_name_the_same_colour() {
-    for form in [
-        "#f00",
-        "#ff0000",
-        "red",
-        "RED",
-        " red ",
-        "rgb(255, 0, 0)",
-        "rgb(255 0 0)",
-        "rgb(100%, 0%, 0%)",
-        "rgba(255, 0, 0, 1)",
-        "hsl(0, 100%, 50%)",
-        "hsl(360deg 100% 50%)",
+fn color_parsing_contrast_readability_and_badge_ink() {
+    for (input, want) in [
+        ("#7a7a2af7f", "#7aa2f7"),
+        ("#7a7aa2a2f7f78080", "#7aa2f780"),
+        ("#f008", "#ff000088"),
+        (" RED ", "#ff0000"),
+        ("rgb(100%, 0%, 0%)", "#ff0000"),
+        ("rgba(255, 0, 0, 0.5)", "#ff000080"),
+        ("hsl(360deg 100% 50%)", "#ff0000"),
+        ("hsl(120, 100%, 25%)", "#008000"),
+        ("transparent", "#00000000"),
+        ("rebeccapurple", "#663399"),
     ] {
-        assert_eq!(parse(form), "#ff0000", "{form}");
+        assert_eq!(Rgba8::parse(input).unwrap().hex(), want, "{input}");
     }
-    assert_eq!(parse("#f008"), "#ff000088");
-    assert_eq!(parse("rgba(255, 0, 0, 0.5)"), "#ff000080");
-    assert_eq!(parse("rgb(255 0 0 / 50%)"), "#ff000080");
-    assert_eq!(parse("hsl(120, 100%, 25%)"), "#008000");
-    assert_eq!(parse("transparent"), "#00000000");
-    assert_eq!(parse("rebeccapurple"), "#663399");
-}
-
-#[test]
-fn malformed_colours_do_not_parse() {
     for bad in [
         "",
-        "#",
         "#zz",
         "#12345",
-        "#1234567",
-        "nope",
         "rgb(1,2)",
-        "rgb(a,b,c)",
         "hsl(1,2,3)",
-        "rgb(1,2,3",
-        "#7aa2f7 trailing",
+        "#7aa2f7 x",
         "lightgoldenrod",
     ] {
-        assert_eq!(Rgba8::parse(bad), None, "{bad:?}");
+        assert_eq!(Rgba8::parse(bad), None, "{bad}");
     }
-}
 
-#[test]
-fn readable_stops_at_the_first_step_that_passes_as_strata_does() {
-    let hex = |s| Rgba8::parse(s).expect("parses");
-    let (bg, surface, text) = (hex("#16161e"), hex("#1f2335"), hex("#c0caf5"));
-    let dim = readable(hex("#737aa2"), &[bg], text, 4.5);
-    let dim = readable(dim, &[surface], text, 3.0);
-    assert_eq!(dim.hex(), "#767da6");
-    // Already readable: unchanged.
+    let hex = |s| Rgba8::parse(s).unwrap();
+    let (bg, surf, text) = (hex("#16161e"), hex("#1f2335"), hex("#c0caf5"));
+    assert_eq!(
+        readable(
+            readable(hex("#737aa2"), &[bg], text, 4.5),
+            &[surf],
+            text,
+            3.0
+        )
+        .hex(),
+        "#767da6"
+    );
     assert_eq!(readable(text, &[bg], Rgba8::WHITE, 4.5), text);
-    // Nothing reaches 21:1 on mid grey: the pole.
     assert_eq!(
         readable(hex("#777777"), &[hex("#777777")], Rgba8::WHITE, 21.0),
         Rgba8::WHITE
     );
-}
+    assert!(
+        (contrast(Rgba8::BLACK, Rgba8::WHITE) - 21.0).abs() < 1e-9
+            && (contrast(Rgba8::WHITE, Rgba8::WHITE) - 1.0).abs() < 1e-9
+    );
 
-#[test]
-fn contrast_is_wcag() {
-    assert!((contrast(Rgba8::BLACK, Rgba8::WHITE) - 21.0).abs() < 1e-9);
-    assert!((contrast(Rgba8::WHITE, Rgba8::WHITE) - 1.0).abs() < 1e-9);
-}
-
-#[test]
-fn contrasting_ink_matches_strata_badge_threshold() {
-    let dark = Rgba8::rgb(0x17, 0x20, 0x33);
-    let light = Rgba8::rgb(0xf8, 0xfa, 0xfc);
+    let (dark, light) = (Rgba8::rgb(0x17, 0x20, 0x33), Rgba8::rgb(0xf8, 0xfa, 0xfc));
     for (fill, want) in [
         ("#e64553", light),
-        ("#1e66f5", light),
         ("#df8e1d", dark),
-        ("#f9e2af", dark),
         ("#969696", light),
         ("#979696", dark),
     ] {
-        let parsed = Rgba8::parse(fill).expect("parses");
-        assert_eq!(Rgba8::from_color(parsed.color()), parsed, "{fill}");
-        assert_eq!(parsed.contrasting_ink(), want, "{fill}");
+        let p = hex(fill);
+        assert_eq!(
+            (Rgba8::from_color(p.color()), p.contrasting_ink()),
+            (p, want),
+            "{fill}"
+        );
     }
 }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! A toolkit that is only a tree in memory, so the engine can be tested without a display.
-
 use std::cell::{Cell, RefCell};
 
 use super::super::{
@@ -16,7 +14,6 @@ pub(super) struct Node {
     pub(super) mark: Option<Mark>,
     pub(super) states: States,
     pub(super) text: Option<&'static str>,
-    /// `[x, y, width, height]`; a node without one is not drawn.
     pub(super) frame: Option<[f64; 4]>,
     pub(super) hidden: bool,
     pub(super) field: bool,
@@ -32,44 +29,75 @@ pub(super) struct Fake {
     pub(super) live_focus: Cell<Option<usize>>,
     pub(super) shown_later: RefCell<Vec<usize>>,
     pub(super) on_chord: Option<ChordHook>,
-    /// Every input event and action, in the order the engine sent them.
     pub(super) sent: RefCell<Vec<String>>,
     pointer: Cell<(i16, i16)>,
     pub(super) rows: Vec<usize>,
-    /// Whether it draws a dialog inside another, as Rune does ([`Backend::nests_dialogs`]).
     pub(super) nests_dialogs: bool,
-    /// Windows beside [`WINDOW`], each a root node titled by its name ([`Fake::add_window`]).
     windows: Vec<usize>,
 }
 
 pub(super) const WINDOW: usize = 0;
 
 impl Fake {
-    /// A window 800 by 600 points, as node 0.
     pub(super) fn new() -> Self {
         let mut fake = Self::default();
-        fake.nodes.push(Node {
-            role: "frame",
-            frame: Some([0.0, 0.0, 800.0, 600.0]),
-            ..Node::default()
-        });
+        fake.nodes
+            .push(drawn("frame", "", [0.0, 0.0, 800.0, 600.0]));
         fake.parents.push(None);
         fake
     }
-
-    /// Another window, a root of its own, titled by `node`'s name.
     pub(super) fn add_window(&mut self, node: Node) -> usize {
         self.nodes.push(node);
         self.parents.push(None);
-        let window = self.nodes.len() - 1;
-        self.windows.push(window);
-        window
+        let id = self.nodes.len() - 1;
+        self.windows.push(id);
+        id
     }
-
     pub(super) fn add(&mut self, parent: usize, node: Node) -> usize {
         self.nodes.push(node);
         self.parents.push(Some(parent));
         self.nodes.len() - 1
+    }
+    pub(super) fn add_pane(
+        &mut self,
+        name: &'static str,
+        view: &'static str,
+        x: f64,
+    ) -> (usize, usize) {
+        let pane = self.add(
+            WINDOW,
+            Node {
+                mark: Some(Mark::Pane(view)),
+                ..drawn("grouping", name, [x, 0.0, 200.0, 600.0])
+            },
+        );
+        let list = self.add(
+            pane,
+            Node {
+                mark: Some(Mark::EntryContainer),
+                ..drawn("list", name, [x, 40.0, 200.0, 560.0])
+            },
+        );
+        (pane, list)
+    }
+    pub(super) fn add_entry(
+        &mut self,
+        list: usize,
+        name: &'static str,
+        at: [f64; 2],
+        selected: bool,
+    ) -> usize {
+        self.add(
+            list,
+            Node {
+                mark: Some(Mark::Entry),
+                states: States {
+                    selected,
+                    ..States::default()
+                },
+                ..drawn("list item", name, [at[0], at[1], 90.0, 30.0])
+            },
+        )
     }
 }
 
@@ -89,121 +117,101 @@ impl Backend for Fake {
     async fn ready(&self) -> Result<(), String> {
         Ok(())
     }
-
     fn nests_dialogs(&self) -> bool {
         self.nests_dialogs
     }
-
     fn quit(&self) {
-        self.sent.borrow_mut().push("quit".to_owned());
+        self.sent.borrow_mut().push("quit".into());
     }
-
     fn criticals(&self) -> Vec<String> {
         Vec::new()
     }
-
     fn window(&self) -> Option<usize> {
         Some(WINDOW)
     }
-
     fn toplevels(&self) -> Vec<usize> {
         std::iter::once(WINDOW)
             .chain(self.windows.iter().copied())
             .collect()
     }
-
     fn title(&self, window: &usize) -> Option<String> {
-        let title = if *window == WINDOW {
-            "Strata"
-        } else {
-            self.nodes.get(*window)?.name
-        };
-        Some(title.to_owned())
+        Some(
+            if *window == WINDOW {
+                "Strata"
+            } else {
+                self.nodes.get(*window)?.name
+            }
+            .to_owned(),
+        )
     }
-
-    fn window_width(&self, _window: &usize) -> i32 {
+    fn window_width(&self, _: &usize) -> i32 {
         800
     }
-
-    fn focus(&self, _window: &usize) -> Option<usize> {
+    fn focus(&self, _: &usize) -> Option<usize> {
         self.live_focus.get().or(self.focus)
     }
-
     fn parent(&self, node: &usize) -> Option<usize> {
         self.parents[*node]
     }
-
     fn children(&self, node: &usize) -> Vec<usize> {
         (0..self.nodes.len())
-            .filter(|child| self.parents[*child] == Some(*node))
+            .filter(|c| self.parents[*c] == Some(*node))
             .collect()
     }
-
     fn visible(&self, node: &usize) -> bool {
         !self.nodes[*node].hidden || self.shown_later.borrow().contains(node)
     }
-
-    fn attached(&self, _node: &usize) -> bool {
+    fn attached(&self, _: &usize) -> bool {
         true
     }
-
     fn role(&self, node: &usize) -> &'static str {
         self.nodes[*node].role
     }
-
     fn name(&self, node: &usize) -> String {
         self.nodes[*node].name.to_owned()
     }
-
     fn description(&self, node: &usize) -> String {
         self.nodes[*node].description.to_owned()
     }
-
     fn mark(&self, node: &usize) -> Option<Mark> {
         self.nodes[*node].mark
     }
-
     fn entry(&self, node: &usize) -> Option<EntryRow<usize>> {
-        let row = self.nodes[*node].mark == Some(Mark::Entry) || self.rows.contains(node);
-        row.then(|| EntryRow {
-            node: *node,
-            name: self.name(node),
-            selected: self.states(node).selected,
-            focused: self.states(node).focused,
+        let st = self.states(node);
+        (self.nodes[*node].mark == Some(Mark::Entry) || self.rows.contains(node)).then(|| {
+            EntryRow {
+                node: *node,
+                name: self.name(node),
+                selected: st.selected,
+                focused: st.focused,
+            }
         })
     }
-
     fn states(&self, node: &usize) -> States {
-        let focused = self.live_focus.get().or(self.focus) == Some(*node);
         States {
-            focused,
+            focused: self.live_focus.get().or(self.focus) == Some(*node),
             ..self.nodes[*node].states
         }
     }
-
-    fn orientation(&self, _node: &usize) -> Option<Orientation> {
+    fn orientation(&self, _: &usize) -> Option<Orientation> {
         None
     }
-
     fn text(&self, node: &usize) -> Option<String> {
         self.nodes[*node].text.map(str::to_owned)
     }
-
     fn field(&self, node: &usize) -> Option<FieldState> {
-        let found = &self.nodes[*node];
-        found.field.then(|| FieldState {
-            name: found.name.to_owned(),
-            text: found.text.unwrap_or_default().to_owned(),
+        let n = &self.nodes[*node];
+        n.field.then(|| FieldState {
+            name: n.name.to_owned(),
+            text: n.text.unwrap_or_default().to_owned(),
             focused: self.focus == Some(*node),
-            showing: found.frame.is_some(),
+            showing: n.frame.is_some(),
             ..FieldState::default()
         })
     }
-
-    fn value(&self, _node: &usize) -> Option<f64> {
+    fn value(&self, _: &usize) -> Option<f64> {
         None
     }
-
     fn frame(&self, node: &usize) -> Option<Rect> {
         self.nodes[*node].frame.map(|[x, y, width, height]| Rect {
             x,
@@ -212,113 +220,82 @@ impl Backend for Fake {
             height,
         })
     }
-
-    fn origin(&self, _node: &usize) -> Result<(f64, f64), String> {
+    fn origin(&self, _: &usize) -> Result<(f64, f64), String> {
         Ok((0.0, 0.0))
     }
-
-    fn layout(&self, node: &usize, _window: &usize) -> Option<Rect> {
+    fn layout(&self, node: &usize, _: &usize) -> Option<Rect> {
         self.frame(node)
     }
-
-    fn scroll(&self, _node: &usize, _along: Orientation) -> Option<Scroll> {
+    fn scroll(&self, _: &usize, _: Orientation) -> Option<Scroll> {
         None
     }
-
-    fn scroll_position(&self, _scroller: &usize) -> Option<f64> {
+    fn scroll_position(&self, _: &usize) -> Option<f64> {
         None
     }
-
     fn labels(&self) -> Labels {
         Labels {
-            preview: "Preview".to_owned(),
-            peek: "Folder peek".to_owned(),
-            search_results: "Search results".to_owned(),
+            preview: "Preview".into(),
+            peek: "Folder peek".into(),
+            search_results: "Search results".into(),
         }
     }
-
     fn settings_file(&self) -> std::path::PathBuf {
-        std::path::PathBuf::from("/nonexistent/strata-qa-fake/settings.toml")
+        "/nonexistent/strata-qa-fake/settings.toml".into()
     }
-
     fn keep(&self, node: &usize) -> usize {
         *node
     }
-
     fn recall(&self, kept: &usize) -> Option<usize> {
         Some(*kept)
     }
-
-    fn dump(&self, _window: &usize) -> String {
+    fn dump(&self, _: &usize) -> String {
         String::new()
     }
-
-    async fn settle(&self, _window: &usize) {}
-
-    async fn sleep(&self, _time: std::time::Duration) {}
-
-    fn adopt(&self, _window: &usize) {}
-
-    async fn resize(
-        &self,
-        _window: &usize,
-        _width: u16,
-        _height: Option<u16>,
-    ) -> Result<(), String> {
+    async fn settle(&self, _: &usize) {}
+    async fn sleep(&self, _: std::time::Duration) {}
+    fn adopt(&self, _: &usize) {}
+    async fn resize(&self, _: &usize, _: u16, _: Option<u16>) -> Result<(), String> {
         Ok(())
     }
-
-    async fn chord(&self, _window: &usize, chord: &Chord) -> Result<(), String> {
+    async fn chord(&self, _: &usize, chord: &Chord) -> Result<(), String> {
         self.sent.borrow_mut().push(format!("chord {}", chord.key));
         if let Some(f) = &self.on_chord {
             f(self, chord);
         }
         Ok(())
     }
-
-    async fn text_input(&self, _window: &usize, character: char) -> Result<(), String> {
-        self.sent.borrow_mut().push(format!("type {character}"));
+    async fn text_input(&self, _: &usize, ch: char) -> Result<(), String> {
+        self.sent.borrow_mut().push(format!("type {ch}"));
         Ok(())
     }
-
-    async fn hold(&self, _window: &usize, modifiers: &[Modifier]) -> Result<(), String> {
-        if !modifiers.is_empty() {
-            self.sent.borrow_mut().push(format!("hold {modifiers:?}"));
+    async fn hold(&self, _: &usize, mods: &[Modifier]) -> Result<(), String> {
+        if !mods.is_empty() {
+            self.sent.borrow_mut().push(format!("hold {mods:?}"));
         }
         Ok(())
     }
-
-    async fn release(&self, _window: &usize, modifiers: &[Modifier]) {
-        if !modifiers.is_empty() {
-            self.sent
-                .borrow_mut()
-                .push(format!("release {modifiers:?}"));
+    async fn release(&self, _: &usize, mods: &[Modifier]) {
+        if !mods.is_empty() {
+            self.sent.borrow_mut().push(format!("release {mods:?}"));
         }
     }
-
     async fn key(&self, name: &str, pressed: bool) -> Result<(), String> {
         self.sent.borrow_mut().push(format!("key {name} {pressed}"));
         Ok(())
     }
-
     async fn pointer_move(&self, x: i16, y: i16) -> Result<(), String> {
         self.pointer.set((x, y));
         self.sent.borrow_mut().push(format!("move {x} {y}"));
         Ok(())
     }
-
     fn pointer_position(&self) -> Result<(i16, i16), String> {
         Ok(self.pointer.get())
     }
-
     async fn button(&self, number: u8, pressed: bool) -> Result<(), String> {
-        let state = if pressed { "down" } else { "up" };
-        self.sent
-            .borrow_mut()
-            .push(format!("button {number} {state}"));
+        let st = if pressed { "down" } else { "up" };
+        self.sent.borrow_mut().push(format!("button {number} {st}"));
         Ok(())
     }
-
     fn activate(&self, node: &usize) -> bool {
         self.sent
             .borrow_mut()

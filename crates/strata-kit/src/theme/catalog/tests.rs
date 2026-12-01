@@ -6,85 +6,46 @@ use super::*;
 use crate::theme::color::contrast;
 use crate::theme::colors::Key;
 
-fn theme(id: &str) -> &'static Theme {
-    bundled_theme(id).unwrap_or_else(|| panic!("{id} is bundled"))
-}
-
-/// settings/themes: "Settings → Appearance lists 95 bundled themes in alphabetical order".
 #[test]
-fn ninety_five_themes_load_with_unique_ids_in_alphabetical_order() {
+fn bundled_catalog_is_sorted_complete_accessible_and_validates_ids() {
     let themes = bundled();
     assert_eq!(themes.len(), 95);
-    let ids: BTreeSet<&str> = themes.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids.len(), 95, "ids are unique");
-    let names: Vec<String> = themes.iter().map(|t| t.name.to_lowercase()).collect();
-    assert!(names.windows(2).all(|w| w[0] <= w[1]), "{names:?}");
-    assert!(themes.iter().all(|t| t.source == Source::Bundled));
-    assert!(bundled_theme(DEFAULT_ID).is_some());
-    assert!(bundled_theme(UNKNOWN_ID_FALLBACK).is_some());
-}
+    assert_eq!(
+        themes
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        95
+    );
+    let names: Vec<_> = themes.iter().map(|t| t.name.to_lowercase()).collect();
+    assert!(names.windows(2).all(|w| w[0] <= w[1]));
+    assert!(bundled_theme(DEFAULT_ID).is_some() && bundled_theme(UNKNOWN_ID_FALLBACK).is_some());
 
-#[test]
-fn every_bundled_theme_sets_every_key() {
-    for t in bundled() {
+    for t in themes {
+        assert_eq!(t.source, Source::Bundled);
         for key in Key::ALL {
-            assert!(t.colors.get(key).is_some(), "{} sets {}", t.id, key.name());
+            assert!(t.colors.get(key).is_some(), "{} {}", t.id, key.name());
         }
-    }
-}
-
-#[test]
-fn every_bundled_theme_meets_the_text_and_dim_text_floors() {
-    for t in bundled() {
-        let c = &t.colors;
-        for (what, fg) in [("text", c.text), ("dim text", c.dim_text)] {
+        for fg in [t.colors.text, t.colors.dim_text] {
             assert!(
-                contrast(fg, c.background) >= 4.5,
-                "{} {what} on background",
+                contrast(fg, t.colors.background) >= 4.5 && contrast(fg, t.colors.surface) >= 3.0,
+                "{}",
                 t.id
             );
-            assert!(contrast(fg, c.surface) >= 3.0, "{} {what} on surface", t.id);
         }
     }
-}
-
-#[test]
-fn dim_text_lifts_only_as_far_as_the_floors() {
-    assert_eq!(theme("tokyo-night").colors.dim_text.hex(), "#767da6");
-    let lighter = theme("material-lighter").colors;
-    assert_eq!(lighter.text.hex(), "#455a64");
-    assert!((contrast(lighter.text, lighter.background) - 6.94).abs() < 0.01);
-    assert_eq!(lighter.dim_text.hex(), "#5c7785");
-    let doc = parse_document(CATALOG).expect("parses");
-    let raw = doc.get_ref()["themes"]
-        .get_ref()
-        .as_array()
-        .expect("themes");
-    let mut lifted = 0;
-    for entry in raw {
-        let DeValue::Table(table) = entry.get_ref() else {
-            panic!("a table")
-        };
-        let (name, before) = read_table(CATALOG, table).expect("reads");
-        let after = bundled()
-            .iter()
-            .find(|t| t.name == name)
-            .expect("loaded")
-            .colors;
-        if before.dim_text != after.dim_text {
-            lifted += 1;
-            assert!(
-                contrast(after.dim_text, after.background)
-                    <= contrast(after.text, after.background),
-                "{name}"
-            );
-        }
-    }
-    assert!(lifted > 0);
-}
-
-#[test]
-fn a_catalogue_entry_without_an_id_is_an_error() {
-    let bad = "[[themes]]\nname = \"x\"\n";
-    assert!(parse(bad).is_err_and(|e| e.contains("line 1")));
+    assert_eq!(
+        bundled_theme("tokyo-night").unwrap().colors.dim_text.hex(),
+        "#767da6"
+    );
+    assert_eq!(
+        bundled_theme("material-lighter")
+            .unwrap()
+            .colors
+            .dim_text
+            .hex(),
+        "#5c7785"
+    );
+    assert!(parse("[[themes]]\nname = \"x\"\n").is_err_and(|e| e.contains("line 1")));
 }

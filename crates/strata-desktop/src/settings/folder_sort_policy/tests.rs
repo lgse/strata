@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: MIT
 
-use crate::model::{FolderSort, Location, NameComparison, SortDirection, SortKey, SortOptions};
-
 use super::{
     DefaultSort, SortKept, folder_sort, forget_folder_sort, keep_folder_sort,
     set_default_sort_options,
 };
-use crate::settings::{
-    Preferences,
-    folder_views::{FolderViews, key_for_location},
-    sort_preferences,
+use crate::{
+    model::{FolderSort, Location, NameComparison, SortDirection, SortKey, SortOptions},
+    settings::{
+        Preferences,
+        folder_views::{FolderViews, key_for_location},
+        sort_preferences,
+    },
 };
 
-fn settings(remember: bool) -> Preferences {
+fn prefs(remember: bool) -> Preferences {
     Preferences {
         remember_folder_views: remember,
         ..Preferences::default()
     }
-}
-
-fn local() -> Location {
-    Location::local("/home/someone/pictures")
-}
-
-fn remote() -> Location {
-    Location::uri("sftp://host/pictures")
 }
 
 fn sort(key: SortKey, direction: SortDirection) -> SortOptions {
@@ -32,89 +25,66 @@ fn sort(key: SortKey, direction: SortDirection) -> SortOptions {
 }
 
 #[test]
-fn a_folder_resolves_to_its_own_sort_and_opening_it_counts_as_use() {
-    let key = key_for_location(&local()).expect("a key");
+fn resolve_keep_forget_and_default_pruning() {
+    let local = Location::local("/home/someone/pictures");
+    let remote = Location::uri("sftp://host/pictures");
+    let key = key_for_location(&local).expect("ok");
     let size_down = sort(SortKey::Size, SortDirection::Descending);
-    let mut views = FolderViews::default();
+    let default = sort_preferences(&prefs(true)).sort_options();
 
+    let mut views = FolderViews::default();
     assert_eq!(
         folder_sort(&mut views, &key, true),
         (FolderSort::Default, false)
     );
-
-    views.update(&key, |view| view.sort = Some(size_down));
+    views.update(&key, |v| v.sort = Some(size_down));
     let saved = FolderSort::Saved(SortKey::Size, SortDirection::Descending, Default::default());
     assert_eq!(folder_sort(&mut views, &key, false), (saved, false));
     let edits = views.edits();
-    assert_eq!(folder_sort(&mut views, &key, true), (saved, true));
-    assert!(views.edits() > edits, "the use is an edit to write");
-}
+    assert!(folder_sort(&mut views, &key, true) == (saved, true) && views.edits() > edits);
 
-#[test]
-fn a_chosen_sort_is_kept_where_gtk_keeps_it() {
-    let key = key_for_location(&local()).expect("a key");
-    let default = sort_preferences(&settings(true)).sort_options();
-    let size_down = sort(SortKey::Size, SortDirection::Descending);
-    for (remember, location, chosen, expected) in [
-        (
-            true,
-            local(),
-            size_down,
-            Some(SortKept {
-                key: key.clone(),
-                sort: Some(size_down),
-            }),
+    let kept = |s| {
+        Some(SortKept {
+            key: key.clone(),
+            sort: s,
+        })
+    };
+    assert_eq!(
+        keep_folder_sort(&prefs(true), &local, size_down),
+        kept(Some(size_down))
+    );
+    assert_eq!(keep_folder_sort(&prefs(true), &local, default), kept(None));
+    assert_eq!(
+        keep_folder_sort(
+            &prefs(true),
+            &local,
+            sort(SortKey::DeviceOrder, SortDirection::Ascending)
         ),
-        (
-            true,
-            local(),
-            default,
-            Some(SortKept {
-                key: key.clone(),
-                sort: None,
-            }),
+        None
+    );
+    assert_eq!(
+        keep_folder_sort(
+            &prefs(true),
+            &local,
+            sort(SortKey::Recency, SortDirection::Descending)
         ),
-        (
-            true,
-            local(),
-            sort(SortKey::DeviceOrder, SortDirection::Ascending),
-            None,
-        ),
-        (
-            true,
-            local(),
-            sort(SortKey::Recency, SortDirection::Descending),
-            None,
-        ),
-        (false, local(), size_down, None),
-        (true, remote(), size_down, None),
-    ] {
-        let kept = keep_folder_sort(&settings(remember), &location, chosen);
-        assert_eq!(kept, expected, "{remember} {location:?} {chosen:?}");
-    }
-}
+        None
+    );
+    assert_eq!(keep_folder_sort(&prefs(false), &local, size_down), None);
+    assert_eq!(keep_folder_sort(&prefs(true), &remote, size_down), None);
 
-#[test]
-fn a_reset_drops_a_remembered_folders_own_sort() {
-    let key = key_for_location(&local()).expect("a key");
-    let mut views = FolderViews::default();
-    views.update(&key, |view| {
-        view.sort = Some(sort(SortKey::Size, SortDirection::Descending));
-    });
+    assert!(
+        forget_folder_sort(&prefs(true), &local)
+            .expect("ok")
+            .apply(&mut views)
+            && views.view(&key).sort.is_none()
+    );
+    assert!(
+        forget_folder_sort(&prefs(false), &local).is_none()
+            && forget_folder_sort(&prefs(true), &remote).is_none()
+    );
 
-    let forgotten = forget_folder_sort(&settings(true), &local()).expect("a remembered folder");
-    assert!(forgotten.apply(&mut views));
-    assert_eq!(views.view(&key).sort, None);
-    assert_eq!(forget_folder_sort(&settings(false), &local()), None);
-    assert_eq!(forget_folder_sort(&settings(true), &remote()), None);
-}
-
-#[test]
-fn a_new_default_sort_prunes_while_folders_are_remembered() {
-    let size_down = sort(SortKey::Size, SortDirection::Descending);
-
-    let mut unchanged = settings(true);
-    let before = unchanged.clone();
+    let mut unchanged = prefs(true);
     assert_eq!(
         set_default_sort_options(
             &mut unchanged,
@@ -122,27 +92,27 @@ fn a_new_default_sort_prunes_while_folders_are_remembered() {
         ),
         DefaultSort::Unstorable
     );
-    assert_eq!(unchanged, before);
+    assert_eq!(unchanged, prefs(true));
 
-    let mut off = settings(false);
+    let mut off = prefs(false);
     assert_eq!(
         set_default_sort_options(&mut off, size_down),
         DefaultSort::Stored(None)
     );
     assert_eq!(sort_preferences(&off).sort_options(), size_down);
 
-    let key = key_for_location(&local()).expect("a key");
-    let other = key_for_location(&Location::local("/home/someone/music")).expect("a key");
-    let mut views = FolderViews::default();
-    views.update(&key, |view| view.sort = Some(size_down));
-    views.update(&other, |view| {
-        view.sort = Some(sort(SortKey::Type, SortDirection::Ascending));
+    let other = key_for_location(&Location::local("/home/someone/music")).expect("ok");
+    views.update(&key, |v| v.sort = Some(size_down));
+    views.update(&other, |v| {
+        v.sort = Some(sort(SortKey::Type, SortDirection::Ascending))
     });
-    let mut on = settings(true);
+    let mut on = prefs(true);
     let DefaultSort::Stored(Some(prune)) = set_default_sort_options(&mut on, size_down) else {
-        panic!("a stored default prunes while folders are remembered");
+        panic!("expected prune");
     };
-    assert!(prune.apply(&mut views));
-    assert_eq!(views.view(&key).sort, None);
-    assert!(views.view(&other).sort.is_some());
+    assert!(
+        prune.apply(&mut views)
+            && views.view(&key).sort.is_none()
+            && views.view(&other).sort.is_some()
+    );
 }
