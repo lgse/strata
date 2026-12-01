@@ -17,6 +17,7 @@ use super::labels::Labels;
 use super::storyboard::Storyboard;
 use super::time::{self, VOLUME_STEP};
 use super::timeline::levels::Levels;
+use crate::viewers::layout::{self, SlotPart};
 use crate::viewers::viewport::{Mode, ViewportState};
 
 /// The stand-in fades out over this long once the first frame shows (`frame.rs`, `FADE`).
@@ -143,6 +144,10 @@ pub struct MediaState {
     timeline_w: f32,
     bars: usize,
     frame_box: [f32; 2],
+    section_box: Option<[f32; 2]>,
+    lower_height: f32,
+    lower_laid_out: bool,
+    decode_scale: f32,
     bubble_w: Cell<f32>,
     plan: Plan,
 
@@ -160,6 +165,9 @@ pub struct MediaState {
     pub(crate) glow: Cell<bool>,
     pub(crate) bar_pitch: Cell<f32>,
     pub(crate) wave_h: Cell<f32>,
+    pub(crate) slot_pad: Cell<f32>,
+    pub(crate) slot_gap: Cell<f32>,
+    pub(crate) slot_inset: Cell<f32>,
 }
 
 impl Default for MediaState {
@@ -170,8 +178,10 @@ impl Default for MediaState {
 
 fn viewport_mode(kind: MediaKind) -> Mode {
     match kind {
-        MediaKind::Animation => Mode::ScaleDown,
-        MediaKind::Video | MediaKind::Audio | MediaKind::Plain => Mode::Fit,
+        MediaKind::Video | MediaKind::Animation | MediaKind::Plain => {
+            Mode::FitMax(crate::viewers::layout::MAX_UPSCALE)
+        }
+        MediaKind::Audio => Mode::Fit,
     }
 }
 
@@ -213,6 +223,10 @@ impl MediaState {
             timeline_w: 0.0,
             bars: 0,
             frame_box: [0.0, 0.0],
+            section_box: None,
+            lower_height: 0.0,
+            lower_laid_out: false,
+            decode_scale: 1.0,
             bubble_w: Cell::new(0.0),
             plan: Plan::default(),
             live: Lives::default(),
@@ -227,6 +241,9 @@ impl MediaState {
             glow: Cell::new(true),
             bar_pitch: Cell::new(3.0),
             wave_h: Cell::new(40.0),
+            slot_pad: Cell::new(0.0),
+            slot_gap: Cell::new(0.0),
+            slot_inset: Cell::new(0.0),
         }
     }
 
@@ -489,10 +506,33 @@ impl MediaState {
     }
 
     pub fn decode_size(&mut self) -> Option<[u32; 2]> {
-        let frame = self.viewport.frame()?;
-        let wanted = time::decode_request(frame, self.viewport.scale());
+        let (frame, scale) = self.decode_frame()?;
+        let wanted = time::decode_request(frame, scale);
         self.decode_loaded = Some(wanted);
         Some(wanted)
+    }
+
+    fn decode_frame(&self) -> Option<([f32; 2], f32)> {
+        let uncapped = self
+            .section_box
+            .filter(|_| self.lower_laid_out)
+            .and_then(|section| {
+                let aspect = self.aspect.unwrap_or(16.0 / 9.0);
+                layout::uncapped_content_slot(
+                    section,
+                    self.lower_height,
+                    self.slot_inset.get(),
+                    aspect,
+                    self.slot_pad.get(),
+                    self.slot_gap.get(),
+                )
+                .map(|slot| (slot, self.decode_scale))
+            });
+        uncapped.or_else(|| {
+            self.viewport
+                .frame()
+                .map(|frame| (frame, self.viewport.scale()))
+        })
     }
 
     // What the clock says.
@@ -656,10 +696,10 @@ impl MediaState {
         if self.clip.kind == MediaKind::Audio {
             return;
         }
-        let (Some(decoded), Some(frame)) = (self.frame, self.viewport.frame()) else {
+        let (Some(decoded), Some((frame, scale))) = (self.frame, self.decode_frame()) else {
             return;
         };
-        let wanted = time::decode_request(frame, self.viewport.scale());
+        let wanted = time::decode_request(frame, scale);
         let loaded = *self.decode_loaded.get_or_insert(decoded);
         if time::needs_restart(decoded, loaded, wanted) {
             self.decode_loaded = Some(wanted);
@@ -891,6 +931,29 @@ impl MediaState {
         self.frame_box = size;
         self.place();
         changed
+    }
+
+    /// Records the section or lower-controls layout box for uncapped decode sizing.
+    /// Returns true if this triggered a pending `DecodeSize` intent.
+    pub(crate) fn set_slot_part(&mut self, part: SlotPart, size: [f32; 2], scale: f32) -> bool {
+        if scale.is_finite() && scale > 0.0 {
+            self.decode_scale = scale;
+        }
+        match part {
+            SlotPart::Section if size[0] > 0.0 && size[1] > 0.0 => {
+                self.section_box = Some(size);
+            }
+            SlotPart::Lower => {
+                self.lower_height = size[1].max(0.0);
+                self.lower_laid_out = true;
+            }
+            SlotPart::Section => {}
+        }
+        let before = self.outbox.len();
+        if self.lower_laid_out {
+            self.check_decode();
+        }
+        self.outbox.len() > before
     }
 
     pub(crate) fn set_bubble_width(&self, w: f32) {

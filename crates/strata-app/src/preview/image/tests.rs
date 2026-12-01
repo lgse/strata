@@ -4,7 +4,7 @@ use std::{ffi::OsString, io::Cursor};
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
-use strata_components::viewers::{image::ImageView, viewport::Mode};
+use strata_components::viewers::{image::ImageView, layout::MAX_UPSCALE, viewport::Mode};
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_kit::look::Look;
 
@@ -83,22 +83,33 @@ fn mount_viewer(width: u32, height: u32, window: (f32, f32)) -> Runtime<Host> {
 }
 
 #[test]
-fn small_image_caps_at_one_to_one_allows_manual_zoom_and_resets_to_scale_down() {
-    let mut rt = mount_viewer(128, 128, (800.0, 600.0));
-    assert_eq!(rt.state.viewer.viewport.default_mode(), Mode::ScaleDown);
-    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+fn small_image_caps_at_two_x_allows_manual_zoom_and_resets_to_fit_max() {
+    let mut rt = mount_viewer(200, 200, (1000.0, 1000.0));
+    let expected = Mode::FitMax(MAX_UPSCALE);
+    assert_eq!(rt.state.viewer.viewport.default_mode(), expected);
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
     let initial = rt
         .state
         .viewer
         .viewport
         .level()
         .expect("laid-out image level");
+    let drawn = rt
+        .state
+        .viewer
+        .viewport
+        .drawn()
+        .expect("laid-out image drawn size");
     assert!(
-        (initial - 1.0).abs() < 1e-4,
-        "small image caps at 100%, got {initial}"
+        (initial - MAX_UPSCALE).abs() < 1e-4,
+        "small 200x200 image caps at 200%, got {initial}"
+    );
+    assert!(
+        (drawn[0] - 400.0).abs() < 0.1 && (drawn[1] - 400.0).abs() < 0.1,
+        "small 200x200 image draws at 400x400, got {drawn:?}"
     );
 
-    // Manual zoom in pushes past 100% into Mode::Free.
+    // Manual zoom in pushes past 200% into Mode::Free.
     rt.update(|_, tx| tx.focus(format!("{IMAGE_KEY}-picture"), true));
     rt.frame(DT);
     rt.key(KeyEvent {
@@ -109,50 +120,64 @@ fn small_image_caps_at_one_to_one_allows_manual_zoom_and_resets_to_scale_down() 
     assert_eq!(rt.state.viewer.viewport.mode(), Mode::Free);
     let zoomed_in = rt.state.viewer.viewport.level().expect("zoomed-in level");
     assert!(
-        zoomed_in > 1.0,
-        "manual zoom in exceeds 100%, got {zoomed_in}"
+        zoomed_in > MAX_UPSCALE,
+        "manual zoom in exceeds 200%, got {zoomed_in}"
     );
 
-    // Pressing 0 resets back to Mode::ScaleDown (100%).
+    // Pressing 0 resets back to Mode::FitMax(2.0) (200%).
     rt.key(KeyEvent {
         key: Key::Text("0".into()),
         mods: Mods::default(),
     });
     rt.frame(DT);
-    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
     let after_key_reset = rt.state.viewer.viewport.level().expect("key reset level");
     assert!(
-        (after_key_reset - 1.0).abs() < 1e-4,
-        "key reset returns to 100%, got {after_key_reset}"
+        (after_key_reset - MAX_UPSCALE).abs() < 1e-4,
+        "key reset returns to 200%, got {after_key_reset}"
     );
 
-    // Zooming out below 100% and calling ImageViewer::reset() also restores Mode::ScaleDown.
+    // Switching to 100% (Actual) and resetting restores 200% (FitMax(2.0)).
+    rt.state.viewer.viewport.set_mode(Mode::Actual);
+    assert!((rt.state.viewer.viewport.level().expect("actual") - 1.0).abs() < 1e-4);
+    rt.state.viewer.reset();
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
+    assert!((rt.state.viewer.viewport.level().expect("restored") - MAX_UPSCALE).abs() < 1e-4);
+
+    // Zooming out below 200% and calling ImageViewer::reset() also restores Mode::FitMax(2.0).
     rt.state.viewer.viewport.zoom_step(-1);
     assert_eq!(rt.state.viewer.viewport.mode(), Mode::Free);
-    assert!(rt.state.viewer.viewport.level().expect("zoomed out") < 1.0);
+    assert!(rt.state.viewer.viewport.level().expect("zoomed out") < MAX_UPSCALE);
     rt.state.viewer.reset();
-    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
     let after_reset = rt.state.viewer.viewport.level().expect("reset level");
     assert!(
-        (after_reset - 1.0).abs() < 1e-4,
-        "ImageViewer::reset returns to 100%, got {after_reset}"
+        (after_reset - MAX_UPSCALE).abs() < 1e-4,
+        "ImageViewer::reset returns to 200%, got {after_reset}"
     );
 }
 
 #[test]
 fn oversized_image_scales_down_to_fit_and_resets_below_one_to_one() {
-    let mut rt = mount_viewer(2000, 1500, (600.0, 450.0));
-    assert_eq!(rt.state.viewer.viewport.default_mode(), Mode::ScaleDown);
-    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+    let mut rt = mount_viewer(2000, 2000, (1000.0, 1000.0));
+    let expected = Mode::FitMax(MAX_UPSCALE);
+    assert_eq!(rt.state.viewer.viewport.default_mode(), expected);
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
     let initial = rt
         .state
         .viewer
         .viewport
         .level()
         .expect("oversized image level");
+    let frame = rt.state.viewer.viewport.frame().expect("frame size");
+    let drawn = rt.state.viewer.viewport.drawn().expect("drawn size");
     assert!(
         initial < 1.0,
-        "oversized image scales down below 100%, got {initial}"
+        "oversized 2000x2000 image scales down below 100%, got {initial}"
+    );
+    assert!(
+        drawn[0] <= frame[0] + 0.1 && drawn[1] <= frame[1] + 0.1,
+        "oversized image fits frame {frame:?}, got {drawn:?}"
     );
 
     rt.state.viewer.viewport.zoom_to(2.0, None);
@@ -160,11 +185,31 @@ fn oversized_image_scales_down_to_fit_and_resets_below_one_to_one() {
     assert!(rt.state.viewer.viewport.level().expect("zoomed") > 1.0);
 
     rt.state.viewer.reset();
-    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+    assert_eq!(rt.state.viewer.viewport.mode(), expected);
     let reset = rt.state.viewer.viewport.level().expect("reset level");
     assert!(
         (reset - initial).abs() < 1e-4 && reset < 1.0,
         "reset restores scaled-down level {initial}, got {reset}"
+    );
+}
+
+#[test]
+fn gcode_thumbnail_in_image_viewer_stays_capped_at_one_to_one() {
+    let rt = mount_viewer_with(
+        image_entry("benchy.gcode"),
+        200,
+        200,
+        None,
+        (1000.0, 1000.0),
+    );
+    assert_eq!(rt.state.viewer.viewport.default_mode(), Mode::ScaleDown);
+    assert_eq!(rt.state.viewer.viewport.mode(), Mode::ScaleDown);
+    let level = rt.state.viewer.viewport.level().expect("gcode level");
+    let drawn = rt.state.viewer.viewport.drawn().expect("gcode drawn size");
+    assert!((level - 1.0).abs() < 1e-4, "gcode caps at 1x, got {level}");
+    assert!(
+        (drawn[0] - 200.0).abs() < 0.1 && (drawn[1] - 200.0).abs() < 0.1,
+        "gcode draws at 200x200, got {drawn:?}"
     );
 }
 
@@ -216,7 +261,7 @@ fn downscaled_still_images_report_source_dimensions_and_fit_cleanly() {
         let frame = rt.state.viewer.viewport.frame().expect("frame size");
         assert!(
             drawn[0] <= frame[0] + 0.01 && drawn[1] <= frame[1] + 0.01,
-            "{name}: ScaleDown must fit inside frame {frame:?}, got {drawn:?}"
+            "{name}: FitMax must fit inside frame {frame:?}, got {drawn:?}"
         );
         let expected_ratio = png_w as f32 / png_h as f32;
         let drawn_ratio = drawn[0] / drawn[1];

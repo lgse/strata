@@ -49,12 +49,23 @@ impl Default for ViewportState {
     }
 }
 
+fn normalize_mode(mode: Mode) -> Mode {
+    match mode {
+        Mode::FitMax(max) if !max.is_finite() || max <= 0.0 => Mode::Fit,
+        m => m,
+    }
+}
+
+fn normalize_default(mode: Mode) -> Mode {
+    match normalize_mode(mode) {
+        Mode::Free => Mode::Fit,
+        m => m,
+    }
+}
+
 impl ViewportState {
     pub fn new(default_mode: Mode) -> ViewportState {
-        let default_mode = match default_mode {
-            Mode::Free => Mode::Fit,
-            m => m,
-        };
+        let default_mode = normalize_default(default_mode);
         let steps = default_steps();
         ViewportState {
             default_mode,
@@ -171,6 +182,7 @@ impl ViewportState {
 
     /// Changes the mode, centred. Reports when the level changes.
     pub fn set_mode(&mut self, mode: Mode) -> Option<ZoomReport> {
+        let mode = normalize_mode(mode);
         if mode == Mode::Free {
             self.free = self.level().unwrap_or(self.free);
         }
@@ -185,10 +197,7 @@ impl ViewportState {
     }
 
     pub fn set_default_mode(&mut self, default_mode: Mode) -> Option<ZoomReport> {
-        self.default_mode = match default_mode {
-            Mode::Free => Mode::Fit,
-            m => m,
-        };
+        self.default_mode = normalize_default(default_mode);
         self.reset()
     }
 

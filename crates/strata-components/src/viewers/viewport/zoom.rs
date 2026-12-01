@@ -81,12 +81,14 @@ impl Default for ZoomLimits {
 }
 
 /// How the content sits in the frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mode {
     /// The whole content, as large as fits, letterboxed.
     #[default]
     Fit,
-    /// As [`Mode::Fit`], but never larger than 1:1 (still images, animations, G-code thumbnails).
+    /// As [`Mode::Fit`], capped at a maximum scale factor (device pixels per content pixel).
+    FitMax(f32),
+    /// As [`Mode::Fit`], but never larger than 1:1 (G-code and embedded model thumbnails).
     ScaleDown,
     /// Covers the frame; the overflow is cropped and can be panned.
     Fill,
@@ -99,7 +101,24 @@ pub enum Mode {
 impl Mode {
     /// Whether the level follows the frame's size.
     pub fn follows_frame(self) -> bool {
-        matches!(self, Mode::Fit | Mode::ScaleDown | Mode::Fill)
+        matches!(
+            self,
+            Mode::Fit | Mode::FitMax(_) | Mode::ScaleDown | Mode::Fill
+        )
+    }
+
+    /// Upper scale bound for fit modes, if finite and positive.
+    pub(crate) fn fit_cap(self) -> Option<f32> {
+        match self {
+            Mode::ScaleDown => Some(1.0),
+            Mode::FitMax(max) if max.is_finite() && max > 0.0 => Some(max),
+            _ => None,
+        }
+    }
+
+    /// Whether this mode is a letterboxed fit mode (`Fit`, `FitMax`, or `ScaleDown`).
+    pub(crate) fn is_fit(self) -> bool {
+        matches!(self, Mode::Fit | Mode::FitMax(_) | Mode::ScaleDown)
     }
 }
 
@@ -113,7 +132,13 @@ pub fn mode_level(mode: Mode, frame: [f32; 2], content: [f32; 2], scale: f32, fr
     };
     match mode {
         Mode::Fit => ratio(f32::min),
-        Mode::ScaleDown => ratio(f32::min).min(1.0),
+        Mode::FitMax(_) | Mode::ScaleDown => {
+            let fit = ratio(f32::min);
+            match mode.fit_cap() {
+                Some(cap) => fit.min(cap),
+                None => fit,
+            }
+        }
         Mode::Fill => ratio(f32::max),
         Mode::Actual => 1.0,
         Mode::Free => free,

@@ -66,6 +66,75 @@ fn scale_down_never_enlarges() {
 }
 
 #[test]
+fn fit_max_caps_upscaling_follows_frame_and_preserves_zoom_and_pan() {
+    let small = [200.0, 200.0];
+    assert!(Mode::FitMax(2.0).follows_frame());
+    assert!(near(
+        mode_level(Mode::FitMax(2.0), [1000.0, 1000.0], small, 1.0, 1.0),
+        2.0
+    ));
+    assert!(near(
+        mode_level(Mode::FitMax(2.0), [300.0, 300.0], small, 1.0, 1.0),
+        1.5
+    ));
+    assert!(near(
+        mode_level(
+            Mode::FitMax(2.0),
+            [1000.0, 1000.0],
+            [2000.0, 2000.0],
+            1.0,
+            1.0
+        ),
+        0.5
+    ));
+
+    let mut st = ViewportState::new(Mode::FitMax(2.0));
+    st.set_frame([1000.0, 1000.0], 1.0);
+    st.set_content(Some(small));
+    assert_eq!(st.mode(), Mode::FitMax(2.0));
+    assert!(near(st.level().expect("capped fit level"), 2.0));
+    assert!(near2(st.drawn().expect("drawn size"), [400.0, 400.0]));
+
+    // Resizing smaller follows the frame below the 2x cap, then caps again when widened.
+    st.set_frame([300.0, 300.0], 1.0);
+    assert!(near(st.level().expect("fitted level"), 1.5));
+    assert!(near2(st.drawn().expect("drawn size"), [300.0, 300.0]));
+    st.set_frame([1000.0, 1000.0], 1.0);
+    assert!(near(st.level().expect("re-capped level"), 2.0));
+
+    // Manual zoom in past 2x and pan work, and reset returns to FitMax(2.0) centred.
+    st.zoom_to(6.0, None);
+    assert_eq!(st.mode(), Mode::Free);
+    assert!(near2(st.drawn().expect("zoomed drawn"), [1200.0, 1200.0]));
+    assert!(st.pan_by([50.0, -40.0]));
+    assert_eq!(st.pan(), [50.0, -40.0]);
+    st.reset();
+    assert_eq!((st.mode(), st.pan()), (Mode::FitMax(2.0), [0.0, 0.0]));
+    assert!(near(st.level().expect("reset level"), 2.0));
+
+    // Switching to Actual (1:1) drops to 100% and reset restores FitMax(2.0).
+    st.set_mode(Mode::Actual);
+    assert!(near(st.level().expect("actual level"), 1.0));
+    assert!(near2(st.drawn().expect("actual drawn"), [200.0, 200.0]));
+    st.reset();
+    assert!(near(st.level().expect("restored level"), 2.0));
+
+    // Non-positive or non-finite FitMax bounds normalize to Mode::Fit everywhere.
+    for invalid in [0.0, -2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let created = ViewportState::new(Mode::FitMax(invalid));
+        assert_eq!(created.default_mode(), Mode::Fit);
+        assert_eq!(created.mode(), Mode::Fit);
+
+        st.set_mode(Mode::FitMax(invalid));
+        assert_eq!(st.mode(), Mode::Fit);
+
+        st.set_default_mode(Mode::FitMax(invalid));
+        assert_eq!(st.default_mode(), Mode::Fit);
+        assert_eq!(st.mode(), Mode::Fit);
+    }
+}
+
+#[test]
 fn a_wheel_turned_away_zooms_in_and_a_notch_back_returns() {
     assert!(
         wheel_factor(40.0) > 1.0,
