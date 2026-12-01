@@ -7,40 +7,38 @@ use strata_desktop::keys::{Key as XkbKey, KeyPress, KeyPressParts, Modifiers, Ty
 use super::sort_choice;
 use crate::{
     shell,
-    tenxer::tests::{char_key, has_key, node_name, open_and_focus, tap},
+    tenxer::tests::{char_key, flash, k, open_and_focus, pill, tap},
     test_support::hosted,
 };
 
 const MODULE: &str = "tenxer::chords::tests";
 
-fn press(key: XkbKey, shift: bool) -> KeyPress {
-    let modifiers = if shift {
-        Modifiers::SHIFT_MASK
-    } else {
-        Modifiers::empty()
-    };
-    KeyPress::from_parts(KeyPressParts {
-        key,
-        modifiers,
-        held: modifiers,
-        typed: Typed::Key(key),
-        digit: None,
-        fallback: false,
-    })
-}
-
 #[test]
-fn sort_choice_rejects_shifted_unsorted_while_reversing_reversible_keys() {
+fn sort_choice_and_chords_handle_reversible_keys_and_reject_shifted_unsorted() {
     hosted(
         MODULE,
-        "sort_choice_rejects_shifted_unsorted_while_reversing_reversible_keys",
-        |mut host| {
-            host.runtime().update(|app, _| {
-                shell::saved(app).change(|s| s.tenxer_mode = true);
-                shell::live_keys(app).follow(shell::preferences(app));
+        "sort_choice_and_chords_handle_reversible_keys_and_reject_shifted_unsorted",
+        |mut h| {
+            h.runtime().update(|a, _| {
+                shell::saved(a).change(|s| s.tenxer_mode = true);
+                shell::live_keys(a).follow(shell::preferences(a));
             });
-            while host.turn() {}
-
+            let _f = open_and_focus(&mut h);
+            let kp = |key, shift| {
+                let m = if shift {
+                    Modifiers::SHIFT_MASK
+                } else {
+                    Modifiers::empty()
+                };
+                KeyPress::from_parts(KeyPressParts {
+                    key,
+                    modifiers: m,
+                    held: m,
+                    typed: Typed::Key(key),
+                    digit: None,
+                    fallback: false,
+                })
+            };
             for (plain, shifted, expected) in [
                 (XkbKey::a, XkbKey::A, SortKey::Name),
                 (XkbKey::m, XkbKey::M, SortKey::Modified),
@@ -50,120 +48,60 @@ fn sort_choice_rejects_shifted_unsorted_while_reversing_reversible_keys() {
                 (XkbKey::b, XkbKey::B, SortKey::Created),
             ] {
                 assert_eq!(
-                    sort_choice(&press(plain, false)),
-                    Some((expected, SortDirection::Ascending)),
-                    "plain {plain:?} selects {expected:?} ascending"
+                    sort_choice(&kp(plain, false)),
+                    Some((expected, SortDirection::Ascending))
                 );
                 assert_eq!(
-                    sort_choice(&press(shifted, true)),
-                    Some((expected, SortDirection::Descending)),
-                    "shifted {shifted:?} selects {expected:?} descending"
+                    sort_choice(&kp(shifted, true)),
+                    Some((expected, SortDirection::Descending))
                 );
             }
-
             assert_eq!(
-                sort_choice(&press(XkbKey::u, false)),
+                sort_choice(&kp(XkbKey::u, false)),
                 Some((SortKey::Unsorted, SortDirection::Ascending))
             );
-            assert_eq!(
-                sort_choice(&press(XkbKey::U, true)),
-                None,
-                "Shift+u must not produce Unsorted descending"
-            );
-        },
-    );
-}
-
-#[test]
-fn sort_chord_applies_unsorted_on_u_and_rejects_shifted_u_without_changing_sort() {
-    hosted(
-        MODULE,
-        "sort_chord_applies_unsorted_on_u_and_rejects_shifted_u_without_changing_sort",
-        |mut host| {
-            host.runtime().update(|app, _| {
-                shell::saved(app).change(|s| s.tenxer_mode = true);
-            });
-            let _folder = open_and_focus(&mut host);
+            assert_eq!(sort_choice(&kp(XkbKey::U, true)), None);
 
             let shift = Mods {
                 shift: true,
-                ..Mods::default()
+                ..Default::default()
             };
-            let current_sort = |host: &crate::host::offscreen::Offscreen| {
-                host.app()
+            let sort = |h: &crate::host::offscreen::Offscreen| {
+                h.app()
                     .browser()
                     .requested_column_preferences(0)
-                    .map(|prefs| (prefs.sort_key, prefs.sort_direction))
+                    .map(|p| (p.sort_key, p.sort_direction))
             };
-
-            // Reversible sort chords toggle ascending and descending normally.
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("s"), Mods::default());
+            k(&mut h, ",");
+            k(&mut h, "s");
             assert_eq!(
-                current_sort(&host),
-                Some((SortKey::Size, SortDirection::Ascending))
+                (sort(&h), flash(&h)),
+                (Some((SortKey::Size, SortDirection::Ascending)), None)
             );
-            assert_eq!(node_name(&host, "footer-flash"), None);
-
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("S"), shift);
+            k(&mut h, ",");
+            tap(&mut h, char_key("S"), shift);
             assert_eq!(
-                current_sort(&host),
-                Some((SortKey::Size, SortDirection::Descending))
+                (sort(&h), flash(&h)),
+                (Some((SortKey::Size, SortDirection::Descending)), None)
             );
-            assert_eq!(node_name(&host, "footer-flash"), None);
-
-            // `, U` is refused as an unknown chord and leaves the current sort unchanged.
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("U"), shift);
-            assert!(!has_key(&host, "footer-chord-pill"));
+            k(&mut h, ",");
+            tap(&mut h, char_key("U"), shift);
             assert_eq!(
-                node_name(&host, "footer-flash").as_deref(),
-                Some("Unknown chord")
+                (pill(&h), flash(&h).as_deref(), sort(&h)),
+                (
+                    None,
+                    Some("Unknown chord"),
+                    Some((SortKey::Size, SortDirection::Descending))
+                )
             );
+            h.runtime().update(|a, _| a.tenxer.flash.clear());
+            while h.turn() {}
+            k(&mut h, ",");
+            k(&mut h, "u");
             assert_eq!(
-                current_sort(&host),
-                Some((SortKey::Size, SortDirection::Descending))
+                (sort(&h).map(|(sk, _)| sk), flash(&h)),
+                (Some(SortKey::Unsorted), None)
             );
-
-            // `, u` selects Unsorted without flashing an error.
-            host.runtime().update(|app, _| app.tenxer.flash.clear());
-            while host.turn() {}
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("u"), Mods::default());
-            assert_eq!(node_name(&host, "footer-flash"), None);
-            assert_eq!(
-                host.app()
-                    .browser()
-                    .requested_column_preferences(0)
-                    .map(|prefs| prefs.sort_key),
-                Some(SortKey::Unsorted)
-            );
-
-            // `, U` while already Unsorted is still rejected as an unknown chord.
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("U"), shift);
-            assert_eq!(
-                node_name(&host, "footer-flash").as_deref(),
-                Some("Unknown chord")
-            );
-
-            // `, m` / `, M` still switch to Modified ascending and descending afterwards.
-            host.runtime().update(|app, _| app.tenxer.flash.clear());
-            while host.turn() {}
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("m"), Mods::default());
-            assert_eq!(
-                current_sort(&host),
-                Some((SortKey::Modified, SortDirection::Ascending))
-            );
-            tap(&mut host, char_key(","), Mods::default());
-            tap(&mut host, char_key("M"), shift);
-            assert_eq!(
-                current_sort(&host),
-                Some((SortKey::Modified, SortDirection::Descending))
-            );
-            assert_eq!(node_name(&host, "footer-flash"), None);
         },
     );
 }

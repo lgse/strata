@@ -4,29 +4,28 @@ use std::path::PathBuf;
 
 use super::*;
 
-fn local(path: &str) -> Location {
-    Location::local(PathBuf::from(path))
-}
-
 fn added(depth: usize, path: &str) -> Visit {
     Visit::Added {
         depth,
-        location: local(path),
+        location: Location::local(PathBuf::from(path)),
     }
 }
 
-/// Each case's events, in order, and the folders they record.
 #[test]
-fn a_column_is_recorded_once_its_folder_finishes_listing() {
-    let cases: [(&str, Vec<Visit>, &[&str]); 6] = [
+fn visits_record_local_columns_once_per_load_and_drop_non_local_or_reset() {
+    let non_local = Visit::Added {
+        depth: 0,
+        location: Location::uri("trash:///"),
+    };
+    let cases: [(&str, Vec<Visit>, &[&str]); 7] = [
         (
-            "a folder that lists",
+            "lists",
             vec![added(0, "/home/me"), Visit::Loaded(0)],
             &["/home/me"],
         ),
-        ("nothing before it lists", vec![added(0, "/home/me")], &[]),
+        ("before load", vec![added(0, "/home/me")], &[]),
         (
-            "another column's load records nothing",
+            "other column",
             vec![added(1, "/home/me/a"), Visit::Loaded(0), Visit::Loaded(1)],
             &["/home/me/a"],
         ),
@@ -36,7 +35,7 @@ fn a_column_is_recorded_once_its_folder_finishes_listing() {
             &["/home/me"],
         ),
         (
-            "a truncation forgets the columns it drops",
+            "truncated",
             vec![
                 added(0, "/home/me"),
                 added(1, "/home/me/a"),
@@ -47,31 +46,19 @@ fn a_column_is_recorded_once_its_folder_finishes_listing() {
             &["/home/me"],
         ),
         (
-            "a reset forgets every column",
+            "reset",
             vec![added(0, "/home/me"), Visit::Reset, Visit::Loaded(0)],
             &[],
         ),
+        ("non-local", vec![non_local, Visit::Loaded(0)], &[]),
     ];
     for (case, visits, expected) in cases {
         let mut recorder = Visits::default();
         let recorded: Vec<PathBuf> = visits
             .into_iter()
-            .filter_map(|visit| recorder.handle(visit))
+            .filter_map(|v| recorder.handle(v))
             .collect();
-        let expected: Vec<PathBuf> = expected.iter().map(PathBuf::from).collect();
-        assert_eq!(recorded, expected, "{case}");
+        let want: Vec<PathBuf> = expected.iter().map(PathBuf::from).collect();
+        assert_eq!(recorded, want, "{case}");
     }
-}
-
-#[test]
-fn a_folder_without_a_local_path_is_not_recorded() {
-    let mut recorder = Visits::default();
-    assert_eq!(
-        recorder.handle(Visit::Added {
-            depth: 0,
-            location: Location::uri("trash:///"),
-        }),
-        None
-    );
-    assert_eq!(recorder.handle(Visit::Loaded(0)), None);
 }

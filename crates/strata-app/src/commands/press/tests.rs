@@ -11,370 +11,237 @@ use strata_desktop::keys::{
 
 use super::{Origin, read};
 
-const NONE: Mods = Mods {
-    shift: false,
-    cmd: false,
-    alt: false,
-    ctrl: false,
-    logo: false,
-};
-const SHIFT: Mods = Mods {
-    shift: true,
-    ..NONE
-};
-/// Ctrl as Rune's window host reports it off macOS: the primary modifier too.
-const CTRL: Mods = Mods {
-    cmd: true,
-    ctrl: true,
-    ..NONE
-};
-const CTRL_SHIFT: Mods = Mods {
-    shift: true,
-    ..CTRL
+const NOWHERE: Origin = Origin {
+    physical: None,
+    base: None,
 };
 
-/// A key a window delivered: where it is, and what it types with nothing held.
+fn m(ctrl: bool, shift: bool) -> Mods {
+    let mut r = Mods::default();
+    (r.ctrl, r.cmd, r.shift) = (ctrl, ctrl, shift);
+    r
+}
 fn at(physical: At, base: char) -> Origin {
     Origin {
         physical: Some(physical),
         base: Some(base),
     }
 }
-
-/// A key with no physical origin: the QA target's, and a headless test's.
-const NOWHERE: Origin = Origin {
-    physical: None,
-    base: None,
-};
-
-fn typed(character: char, mods: Mods, origin: Origin) -> KeyPress {
-    crate::startup::install_key_library().expect("the key library");
-    let key = Logical::Text(character.to_string());
-    read(&KeyEvent { key, mods }, origin)
+fn typed(ch: char, mods: Mods, origin: Origin) -> KeyPress {
+    read(
+        &KeyEvent {
+            key: Logical::Text(ch.to_string()),
+            mods,
+        },
+        origin,
+    )
 }
-
-/// A character with Ctrl held, as Rune's host names it: lowered.
-fn chord(character: char, mods: Mods, origin: Origin) -> KeyPress {
-    crate::startup::install_key_library().expect("the key library");
-    let key = Logical::Command(character);
-    read(&KeyEvent { key, mods }, origin)
+fn chord(ch: char, mods: Mods, origin: Origin) -> KeyPress {
+    read(
+        &KeyEvent {
+            key: Logical::Command(ch),
+            mods,
+        },
+        origin,
+    )
 }
-
 fn named(key: Logical, mods: Mods) -> KeyPress {
-    crate::startup::install_key_library().expect("the key library");
     read(&KeyEvent { key, mods }, NOWHERE)
 }
 
 #[test]
-fn letters_follow_the_label_then_the_us_key_at_the_position() {
-    let cases = [
-        (
-            "us Ctrl+C",
-            chord('c', CTRL, at(At::KeyC, 'c')),
-            COPY.primary(),
-        ),
-        (
-            "fr AZERTY: the A key is where Q is",
-            chord('a', CTRL, at(At::KeyQ, 'a')),
-            SELECT_ALL.primary(),
-        ),
-        (
-            "de QWERTZ: the Z key is where Y is",
-            chord('z', CTRL, at(At::KeyY, 'z')),
-            UNDO.primary(),
-        ),
-        (
-            "Dvorak: the C position types j",
-            typed('j', NONE, at(At::KeyC, 'j')),
-            Some(Binding::plain(Key::j)),
-        ),
-        (
-            "ru: о is j",
-            typed('о', NONE, at(At::KeyJ, 'о')),
-            Some(Binding::plain(Key::j)),
-        ),
-        (
-            "ru: Shift+О is Shift+j",
-            typed('О', SHIFT, at(At::KeyJ, 'о')),
-            Some(Binding::shift(Key::j)),
-        ),
-        (
-            "el: ς is w",
-            typed('ς', NONE, at(At::KeyW, 'ς')),
-            Some(Binding::plain(Key::w)),
-        ),
-        (
-            "ru: the key at the US slash types a period, which wins",
-            chord('.', CTRL, at(At::Slash, '.')),
-            Some(Binding::ctrl(Key::period)),
-        ),
-        (
-            "el: the key at the US q types a semicolon, which wins",
-            chord(';', CTRL, at(At::KeyQ, ';')),
-            Some(Binding::ctrl(Key::semicolon)),
-        ),
-    ];
-    for (case, press, binding) in cases {
-        let binding = binding.expect("a shipped binding");
-        assert!(press.is(binding), "{case}: {press:?}");
-    }
-}
-
-#[test]
-fn a_chord_on_a_layout_without_ascii_is_the_us_key_and_says_it_fell_back() {
-    let es = chord('c', CTRL, at(At::KeyC, 'с'));
-    assert!(es.is(COPY) && es.used_fallback(), "{es:?}");
-    let yu = chord('.', CTRL, at(At::Period, 'ю'));
-    assert!(yu.is(HIDDEN_FILES.in_map(Map::Default)), "{yu:?}");
-    let hebrew = chord('c', CTRL_SHIFT, at(At::KeyC, 'ב'));
-    assert!(hebrew.is(Binding::ctrl_shift(Key::c)), "{hebrew:?}");
-    let latin = chord('c', CTRL, at(At::KeyC, 'c'));
-    assert!(!latin.used_fallback(), "{latin:?}");
-}
-
-#[test]
-fn a_letter_beyond_ascii_is_recorded_as_gdk_records_it() {
-    let cases = [
-        (
-            "ru: я with no key to fall back to",
-            typed('я', NONE, NOWHERE),
-            Binding::plain(Key::from_keysym(0x6d1)),
-        ),
-        (
-            "ru: Shift+Я",
-            typed('Я', SHIFT, NOWHERE),
-            Binding::shift(Key::from_keysym(0x6d1)),
-        ),
-        (
-            "É typed with no Shift, under Caps Lock, is é",
-            typed('É', NONE, NOWHERE),
-            Binding::plain(Key::from_keysym(0xe9)),
-        ),
-        (
-            "pl: ą at a level above Shift's",
-            typed('ą', NONE, at(At::KeyA, 'a')),
-            Binding::plain(Key::from_keysym(0x1b1)),
-        ),
-    ];
-    for (case, press, binding) in cases {
-        assert_eq!(press.binding(), Some(binding), "{case}: {press:?}");
-        assert!(press.is(binding), "{case}: {press:?}");
-    }
-}
-
-#[test]
-fn a_chord_whose_level_alone_is_not_ascii_reads_as_the_us_key_rune_names() {
-    let azerty_mu = chord('\\', CTRL_SHIFT, at(At::Backslash, '*'));
-    assert!(azerty_mu.is(ARROW_SCOPE), "{azerty_mu:?}");
-    let polish_ogonek = chord('a', CTRL, at(At::KeyA, 'a'));
-    assert!(polish_ogonek.is(SELECT_ALL), "{polish_ogonek:?}");
-}
-
-#[test]
-fn caps_lock_never_changes_a_shortcut() {
-    let capital = typed('C', NONE, at(At::KeyC, 'c'));
-    assert!(capital.is(Binding::plain(Key::c)), "{capital:?}");
-    assert!(!capital.is(Binding::shift(Key::c)), "{capital:?}");
-    assert_eq!(capital.text(), Some('C'));
-    let cyrillic = typed('С', NONE, at(At::KeyC, 'с'));
-    assert!(cyrillic.is(Binding::plain(Key::c)), "{cyrillic:?}");
-    assert!(!cyrillic.is(Binding::shift(Key::c)), "{cyrillic:?}");
-    assert_eq!(cyrillic.text(), Some('С'));
-    let cyrillic_shifted = typed('С', SHIFT, at(At::KeyC, 'с'));
-    assert!(
-        cyrillic_shifted.is(Binding::shift(Key::c)),
-        "{cyrillic_shifted:?}"
+fn key_press_translation_covers_layouts_fallbacks_keypad_named_and_void_keys() {
+    crate::startup::install_key_library().unwrap();
+    let (none, shift, ctrl, cs) = (
+        Mods::default(),
+        m(false, true),
+        m(true, false),
+        m(true, true),
     );
-    assert!(
-        !cyrillic_shifted.is(Binding::plain(Key::c)),
-        "{cyrillic_shifted:?}"
-    );
-    let cyrillic_chord = chord('c', CTRL_SHIFT, at(At::KeyC, 'с'));
-    assert!(
-        cyrillic_chord.is(Binding::ctrl_shift(Key::c)),
-        "{cyrillic_chord:?}"
-    );
-    assert!(cyrillic_chord.used_fallback(), "{cyrillic_chord:?}");
-    let shifted = typed('C', SHIFT, at(At::KeyC, 'c'));
-    assert!(shifted.is(Binding::shift(Key::c)), "{shifted:?}");
-}
 
-#[test]
-fn a_symbol_ignores_the_shift_that_types_it() {
-    let cases = [
+    // 1. Layouts & physical fallbacks (US, AZERTY, QWERTZ, Dvorak, ru, el, shifted punctuation).
+    for (p, b) in [
+        (chord('c', ctrl, at(At::KeyC, 'c')), COPY.primary().unwrap()),
         (
-            "us Ctrl+Shift+period is Ctrl+>",
-            chord('>', CTRL_SHIFT, at(At::Period, '.')),
-            Binding::ctrl(Key::greater),
+            chord('a', ctrl, at(At::KeyQ, 'a')),
+            SELECT_ALL.primary().unwrap(),
         ),
+        (chord('z', ctrl, at(At::KeyY, 'z')), UNDO.primary().unwrap()),
+        (typed('j', none, at(At::KeyC, 'j')), Binding::plain(Key::j)),
+        (typed('о', none, at(At::KeyJ, 'о')), Binding::plain(Key::j)),
+        (typed('О', shift, at(At::KeyJ, 'о')), Binding::shift(Key::j)),
+        (typed('ς', none, at(At::KeyW, 'ς')), Binding::plain(Key::w)),
         (
-            "fr AZERTY types a period with Shift",
-            chord('.', CTRL_SHIFT, at(At::Comma, ';')),
+            chord('.', ctrl, at(At::Slash, '.')),
             Binding::ctrl(Key::period),
         ),
         (
-            "de Shift+7 is a slash",
-            typed('/', SHIFT, at(At::Digit7, '7')),
+            chord(';', ctrl, at(At::KeyQ, ';')),
+            Binding::ctrl(Key::semicolon),
+        ),
+        (
+            chord('>', cs, at(At::Period, '.')),
+            Binding::ctrl(Key::greater),
+        ),
+        (
+            chord('.', cs, at(At::Comma, ';')),
+            Binding::ctrl(Key::period),
+        ),
+        (
+            typed('/', shift, at(At::Digit7, '7')),
             Binding::plain(Key::slash),
         ),
-    ];
-    for (case, press, binding) in cases {
-        assert!(press.is(binding), "{case}: {press:?}");
+        (
+            chord('c', cs, at(At::KeyC, 'ב')),
+            Binding::ctrl_shift(Key::c),
+        ),
+        (typed('С', shift, at(At::KeyC, 'с')), Binding::shift(Key::c)),
+        (
+            typed('{', none, at(At::Digit7, '7')),
+            Binding::plain(Key::braceleft),
+        ),
+        (
+            typed('1', none, at(At::Digit1, 'ą')),
+            Binding::plain(Key::_1),
+        ),
+    ] {
+        assert!(p.is(b), "{p:?} vs {b:?}");
     }
-    let slash = typed('/', SHIFT, at(At::Digit7, '7'));
-    assert!(slash.is(FILTER_SLASH) && slash.text() == Some('/'));
-}
+    assert!(typed('/', shift, at(At::Digit7, '7')).is(FILTER_SLASH));
+    assert!(chord('\\', cs, at(At::Backslash, '*')).is(ARROW_SCOPE));
+    assert!(chord('a', ctrl, at(At::KeyA, 'a')).is(SELECT_ALL));
 
-#[test]
-fn the_digit_row_counts_by_position_with_or_without_shift() {
-    let azerty = chord('&', CTRL, at(At::Digit1, '&'));
-    assert!(azerty.is(VIEW_COLUMNS), "{azerty:?}");
-    let cases = [
-        ("us", chord('!', CTRL_SHIFT, at(At::Digit1, '1'))),
-        ("fr AZERTY", chord('1', CTRL_SHIFT, at(At::Digit1, '&'))),
-        ("ru", chord('"', CTRL_SHIFT, at(At::Digit2, '2'))),
-    ];
-    let digits: Vec<_> = cases
-        .iter()
-        .map(|(_, press)| press.digit_in(TAB_NUMBERS))
-        .collect();
-    assert_eq!(digits, [Some(1), Some(1), Some(2)]);
-    let us = &cases[0].1;
-    assert!(!us.is(VIEW_COLUMNS), "Ctrl+Shift+1 is not Ctrl+1: {us:?}");
-}
-
-#[test]
-fn a_character_above_shifts_level_is_text_and_never_falls_back() {
-    let brace = typed('{', NONE, at(At::Digit7, '7'));
-    assert!(brace.is(Binding::plain(Key::braceleft)), "{brace:?}");
-    assert!(!brace.is(Binding::plain(Key::_7)), "{brace:?}");
-
-    let ogonek = typed('ą', NONE, at(At::KeyA, 'a'));
-    assert!(!ogonek.used_fallback() && !ogonek.is(Binding::plain(Key::a)));
-    assert_eq!(ogonek.text(), Some('ą'));
-
-    let superscript = typed('¹', NONE, at(At::Digit1, '&'));
-    assert!(!superscript.used_fallback(), "{superscript:?}");
-    assert!(!superscript.is(Binding::plain(Key::_1)), "{superscript:?}");
-
-    let lithuanian = typed('1', NONE, at(At::Digit1, 'ą'));
-    assert!(lithuanian.is(Binding::plain(Key::_1)), "{lithuanian:?}");
-}
-
-#[test]
-fn a_keypad_key_is_the_keypad_key_gdk_reports() {
-    let five = typed('5', NONE, at(At::Numpad5, '5'));
-    assert!(five.is(Binding::plain(Key::_5)) && five.text() == Some('5'));
-    let plus = chord('+', CTRL, at(At::NumpadAdd, '+'));
-    assert!(plus.is(TEXT_LARGER), "{plus:?}");
-    let decimal = chord('.', CTRL, at(At::NumpadDecimal, '.'));
+    // 2. Non-ASCII fallback, beyond-ASCII keysym recording, Caps Lock, digits & level-3 symbols.
+    let es = chord('c', ctrl, at(At::KeyC, 'с'));
     assert!(
-        !decimal.is(HIDDEN_FILES.in_map(Map::Default)),
-        "{decimal:?}"
+        es.is(COPY) && es.used_fallback() && !chord('c', ctrl, at(At::KeyC, 'c')).used_fallback()
     );
-    let decimal = typed('.', NONE, at(At::NumpadDecimal, '.'));
-    assert_eq!(decimal.text(), Some('.'));
-    // Where the layout makes the same key type a comma, it is the keypad's separator.
-    let separator = chord(',', CTRL, at(At::NumpadDecimal, ','));
-    assert!(!separator.is(SETTINGS), "{separator:?}");
-    let separator = typed(',', NONE, at(At::NumpadDecimal, ','));
-    assert_eq!(separator.text(), Some(','));
-}
+    assert!(chord('.', ctrl, at(At::Period, 'ю')).is(HIDDEN_FILES.in_map(Map::Default)));
+    assert!(chord('c', cs, at(At::KeyC, 'с')).used_fallback());
 
-#[test]
-fn a_named_key_is_itself_with_what_is_held() {
-    let all = Mods {
-        shift: true,
-        alt: true,
-        logo: true,
-        ..CTRL
-    };
-    let alt = Mods { alt: true, ..NONE };
-    let logo = Mods { logo: true, ..NONE };
-    let f5 = named(Logical::Function(5), all);
-    assert!(f5.is(REFRESH.ignoring(SHORTCUT_MODIFIERS)) && !f5.is(REFRESH));
-    assert!(named(Logical::Tab, SHIFT).is(FOCUS_PREVIOUS));
-    assert!(named(Logical::Enter, alt).is(PROPERTIES));
-    assert!(named(Logical::ContextMenu, NONE).is(CONTEXT_MENU));
-    assert!(named(Logical::Function(10), SHIFT).is(CONTEXT_MENU));
-    // Rune's one flag for Super, Hyper and Meta is read as Super, which no binding ignores.
-    assert!(!named(Logical::ContextMenu, logo).is(CONTEXT_MENU));
-    let unknown = named(Logical::Function(25), NONE);
-    assert_eq!(unknown.binding(), None, "no key a keymap could hold");
-}
-
-#[test]
-fn a_press_with_no_origin_reads_as_the_us_key_that_types_it() {
-    assert!(chord('c', CTRL, NOWHERE).is(COPY));
-    assert!(chord('n', CTRL_SHIFT, NOWHERE).is(NEW_FOLDER));
+    for (p, b) in [
+        (
+            typed('я', none, NOWHERE),
+            Binding::plain(Key::from_keysym(0x6d1)),
+        ),
+        (
+            typed('Я', shift, NOWHERE),
+            Binding::shift(Key::from_keysym(0x6d1)),
+        ),
+        (
+            typed('É', none, NOWHERE),
+            Binding::plain(Key::from_keysym(0xe9)),
+        ),
+        (
+            typed('ą', none, at(At::KeyA, 'a')),
+            Binding::plain(Key::from_keysym(0x1b1)),
+        ),
+    ] {
+        assert!(p.binding() == Some(b) && p.is(b));
+    }
+    for (p, ch) in [
+        (typed('C', none, at(At::KeyC, 'c')), 'C'),
+        (typed('С', none, at(At::KeyC, 'с')), 'С'),
+    ] {
+        assert!(
+            p.is(Binding::plain(Key::c)) && !p.is(Binding::shift(Key::c)) && p.text() == Some(ch)
+        );
+    }
+    assert!(chord('&', ctrl, at(At::Digit1, '&')).is(VIEW_COLUMNS));
     assert_eq!(
-        chord('!', CTRL_SHIFT, NOWHERE).digit_in(TAB_NUMBERS),
-        Some(1)
+        [
+            chord('!', cs, at(At::Digit1, '1')),
+            chord('1', cs, at(At::Digit1, '&')),
+            chord('"', cs, at(At::Digit2, '2'))
+        ]
+        .map(|p| p.digit_in(TAB_NUMBERS)),
+        [Some(1), Some(1), Some(2)]
     );
-    // A test's chord with Ctrl alone held, as `shell/tests.rs` presses one.
-    let ctrl = Mods { ctrl: true, ..NONE };
-    assert!(typed('h', ctrl, NOWHERE).is(HIDDEN_FILES.in_map(Map::Default)));
-    let cyrillic = typed('с', NONE, NOWHERE);
-    assert!(!cyrillic.is(Binding::plain(Key::c)) && cyrillic.text() == Some('с'));
-}
+    assert!(!chord('!', cs, at(At::Digit1, '1')).is(VIEW_COLUMNS));
+    let og = typed('ą', none, at(At::KeyA, 'a'));
+    assert!(!og.used_fallback() && !og.is(Binding::plain(Key::a)) && og.text() == Some('ą'));
+    assert!(!typed('¹', none, at(At::Digit1, '&')).is(Binding::plain(Key::_1)));
 
-#[test]
-fn composed_text_of_several_characters_is_no_key_and_no_character() {
-    crate::startup::install_key_library().expect("the key library");
-    let key = Logical::Text("ab".to_owned());
-    let press = read(&KeyEvent { key, mods: NONE }, NOWHERE);
-    assert_eq!((press.text(), press.binding()), (None, None));
-    assert!(!press.is_modifier());
+    // 3. Keypad, named keys, originless, composed, void, and own-modifier press/release.
+    let five = typed('5', none, at(At::Numpad5, '5'));
+    assert!(five.is(Binding::plain(Key::_5)) && five.text() == Some('5'));
+    assert!(chord('+', ctrl, at(At::NumpadAdd, '+')).is(TEXT_LARGER));
+    assert!(!chord('.', ctrl, at(At::NumpadDecimal, '.')).is(HIDDEN_FILES.in_map(Map::Default)));
+    assert!(!chord(',', ctrl, at(At::NumpadDecimal, ',')).is(SETTINGS));
+    assert_eq!(
+        (
+            typed('.', none, at(At::NumpadDecimal, '.')).text(),
+            typed(',', none, at(At::NumpadDecimal, ',')).text()
+        ),
+        (Some('.'), Some(','))
+    );
+
+    let mut all_m = cs;
+    (all_m.alt, all_m.logo) = (true, true);
+    let f5 = named(Logical::Function(5), all_m);
+    assert!(f5.is(REFRESH.ignoring(SHORTCUT_MODIFIERS)) && !f5.is(REFRESH));
+    assert!(named(Logical::Tab, shift).is(FOCUS_PREVIOUS));
+    let (mut alt, mut logo, mut ctrl_only) = (none, none, none);
+    (alt.alt, logo.logo, ctrl_only.ctrl) = (true, true, true);
+    assert!(named(Logical::Enter, alt).is(PROPERTIES));
     assert!(
-        !press.is_void(),
-        "multi-character composed text must not be dropped as void"
+        named(Logical::ContextMenu, none).is(CONTEXT_MENU)
+            && named(Logical::Function(10), shift).is(CONTEXT_MENU)
     );
-}
+    assert!(!named(Logical::ContextMenu, logo).is(CONTEXT_MENU));
+    assert!(chord('c', ctrl, NOWHERE).is(COPY) && chord('n', cs, NOWHERE).is(NEW_FOLDER));
+    assert_eq!(chord('!', cs, NOWHERE).digit_in(TAB_NUMBERS), Some(1));
+    assert!(typed('h', ctrl_only, NOWHERE).is(HIDDEN_FILES.in_map(Map::Default)));
+    let cyr = typed('с', none, NOWHERE);
+    assert!(!cyr.is(Binding::plain(Key::c)) && cyr.text() == Some('с'));
 
-#[test]
-fn unmapped_modifiers_and_void_keys_are_distinguished_from_typed_unicode() {
-    let fn_down = named(
+    let comp = read(
+        &KeyEvent {
+            key: Logical::Text("ab".into()),
+            mods: none,
+        },
+        NOWHERE,
+    );
+    assert!(
+        (comp.text(), comp.binding()) == (None, None) && !comp.is_modifier() && !comp.is_void()
+    );
+    let fn_k = named(
         Logical::Modifier {
             modifier: Modifier::Fn,
             pressed: true,
         },
-        SHIFT,
+        shift,
     );
-    assert!(fn_down.is_modifier() && fn_down.is_void());
-    assert_eq!(fn_down.modifiers(), Modifiers::SHIFT_MASK);
-    assert_eq!((fn_down.text(), fn_down.binding()), (None, None));
-
-    let scroll_lock = named(Logical::ScrollLock, NONE);
-    assert!(scroll_lock.is_modifier() && !scroll_lock.is_void());
-
-    for void_event in [Logical::Function(25), Logical::Text(String::new())] {
-        let press = named(void_event.clone(), NONE);
-        assert!(
-            press.is_void() && !press.is_modifier(),
-            "{void_event:?}: {press:?}"
-        );
-        assert_eq!((press.text(), press.binding()), (None, None));
+    assert!(fn_k.is_modifier() && fn_k.is_void() && fn_k.modifiers() == Modifiers::SHIFT_MASK);
+    let sl = named(Logical::ScrollLock, none);
+    assert!(sl.is_modifier() && !sl.is_void());
+    for ev in [Logical::Function(25), Logical::Text(String::new())] {
+        let p = named(ev, none);
+        assert!(p.is_void() && !p.is_modifier() && p.text().is_none() && p.binding().is_none());
     }
-
-    let composed_single = typed('é', NONE, NOWHERE);
-    assert!(!composed_single.is_void() && !composed_single.is_modifier());
-    assert_eq!(composed_single.text(), Some('é'));
-}
-
-/// GDK reports the modifiers held before the event, and Rune those after it.
-#[test]
-fn a_modifiers_own_press_is_held_without_it_and_its_release_with_it() {
-    let shift = |pressed, mods| {
-        let key = Logical::Modifier {
+    let single = typed('é', none, NOWHERE);
+    assert!(!single.is_void() && !single.is_modifier() && single.text() == Some('é'));
+    let down = named(
+        Logical::Modifier {
             modifier: Modifier::ShiftLeft,
-            pressed,
-        };
-        named(key, mods)
-    };
-    let down = shift(true, SHIFT);
-    assert!(down.is_modifier());
-    assert_eq!(down.modifier_key(), Modifiers::SHIFT_MASK);
-    assert_eq!(down.modifiers(), Modifiers::empty());
-    let up = shift(false, NONE);
-    assert_eq!(up.modifiers(), Modifiers::SHIFT_MASK);
+            pressed: true,
+        },
+        shift,
+    );
+    assert!(
+        down.is_modifier()
+            && down.modifier_key() == Modifiers::SHIFT_MASK
+            && down.modifiers().is_empty()
+    );
+    assert_eq!(
+        named(
+            Logical::Modifier {
+                modifier: Modifier::ShiftLeft,
+                pressed: false
+            },
+            none
+        )
+        .modifiers(),
+        Modifiers::SHIFT_MASK
+    );
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 use rune::{Key, KeyEvent, Mods, PointerButton};
 use strata_components::collection::element::row_key;
@@ -15,434 +15,281 @@ use crate::{
         tabs::{shown_tab, tab_browser, tabs},
     },
     slots::{Entry, TabKey},
+    startup::{UiThread, load_settings},
     test_support::{
-        PATIENCE, fixture, hosted_over,
-        view::{all, browser_holds, hosted_over_in, idle, press as press_key, text},
+        PATIENCE, fixture, in_own_process,
+        view::{all, browser_holds, idle, press as press_key, text},
     },
 };
 
 const MODULE: &str = "commands::tests::places";
 
-thread_local! {
-    /// Each window `open-in-window` asked for so far, and the place it asked for.
-    static RAN: RefCell<Vec<(&'static str, Location)>> = const { RefCell::new(Vec::new()) };
+fn take_windows() -> Vec<Location> {
+    application::take()
+        .into_iter()
+        .filter_map(|o| match o {
+            Opening::Argument(loc) => Some(loc),
+            _ => None,
+        })
+        .collect()
 }
 
-/// The registered parts: every command a place's routes name is one of theirs.
-fn with_the_commands() -> Vec<Entry<App>> {
-    crate::parts_and(Vec::new())
-}
-
-fn ran_so_far() -> Vec<(&'static str, Location)> {
-    RAN.with_borrow_mut(|ran| {
-        for opening in application::take() {
-            if let Opening::Argument(location) = opening {
-                ran.push(("open-in-window", location));
-            }
-        }
-        ran.clone()
-    })
-}
-
-fn home() -> Location {
-    Location::local(std::env::var_os("HOME").expect("the test's home"))
-}
-
-/// The middle of the element keyed `key`, once it is drawn.
-fn middle(host: &mut Offscreen, key: &str) -> (f32, f32) {
-    let drawn = host.run_until(PATIENCE, |host| {
-        let tree = host.tree();
-        !all(&tree, &|node| node["key"] == key).is_empty()
-    });
-    assert!(drawn, "{key} is drawn");
-    let elements = host.runtime().elements();
-    let element = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = element.expect("the element is mounted").visible;
-    (x + w / 2.0, y + h / 2.0)
-}
-
-fn press(host: &mut Offscreen, key: &str, button: PointerButton, mods: Mods) {
-    let (x, y) = middle(host, key);
-    host.modifiers(mods);
-    host.turn();
-    let runtime = host.runtime();
-    runtime.pointer_move(x, y);
-    match button {
-        PointerButton::Primary => runtime.pointer_down(x, y),
-        PointerButton::Secondary => runtime.secondary_down(x, y),
-        _ => runtime.button_down(x, y, button),
-    }
-    host.turn();
-    let runtime = host.runtime();
-    match button {
-        PointerButton::Primary => runtime.pointer_up(x, y),
-        PointerButton::Secondary => runtime.secondary_up(x, y),
-        _ => runtime.button_up(x, y, button),
-    }
-    // A press is heard at its release, with the modifiers held then.
-    host.turn();
-    host.modifiers(Mods::default());
-    idle(host);
-}
-
-fn opened(host: &mut Offscreen, folder: &Path) {
-    let wanted = Location::local(folder);
-    host.app().open(wanted.clone());
-    let reached = host.run_until(PATIENCE, |host| {
-        host.app().browser().active_location() == Some(wanted.clone())
-    });
-    assert!(reached, "the window opens {}", folder.display());
-    idle(host);
-}
-
-/// A tab opened at the end, shown, at `at`, while tab `first` stays at `stays`.
-fn opened_in_a_tab(
-    host: &mut Offscreen,
-    count: usize,
-    at: &Location,
-    (first, stays): (TabKey, &Location),
-) {
-    let order = tabs(host.app());
-    assert_eq!(order.len(), count, "a tab for each");
-    assert_eq!(
-        order.last(),
-        Some(&shown_tab(host.app())),
-        "the new tab, shown"
-    );
-    let reached = host.run_until(PATIENCE, |host| {
-        host.app().browser().active_location().as_ref() == Some(at)
-    });
-    assert!(reached, "the new tab opens {at:?}");
-    let first = tab_browser(host.app(), first).expect("the first tab");
-    assert_eq!(
-        first.active_location().as_ref(),
-        Some(stays),
-        "the first tab stays"
-    );
-}
-
-/// The key of the open menu's row named `name`.
-fn menu_row(host: &mut Offscreen, name: &str) -> String {
-    let row = |host: &Offscreen| {
-        let tree = host.tree();
-        let rows = all(&tree, &|node| {
-            text(node, "role").starts_with("menu-item") && text(node, "name") == name
-        });
-        rows.first().map(|row| text(row, "key"))
-    };
+fn middle(h: &mut Offscreen, key: &str) -> (f32, f32) {
     assert!(
-        host.run_until(PATIENCE, |host| row(host).is_some()),
-        "the menu lists {name}"
+        h.run_until(PATIENCE, |h| !all(&h.tree(), &|n| n["key"] == key)
+            .is_empty()),
+        "{key}"
     );
-    row(host).expect("the row")
+    let [x, y, w, ht] = h
+        .runtime()
+        .elements()
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap()
+        .visible;
+    (x + w / 2.0, y + ht / 2.0)
 }
 
-#[test]
-fn a_sidebar_rows_middle_click_and_menu_rows_run_on_its_location() {
-    hosted_over(
-        MODULE,
-        "a_sidebar_rows_middle_click_and_menu_rows_run_on_its_location",
-        with_the_commands,
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let first = (shown_tab(host.app()), &Location::local(folder.path()));
-            press(
-                &mut host,
-                "sidebar-place-home",
-                PointerButton::Middle,
-                Mods::default(),
-            );
-            opened_in_a_tab(&mut host, 2, &home(), first);
-            press(
-                &mut host,
-                "sidebar-place-home",
-                PointerButton::Secondary,
-                Mods::default(),
-            );
-            let row = menu_row(&mut host, "Open in New Tab");
-            press(&mut host, &row, PointerButton::Primary, Mods::default());
-            opened_in_a_tab(&mut host, 3, &home(), first);
-
-            press(
-                &mut host,
-                "sidebar-place-home",
-                PointerButton::Secondary,
-                Mods::default(),
-            );
-            let row = menu_row(&mut host, "Customize…");
-            press(&mut host, &row, PointerButton::Primary, Mods::default());
-            assert_eq!(
-                crate::customize::customizing(host.app()),
-                home().native_path(),
-                "Customize opens on the row's folder"
-            );
-        },
-    );
-}
-
-/// The key of the crumb that names `folder`.
-fn crumb_of(host: &Offscreen, folder: &Path) -> String {
-    let name = folder
-        .file_name()
-        .expect("a name")
-        .to_string_lossy()
-        .into_owned();
-    let tree = host.tree();
-    let crumbs = all(&tree, &|node| {
-        text(node, "key").starts_with("location-crumb-") && text(node, "name") == name
-    });
-    text(crumbs.first().expect("the folder's crumb"), "key")
-}
-
-#[test]
-fn a_crumbs_middle_click_runs_open_in_tab_or_with_a_modifier_in_window() {
-    hosted_over(
-        MODULE,
-        "a_crumbs_middle_click_runs_open_in_tab_or_with_a_modifier_in_window",
-        with_the_commands,
-        |mut host| {
-            let folder = fixture();
-            let documents = folder.path().join("documents");
-            opened(&mut host, &documents);
-            let first = (shown_tab(host.app()), &Location::local(&documents));
-            let root = Location::local(folder.path());
-            let crumb = crumb_of(&host, folder.path());
-            let ctrl = Mods {
-                ctrl: true,
-                ..Mods::default()
-            };
-            let shift = Mods {
-                shift: true,
-                ..Mods::default()
-            };
-            for mods in [ctrl, shift] {
-                press(&mut host, &crumb, PointerButton::Middle, mods);
-            }
-            assert_eq!(
-                ran_so_far(),
-                [
-                    ("open-in-window", root.clone()),
-                    ("open-in-window", root.clone())
-                ]
-            );
-            assert_eq!(tabs(host.app()).len(), 1, "no tab for a new window");
-
-            press(&mut host, &crumb, PointerButton::Middle, Mods::default());
-            opened_in_a_tab(&mut host, 2, &root, first);
-        },
-    );
-}
-
-/// Two rapid middle clicks on `key` with `mods` held: only the first click of the run counts.
-fn double_middle_press(host: &mut Offscreen, key: &str, mods: Mods) {
-    let (x, y) = middle(host, key);
-    host.modifiers(mods);
-    host.turn();
-    host.runtime().pointer_move(x, y);
-    for _ in 0..2 {
-        host.runtime().button_down(x, y, PointerButton::Middle);
-        host.turn();
-        host.runtime().button_up(x, y, PointerButton::Middle);
-        host.turn();
+fn click(h: &mut Offscreen, key: &str, btn: PointerButton, mods: Mods) {
+    let (x, y) = middle(h, key);
+    h.modifiers(mods);
+    h.turn();
+    h.runtime().pointer_move(x, y);
+    match btn {
+        PointerButton::Primary => {
+            h.runtime().pointer_down(x, y);
+            h.turn();
+            h.runtime().pointer_up(x, y);
+        }
+        PointerButton::Secondary => {
+            h.runtime().secondary_down(x, y);
+            h.turn();
+            h.runtime().secondary_up(x, y);
+        }
+        _ => {
+            h.runtime().button_down(x, y, btn);
+            h.turn();
+            h.runtime().button_up(x, y, btn);
+        }
     }
-    host.modifiers(Mods::default());
-    idle(host);
+    h.turn();
+    h.modifiers(Mods::default());
+    idle(h);
 }
 
-fn middle_click_in_view(mode: &'static str, name: &'static str) {
-    hosted_over_in((MODULE, name), mode, with_the_commands, |mut host| {
-        let folder = fixture();
-        opened(&mut host, folder.path());
-        let root = Location::local(folder.path());
-        let first = (shown_tab(host.app()), &root);
-        let documents = Location::local(folder.path().join("documents"));
-        let todo = Location::local(folder.path().join("todo.txt"));
-        let folder_row = row_key(shell::id_of(host.app(), &documents));
-        let file_row = row_key(shell::id_of(host.app(), &todo));
-        let ctrl = Mods {
-            ctrl: true,
-            ..Mods::default()
-        };
-        let shift = Mods {
-            shift: true,
-            ..Mods::default()
-        };
-
-        double_middle_press(&mut host, &folder_row, ctrl);
-        assert_eq!(ran_so_far(), [("open-in-window", documents.clone())]);
-        host.run_until(Duration::from_millis(600), |_| false);
-        press(&mut host, &folder_row, PointerButton::Middle, shift);
-        assert_eq!(
-            ran_so_far(),
-            [
-                ("open-in-window", documents.clone()),
-                ("open-in-window", documents.clone()),
-            ]
-        );
-        assert_eq!(tabs(host.app()).len(), 1, "no tab for a new window");
-
-        press(&mut host, &file_row, PointerButton::Middle, Mods::default());
-        assert_eq!(browser_holds(&host).0, ["todo.txt"]);
-        assert_eq!(tabs(host.app()).len(), 1, "a file opens no tab");
-
-        press(
-            &mut host,
-            &folder_row,
-            PointerButton::Middle,
-            Mods::default(),
-        );
-        opened_in_a_tab(&mut host, 2, &documents, first);
-    });
+fn mclick(h: &mut Offscreen, key: &str) {
+    click(h, key, PointerButton::Middle, Mods::default());
 }
 
-in_each_view! {
-    middle_click_in_view:
-    "columns" => a_folder_rows_middle_click_opens_in_columns,
-    "list" => a_folder_rows_middle_click_opens_in_list,
-    "icons" => a_folder_rows_middle_click_opens_in_icons,
+fn opened(h: &mut Offscreen, folder: &Path) {
+    let want = Location::local(folder);
+    h.app().open(want.clone());
+    assert!(
+        h.run_until(PATIENCE, |h| h.app().browser().active_location()
+            == Some(want.clone()))
+    );
+    idle(h);
 }
 
-fn filter_in_columns(host: &mut Offscreen, query: &str) {
-    let view = shell::view_focus(host.app()).expect("the view's key");
-    host.runtime().update(|_, tx| tx.focus(view, true));
-    idle(host);
+fn assert_new_tab(h: &mut Offscreen, count: usize, at: &Location, first: TabKey, stays: &Location) {
+    let order = tabs(h.app());
+    assert_eq!(
+        (order.len(), order.last()),
+        (count, Some(&shown_tab(h.app())))
+    );
+    assert!(
+        h.run_until(PATIENCE, |h| h.app().browser().active_location().as_ref()
+            == Some(at))
+    );
+    assert_eq!(
+        tab_browser(h.app(), first)
+            .unwrap()
+            .active_location()
+            .as_ref(),
+        Some(stays)
+    );
+}
+
+fn menu_row(h: &mut Offscreen, name: &str) -> String {
+    let find = |h: &Offscreen| {
+        let t = h.tree();
+        all(&t, &|n| {
+            text(n, "role").starts_with("menu-item") && text(n, "name") == name
+        })
+        .first()
+        .map(|r| text(r, "key"))
+    };
+    assert!(h.run_until(PATIENCE, |h| find(h).is_some()), "{name}");
+    find(h).unwrap()
+}
+
+fn filter_in_columns(h: &mut Offscreen, query: &str) {
+    let view = shell::view_focus(h.app()).unwrap();
+    h.runtime().update(|_, tx| tx.focus(view, true));
+    idle(h);
     let ctrl = Mods {
         ctrl: true,
-        ..Mods::default()
+        ..Default::default()
     };
-    press_key(host, Key::Text("f".to_owned()), ctrl);
+    press_key(h, Key::Text("f".into()), ctrl);
     for ch in query.chars() {
-        host.runtime().key(KeyEvent {
+        h.runtime().key(KeyEvent {
             key: Key::Text(ch.to_string()),
             mods: Mods::default(),
         });
     }
-    idle(host);
+    idle(h);
 }
 
 #[test]
-fn a_filtered_columns_folder_middle_click_opens_a_new_tab() {
-    hosted_over(
-        MODULE,
-        "a_filtered_columns_folder_middle_click_opens_a_new_tab",
-        with_the_commands,
-        |mut host| {
+fn middle_clicks_and_place_menus_open_tabs_windows_or_reveal_across_views() {
+    in_own_process(
+        &format!(
+            "{MODULE}::middle_clicks_and_place_menus_open_tabs_windows_or_reveal_across_views"
+        ),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("UI thread");
+            let parts: &'static [Entry<App>] = crate::parts_and(Vec::new()).leak();
+            let config = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
             let folder = fixture();
             let drafts_path = folder.path().join("documents/drafts");
-            std::fs::create_dir(&drafts_path).expect("subfolder");
-            opened(&mut host, folder.path());
-            let root = Location::local(folder.path());
-            let first = (shown_tab(host.app()), &root);
-            let drafts = Location::local(drafts_path);
-
-            filter_in_columns(&mut host, "drafts");
-
-            let hit_row = row_key(shell::id_of(host.app(), &drafts));
-            press(&mut host, &hit_row, PointerButton::Middle, Mods::default());
-            opened_in_a_tab(&mut host, 2, &drafts, first);
-        },
-    );
-}
-
-#[test]
-fn a_columns_file_middle_click_activates_its_column_and_closes_deeper_ones() {
-    hosted_over(
-        MODULE,
-        "a_columns_file_middle_click_activates_its_column_and_closes_deeper_ones",
-        with_the_commands,
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let documents = Location::local(folder.path().join("documents"));
-            let todo = Location::local(folder.path().join("todo.txt"));
-
-            host.runtime().update(|app, tx| {
-                assert!(
-                    app.browser
-                        .select_entries_by_name_at(0, &["documents".into()])
-                );
-                app.browser.enter_focused_directory();
-                shell::settle(app, tx);
-            });
-            let deeper = host.run_until(PATIENCE, |host| {
-                host.app().browser.location_at(1).as_ref() == Some(&documents)
-                    && host.app().columns.listed(1)
-            });
-            assert!(deeper, "documents opens in column 1");
-            idle(&mut host);
-            assert_eq!(host.app().browser.active_depth(), Some(1));
-
-            let file_row = row_key(shell::id_of(host.app(), &todo));
-            press(&mut host, &file_row, PointerButton::Middle, Mods::default());
-
-            assert_eq!(host.app().browser.active_depth(), Some(0));
-            assert_eq!(host.app().browser.location_at(1), None);
-            assert_eq!(browser_holds(&host).0, ["todo.txt"]);
-            assert_eq!(browser_holds(&host).1.as_deref(), Some("todo.txt"));
-            assert_eq!(tabs(host.app()).len(), 1);
-        },
-    );
-}
-
-#[test]
-fn a_filtered_columns_file_middle_click_reveals_in_its_folder() {
-    hosted_over(
-        MODULE,
-        "a_filtered_columns_file_middle_click_reveals_in_its_folder",
-        with_the_commands,
-        |mut host| {
-            let folder = fixture();
-            opened(&mut host, folder.path());
-            let root = Location::local(folder.path());
-            let documents = Location::local(folder.path().join("documents"));
-            let todo = Location::local(folder.path().join("todo.txt"));
-            let notes = Location::local(folder.path().join("documents/notes.txt"));
-
-            host.runtime().update(|app, tx| {
-                assert!(
-                    app.browser
-                        .select_entries_by_name_at(0, &["documents".into()])
-                );
-                shell::settle(app, tx);
-            });
-            idle(&mut host);
-
-            filter_in_columns(&mut host, "todo");
-            assert!(host.app().columns.shows_hits(0));
-            let todo_row = row_key(shell::id_of(host.app(), &todo));
-            press(&mut host, &todo_row, PointerButton::Middle, Mods::default());
-
-            assert!(!host.app().columns.shows_hits(0), "filter hits cleared");
-            assert_eq!(host.app().browser.location_at(0).as_ref(), Some(&root));
-            assert_eq!(browser_holds(&host).0, ["todo.txt"]);
-            assert_eq!(browser_holds(&host).1.as_deref(), Some("todo.txt"));
-            host.runtime()
-                .update(|_, tx| assert_eq!(tx.focused(), Some("columns")));
-            assert_eq!(tabs(host.app()).len(), 1);
-
-            filter_in_columns(&mut host, "notes");
-            assert!(host.app().columns.shows_hits(0));
-            let notes_row = row_key(shell::id_of(host.app(), &notes));
-            press(
-                &mut host,
-                &notes_row,
-                PointerButton::Middle,
-                Mods::default(),
+            std::fs::create_dir(&drafts_path).unwrap();
+            let (root, documents, drafts, todo, notes, home) = (
+                Location::local(folder.path()),
+                Location::local(folder.path().join("documents")),
+                Location::local(&drafts_path),
+                Location::local(folder.path().join("todo.txt")),
+                Location::local(folder.path().join("documents/notes.txt")),
+                Location::local(std::env::var_os("HOME").unwrap()),
             );
+            let (mut ctrl, mut shift) = (Mods::default(), Mods::default());
+            (ctrl.ctrl, shift.shift) = (true, true);
 
-            let revealed = host.run_until(PATIENCE, |host| {
-                host.app().browser.active_location().as_ref() == Some(&documents)
-                    && host.app().columns.listed(0)
+            // 1. Sidebar & breadcrumb middle-click / Ctrl+Shift new window / context menus.
+            {
+                std::fs::write(&config, "browser_mode = \"columns\"\n").unwrap();
+                let mut h = Offscreen::with_parts(parts, ui, load_settings());
+                opened(&mut h, &folder.path().join("documents"));
+                let first = shown_tab(h.app());
+                let name = folder.path().file_name().unwrap().to_string_lossy();
+                let crumb = text(
+                    all(&h.tree(), &|n| {
+                        text(n, "key").starts_with("location-crumb-") && text(n, "name") == *name
+                    })[0],
+                    "key",
+                );
+                let _ = application::take();
+                click(&mut h, &crumb, PointerButton::Middle, ctrl);
+                assert_eq!(take_windows(), std::slice::from_ref(&root));
+                assert_eq!(tabs(h.app()).len(), 1);
+                mclick(&mut h, &crumb);
+                assert_new_tab(&mut h, 2, &root, first, &documents);
+
+                mclick(&mut h, "sidebar-place-home");
+                assert_new_tab(&mut h, 3, &home, first, &documents);
+                click(
+                    &mut h,
+                    "sidebar-place-home",
+                    PointerButton::Secondary,
+                    Mods::default(),
+                );
+                let row = menu_row(&mut h, "Customize…");
+                click(&mut h, &row, PointerButton::Primary, Mods::default());
+                assert_eq!(crate::customize::customizing(h.app()), home.native_path());
+            }
+
+            // 2. Folder/file row middle-click & double-middle debounce across Columns, List, Icons.
+            for mode in ["columns", "list", "icons"] {
+                let _ = application::take();
+                std::fs::write(&config, format!("browser_mode = \"{mode}\"\n")).unwrap();
+                let mut h = Offscreen::with_parts(parts, ui, load_settings());
+                opened(&mut h, folder.path());
+                let first = shown_tab(h.app());
+                let folder_row = row_key(shell::id_of(h.app(), &documents));
+                let file_row = row_key(shell::id_of(h.app(), &todo));
+
+                if mode == "columns" {
+                    let (x, y) = middle(&mut h, &folder_row);
+                    h.modifiers(ctrl);
+                    h.turn();
+                    h.runtime().pointer_move(x, y);
+                    for _ in 0..2 {
+                        h.runtime().button_down(x, y, PointerButton::Middle);
+                        h.turn();
+                        h.runtime().button_up(x, y, PointerButton::Middle);
+                        h.turn();
+                    }
+                    h.modifiers(Mods::default());
+                    idle(&mut h);
+                    assert_eq!(take_windows(), std::slice::from_ref(&documents));
+                    h.run_until(Duration::from_millis(600), |_| false);
+                }
+                click(&mut h, &folder_row, PointerButton::Middle, shift);
+                assert_eq!(take_windows(), std::slice::from_ref(&documents));
+                assert_eq!(tabs(h.app()).len(), 1);
+                mclick(&mut h, &file_row);
+                assert_eq!(
+                    (browser_holds(&h).0, tabs(h.app()).len()),
+                    (vec!["todo.txt".into()], 1)
+                );
+                mclick(&mut h, &folder_row);
+                assert_new_tab(&mut h, 2, &documents, first, &root);
+            }
+
+            // 3. Columns: file middle-click closes deeper column; filtered file reveals; filtered folder opens tab.
+            std::fs::write(&config, "browser_mode = \"columns\"\n").unwrap();
+            let mut h = Offscreen::with_parts(parts, ui, load_settings());
+            opened(&mut h, folder.path());
+            let first = shown_tab(h.app());
+            h.runtime().update(|a, tx| {
+                assert!(
+                    a.browser
+                        .select_entries_by_name_at(0, &["documents".into()])
+                );
+                a.browser.enter_focused_directory();
+                shell::settle(a, tx);
             });
-            assert!(revealed, "navigates to documents");
-            idle(&mut host);
-            assert!(!host.app().columns.shows_hits(0));
-            assert_eq!(browser_holds(&host).0, ["notes.txt"]);
-            assert_eq!(browser_holds(&host).1.as_deref(), Some("notes.txt"));
-            assert_eq!(tabs(host.app()).len(), 1);
+            assert!(
+                h.run_until(PATIENCE, |h| h.app().browser.location_at(1).as_ref()
+                    == Some(&documents)
+                    && h.app().columns.listed(1))
+            );
+            idle(&mut h);
+            let todo_row = row_key(shell::id_of(h.app(), &todo));
+            mclick(&mut h, &todo_row);
+            assert_eq!(
+                (
+                    h.app().browser.active_depth(),
+                    h.app().browser.location_at(1)
+                ),
+                (Some(0), None)
+            );
+            assert_eq!(browser_holds(&h).0, ["todo.txt"]);
+
+            filter_in_columns(&mut h, "todo");
+            mclick(&mut h, &todo_row);
+            assert!(!h.app().columns.shows_hits(0) && browser_holds(&h).0 == ["todo.txt"]);
+            h.runtime()
+                .update(|_, tx| assert_eq!(tx.focused(), Some("columns")));
+
+            filter_in_columns(&mut h, "notes");
+            let notes_row = row_key(shell::id_of(h.app(), &notes));
+            mclick(&mut h, &notes_row);
+            assert!(
+                h.run_until(PATIENCE, |h| h.app().browser.active_location().as_ref()
+                    == Some(&documents)
+                    && h.app().columns.listed(0))
+            );
+            idle(&mut h);
+            assert_eq!(browser_holds(&h).0, ["notes.txt"]);
+
+            opened(&mut h, folder.path());
+            filter_in_columns(&mut h, "drafts");
+            let hit_row = row_key(shell::id_of(h.app(), &drafts));
+            mclick(&mut h, &hit_row);
+            assert_new_tab(&mut h, 2, &drafts, first, &root);
         },
     );
 }

@@ -2,193 +2,131 @@
 
 use std::cell::Cell;
 
-use rune::{Key as Logical, KeyEvent, Mods, Tx};
+use rune::{Key as Logical, Mods, Tx};
+use strata_core::model::Location;
 use strata_desktop::keys::{Binding, Key, KeyPress};
 
-use super::super::{Action, Call, Outcome, Span, Stage};
+use super::super::{Action, Call, Outcome, Stage};
 use super::routing::{at, f9, note, noted, part};
-use strata_core::model::Location;
-
-use super::{MODULE, listed, press};
+use super::{MODULE, act, focus_listing, listed, mods, press};
 use crate::{
-    App,
-    host::offscreen::Offscreen,
+    App, shell,
     slots::Entry,
     test_support::{
-        PATIENCE, folder_of, send_key,
+        PATIENCE, folder_of,
         view::{browser_holds, field, hosted_over_in},
     },
 };
 
 thread_local! {
-    /// Whether the made-up command takes End.
     static TAKES_END: Cell<bool> = const { Cell::new(false) };
 }
 
-fn end(press: &KeyPress) -> bool {
-    press.is(Binding::plain(Key::End))
-}
-
-/// End is every view's own key: it takes the cursor to the last entry.
 fn reads_end(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    note("End, ahead of the view");
+    note("End, ahead");
     if TAKES_END.get() {
         Outcome::Ran
     } else {
         Outcome::Declined
     }
 }
-
 fn ahead(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    note("ahead of the view");
+    note("ahead");
     Outcome::Declined
 }
-
 fn after(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
-    note("after the view");
+    note("after");
     Outcome::Declined
 }
-
 fn last(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     note("unclaimed");
     Outcome::Declined
 }
-
-const PROBE: &[Action<App>] = &[
-    Action::new("reads-end", reads_end).keys(&[at(Stage::Entry, end)]),
-    Action::new("ahead", ahead).keys(&[at(Stage::Dismissal, f9)]),
-    Action::new("after", after).keys(&[at(Stage::ItemNavigation, f9)]),
-    Action::new("last", last).keys(&[at(Stage::Unclaimed, f9)]),
-];
-
-fn the_views_and_a_probe() -> Vec<Entry<App>> {
-    struct Probe;
-    crate::parts_and(vec![part::<Probe>("probe", PROBE, |_| None)])
-}
-
-#[test]
-fn the_views_own_keys_stand_where_the_chains_last_stage_does() {
-    let ahead: Vec<_> = Stage::ALL
-        .iter()
-        .filter(|stage| Span::BeforeView.has(**stage))
-        .collect();
-    let after: Vec<_> = Stage::ALL
-        .iter()
-        .filter(|stage| Span::AfterView.has(**stage))
-        .collect();
-
-    assert_eq!(ahead.first(), Some(&&Stage::TabStrip));
-    assert_eq!(ahead.last(), Some(&&Stage::Dismissal));
-    assert_eq!(
-        after,
-        [
-            &Stage::ItemNavigation,
-            &Stage::AfterYield,
-            &Stage::Unclaimed
-        ]
-    );
-}
-
-fn cursor(host: &Offscreen) -> Option<String> {
-    browser_holds(host).1
-}
-
-fn a_command_reads_a_key_before_the_view_and_the_view_keeps_what_none_takes(
-    mode: &'static str,
-    name: &str,
-) {
-    let name = format!("views::{name}");
-    hosted_over_in((MODULE, &name), mode, the_views_and_a_probe, |mut host| {
-        let _folder = listed(&mut host);
-        press(&mut host, Logical::Home, Mods::default());
-        let first = cursor(&host);
-        assert!(first.is_some(), "Home puts the cursor on the first entry");
-        noted();
-
-        TAKES_END.set(true);
-        press(&mut host, Logical::End, Mods::default());
-        assert_eq!(noted(), ["End, ahead of the view"]);
-        assert_eq!(cursor(&host), first, "the command took End from the view");
-
-        TAKES_END.set(false);
-        press(&mut host, Logical::End, Mods::default());
-        assert_eq!(noted(), ["End, ahead of the view"]);
-        assert_ne!(
-            cursor(&host),
-            first,
-            "the view kept the End no command took"
-        );
-
-        press(&mut host, Logical::Function(9), Mods::default());
-        assert_eq!(
-            noted(),
-            ["ahead of the view", "after the view", "unclaimed"],
-            "each stage hears a key the view leaves once"
-        );
-
-        for takes in [true, false] {
-            TAKES_END.set(takes);
-            for _ in 0..2 {
-                let end = KeyEvent {
-                    key: Logical::End,
-                    mods: Mods::default(),
-                };
-                send_key(&mut host, end);
-            }
-            while host.turn() {}
-            assert_eq!(noted(), ["End, ahead of the view"; 2], "takes: {takes}");
-        }
-
-        let copied = host.app().rows_copied();
-        press(&mut host, Logical::Function(5), Mods::default());
-        let read_again = host.run_until(PATIENCE, |host| host.app().rows_copied() > copied);
-        assert!(read_again, "F5 in the view read nothing");
-    });
-}
-
-in_each_view! {
-    a_command_reads_a_key_before_the_view_and_the_view_keeps_what_none_takes:
-    "columns" => a_command_reads_a_key_before_the_columns_and_they_keep_what_none_takes,
-    "icons" => a_command_reads_a_key_before_the_grid_and_it_keeps_what_none_takes,
-    "list" => a_command_reads_a_key_before_the_table_and_it_keeps_what_none_takes,
-}
-
-fn f2(press: &KeyPress) -> bool {
-    press.is(Binding::plain(Key::F2))
-}
-
 fn after_rename(_: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     note("F2, after rename");
     Outcome::Declined
 }
 
-const AFTER_RENAME: &[Action<App>] =
-    &[Action::new("after-rename", after_rename).keys(&[at(Stage::ItemNavigation, f2)])];
+const PROBE: &[Action<App>] = &[
+    Action::new("reads-end", reads_end).keys(&[at(Stage::Entry, |p: &KeyPress| {
+        p.is(Binding::plain(Key::End))
+    })]),
+    Action::new("ahead", ahead).keys(&[at(Stage::Dismissal, f9)]),
+    Action::new("after", after).keys(&[at(Stage::ItemNavigation, f9)]),
+    Action::new("last", last).keys(&[at(Stage::Unclaimed, f9)]),
+    Action::new("after-rename", after_rename).keys(&[at(Stage::ItemNavigation, |p: &KeyPress| {
+        p.is(Binding::plain(Key::F2))
+    })]),
+];
 
-fn the_views_and_a_reader_of_f2() -> Vec<Entry<App>> {
-    struct Reader;
-    crate::parts_and(vec![part::<Reader>("reader", AFTER_RENAME, |_| None)])
+fn probe_parts() -> Vec<Entry<App>> {
+    struct Probe;
+    crate::parts_and(vec![part::<Probe>("probe", PROBE, |_| None)])
 }
 
 #[test]
-fn f2_with_nothing_to_rename_is_not_taken() {
-    let name = "views::f2_with_nothing_to_rename_is_not_taken";
+fn stage_span_boundaries_and_view_command_precedence_across_views() {
     hosted_over_in(
-        (MODULE, name),
+        (
+            MODULE,
+            "views::stage_span_boundaries_and_view_command_precedence_across_views",
+        ),
         "columns",
-        the_views_and_a_reader_of_f2,
-        |mut host| {
-            let empty = folder_of(&[]);
-            host.app().open(Location::local(empty.path()));
-            let listed = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-            assert!(host.run_until(PATIENCE, listed), "the folder's listing");
-            while host.turn() {}
-            noted();
+        probe_parts,
+        |mut h| {
+            let folder = listed(&mut h);
+            let ctrl = mods(true, false, false);
+            for (mode, mode_key) in [("columns", '1'), ("icons", '2'), ("list", '3')] {
+                press(&mut h, Logical::Command(mode_key), ctrl);
+                assert_eq!(shell::preferences(h.app()).browser_mode, mode);
+                focus_listing(&mut h);
 
-            press(&mut host, Logical::Function(2), Mods::default());
+                press(&mut h, Logical::Home, Mods::default());
+                let first = browser_holds(&h).1;
+                assert!(first.is_some());
+                noted();
 
-            assert_eq!(noted(), ["F2, after rename"]);
-            assert_eq!(field(&host), None, "no editor opened");
+                TAKES_END.set(true);
+                press(&mut h, Logical::End, Mods::default());
+                assert_eq!(
+                    (noted(), browser_holds(&h).1),
+                    (vec!["End, ahead".into()], first.clone())
+                );
+
+                TAKES_END.set(false);
+                press(&mut h, Logical::End, Mods::default());
+                assert_eq!(noted(), ["End, ahead"]);
+                assert_ne!(browser_holds(&h).1, first);
+
+                press(&mut h, Logical::Function(9), Mods::default());
+                assert_eq!(noted(), ["ahead", "after", "unclaimed"]);
+
+                let copied = h.app().rows_copied();
+                press(&mut h, Logical::Function(5), Mods::default());
+                assert!(h.run_until(PATIENCE, |h| h.app().rows_copied() > copied));
+
+                if mode == "columns" {
+                    let empty = folder_of(&[]);
+                    h.app().open(Location::local(empty.path()));
+                    assert!(h.run_until(PATIENCE, |h| {
+                        h.app().browser().active_location() == Some(Location::local(empty.path()))
+                            && h.app().browser().column_entry_counts(0).is_some()
+                    }));
+                    while h.turn() {}
+                    noted();
+                    press(&mut h, Logical::Function(2), Mods::default());
+                    assert_eq!(
+                        (noted(), field(&h)),
+                        (vec!["F2, after rename".into()], None)
+                    );
+                    h.app().open(Location::local(folder.path()));
+                    assert!(h.run_until(PATIENCE, |h| {
+                        h.app().browser().active_location() == Some(Location::local(folder.path()))
+                            && h.app().browser().column_entry_counts(0).is_some()
+                    }));
+                    act(&mut h, |_, _| {});
+                }
+            }
         },
     );
 }

@@ -2,85 +2,63 @@
 
 use rune::{Key, Mods};
 
-use super::{MODULE, act, listed, press};
+use super::{MODULE, focus_listing, listed, press};
 use crate::{
     host::offscreen::Offscreen,
-    shell,
-    test_support::{PATIENCE, view::hosted_in},
+    startup::{UiThread, load_settings},
+    test_support::{PATIENCE, in_own_process},
 };
 
-fn steps(mode: &str) -> (Key, Key) {
-    if mode == "icons" {
-        (Key::Right, Key::Left)
-    } else {
-        (Key::Down, Key::Up)
-    }
-}
-
-fn shift() -> Mods {
-    Mods {
-        shift: true,
-        ..Mods::default()
-    }
-}
-
-/// The names the browser holds selected in its active column.
 fn selected(host: &Offscreen) -> Vec<String> {
-    let browser = host.app().browser();
-    let depth = browser.active_depth().unwrap_or_default();
-    let positions = browser.selected_positions(depth);
-    browser
-        .with_column_entries(depth, |entries| {
-            positions
-                .iter()
-                .filter_map(|position| entries.get(*position))
-                .map(|entry| entry.display_name.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    let b = host.app().browser();
+    let d = b.active_depth().unwrap_or_default();
+    let pos = b.selected_positions(d);
+    b.with_column_entries(d, |es| {
+        pos.iter()
+            .filter_map(|p| es.get(*p))
+            .map(|e| e.display_name.clone())
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
-fn keeps_the_anchor_across_a_refresh(mode: &'static str, name: &str) {
-    hosted_in(
-        MODULE,
-        mode,
-        &format!("refresh_anchor::{name}"),
-        |mut host| {
-            let _folder = listed(&mut host);
-            act(&mut host, |app, tx| {
-                let view = shell::view_focus(app).expect("a shown view");
-                tx.focus(view, true);
-            });
-            let (next, previous) = steps(mode);
-            press(&mut host, Key::Home, Mods::default());
-            press(&mut host, next.clone(), Mods::default());
-            press(&mut host, previous, shift());
-            assert_eq!(
-                selected(&host),
-                ["archive", "documents"],
-                "{mode}: the range"
-            );
+#[test]
+fn views_keep_the_shift_anchor_across_a_refresh() {
+    in_own_process(
+        &format!("{MODULE}::refresh_anchor::views_keep_the_shift_anchor_across_a_refresh"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("UI thread");
+            let config = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
 
-            let copied = host.app().rows_copied();
-            press(&mut host, Key::Function(5), Mods::default());
-            let read_again = host.run_until(PATIENCE, |host| host.app().rows_copied() > copied);
-            assert!(read_again, "{mode}: F5 read nothing");
-            while host.turn() {}
+            for (mode, next, prev) in [
+                ("columns", Key::Down, Key::Up),
+                ("icons", Key::Right, Key::Left),
+                ("list", Key::Down, Key::Up),
+            ] {
+                std::fs::write(&config, format!("browser_mode = \"{mode}\"\n")).unwrap();
+                let mut host = Offscreen::new(ui, load_settings());
+                let _folder = listed(&mut host);
+                focus_listing(&mut host);
 
-            // From the anchor, `documents`, back to it: the range is the anchor alone.
-            press(&mut host, next, shift());
-            assert_eq!(
-                selected(&host),
-                ["documents"],
-                "{mode}: the range after F5 starts where it started before"
-            );
+                press(&mut host, Key::Home, Mods::default());
+                press(&mut host, next.clone(), Mods::default());
+                press(&mut host, prev, shift);
+                assert_eq!(selected(&host), ["archive", "documents"], "{mode}");
+
+                let copied = host.app().rows_copied();
+                press(&mut host, Key::Function(5), Mods::default());
+                assert!(host.run_until(PATIENCE, |h| h.app().rows_copied() > copied));
+                while host.turn() {}
+
+                press(&mut host, next, shift);
+                assert_eq!(selected(&host), ["documents"], "{mode}");
+            }
         },
     );
-}
-
-in_each_view! {
-    keeps_the_anchor_across_a_refresh:
-    "columns" => the_columns_keep_the_shift_anchor_across_a_refresh,
-    "icons" => the_grid_keeps_the_shift_anchor_across_a_refresh,
-    "list" => the_table_keeps_the_shift_anchor_across_a_refresh,
 }
