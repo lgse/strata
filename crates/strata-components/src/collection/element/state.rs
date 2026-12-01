@@ -23,14 +23,16 @@ pub enum DropOver {
 }
 
 /// Where a reload-deferred rest settlement stands once `pending` clears.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum ReloadRestStage {
-    /// Waiting for `pending` to clear and for the first post-reload build to commit.
+    /// Waiting for `pending` to clear and for a post-reload build to be requested.
     #[default]
     Waiting,
-    /// Post-reload build committed; give the next frame's queue a chance to deliver `on_rest(id, true)`.
-    Built,
-    /// Ready to flush any remaining deferred leave on the next tick.
+    /// One post-pending build has been requested; sleeps at 0% CPU while covered until `build` runs.
+    WaitingForBuild,
+    /// Post-reload build committed; wait until `until` (past Rune's `NUDGE_HOLD`) for `on_rest(id, true)`.
+    Built { until: Option<f64> },
+    /// Grace window elapsed; flush any remaining deferred leave on the next tick.
     ReadyToFlush,
 }
 
@@ -163,7 +165,8 @@ impl CollectionState {
     pub fn needs_tick(&self) -> bool {
         self.controllers.needs_tick()
             || (self.pending.is_none()
-                && (self.rest_reload_held.is_some() || self.rest_moved_in_pending))
+                && (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+                && self.rest_reload_stage.get() != ReloadRestStage::WaitingForBuild)
     }
 
     // Reading what the element recorded.
@@ -560,9 +563,13 @@ impl CollectionState {
         }
         self.rest_reload_pruned.set(None);
         if (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
-            && self.rest_reload_stage.get() == ReloadRestStage::Waiting
+            && matches!(
+                self.rest_reload_stage.get(),
+                ReloadRestStage::Waiting | ReloadRestStage::WaitingForBuild
+            )
         {
-            self.rest_reload_stage.set(ReloadRestStage::Built);
+            self.rest_reload_stage
+                .set(ReloadRestStage::Built { until: None });
         }
     }
 

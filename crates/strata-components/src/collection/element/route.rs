@@ -752,6 +752,9 @@ pub(super) fn on_rest<S: 'static>(
             if st.hover_live {
                 st.rest_entered = Some(id);
             }
+            // Return without `tx.live_only()` so the row memo drops its zero-delay reload
+            // override, and without re-emitting a duplicate enter report for the open rest.
+            return;
         }
     } else if hold_reload_prune(cfg, s, id, tx) {
         return;
@@ -939,6 +942,50 @@ pub(super) fn on_visible<S: 'static>(
     host || restick || rest || reload_cancelled
 }
 
+/// Strictly longer than Rune's `scroll_nudge::NUDGE_HOLD` (`2.0 / 60.0` ≈ 33.33 ms) so a
+/// scrolled reload's `scroll_to_instant` finishes holding hover before any deferred rest leave
+/// flushes, while still finishing well inside `REENTER` (100 ms).
+const RELOAD_REENTER_GRACE: f64 = 0.045;
+
+fn advance_reload_stage<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    stage: ReloadRestStage,
+    held: Option<crate::contract::EntryId>,
+    tx: &mut Tx,
+) -> Option<bool> {
+    match stage {
+        ReloadRestStage::Waiting => {
+            (cfg.get)(s)
+                .1
+                .rest_reload_stage
+                .set(ReloadRestStage::WaitingForBuild);
+            tx.wake_after(std::time::Duration::ZERO);
+            Some(true)
+        }
+        ReloadRestStage::WaitingForBuild => Some(false),
+        ReloadRestStage::Built { until } if held.is_some() => {
+            let now = tx.clock();
+            let due = until.unwrap_or(now + RELOAD_REENTER_GRACE);
+            if now + 1e-6 < due {
+                (cfg.get)(s)
+                    .1
+                    .rest_reload_stage
+                    .set(ReloadRestStage::Built { until: Some(due) });
+                tx.wake_after(std::time::Duration::from_secs_f64((due - now).max(0.0)));
+                return Some(false);
+            }
+            (cfg.get)(s)
+                .1
+                .rest_reload_stage
+                .set(ReloadRestStage::ReadyToFlush);
+            tx.wake_after(std::time::Duration::ZERO);
+            Some(false)
+        }
+        ReloadRestStage::Built { .. } | ReloadRestStage::ReadyToFlush => None,
+    }
+}
+
 fn settle_reload_rest<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -> bool {
     let (stage, held, moved) = {
         let st = (cfg.get)(s).1;
@@ -951,20 +998,8 @@ fn settle_reload_rest<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -
             st.rest_moved_in_pending,
         )
     };
-    match stage {
-        ReloadRestStage::Waiting => {
-            tx.wake_after(std::time::Duration::ZERO);
-            return true;
-        }
-        ReloadRestStage::Built if held.is_some() => {
-            (cfg.get)(s)
-                .1
-                .rest_reload_stage
-                .set(ReloadRestStage::ReadyToFlush);
-            tx.wake_after(std::time::Duration::ZERO);
-            return false;
-        }
-        ReloadRestStage::Built | ReloadRestStage::ReadyToFlush => {}
+    if let Some(commit) = advance_reload_stage(cfg, s, stage, held, tx) {
+        return commit;
     }
     let under = (cfg.get)(s)
         .1

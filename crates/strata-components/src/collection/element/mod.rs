@@ -587,6 +587,7 @@ impl<S: 'static> Collection<S> {
                 .as_ref()
                 .filter(|_| !cfg.read_only)
                 .and_then(|(f, _)| f(s)),
+            rest_reload_held: st.rest_reload_held,
         };
 
         let key_cfg = cfg.clone();
