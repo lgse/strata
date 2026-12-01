@@ -3334,6 +3334,503 @@ fn a_rested_row_that_leaves_the_tree_reports_its_leave_at_once() {
     assert_eq!(last.row, Rect::default(), "the source no longer holds it");
 }
 
+fn rest_runtime_with_tick(n: usize) -> Runtime<Host> {
+    let mut rt = rest_runtime(n);
+    rt.poll = Some(|s: &mut Host, t, tx| {
+        s.t = t;
+        s.coll.needs_tick() && collection(s).tick(s, tx)
+    });
+    rt
+}
+
+#[test]
+fn a_rested_row_pruned_by_a_pending_reload_keeps_its_rest_and_still_leaves_on_pointer_exit() {
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+    assert_eq!(rt.state.rests.len(), 1);
+    assert!(rt.state.rests[0].inside);
+
+    // Begin a pending reload that empties rows for a frame (like `Pane::reload` + `ColumnReloaded`).
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    assert!(
+        !rt.state.coll.row_hover(),
+        "reload suppresses hover_live until the pointer moves"
+    );
+    // Commit empty frame (prunes row-10) and deliver the queued prune-leave.
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "transient reload prune must not report a leave: {:?}",
+        rt.state.rests
+    );
+
+    // Reload finishes with row-10 still under the stationary pointer.
+    rt.update(|s, tx| {
+        s.src = FastSource::new(30);
+        s.version += 1;
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "returning under the stationary pointer keeps the rest open: {:?}",
+        rt.state.rests
+    );
+
+    // Moving off row-10 after reload still reports its leave cleanly.
+    let (fx, fy) = centre_of(&rt, "row-11");
+    rt.pointer_move(fx, fy);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.5, |s| s.rests.iter().any(|r| !r.inside));
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+}
+
+#[test]
+fn a_rested_row_removed_during_a_pending_reload_reports_its_leave_once_reload_settles() {
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "leave is held while reload is still pending"
+    );
+
+    // Reload finishes with an empty folder (row-10 was deleted): deferred leave fires on settle.
+    rt.update(|s, tx| {
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.2, |s| s.rests.iter().any(|r| !r.inside));
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+}
+
+#[test]
+fn pointer_leaving_collection_during_fast_reload_within_reenter_reports_leave() {
+    let mut host = Host::new(30);
+    host.rest = true;
+    host.width = 300.0;
+    let mut rt = Runtime::new(host, view, (W, H), Env::new(false, 1.0));
+    rt.poll = Some(|s: &mut Host, t, tx| {
+        s.t = t;
+        s.coll.needs_tick() && collection(s).tick(s, tx)
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    // Start reload and prune row-10.
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.rests.iter().all(|r| r.inside));
+
+    // Pointer leaves the collection (outside `width = 300.0`), and reload completes within REENTER (100 ms).
+    rt.pointer_move(450.0, 20.0);
+    rt.frame(0.005);
+    rt.update(|s, tx| {
+        s.src = FastSource::new(30);
+        s.version += 1;
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(0.005);
+    let took = wake_until(&mut rt, 0.08, |s| s.rests.iter().any(|r| !r.inside));
+    assert!(
+        took < 0.08 && rt.state.rests.iter().any(|r| r.id == id(10) && !r.inside),
+        "leaving collection during a <100 ms reload must flush the deferred leave: {:?}",
+        rt.state.rests
+    );
+
+    // Waiting past REENTER (100 ms) must not emit a duplicate leave.
+    let leaves_before = rt.state.rests.iter().filter(|r| !r.inside).count();
+    wake_until(&mut rt, 0.2, |_| false);
+    let leaves_after = rt.state.rests.iter().filter(|r| !r.inside).count();
+    assert_eq!(leaves_after, leaves_before);
+}
+
+#[test]
+fn a_rested_row_shifted_during_a_pending_reload_reports_its_leave_once_reload_settles() {
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.rests.iter().all(|r| r.inside));
+
+    // Reload returns id(10) shifted down by 2 rows so another entry sits under the stationary pointer.
+    rt.update(|s, tx| {
+        let mut shifted = FastSource::new(30);
+        shifted.insert_top(2);
+        s.src = shifted;
+        s.version += 1;
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.2, |s| s.rests.iter().any(|r| !r.inside));
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+}
+
+#[test]
+fn non_reload_folder_entry_reports_rest_leave_immediately_and_flushes_pending_reload_leave() {
+    // Normal non-reload entry (no pending restore) reports leave immediately without deferral.
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        s.src = FastSource::new(5);
+        s.version += 1;
+        s.coll.enter(SCOPE, &s.src, None, Listing::Complete, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+
+    // Navigating away via non-reload `enter` while a reload leave is already held must flush it.
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.rests.iter().all(|r| r.inside));
+
+    rt.update(|s, tx| {
+        s.src = FastSource::new(30);
+        s.version += 1;
+        s.coll.enter(SCOPE, &s.src, None, Listing::Complete, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.2, |s| s.rests.iter().any(|r| !r.inside));
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+}
+
+#[test]
+fn pointer_moving_to_header_or_another_row_during_pending_reload_updates_rest_cleanly() {
+    // Moving onto the header above the viewport during a pending reload flushes the leave immediately.
+    let mut host = Host::new(30);
+    host.rest = true;
+    host.parts = true;
+    let mut rt = Runtime::new(host, view, (W, H), Env::new(false, 1.0));
+    rt.poll = Some(|s: &mut Host, t, tx| {
+        s.t = t;
+        s.coll.needs_tick() && collection(s).tick(s, tx)
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.rests.iter().all(|r| r.inside));
+
+    let header_y = rt.state.coll.viewport().y * 0.5;
+    rt.pointer_move(x, header_y);
+    rt.frame(1.0 / 60.0);
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!(
+        (last.id, last.inside),
+        (id(10), false),
+        "moving onto the header during pending reload must flush the deferred leave immediately"
+    );
+
+    // Moving onto another folder row during a pending reload closes the old rest and allows
+    // resting on the new folder row after reload completes.
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x10, y10) = centre_of(&rt, "row-10");
+    let (x0, y0) = centre_of(&rt, "row-0");
+    rt.pointer_move(x10, y10);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        s.src = FastSource::new(30);
+        s.version += 1;
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.2, |s| {
+        s.rests.iter().any(|r| r.id == id(10) && !r.inside)
+    });
+    assert!(
+        rt.state.rests.iter().any(|r| r.id == id(10) && !r.inside),
+        "old row's leave must fire after moving onto row-0 during reload: {:?}",
+        rt.state.rests
+    );
+    wake_until(&mut rt, 1.0, |s| {
+        s.rests.iter().any(|r| r.id == id(0) && r.inside)
+    });
+    assert!(
+        rt.state.rests.iter().any(|r| r.id == id(0) && r.inside),
+        "newly hovered row-0 must report resting after reload settles: {:?}",
+        rt.state.rests
+    );
+}
+
+#[test]
+fn a_scrolled_collection_keeps_its_rested_row_across_reload_at_60hz_and_120hz() {
+    for dt in [1.0 / 60.0, 1.0 / 120.0] {
+        let mut rt = rest_runtime_with_tick(300);
+        settle(&mut rt);
+        let h = element(&rt, "row-0").unwrap().rect[3];
+        rt.update(|_, tx| tx.scroll_to_instant(viewport_path(SCOPE), 0.0, 95.0 * h));
+        // Step past Rune's NUDGE_HOLD so hover resolves at the scrolled viewport.
+        for _ in 0..8 {
+            rt.frame(dt);
+        }
+        assert!(
+            rt.state.coll.scroll_offset() > 0.0,
+            "dt={dt}: collection must be scrolled before reload"
+        );
+
+        let (x, y) = centre_of(&rt, "row-100");
+        rt.pointer_move(x, y);
+        rt.frame(dt);
+        wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+        assert_eq!(rt.state.rests.len(), 1);
+        assert_eq!(
+            (rt.state.rests[0].id, rt.state.rests[0].inside),
+            (id(100), true)
+        );
+
+        // Begin a pending reload that empties rows, then restores them at the saved scroll offset.
+        rt.update(|s, tx| {
+            let pos = s.coll.position(&s.src);
+            s.coll
+                .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+            s.src = FastSource::new(0);
+            s.version += 1;
+        });
+        rt.frame(dt);
+        rt.frame(dt);
+        assert!(
+            rt.state.rests.iter().all(|r| r.inside),
+            "dt={dt}: transient scrolled reload prune must not emit a leave"
+        );
+
+        rt.update(|s, tx| {
+            s.src = FastSource::new(300);
+            s.version += 1;
+            s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+        });
+        // Step well past NUDGE_HOLD (~33.3 ms) and RELOAD_REENTER_GRACE (45 ms).
+        let steps = (0.15 / dt).ceil() as usize;
+        for _ in 0..steps {
+            rt.frame(dt);
+        }
+        assert!(
+            rt.state.rests.iter().all(|r| r.inside),
+            "dt={dt}: scrolled rested row must survive reload across NUDGE_HOLD: {:?}",
+            rt.state.rests
+        );
+        assert_eq!(
+            rt.state.rests.len(),
+            1,
+            "dt={dt}: reload re-entry must not emit a duplicate enter report"
+        );
+        assert!(
+            !rt.state.coll.needs_tick(),
+            "dt={dt}: needs_tick must return false once reload rest settles"
+        );
+
+        // Moving away from row-100 after the scrolled reload still reports its leave cleanly.
+        let (fx, fy) = centre_of(&rt, "row-101");
+        rt.pointer_move(fx, fy);
+        rt.frame(dt);
+        wake_until(&mut rt, 0.5, |s| s.rests.iter().any(|r| !r.inside));
+        let last = rt.state.rests.last().unwrap();
+        assert_eq!((last.id, last.inside), (id(100), false));
+    }
+}
+
+#[test]
+fn waiting_for_build_does_not_spin_wakes_and_cancellations_flush_deferred_leave() {
+    // Covered-window spin guard: calling `tick` without `Collection::build` transitions
+    // `Waiting -> WaitingForBuild` once, clears `needs_tick()`, and never re-arms wakes.
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.rests.iter().all(|r| r.inside));
+
+    rt.state.coll.cancel_restore();
+    assert!(
+        rt.state.coll.needs_tick(),
+        "cancelled restore awaits one build request"
+    );
+    let mut tx1 = rune::Tx::default();
+    assert!(collection(&rt.state).tick(&mut rt.state, &mut tx1));
+    assert!(
+        !rt.state.coll.needs_tick(),
+        "WaitingForBuild must clear needs_tick() so covered windows sleep at 0% CPU"
+    );
+    let mut tx2 = rune::Tx::default();
+    assert!(!collection(&rt.state).tick(&mut rt.state, &mut tx2));
+
+    // Cancellation paths (`cancel_restore`, `set_layout_key`, pointer-down) all flush the
+    // deferred leave once the view builds and settles, then clear `needs_tick()`.
+    #[derive(Clone, Copy)]
+    enum CancelBy {
+        CancelRestore,
+        LayoutKey,
+        PointerDown,
+    }
+    for kind in [
+        CancelBy::CancelRestore,
+        CancelBy::LayoutKey,
+        CancelBy::PointerDown,
+    ] {
+        let mut rt = rest_runtime_with_tick(30);
+        settle(&mut rt);
+        let (x, y) = centre_of(&rt, "row-10");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+        rt.update(|s, tx| {
+            let pos = s.coll.position(&s.src);
+            s.coll
+                .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+            s.src = FastSource::new(0);
+            s.version += 1;
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.rests.iter().all(|r| r.inside));
+
+        match kind {
+            CancelBy::CancelRestore => {
+                rt.update(|s, _| s.coll.cancel_restore());
+            }
+            CancelBy::LayoutKey => {
+                rt.update(|s, _| s.coll.set_layout_key(99));
+            }
+            CancelBy::PointerDown => {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+            }
+        }
+        rt.frame(1.0 / 60.0);
+        wake_until(&mut rt, 0.2, |s| s.rests.iter().any(|r| !r.inside));
+        let last = rt.state.rests.last().unwrap();
+        assert_eq!((last.id, last.inside), (id(10), false));
+        assert!(
+            !rt.state.coll.needs_tick(),
+            "needs_tick must be false after deferred leave flushes"
+        );
+    }
+}
+
 #[test]
 fn the_rest_part_mounts_in_the_row_that_asks_inert_and_hidden() {
     let mut rt = rest_runtime(30);

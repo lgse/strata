@@ -547,6 +547,9 @@ impl<S: 'static> Collection<S> {
     pub fn build(self, s: &S) -> El {
         let cfg = Rc::new(self.cfg);
         let (src, st) = (cfg.get)(s);
+        if cfg.rest.is_some() {
+            st.note_rest_build(src);
+        }
         let look = (cfg.look)(s);
         let len = src.len();
         let per = if st.viewport.w > 0.0 {
@@ -584,6 +587,7 @@ impl<S: 'static> Collection<S> {
                 .as_ref()
                 .filter(|_| !cfg.read_only)
                 .and_then(|(f, _)| f(s)),
+            rest_reload_held: st.rest_reload_held,
         };
 
         let key_cfg = cfg.clone();
@@ -663,6 +667,10 @@ impl<S: 'static> Collection<S> {
                 }
                 if (wheel_cfg.get_mut)(s).1.suppress_hover() {
                     tx.invalidate_memos_by_prefix(&*wheel_cfg.key);
+                }
+                let st = (wheel_cfg.get)(s).1;
+                if st.rest_reload_held.is_some() || st.rest_moved_in_pending {
+                    tx.wake_after(std::time::Duration::ZERO);
                 }
                 false
             })

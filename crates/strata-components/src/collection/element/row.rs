@@ -341,6 +341,7 @@ pub(super) struct Frame {
     pub cursor_shown: bool,
     pub drop: Option<DropOver>,
     pub renaming: Option<EntryId>,
+    pub rest_reload_held: Option<EntryId>,
 }
 
 /// A key for everything in the look that rows read, as a memo version.
@@ -479,7 +480,10 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
     ];
     let place = (frame.per_line > 1 || frame.grouped).then_some((index, frame.len));
     // Only rows that draw them read the rest hook and the slot-token mark fill.
-    let rest = cfg.rest.as_ref().map(|r| r.version(s, &rcx));
+    let rest = cfg
+        .rest
+        .as_ref()
+        .map(|r| (r.version(s, &rcx), frame.rest_reload_held == Some(id)));
     let unfocused_open_path = is_unfocused_selected_open_path(frame, state);
     let mark_fill = mark_fill_key(frame, look, state);
     let version = (
@@ -691,7 +695,7 @@ fn finish_item<S: 'static>(
         outer = outer.description(description);
     }
     if let Some(rest) = &cfg.rest {
-        outer = rest_row(cfg, rest, s, rcx, outer);
+        outer = rest_row(cfg, frame, rest, s, rcx, outer);
     }
     if cfg.read_only {
         return outer;
@@ -711,6 +715,7 @@ fn finish_item<S: 'static>(
 /// Row `outer` with the rest hook's delays and report, and its part.
 fn rest_row<S: 'static>(
     cfg: &Rc<Config<S>>,
+    frame: &Frame,
     rest: &Rest<S>,
     s: &S,
     rcx: &RowCx<'_>,
@@ -719,6 +724,13 @@ fn rest_row<S: 'static>(
     if let Some((enter, leave)) = (rest.delays)(s, rcx) {
         let report_cfg = cfg.clone();
         let id = rcx.entry.id;
+        // Re-arm a reload-deferred rest immediately once its row remounts under the pointer,
+        // without requiring callers to special-case `Duration::ZERO` enter delays.
+        let enter = if frame.rest_reload_held == Some(id) {
+            Duration::ZERO
+        } else {
+            enter
+        };
         outer = outer
             .hover_delays(enter, leave)
             .on_hover_change(move |s: &mut S, inside, tx| {

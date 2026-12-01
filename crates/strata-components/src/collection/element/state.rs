@@ -22,6 +22,20 @@ pub enum DropOver {
     Background,
 }
 
+/// Where a reload-deferred rest settlement stands once `pending` clears.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum ReloadRestStage {
+    /// Waiting for `pending` to clear and for a post-reload build to be requested.
+    #[default]
+    Waiting,
+    /// One post-pending build has been requested; sleeps at 0% CPU while covered until `build` runs.
+    WaitingForBuild,
+    /// Post-reload build committed; wait until `until` (past Rune's `NUDGE_HOLD`) for `on_rest(id, true)`.
+    Built { until: Option<f64> },
+    /// Grace window elapsed; flush any remaining deferred leave on the next tick.
+    ReadyToFlush,
+}
+
 /// One collection's state: its selection, its controllers.
 pub struct CollectionState {
     /// The selection, cursor and anchor.
@@ -40,6 +54,16 @@ pub struct CollectionState {
     /// The entry under the pointer at its last move over the collection (the rest hook's).
     pub(super) rest_under: Option<EntryId>,
     pub(super) rest_entered: Option<EntryId>,
+    /// Last window point seen over the viewport by `on_pointer_move`, cleared on leave.
+    pub(super) rest_pointer: Option<Point>,
+    /// True when the pointer moved inside the viewport while a reload restore was pending.
+    pub(super) rest_moved_in_pending: bool,
+    /// Entry whose rested row was transiently pruned during a pending reload build.
+    pub(super) rest_reload_pruned: Cell<Option<EntryId>>,
+    /// Rested entry whose reload prune-leave is deferred until the pending reload settles.
+    pub(super) rest_reload_held: Option<EntryId>,
+    /// Settlement stage for `rest_reload_held` / `rest_moved_in_pending` once `pending` clears.
+    pub(super) rest_reload_stage: Cell<ReloadRestStage>,
     pub(super) keyboard: bool,
     pub(super) active: bool,
     pub(super) focused: bool,
@@ -84,6 +108,11 @@ impl Default for CollectionState {
             hover_live: true,
             rest_under: None,
             rest_entered: None,
+            rest_pointer: None,
+            rest_moved_in_pending: false,
+            rest_reload_pruned: Cell::new(None),
+            rest_reload_held: None,
+            rest_reload_stage: Cell::new(ReloadRestStage::Waiting),
             keyboard: false,
             active: true,
             focused: false,
@@ -135,6 +164,9 @@ impl CollectionState {
     /// Whether any installed controller has pending work for `Collection::tick`.
     pub fn needs_tick(&self) -> bool {
         self.controllers.needs_tick()
+            || (self.pending.is_none()
+                && (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+                && self.rest_reload_stage.get() != ReloadRestStage::WaitingForBuild)
     }
 
     // Reading what the element recorded.
@@ -246,7 +278,7 @@ impl CollectionState {
     /// Sets the layout key: the view mode and anything that changes wrapping (an icons grid's width).
     pub fn set_layout_key(&mut self, layout: u64) {
         if layout != self.layout {
-            self.pending = None;
+            self.cancel_restore();
         }
         self.layout = layout;
     }
@@ -324,10 +356,18 @@ impl CollectionState {
             && let Some(position) = self.pending.take()
         {
             let changed = self.apply_position(scope, source, &position, rule, tx);
+            if self.rest_reload_held.is_some() || self.rest_moved_in_pending {
+                self.rest_reload_stage.set(ReloadRestStage::Waiting);
+                tx.wake_after(std::time::Duration::ZERO);
+            }
             self.note_unless_banding(source);
             return changed;
         }
         let changed = self.selection.sync(source, rule);
+        if self.pending.is_none() && (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+        {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         if self.pending.is_none()
             && let Some(index) = self.selection.cursor_index(source)
         {
@@ -460,6 +500,17 @@ impl CollectionState {
         self.keyboard = false;
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
         self.hover_live = false;
+        self.rest_reload_pruned.set(None);
+        self.rest_moved_in_pending = false;
+        if position.is_some() && listing == Listing::Loading {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+        } else if self.rest_reload_held.is_some() {
+            // A non-reload navigation must flush any previously deferred reload leave promptly.
+            self.rest_reload_stage.set(ReloadRestStage::ReadyToFlush);
+            tx.wake_after(std::time::Duration::ZERO);
+        } else {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+        }
         let changed = match position {
             Some(position) if listing == Listing::Loading => {
                 self.pending = Some(position.clone());
@@ -487,7 +538,39 @@ impl CollectionState {
 
     /// Drops a restore that waits for its listing.
     pub fn cancel_restore(&mut self) {
+        if self.pending.take().is_some() {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+        }
+    }
+
+    pub(super) fn clear_pending_restore(&mut self, tx: &mut Tx) {
         self.pending = None;
+        if self.rest_reload_held.is_some() || self.rest_moved_in_pending {
+            self.rest_reload_stage.set(ReloadRestStage::Waiting);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+    }
+
+    pub(super) fn note_rest_build(&self, src: &dyn EntrySource) {
+        if self.pending.is_some() {
+            if let Some(id) = self.rest_under
+                && self.rest_reload_held != Some(id)
+                && src.index_of(id).is_none()
+            {
+                self.rest_reload_pruned.set(Some(id));
+            }
+            return;
+        }
+        self.rest_reload_pruned.set(None);
+        if (self.rest_reload_held.is_some() || self.rest_moved_in_pending)
+            && matches!(
+                self.rest_reload_stage.get(),
+                ReloadRestStage::Waiting | ReloadRestStage::WaitingForBuild
+            )
+        {
+            self.rest_reload_stage
+                .set(ReloadRestStage::Built { until: None });
+        }
     }
 
     /// Ends the pointer's gesture: the press held, the click run and a rename a click left pending.
