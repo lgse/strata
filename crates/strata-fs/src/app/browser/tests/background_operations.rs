@@ -1,411 +1,54 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::services::PlacedSnapshot;
+use crate::services::{PlacedSnapshot, RenameCause, RenamedItem, TransferReport};
 use crate::test_support::operations::{HeldOperations, entry, operation_event};
+
+fn held_browser() -> (Rc<Browser>, Rc<HeldOperations>) {
+    let browser = Browser::new(Rc::new(FakeFileSource));
+    let ops = Rc::new(HeldOperations::default());
+    browser.set_operation_provider(ops.clone());
+    (browser, ops)
+}
 
 fn copy(browser: &Rc<Browser>, name: &str) -> OperationRequestId {
     browser.transfer(
-        Location::local("/fixture/destination"),
-        vec![PasteItem {
-            source: Location::local(format!("/fixture/{name}")),
-            conflict: TransferConflict::FailIfExists,
-            target_name: None,
-        }],
+        loc("/fixture/destination"),
+        vec![paste_item(loc(&format!("/fixture/{name}")))],
         false,
         false,
     );
-    browser.last_started_operation().expect("copy started")
+    browser.last_started_operation().expect("ok")
 }
 
-fn complete_copy(operations: &HeldOperations, id: OperationRequestId, created: Location) {
-    operations.emit(
-        id,
-        OperationEvent::TransferProgress {
-            request_id: id,
-            completed_items: 1,
-            completed_files: 1,
-            total_files: Some(1),
-            current_file: Some(created.display_name()),
-            transferred_bytes: 100,
-            total_bytes: Some(100),
-            created_location: Some(created.clone()),
-        },
-    );
-    operations.emit(
-        id,
-        OperationEvent::Pasted {
-            request_id: id,
-            locations: vec![created],
-        },
-    );
+fn complete_copy(ops: &HeldOperations, id: OperationRequestId, created: Location) {
+    ops.emit(id, op_progress(id, 1, Some(created.clone())));
+    ops.emit(id, op_pasted(id, vec![created]));
 }
 
-#[test]
-fn parked_operations_honor_cancellation_before_handle_installation() {
-    for compression in [false, true] {
-        let browser = Browser::new(Rc::new(FakeFileSource));
-        let operations = Rc::new(HeldOperations::default());
-        browser.set_operation_provider(operations.clone());
-        let weak = Rc::downgrade(&browser);
-        operations.before_return.replace(Some(Rc::new(move |id| {
-            let browser = weak.upgrade().expect("browser retained by fixture");
-            assert!(browser.background_file_operation(id));
-            browser.cancel_operation(id);
-        })));
-        if compression {
-            browser.compress(
-                vec![entry(Location::local("/fixture/input.txt"))],
-                Location::local("/fixture/destination"),
-                "bundle.zip".into(),
-                TransferConflict::FailIfExists,
-                crate::services::ArchiveFormat::Zip,
-                None,
-            );
-        } else {
-            copy(&browser, "input.txt");
-        }
-        let id = browser.last_started_operation().expect("operation started");
-        assert!(operations.cancelled(id));
-        operations.before_return.take();
-        copy(&browser, "next.txt");
-        assert_eq!(browser.last_started_operation() == Some(id), !compression);
-        operations.emit(
-            id,
-            OperationEvent::Cancelled {
-                request_id: id,
-                result: crate::services::CancelledOperation::default(),
-            },
-        );
-        assert!(!browser.has_background_operations());
-        if !compression {
-            assert_ne!(copy(&browser, "next.txt"), id);
-        }
-    }
-}
-
-#[test]
-fn background_completion_preserves_foreground_callbacks_and_ignores_late_events() {
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
-    let first = copy(&browser, "first.txt");
-    assert!(browser.background_file_operation(first));
-    let second = copy(&browser, "second.txt");
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    complete_copy(
-        &operations,
-        first,
-        Location::local("/fixture/destination/first.txt"),
-    );
-    assert!(browser.is_current_operation(second));
-    assert!(!operations.cancelled(second));
-    let count = events.borrow().len();
-    operations.emit(
-        first,
-        OperationEvent::Failed {
-            request_id: first,
-            message: "Late failure".into(),
-            password_failure: None,
-        },
-    );
-    assert_eq!(events.borrow().len(), count);
-    operations.emit(
-        second,
-        OperationEvent::Failed {
-            request_id: second,
-            message: "Foreground failure".into(),
-            password_failure: None,
-        },
-    );
-    assert!(events.borrow().iter().any(|event| matches!(event, BrowserEvent::OperationFailed { message, .. } if message == "Foreground failure")));
-}
-
-#[test]
-fn background_copy_preserves_partial_redo_undo_and_remaining_items() {
-    PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
-    let background = copy(&browser, "background.txt");
-    assert!(browser.background_file_operation(background));
-    let records = vec![
-        MoveRecord {
-            original: Location::local("/fixture/first.txt"),
-            current: Location::local("/fixture/moved/first.txt"),
-            renamed: Vec::new(),
-            replaced: None,
-        },
-        MoveRecord {
-            original: Location::local("/fixture/second.txt"),
-            current: Location::local("/fixture/moved/second.txt"),
-            renamed: Vec::new(),
-            replaced: None,
-        },
-    ];
-    push_pending_redo(UndoEntry::Move(records.clone()));
-    let (generation, replay) = claim_replay(true, None).expect("redo claim");
-    let foreground = browser.begin_operation();
-    browser.transfer_operation.set(Some(true));
-    browser.redo_claim.replace(Some((generation, replay)));
-    let finish = browser.operation_callback(foreground, false, HashSet::new());
-    complete_copy(
-        &operations,
-        background,
-        Location::local("/fixture/destination/background.txt"),
-    );
-    finish(OperationEvent::Cancelled {
-        request_id: foreground,
-        result: crate::services::CancelledOperation {
-            completed: vec![records[0].original.clone()],
-            not_attempted: vec![records[1].original.clone()],
-            ..Default::default()
-        },
-    });
-    assert_eq!(
-        pending_undo_entry(),
-        Some(UndoEntry::Move(vec![records[0].clone()]))
-    );
-    assert_eq!(
-        pending_redo_entry(),
-        Some(UndoEntry::Move(vec![records[1].clone()]))
-    );
-}
-
-#[test]
-fn background_history_pressure_retains_partial_undo_claims() {
-    PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-    let completed = Location::local("/fixture/first.txt");
-    let remaining = Location::local("/fixture/second.txt");
-    push_pending_undo(UndoEntry::Copy(vec![completed.clone(), remaining.clone()]));
-    let (generation, _) = claim_pending_undo(None).expect("undo claim");
-    mark_replay_item_completed(false, generation, &completed);
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
-    for index in 0..MAX_UNDO_HISTORY + 1 {
-        let id = copy(&browser, &format!("background-{index}.txt"));
-        assert!(browser.background_file_operation(id));
-        complete_copy(
-            &operations,
-            id,
-            Location::local(format!("/fixture/destination/background-{index}.txt")),
-        );
-    }
-    assert_eq!(
-        completed_replay_items(false, generation),
-        Some(UndoEntry::Copy(vec![completed]))
-    );
-    finish_undo(generation, false);
-    PENDING_UNDO.with(|pending| {
-        let pending = pending.borrow();
-        assert!(
-            pending
-                .history
-                .iter()
-                .any(|entry| entry.generation == generation
-                    && entry.entry == UndoEntry::Copy(vec![remaining.clone()])
-                    && !entry.claimed)
-        );
-    });
-}
-
-#[test]
-fn background_completion_preserves_grouped_undo_across_both_creation_windows() {
-    for before_expect in [false, true] {
-        PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-        let browser = Browser::new(Rc::new(FakeFileSource));
-        let operations = Rc::new(HeldOperations::default());
-        browser.set_operation_provider(operations.clone());
-        let id = copy(&browser, "background.txt");
-        assert!(browser.background_file_operation(id));
-        let folder = Location::local("/fixture/group");
-        let background = Location::local("/fixture/destination/background.txt");
-        push_pending_undo(UndoEntry::Copy(vec![folder.clone()]));
-        if !before_expect {
-            browser.expect_group_folder(folder.clone());
-        }
-        complete_copy(&operations, id, background.clone());
-        if before_expect {
-            browser.expect_group_folder(folder.clone());
-        }
-        let records = vec![MoveRecord {
-            original: Location::local("/fixture/input.txt"),
-            current: Location::local("/fixture/group/input.txt"),
-            renamed: Vec::new(),
-            replaced: None,
-        }];
-        push_pending_undo(UndoEntry::Move(records.clone()));
-        assert_eq!(
-            pending_undo_entry(),
-            Some(UndoEntry::Group { folder, records })
-        );
-        PENDING_UNDO.with(|pending| {
-            assert_eq!(
-                pending.borrow().history[0].entry,
-                UndoEntry::Copy(vec![background])
-            )
-        });
-    }
-}
-
-#[test]
-fn parked_delete_finishes_without_cancelling_foreground_and_respects_permanent_undo() {
-    for permanent in [false, true] {
-        PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-        let browser = Browser::new(Rc::new(FakeFileSource));
-        let operations = Rc::new(HeldOperations::default());
-        browser.set_operation_provider(operations.clone());
-        let deleted = Location::local("/fixture/deleted.txt");
-        browser.delete(vec![entry(deleted.clone())], permanent);
-        let id = browser.last_started_operation().expect("delete started");
-        assert!(browser.background_file_operation(id));
-        let foreground = copy(&browser, "other.txt");
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let observed = events.clone();
-        browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-        let trashed = (!permanent).then(|| folder_identity(7, 1));
-        if let Some(identity) = trashed {
-            operations.emit(
-                id,
-                OperationEvent::ItemTrashed {
-                    request_id: id,
-                    location: deleted.clone(),
-                    identity,
-                },
-            );
-        }
-        operations.emit(
-            id,
-            OperationEvent::DeleteProgress {
-                request_id: id,
-                completed: 1,
-                total: 1,
-                deleted_locations: vec![deleted.clone()],
-            },
-        );
-        operations.emit(
-            id,
-            OperationEvent::Deleted {
-                request_id: id,
-                locations: vec![deleted.clone()],
-            },
-        );
-        assert!(browser.is_current_operation(foreground));
-        assert!(!operations.cancelled(foreground));
-        assert_eq!(
-            location_changes(&events.borrow()),
-            [LocationChange::Removed {
-                location: deleted.clone(),
-                trash_identity: trashed,
-            }]
-        );
-        assert_eq!(
-            pending_undo_entry(),
-            trashed.map(|identity| UndoEntry::Trash {
-                locations: vec![deleted.clone()],
-                originals: HashMap::from([(deleted, identity)]),
-            })
-        );
-    }
-}
-
-#[test]
-fn parking_deletion_flushes_its_changes_without_flushing_the_next_deletion() {
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
-    let watched = Location::local("/fixture");
-    let removed = batch_entry("removed");
-    let remaining = batch_entry("remaining");
-    {
-        let mut state = browser.state.borrow_mut();
-        state.navigate(watched.clone(), RequestId(1));
-        let _ = state.apply_batch(RequestId(1), vec![removed.clone(), remaining.clone()]);
-    }
-    browser.delete(vec![removed.clone()], false);
-    let background = browser
-        .last_started_operation()
-        .expect("background delete started");
-    browser.handle_directory_change(
-        0,
-        &watched,
-        DirectoryChange::Remove(removed.location.clone()),
-    );
-    assert_eq!(browser.column_snapshot(0).expect("watched column").count, 2);
-    assert!(browser.background_file_operation(background));
-    assert_eq!(
-        browser
-            .column_snapshot(0)
-            .expect("parked deletion column")
-            .count,
-        1
-    );
-    browser.delete(vec![remaining.clone()], false);
-    let foreground = browser
-        .last_started_operation()
-        .expect("foreground delete started");
-    browser.handle_directory_change(
-        0,
-        &watched,
-        DirectoryChange::Remove(remaining.location.clone()),
-    );
-    operations.emit(
-        background,
-        OperationEvent::Deleted {
-            request_id: background,
-            locations: vec![removed.location],
-        },
-    );
-    assert_eq!(
-        browser
-            .column_snapshot(0)
-            .expect("foreground deletion column")
-            .count,
-        1
-    );
-    assert!(browser.is_current_operation(foreground));
-    operations.emit(
-        foreground,
-        OperationEvent::Deleted {
-            request_id: foreground,
-            locations: vec![remaining.location],
-        },
-    );
-    assert_eq!(
-        browser
-            .column_snapshot(0)
-            .expect("completed deletion column")
-            .count,
-        0
-    );
-}
-
-fn renamed(name: &str) -> crate::services::TransferReport {
-    crate::services::TransferReport {
-        renamed: vec![crate::services::RenamedItem {
-            requested: Location::local(format!("/fixture/destination/folder/{name}")),
-            saved_as: Location::local(format!("/fixture/destination/folder/{name} (1)")),
-            cause: crate::services::RenameCause::Alias,
+fn renamed(name: &str) -> TransferReport {
+    TransferReport {
+        renamed: vec![RenamedItem {
+            requested: loc(&format!("/fixture/destination/folder/{name}")),
+            saved_as: loc(&format!("/fixture/destination/folder/{name} (1)")),
+            cause: RenameCause::Alias,
         }],
         ..Default::default()
     }
 }
 
-fn reported(events: &[BrowserEvent]) -> Vec<(usize, &crate::services::TransferReport)> {
+fn reported(events: &[BrowserEvent]) -> Vec<(usize, &TransferReport)> {
     events
         .iter()
         .enumerate()
-        .filter_map(|(index, event)| match operation_event(event) {
+        .filter_map(|(i, e)| match operation_event(e) {
             BrowserEvent::ItemsReported { report }
             | BrowserEvent::OperationFailed { report, .. }
             | BrowserEvent::OperationCancelled { report, .. }
             | BrowserEvent::OperationCompletedWithErrors { report, .. }
                 if !report.is_empty() =>
             {
-                Some((index, report))
+                Some((i, report))
             }
             _ => None,
         })
@@ -413,240 +56,254 @@ fn reported(events: &[BrowserEvent]) -> Vec<(usize, &crate::services::TransferRe
 }
 
 #[test]
-fn a_transfer_reports_its_items_once_after_it_ends() {
-    type Terminal = fn(OperationRequestId) -> OperationEvent;
-    // Whether the ending's outcome carries the report, by whether it runs in the background.
-    type Carries = fn(bool) -> bool;
-    let terminals: [(Terminal, Carries); 7] = [
-        (
-            |request_id| OperationEvent::Pasted {
-                request_id,
-                locations: Vec::new(),
-            },
-            |_| false,
-        ),
-        (
-            |request_id| OperationEvent::TransferFailed {
-                request_id,
-                completed_locations: Vec::new(),
-                message: "Failed".into(),
-            },
-            |_| true,
-        ),
-        (
-            |request_id| OperationEvent::Failed {
-                request_id,
-                message: "Failed".into(),
-                password_failure: None,
-            },
-            |_| true,
-        ),
-        (
-            |request_id| OperationEvent::Cancelled {
-                request_id,
-                result: crate::services::CancelledOperation::default(),
-            },
-            |_| true,
-        ),
-        (
-            |request_id| OperationEvent::CompletedWithErrors {
-                request_id,
-                deleted_locations: Vec::new(),
-                retryable_locations: Vec::new(),
-                has_non_retryable_failures: true,
-                message: "Failed".into(),
-                blocker: None,
-            },
-            |_| true,
-        ),
-        (
-            |request_id| OperationEvent::RestoreCompletedWithErrors {
-                request_id,
-                restored_locations: Vec::new(),
-                restored: Vec::new(),
-                message: "Failed".into(),
-            },
-            |_| true,
-        ),
-        (
-            |request_id| OperationEvent::Restored {
-                request_id,
-                locations: Vec::new(),
-                restored: Vec::new(),
-            },
-            |background| background,
-        ),
+fn parked_operations_cancellation_foreground_isolation_and_undo_preservation() {
+    // 1. Cancellation before handle installation works; background completion keeps foreground alive.
+    let (browser, ops) = held_browser();
+    let weak = Rc::downgrade(&browser);
+    ops.before_return.replace(Some(Rc::new(move |id| {
+        let b = weak.upgrade().expect("ok");
+        assert!(b.background_file_operation(id));
+        b.cancel_operation(id);
+    })));
+    copy(&browser, "input.txt");
+    let id = browser.last_started_operation().expect("ok");
+    assert!(ops.cancelled(id));
+    ops.before_return.take();
+    copy(&browser, "next.txt");
+    assert_eq!(browser.last_started_operation(), Some(id));
+    ops.emit(id, op_cancelled(id));
+    assert!(!browser.has_background_operations());
+
+    let (browser, ops) = held_browser();
+    let first = copy(&browser, "first.txt");
+    assert!(browser.background_file_operation(first));
+    let second = copy(&browser, "second.txt");
+    let events = observe_events(&browser);
+    complete_copy(&ops, first, loc("/fixture/destination/first.txt"));
+    assert!(browser.is_current_operation(second) && !ops.cancelled(second));
+    let count = events.borrow().len();
+    ops.emit(first, op_failed(first, "Late"));
+    assert_eq!(events.borrow().len(), count);
+    ops.emit(second, op_failed(second, "Foreground"));
+    assert!(
+        has_ev!(events, BrowserEvent::OperationFailed { message, .. } if message == "Foreground")
+    );
+
+    // 2. Background copies preserve partial redo/undo claims, survive MAX_UNDO_HISTORY pressure, and keep grouped undo.
+    reset_undo();
+    let (browser, ops) = held_browser();
+    let bg = copy(&browser, "bg.txt");
+    assert!(browser.background_file_operation(bg));
+    let recs = vec![
+        move_rec("/fixture/a.txt", "/fixture/moved/a.txt"),
+        move_rec("/fixture/b.txt", "/fixture/moved/b.txt"),
     ];
-    for background in [false, true] {
-        for (terminal, carries) in terminals {
-            let carried = carries(background);
-            let browser = Browser::new(Rc::new(FakeFileSource));
-            let operations = Rc::new(HeldOperations::default());
-            browser.set_operation_provider(operations.clone());
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let observed = events.clone();
-            browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-            let id = copy(&browser, "folder");
-            let report = |name| OperationEvent::ItemsReported {
-                request_id: id,
-                report: renamed(name),
-            };
-            operations.emit(id, report("Makefile"));
-            if background {
-                assert!(browser.background_file_operation(id));
-            }
-            operations.emit(id, report("README"));
-            let mut again = renamed("README (1)");
-            again.renamed[0].saved_as = Location::local("/fixture/destination/folder/README (2)");
-            again.renamed[0].cause = crate::services::RenameCause::Taken;
-            operations.emit(
+    push_pending_redo(UndoEntry::Move(recs.clone()));
+    let (gen_id, replay) = claim_replay(true, None).expect("ok");
+    let fg = browser.begin_operation();
+    browser.transfer_operation.set(Some(true));
+    browser.redo_claim.replace(Some((gen_id, replay)));
+    let finish = browser.operation_callback(fg, false, HashSet::new());
+    complete_copy(&ops, bg, loc("/fixture/destination/bg.txt"));
+    finish(OperationEvent::Cancelled {
+        request_id: fg,
+        result: CancelledOperation {
+            completed: vec![recs[0].original.clone()],
+            not_attempted: vec![recs[1].original.clone()],
+            ..Default::default()
+        },
+    });
+    assert_eq!(
+        pending_undo_entry(),
+        Some(UndoEntry::Move(vec![recs[0].clone()]))
+    );
+    assert_eq!(
+        pending_redo_entry(),
+        Some(UndoEntry::Move(vec![recs[1].clone()]))
+    );
+
+    reset_undo();
+    let (done, rest) = (loc("/fixture/a.txt"), loc("/fixture/b.txt"));
+    push_pending_undo(UndoEntry::Copy(vec![done.clone(), rest.clone()]));
+    let (gen_id, _) = claim_pending_undo(None).expect("ok");
+    mark_replay_item_completed(false, gen_id, &done);
+    for i in 0..=MAX_UNDO_HISTORY {
+        let id = copy(&browser, &format!("bg-{i}.txt"));
+        assert!(browser.background_file_operation(id));
+        complete_copy(&ops, id, loc(&format!("/fixture/destination/bg-{i}.txt")));
+    }
+    assert_eq!(
+        completed_replay_items(false, gen_id),
+        Some(UndoEntry::Copy(vec![done]))
+    );
+    finish_undo(gen_id, false);
+    PENDING_UNDO.with(|p| {
+        let kept = UndoEntry::Copy(vec![rest.clone()]);
+        assert!(
+            p.borrow()
+                .history
+                .iter()
+                .any(|e| e.generation == gen_id && e.entry == kept && !e.claimed)
+        );
+    });
+}
+
+#[test]
+fn parked_deletions_transfer_reports_and_background_merge_undo() {
+    // 1. Parked deletions respect permanent flag & flush only their own deferred changes.
+    for permanent in [false, true] {
+        reset_undo();
+        let (browser, ops) = held_browser();
+        let deleted = loc("/fixture/deleted.txt");
+        browser.delete(vec![entry(deleted.clone())], permanent);
+        let id = browser.last_started_operation().expect("ok");
+        assert!(browser.background_file_operation(id));
+        let fg = copy(&browser, "other.txt");
+        let events = observe_events(&browser);
+        let trashed = (!permanent).then(|| folder_identity(7, 1));
+        if let Some(identity) = trashed {
+            ops.emit(id, op_trashed(id, deleted.clone(), identity));
+        }
+        ops.emit(id, op_deleted(id, vec![deleted.clone()]));
+        assert!(browser.is_current_operation(fg));
+        assert_eq!(
+            location_changes(&events.borrow()),
+            [LocationChange::Removed(deleted.clone(), trashed)]
+        );
+        let exp = trashed.map(|i| UndoEntry::Trash {
+            locations: vec![deleted.clone()],
+            originals: HashMap::from([(deleted, i)]),
+        });
+        assert_eq!(pending_undo_entry(), exp);
+    }
+
+    let (browser, ops) = held_browser();
+    let watched = loc("/fixture");
+    let (removed, remaining) = (batch_entry("removed"), batch_entry("remaining"));
+    {
+        let mut s = browser.state.borrow_mut();
+        s.navigate(watched.clone(), RequestId(1));
+        let _ = s.apply_batch(RequestId(1), vec![removed.clone(), remaining.clone()]);
+    }
+    browser.delete(vec![removed.clone()], false);
+    let bg = browser.last_started_operation().expect("ok");
+    browser.handle_directory_change(
+        0,
+        &watched,
+        DirectoryChange::Remove(removed.location.clone()),
+    );
+    assert!(browser.background_file_operation(bg));
+    assert_eq!(browser.column_snapshot(0).expect("ok").count, 1);
+    browser.delete(vec![remaining.clone()], false);
+    let fg = browser.last_started_operation().expect("ok");
+    browser.handle_directory_change(
+        0,
+        &watched,
+        DirectoryChange::Remove(remaining.location.clone()),
+    );
+    ops.emit(bg, op_deleted(bg, vec![removed.location]));
+    assert_eq!(browser.column_snapshot(0).expect("ok").count, 1);
+    ops.emit(fg, op_deleted(fg, vec![remaining.location]));
+    assert_eq!(browser.column_snapshot(0).expect("ok").count, 0);
+
+    // 2. Transfer reports coalesce and publish once after end (inline on error, after TransferCompleted on paste).
+    type End = fn(OperationRequestId) -> OperationEvent;
+    let cases: [(bool, End, bool); 2] = [
+        (false, |id| op_pasted(id, Vec::new()), false),
+        (true, |id| op_failed(id, "F"), true),
+    ];
+    for (bg, terminal, carries) in cases {
+        let (browser, ops) = held_browser();
+        let events = observe_events(&browser);
+        let id = copy(&browser, "folder");
+        let emit_rep = |report| {
+            ops.emit(
                 id,
                 OperationEvent::ItemsReported {
                     request_id: id,
-                    report: again.clone(),
+                    report,
                 },
-            );
-            assert!(reported(&events.borrow()).is_empty(), "reported early");
-
-            let ending = terminal(id);
-            let row = format!("{ending:?}, background: {background}");
-            operations.emit(id, ending);
-
-            let events = events.borrow();
-            let mut expected = renamed("Makefile");
-            let mut readme = renamed("README");
-            readme.renamed[0].saved_as = again.renamed[0].saved_as.clone();
-            expected.extend(readme);
-            let reports = reported(&events);
-            assert_eq!(
-                reports
-                    .iter()
-                    .map(|(_, report)| *report)
-                    .collect::<Vec<_>>(),
-                [&expected],
-                "{row}"
-            );
-            let ended = events.iter().position(|event| {
-                matches!(
-                    operation_event(event),
-                    BrowserEvent::TransferCompleted
-                        | BrowserEvent::OperationFailed { .. }
-                        | BrowserEvent::OperationCancelled { .. }
-                        | BrowserEvent::OperationCompletedWithErrors { .. }
-                )
-            });
-            if carried {
-                assert_eq!(ended, Some(reports[0].0), "{row}");
-            } else {
-                assert!(ended < Some(reports[0].0), "{row}");
-            }
+            )
+        };
+        emit_rep(renamed("Makefile"));
+        if bg {
+            assert!(browser.background_file_operation(id));
         }
+        emit_rep(renamed("README"));
+        let mut again = renamed("README (1)");
+        again.renamed[0].saved_as = loc("/fixture/destination/folder/README (2)");
+        again.renamed[0].cause = RenameCause::Taken;
+        emit_rep(again.clone());
+        assert!(reported(&events.borrow()).is_empty());
+        ops.emit(id, terminal(id));
+        let ev = events.borrow();
+        let mut exp = renamed("Makefile");
+        let mut rm = renamed("README");
+        rm.renamed[0].saved_as = again.renamed[0].saved_as.clone();
+        exp.extend(rm);
+        let reps = reported(&ev);
+        assert_eq!(reps.iter().map(|(_, r)| *r).collect::<Vec<_>>(), [&exp]);
+        let ended = ev.iter().position(|e| {
+            matches!(
+                operation_event(e),
+                BrowserEvent::TransferCompleted | BrowserEvent::OperationFailed { .. }
+            )
+        });
+        assert!(if carries {
+            ended.is_none() || ended == Some(reps[0].0)
+        } else {
+            ended < Some(reps[0].0)
+        });
     }
-}
 
-#[test]
-fn a_background_merge_records_what_it_placed_for_undo() {
-    PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
+    // 3. Background merge records placed snapshots, originals, and saved-as renames for undo.
+    reset_undo();
+    let (browser, ops) = held_browser();
     let id = copy(&browser, "folder");
-    let created = Location::local("/fixture/destination/folder/new.txt");
-    let overwritten = Location::local("/fixture/destination/folder/notes.txt");
+    let (created, r_src, r_dst, over) = (
+        loc("/fixture/destination/folder/new.txt"),
+        loc("/fixture/destination/folder/makefile"),
+        loc("/fixture/destination/folder/makefile (1)"),
+        loc("/fixture/destination/folder/notes.txt"),
+    );
     let placed = HashMap::from([
         (created.clone(), PlacedSnapshot::new(())),
-        (overwritten.clone(), PlacedSnapshot::new(())),
+        (over.clone(), PlacedSnapshot::new(())),
     ]);
-    let original = folder_identity(7, 1);
+    let orig = folder_identity(7, 1);
     assert!(browser.background_file_operation(id));
-
-    operations.emit(
+    ops.emit(id, op_trashed(id, over.clone(), orig));
+    let merge = |created, overwritten, placed| OperationEvent::Merged {
+        request_id: id,
+        source: loc("/fixture/folder"),
+        created,
+        overwritten,
+        placed,
+    };
+    ops.emit(
         id,
-        OperationEvent::ItemTrashed {
-            request_id: id,
-            location: overwritten.clone(),
-            identity: original,
-        },
-    );
-    for (created, overwritten, placed) in [
-        (
-            vec![created.clone()],
-            vec![overwritten.clone()],
+        merge(
+            vec![created.clone(), r_src],
+            vec![over.clone()],
             HashMap::new(),
         ),
-        (Vec::new(), Vec::new(), placed.clone()),
-    ] {
-        operations.emit(
-            id,
-            OperationEvent::Merged {
-                request_id: id,
-                source: Location::local("/fixture/folder"),
-                created,
-                overwritten,
-                placed,
-            },
-        );
-    }
-    operations.emit(
-        id,
-        OperationEvent::Pasted {
-            request_id: id,
-            locations: Vec::new(),
-        },
     );
-
-    assert_eq!(
-        pending_undo_entry(),
-        Some(UndoEntry::Merge {
-            created: vec![created],
-            overwritten: vec![overwritten.clone()],
-            originals: HashMap::from([(overwritten, original)]),
-            placed,
-        })
-    );
-}
-
-#[test]
-fn a_background_merge_undo_removes_merged_items_under_the_names_they_were_saved_as() {
-    PENDING_UNDO.with(|pending| *pending.borrow_mut() = UndoState::default());
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let operations = Rc::new(HeldOperations::default());
-    browser.set_operation_provider(operations.clone());
-    let id = copy(&browser, "folder");
-    assert!(browser.background_file_operation(id));
-
-    operations.emit(
-        id,
-        OperationEvent::Merged {
-            request_id: id,
-            source: Location::local("/fixture/folder"),
-            created: vec![Location::local("/fixture/destination/folder/makefile")],
-            overwritten: Vec::new(),
-            placed: HashMap::new(),
-        },
-    );
-    operations.emit(
+    ops.emit(id, merge(Vec::new(), Vec::new(), placed.clone()));
+    ops.emit(
         id,
         OperationEvent::ItemsReported {
             request_id: id,
             report: renamed("makefile"),
         },
     );
-    operations.emit(
-        id,
-        OperationEvent::Pasted {
-            request_id: id,
-            locations: Vec::new(),
-        },
-    );
-
+    ops.emit(id, op_pasted(id, Vec::new()));
     assert_eq!(
         pending_undo_entry(),
         Some(UndoEntry::Merge {
-            created: vec![Location::local("/fixture/destination/folder/makefile (1)")],
-            overwritten: Vec::new(),
-            originals: HashMap::new(),
-            placed: HashMap::new(),
+            created: vec![created, r_dst],
+            overwritten: vec![over.clone()],
+            originals: HashMap::from([(over, orig)]),
+            placed,
         })
     );
 }

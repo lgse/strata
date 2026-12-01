@@ -53,7 +53,8 @@ use crate::{
 mod providers;
 mod scripted;
 mod sources;
-mod support;
+#[macro_use]
+pub(in crate::app::browser) mod support;
 
 use providers::*;
 use scripted::*;
