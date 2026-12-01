@@ -833,3 +833,218 @@ fn password_reveal_is_keyboard_focusable_and_toggles_on_space_and_return() {
     assert!(has_a11y_button(&rt, "Hide passphrase"));
     assert!(rt.state.answers.is_empty() && rt.state.prompt.is_open());
 }
+
+fn mount_at(request: MountRequest, viewport: (f32, f32)) -> Runtime<Host> {
+    let mut host = Host::default();
+    assert!(host.prompt.open(request, 7).is_none());
+    let mut rt = Runtime::new(host, view, viewport, Env::new(false, 1.0));
+    rt.frame(0.0);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+fn element_by_key(rt: &Runtime<Host>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element {key}"))
+}
+
+fn body_scrollbar_thumb(rt: &Runtime<Host>) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.key.as_deref() == Some("thumb")
+                && e.path.contains("m-password-body-scrollbar")
+        })
+        .expect("expected m-password-body-scrollbar thumb")
+}
+
+fn passphrase_with_storage() -> PasswordRequest {
+    PasswordRequest {
+        message: "Enter a passphrase to unlock the volume\nThe passphrase is needed to access encrypted data on Vault One.".into(),
+        needs_password: true,
+        saving_allowed: true,
+        secret: Secret::Passphrase,
+        ..PasswordRequest::default()
+    }
+}
+
+#[test]
+fn passphrase_dialog_hides_scrollbar_when_fitting_and_scrolls_to_storage_at_short_height() {
+    // At normal window height the body fits, so no scrollbar track or thumb renders.
+    let fitting = mount_at(
+        MountRequest::Password(passphrase_with_storage()),
+        (800.0, 700.0),
+    );
+    let fit_remember = element_by_key(&fitting, "m-password-remember");
+    let fit_bar = element_by_key(&fitting, "m-password-body-scrollbar");
+    assert!(
+        fit_remember.visible[3] >= fit_remember.rect[3] - 0.5,
+        "at normal height, Password storage must be completely visible: visible={:?} rect={:?}",
+        fit_remember.visible,
+        fit_remember.rect
+    );
+    assert!(
+        fit_bar.opacity == 0.0 && fit_bar.rect[3] == 0.0,
+        "at normal height, fitting dialog must hide scrollbar: opacity={} rect={:?}",
+        fit_bar.opacity,
+        fit_bar.rect
+    );
+
+    // At 420x300, the passphrase body overflows vertically and clips Password storage.
+    let mut rt = mount_at(
+        MountRequest::Password(passphrase_with_storage()),
+        (420.0, 300.0),
+    );
+    let remember_before = element_by_key(&rt, "m-password-remember");
+    let bar = element_by_key(&rt, "m-password-body-scrollbar");
+    let thumb = body_scrollbar_thumb(&rt);
+    assert!(
+        remember_before.visible[3] < remember_before.rect[3] - 0.5,
+        "at 420x300, Password storage should start clipped below the fold: visible={:?} rect={:?}",
+        remember_before.visible,
+        remember_before.rect
+    );
+    assert!(
+        bar.opacity > 0.99 && bar.rect[3] > 0.0,
+        "overflowing passphrase body must show a visible scrollbar cue: opacity={} rect={:?}",
+        bar.opacity,
+        bar.rect
+    );
+    assert!(
+        thumb.rect[2] > 0.0 && thumb.rect[3] > 0.0 && thumb.rect[3] < bar.rect[3],
+        "scrollbar thumb {:?} must render proportionally inside track {:?}",
+        thumb.rect,
+        bar.rect
+    );
+
+    // Dragging the scrollbar thumb to the bottom reveals Password storage with breathing room below.
+    let drag_x = bar.rect[0] + bar.rect[2] * 0.5;
+    let drag_start_y = thumb.rect[1] + thumb.rect[3] * 0.5;
+    let drag_end_y = bar.rect[1] + bar.rect[3];
+    rt.pointer_move(drag_x, drag_start_y);
+    rt.pointer_down(drag_x, drag_start_y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(drag_x, drag_end_y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(drag_x, drag_end_y);
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    let body_after_drag = element_by_key(&rt, "m-password-body");
+    let remember_after_drag = element_by_key(&rt, "m-password-remember");
+    assert!(
+        remember_after_drag.visible[3] >= remember_after_drag.rect[3] - 0.5,
+        "scrolling to the bottom must reveal Password storage completely: visible={:?} rect={:?}",
+        remember_after_drag.visible,
+        remember_after_drag.rect
+    );
+    assert!(
+        remember_after_drag.rect[1] + remember_after_drag.rect[3]
+            < body_after_drag.rect[1] + body_after_drag.rect[3] - 0.5,
+        "bottom padding must leave breathing room below Password storage: remember={:?} body={:?}",
+        remember_after_drag.rect,
+        body_after_drag.rect
+    );
+    tap_path(&mut rt, "m-password-remember/segment2");
+    assert_eq!(
+        rt.state.prompt.password_form().expect("form").remember,
+        Remember::Permanently
+    );
+}
+
+#[test]
+fn passphrase_dialog_tab_and_shift_tab_scroll_clipped_controls_into_view_with_margin() {
+    // At 420x300, Tabbing from secret -> reveal -> Password storage scrolls the full radio group
+    // (including its outer border and bottom breathing room) cleanly into view.
+    let mut rt = mount_at(
+        MountRequest::Password(passphrase_with_storage()),
+        (420.0, 300.0),
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-secret"));
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&rt).as_deref(), Some("m-password-reveal"));
+    press(&mut rt, Key::Tab);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(focused(&rt).as_deref(), Some("segment0"));
+    let body_after_tab = element_by_key(&rt, "m-password-body");
+    let remember_after_tab = element_by_key(&rt, "m-password-remember");
+    assert!(
+        remember_after_tab.visible[3] >= remember_after_tab.rect[3] - 0.5,
+        "Tabbing to Password storage must reveal the entire radio group unclipped: visible={:?} rect={:?} body={:?}",
+        remember_after_tab.visible,
+        remember_after_tab.rect,
+        body_after_tab.rect
+    );
+    assert!(
+        remember_after_tab.rect[1] + remember_after_tab.rect[3]
+            < body_after_tab.rect[1] + body_after_tab.rect[3] - 0.5,
+        "Tabbing to the bottom control must also reveal bottom breathing room: remember={:?} body={:?}",
+        remember_after_tab.rect,
+        body_after_tab.rect
+    );
+    press(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.prompt.password_form().expect("form").remember,
+        Remember::ForSession
+    );
+
+    // Taller auth form (error banner + Connect as + fields + storage) at 420x300: Tabbing down
+    // reveals off-screen Password storage, and Shift+Tabbing back up reveals Connect as cleanly.
+    let mut tall = smb();
+    tall.error = Some(MountLabels::retry_message(&tall));
+    let mut rt = mount_at(MountRequest::Password(tall), (420.0, 300.0));
+    let tall_bar = element_by_key(&rt, "m-password-body-scrollbar");
+    assert!(
+        tall_bar.opacity > 0.99 && tall_bar.rect[3] > 0.0,
+        "tall overflowing auth dialog must show visible scrollbar: opacity={} rect={:?}",
+        tall_bar.opacity,
+        tall_bar.rect
+    );
+    assert!(
+        element_by_key(&rt, "m-password-remember").visible[3] < 0.5,
+        "tall auth dialog should start with Password storage pushed below the fold"
+    );
+    press(&mut rt, Key::Tab);
+    press(&mut rt, Key::Tab);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let body_tall = element_by_key(&rt, "m-password-body");
+    let remember_tall = element_by_key(&rt, "m-password-remember");
+    assert!(
+        remember_tall.visible[3] >= remember_tall.rect[3] - 0.5
+            && remember_tall.rect[1] + remember_tall.rect[3]
+                < body_tall.rect[1] + body_tall.rect[3] - 0.5,
+        "Tabbing to off-screen Password storage must reveal it with breathing room: visible={:?} rect={:?} body={:?}",
+        remember_tall.visible,
+        remember_tall.rect,
+        body_tall.rect
+    );
+    let shift_tab = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    for _ in 0..5 {
+        press_mods(&mut rt, Key::Tab, shift_tab);
+    }
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let connect_as = element_by_key(&rt, "m-password-connect-as");
+    let body_up = element_by_key(&rt, "m-password-body");
+    assert!(
+        connect_as.visible[3] >= connect_as.rect[3] - 0.5
+            && connect_as.rect[1] > body_up.rect[1] + 0.5,
+        "Shift+Tabbing back up must reveal Connect as unclipped with top margin: visible={:?} rect={:?} body={:?}",
+        connect_as.visible,
+        connect_as.rect,
+        body_up.rect
+    );
+}

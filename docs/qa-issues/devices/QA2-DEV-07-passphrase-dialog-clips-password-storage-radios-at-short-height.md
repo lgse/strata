@@ -1,7 +1,7 @@
 ---
 id: QA2-DEV-07
 title: "`\"Passphrase required\"` dialog clips bottom body controls (`\"Password storage\"` radio group / input) with no scrollbar cue at short window height (`420×300`)"
-status: open
+status: fixed
 severity: P3
 area: devices
 source_pass: pass2
@@ -60,3 +60,7 @@ At a short/narrow window size (`420×300`), the `"Passphrase required"` modal di
 1. Attach an overlay scrollbar (`crate::scroll::Bar`, or an explicit scroll-indicator bar wired via `.on_scroll_offset`) to `StrataDialog`'s `{key}-body` scroll container in `crates/strata-components/src/dialog/action.rs:448-466` whenever content height exceeds viewport height, so all overflowing `StrataDialog`s (including `"Passphrase required"`) display a clear scrollbar cue.
 2. Add bottom padding (`pb(space.md)` or `pb(space.lg)`) inside the scrolled inner column at `action.rs:457-465` so scrolling to the bottom leaves clean breathing room below the last control (`mount-password-remember`), and ensure tabbing to a clipped control scrolls it cleanly into view.
 3. Add a layout test in `crates/strata-components/src/mount_prompts/` at `420×300` verifying that when `mount-password-body` overflows, the dialog exposes a visible scrollbar indicator and scrolling reveals `mount-password-remember` completely.
+
+## Resolution
+
+`StrataDialog`'s `{key}-body` scroll container (`crates/strata-components/src/dialog/action.rs`) renders a visible `strata_components::scroll::Bar` overlay (`{key}-body-scrollbar`, `BarMode::Always`) whenever content overflows while keeping it hidden when content fits, reserves `space.sm` of bottom breathing room inside the scroll content (balanced with footer top padding so non-overflowing dialog height is unchanged), and sets `.scroll_margin(space.lg)` on `{key}-body` so Tab / Shift+Tab focus-scrolling reveals the full focused control container (including outer radio-group/input borders) with breathing room clear of the viewport clip edges. Added behavioral regression tests in `crates/strata-components/src/mount_prompts/tests.rs` (at `420×300` and `800×700`) and `crates/strata-components/src/dialog/tests.rs`.
