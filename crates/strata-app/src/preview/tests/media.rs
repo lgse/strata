@@ -1169,13 +1169,21 @@ fn audio_preview_loads_tags_and_cover_caches_and_cancels_on_close() {
             provider.answer_as(2, "audio/mpeg", sandboxed(folder.path().join("beta.mp3")));
             shows(
                 &mut host,
-                |s| s.clip().name == "beta.mp3" && s.art().is_some(),
+                |s| {
+                    s.clip().name == "beta.mp3"
+                        && s.tags().title.as_deref() == Some("Neon Rain Opera")
+                        && s.art().is_some()
+                },
                 "beta falls back to folder cover.png",
             );
             assert_eq!(
                 state(&host).and_then(|s| s.art()).expect("beta art").id,
                 alpha_art_id,
                 "identical cover bytes preserve Art.id across tracks"
+            );
+            assert!(
+                !state(&host).expect("beta state").art_fading(),
+                "identical cover across tracks skips crossfade"
             );
 
             // Closing preview while gamma.mp3 is probing cancels its Cancellation token.
@@ -1194,6 +1202,117 @@ fn audio_preview_loads_tags_and_cover_caches_and_cancels_on_close() {
                 host.run_until(PATIENCE, |_| gamma_cancelled.load(Ordering::Acquire)),
                 "closing preview cancels active audio details probe"
             );
+        },
+    );
+}
+
+#[test]
+fn audio_track_change_crossfades_distinct_album_art_and_skips_matching_or_reduced_motion() {
+    use strata_preview::sandbox::ParseOperation;
+
+    hosted(
+        MODULE,
+        "media::audio_track_change_crossfades_distinct_album_art_and_skips_matching_or_reduced_motion",
+        |mut host| {
+            decode_with(ten_seconds_of_sound);
+            let red = solid_png([210, 40, 40]);
+            let blue = solid_png([40, 90, 220]);
+            let hook_red = red.clone();
+            let hook_blue = blue.clone();
+            let _hook = AudioDetailsHook::install(move |path, op, _| {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                match op {
+                    ParseOperation::AudioTags => Some(
+                        format!(r#"{{"format":{{"tags":{{"title":"{name}"}}}}}}"#).into_bytes(),
+                    ),
+                    ParseOperation::AudioCover if name == "track1.mp3" => Some(hook_red.clone()),
+                    ParseOperation::AudioCover => Some(hook_blue.clone()),
+                    _ => None,
+                }
+            });
+
+            let files = [
+                ("track1.mp3", MP4),
+                ("track2.mp3", MP4),
+                ("track3.mp3", MP4),
+            ];
+            let (provider, folder) = open(&mut host, &files, "track1.mp3", "audio/mpeg");
+            shows(
+                &mut host,
+                |s| s.tags().title.as_deref() == Some("track1.mp3") && s.art().is_some(),
+                "track1 artwork loaded",
+            );
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    state(host).is_some_and(|s| !s.art_fading())
+                }),
+                "initial track1 art fade settles"
+            );
+            let red_id = state(&host).and_then(|s| s.art()).expect("track1 art").id;
+
+            // Stepping to track2 with distinct artwork crossfades from red_id to blue_id.
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track2.mp3")),
+            );
+            provider.wait_for(&mut host, 1);
+            provider.answer_as(1, "audio/mpeg", sandboxed(folder.path().join("track2.mp3")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "track2.mp3" && s.art().is_some_and(|a| a.id != red_id),
+                "track2 distinct artwork arrived",
+            );
+            let st = state(&host).expect("track2 state");
+            let blue_id = st.art().expect("track2 art").id;
+            assert_ne!(blue_id, red_id);
+            assert!(st.art_fading(), "distinct track artwork starts crossfade");
+            assert_eq!(
+                st.outgoing_art().map(|a| a.id),
+                Some(red_id),
+                "previous track cover is retained as outgoing layer"
+            );
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    state(host).is_some_and(|s| !s.art_fading() && s.outgoing_art().is_none())
+                }),
+                "crossfade settles and drops outgoing handle"
+            );
+
+            // Stepping to track3 with identical artwork skips crossfade.
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track3.mp3")),
+            );
+            provider.wait_for(&mut host, 2);
+            provider.answer_as(2, "audio/mpeg", sandboxed(folder.path().join("track3.mp3")));
+            shows(
+                &mut host,
+                |s| s.tags().title.as_deref() == Some("track3.mp3") && s.art().is_some(),
+                "track3 loaded",
+            );
+            let st = state(&host).expect("track3 state");
+            assert_eq!(st.art().map(|a| a.id), Some(blue_id));
+            assert!(!st.art_fading(), "identical artwork skips crossfade");
+            assert!(st.outgoing_art().is_none());
+
+            // Switching back to cached track1 with animations disabled switches immediately.
+            host.runtime().update(|app, _| {
+                app.look.animations = false;
+            });
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track1.mp3")),
+            );
+            provider.wait_for(&mut host, 3);
+            provider.answer_as(3, "audio/mpeg", sandboxed(folder.path().join("track1.mp3")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "track1.mp3" && s.art().map(|a| a.id) == Some(red_id),
+                "cached track1 restored under reduced motion",
+            );
+            let st = state(&host).expect("track1 reduced motion state");
+            assert!(!st.art_fading(), "reduced motion skips album-art crossfade");
+            assert!(st.outgoing_art().is_none());
         },
     );
 }

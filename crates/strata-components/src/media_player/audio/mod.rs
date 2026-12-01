@@ -16,6 +16,8 @@ use layout::{ART_ASPECT, PANEL_MAX, plan};
 
 /// The record turns once in this long while playing (`SECONDS_PER_TURN`).
 const SECONDS_PER_TURN: f64 = 2.4;
+/// Duration of the album-art crossfade in seconds (`FADE_SECONDS` in `artwork.rs`).
+pub const FADE_SECONDS: f64 = 0.24;
 /// The record's label, as a share of its radius (`LABEL`).
 const LABEL: f32 = 0.34;
 /// The disc's share of its box (`DISC`).
@@ -127,6 +129,7 @@ pub(crate) fn audio<S: 'static>(
             .w_full()
             .gap(gap)
             .center_y()
+            .child_exit(rune::Transition::none())
             .children(art)
             .child(col().grow(1.0).min_w(0.0).child(panel))
     } else {
@@ -134,6 +137,7 @@ pub(crate) fn audio<S: 'static>(
             .w_full()
             .gap(gap)
             .items_center()
+            .child_exit(rune::Transition::none())
             .children(art)
             .child(panel)
     };
@@ -196,7 +200,7 @@ fn art<S: 'static>(
 ) -> El {
     let e = match st.art() {
         Some(a) => sleeve_art(st, a, key, side, look),
-        None => record(st, key, side, look),
+        None => record_art(st, key, side, look),
     };
     e.role("image")
         .label(st.labels().artwork.clone())
@@ -206,34 +210,83 @@ fn art<S: 'static>(
         })
 }
 
-fn sleeve_art(st: &MediaState, a: &Art, key: &str, side: f32, look: &Look) -> El {
+fn sleeve_box(side: f32, radius: f32, look: &Look) -> El {
     let k = &look.kit;
+    el().size(side, side)
+        .pin(Some(0.0), Some(0.0), None, None)
+        .fill(look.transparency.opaque(k.c.bg_base))
+        .radius(radius)
+        .shadow(side * 0.03, side * 0.07, k.alpha(k.c.black, 0.55))
+        .child_exit(rune::Transition::none())
+}
+
+fn sleeve_border(side: f32, radius: f32, look: &Look) -> El {
+    let k = &look.kit;
+    el().size(side, side)
+        .pin(Some(0.0), Some(0.0), None, None)
+        .radius(radius)
+        .border(1.0, k.alpha(k.c.text_base, 0.08))
+        .a11y_hidden()
+}
+
+fn sleeve_art(st: &MediaState, a: &Art, key: &str, side: f32, look: &Look) -> El {
     let radius = (side * 0.035).clamp(4.0, 14.0);
     let width = (side * ART_ASPECT).round();
-    let peeking_disc = canvas(disc_shape(side, look))
+    let outgoing = st.outgoing_art();
+    let fading_from_record = st.art_fading() && outgoing.is_none();
+
+    let mut peeking_disc = canvas(disc_shape(side, look))
         .key(format!("{key}-peeking-disc"))
         .size(side, side)
         .pin(Some(0.0), Some(0.0), None, None)
         .live_offset(&st.live.disc)
         .a11y_hidden();
-    let sleeve = el()
-        .size(side, side)
-        .pin(Some(0.0), Some(0.0), None, None)
-        .fill(look.transparency.opaque(k.c.bg_base))
-        .radius(radius)
-        .shadow(side * 0.03, side * 0.07, k.alpha(k.c.black, 0.55))
-        .child(cover_image(a, side, radius))
-        .child(
-            el().size(side, side)
+    if fading_from_record {
+        peeking_disc = peeking_disc.live_opacity(&st.live.art_in);
+    }
+
+    let mut sleeve = sleeve_box(side, radius, look);
+    if let Some(prev) = outgoing {
+        sleeve = sleeve
+            .child(cover_image(prev, side, radius).key(format!("{key}-art-outgoing-{}", prev.id)));
+    }
+    let mut incoming = cover_image(a, side, radius).key(format!("{key}-art-incoming-{}", a.id));
+    if fading_from_record {
+        sleeve = sleeve.live_opacity(&st.live.art_in);
+    } else if outgoing.is_some() {
+        incoming = incoming.live_opacity(&st.live.art_in);
+    }
+    sleeve = sleeve
+        .child(incoming)
+        .child(sleeve_border(side, radius, look));
+
+    let mut root = el()
+        .key(format!("{key}-art-{}", a.id))
+        .size(width, side)
+        .child_exit(rune::Transition::none());
+    if fading_from_record {
+        root = root.child(
+            record(st, key, side, look)
                 .pin(Some(0.0), Some(0.0), None, None)
-                .radius(radius)
-                .border(1.0, k.alpha(k.c.text_base, 0.08))
                 .a11y_hidden(),
         );
-    el().key(format!("{key}-art-{}", a.id))
-        .size(width, side)
-        .child(peeking_disc)
-        .child(sleeve)
+    }
+    root.child(peeking_disc).child(sleeve)
+}
+
+fn record_art(st: &MediaState, key: &str, side: f32, look: &Look) -> El {
+    let mut base = record(st, key, side, look);
+    if let Some(prev) = st.outgoing_art() {
+        let radius = (side * 0.035).clamp(4.0, 14.0);
+        let outgoing = sleeve_box(side, radius, look)
+            .key(format!("{key}-art-outgoing-{}", prev.id))
+            .live_opacity(&st.live.art_out)
+            .a11y_hidden()
+            .child(cover_image(prev, side, radius))
+            .child(sleeve_border(side, radius, look));
+        base = base.child(outgoing);
+    }
+    base
 }
 
 /// Center-cropped cover image clipped to the sleeve's rounded corners (`paint_cover`).
@@ -246,6 +299,7 @@ fn cover_image(a: &Art, side: f32, radius: f32) -> El {
         (side, side)
     };
     el().size(side, side)
+        .pin(Some(0.0), Some(0.0), None, None)
         .clip_rounded(radius)
         .center()
         .a11y_hidden()
@@ -299,6 +353,7 @@ fn record(st: &MediaState, key: &str, side: f32, look: &Look) -> El {
     el().key(format!("{key}-record"))
         .size(side, side)
         .center()
+        .child_exit(rune::Transition::none())
         .child(
             canvas(disc_shape(side, look))
                 .size(side, side)

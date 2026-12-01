@@ -1,7 +1,7 @@
 ---
 id: PRV-26
 title: "Audio album art switches immediately without crossfade transition"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass1
@@ -47,3 +47,10 @@ When stepping between audio tracks with different embedded album artwork, `main`
 1. Store an optional outgoing `Art` handle and a `Live<f32>` crossfade progress/opacity on `MediaState` (`crates/strata-components/src/media_player/state.rs`).
 2. When `set_art` receives a new artwork with a different identity (and `look.animations` is enabled), retain the previous artwork behind/over the incoming sleeve and animate opacity across `FADE_SECONDS`, dropping the outgoing handle when the fade completes.
 3. Add a component test verifying crossfade progress advances between distinct tracks when `look.animations == true` and skips when `look.animations == false` or artwork matches.
+
+## Resolution
+
+- Added `FADE_SECONDS` (`0.24` s) album-art crossfade state (`ArtFade`) and `Live<f32>` opacity channels (`art_in`, `art_out`) to `MediaState`, retaining the outgoing cover beneath the incoming cover (avoiding a mid-fade brightness dip) and supporting transitions to/from the no-artwork vinyl record placeholder.
+- Skipped crossfading immediately when artwork identity matches, when `look.animations` is disabled (or toggled off mid-fade), or when `MediaState` switches away from `MediaKind::Audio`, and dropped the outgoing `Art` handle and 60 Hz wakeups as soon as the fade settles.
+- Carried active audio artwork across consecutive audio viewers in `crates/strata-app/src/preview/media/mod.rs` so stepping between audio tracks crossfades smoothly from the previous cover instead of flashing to the placeholder record.
+- Added component and app preview tests covering crossfade progression, outgoing handle disposal, identical artwork skip, reduced-motion skip, rapid mid-fade switches, placeholder transitions, and kind resets.

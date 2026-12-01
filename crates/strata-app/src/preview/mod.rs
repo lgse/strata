@@ -89,6 +89,8 @@ pub(crate) struct Preview {
     media_checks: media::Checks,
     /// A step between media files, until the file it moved to shows (`media::Stepped`).
     stepped: Option<media::Stepped>,
+    /// Outgoing audio album art carried across a direct track switch for crossfade.
+    outgoing_audio_art: Option<strata_components::media_player::Art>,
     /// A file opened externally, held from autoplaying until played by hand or replaced.
     handed_off: Option<Location>,
 }
@@ -423,6 +425,7 @@ impl Part for Preview {
             was_in_band: false,
             media_checks: media::Checks::default(),
             stepped: None,
+            outgoing_audio_art: None,
             handed_off: None,
         }
     }
