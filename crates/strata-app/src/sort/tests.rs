@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent};
 use serde_json::Value;
 use strata_core::model::{Location, SortKey};
@@ -9,8 +11,10 @@ use crate::{
     host::offscreen::Offscreen,
     shell,
     test_support::{
-        PATIENCE, folder_of, send_key,
-        view::{self, hosted_in, hosted_with},
+        PATIENCE, folder_of,
+        remote::{RemoteFileSource, remote_file_entry},
+        send_key,
+        view::{self, hosted_in, hosted_in_with_source, hosted_with},
     },
 };
 
@@ -34,6 +38,13 @@ fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn drawn(host: &Offscreen, key: &str) -> bool {
     node(&host.tree(), key).is_some()
+}
+
+fn is_disabled(host: &Offscreen, key: &str) -> bool {
+    let tree = host.tree();
+    node(&tree, key)
+        .and_then(|item| item["states"].as_array())
+        .is_some_and(|states| states.iter().any(|state| state == "disabled"))
 }
 
 fn focused(host: &mut Offscreen) -> Option<String> {
@@ -437,4 +448,118 @@ fn large_text_size_scales_rows_widens_surface_and_scrolls_within_viewport() {
             );
         },
     );
+}
+
+fn assert_folders_first_disabled(host: &Offscreen, context: &str) {
+    assert!(
+        is_disabled(host, FOLDERS_FIRST),
+        "Folders first is disabled {context}"
+    );
+    assert!(
+        !super::menu::stops(host.app()).contains(&FOLDERS_FIRST),
+        "Folders first is omitted from stops {context}"
+    );
+}
+
+#[test]
+fn folders_first_stays_disabled_in_recent_under_non_recency_sorts() {
+    let name = "folders_first_stays_disabled_in_recent_under_non_recency_sorts";
+    let source = RemoteFileSource::new();
+    source.mark_mounted("recent:///");
+    source.set_listing(
+        "recent:///",
+        vec![
+            remote_file_entry(Location::uri("recent:///alpha.txt"), "alpha.txt"),
+            remote_file_entry(Location::uri("recent:///beta.txt"), "beta.txt"),
+        ],
+    );
+    hosted_in_with_source(
+        (MODULE, name),
+        "list",
+        move || Rc::new(source),
+        |mut host| {
+            host.app().open(Location::uri("recent:///"));
+            let ready = |host: &Offscreen| {
+                sorted_by(host, 0) == Some(SortKey::Recency)
+                    && view::drawn(host).contains(&"beta.txt".to_owned())
+            };
+            assert!(host.run_until(PATIENCE, ready), "recent:/// listing loads");
+            idle(&mut host);
+
+            opened(&mut host, "list-sort");
+            assert_folders_first_disabled(&host, "in recent:/// under Recency sort");
+
+            click(&mut host, SIZE);
+            assert!(
+                host.run_until(PATIENCE, |host| sorted_by(host, 0) == Some(SortKey::Size)),
+                "recent:/// switches to Size sort"
+            );
+            idle(&mut host);
+            assert_folders_first_disabled(&host, "in recent:/// after switching to Size");
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(host.run_until(PATIENCE, |host| !drawn(host, NAME)));
+            opened(&mut host, "list-sort");
+            assert_folders_first_disabled(&host, "when reopening Sort by in recent:/// by Size");
+            press(&mut host, Key::End, Mods::default());
+            assert_eq!(
+                focused(&mut host).as_deref(),
+                Some("sort-case-sensitive"),
+                "End skips disabled Folders first in recent:///"
+            );
+
+            click(&mut host, NAME);
+            assert!(
+                host.run_until(PATIENCE, |host| sorted_by(host, 0) == Some(SortKey::Name)),
+                "recent:/// switches to Name sort"
+            );
+            idle(&mut host);
+            assert_folders_first_disabled(&host, "in recent:/// under Name sort");
+        },
+    );
+}
+
+#[test]
+fn folders_first_stays_enabled_in_normal_directory_sorted_by_size() {
+    let name = "folders_first_stays_enabled_in_normal_directory_sorted_by_size";
+    hosted_in(MODULE, "list", name, |mut host| {
+        let _folder = listed(&mut host);
+        opened(&mut host, "list-sort");
+
+        click(&mut host, SIZE);
+        assert!(
+            host.run_until(PATIENCE, |host| sorted_by(host, 0) == Some(SortKey::Size)),
+            "normal directory switches to Size sort"
+        );
+        idle(&mut host);
+
+        press(&mut host, Key::Escape, Mods::default());
+        assert!(host.run_until(PATIENCE, |host| !drawn(host, NAME)));
+        opened(&mut host, "list-sort");
+
+        assert!(
+            !is_disabled(&host, FOLDERS_FIRST),
+            "Folders first stays enabled in a normal directory sorted by Size"
+        );
+        assert!(
+            super::menu::stops(host.app()).contains(&FOLDERS_FIRST),
+            "Folders first stays in stops in a normal directory sorted by Size"
+        );
+        let before = host
+            .app()
+            .browser()
+            .column_preferences(0)
+            .expect("prefs")
+            .folders_first;
+        click(&mut host, FOLDERS_FIRST);
+        assert!(
+            host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_preferences(0)
+                    .is_some_and(|p| p.folders_first != before)
+            }),
+            "Folders first toggles in a normal directory sorted by Size"
+        );
+    });
 }
