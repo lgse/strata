@@ -387,6 +387,9 @@ fn decorator_routing_sideways_multi_stop_and_shield_escape() {
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), rune::Cursor::AllScroll);
     rt.update(|s, tx| {
         s.auto.drive(0.0, true, tx);
     });

@@ -48,20 +48,14 @@ The SVG files stay as they are; the generator (`src/icons/lucide/generate.rs`, w
 - Each `var(--vscode-ctp-*)` colour in `catppuccin/` resolves three ways: the Mocha colour, the
   Latte colour, or `currentColor` with a 15 % fill on unfilled shapes (Strata's Theme colors).
 
-## What Rune doesn't draw under Theme colors
+## Theme colors rasterization notes
 
 Theme colors bodies draw through Rune's single-colour rasterizer, which honours
-`stroke-miterlimit` on elements and groups (`strata-ctp-dub-selections`, `strata-ctp-yarn`)
-but ignores two attributes. Brand colors draw these icons through resvg, which keeps them.
-Rune draft U-K3-3 asks for them.
-
-| Attribute | Sources | Under Theme colors |
-| --- | --- | --- |
-| `stroke-dasharray` | `strata-ctp-go-template` | a solid line where the source dashes |
-| `clip-path` | `strata-ctp-humans` | unclipped; its clip is the whole icon, so nothing changes |
+`stroke-miterlimit`, `stroke-dasharray` (`strata-ctp-go-template`), and `clip-path`
+(`strata-ctp-humans`) on elements and groups. Brand colors draw Catppuccin icons through resvg.
 
 `strata-ctp-humans` (a white clip path) and `strata-ctp-poetry-lock` (a gradient's white stop)
-also keep a raw colour outside `var()`, so they draw as colour images in every catalog.
+keep a raw colour outside `var()`, so they draw as colour images in every catalog.
 
 ## Licences and credits
 

@@ -140,7 +140,7 @@ fn cells<S: 'static>(
                     .child(icon)
                     .child(label);
                 if let Some(tip) = fonts.primary_tooltip(shared, p.w, (s, rcx)) {
-                    cell = cell.help(tip);
+                    cell = cell.help(tip).help_delay(crate::tooltip::ENTRY_DELAY_SECS);
                 }
                 cell
             }

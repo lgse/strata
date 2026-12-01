@@ -13,6 +13,9 @@ use std::borrow::Cow;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Pointer-rest delay in seconds before file-entry hover tooltips open (900 ms).
+pub const ENTRY_DELAY_SECS: f64 = 0.9;
+
 /// Zero-width space: a UAX #14 line-break opportunity with zero visual advance.
 const ZWSP: char = '\u{200B}';
 

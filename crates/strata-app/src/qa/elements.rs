@@ -13,6 +13,7 @@ const CURSOR_NAMES: &[(Cursor, &str)] = &[
     (Cursor::Grabbing, "grabbing"),
     (Cursor::NotAllowed, "not-allowed"),
     (Cursor::Move, "move"),
+    (Cursor::AllScroll, "all-scroll"),
     (Cursor::ResizeColumn, "col-resize"),
     (Cursor::ResizeRow, "row-resize"),
     (Cursor::ResizeEw, "ew-resize"),
@@ -31,6 +32,7 @@ const CURSOR_NAMES: &[(Cursor, &str)] = &[
     (Cursor::ZoomOut, "zoom-out"),
     (Cursor::Help, "help"),
     (Cursor::Progress, "progress"),
+    (Cursor::Wait, "wait"),
     (Cursor::Hidden, "none"),
 ];
 

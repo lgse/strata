@@ -11,7 +11,8 @@ mod store;
 mod tests;
 
 pub use part::{
-    BADGE, GLYPH, IconSlot, THUMB, entry_glyph, folder_badge, icon_opacity, icon_slot, picture,
+    BADGE, GLYPH, IconSlot, THUMB, entry_glyph, entry_glyph_in, folder_badge, icon_opacity,
+    icon_slot, picture,
 };
 pub(crate) use part::{folder_badge_hover, mark_icon, overlay_badge};
 pub use queue::{Direction, Request, Tier, ViewerId, Viewport};

@@ -10,7 +10,7 @@ use super::Shared;
 use super::caption::{Cut, DrawnCut};
 use super::metrics::TileMetrics;
 use crate::collection::element::{ContentSlot, ICON, LABEL, RowCx, Slot};
-use crate::thumbnails::{Step, THUMB, entry_glyph, icon_opacity};
+use crate::thumbnails::{Step, THUMB, entry_glyph_in, icon_opacity};
 
 /// The key of a tile's details line, under its cell (`row-{id}/details`).
 pub const DETAILS: &str = "details";
@@ -100,14 +100,26 @@ pub(super) fn name_look(rcx: &RowCx<'_>) -> (Option<Color>, Color, Option<Color>
 }
 
 fn placeholder(rcx: &RowCx<'_>, points: f32) -> El {
+    use strata_kit::icons::{IconStrokeContext, stroke_scale};
+
     let look = rcx.look;
     let default_color = tokens::frame_icon(look);
     let glyph = match crate::thumbnails::mark_icon(rcx.state.marks) {
-        Some(mark) => rune::icon(look.icon(mark), points)
-            .key(crate::thumbnails::GLYPH)
-            .color(default_color)
-            .a11y_hidden(),
-        None => entry_glyph(look, rcx.entry, points, default_color),
+        Some(mark) => {
+            let art = look.icon(mark);
+            rune::icon(art, points)
+                .icon_stroke_scale(stroke_scale(art, points, IconStrokeContext::Grid))
+                .key(crate::thumbnails::GLYPH)
+                .color(default_color)
+                .a11y_hidden()
+        }
+        None => entry_glyph_in(
+            look,
+            rcx.entry,
+            points,
+            default_color,
+            IconStrokeContext::Grid,
+        ),
     };
     match icon_opacity(rcx, true) {
         opacity if opacity < 1.0 => glyph.opacity(opacity),
@@ -282,7 +294,14 @@ pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Cont
             let look = rcx.look;
             let help = tile_help(&build_shared, &b, s, rcx);
             let (frame, label) = match &help {
-                Some(name) => (frame.help(name.clone()), label.help(name.clone())),
+                Some(name) => (
+                    frame
+                        .help(name.clone())
+                        .help_delay(crate::tooltip::ENTRY_DELAY_SECS),
+                    label
+                        .help(name.clone())
+                        .help_delay(crate::tooltip::ENTRY_DELAY_SECS),
+                ),
                 None => (frame, label),
             };
             let inner = m.card_inner_width(b.cell_w);
@@ -314,7 +333,10 @@ pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Cont
                     .min_w(0.0)
                     .shrink();
                 if let Some(name) = help {
-                    line = line.help(name).description("");
+                    line = line
+                        .help(name)
+                        .help_delay(crate::tooltip::ENTRY_DELAY_SECS)
+                        .description("");
                 }
                 card = card.child(line);
             }
