@@ -1,7 +1,7 @@
 ---
 id: INT-DSK-19
 title: "Activating an application `.desktop` launcher opens it in its default app instead of launching the app (`lgse/strata#2040`)"
-status: open
+status: wontfix
 severity: P3
 area: integration
 source_pass: pass1
@@ -47,3 +47,12 @@ Activating a `Type=Application` `.desktop` file in Strata opens the `.desktop` f
 - Track alongside upstream `lgse/strata#2040` (no regression relative to `main`).
 - When implementing `#2040`, parse local regular `.desktop` files with `Type=Application` via `gio::DesktopAppInfo::from_filename`, apply appropriate trust/executable confirmation semantics (comparable to executable script confirmation in `crates/strata-app/src/run.rs`), and launch via `DesktopAppInfo::launch` with `launch_context()`.
 - Add unit tests distinguishing `Type=Link`, `Type=Application`, and malformed `.desktop` files.
+
+## Resolution
+
+- Closed as `wontfix` (not a parity bug): `upstream/main` intentionally parses only `Type=Link` `.desktop` entries with no `Exec=` key and a credential-free `http(s)://` `URL=`, so opening a `.desktop` file cannot execute an arbitrary program (`lgse/strata#174`, `lgse/strata#1547`). Any other `.desktop` file, including `Type=Application` launchers, intentionally falls through to default application opening instead of launching `Exec=`.
+- Ground truth on `upstream/main`:
+  - `src/ui/browser/desktop.rs:61-105,109-132`: `open_location_at` checks `read_web_link(&file)` first and falls through to `resolve_default_application(&file)` for everything else; `read_web_link` explicitly notes that *"Web links saved from drops open their address; any other desktop entry, including an application launcher, keeps the usual opening path."*
+  - `crates/strata-fs/src/services/dropped_content.rs:58-78` (`WebLink::desktop_entry` and `WebLink::from_desktop_entry`, tested in `crates/strata-fs/src/services/dropped_content/tests.rs:32-49`): rejects any entry whose `Type` is not `"Link"`, that defines `Exec`, or whose `URL` fails `WebLink::parse` (credential-free `http(s)://`).
+- `strata-next` matches `upstream/main` verbatim: `crates/strata-app/src/open_with/launch.rs:87-122,188-209` (`open_resolved_file` and `read_web_link`) and `crates/strata-fs/src/services/dropped_content.rs:54-74` (`WebLink::desktop_entry` and `WebLink::from_desktop_entry`, tested in `crates/strata-fs/src/services/dropped_content/tests.rs:32-49`) implement the exact same behavior.
+- Launching `Type=Application` `.desktop` entries remains a separate future feature request (`lgse/strata#2040`) requiring its own trust/confirmation design outside the `strata-next` Rune parity pass (`lgse/strata#2788`).
