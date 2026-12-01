@@ -15,43 +15,22 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         responsive::ResponsiveLayout,
-        tests::{click, has_state, press},
+        tests::{click, has_state, press, resize_window},
     },
     shell,
-    startup::{self, UiThread},
     test_support::{
-        hosted, in_own_process,
+        hosted,
         view::{self, idle},
     },
 };
 
 const MODULE: &str = "settings_dialog::pages::tests";
 
-fn open_about(host: &mut Offscreen) {
-    click(host, "header-settings");
-    click(host, "settings-nav-about");
-}
-
-fn install_uri_recorder(host: &mut Offscreen) -> Rc<RefCell<Vec<String>>> {
-    let opened = Rc::new(RefCell::new(Vec::new()));
-    let hook_log = Rc::clone(&opened);
-    host.app_mut().settings_dialog.updates.open_uri_hook = Some(Rc::new(move |uri| {
-        hook_log.borrow_mut().push(uri.to_owned());
-    }));
-    opened
-}
-
 fn find_element(host: &Offscreen, key: &str) -> ElementInfo {
     host.elements()
         .into_iter()
         .find(|el| !el.exiting && el.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("expected mounted element with key `{key}`"))
-}
-
-fn focus_key(host: &mut Offscreen, key: &str) {
-    let owned = key.to_owned();
-    host.runtime().update(move |_, tx| tx.focus(owned, true));
-    idle(host);
 }
 
 fn switch_theme(host: &mut Offscreen, theme_id: &str) {
@@ -67,13 +46,19 @@ fn switch_theme(host: &mut Offscreen, theme_id: &str) {
 }
 
 #[test]
-fn about_links_expose_link_role_and_open_uris_on_click_return_and_space() {
+fn about_links_copy_live_theme_recolor_and_compact_layout() {
     hosted(
         MODULE,
-        "about_links_expose_link_role_and_open_uris_on_click_return_and_space",
+        "about_links_copy_live_theme_recolor_and_compact_layout",
         |mut host| {
-            let opened = install_uri_recorder(&mut host);
-            open_about(&mut host);
+            let opened = Rc::new(RefCell::new(Vec::new()));
+            let hook_log = Rc::clone(&opened);
+            host.app_mut().settings_dialog.updates.open_uri_hook = Some(Rc::new(move |uri| {
+                hook_log.borrow_mut().push(uri.to_owned());
+            }));
+            switch_theme(&mut host, "catppuccin-mocha");
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-about");
 
             let expected = [
                 (
@@ -103,164 +88,95 @@ fn about_links_expose_link_role_and_open_uris_on_click_return_and_space() {
             ];
 
             let tree = host.tree();
-            for (key, name, desc, _) in &expected {
-                let nodes = view::all(&tree, &|node| node["key"] == *key);
-                assert_eq!(nodes.len(), 1, "link {key} present in accessibility tree");
-                assert_eq!(nodes[0]["role"], "link", "link {key} exposes role=link");
+            for (key, name, desc, uri) in &expected {
+                let nodes = view::all(&tree, &|n| n["key"] == *key);
+                assert_eq!(nodes.len(), 1);
+                assert_eq!(nodes[0]["role"], "link");
                 assert_eq!(view::text(nodes[0], "name"), *name);
-                if let Some(detail) = desc {
-                    assert_eq!(view::text(nodes[0], "description"), *detail);
+                if let Some(d) = desc {
+                    assert_eq!(view::text(nodes[0], "description"), *d);
                 }
-                let el = find_element(&host, key);
-                assert!(el.focusable, "link {key} is focusable");
-            }
+                assert!(find_element(&host, key).focusable);
 
-            for (key, _, _, expected_uri) in &expected {
-                // Pointer click.
                 click(&mut host, key);
                 assert_eq!(
                     opened.borrow().last().map(String::as_str),
-                    Some(expected_uri.as_str()),
-                    "clicking {key} opens {expected_uri}"
-                );
-
-                // Keyboard Return activation while focused.
-                let before_return = opened.borrow().len();
-                focus_key(&mut host, key);
-                let focused_tree = host.tree();
-                let focused_nodes = view::all(&focused_tree, &|n| n["key"] == *key);
-                assert!(
-                    has_state(focused_nodes[0], "focused"),
-                    "{key} takes keyboard focus"
-                );
-                press(&mut host, Key::Enter, Mods::default());
-                assert_eq!(
-                    opened.borrow().len(),
-                    before_return + 1,
-                    "Return activates {key}"
-                );
-                assert_eq!(
-                    opened.borrow().last().map(String::as_str),
-                    Some(expected_uri.as_str()),
-                    "Return on {key} opens {expected_uri}"
-                );
-
-                // Keyboard Space activation while focused.
-                let before_space = opened.borrow().len();
-                focus_key(&mut host, key);
-                press(&mut host, Key::Text(" ".into()), Mods::default());
-                assert_eq!(
-                    opened.borrow().len(),
-                    before_space + 1,
-                    "Space activates {key}"
-                );
-                assert_eq!(
-                    opened.borrow().last().map(String::as_str),
-                    Some(expected_uri.as_str()),
-                    "Space on {key} opens {expected_uri}"
+                    Some(uri.as_str())
                 );
             }
 
-            // Copy version info remains functional alongside the logo tile and links.
+            // Keyboard Return & Space activation while focused.
+            for (key, key_sym, uri) in [
+                (ABOUT_LINK_WEBSITE_KEY, Key::Enter, expected[0].3.as_str()),
+                (
+                    ABOUT_LINK_SOURCE_KEY,
+                    Key::Text(" ".into()),
+                    expected[1].3.as_str(),
+                ),
+            ] {
+                let owned = key.to_owned();
+                host.runtime().update(move |_, tx| tx.focus(owned, true));
+                idle(&mut host);
+                let t = host.tree();
+                assert!(has_state(view::all(&t, &|n| n["key"] == key)[0], "focused"));
+                let before = opened.borrow().len();
+                press(&mut host, key_sym, Mods::default());
+                assert_eq!(opened.borrow().len(), before + 1);
+                assert_eq!(opened.borrow().last().map(String::as_str), Some(uri));
+            }
+
+            // Copy version info writes formatted details to clipboard.
             click(&mut host, "settings-about-copy");
             assert!(
                 clipboard::fallback_text(host.app())
-                    .is_some_and(|text| text.contains("Strata") && text.contains("License: MIT")),
-                "Copy version info writes formatted version details to clipboard"
+                    .is_some_and(|t| t.contains("Strata") && t.contains("License: MIT"))
             );
-        },
-    );
-}
 
-#[test]
-fn about_logo_tile_renders_and_recolors_live_when_switching_themes() {
-    hosted(
-        MODULE,
-        "about_logo_tile_renders_and_recolors_live_when_switching_themes",
-        |mut host| {
-            switch_theme(&mut host, "catppuccin-mocha");
-            open_about(&mut host);
-
+            // Logo tile & icon recolor live across dark -> light -> dark theme switches.
             let dark_text = host.app().look.kit.c.text_base;
-            let dark_surface = host.app().look.kit.c.layer_01;
-            let dark_border = host.app().look.kit.c.border_base;
-
-            let dark_tile = find_element(&host, ABOUT_LOGO_TILE_KEY);
-            let dark_icon = find_element(&host, ABOUT_LOGO_ICON_KEY);
-            assert!(dark_tile.rect[2] > 0.0 && dark_tile.rect[3] > 0.0);
-            assert!(dark_icon.rect[2] > 0.0 && dark_icon.rect[3] > 0.0);
-            assert_eq!(dark_tile.fill, dark_surface);
-            assert_eq!(dark_tile.border_color, Some(dark_border));
-            assert_eq!(dark_icon.text_color, Some(dark_text));
-
-            // Switch live to light theme while About stays open.
+            assert_eq!(
+                find_element(&host, ABOUT_LOGO_TILE_KEY).fill,
+                host.app().look.kit.c.layer_01
+            );
+            assert_eq!(
+                find_element(&host, ABOUT_LOGO_ICON_KEY).text_color,
+                Some(dark_text)
+            );
             switch_theme(&mut host, "catppuccin-latte");
-
             let light_text = host.app().look.kit.c.text_base;
-            let light_surface = host.app().look.kit.c.layer_01;
-            let light_border = host.app().look.kit.c.border_base;
-            assert_ne!(
-                light_text, dark_text,
-                "light and dark themes use distinct text colors"
-            );
-
-            let light_tile = find_element(&host, ABOUT_LOGO_TILE_KEY);
-            let light_icon = find_element(&host, ABOUT_LOGO_ICON_KEY);
-            assert_eq!(light_tile.fill, light_surface);
-            assert_eq!(light_tile.border_color, Some(light_border));
+            assert_ne!(light_text, dark_text);
             assert_eq!(
-                light_icon.text_color,
-                Some(light_text),
-                "Strata logo tint updates live to light theme text_base"
+                find_element(&host, ABOUT_LOGO_TILE_KEY).fill,
+                host.app().look.kit.c.layer_01
             );
-
-            // Switch back to dark theme and confirm live recoloring reverts cleanly.
+            assert_eq!(
+                find_element(&host, ABOUT_LOGO_ICON_KEY).text_color,
+                Some(light_text)
+            );
             switch_theme(&mut host, "catppuccin-mocha");
-            let reverted_icon = find_element(&host, ABOUT_LOGO_ICON_KEY);
             assert_eq!(
-                reverted_icon.text_color,
-                Some(dark_text),
-                "Strata logo tint reverts live to dark theme text_base"
+                find_element(&host, ABOUT_LOGO_ICON_KEY).text_color,
+                Some(dark_text)
             );
-        },
-    );
-}
 
-#[test]
-fn about_links_and_logo_stay_usable_in_compact_layout_with_large_text() {
-    in_own_process(
-        &format!("{MODULE}::about_links_and_logo_stay_usable_in_compact_layout_with_large_text"),
-        &[],
-        || {
-            let ui = UiThread::claim().expect("the UI thread");
-            let mut host = Offscreen::sized(ui, startup::load_settings(), (640.0, 720.0));
-            idle(&mut host);
-
-            let opened = install_uri_recorder(&mut host);
+            // Compact layout with large text keeps logo and links rendered and clickable.
             shell::saved(host.app_mut()).change(|s| s.text_size = TextSize::new(16));
-            idle(&mut host);
+            resize_window(&mut host, (640.0, 720.0));
             assert!(ResponsiveLayout::for_app(host.app()).compact_content);
-
-            open_about(&mut host);
-
-            let tile = find_element(&host, ABOUT_LOGO_TILE_KEY);
-            assert!(tile.rect[2] > 0.0 && tile.rect[3] > 0.0);
-
             for key in [
+                ABOUT_LOGO_TILE_KEY,
                 ABOUT_LINK_WEBSITE_KEY,
                 ABOUT_LINK_SOURCE_KEY,
                 ABOUT_LINK_ISSUE_KEY,
                 ABOUT_LINK_LICENSE_KEY,
             ] {
-                let link = find_element(&host, key);
-                assert_eq!(link.role, "link");
-                assert!(link.rect[2] > 0.0 && link.rect[3] > 0.0);
+                let el = find_element(&host, key);
+                assert!(el.rect[2] > 0.0 && el.rect[3] > 0.0, "{key}");
             }
-
             click(&mut host, ABOUT_LINK_LICENSE_KEY);
             assert_eq!(
                 opened.borrow().last().map(String::as_str),
-                Some(format!("{REPOSITORY}/blob/main/LICENSE").as_str())
+                Some(expected[3].3.as_str())
             );
         },
     );

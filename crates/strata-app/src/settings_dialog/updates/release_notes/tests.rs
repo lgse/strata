@@ -8,12 +8,12 @@ use super::{
 
 fn release_with_notes(notes: &str, published_at: Option<&str>) -> ReleaseMetadata {
     let mut release = ReleaseMetadata {
-        version: "1.2.3".to_owned(),
-        url: "https://github.com/lgse/strata/releases/tag/v1.2.3".to_owned(),
-        notes: notes.to_owned(),
+        version: "1.2.3".into(),
+        url: "https://github.com/lgse/strata/releases/tag/v1.2.3".into(),
+        notes: notes.into(),
         note_blocks: Vec::new(),
         kind: BuildKind::Stable,
-        tag: "v1.2.3".to_owned(),
+        tag: "v1.2.3".into(),
         published_at: published_at.map(str::to_owned),
         commit: None,
     };
@@ -22,87 +22,69 @@ fn release_with_notes(notes: &str, published_at: Option<&str>) -> ReleaseMetadat
 }
 
 #[test]
-fn decode_markup_handles_inline_styles_links_entities_and_utf8_byte_offsets() {
+fn decode_markup_handles_inline_styles_utf8_offsets_and_downgrades_non_web_href() {
     let decoded = decode_markup(
         "Café <b>bold &amp; <a href=\"https://example.test/a?x=1&amp;y=2\">link &lt;1&gt;</a></b> and <tt>x &gt; 0</tt> <i>it</i> <s>old</s>",
     );
     assert_eq!(decoded.plain, "Café bold & link <1> and x > 0 it old");
-
-    let link_span = decoded
-        .spans
-        .iter()
-        .find(|s| matches!(s.style, InlineStyle::Link(_)))
-        .expect("link span");
-    assert_eq!(&decoded.plain[link_span.range.clone()], "link <1>");
+    let slice_for = |pred: fn(&InlineStyle) -> bool| {
+        let span = decoded.spans.iter().find(|s| pred(&s.style)).expect("span");
+        (&decoded.plain[span.range.clone()], &span.style)
+    };
     assert_eq!(
-        link_span.style,
-        InlineStyle::Link("https://example.test/a?x=1&y=2".to_owned())
+        slice_for(|s| matches!(s, InlineStyle::Link(_))),
+        (
+            "link <1>",
+            &InlineStyle::Link("https://example.test/a?x=1&y=2".into())
+        )
     );
+    assert_eq!(slice_for(|s| *s == InlineStyle::Mono).0, "x > 0");
+    assert_eq!(slice_for(|s| *s == InlineStyle::Bold).0, "bold & link <1>");
 
-    let code_span = decoded
-        .spans
-        .iter()
-        .find(|s| s.style == InlineStyle::Mono)
-        .expect("mono span");
-    assert_eq!(&decoded.plain[code_span.range.clone()], "x > 0");
-
-    let bold_span = decoded
-        .spans
-        .iter()
-        .find(|s| s.style == InlineStyle::Bold)
-        .expect("bold span");
-    assert_eq!(&decoded.plain[bold_span.range.clone()], "bold & link <1>");
-}
-
-#[test]
-fn decode_markup_downgrades_non_web_href_to_underline() {
-    let decoded = decode_markup("<a href=\"javascript:alert(1)\">click</a>");
-    assert_eq!(decoded.plain, "click");
+    let unsafe_link = decode_markup("<a href=\"javascript:alert(1)\">click</a>");
+    assert_eq!(unsafe_link.plain, "click");
     assert_eq!(
-        decoded.spans,
+        unsafe_link.spans,
         vec![InlineSpan {
             range: 0..5,
-            style: InlineStyle::Underline,
+            style: InlineStyle::Underline
         }]
     );
 }
 
 #[test]
-fn resolve_note_blocks_strips_html_comments_and_treats_comment_only_as_empty() {
-    let comment_only = release_with_notes(
-        "<!-- Release notes generated using configuration in .github/release.yml -->\n\n<!-- second\ncomment -->",
-        None,
+fn resolve_note_blocks_and_release_summary_strip_comments_and_format_dates() {
+    assert!(
+        release_with_notes("<!-- one -->\n\n<!-- two\nlines -->", None)
+            .note_blocks
+            .is_empty()
     );
-    assert!(comment_only.note_blocks.is_empty());
-
     let mixed = release_with_notes(
-        "<!-- generated -->\n\n## Highlights\n\n- First change\n- Second change",
+        "<!-- gen -->\n\n## Highlights\n\n- First\n- Second",
         Some("2026-09-07T12:00:00Z"),
     );
     assert_eq!(mixed.note_blocks.len(), 3);
-    assert!(!format!("{:?}", mixed.note_blocks).contains("generated"));
-}
+    assert!(!format!("{:?}", mixed.note_blocks).contains("gen"));
 
-#[test]
-fn release_summary_combines_change_count_and_publication_date() {
-    let empty_undated = release_with_notes("", None);
-    assert_eq!(release_summary(&empty_undated), "Release notes");
-
-    let empty_dated = release_with_notes("<!-- comment -->", Some("2026-09-07T12:00:00Z"));
-    let formatted_date = release_date("2026-09-07T12:00:00Z");
-    assert_eq!(
-        release_summary(&empty_dated),
-        format!("Published {formatted_date}")
-    );
-
-    let two_changes_undated = release_with_notes("- One\n- Two", None);
-    assert_eq!(release_summary(&two_changes_undated), "2 changes");
-
-    let one_change_dated = release_with_notes("- One", Some("2026-09-07T12:00:00Z"));
-    assert_eq!(
-        release_summary(&one_change_dated),
-        format!("1 change · published {formatted_date}")
-    );
-
+    let date = release_date("2026-09-07T12:00:00Z");
     assert_eq!(release_date("not-isoTignored"), "not-iso");
+    for (notes, published, expected) in [
+        ("", None, "Release notes".to_owned()),
+        (
+            "<!-- comment -->",
+            Some("2026-09-07T12:00:00Z"),
+            format!("Published {date}"),
+        ),
+        ("- One\n- Two", None, "2 changes".to_owned()),
+        (
+            "- One",
+            Some("2026-09-07T12:00:00Z"),
+            format!("1 change · published {date}"),
+        ),
+    ] {
+        assert_eq!(
+            release_summary(&release_with_notes(notes, published)),
+            expected
+        );
+    }
 }
