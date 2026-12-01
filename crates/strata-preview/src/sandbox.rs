@@ -44,7 +44,7 @@ pub use operation::{
 };
 pub use output::png_dimensions;
 #[cfg(test)]
-use output::{NEXT_DIRECTORY, OutputError, prune_orphaned_private_outputs};
+use output::{OutputError, prune_orphaned_private_outputs};
 use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };

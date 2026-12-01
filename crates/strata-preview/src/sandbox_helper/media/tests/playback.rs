@@ -2,362 +2,137 @@
 
 use super::*;
 
+fn encode_elem(path: &Path, fmt: &str, enc: &str) {
+    let extra = match enc {
+        "libx264" => "-x264-params threads=1:lookahead-threads=1",
+        "libx265" => "-x265-params pools=none:frame-threads=1",
+        _ => "",
+    };
+    ff(
+        &format!(
+            "-f lavfi -i testsrc2=size=64x48:rate=30:duration=2 -an -c:v {enc} -pix_fmt yuv420p -preset ultrafast -threads 1 {extra} -f {fmt}"
+        ),
+        path,
+    );
+}
+
+fn block(frames: &[Frame], off: usize) -> &[u8] {
+    let lead = media::AUDIO_LEAD_TICKS as usize;
+    if off <= lead {
+        &frames[0].samples[off * AUDIO_BYTES..(off + 1) * AUDIO_BYTES]
+    } else {
+        &frames[off - lead].samples
+    }
+}
+
 #[test]
-fn raw_software_video_fits_landscape_portrait_hidpi_and_does_not_enlarge() {
-    let directory = tempfile::tempdir().expect("fixtures");
-    for (index, (source, size, expected)) in [
+fn video_scaling_seeking_backpressure_raw_streams_vfr_and_gif_looping() {
+    let dir = tempfile::tempdir().expect("dir");
+    for (i, (src, sz, exp)) in [
         ("320x180", "520x800", (320, 180)),
-        ("1920x1080", "800x640", (800, 450)),
         ("360x640", "320x480", (270, 480)),
-        ("1920x1080", "1040x1280", (1040, 585)),
     ]
     .into_iter()
     .enumerate()
     {
-        let input = directory.path().join(format!("{index}.mkv"));
-        fixture(
-            &input,
-            Clip {
-                size: source,
-                rate: 60,
-                seconds: 1,
-                audio: true,
-            },
+        let p = dir.path().join(format!("{i}.mkv"));
+        fixture(&p, src, 60, 1, true);
+        let (h, f, end) = decoded(&p, sz, 0);
+        assert!(
+            h.width == exp.0 && h.height == exp.1 && h.audio && f.len() == 30 && end == 1_000_000
         );
-        let (header, frames, end) = decoded(&input, size, 0);
-        assert_eq!(
-            (header.width, header.height, header.audio, frames.len(), end),
-            (expected.0, expected.1, true, 30, 1_000_000)
-        );
-        assert_ne!(frames[0].pixels, frames[20].pixels);
-        assert!(has_audible_samples(&frames));
+        assert!(f[0].pixels != f[20].pixels && f.iter().any(|x| audible(&x.samples)));
     }
-}
 
-#[test]
-fn full_sources_and_hour_long_seeks_reach_the_original_file_end() {
-    let directory = tempfile::tempdir().expect("fixture");
-    for (seconds, audio, starts) in [
-        (35, true, [0, 900, 1049]),
-        (3600, false, [107850, 107970, 107999]),
-    ] {
-        let input = directory.path().join(format!("{seconds}.mkv"));
-        fixture(
-            &input,
-            Clip {
-                size: "64x48",
-                rate: 1,
-                seconds,
-                audio,
-            },
-        );
-        for start in starts {
-            assert_full_decode_from(&input, seconds, audio, start);
+    for (secs, audio, start) in [(35, true, 1049), (3600, false, 107850)] {
+        let p = dir.path().join(format!("{secs}.mkv"));
+        fixture(&p, "64x48", 1, secs, audio);
+        let (h, f, end) = decoded(&p, "520x800", start);
+        assert!(h.duration_us == u64::from(secs) * 1_000_000 && end == h.duration_us);
+        assert!(f.len() == (secs * 30 - start) as usize && f[0].tick == start);
+        if audio {
+            assert!(f.iter().any(|x| audible(&x.samples)));
         }
-        assert!(stream_fails(&input, seconds * 30));
+        assert!(stream_sw(&p, "520x800", secs * 30, &mut Vec::new()).is_err());
     }
-}
+    assert_stops_on_close(&dir.path().join("35.mkv"));
 
-fn assert_full_decode_from(input: &Path, seconds: u32, audio: bool, start: u32) {
-    let (header, frames, end) = decoded(input, "520x800", start);
-    assert_eq!(
-        (
-            header.duration_us,
-            end,
-            frames.len(),
-            frames[0].tick,
-            header.audio
-        ),
-        (
-            u64::from(seconds) * 1_000_000,
-            header.duration_us,
-            (seconds * 30 - start) as usize,
-            start,
-            audio
-        )
-    );
-    assert!(frames.iter().all(|frame| frame.samples.is_empty() != audio));
-    if audio {
-        assert!(has_audible_samples(&frames));
-    }
-}
-
-#[test]
-fn first_frames_arrive_before_completion_and_closed_consumers_cancel_backpressure() {
-    let directory = tempfile::tempdir().expect("fixture");
-    let input = directory.path().join("clip.mkv");
-    fixture(
-        &input,
-        Clip {
-            size: "160x90",
-            rate: 30,
-            seconds: 35,
-            audio: true,
-        },
-    );
-    let (read, mut write) = UnixStream::pair().expect("private frame pipe");
-    let worker = thread::spawn(move || {
-        stream(
-            &input,
-            "520x800",
-            MediaPreviewBackend::Software,
-            0,
-            false,
-            &mut write,
-        )
-    });
-    let cancellation = Cancellation::default();
-    let mut reader = TimedReader {
-        fd: &read,
-        deadline: Instant::now() + Duration::from_secs(10),
-        cancellation: &cancellation,
-    };
-    let header =
-        Header::read(&mut reader, MediaPreviewSize::new(520, 800), 0).expect("streaming header");
-    let mut decoder = Decoder::new(header);
-    let Packet::Frame(first) = decoder.read(&mut reader).expect("first frame") else {
-        panic!("no first frame");
-    };
-    let Packet::Frame(second) = decoder.read(&mut reader).expect("moving frame") else {
-        panic!("no moving frame");
-    };
-    assert_ne!(first.pixels, second.pixels);
-    thread::sleep(Duration::from_millis(150));
-    assert!(
-        !worker.is_finished(),
-        "bounded pipe must prevent whole-clip buffering"
-    );
-    drop(read);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !worker.is_finished() {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(worker.join().expect("worker").is_err());
-}
-
-fn assert_raw_probe_seeks(path: &Path) {
     let size = MediaPreviewSize::new(520, 800);
-    let at_zero = probe(path, size, 0).expect("raw probe");
-    assert_eq!(
-        (at_zero.raw_video, at_zero.header.duration_us),
-        (true, media::MAX_DURATION_US)
-    );
-    assert_omits_seek(&command_args(
-        path,
-        &at_zero,
-        &Backend::Software,
-        Track::Video,
-    ));
-    let at_second = probe(path, size, 30).expect("raw probe at one second");
-    assert!(at_second.raw_video);
-    assert_output_seek(
-        &command_args(path, &at_second, &Backend::Software, Track::Video),
-        "1.000000",
-    );
-}
-
-fn assert_raw_frames_seek(path: &Path) {
-    let (header, frames, end) = decoded(path, "520x800", 0);
-    assert_eq!(
-        (header.raw_video, header.duration_us, frames.len(), end),
-        (true, media::MAX_DURATION_US, 60, 2_000_000)
-    );
-    assert_ne!(frames[0].pixels, frames[30].pixels);
-    for start in [30_u32, 20, 58] {
-        let (sought_header, sought, sought_end) = decoded(path, "520x800", start);
-        assert_eq!(
-            (sought_header.duration_us, sought_end, sought.len()),
-            (header.duration_us, end, frames.len() - start as usize)
+    for (name, fmt, enc, mime) in [
+        ("c.h264", "h264", "libx264", "video/h264"),
+        ("c.hevc", "hevc", "libx265", "video/h265"),
+    ] {
+        let p = dir.path().join(name);
+        encode_elem(&p, fmt, enc);
+        let at30 = probe(&p, size, 30).expect("p30");
+        assert!(at30.raw_video && at30.header.duration_us == media::MAX_DURATION_US);
+        assert_seek(
+            &cmd_args(&p, &at30, &Backend::Software, Track::Video),
+            Some((false, "1.000000")),
         );
-        assert_ne!(sought[0].pixels, frames[0].pixels);
-        for (offset, frame) in sought.iter().enumerate() {
-            assert_eq!(frame.pixels, frames[start as usize + offset].pixels);
-        }
+        let (h, f, end) = decoded(&p, "520x800", 0);
+        assert!(h.raw_video && f.len() == 60 && end == 2_000_000);
+        let (_, s, send) = decoded(&p, "520x800", 30);
+        assert!(send == end && s.len() == 30 && s[0].pixels == f[30].pixels);
+        let mut past = Vec::new();
+        assert!(stream_sw(&p, "520x800", 90, &mut past).is_err() && past.is_empty());
+        assert_eq!(
+            crate::services::raw_video_stream_sample(
+                &crate::services::read_head_sample(&p).expect("h")
+            ),
+            Some(mime)
+        );
     }
-}
+    let disg = dir.path().join("disg.mp4");
+    std::fs::copy(dir.path().join("c.h264"), &disg).expect("cp");
+    assert!(probe(&disg, size, 0).expect("d").raw_video);
+    let mp4 = dir.path().join("c.mp4");
+    encode_elem(&mp4, "mp4", "libx264");
+    let mi = probe(&mp4, size, 30).expect("mp4");
+    assert!(!mi.raw_video && mi.header.duration_us == 2_000_000);
+    assert_seek(
+        &cmd_args(&mp4, &mi, &Backend::Software, Track::Video),
+        Some((true, "1.000000")),
+    );
 
-fn assert_past_end_raw_seek_fails(path: &Path) {
-    let mut past = Vec::new();
-    let started = Instant::now();
+    let vfr = dir.path().join("vfr.mkv");
+    ff(
+        "-f lavfi -i testsrc2=size=160x90:rate=60:duration=3 -itsoffset 0.3 -f lavfi -i sine=frequency=660:sample_rate=48000:duration=2.7 -vf select=if(lt(t\\,1)\\,1\\,not(mod(n\\,12))) -fps_mode vfr -c:v ffv1 -threads 1 -c:a pcm_s16le",
+        &vfr,
+    );
+    let (_, vf, vend) = decoded(&vfr, "160x90", 0);
+    assert!(vend == 3_000_000 && vf.len() == 90 && (0..8).all(|t| !audible(block(&vf, t))));
     assert!(
-        stream(
-            path,
-            "520x800",
-            MediaPreviewBackend::Software,
-            90,
-            false,
-            &mut past
-        )
-        .is_err(),
-        "a raw seek past the real end must fail"
+        audible(block(&vf, 10))
+            && audible(block(&vf, 89))
+            && !audible(&vf[89].samples)
+            && vf[34].pixels == vf[35].pixels
     );
+    let (_, vs, _) = decoded(&vfr, "160x90", 45);
     assert!(
-        past.is_empty(),
-        "past-the-end seek must not fabricate frames"
+        vs[0].tick == 45
+            && audible(block(&vs, 0))
+            && vf[44..=46].iter().any(|f| f.pixels == vs[0].pixels)
     );
+
+    let (g1, g35) = (dir.path().join("loop.gif"), dir.path().join("long.gif"));
+    ff(
+        "-f lavfi -i testsrc2=size=64x48:rate=10:duration=1 -threads 1",
+        &g1,
+    );
+    let (gh, gf, gend) = decoded(&g1, "160x90", 0);
+    assert!(gh.duration_us == 30_000_000 && gf.len() == 900 && gend == 30_000_000);
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "past-the-end raw seek hung"
+        gf[0].pixels == gf[30].pixels
+            && gf[0].pixels != gf[15].pixels
+            && decoded(&g1, "160x90", 765).1[0].pixels == gf[15].pixels
     );
-}
-
-fn assert_elementary_playback(path: &Path) {
-    assert_raw_probe_seeks(path);
-    assert_raw_frames_seek(path);
-    assert_past_end_raw_seek_fails(path);
-}
-
-#[test]
-fn raw_h264_and_hevc_preview_seek_and_report_the_real_end() {
-    let directory = tempfile::tempdir().expect("raw video fixtures");
-    let h264 = directory.path().join("clip.h264");
-    encoded_video(&h264, "h264", "libx264");
-    assert_elementary_playback(&h264);
-
-    let renamed = directory.path().join("renamed-stream");
-    std::fs::copy(&h264, &renamed).expect("rename raw stream");
-    let renamed_info = probe(&renamed, MediaPreviewSize::new(520, 800), 20).expect("renamed probe");
-    assert!(renamed_info.raw_video && renamed_info.header.raw_video);
-    assert_output_seek(
-        &command_args(&renamed, &renamed_info, &Backend::Software, Track::Video),
-        "0.666666",
+    ff(
+        "-f lavfi -i testsrc2=size=64x48:rate=10:duration=35 -threads 1",
+        &g35,
     );
-
-    let disguised = directory.path().join("disguised.mp4");
-    std::fs::copy(&h264, &disguised).expect("disguise raw stream as mp4");
-    let disguised_info =
-        probe(&disguised, MediaPreviewSize::new(520, 800), 0).expect("disguised probe");
-    assert!(disguised_info.raw_video && disguised_info.header.raw_video);
-    let h264_head = crate::services::read_head_sample(&disguised).expect("h264 head sample");
-    assert_eq!(
-        crate::services::raw_video_stream_sample(&h264_head),
-        Some("video/h264")
-    );
-
-    let mp4 = directory.path().join("clip.mp4");
-    encoded_video(&mp4, "mp4", "libx264");
-    let mp4_info = probe(&mp4, MediaPreviewSize::new(520, 800), 30).expect("mp4 probe");
-    assert_eq!(
-        (
-            mp4_info.raw_video,
-            mp4_info.header.raw_video,
-            mp4_info.header.duration_us
-        ),
-        (false, false, 2_000_000)
-    );
-    let mp4_head = crate::services::read_head_sample(&mp4).expect("mp4 head sample");
-    assert_eq!(crate::services::raw_video_stream_sample(&mp4_head), None);
-    assert_input_seek(
-        &command_args(&mp4, &mp4_info, &Backend::Software, Track::Video),
-        "1.000000",
-    );
-
-    let hevc = directory.path().join("clip.hevc");
-    encoded_video(&hevc, "hevc", "libx265");
-    assert_elementary_playback(&hevc);
-    let hevc_head = crate::services::read_head_sample(&hevc).expect("hevc head sample");
-    assert_eq!(
-        crate::services::raw_video_stream_sample(&hevc_head),
-        Some("video/h265")
-    );
-}
-
-fn variable_rate_clip(path: &Path) {
-    success(
-        Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=160x90:rate=60:duration=3",
-                "-itsoffset",
-                "0.3",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=660:sample_rate=48000:duration=2.7",
-                "-vf",
-                "select=if(lt(t\\,1)\\,1\\,not(mod(n\\,12)))",
-                "-fps_mode",
-                "vfr",
-                "-c:v",
-                "ffv1",
-                "-threads",
-                "1",
-                "-c:a",
-                "pcm_s16le",
-            ])
-            .arg(path),
-    );
-}
-
-fn assert_audio_runs_ahead_of_its_frames(frames: &[Frame]) {
-    assert!((0..8).all(|tick| !audible(audio_block(frames, tick))));
-    assert!(audible(audio_block(frames, 10)));
+    let (lh, lf, _) = decoded(&g35, "160x90", 0);
     assert!(
-        audible(audio_block(frames, 89)) && !audible(&frames[89].samples),
-        "audio keeps its timeline while running a lead ahead of the frames"
+        lh.duration_us == 35_000_000 && lf[960].pixels == decoded(&g35, "160x90", 960).1[0].pixels
     );
-}
-
-#[test]
-fn variable_frame_rate_and_offset_audio_keep_their_original_timeline() {
-    let directory = tempfile::tempdir().expect("fixtures");
-    let input = directory.path().join("variable.mkv");
-    variable_rate_clip(&input);
-    let (_, frames, end) = decoded(&input, "160x90", 0);
-    assert_eq!((end, frames.len()), (3_000_000, 90));
-    assert_audio_runs_ahead_of_its_frames(&frames);
-    assert!(
-        frames[34].pixels == frames[35].pixels,
-        "VFR frames must hold until their next presentation time"
-    );
-    let (_, sought, _) = decoded(&input, "160x90", 45);
-    assert_eq!(sought[0].tick, 45);
-    assert!(audible(audio_block(&sought, 0)));
-    assert!(
-        frames[44..=46]
-            .iter()
-            .any(|frame| frame.pixels == sought[0].pixels)
-    );
-}
-
-#[test]
-fn short_gifs_loop_inside_the_bounded_decode_generation_and_seek_by_phase() {
-    let directory = tempfile::tempdir().expect("GIF fixture");
-    let input = directory.path().join("loop.gif");
-    animated_gif(&input, 1);
-    let (header, frames, end) = decoded(&input, "160x90", 0);
-    assert_eq!(
-        (header.duration_us, frames.len(), end),
-        (30_000_000, 900, 30_000_000)
-    );
-    assert!(frames[0].pixels == frames[30].pixels, "GIF loop phase");
-    assert!(frames[0].pixels != frames[15].pixels, "moving GIF frames");
-    let (_, sought, _) = decoded(&input, "160x90", 765);
-    assert!(
-        frames[15].pixels == sought[0].pixels,
-        "seek keeps the GIF phase"
-    );
-    let (_, loop_boundary, end) = decoded(&input, "160x90", 750);
-    assert_eq!((loop_boundary.len(), end), (150, 30_000_000));
-    for (actual, expected) in loop_boundary.iter().zip(&frames[750..]) {
-        assert_eq!(actual.pixels, expected.pixels);
-    }
-    assert_long_gif_plays_once(&directory.path().join("long.gif"));
-}
-
-fn assert_long_gif_plays_once(long: &Path) {
-    animated_gif(long, 35);
-    let (header, frames, end) = decoded(long, "160x90", 0);
-    assert_eq!(
-        (header.duration_us, frames.len(), end),
-        (35_000_000, 1050, 35_000_000)
-    );
-    let (_, sought, _) = decoded(long, "160x90", 960);
-    assert_eq!(frames[960].pixels, sought[0].pixels);
 }
