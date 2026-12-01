@@ -391,12 +391,11 @@ fn status_detail(
 ) -> El {
     let kit = &look.kit;
     match &updates.phase {
-        UpdatePhase::Idle => plain_status(
-            look,
-            installed_version_status(&installed_version(), build_kind(), method, managed),
-        ),
-        UpdatePhase::ResolvingMethod { .. } | UpdatePhase::Checking { .. } => {
-            plain_status(look, tr("Checking for updates…"))
+        UpdatePhase::Idle | UpdatePhase::ResolvingMethod { .. } | UpdatePhase::Checking { .. } => {
+            plain_status(
+                look,
+                installed_version_status(&installed_version(), build_kind(), method, managed),
+            )
         }
         UpdatePhase::UpToDate => plain_status(
             look,
