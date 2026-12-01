@@ -24,6 +24,7 @@ use super::theme_editor;
 use crate::{App, buttons, shell};
 
 pub(super) const THEME_CATALOG_EMPTY_KEY: &str = "settings-theme-catalog-empty";
+pub(super) const THEME_CATALOG_SCROLL_KEY: &str = "settings-theme-catalog-scroll";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ThemeFilter {
@@ -323,6 +324,25 @@ fn build_catalog_cards(
         .into_iter()
         .partition(|theme| theme.source == Source::Custom);
     let mut rows = Vec::new();
+    if !custom.is_empty() {
+        push_catalog_row(
+            &mut rows,
+            catalog_group_heading(look, "settings-your-themes-heading", "Your themes"),
+            divider,
+        );
+        for theme in custom {
+            let selected = !follows_omarchy && theme.id == effective_id;
+            let row_el = custom_theme_row(app, theme, (selected, follows_omarchy));
+            push_catalog_row(&mut rows, row_el, divider);
+        }
+        if !bundled.is_empty() {
+            push_catalog_row(
+                &mut rows,
+                catalog_group_heading(look, "settings-builtin-themes-heading", "Built-in themes"),
+                divider,
+            );
+        }
+    }
     for theme in bundled {
         let selected = !follows_omarchy && theme.id == effective_id;
         push_catalog_row(
@@ -339,26 +359,15 @@ fn build_catalog_cards(
             divider,
         );
     }
-    if !custom.is_empty() {
-        let header = row()
-            .key("settings-your-themes-heading")
-            .w_full()
-            .px(18.0)
-            .pt(12.0)
-            .pb(6.0)
-            .child(
-                text(tr("Your themes"))
-                    .font(look.ty.heading)
-                    .color(look.kit.c.text_muted),
-            );
-        push_catalog_row(&mut rows, header, divider);
-        for theme in custom {
-            let selected = !follows_omarchy && theme.id == effective_id;
-            let row_el = custom_theme_row(app, theme, (selected, follows_omarchy));
-            push_catalog_row(&mut rows, row_el, divider);
-        }
-    }
     rows
+}
+
+fn catalog_group_heading(look: &Look, key: &str, title: &str) -> El {
+    row().key(key).w_full().px(18.0).pt(12.0).pb(6.0).child(
+        text(tr(title))
+            .font(look.ty.heading)
+            .color(look.kit.c.text_muted),
+    )
 }
 
 fn push_catalog_row(rows: &mut Vec<El>, item: El, divider: Color) {
@@ -417,7 +426,7 @@ fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
         col().w_full().min_w(0.0).pb(look.space.xs).children(cards)
     };
     let viewport = col()
-        .key("settings-theme-catalog-scroll")
+        .key(THEME_CATALOG_SCROLL_KEY)
         .w_full()
         .max_h(336.0)
         .shrink()
@@ -431,10 +440,7 @@ fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
     bounded_scroll_with_bar(
         viewport,
         theme_bar,
-        (
-            "settings-theme-catalog-scrollbar",
-            "settings-theme-catalog-scroll",
-        ),
+        ("settings-theme-catalog-scrollbar", THEME_CATALOG_SCROLL_KEY),
         settings_bar_look(look, 3.0, 6.0),
     )
     .radius(radius)

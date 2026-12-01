@@ -1,7 +1,7 @@
 ---
 id: QA2-SET-14
 title: "Integrations catalog cards render with unequal heights in the 2-column grid, and `Your themes` custom themes sit at the bottom below all 95 built-in themes"
-status: open
+status: fixed
 severity: P3
 area: settings
 source_pass: pass2
@@ -67,3 +67,9 @@ Two Settings layout/discoverability polish issues appear in live usage:
 1. Remove `.items_start()` (use default stretch alignment, ensuring cards fill cell height with `.h_full()`) in `crates/strata-app/src/settings_dialog/integrations/catalog.rs:45-53` so cards in each grid row share equal bottom borders (while keeping expanded `Requirements` graceful if only one card expands, or stretching header/body consistently).
 2. Place `"Your themes"` at the top of the Theme Library when custom themes exist (or scroll `settings-theme-catalog-scroll` to reveal a newly created custom theme on save) in `crates/strata-app/src/settings_dialog/appearance_page.rs:348-366`.
 3. Verify via `query: tree` that `integration-kdeconnect-card` and `integration-localsend-card` report identical heights and that a newly saved custom theme is immediately visible.
+
+## Resolution
+
+- **Integrations catalog row alignment (`crates/strata-app/src/settings_dialog/integrations/catalog.rs`)**: Switched `integrations-catalog-grid` from `.items_start()` to `.items_stretch()` and added `.grow(1.0)` on each card's body so side-by-side cards in a row stretch to identical heights and keep their `Requirements` footers aligned flush at the bottom without stretching subsequent rows when one card expands `Requirements`. (On `upstream/main`, GTK `FlowBox` used `homogeneous(true)` with a vertical `SizeGroup` on card bodies.)
+- **Custom themes discoverability (`crates/strata-app/src/settings_dialog/appearance_page.rs`, `crates/strata-app/src/settings_dialog/theme_editor/mod.rs`)**: Placed `"Your themes"` and custom theme rows above `"Built-in themes"` (localized across all 13 locales; both headings omitted when no custom themes match, and `"Built-in themes"` omitted when no bundled themes match), and scrolled `settings-theme-catalog-scroll` to the saved custom theme row in `finish_save` so newly saved themes are immediately visible even when the catalog was scrolled down. (Note: `upstream/main` appended a separate custom `FlowBox` after the 95 bundled themes without headings or scroll-on-save; surfacing `"Your themes"` at the top with a `"Built-in themes"` divider improves discoverability alongside `strata-next`'s inline custom theme management.)
+- **Tests**: Added behavioral offscreen tests in `crates/strata-app/src/settings_dialog/integrations/tests.rs` (`catalog_grid_row_siblings_equalize_height_and_align_requirements_footer`) and `crates/strata-app/src/settings_dialog/theme_editor/tests.rs` (`custom_themes_appear_above_builtin_themes_and_reveal_on_save`).

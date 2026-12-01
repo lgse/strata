@@ -27,7 +27,7 @@ use crate::{
     },
 };
 
-use super::controls::PAGE_SCROLL;
+use super::{appearance_page::THEME_CATALOG_SCROLL_KEY, controls::PAGE_SCROLL};
 #[cfg(test)]
 pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, SAVE_KEY};
 pub(super) use view::{
@@ -590,6 +590,10 @@ fn finish_save(
             shell::saved(app).notify_custom_themes_changed();
             select_saved_theme(app, &id, tx);
             app.settings_dialog.theme_editor.reset_form();
+            tx.scroll_into_view_in(
+                THEME_CATALOG_SCROLL_KEY,
+                format!("settings-theme-custom-row-{id}"),
+            );
         }
         Err(error) => {
             app.settings_dialog.theme_editor.error =

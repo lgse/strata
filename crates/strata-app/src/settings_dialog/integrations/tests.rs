@@ -1653,3 +1653,122 @@ fn catalog_card_descriptions_clamp_to_two_lines_while_inline_notes_stay_unclampe
         },
     );
 }
+
+fn assert_row_cards_aligned(host: &Offscreen, left: &str, right: &str, context: &str) {
+    let a = element_by_key(host, &format!("integration-{left}-card")).rect;
+    let b = element_by_key(host, &format!("integration-{right}-card")).rect;
+    let a_req = element_by_key(host, &format!("integration-{left}-requirements")).rect;
+    let b_req = element_by_key(host, &format!("integration-{right}-requirements")).rect;
+    assert!(
+        (a[1] - b[1]).abs() < 1.0 && b[0] > a[0],
+        "{context}: cards must sit side-by-side in the same row ({a:?} vs {b:?})"
+    );
+    assert!(
+        (a[3] - b[3]).abs() < 1.0,
+        "{context}: sibling cards must share equal height ({:.1} vs {:.1})",
+        a[3],
+        b[3]
+    );
+    assert!(
+        (a_req[1] - b_req[1]).abs() < 1.0,
+        "{context}: collapsed requirements footers must align ({:.1} vs {:.1})",
+        a_req[1],
+        b_req[1]
+    );
+    let a_bottom = a[1] + a[3];
+    let a_req_bottom = a_req[1] + a_req[3];
+    assert!(
+        (a_bottom - a_req_bottom).abs() <= 2.0,
+        "{context}: requirements footer ({a_req_bottom:.1}) must sit flush at card bottom ({a_bottom:.1})"
+    );
+}
+
+#[test]
+fn catalog_grid_row_siblings_equalize_height_and_align_requirements_footer() {
+    hosted(
+        MODULE,
+        "catalog_grid_row_siblings_equalize_height_and_align_requirements_footer",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config.path().join("strata/providers");
+            let short_desc = "Send to phone.";
+            let long_desc = "Send files and folders to nearby devices over your local network with instant peer discovery and direct transfers.";
+            let catalog_entries = vec![
+                entry_with_description(
+                    "short",
+                    "Short Sync",
+                    short_desc,
+                    "devices",
+                    b"#!/bin/sh\n",
+                ),
+                entry_with_description("long", "Long Sync", long_desc, "devices", b"#!/bin/sh\n"),
+                entry_with_description("solo", "Solo Sync", short_desc, "cloud", b"#!/bin/sh\n"),
+            ];
+            let checks = Arc::new(AtomicUsize::new(0));
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new(move || catalog_entries.clone()),
+                root: Some(root),
+                check: checker(&checks),
+                detect_manager: Arc::new(|| Some(PackageManager::Pacman)),
+                reload: Some(Rc::new(|_| {})),
+                open_folder: None,
+            };
+
+            resize_window(&mut host, (1200.0, 760.0));
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                let tree = h.tree();
+                find_by_key(&tree, "integration-short-card").is_some()
+                    && find_by_key(&tree, "integration-solo-card").is_some()
+                    && h.app()
+                        .settings_dialog
+                        .integrations
+                        .requirements
+                        .contains_key("long")
+            }));
+            idle(&mut host);
+
+            let short_desc_h = element_by_key(&host, "integration-short-description").rect[3];
+            let long_desc_h = element_by_key(&host, "integration-long-description").rect[3];
+            assert!(
+                long_desc_h > short_desc_h + 1.0,
+                "row siblings must differ in intrinsic description height ({short_desc_h:.1} vs {long_desc_h:.1})"
+            );
+            assert_row_cards_aligned(&host, "short", "long", "collapsed 2-column row");
+            let collapsed_h = element_by_key(&host, "integration-short-card").rect[3];
+
+            // Expanding one card stretches its row sibling cleanly without leaving dead space below
+            // the sibling's collapsed Requirements footer, and leaves row 2 compact.
+            click(&mut host, "integration-long-requirements");
+            assert!(host.run_until(PATIENCE, |h| {
+                find_by_key(&h.tree(), "integration-long-requirements-details").is_some()
+            }));
+            idle(&mut host);
+            let expanded_short = element_by_key(&host, "integration-short-card").rect;
+            let expanded_long = element_by_key(&host, "integration-long-card").rect;
+            let expanded_solo = element_by_key(&host, "integration-solo-card").rect;
+            let short_req = element_by_key(&host, "integration-short-requirements").rect;
+            assert!(expanded_long[3] > collapsed_h + 10.0);
+            assert!((expanded_short[3] - expanded_long[3]).abs() < 1.0);
+            assert!(
+                ((expanded_short[1] + expanded_short[3]) - (short_req[1] + short_req[3])).abs()
+                    <= 2.0,
+                "collapsed sibling requirements footer must remain flush at card bottom"
+            );
+            assert!(
+                expanded_solo[3] < expanded_long[3] - 10.0,
+                "row 2 card ({:.1}) must not stretch to row 1 expanded height ({:.1})",
+                expanded_solo[3],
+                expanded_long[3]
+            );
+
+            // Collapsing returns row 1 to equal compact height; stacked narrow cards align too.
+            click(&mut host, "integration-long-requirements");
+            idle(&mut host);
+            assert_row_cards_aligned(&host, "short", "long", "re-collapsed row");
+
+            set_text_size(&mut host, 20);
+            assert_row_cards_aligned(&host, "short", "long", "stacked 2-column row");
+        },
+    );
+}

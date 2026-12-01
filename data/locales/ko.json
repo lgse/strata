@@ -1478,6 +1478,7 @@
   "settings_keywords.scrollbar-expand-on-hover": "모양 스크롤바 넓히기 확장 호버 두껍게 잡기 접근성",
   "settings_keywords.scrollbar-hover-width": "모양 스크롤바 너비 두께 크기 픽셀 호버",
   "Your themes": "내 테마",
+  "Built-in themes": "기본 제공 테마",
   "Edit theme": "테마 편집",
   "Delete this theme?": "이 테마를 삭제할까요?",
   "The theme file is removed from your themes directory.": "테마 파일이 테마 디렉터리에서 제거됩니다.",
