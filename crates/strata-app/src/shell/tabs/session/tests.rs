@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
+    rc::Rc,
+    task::{Context, Poll, Waker},
+};
 
 use rune::Tx;
 use strata_core::{model::Location, storage::writer};
 use strata_desktop::tabs_session::{self, RestoredSession};
+use strata_fs::{
+    adapters::LocalFileSource,
+    services::{DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError},
+};
 
 use super::{persist_session, restore_session};
 use crate::{
     App,
     host::offscreen::Offscreen,
     launch::{self, Initial},
+    open_failed,
     shell::{
         self,
-        tabs::{close, located, move_to, open, show, shown_tab, tab_browser, tabs},
+        tabs::{awaited, close, located, move_to, open, show, shown_tab, tab_browser, tabs},
     },
     startup::{self, UiThread},
     tab_strip,
@@ -607,6 +619,505 @@ fn plain_start_with_open_modal_falls_back_to_default_folder_without_stealing_mod
             wait_locations(&mut host, &[Some(default_dir), Some(extra_dir)]);
             let saved = saved_session().expect("unrestored saved session preserved after tab ops");
             assert_eq!((saved.tabs, saved.active), (saved_tabs, 1));
+        },
+    );
+}
+
+type ValidationEmit = Rc<dyn Fn(Result<(), LocationValidationError>)>;
+
+struct PendingValidation {
+    uri: String,
+    cancelled: Rc<Cell<bool>>,
+    emit: ValidationEmit,
+}
+
+#[derive(Clone, Default)]
+struct DeferredRemoteSource {
+    pending: Rc<RefCell<Vec<PendingValidation>>>,
+}
+
+impl DeferredRemoteSource {
+    fn has_pending(&self, uri: &str) -> bool {
+        self.pending
+            .borrow()
+            .iter()
+            .any(|entry| !entry.cancelled.get() && entry.uri == uri)
+    }
+
+    fn finish(&self, uri: &str, result: Result<(), LocationValidationError>) -> bool {
+        let next = {
+            let mut pending = self.pending.borrow_mut();
+            pending
+                .iter()
+                .position(|entry| !entry.cancelled.get() && entry.uri == uri)
+                .map(|index| pending.remove(index))
+        };
+        let Some(entry) = next else {
+            return false;
+        };
+        if entry.cancelled.get() {
+            return false;
+        }
+        (entry.emit)(result);
+        true
+    }
+}
+
+impl FileSource for DeferredRemoteSource {
+    fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
+        if location.native_path().is_some() {
+            return LocalFileSource.validate_location(location);
+        }
+        Ok(())
+    }
+
+    fn validate_location_async(
+        &self,
+        location: Location,
+        emit: Rc<dyn Fn(Result<(), LocationValidationError>)>,
+    ) -> LoadHandle {
+        if location.native_path().is_some() {
+            return LocalFileSource.validate_location_async(location, emit);
+        }
+        let cancelled = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&cancelled);
+        self.pending.borrow_mut().push(PendingValidation {
+            uri: location.uri_value().unwrap_or_default().to_owned(),
+            cancelled,
+            emit,
+        });
+        LoadHandle::new(move || flag.set(true))
+    }
+
+    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        if request.location.native_path().is_some() {
+            return LocalFileSource.enumerate(request, emit);
+        }
+        emit(DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: false,
+            can_trash: Some(false),
+            can_delete: Some(false),
+        });
+        LoadHandle::new(|| {})
+    }
+}
+
+type MountOutcomeValue = Result<Option<Location>, glib::Error>;
+
+#[derive(Default)]
+struct MountGateState {
+    started: bool,
+    result: Option<MountOutcomeValue>,
+    waker: Option<Waker>,
+}
+
+#[derive(Clone, Default)]
+struct MountGate(Rc<RefCell<MountGateState>>);
+
+impl MountGate {
+    fn started(&self) -> bool {
+        self.0.borrow().started
+    }
+
+    fn finish(&self, result: MountOutcomeValue) {
+        let mut state = self.0.borrow_mut();
+        state.result = Some(result);
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    fn runner(&self) -> open_failed::MountRunner {
+        let gate = self.clone();
+        Rc::new(move |_, _, _| {
+            gate.0.borrow_mut().started = true;
+            Box::pin(MountGateFuture(gate.clone()))
+        })
+    }
+}
+
+struct MountGateFuture(MountGate);
+
+impl Future for MountGateFuture {
+    type Output = MountOutcomeValue;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.0.0.borrow_mut();
+        if let Some(result) = state.result.take() {
+            Poll::Ready(result)
+        } else {
+            state.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+fn plain_launch_with_source(
+    name: &str,
+    source: DeferredRemoteSource,
+    prepare: impl FnOnce(),
+    run: impl FnOnce(Offscreen, DeferredRemoteSource),
+) {
+    in_own_process(&format!("{MODULE}::{name}"), &[], || {
+        prepare();
+        let settings = startup::load_settings();
+        let initial = launch::initial(None, &settings).expect("plain launch");
+        let ui = UiThread::claim().expect("the UI thread");
+        let mut host = Offscreen::with_source(Rc::new(source.clone()), ui, settings);
+        host.start(initial);
+        run(host, source);
+    });
+}
+
+#[test]
+fn restored_pending_remote_tabs_show_location_name_preserve_session_and_clear_awaited_on_arrival() {
+    let source = DeferredRemoteSource::default();
+    let share_uri = "sftp://host/share";
+    let docs_uri = "sftp://host/docs";
+    plain_launch_with_source(
+        "restored_pending_remote_tabs_show_location_name_preserve_session_and_clear_awaited_on_arrival",
+        source,
+        || {
+            let root = strata_core::storage::config_directory().join("remote-restore-root");
+            let folders = make_folders(&root, &["alpha"]);
+            seed_session(
+                &[
+                    Location::local(&folders[0]),
+                    Location::uri(share_uri),
+                    Location::uri(docs_uri),
+                ],
+                1,
+            );
+        },
+        |mut host, source| {
+            let alpha = Location::local(
+                strata_core::storage::config_directory().join("remote-restore-root/alpha"),
+            );
+            let share = Location::uri(share_uri);
+            let docs = Location::uri(docs_uri);
+
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    tabs(host.app()).len() == 3
+                        && tab_browser(host.app(), tabs(host.app())[0])
+                            .and_then(|browser| browser.active_location())
+                            .as_ref()
+                            == Some(&alpha)
+                        && source.has_pending(share_uri)
+                        && source.has_pending(docs_uri)
+                }),
+                "local tab arrived while both remote tabs are still validating"
+            );
+            idle(&mut host);
+
+            let keys = tabs(host.app()).to_vec();
+            assert_eq!(shown_tab(host.app()), keys[1]);
+            assert_eq!(
+                browser_locations(&host),
+                vec![Some(alpha.clone()), None, None]
+            );
+            assert_eq!(
+                tab_strip::tab_labels(host.app()),
+                vec!["alpha", "share", "docs"],
+                "active and inactive validating remote tabs show their location names, not Home"
+            );
+            assert_eq!(host.app().title(), "share — Strata");
+            assert_eq!(awaited(host.app(), keys[1]), Some(share.clone()));
+            assert_eq!(awaited(host.app(), keys[2]), Some(docs.clone()));
+
+            // Saving while the remote tabs are still validating preserves their URIs cleanly.
+            let saved = saved_session().expect("session saved after local tab arrived");
+            assert_eq!(
+                (saved.tabs, saved.active),
+                (vec![alpha.clone(), share.clone(), docs.clone()], 1)
+            );
+
+            assert!(source.finish(share_uri, Ok(())));
+            assert!(source.finish(docs_uri, Ok(())));
+            wait_locations(
+                &mut host,
+                &[Some(alpha.clone()), Some(share.clone()), Some(docs.clone())],
+            );
+
+            assert_eq!(awaited(host.app(), keys[1]), None);
+            assert_eq!(awaited(host.app(), keys[2]), None);
+            assert_eq!(
+                tab_strip::tab_labels(host.app()),
+                vec!["alpha", "share", "docs"]
+            );
+            assert_eq!(host.app().title(), "share — Strata");
+            let saved = saved_session().expect("session saved after remote arrival");
+            assert_eq!((saved.tabs, saved.active), (vec![alpha, share, docs], 1));
+        },
+    );
+}
+
+#[test]
+fn restored_remote_tabs_clear_awaited_when_validation_or_mount_fails_and_preserve_it_while_mounting()
+ {
+    let source = DeferredRemoteSource::default();
+    let active_missing_uri = "sftp://host/active-missing";
+    let parked_missing_uri = "sftp://host/parked-missing";
+    let unmounted_fail_uri = "sftp://host/unmounted-fail";
+    let unmounted_ok_uri = "sftp://host/unmounted-ok";
+    plain_launch_with_source(
+        "restored_remote_tabs_clear_awaited_when_validation_or_mount_fails_and_preserve_it_while_mounting",
+        source,
+        || {
+            let root = strata_core::storage::config_directory().join("remote-failure-root");
+            let folders = make_folders(&root, &["alpha"]);
+            seed_session(
+                &[
+                    Location::local(&folders[0]),
+                    Location::uri(active_missing_uri),
+                    Location::uri(parked_missing_uri),
+                    Location::uri(unmounted_fail_uri),
+                    Location::uri(unmounted_ok_uri),
+                ],
+                1,
+            );
+        },
+        |mut host, source| {
+            let alpha = Location::local(
+                strata_core::storage::config_directory().join("remote-failure-root/alpha"),
+            );
+            let unmounted_fail = Location::uri(unmounted_fail_uri);
+            let unmounted_ok = Location::uri(unmounted_ok_uri);
+
+            assert!(host.run_until(PATIENCE, |host| {
+                tabs(host.app()).len() == 5
+                    && tab_browser(host.app(), tabs(host.app())[0])
+                        .and_then(|browser| browser.active_location())
+                        .as_ref()
+                        == Some(&alpha)
+                    && source.has_pending(active_missing_uri)
+                    && source.has_pending(parked_missing_uri)
+                    && source.has_pending(unmounted_fail_uri)
+                    && source.has_pending(unmounted_ok_uri)
+            }));
+            idle(&mut host);
+
+            let keys = tabs(host.app()).to_vec();
+            assert_eq!(
+                tab_strip::tab_labels(host.app()),
+                vec![
+                    "alpha",
+                    "active-missing",
+                    "parked-missing",
+                    "unmounted-fail",
+                    "unmounted-ok",
+                ]
+            );
+            assert_eq!(host.app().title(), "active-missing — Strata");
+
+            // Validation failure on a parked tab clears its awaited placeholder immediately.
+            assert!(source.finish(parked_missing_uri, Err(LocationValidationError::Missing)));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[2]), None);
+            assert_eq!(located(host.app(), keys[2]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[2], "Home");
+            assert_eq!(host.app().title(), "active-missing — Strata");
+
+            // Validation failure on the active tab clears awaited and updates the window title.
+            assert!(source.finish(active_missing_uri, Err(LocationValidationError::Missing)));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[1]), None);
+            assert_eq!(located(host.app(), keys[1]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[1], "Home");
+            assert_eq!(host.app().title(), "Strata");
+
+            // Dismiss the error dialog before switching to the unmounted tabs.
+            crate::test_support::view::press(&mut host, rune::Key::Escape, rune::Mods::default());
+            assert!(host.run_until(PATIENCE, |host| !shell::modal_open(host.app())));
+            idle(&mut host);
+
+            // Switch to `unmounted-fail`, return NotMounted, verify awaited stays while mounting
+            // and during an auth retry prompt, then fail the retry with a non-auth error (or
+            // cancel the retry prompt) and verify awaited clears cleanly.
+            assert!(act(&mut host, |app, tx| show(app, keys[3], tx)));
+            let fail_gate = MountGate::default();
+            act(&mut host, |app, _| {
+                open_failed::set_mount_runner(app, Some(fail_gate.runner()));
+            });
+            assert!(source.finish(
+                unmounted_fail_uri,
+                Err(LocationValidationError::NotMounted(unmounted_fail.clone())),
+            ));
+            assert!(host.run_until(PATIENCE, |_| fail_gate.started()));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[3]), Some(unmounted_fail.clone()));
+            assert_eq!(tab_strip::tab_labels(host.app())[3], "unmounted-fail");
+            assert_eq!(host.app().title(), "unmounted-fail — Strata");
+
+            fail_gate.finish(Err(glib::Error::new(
+                gio::IOErrorEnum::HostUnreachable,
+                "Host unreachable",
+            )));
+            assert!(host.run_until(PATIENCE, |host| awaited(host.app(), keys[3]).is_none()));
+            idle(&mut host);
+            assert_eq!(located(host.app(), keys[3]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[3], "Home");
+            assert_eq!(host.app().title(), "Strata");
+
+            crate::test_support::view::press(&mut host, rune::Key::Escape, rune::Mods::default());
+            assert!(host.run_until(PATIENCE, |host| !shell::modal_open(host.app())));
+            idle(&mut host);
+
+            // Switch to `unmounted-ok`, return NotMounted, trigger an auth failure -> retry prompt
+            // keeps awaited, then succeed the mount on retry (or verify abandoning clears it).
+            // First verify non-auth retry & success lifecycle on `unmounted-ok`.
+            assert!(act(&mut host, |app, tx| show(app, keys[4], tx)));
+            let auth_gate = MountGate::default();
+            act(&mut host, |app, _| {
+                open_failed::set_mount_runner(app, Some(auth_gate.runner()));
+            });
+            assert!(source.finish(
+                unmounted_ok_uri,
+                Err(LocationValidationError::NotMounted(unmounted_ok.clone())),
+            ));
+            assert!(host.run_until(PATIENCE, |_| auth_gate.started()));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[4]), Some(unmounted_ok.clone()));
+            assert_eq!(host.app().title(), "unmounted-ok — Strata");
+
+            // Auth failure opens the retry prompt while preserving awaited; cancelling abandons it.
+            auth_gate.finish(Err(glib::Error::new(
+                gio::IOErrorEnum::PermissionDenied,
+                "Permission denied",
+            )));
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app().mount_prompts.prompt.password_form().is_some()
+            }));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[4]), Some(unmounted_ok.clone()));
+            assert_eq!(host.app().title(), "unmounted-ok — Strata");
+
+            crate::test_support::view::press(&mut host, rune::Key::Escape, rune::Mods::default());
+            assert!(host.run_until(PATIENCE, |host| awaited(host.app(), keys[4]).is_none()));
+            idle(&mut host);
+            assert_eq!(located(host.app(), keys[4]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[4], "Home");
+            assert_eq!(host.app().title(), "Strata");
+
+            // Re-restore `unmounted-ok` and verify mount success keeps awaited across post-mount
+            // validation and clears it once the remote location arrives.
+            let ok_gate = MountGate::default();
+            act(&mut host, |app, tx| {
+                open_failed::set_mount_runner(app, Some(ok_gate.runner()));
+                super::reopen_tab(app, keys[4], unmounted_ok.clone(), tx);
+            });
+            assert!(source.finish(
+                unmounted_ok_uri,
+                Err(LocationValidationError::NotMounted(unmounted_ok.clone())),
+            ));
+            assert!(host.run_until(PATIENCE, |_| ok_gate.started()));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[4]), Some(unmounted_ok.clone()));
+            assert_eq!(host.app().title(), "unmounted-ok — Strata");
+
+            ok_gate.finish(Ok(None));
+            assert!(host.run_until(PATIENCE, |_| source.has_pending(unmounted_ok_uri)));
+            idle(&mut host);
+            assert_eq!(
+                awaited(host.app(), keys[4]),
+                Some(unmounted_ok.clone()),
+                "awaited location stays set while post-mount validation is in flight"
+            );
+            assert_eq!(tab_strip::tab_labels(host.app())[4], "unmounted-ok");
+            assert_eq!(host.app().title(), "unmounted-ok — Strata");
+
+            assert!(source.finish(unmounted_ok_uri, Ok(())));
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&unmounted_ok)
+            }));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[4]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[4], "unmounted-ok");
+            assert_eq!(host.app().title(), "unmounted-ok — Strata");
+        },
+    );
+}
+
+#[test]
+fn restored_pending_remote_tab_clears_awaited_when_navigating_elsewhere() {
+    let source = DeferredRemoteSource::default();
+    let share_uri = "sftp://host/share";
+    let other_pending_uri = "sftp://host/other-pending";
+    let replacement_uri = "sftp://other/replacement";
+    plain_launch_with_source(
+        "restored_pending_remote_tab_clears_awaited_when_navigating_elsewhere",
+        source,
+        || {
+            let root = strata_core::storage::config_directory().join("remote-nav-away-root");
+            let _ = make_folders(&root, &["destination"]);
+            seed_session(
+                &[Location::uri(share_uri), Location::uri(other_pending_uri)],
+                0,
+            );
+        },
+        |mut host, source| {
+            let destination = Location::local(
+                strata_core::storage::config_directory().join("remote-nav-away-root/destination"),
+            );
+            let share = Location::uri(share_uri);
+            let other_pending = Location::uri(other_pending_uri);
+
+            assert!(host.run_until(PATIENCE, |host| {
+                tabs(host.app()).len() == 2
+                    && source.has_pending(share_uri)
+                    && source.has_pending(other_pending_uri)
+            }));
+            idle(&mut host);
+
+            let keys = tabs(host.app()).to_vec();
+            assert_eq!(shown_tab(host.app()), keys[0]);
+            assert_eq!(awaited(host.app(), keys[0]), Some(share));
+            assert_eq!(awaited(host.app(), keys[1]), Some(other_pending.clone()));
+            assert_eq!(
+                tab_strip::tab_labels(host.app()),
+                vec!["share", "other-pending"]
+            );
+            assert_eq!(host.app().title(), "share — Strata");
+
+            // Navigating to another pending remote URI before validation finishes clears the
+            // stale restored `awaited` even though `active_location()` is still `None`.
+            act(&mut host, |app, _| {
+                app.browser
+                    .navigate_location(Location::uri(replacement_uri), true);
+            });
+            assert!(source.has_pending(replacement_uri));
+            assert_eq!(awaited(host.app(), keys[0]), None);
+            assert_eq!(located(host.app(), keys[0]), None);
+            assert_eq!(tab_strip::tab_labels(host.app())[0], "Home");
+            assert_eq!(host.app().title(), "Strata");
+
+            // Navigating to a local folder settles the tab cleanly.
+            act(&mut host, |app, _| {
+                app.browser.navigate_location(destination.clone(), true);
+            });
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&destination)
+            }));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[0]), None);
+            assert_eq!(host.app().title(), "destination — Strata");
+
+            // Switching to the still-pending second tab shows its awaited name until the user
+            // navigates elsewhere.
+            assert!(act(&mut host, |app, tx| show(app, keys[1], tx)));
+            assert_eq!(awaited(host.app(), keys[1]), Some(other_pending));
+            assert_eq!(host.app().title(), "other-pending — Strata");
+
+            act(&mut host, |app, _| {
+                app.browser.navigate_location(destination.clone(), true);
+            });
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&destination)
+            }));
+            idle(&mut host);
+            assert_eq!(awaited(host.app(), keys[1]), None);
+            assert_eq!(host.app().title(), "destination — Strata");
         },
     );
 }

@@ -21,6 +21,22 @@ pub(crate) const HELD_EVENTS: usize = 512;
 
 pub(crate) const HELD_ROWS: u64 = 20_000;
 
+/// Target location held for a tab before its browser arrives at an active location.
+struct Awaited {
+    location: Location,
+    generation: u64,
+}
+
+impl Awaited {
+    fn current(&self, browser: &Browser) -> Option<&Location> {
+        (self.generation == browser.navigation_generation()).then_some(&self.location)
+    }
+}
+
+fn awaited_location<'a>(awaited: Option<&'a Awaited>, browser: &Browser) -> Option<&'a Location> {
+    awaited.and_then(|awaited| awaited.current(browser))
+}
+
 /// The shell's own bits of a tab: which view it shows, and what its views share.
 pub(crate) struct Here {
     pub(crate) key: TabKey,
@@ -33,7 +49,7 @@ pub(crate) struct Here {
     pub(super) grouped: bool,
     /// The element that had the keyboard when the tab was hidden.
     focus: Option<String>,
-    awaited: Option<Location>,
+    awaited: Option<Awaited>,
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
     /// Per-tab published location hold state across Columns folder presses and remote validation.
@@ -55,6 +71,17 @@ impl Here {
             observed: None,
             tab_location: TabLocation::default(),
             freshness_hold: Rc::new(Cell::new(false)),
+        }
+    }
+
+    fn prune_stale_awaited(&mut self, browser: &Browser) {
+        if browser.active_location().is_some()
+            || self
+                .awaited
+                .as_ref()
+                .is_some_and(|awaited| awaited.generation != browser.navigation_generation())
+        {
+            self.awaited = None;
         }
     }
 }
@@ -286,22 +313,48 @@ fn here_of(app: &App, key: TabKey) -> Option<&Here> {
         .map(|(_, parked)| &parked.here)
 }
 
+/// The shell's bits and browser of tab `key`, shown or hidden.
+fn tab_parts_mut(app: &mut App, key: TabKey) -> Option<(&mut Here, &Rc<Browser>)> {
+    if key == app.window.here.key {
+        return Some((&mut app.window.here, &app.browser));
+    }
+    app.window
+        .tabs
+        .parked_mut(key)
+        .map(|parked| (&mut parked.here, &parked.browser))
+}
+
 pub(crate) fn located(app: &App, key: TabKey) -> Option<Location> {
     let browser = tab_browser(app, key)?;
     let here = here_of(app, key)?;
-    here.tab_location.current(browser, here.awaited.as_ref())
+    here.tab_location
+        .current(browser, awaited_location(here.awaited.as_ref(), browser))
+}
+
+#[cfg(test)]
+pub(crate) fn awaited(app: &App, key: TabKey) -> Option<Location> {
+    here_of(app, key)?
+        .awaited
+        .as_ref()
+        .map(|awaited| awaited.location.clone())
 }
 
 pub(crate) fn hold_location(app: &mut App) -> HoldId {
     let here = &mut app.window.here;
-    here.tab_location.hold(&app.browser, here.awaited.as_ref())
+    here.tab_location.hold(
+        &app.browser,
+        awaited_location(here.awaited.as_ref(), &app.browser),
+    )
 }
 
 pub(crate) fn release_pressed_location_hold(app: &mut App, id: HoldId, tx: &mut Tx) -> bool {
     let changed = {
         let here = &mut app.window.here;
-        here.tab_location
-            .release_pressed(id, &app.browser, here.awaited.as_ref())
+        here.tab_location.release_pressed(
+            id,
+            &app.browser,
+            awaited_location(here.awaited.as_ref(), &app.browser),
+        )
     };
     app.retitle(tx) || changed
 }
@@ -309,8 +362,10 @@ pub(crate) fn release_pressed_location_hold(app: &mut App, id: HoldId, tx: &mut 
 pub(crate) fn release_any_pressed_location_hold(app: &mut App, tx: &mut Tx) -> bool {
     let changed = {
         let here = &mut app.window.here;
-        here.tab_location
-            .release_any_pressed(&app.browser, here.awaited.as_ref())
+        here.tab_location.release_any_pressed(
+            &app.browser,
+            awaited_location(here.awaited.as_ref(), &app.browser),
+        )
     };
     app.retitle(tx) || changed
 }
@@ -318,8 +373,10 @@ pub(crate) fn release_any_pressed_location_hold(app: &mut App, tx: &mut Tx) -> b
 pub(crate) fn cancel_location_hold(app: &mut App, tx: &mut Tx) -> bool {
     let changed = {
         let here = &mut app.window.here;
-        here.tab_location
-            .cancel(&app.browser, here.awaited.as_ref())
+        here.tab_location.cancel(
+            &app.browser,
+            awaited_location(here.awaited.as_ref(), &app.browser),
+        )
     };
     app.retitle(tx) || changed
 }
@@ -339,25 +396,22 @@ pub(crate) fn navigate_held_location(
     action(app);
     if let Some(token) = token {
         let here = &mut app.window.here;
-        here.tab_location
-            .finish_navigate(token, &app.browser, here.awaited.as_ref());
+        here.tab_location.finish_navigate(
+            token,
+            &app.browser,
+            awaited_location(here.awaited.as_ref(), &app.browser),
+        );
         app.retitle(tx);
     }
 }
 
 pub(super) fn refresh_tab_location(app: &mut App, key: TabKey) -> bool {
-    if key == app.window.here.key {
-        let here = &mut app.window.here;
-        return here
-            .tab_location
-            .refresh(&app.browser, here.awaited.as_ref());
-    }
-    app.window.tabs.parked_mut(key).is_some_and(|parked| {
-        parked
-            .here
-            .tab_location
-            .refresh(&parked.browser, parked.here.awaited.as_ref())
-    })
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
+        return false;
+    };
+    here.prune_stale_awaited(browser);
+    here.tab_location
+        .refresh(browser, awaited_location(here.awaited.as_ref(), browser))
 }
 
 pub(super) fn refresh_location(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
@@ -370,13 +424,59 @@ pub(super) fn refresh_location(app: &mut App, key: TabKey, tx: &mut Tx) -> bool 
 }
 
 pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
-    if key == app.window.here.key {
-        app.window.here.awaited = awaited;
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
         return;
+    };
+    let generation = browser.navigation_generation();
+    here.awaited = awaited.map(|location| Awaited {
+        location,
+        generation,
+    });
+}
+
+pub(crate) fn clear_awaited(app: &mut App, key: TabKey) -> bool {
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
+        return false;
+    };
+    if here.awaited.take().is_none() {
+        return false;
     }
-    if let Some(parked) = app.window.tabs.parked_mut(key) {
-        parked.here.awaited = awaited;
+    here.tab_location.refresh(browser, None);
+    true
+}
+
+pub(crate) fn clear_awaited_and_retitle(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
+    if !clear_awaited(app, key) {
+        return false;
     }
+    if key == app.window.here.key {
+        app.retitle(tx);
+    }
+    true
+}
+
+pub(super) fn clear_awaited_for_generation(
+    app: &mut App,
+    key: TabKey,
+    generation: u64,
+    tx: &mut Tx,
+) -> bool {
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
+        return false;
+    };
+    let matches = here
+        .awaited
+        .as_ref()
+        .is_some_and(|awaited| awaited.generation == generation);
+    if !matches {
+        return false;
+    }
+    here.awaited = None;
+    here.tab_location.refresh(browser, None);
+    if key == app.window.here.key {
+        app.retitle(tx);
+    }
+    true
 }
 
 pub(crate) fn forget_arrived(app: &mut App) {
@@ -596,7 +696,7 @@ pub(crate) fn open(app: &mut App, location: Option<Location>, at: usize, tx: &mu
     let key = create_parked(app, at);
     show(app, key, tx);
     if let Some(location) = location {
-        app.window.here.awaited = Some(location.clone());
+        set_awaited(app, key, Some(location.clone()));
         app.retitle(tx);
         crate::application::open_argument(app, location);
         settle(app, tx);
@@ -651,8 +751,10 @@ pub(crate) fn show(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
 fn leave(app: &mut App, tx: &mut Tx) {
     publish(app);
     let here = &mut app.window.here;
-    here.tab_location
-        .release_any_pressed(&app.browser, here.awaited.as_ref());
+    here.tab_location.release_any_pressed(
+        &app.browser,
+        awaited_location(here.awaited.as_ref(), &app.browser),
+    );
     let parts = app.window.here.parts;
     let owned = parts.active().any(|part| (part.keyboard)(app).is_some());
     let focus = tx.focused().filter(|key| !owned && parts.in_panes(key));

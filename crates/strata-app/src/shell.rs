@@ -212,7 +212,7 @@ fn attach(
     });
     let queue = ctx.events.later();
     let observed = Rc::downgrade(browser);
-    browser.observe(move |event| follow_item_lifecycle(event, &observed, &queue));
+    browser.observe(move |event| follow_item_lifecycle(event, key, &observed, &queue));
     let queue = ctx.events.later();
     browser.observe_navigation(move || {
         queue.then(move |app: &mut App, tx: &mut Tx| tabs::refresh_location(app, key, tx));
@@ -231,7 +231,12 @@ fn attach(
     grouped
 }
 
-fn follow_item_lifecycle(event: &BrowserEvent, browser: &Weak<Browser>, queue: &Later<App>) {
+fn follow_item_lifecycle(
+    event: &BrowserEvent,
+    key: TabKey,
+    browser: &Weak<Browser>,
+    queue: &Later<App>,
+) {
     match event {
         BrowserEvent::ItemRelocated { from, to, merged } => {
             on_item_relocated(from, to, *merged, queue);
@@ -248,8 +253,35 @@ fn follow_item_lifecycle(event: &BrowserEvent, browser: &Weak<Browser>, queue: &
         BrowserEvent::LoadFailed { depth, .. } => {
             on_load_failed(*depth, browser, queue);
         }
+        BrowserEvent::LocationNavigationRejected { error, .. } => {
+            on_location_navigation_rejected(key, error, browser, queue);
+        }
         _ => {}
     }
+}
+
+fn on_location_navigation_rejected(
+    key: TabKey,
+    error: &strata_fs::services::LocationValidationError,
+    browser: &Weak<Browser>,
+    queue: &Later<App>,
+) {
+    if matches!(
+        error,
+        strata_fs::services::LocationValidationError::NotMounted(_)
+            | strata_fs::services::LocationValidationError::Mountable(_)
+    ) {
+        return;
+    }
+    let Some(generation) = browser
+        .upgrade()
+        .map(|browser| browser.navigation_generation())
+    else {
+        return;
+    };
+    queue.then(move |app: &mut App, tx: &mut Tx| {
+        tabs::clear_awaited_for_generation(app, key, generation, tx)
+    });
 }
 
 fn on_item_relocated(from: &Location, to: &Location, merged: bool, queue: &Later<App>) {

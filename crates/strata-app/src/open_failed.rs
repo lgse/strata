@@ -3,6 +3,7 @@
 mod mounting;
 
 use gio::prelude::CancellableExt;
+use rune::Tx;
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     app::{Browser, BrowserEvent},
@@ -144,10 +145,22 @@ fn cancel_active_mount_inner(app: &mut App) -> bool {
 pub(crate) fn cancel_active_mount(app: &mut App) -> bool {
     let had_active = app.open_failed.active_mount.is_some();
     let withdrew = cancel_active_mount_inner(app);
+    let mut cleared_awaited = false;
     if had_active {
         crate::location::clear_typed(app);
+        let key = shell::tabs::shown_tab(app);
+        if shell::tabs::clear_awaited(app, key) {
+            cleared_awaited = true;
+            shell::window_later(app).then(move |app, tx| {
+                if shell::tabs::shown_tab(app) == key {
+                    app.retitle(tx)
+                } else {
+                    false
+                }
+            });
+        }
     }
-    withdrew
+    withdrew || cleared_awaited
 }
 
 pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
@@ -321,21 +334,24 @@ fn try_mount_rejection(app: &mut App, rejection: &Rejection) -> Option<Option<Lo
     None
 }
 
-fn fail_by_path_rejection(app: &mut App, error: &LocationValidationError) -> bool {
+fn fail_by_path_rejection(app: &mut App, error: &LocationValidationError, tx: &mut Tx) -> bool {
     clear_pending_credentials(app);
     app.browser.cancel_deferred_reveal();
     crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);
+    shell::tabs::clear_awaited_and_retitle(app, shell::tabs::shown_tab(app), tx);
     crate::connect_server::fail_pending(app, error)
 }
 
-fn handle_rejection(app: &mut App, rejection: Rejection) {
+fn handle_rejection(app: &mut App, rejection: Rejection, tx: &mut Tx) {
     let mount_requested = mount_target(&rejection.error).is_some();
     let reported = try_mount_rejection(app, &rejection);
     if mount_requested && reported.is_none() {
         return;
     }
-    if matches!(rejection.opened, Opened::ByPath) && fail_by_path_rejection(app, &rejection.error) {
+    if matches!(rejection.opened, Opened::ByPath)
+        && fail_by_path_rejection(app, &rejection.error, tx)
+    {
         return;
     }
     if let Some(admin) = reported {
@@ -390,8 +406,8 @@ impl Part for OpenFailed {
                     reported: reported(browser, location, error),
                     error: error.clone(),
                 };
-                heard.then(move |app: &mut App, _| {
-                    handle_rejection(app, rejection);
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    handle_rejection(app, rejection, tx);
                     true
                 });
             }
@@ -402,8 +418,8 @@ impl Part for OpenFailed {
                     reported: reported(browser, location, error),
                     error: error.clone(),
                 };
-                heard.then(move |app: &mut App, _| {
-                    handle_rejection(app, rejection);
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    handle_rejection(app, rejection, tx);
                     true
                 });
             }
