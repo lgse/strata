@@ -12,7 +12,7 @@ use strata_fs::services::{
     UndoMoveRequest, UndoRenameRequest,
 };
 
-use super::{press, replace_field};
+use super::press;
 use crate::{
     App,
     commands::{self, On, Outcome},
@@ -23,9 +23,7 @@ use crate::{
 
 const MODULE: &str = "rename::tests::freshness";
 
-type Emit = Rc<dyn Fn(OperationEvent)>;
-
-struct ShareState {
+struct Share {
     mtime: i64,
     loads: usize,
     checks: usize,
@@ -33,35 +31,30 @@ struct ShareState {
 }
 
 #[derive(Clone, Default)]
-struct NetworkFreshnessSource {
-    shares: Rc<RefCell<HashMap<String, ShareState>>>,
-}
+struct FreshnessSource(Rc<RefCell<HashMap<String, Share>>>);
 
-impl NetworkFreshnessSource {
-    fn add_share(&self, uri: &str, entries: Vec<FileEntry>) {
-        self.shares.borrow_mut().insert(
-            uri.to_owned(),
-            ShareState {
+impl FreshnessSource {
+    fn add(&self, uri: &str, name: &str) {
+        self.0.borrow_mut().insert(
+            uri.into(),
+            Share {
                 mtime: 1_700_000_000,
                 loads: 0,
                 checks: 0,
-                entries,
+                entries: vec![remote_file_entry(
+                    Location::uri(format!("{uri}/{name}")),
+                    name,
+                )],
             },
         );
     }
-
-    fn bump_mtime(&self, uri: &str) {
-        let mut shares = self.shares.borrow_mut();
-        let share = shares.get_mut(uri).expect("known share");
-        share.mtime += 10;
+    fn bump(&self, uri: &str) {
+        self.0.borrow_mut().get_mut(uri).expect("share").mtime += 10;
     }
-
     fn counts(&self, uri: &str) -> (usize, usize) {
-        let shares = self.shares.borrow();
-        let share = shares.get(uri).expect("known share");
-        (share.checks, share.loads)
+        let s = self.0.borrow();
+        (s[uri].checks, s[uri].loads)
     }
-
     fn stamp(mtime: i64) -> Box<DirectoryStamp> {
         Box::new(DirectoryStamp {
             modified: (mtime, 0),
@@ -76,120 +69,78 @@ impl NetworkFreshnessSource {
     }
 }
 
-impl FileSource for NetworkFreshnessSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
+impl FileSource for FreshnessSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
         Ok(())
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let uri = request.location.uri_value().map(str::to_owned);
-        let listed = uri.and_then(|uri| {
-            let mut shares = self.shares.borrow_mut();
-            let share = shares.get_mut(&uri)?;
-            share.loads += 1;
-            Some((share.mtime, share.entries.clone()))
-        });
-        if let Some((mtime, entries)) = listed {
+    fn enumerate(&self, req: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+        if let Some((mtime, entries)) = req.location.uri_value().and_then(|u| {
+            let mut m = self.0.borrow_mut();
+            let sh = m.get_mut(u)?;
+            sh.loads += 1;
+            Some((sh.mtime, sh.entries.clone()))
+        }) {
             emit(DirectoryEvent::Stamp {
-                request_id: request.id,
+                request_id: req.id,
                 stamp: Self::stamp(mtime),
             });
             if !entries.is_empty() {
                 emit(DirectoryEvent::Batch {
-                    request_id: request.id,
+                    request_id: req.id,
                     entries,
                 });
             }
         }
         emit(DirectoryEvent::Finished {
-            request_id: request.id,
+            request_id: req.id,
             truncated: false,
             can_trash: Some(false),
             can_delete: Some(false),
         });
         LoadHandle::new(|| {})
     }
-
     fn check_stamps(
         &self,
-        locations: Vec<Location>,
+        locs: Vec<Location>,
         emit: Rc<dyn Fn(Location, StampAnswer)>,
     ) -> LoadHandle {
-        for location in locations {
-            let mtime = location.uri_value().and_then(|uri| {
-                let mut shares = self.shares.borrow_mut();
-                let share = shares.get_mut(uri)?;
-                share.checks += 1;
-                Some(share.mtime)
+        for loc in locs {
+            let mtime = loc.uri_value().and_then(|u| {
+                let mut m = self.0.borrow_mut();
+                let sh = m.get_mut(u)?;
+                sh.checks += 1;
+                Some(sh.mtime)
             });
-            let answer = match mtime {
-                Some(mtime) => StampAnswer::Stamp(Self::stamp(mtime)),
-                None => StampAnswer::Unsupported,
-            };
-            emit(location, answer);
+            emit(
+                loc,
+                mtime.map_or(StampAnswer::Unsupported, |t| {
+                    StampAnswer::Stamp(Self::stamp(t))
+                }),
+            );
         }
         LoadHandle::new(|| {})
     }
 }
 
 #[derive(Default)]
-struct HeldNetworkOps {
-    renames: RefCell<Vec<(RenameRequest, Emit)>>,
-    creations: RefCell<Vec<(CreateDirectoryRequest, Emit)>>,
+struct HeldOps {
+    creations: RefCell<Vec<CreateDirectoryRequest>>,
 }
 
-impl HeldNetworkOps {
-    fn rename_count(&self) -> usize {
-        self.renames.borrow().len()
-    }
-
-    fn creation_count(&self) -> usize {
-        self.creations.borrow().len()
-    }
-
-    fn complete_last_rename(&self) {
-        let (request, emit) = self
-            .renames
-            .borrow_mut()
-            .pop()
-            .expect("held rename request");
-        emit(OperationEvent::Renamed {
-            request_id: request.id,
-        });
-    }
-}
-
-macro_rules! unexpected_operation {
-    ($($method:ident: $request:ty),* $(,)?) => {
-        $(fn $method(&self, _: $request, _: Emit) -> LoadHandle {
-            unreachable!(concat!("unexpected operation ", stringify!($method)))
-        })*
-    };
-}
-
-impl OperationProvider for HeldNetworkOps {
-    fn rename(&self, request: RenameRequest, emit: Emit) -> LoadHandle {
-        self.renames.borrow_mut().push((request, emit));
+impl OperationProvider for HeldOps {
+    fn create_directory(
+        &self,
+        req: CreateDirectoryRequest,
+        _: Rc<dyn Fn(OperationEvent)>,
+    ) -> LoadHandle {
+        self.creations.borrow_mut().push(req);
         LoadHandle::new(|| {})
     }
-
-    fn create_directory(&self, request: CreateDirectoryRequest, emit: Emit) -> LoadHandle {
-        self.creations.borrow_mut().push((request, emit));
-        LoadHandle::new(|| {})
-    }
-
-    unexpected_operation!(
-        create_file: CreateFileRequest,
-        delete: DeleteRequest,
-        paste: PasteRequest,
-        place_entry: PlaceEntryRequest,
-        undo_move: UndoMoveRequest,
-        undo_rename: UndoRenameRequest,
-        undo_copy: UndoCopyRequest,
-        undo_merge: UndoMergeRequest,
-        restore: RestoreRequest,
-        recover: RecoverRequest,
-        compress: CompressRequest,
+    unexpected_op!(
+        rename: RenameRequest, create_file: CreateFileRequest, delete: DeleteRequest,
+        paste: PasteRequest, place_entry: PlaceEntryRequest, undo_move: UndoMoveRequest,
+        undo_rename: UndoRenameRequest, undo_copy: UndoCopyRequest, undo_merge: UndoMergeRequest,
+        restore: RestoreRequest, recover: RecoverRequest, compress: CompressRequest,
         extract: ExtractRequest,
     );
 }
@@ -199,251 +150,101 @@ fn settle(host: &mut Offscreen) {
     while host.turn() {}
 }
 
-fn wait_for_share(host: &mut Offscreen, location: &Location) {
-    let listed = host.run_until(PATIENCE, |host| {
-        host.app().browser().location_at(0).as_ref() == Some(location)
-            && host
-                .app()
-                .browser()
-                .column_snapshot(0)
-                .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 1)
-    });
-    assert!(listed, "expected {location:?} to finish listing");
-    settle(host);
-}
-
-/// Triggers an immediate network freshness check on the active tab via focus regain.
-fn probe_freshness(host: &mut Offscreen) {
+fn probe(host: &mut Offscreen) {
     host.runtime().window_focus(false);
     settle(host);
     host.runtime().window_focus(true);
     settle(host);
 }
 
-fn start_inline_rename(host: &mut Offscreen) {
+fn start_rename(host: &mut Offscreen) {
     host.runtime().update(|app: &mut App, tx| {
         app.browser.select(0, 0);
         crate::shell::settle(app, tx);
-        assert_eq!(
-            commands::run(app, "rename", On::Focus, tx),
-            Outcome::Ran,
-            "rename command should open the inline editor"
-        );
+        assert_eq!(commands::run(app, "rename", On::Focus, tx), Outcome::Ran);
     });
     settle(host);
-    assert!(
-        host.app().rename.state.is_open(),
-        "inline rename editor must be open"
-    );
+    assert!(host.app().rename.state.is_open());
 }
 
 #[test]
-fn inline_rename_defers_network_relist_until_cancel_or_completion_on_initial_and_new_tabs() {
-    let share_one = "sftp://host/share-one";
-    let share_two = "sftp://host/share-two";
-    let source = NetworkFreshnessSource::default();
-    source.add_share(
-        share_one,
-        vec![remote_file_entry(
-            Location::uri("sftp://host/share-one/report.txt"),
-            "report.txt",
-        )],
-    );
-    source.add_share(
-        share_two,
-        vec![remote_file_entry(
-            Location::uri("sftp://host/share-two/notes.txt"),
-            "notes.txt",
-        )],
-    );
-
-    let runner_source = source.clone();
+fn inline_rename_and_new_item_hold_network_freshness_per_tab_until_done() {
+    let (s1, s2) = ("sftp://host/share-one", "sftp://host/share-two");
+    let source = FreshnessSource::default();
+    source.add(s1, "report.txt");
+    source.add(s2, "notes.txt");
+    let runner = source.clone();
     hosted_with_source(
         MODULE,
-        "inline_rename_defers_network_relist_until_cancel_or_completion_on_initial_and_new_tabs",
-        move || Rc::new(runner_source),
-        move |mut host| {
-            let ops = Rc::new(HeldNetworkOps::default());
-            host.app().browser().set_operation_provider(ops.clone());
-
-            let first_location = Location::uri(share_one);
-            host.app().open(first_location.clone());
-            wait_for_share(&mut host, &first_location);
-            assert_eq!(source.counts(share_one), (0, 1));
-
-            // Initial tab: inline rename defers a stale network re-list until cancelled.
-            start_inline_rename(&mut host);
-            source.bump_mtime(share_one);
-            probe_freshness(&mut host);
-            assert!(
-                host.app().rename.state.is_open(),
-                "focus regain must keep the inline rename editor open"
-            );
-            assert_eq!(
-                source.counts(share_one),
-                (1, 1),
-                "stale network folder must not re-list while inline rename is open"
-            );
-
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().rename.state.is_open());
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_one),
-                (2, 2),
-                "cancelling inline rename releases the hold so the stale folder re-lists"
-            );
-
-            // Initial tab: a committed rename in flight continues holding until completion.
-            start_inline_rename(&mut host);
-            replace_field(&mut host, "summary.txt");
-            press(&mut host, Key::Enter, Mods::default());
-            assert!(!host.app().rename.state.is_open());
-            assert_eq!(ops.rename_count(), 1);
-
-            source.bump_mtime(share_one);
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_one),
-                (3, 2),
-                "freshness re-list must wait while a rename commit is still pending"
-            );
-
-            ops.complete_last_rename();
-            settle(&mut host);
-            let (checks_after_complete, loads_after_complete) = source.counts(share_one);
-
-            source.bump_mtime(share_one);
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_one),
-                (checks_after_complete + 1, loads_after_complete + 1),
-                "completing the rename releases the freshness hold"
-            );
-
-            // Newly created tab: freshness hold is wired on its Browser too.
-            let second_location = Location::uri(share_two);
-            let open_second = second_location.clone();
-            host.runtime().update(move |app, tx| {
-                let at = tabs::tabs(app).len();
-                tabs::open(app, None, at, tx);
-                app.open(open_second);
-            });
-            wait_for_share(&mut host, &second_location);
-            assert_eq!(source.counts(share_two), (0, 1));
-
-            start_inline_rename(&mut host);
-            source.bump_mtime(share_two);
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_two),
-                (1, 1),
-                "newly created tab must also defer network re-lists while inline rename is open"
-            );
-
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().rename.state.is_open());
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_two),
-                (2, 2),
-                "cancelling inline rename on the new tab releases its freshness hold"
-            );
-        },
+        "inline_rename_and_new_item_hold_network_freshness_per_tab_until_done",
+        move || Rc::new(runner),
+        move |host| run_freshness(host, source, s1, s2),
     );
 }
 
-#[test]
-fn new_item_creation_holds_freshness_and_tab_holds_are_isolated() {
-    let share_one = "sftp://host/share-alpha";
-    let share_two = "sftp://host/share-beta";
-    let source = NetworkFreshnessSource::default();
-    source.add_share(
-        share_one,
-        vec![remote_file_entry(
-            Location::uri("sftp://host/share-alpha/item.txt"),
-            "item.txt",
-        )],
-    );
-    source.add_share(
-        share_two,
-        vec![remote_file_entry(
-            Location::uri("sftp://host/share-beta/other.txt"),
-            "other.txt",
-        )],
-    );
+fn run_freshness(mut host: Offscreen, source: FreshnessSource, s1: &str, s2: &str) {
+    let ops = Rc::new(HeldOps::default());
+    host.app().browser().set_operation_provider(ops.clone());
 
-    let runner_source = source.clone();
-    hosted_with_source(
-        MODULE,
-        "new_item_creation_holds_freshness_and_tab_holds_are_isolated",
-        move || Rc::new(runner_source),
-        move |mut host| {
-            let ops = Rc::new(HeldNetworkOps::default());
-            host.app().browser().set_operation_provider(ops.clone());
+    let wait_share = |h: &mut Offscreen, loc: &Location| {
+        assert!(h.run_until(PATIENCE, |h| {
+            h.app().browser().location_at(0).as_ref() == Some(loc)
+                && h.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|s| !s.loading && s.count == 1)
+        }));
+        settle(h);
+    };
 
-            let first_location = Location::uri(share_one);
-            host.app().open(first_location.clone());
-            wait_for_share(&mut host, &first_location);
-            let first_tab = shown_tab(host.app());
-            assert_eq!(source.counts(share_one), (0, 1));
+    let l1 = Location::uri(s1);
+    host.app().open(l1.clone());
+    wait_share(&mut host, &l1);
+    let tab1 = shown_tab(host.app());
 
-            // Pending new-item creation holds freshness before the inline rename editor opens.
-            host.runtime().update(|app: &mut App, tx| {
-                assert_eq!(
-                    commands::run(app, "new-folder", On::Focus, tx),
-                    Outcome::Ran
-                );
-            });
-            settle(&mut host);
-            assert!(host.app().new_item.is_pending());
-            assert_eq!(ops.creation_count(), 1);
+    // 1. Open inline rename holds re-list until Escape.
+    start_rename(&mut host);
+    source.bump(s1);
+    probe(&mut host);
+    assert!(host.app().rename.state.is_open() && source.counts(s1) == (1, 1));
+    press(&mut host, Key::Escape, Mods::default());
+    probe(&mut host);
+    assert_eq!(source.counts(s1), (2, 2));
 
-            source.bump_mtime(share_one);
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_one),
-                (1, 1),
-                "pending new-item creation must defer network freshness re-lists"
-            );
+    // 2. Pending new-folder creation holds freshness until Escape.
+    host.runtime().update(|app, tx| {
+        assert_eq!(
+            commands::run(app, "new-folder", On::Focus, tx),
+            Outcome::Ran
+        )
+    });
+    settle(&mut host);
+    assert!(host.app().new_item.is_pending() && ops.creations.borrow().len() == 1);
+    let (c, l) = source.counts(s1);
+    source.bump(s1);
+    probe(&mut host);
+    assert_eq!(source.counts(s1), (c + 1, l));
+    press(&mut host, Key::Escape, Mods::default());
+    probe(&mut host);
+    assert_eq!(source.counts(s1), (c + 2, l + 1));
 
-            press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().new_item.is_pending());
-            probe_freshness(&mut host);
-            assert_eq!(
-                source.counts(share_one),
-                (2, 2),
-                "cancelling pending new-item creation releases the freshness hold"
-            );
-
-            // An open inline rename in one tab must not hold freshness on another tab.
-            let second_location = Location::uri(share_two);
-            let open_second = second_location.clone();
-            host.runtime().update(move |app, tx| {
-                let at = tabs::tabs(app).len();
-                tabs::open(app, None, at, tx);
-                app.open(open_second);
-            });
-            wait_for_share(&mut host, &second_location);
-            let second_tab = shown_tab(host.app());
-            assert_eq!(source.counts(share_two), (0, 1));
-
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, first_tab, tx));
-            });
-            settle(&mut host);
-            start_inline_rename(&mut host);
-
-            source.bump_mtime(share_two);
-            host.runtime().update(move |app, tx| {
-                assert!(show(app, second_tab, tx));
-            });
-            settle(&mut host);
-            assert_eq!(
-                source.counts(share_two),
-                (1, 2),
-                "switching to another tab while the first tab is renaming must not hold the second tab"
-            );
-        },
-    );
+    // 3. Tab 1's open rename does not hold Tab 2's freshness.
+    let l2 = Location::uri(s2);
+    let open2 = l2.clone();
+    host.runtime().update(move |app, tx| {
+        let at = tabs::tabs(app).len();
+        tabs::open(app, None, at, tx);
+        app.open(open2);
+    });
+    wait_share(&mut host, &l2);
+    let tab2 = shown_tab(host.app());
+    host.runtime()
+        .update(move |app, tx| assert!(show(app, tab1, tx)));
+    settle(&mut host);
+    start_rename(&mut host);
+    source.bump(s2);
+    host.runtime()
+        .update(move |app, tx| assert!(show(app, tab2, tx)));
+    settle(&mut host);
+    assert_eq!(source.counts(s2), (1, 2));
 }

@@ -3,15 +3,12 @@
 use std::path::PathBuf;
 
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
-use strata_kit::{
-    icons::{catppuccin, lucide},
-    look::Look,
-    theme::Library,
-};
+use strata_kit::{icons::catppuccin, theme::Library};
 
 use super::*;
+use crate::entry_icon;
 
-fn file_entry(name: &str, kind: EntryKind, listable: MetadataValue<bool>) -> FileEntry {
+fn entry(name: &str, kind: EntryKind, listable: MetadataValue<bool>) -> FileEntry {
     FileEntry {
         location: Location::local(PathBuf::from("/tmp").join(name)),
         thumbnail_path: None,
@@ -32,53 +29,43 @@ fn file_entry(name: &str, kind: EntryKind, listable: MetadataValue<bool>) -> Fil
     }
 }
 
-fn dark_look(brand_icons: bool) -> Look {
+#[test]
+fn entry_icon_selection_resolves_file_types_and_folder_states() {
     let library = Library::new(Vec::new());
     let theme = library.resolve(Some("catppuccin-mocha"));
     let mut look = theme.look();
-    look.icons = if brand_icons {
-        catppuccin::for_background(theme.dark_background())
-    } else {
-        lucide::SET
-    };
-    look
-}
+    look.icons = catppuccin::for_background(theme.dark_background());
 
-#[test]
-fn entry_icon_selection_resolves_file_types_and_folder_states() {
-    let look = dark_look(true);
-
-    let nix = file_entry("flake.nix", EntryKind::File, MetadataValue::Unknown);
-    let spec = PreviewSpec::from_entries(&look, &[nix]);
-    assert!(
-        std::ptr::eq(
-            spec.icon,
-            look.icon_named(crate::entry_icon::catppuccin::NIX)
-                .expect("nix icon")
+    for (name, kind, listable, expected) in [
+        (
+            "flake.nix",
+            EntryKind::File,
+            MetadataValue::Unknown,
+            entry_icon::catppuccin::NIX,
         ),
-        "drag preview for .nix file must resolve the NixOS Catppuccin icon"
-    );
-
-    let folder = file_entry("projects", EntryKind::Directory, MetadataValue::Known(true));
-    let spec = PreviewSpec::from_entries(&look, &[folder]);
-    assert!(std::ptr::eq(
-        spec.icon,
-        look.icon_named(crate::entry_icon::FOLDER)
-            .expect("folder icon")
-    ));
-
-    let locked = file_entry("secret", EntryKind::Directory, MetadataValue::Known(false));
-    let spec = PreviewSpec::from_entries(&look, &[locked]);
-    assert!(std::ptr::eq(
-        spec.icon,
-        look.icon_named(crate::entry_icon::FOLDER_LOCK)
-            .expect("locked folder icon")
-    ));
-
-    let broken = file_entry("dangling", EntryKind::SymbolicLink, MetadataValue::Unknown);
-    let spec = PreviewSpec::from_entries(&look, &[broken]);
-    assert!(std::ptr::eq(
-        spec.icon,
-        look.icon_named(crate::entry_icon::X).expect("broken icon")
-    ));
+        (
+            "projects",
+            EntryKind::Directory,
+            MetadataValue::Known(true),
+            entry_icon::FOLDER,
+        ),
+        (
+            "secret",
+            EntryKind::Directory,
+            MetadataValue::Known(false),
+            entry_icon::FOLDER_LOCK,
+        ),
+        (
+            "dangling",
+            EntryKind::SymbolicLink,
+            MetadataValue::Unknown,
+            entry_icon::X,
+        ),
+    ] {
+        let spec = PreviewSpec::from_entries(&look, &[entry(name, kind, listable)]);
+        assert!(
+            std::ptr::eq(spec.icon, look.icon_named(expected).expect(expected)),
+            "{name} -> {expected}"
+        );
+    }
 }

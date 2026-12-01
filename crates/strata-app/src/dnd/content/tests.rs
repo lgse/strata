@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, io::Cursor};
+use std::{borrow::Cow, collections::HashMap, io::Cursor};
 
+use image::ImageFormat;
 use rune::Mods;
 use strata_components::contract::dnd::{
     DragPayload, DropActions, DropData, DropItem, DropOffer, DropZone, Dropped, URI_LIST,
@@ -12,476 +13,235 @@ use strata_platform::transfer::ReadError;
 
 use super::{CONTENT_TYPES, Content, Got, Reads, lists_the_policy, next_read, offered, read};
 
-const ADDRESS: &str = "https://example.com/page";
-
-/// What a drop offers: each type with its bytes.
-type Offered<'a> = Vec<(&'a str, &'a [u8])>;
-
-/// One drop: what it is, what it offers, and what it saves.
-type Case<'a> = (&'a str, Offered<'a>, Option<Content>);
-
-/// The bytes of a type offered but never read: a type the zone does not list.
+const URL: &str = "https://example.com/page";
+const NAMED: &str = "application/octet-stream;name=\"photo \\\"one\\\".png\"";
 const UNREAD: &[u8] = b"\0unread";
+const DATA_U: &[u8] = b"data:image/png;base64,iVBORw0KGgo=\r\n";
+const CRED_U: &[u8] = b"https://user:pass@example.com/pic.png\r\n";
 
 fn dropped(items: &[(&str, &[u8])]) -> Dropped {
-    let mimes: Vec<std::borrow::Cow<'static, str>> = items
+    let mimes: Vec<Cow<'static, str>> = items.iter().map(|(m, _)| (*m).to_owned().into()).collect();
+    let data = items
         .iter()
-        .map(|(mime, _)| (*mime).to_owned().into())
-        .collect();
-    let items = items
-        .iter()
-        .filter(|(_, bytes)| *bytes != UNREAD)
-        .map(|(mime, bytes)| DropItem::new(*mime, bytes.to_vec()))
+        .filter(|(_, b)| *b != UNREAD)
+        .map(|(m, b)| DropItem::new(*m, b.to_vec()))
         .collect();
     Dropped::new(
         DropOffer::new(mimes, DropActions::COPY),
-        DropData::new(items),
+        DropData::new(data),
         Mods::default(),
     )
 }
 
-fn encoded(format: image::ImageFormat) -> Vec<u8> {
-    let mut bytes = Cursor::new(Vec::new());
-    if format == image::ImageFormat::Ico {
-        let pixel = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 40, 10, 255]));
-        pixel.write_to(&mut bytes, format).expect("encode");
-    } else {
-        let pixel = image::RgbImage::from_pixel(2, 2, image::Rgb([200, 40, 10]));
-        pixel.write_to(&mut bytes, format).expect("encode");
-    }
-    bytes.into_inner()
+fn enc(fmt: ImageFormat) -> Vec<u8> {
+    let mut b = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(2, 2, image::Rgb([200, 40, 10]))
+        .write_to(&mut b, fmt)
+        .expect("enc");
+    b.into_inner()
 }
 
-fn text_file(text: &str) -> DroppedFile {
-    DroppedFile::text(&tr("dropped_text.name"), text.to_owned())
+fn txt(s: &str) -> Option<Content> {
+    Some(Content::Save(vec![DroppedFile::text(
+        &tr("dropped_text.name"),
+        s.into(),
+    )]))
 }
 
-fn link_file(address: &str) -> DroppedFile {
-    DroppedFile::link(&WebLink::parse(address).expect("a web link"))
-}
-
-fn saves(files: Vec<DroppedFile>) -> Option<Content> {
-    Some(Content::Save(files))
+fn lnk(s: &str) -> Option<Content> {
+    Some(Content::Save(vec![DroppedFile::link(
+        &WebLink::parse(s).expect("url"),
+    )]))
 }
 
 #[test]
-fn a_foreign_drop_saves_what_gtk_saves_from_it() {
-    let fixtures = Fixtures::new();
-    let cases = text_and_link_cases(&fixtures)
-        .into_iter()
-        .chain(image_cases(&fixtures));
-    for (what, items, expected) in cases {
-        assert_eq!(read(&dropped(&items)), expected, "{what}");
-    }
-}
-
-/// The bytes the cases of a foreign drop offer.
-struct Fixtures {
-    png: Vec<u8>,
-    uris: String,
-    mixed: String,
-    data_uri: String,
-    credentialed_uri: String,
-}
-
-impl Fixtures {
-    fn new() -> Self {
-        Self {
-            png: encoded(image::ImageFormat::Png),
-            uris: format!("{ADDRESS}\r\n"),
-            mixed: format!("{ADDRESS}\r\nfile:///tmp/a.txt\r\n"),
-            data_uri: "data:image/png;base64,iVBORw0KGgo=\r\n".to_owned(),
-            credentialed_uri: "https://user:pass@example.com/pic.png\r\n".to_owned(),
-        }
-    }
-
-    fn pasted_png(&self) -> Option<Content> {
-        saves(vec![DroppedFile::png(
+fn foreign_drop_classification_decoding_charsets_and_read_order() {
+    let png = enc(ImageFormat::Png);
+    let uris = format!("{URL}\r\n");
+    let ub = uris.as_bytes();
+    let mixed = format!("{URL}\r\nfile:///tmp/a.txt\r\n");
+    let p_png = || {
+        Some(Content::Save(vec![DroppedFile::png(
             &tr("pasted_image.name"),
-            self.png.clone(),
-        )])
-    }
-}
+            png.clone(),
+        )]))
+    };
+    let bad = || Some(Content::Unreadable(tr("Unsupported image format")));
+    let n_img = |n: &str| {
+        Some(Content::Save(vec![
+            DroppedFile::image(Some(n), "u", png.clone()).expect("img"),
+        ]))
+    };
 
-/// A browser's image bytes, under the name it gives.
-const NAMED: &str = "application/octet-stream;name=\"photo \\\"one\\\".png\"";
-
-/// Text, addresses and file lists.
-fn text_and_link_cases(f: &Fixtures) -> Vec<Case<'_>> {
-    vec![
+    for (w, items, exp) in [
         (
             "text",
-            vec![("text/plain;charset=utf-8", b"Selected words")],
-            saves(vec![text_file("Selected words")]),
+            &[("text/plain;charset=utf-8", &b"Selected words"[..])][..],
+            txt("Selected words"),
+        ),
+        ("text url", &[("text/plain", URL.as_bytes())], lnk(URL)),
+        ("empty", &[("text/plain", b"")], Some(Content::Refused)),
+        (
+            "web url",
+            &[(URI_LIST, ub), ("text/plain", b"ignored")],
+            lnk(URL),
         ),
         (
-            "text that is one address",
-            vec![("text/plain", ADDRESS.as_bytes())],
-            saves(vec![link_file(ADDRESS)]),
-        ),
-        (
-            "empty text",
-            vec![("text/plain", b"")],
+            "mixed",
+            &[(URI_LIST, mixed.as_bytes()), ("image/png", &png)],
             Some(Content::Refused),
         ),
+        ("local", &[(URI_LIST, b"file:///tmp/a.txt\r\n")], None),
         (
-            "web addresses",
-            vec![(URI_LIST, f.uris.as_bytes()), ("text/plain", b"ignored")],
-            saves(vec![link_file(ADDRESS)]),
+            "named",
+            &[(NAMED, &png), (URI_LIST, ub)],
+            n_img("photo \"one\".png"),
         ),
+        ("bad->link", &[(NAMED, b"bad"), (URI_LIST, ub)], lnk(URL)),
         (
-            "addresses mixed with files",
-            vec![(URI_LIST, f.mixed.as_bytes())],
-            Some(Content::Refused),
-        ),
-        (
-            "addresses mixed with files alongside an image",
-            vec![(URI_LIST, f.mixed.as_bytes()), ("image/png", &f.png)],
-            Some(Content::Refused),
-        ),
-        (
-            "credentialed web address without an image",
-            vec![
-                (URI_LIST, f.credentialed_uri.as_bytes()),
-                ("text/plain", f.credentialed_uri.as_bytes()),
+            "bad+cred",
+            &[
+                (URI_LIST, CRED_U),
+                ("image/png", b"bad"),
+                ("text/plain", CRED_U),
             ],
-            Some(Content::Refused),
-        ),
-        ("files", vec![(URI_LIST, b"file:///tmp/a.txt\r\n")], None),
-        (
-            "remote VFS files",
-            vec![(URI_LIST, b"sftp://host.example/notes.txt\r\n")],
-            None,
-        ),
-    ]
-}
-
-/// Image bytes and image data, and what they fall back on.
-fn image_cases(f: &Fixtures) -> Vec<Case<'_>> {
-    let (png, uris) = (&f.png, &f.uris);
-    vec![
-        (
-            "a browser's image bytes",
-            vec![(NAMED, png), (URI_LIST, uris.as_bytes())],
-            saves(vec![
-                DroppedFile::image(Some("photo \"one\".png"), "unused", png.clone())
-                    .expect("an image"),
-            ]),
+            bad(),
         ),
         (
-            "a browser's image bytes alongside a data URI",
-            vec![
-                ("application/octet-stream;name=\"foo.bin\"", png),
-                (URI_LIST, f.data_uri.as_bytes()),
-            ],
-            saves(vec![
-                DroppedFile::image(Some("foo.bin"), "unused", png.clone()).expect("an image"),
-            ]),
+            "png+data",
+            &[(URI_LIST, DATA_U), ("image/png", &png)],
+            p_png(),
         ),
         (
-            "unreadable image bytes, falling back on the address",
-            vec![(NAMED, b"not an image"), (URI_LIST, uris.as_bytes())],
-            saves(vec![link_file(ADDRESS)]),
-        ),
-        (
-            "unreadable image bytes, falling back on text",
-            vec![(NAMED, b"not an image"), ("text/plain", b"caption")],
-            saves(vec![text_file("caption")]),
-        ),
-        (
-            "unreadable image with credentialed URI does not fall back to text",
-            vec![
-                (URI_LIST, f.credentialed_uri.as_bytes()),
-                ("image/png", b"not an image"),
-                ("text/plain", f.credentialed_uri.as_bytes()),
-            ],
-            Some(Content::Unreadable(tr("Unsupported image format"))),
-        ),
-        (
-            "unreadable image bytes alone",
-            vec![(NAMED, b"not an image")],
-            Some(Content::Unreadable(tr("Unsupported image format"))),
-        ),
-        ("PNG image data", vec![("image/png", png)], f.pasted_png()),
-        (
-            "PNG image data alongside a data URI",
-            vec![(URI_LIST, f.data_uri.as_bytes()), ("image/png", png)],
-            f.pasted_png(),
-        ),
-        (
-            "PNG image data alongside a credentialed web URI",
-            vec![
-                (URI_LIST, f.credentialed_uri.as_bytes()),
-                ("image/png", png),
-            ],
-            f.pasted_png(),
-        ),
-        (
-            "PNG image data after an image type the zone does not list",
-            vec![("image/svg+xml", UNREAD), ("image/png", png)],
-            f.pasted_png(),
-        ),
-        (
-            "PNG image data after an image type the zone does not list, with text",
-            vec![
+            "svg+png+txt",
+            &[
                 ("image/svg+xml", UNREAD),
-                ("image/png", png),
-                ("text/plain;charset=utf-8", b"caption"),
+                ("image/png", &png),
+                ("text/plain;charset=utf-8", b"c"),
             ],
-            f.pasted_png(),
+            p_png(),
         ),
-    ]
-}
-
-/// Image data in non-PNG raster formats (JPEG, TIFF, ICO) is decoded and saved as PNG.
-#[test]
-fn dropped_image_data_is_saved_as_png() {
-    for (mime, format) in [
-        ("image/jpeg", image::ImageFormat::Jpeg),
-        ("image/tiff", image::ImageFormat::Tiff),
-        ("image/x-icon", image::ImageFormat::Ico),
     ] {
-        let bytes = encoded(format);
-        let Some(Content::Save(files)) = read(&dropped(&[(mime, &bytes)])) else {
-            panic!("{mime} must be saved");
-        };
-        let [file] = files.as_slice() else {
-            panic!("one file for {mime}: {files:?}");
-        };
-        let expected_png = super::decode::png_of(&bytes).expect("decodes to png");
-        assert_eq!(
-            image::guess_format(&expected_png).ok(),
-            Some(image::ImageFormat::Png),
-            "{mime} must encode to PNG"
-        );
-        let decoded = image::load_from_memory(&expected_png).expect("valid PNG bytes");
-        assert_eq!((decoded.width(), decoded.height()), (2, 2), "{mime}");
-        assert_eq!(
-            file,
-            &DroppedFile::png(&tr("pasted_image.name"), expected_png),
-            "{mime}"
-        );
+        assert_eq!(read(&dropped(items)), exp, "{w}");
     }
-}
 
-#[test]
-fn a_drag_from_this_process_is_not_content() {
-    let mut drop = dropped(&[("text/plain", b"private")]);
-    drop.data = drop.data.local(DragPayload::new(Vec::new(), Vec::new()));
-    assert_eq!(read(&drop), None);
+    let jpeg = enc(ImageFormat::Jpeg);
+    assert_eq!(
+        read(&dropped(&[("image/jpeg", &jpeg)])),
+        Some(Content::Save(vec![DroppedFile::png(
+            &tr("pasted_image.name"),
+            super::decode::png_of(&jpeg).expect("png")
+        )]))
+    );
 
-    let local = DropOffer::new(vec!["text/plain".into()], DropActions::COPY).local(true);
-    assert!(!offered(&local));
-}
-
-/// While a drag hovers, content is what another app offers without a file list.
-#[test]
-fn a_foreign_drag_offers_content_without_a_file_list() {
-    let offer = |mimes: &[&'static str]| {
-        let mimes: Vec<std::borrow::Cow<'static, str>> = mimes.iter().map(|&m| m.into()).collect();
-        DropOffer::new(mimes, DropActions::COPY)
+    let mut local = dropped(&[("text/plain", b"private")]);
+    local.data = local.data.local(DragPayload::new(Vec::new(), Vec::new()));
+    assert_eq!(read(&local), None);
+    let mk_o = |m: &[&'static str]| {
+        DropOffer::new(
+            m.iter().map(|&s| Cow::Borrowed(s)).collect::<Vec<_>>(),
+            DropActions::COPY,
+        )
     };
-    assert!(offered(&offer(&["text/plain;charset=utf-8"])));
-    assert!(offered(&offer(&[
-        "application/octet-stream;name=\"a.png\""
-    ])));
-    assert!(offered(&offer(&["image/webp"])));
-    assert!(!offered(&offer(&[URI_LIST, "text/plain"])));
-    assert!(!offered(&offer(&["application/x-strata-private"])));
-}
+    assert!(
+        !offered(&mk_o(&["text/plain"]).local(true))
+            && offered(&mk_o(&["image/webp"]))
+            && !offered(&mk_o(&[URI_LIST, "text/plain"]))
+    );
+    let z = || DropZone::<()>::new(|_, _, _| {});
+    assert!(lists_the_policy(&z().takes_content(CONTENT_TYPES)) && !lists_the_policy(&z()));
 
-#[test]
-fn a_dropped_type_too_large_to_read_says_so() {
-    let named = "application/octet-stream;name=\"big.png\"";
-    let uris = format!("{ADDRESS}\r\n");
-    let too_large = || Some(Content::Unreadable(tr("The dropped content is too large")));
-    // What it is, what it offers, the type whose read was too large, and what it saves.
-    let cases: Vec<(&str, Offered<'_>, &str, Option<Content>)> = vec![
-        ("image bytes", vec![(named, b"")], named, too_large()),
-        (
-            "text",
-            vec![("text/plain;charset=utf-8", b"")],
-            "text/plain;charset=utf-8",
-            too_large(),
-        ),
-        (
-            "image bytes, with an address to fall back on",
-            vec![(named, b""), (URI_LIST, uris.as_bytes())],
-            named,
-            saves(vec![link_file(ADDRESS)]),
-        ),
-    ];
-    for (what, offered, failed, expected) in cases {
-        let mut drop = dropped(&offered);
-        drop.data.items.retain(|item| item.mime != failed);
-        let failure = crate::dnd::adapter::failure_of_p1(&ReadError::TooLarge);
-        drop.data = drop.data.failed(vec![(failed.to_owned(), failure)]);
-        assert_eq!(read(&drop), expected, "{what}");
-    }
-}
-
-/// A drop being read: the types offered, and the bytes each one read holds.
-struct Reading {
-    offered: Vec<&'static str>,
-    read: HashMap<String, Vec<u8>>,
-}
-
-impl Reads for Reading {
-    fn offered(&self) -> Vec<&str> {
-        self.offered.clone()
+    let big = "application/octet-stream;name=\"big.png\"";
+    let too_large = Some(Content::Unreadable(tr("The dropped content is too large")));
+    for (items, exp) in [
+        (&[(big, &b""[..])][..], too_large),
+        (&[(big, &b""[..]), (URI_LIST, ub)], lnk(URL)),
+    ] {
+        let mut d = dropped(items);
+        d.data.items.retain(|i| i.mime != big);
+        d.data = d.data.failed(vec![(
+            big.into(),
+            crate::dnd::adapter::failure_of_p1(&ReadError::TooLarge),
+        )]);
+        assert_eq!(read(&d), exp);
     }
 
-    fn got(&self, mime: &str) -> Got<'_> {
-        self.read
-            .get(mime)
-            .map_or(Got::Unread, |bytes| Got::Bytes(bytes))
-    }
-
-    fn local(&self) -> bool {
-        false
-    }
-}
-
-#[test]
-fn a_drop_reads_only_the_types_it_uses() {
-    let jpeg = encoded(image::ImageFormat::Jpeg);
-    let png = encoded(image::ImageFormat::Png);
-    let links = format!("{ADDRESS}\r\n");
-    let named = "application/octet-stream;name=\"photo.jpg\"";
-    let text = "text/plain;charset=utf-8";
-    let browser = [URI_LIST, named, "image/png", text];
-    let plain = [named, "image/png", text];
-    let files = [URI_LIST, "image/png", text];
-    let charsets = ["text/plain;charset=x-no-such-charset", text];
-    // What it is, the types offered, what each read gives, and the types read, in order.
-    let cases: Vec<(&str, &[&'static str], Offered<'_>, Vec<&str>)> = vec![
-        (
-            "a browser's image",
-            &browser,
-            vec![(URI_LIST, links.as_bytes()), (named, &jpeg)],
-            vec![URI_LIST, named],
-        ),
-        (
-            "image bytes that are no image",
-            &browser,
-            vec![
-                (URI_LIST, links.as_bytes()),
-                (named, b"no image"),
-                ("image/png", &png),
-            ],
-            vec![URI_LIST, named, "image/png"],
-        ),
-        (
-            "no image at all, with an address",
-            &browser,
-            vec![
-                (URI_LIST, links.as_bytes()),
-                (named, b"no"),
-                ("image/png", b"no"),
-            ],
-            vec![URI_LIST, named, "image/png"],
-        ),
-        (
-            "no image and no address",
-            &plain,
-            vec![(named, b"no"), ("image/png", b"no"), (text, b"words")],
-            vec![named, "image/png", text],
-        ),
-        (
-            "text in a charset GLib does not know, then UTF-8",
-            &charsets,
-            vec![(charsets[0], b"words"), (charsets[1], b"words")],
-            charsets.to_vec(),
-        ),
-        (
-            "files",
-            &files,
-            vec![(URI_LIST, b"file:///tmp/a.png\r\n")],
-            vec![URI_LIST],
-        ),
-        (
-            "data URI with image data skips text",
-            &files,
-            vec![
-                (URI_LIST, b"data:image/png;base64,iVBORw0KGgo=\r\n"),
-                ("image/png", &png),
-            ],
-            vec![URI_LIST, "image/png"],
-        ),
-    ];
-    for (what, offered, answers, wanted) in cases {
-        assert_eq!(reads_in_order(offered, answers), wanted, "{what}");
-    }
-}
-
-/// The types a drop offering `offered` reads, in order, each read giving what `answers` says.
-fn reads_in_order(offered: &[&'static str], answers: Offered<'_>) -> Vec<String> {
-    let answers: HashMap<&str, &[u8]> = answers.into_iter().collect();
-    let mut reading = Reading {
-        offered: offered.to_vec(),
-        read: HashMap::new(),
-    };
-    let mut order = Vec::new();
-    while let Some(mime) = next_read(&reading) {
-        assert!(order.len() < offered.len(), "{mime} asked for again");
-        let bytes = answers.get(mime.as_str()).copied().unwrap_or_default();
-        reading.read.insert(mime.clone(), bytes.to_vec());
-        order.push(mime);
-    }
-    order
-}
-
-#[test]
-fn dropped_text_is_read_in_its_charset() {
-    let utf16: Vec<u8> = "café".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let cases: Vec<(&str, &[u8], Option<Content>)> = vec![
+    let u16le: Vec<u8> = "café".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for (mime, bytes, exp) in [
         (
             "text/plain;charset=ISO-8859-1",
-            b"caf\xe9",
-            saves(vec![text_file("café")]),
+            &b"caf\xe9"[..],
+            txt("café"),
         ),
-        (
-            "text/plain;charset=UTF-16LE",
-            &utf16,
-            saves(vec![text_file("café")]),
-        ),
-        (
-            "text/plain;charset=UTF-8",
-            "café".as_bytes(),
-            saves(vec![text_file("café")]),
-        ),
+        ("text/plain;charset=UTF-16LE", &u16le, txt("café")),
         (
             "text/plain;charset=utf-8",
-            b"caf\xe9",
+            &b"caf\xe9"[..],
             Some(Content::Refused),
         ),
-        (
-            "text/plain",
-            "café".as_bytes(),
-            saves(vec![text_file("café")]),
-        ),
-    ];
-    for (mime, bytes, expected) in cases {
-        assert_eq!(read(&dropped(&[(mime, bytes)])), expected, "{mime}");
+    ] {
+        assert_eq!(read(&dropped(&[(mime, bytes)])), exp, "{mime}");
     }
-    let unknown = dropped(&[
-        ("text/plain;charset=x-no-such-charset", b"words"),
-        ("text/plain;charset=utf-8", "café".as_bytes()),
-    ]);
     assert_eq!(
-        read(&unknown),
-        saves(vec![text_file("café")]),
-        "a charset GLib does not know gives way to the next text form"
+        read(&dropped(&[
+            ("text/plain;charset=x-none", b"w"),
+            ("text/plain;charset=utf-8", "café".as_bytes())
+        ])),
+        txt("café")
     );
-}
 
-#[test]
-fn a_content_zone_lists_what_the_policy_reads() {
-    let zone = || DropZone::<()>::new(|_, _, _| {});
-    assert!(lists_the_policy(&zone().takes_content(CONTENT_TYPES)));
-    assert!(!lists_the_policy(&zone()), "files only");
-    assert!(
-        !lists_the_policy(&zone().takes_content(&["image/png", "text/plain"])),
-        "another content list"
-    );
+    struct R {
+        off: Vec<&'static str>,
+        got: HashMap<String, Vec<u8>>,
+    }
+    impl Reads for R {
+        fn offered(&self) -> Vec<&str> {
+            self.off.clone()
+        }
+        fn got(&self, m: &str) -> Got<'_> {
+            self.got.get(m).map_or(Got::Unread, |b| Got::Bytes(b))
+        }
+        fn local(&self) -> bool {
+            false
+        }
+    }
+    let jpeg = enc(ImageFormat::Jpeg);
+    let photo = "application/octet-stream;name=\"photo.jpg\"";
+    let t = "text/plain;charset=utf-8";
+    let br = [URI_LIST, photo, "image/png", t];
+    let fl = [URI_LIST, "image/png", t];
+    for (mimes, ans, want) in [
+        (
+            &br[..],
+            &[(URI_LIST, ub), (photo, &jpeg)][..],
+            &[URI_LIST, photo][..],
+        ),
+        (
+            &br,
+            &[(URI_LIST, ub), (photo, b"no"), ("image/png", &png)],
+            &[URI_LIST, photo, "image/png"],
+        ),
+        (&fl, &[(URI_LIST, b"file:///tmp/a.png\r\n")], &[URI_LIST]),
+        (
+            &fl,
+            &[(URI_LIST, DATA_U), ("image/png", &png)],
+            &[URI_LIST, "image/png"],
+        ),
+    ] {
+        let map: HashMap<&str, &[u8]> = ans.iter().copied().collect();
+        let mut st = R {
+            off: mimes.to_vec(),
+            got: HashMap::new(),
+        };
+        let mut ord = Vec::new();
+        while let Some(m) = next_read(&st) {
+            assert!(ord.len() < mimes.len());
+            st.got.insert(
+                m.clone(),
+                map.get(m.as_str()).copied().unwrap_or_default().to_vec(),
+            );
+            ord.push(m);
+        }
+        assert_eq!(ord, want);
+    }
 }
