@@ -15,7 +15,7 @@ pub(crate) struct Row {
     pub start: usize,
     pub end: usize,
     pub line: usize,
-    /// A later part of a line split at [`CHUNK`]: its gutter shows "↳", not a number.
+    /// A later part of a line split at [`CHUNK`]: its gutter shows a continuation icon, not a number.
     pub cont: bool,
 }
 
