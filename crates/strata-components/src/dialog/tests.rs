@@ -2328,3 +2328,141 @@ fn standalone_shield_poll_ignores_other_state_types_on_same_thread() {
         "primary runtime unmounts its own shield once settled"
     );
 }
+
+#[test]
+fn entry_icon_renders_custom_color_folder_badge_emoji_and_catalog_icons_in_header() {
+    use crate::contract::{EntryKind, OwnedGlyph};
+    use crate::dialog::{EntryIcon, StrataDialog};
+    use crate::thumbnails::GLYPH;
+    use rune::Color;
+    use strata_kit::icons;
+
+    struct HeaderHost {
+        look: Look,
+        entry_icon: EntryIcon,
+    }
+
+    fn header_view(s: &HeaderHost, _cx: &mut Cx<HeaderHost>) -> El {
+        let mut layer = Vec::new();
+        StrataDialog::new("props", "Item", |_: &mut HeaderHost| {})
+            .open(true)
+            .reduced_motion(true)
+            .close_label("Close")
+            .entry_icon(s.entry_icon.clone())
+            .build(&s.look, &mut layer);
+        rune_kit::root(col().w_full().h_full(), layer)
+    }
+
+    let custom_red = Color {
+        r: 0.86,
+        g: 0.24,
+        b: 0.24,
+        a: 1.0,
+    };
+    let custom_blue = Color {
+        r: 0.22,
+        g: 0.50,
+        b: 0.90,
+        a: 1.0,
+    };
+    let mut look = Look::fallback(false);
+    look.icons = icons::catppuccin::MOCHA;
+
+    // 1. Folder with custom color only tints the folder icon in the header box.
+    let mut rt = Runtime::new(
+        HeaderHost {
+            look: look.clone(),
+            entry_icon: EntryIcon::new(EntryKind::Folder, "strata-folder").color(custom_red),
+        },
+        header_view,
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let glyph = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(GLYPH))
+        .expect("header glyph");
+    assert_eq!(
+        glyph.text_color,
+        Some(custom_red),
+        "folder header icon uses custom tint color"
+    );
+
+    // 2. Folder with custom bundled icon renders filled folder + badge mark.
+    rt.update(|s, _| {
+        s.entry_icon = EntryIcon::new(EntryKind::Folder, "strata-folder")
+            .color(custom_blue)
+            .glyph(OwnedGlyph::Icon("strata-star".into()));
+    });
+    rt.frame(1.0 / 60.0);
+    let elements = rt.elements();
+    let badge_root = elements
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(GLYPH))
+        .expect("folder badge root");
+    let badge_prefix = format!("{}/", badge_root.path);
+    let badge_parts: Vec<_> = elements
+        .iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&badge_prefix))
+        .collect();
+    assert_eq!(
+        badge_parts.len(),
+        2,
+        "folder header with custom icon renders filled folder + badge mark"
+    );
+    assert_eq!(
+        badge_parts[0].text_color,
+        Some(custom_blue),
+        "folder header badge base uses custom color"
+    );
+    assert_eq!(
+        badge_parts[1].text_color,
+        Some(look.ink_on(custom_blue)),
+        "folder header badge mark uses contrasting ink"
+    );
+
+    // 3. Folder with custom emoji renders qualified emoji text inside the folder badge.
+    rt.update(|s, _| {
+        s.entry_icon = EntryIcon::new(EntryKind::Folder, "strata-folder")
+            .color(custom_red)
+            .glyph(OwnedGlyph::Emoji("❤".into()));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("❤\u{fe0f}")),
+        "folder header with custom emoji renders qualified emoji text"
+    );
+
+    // 4. File with custom emoji renders emoji text cleanly inside the header icon box.
+    rt.update(|s, _| {
+        s.entry_icon = EntryIcon::new(EntryKind::File, "strata-file-text")
+            .glyph(OwnedGlyph::Emoji("🚀".into()));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("🚀")),
+        "file header with custom emoji renders emoji text"
+    );
+
+    // 5. Uncustomized Catppuccin file icon resolves in both Brand palette and Theme colors.
+    for icon_set in [icons::catppuccin::MOCHA, icons::lucide::SET] {
+        rt.update(|s, _| {
+            s.look.icons = icon_set;
+            s.entry_icon = EntryIcon::new(EntryKind::File, "strata-ctp-rust");
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(GLYPH)),
+            "Catppuccin file icon mounts header glyph under {}",
+            icon_set.name
+        );
+    }
+}

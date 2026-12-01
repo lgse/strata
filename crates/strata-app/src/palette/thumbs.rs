@@ -5,7 +5,6 @@ use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc};
 use rune::Tx;
 use strata_components::{
     contract::{EntryId, EntrySource, ThumbKey},
-    search_palette::Answer,
     thumbnails::{Step, ThumbnailStore, Ticket, Viewport},
 };
 use strata_core::model::{FileEntry, Location};
@@ -24,9 +23,8 @@ pub(super) struct Thumbs {
     viewer: Viewer,
     rows: Column,
     entries: HashMap<EntryId, FileEntry>,
-    worn_version: u64,
-    /// The query generation that populated `rows`, so `sync_worn_items` never stamps stale items
-    /// with an in-flight query's newer generation.
+    /// The query generation that populated `rows`, so live updates never swap thumbnails
+    /// onto stale items while a newer query is in flight.
     generation: Option<u64>,
     /// The visible row range reported by `SearchPalette::on_visible`, not yet synced.
     visible: Option<Range<usize>>,
@@ -38,12 +36,10 @@ pub(super) struct Thumbs {
 
 impl Thumbs {
     pub(super) fn new(later: Later<App>, worn: Rc<Worn>) -> Self {
-        let worn_version = worn.version();
         Self {
             viewer: Viewer::new(later, |_, _| None),
             rows: Column::new(Location::local("/"), true, None).with_worn(worn),
             entries: HashMap::new(),
-            worn_version,
             generation: None,
             visible: None,
             last_visible: 0..0,
@@ -84,6 +80,14 @@ impl Thumbs {
 
     pub(super) fn set_worn(&mut self, worn: &Rc<Worn>) {
         self.rows.set_worn(worn);
+    }
+
+    pub(super) fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub(super) fn thumbnail_at(&self, index: usize) -> Option<ThumbKey> {
@@ -132,7 +136,6 @@ pub(super) fn replace(app: &mut App, found: &[SearchItem], generation: u64) {
     }
     let thumbs = &mut app.palette.thumbs;
     thumbs.rows.set_worn(&worn);
-    thumbs.worn_version = worn.version();
     thumbs.generation = Some(generation);
     thumbs.rows.apply(Edit::Replace(rows));
     thumbs.entries = entries;
@@ -180,47 +183,6 @@ pub(super) fn clear(app: &mut App) {
     app.palette.thumbs.last_visible = 0..0;
 }
 
-fn sync_worn_items(app: &mut App, tx: &mut Tx) -> bool {
-    let worn = shell::worn(app).clone();
-    if app.palette.thumbs.worn_version == worn.version() {
-        return false;
-    }
-    app.palette.thumbs.rows.set_worn(&worn);
-    app.palette.thumbs.worn_version = worn.version();
-    if app.palette.thumbs.generation != Some(app.palette.asked) {
-        return false;
-    }
-    let count = app.palette.state.items().len();
-    if count == 0 || count != app.palette.thumbs.rows.len() {
-        return false;
-    }
-    let changed = (0..count)
-        .any(|i| app.palette.state.items()[i].thumb != app.palette.thumbs.rows.entry(i).thumbnail);
-    if !changed {
-        return false;
-    }
-    let items = app
-        .palette
-        .state
-        .items()
-        .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let mut updated = item.clone();
-            updated.thumb = app.palette.thumbs.rows.entry(i).thumbnail;
-            updated
-        })
-        .collect();
-    let mut answer = Answer::new(app.palette.asked, items);
-    if !app.palette.state.busy() {
-        answer = answer.done();
-    }
-    if let Some(partial) = app.palette.state.partial() {
-        answer = answer.partial(partial);
-    }
-    app.palette.state.deliver(answer, tx).changed
-}
-
 fn next_range(thumbs: &mut Thumbs, len: usize) -> Range<usize> {
     if let Some(reported) = thumbs
         .visible
@@ -234,7 +196,7 @@ fn next_range(thumbs: &mut Thumbs, len: usize) -> Range<usize> {
     clamped_range(&thumbs.last_visible, len)
 }
 
-pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+pub(super) fn poll(app: &mut App, clock: f64, _tx: &mut Tx) -> bool {
     let active = app.palette.state.is_open()
         && !super::jump::is_open(app)
         && !app.palette.state.items().is_empty();
@@ -242,7 +204,7 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         deactivate(app);
         return false;
     }
-    let mut changed = sync_worn_items(app, tx);
+    let mut changed = false;
     let step = app.palette.thumbs.step(&app.look);
     let len = app.palette.thumbs.rows.len();
     let range = next_range(&mut app.palette.thumbs, len);

@@ -21,7 +21,7 @@ use crate::{
     commands::{Action, Call, Holds, Keys, Outcome, Situation, Stage},
     filter::session::Session,
     shell,
-    slots::{Frame, Ids, Later, Listener, Part, Place, Setup},
+    slots::{Frame, Ids, Later, Listener, Part, Place, SavedGlyph, Setup, path_customization},
 };
 
 mod act;
@@ -123,8 +123,7 @@ impl Part for Palette {
     }
 
     fn customized(app: &mut App) {
-        let worn = shell::worn(app).clone();
-        app.palette.thumbs.set_worn(&worn);
+        refresh_customizations(app);
     }
 
     fn tab_hidden(app: &mut App, _: &mut Tx) {
@@ -132,8 +131,7 @@ impl Part for Palette {
     }
 
     fn tab_shown(app: &mut App, _: &mut Tx) {
-        let worn = shell::worn(app).clone();
-        app.palette.thumbs.set_worn(&worn);
+        refresh_customizations(app);
     }
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
@@ -190,6 +188,55 @@ impl Part for Palette {
         palette.state.is_open().then_some(Holds::Modal {
             field: !palette.menu.is_open(),
         })
+    }
+}
+
+fn refresh_customizations(app: &mut App) {
+    let worn = shell::worn(app).clone();
+    app.palette.thumbs.set_worn(&worn);
+    if !app.palette.state.is_open() {
+        return;
+    }
+    let preferences = shell::preferences(app);
+    let thumbs_match = !jump::is_open(app)
+        && app.palette.thumbs.generation() == Some(app.palette.asked)
+        && app.palette.thumbs.len() == app.palette.state.items().len();
+    let updates: Vec<_> = app
+        .palette
+        .state
+        .items()
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let custom = app
+                .palette
+                .found
+                .get(&item.id)
+                .map(|found| path_customization(preferences, &found.path));
+            let thumb = thumbs_match.then(|| app.palette.thumbs.thumbnail_at(index));
+            (custom, thumb)
+        })
+        .collect();
+    let mut thumb_changed = false;
+    let changed = app.palette.state.update_items(|index, item| {
+        let (custom, thumb) = &updates[index];
+        if let Some((color, glyph)) = custom {
+            item.color = *color;
+            item.glyph = glyph.clone().map(SavedGlyph::into_owned_glyph);
+        }
+        if let Some(next_thumb) = *thumb
+            && item.thumb != next_thumb
+        {
+            item.thumb = next_thumb;
+            thumb_changed = true;
+        }
+    });
+    if changed || thumb_changed {
+        app.palette.later.then(|_, tx| {
+            tx.wake_after(std::time::Duration::ZERO);
+            false
+        });
+        crate::host::queues::wake_pending();
     }
 }
 

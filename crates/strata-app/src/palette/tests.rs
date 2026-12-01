@@ -1174,3 +1174,171 @@ fn ctrl_k_snapshots_show_hidden_on_open() {
         },
     );
 }
+
+#[test]
+fn search_and_jump_palettes_show_item_customizations_and_refresh_live() {
+    use strata_components::{contract::OwnedGlyph, thumbnails::State};
+    use strata_core::model::{FolderColor, FolderColorValue};
+
+    hosted_in(
+        MODULE,
+        "columns",
+        "search_and_jump_palettes_show_item_customizations_and_refresh_live",
+        |mut host| {
+            let _folder = ready(&mut host);
+            let home = crate::launch::home_directory();
+            let dir = home.join("probe-dir");
+            let custom_folder = dir.join("cust-pal-folder");
+            let emoji_folder = dir.join("cust-pal-emoji");
+            let rust_file = dir.join("cust-pal-main.rs");
+            let image_file = dir.join("cust-pal-photo.png");
+            std::fs::create_dir_all(&custom_folder).expect("custom folder");
+            std::fs::create_dir_all(&emoji_folder).expect("emoji folder");
+            std::fs::write(&rust_file, "fn main() {}\n").expect("rust file");
+            let png = encode_test_png();
+            std::fs::write(&image_file, &png).expect("png file");
+            seed_cached_thumbnail(&image_file, &png);
+
+            let red = FolderColorValue::Preset(FolderColor::Red);
+            let green = FolderColorValue::Preset(FolderColor::Green);
+            let blue = FolderColorValue::Preset(FolderColor::Blue);
+            let expected_red = crate::slots::color_of(&red);
+            let expected_green = crate::slots::color_of(&green);
+            let expected_blue = crate::slots::color_of(&blue);
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&custom_folder), Some(&red));
+                    settings.set_item_icon(&custom_folder, Some("strata-terminal"));
+                    settings.set_item_colors(std::slice::from_ref(&emoji_folder), Some(&green));
+                    settings.set_item_icon(&emoji_folder, Some("emoji:🚀"));
+                    settings.set_item_colors(std::slice::from_ref(&image_file), Some(&blue));
+                    settings.set_item_icon(&image_file, Some("strata-file-code"));
+                });
+            });
+            idle(&mut host);
+
+            open_search(&mut host);
+            type_query(&mut host, "cust-pal-");
+            let settled = host.run_until(PATIENCE, |h| {
+                let state = &h.app().palette.state;
+                state.items().len() == 4 && !state.busy()
+            });
+            assert!(
+                settled,
+                "expected 4 search results, got {:?}",
+                host.app().palette.state.items()
+            );
+            idle(&mut host);
+
+            let find_item = |host: &Offscreen, name: &str| {
+                host.app()
+                    .palette
+                    .state
+                    .items()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, item)| item.label == name)
+                    .map(|(i, item)| (i, item.clone()))
+                    .unwrap_or_else(|| panic!("missing result {name:?}"))
+            };
+
+            let (_, folder_item) = find_item(&host, "cust-pal-folder");
+            assert_eq!(folder_item.color, expected_red);
+            assert_eq!(
+                folder_item.glyph,
+                Some(OwnedGlyph::Icon("strata-terminal".into()))
+            );
+
+            let (emoji_idx, emoji_item) = find_item(&host, "cust-pal-emoji");
+            assert_eq!(emoji_item.color, expected_green);
+            assert_eq!(emoji_item.glyph, Some(OwnedGlyph::Emoji("🚀".into())));
+            let emoji_needle = format!("/palette-option-{emoji_idx}/");
+            assert!(
+                host.elements().iter().any(|el| !el.exiting
+                    && el.path.contains(&emoji_needle)
+                    && el.text.as_deref() == Some("🚀")),
+                "customized emoji renders inside the Ctrl+K search result row"
+            );
+
+            // Uncustomized Rust file keeps its Catppuccin icon key with no custom override.
+            let (_, rust_item) = find_item(&host, "cust-pal-main.rs");
+            assert_eq!(
+                rust_item.icon_key.as_deref(),
+                Some(crate::entry_icon::catppuccin::RUST)
+            );
+            assert_eq!(rust_item.color, None);
+            assert_eq!(rust_item.glyph, None);
+
+            // Customized image file suppresses thumbnail while a custom icon is worn.
+            let (image_idx, image_item) = find_item(&host, "cust-pal-photo.png");
+            assert_eq!(image_item.color, expected_blue);
+            assert_eq!(
+                image_item.glyph,
+                Some(OwnedGlyph::Icon("strata-file-code".into()))
+            );
+            assert!(image_item.thumb.is_none());
+            assert!(!palette_row_has_thumb(&host, image_idx));
+
+            // Live customization updates refresh the open Ctrl+K results via Part::customized.
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::change_customization(app, |settings| {
+                    settings.set_item_colors(std::slice::from_ref(&custom_folder), Some(&blue));
+                    settings.set_item_icon(&custom_folder, Some("emoji:🔥"));
+                    settings.clear_item_customization(&image_file);
+                });
+            });
+            idle(&mut host);
+
+            let (folder_idx, updated_folder) = find_item(&host, "cust-pal-folder");
+            assert_eq!(updated_folder.color, expected_blue);
+            assert_eq!(updated_folder.glyph, Some(OwnedGlyph::Emoji("🔥".into())));
+            let folder_needle = format!("/palette-option-{folder_idx}/");
+            assert!(
+                host.elements().iter().any(|el| !el.exiting
+                    && el.path.contains(&folder_needle)
+                    && el.text.as_deref() == Some("🔥")),
+                "live customization update renders new emoji in open Ctrl+K palette"
+            );
+
+            // Clearing the custom icon on the image file restores its thumbnail live.
+            let (image_idx, cleared_image) = find_item(&host, "cust-pal-photo.png");
+            assert_eq!(cleared_image.color, None);
+            assert_eq!(cleared_image.glyph, None);
+            let restored_key = cleared_image
+                .thumb
+                .expect("clearing custom icon restores image thumbnail key live");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    matches!(
+                        crate::shell::thumbnails(h.app()).state(restored_key),
+                        State::Ready { .. }
+                    )
+                }),
+                "restored image thumbnail decodes to State::Ready"
+            );
+            assert!(palette_row_has_thumb(&host, image_idx));
+
+            close_search(&mut host);
+
+            // Ctrl+Shift+K folder jump also reflects saved and live customizations.
+            host.app().palette.history.record(&custom_folder);
+            press(&mut host, Key::Command('k'), ctrl_shift());
+            assert!(host.app().palette.state.is_open());
+            idle(&mut host);
+            let (_, jump_item) = find_item(&host, "cust-pal-folder");
+            assert_eq!(jump_item.color, expected_blue);
+            assert_eq!(jump_item.glyph, Some(OwnedGlyph::Emoji("🔥".into())));
+
+            host.runtime().update(|app: &mut App, _| {
+                crate::shell::change_customization(app, |settings| {
+                    settings.clear_item_customization(&custom_folder);
+                });
+            });
+            idle(&mut host);
+            let (_, cleared_jump) = find_item(&host, "cust-pal-folder");
+            assert_eq!(cleared_jump.color, None);
+            assert_eq!(cleared_jump.glyph, None);
+        },
+    );
+}

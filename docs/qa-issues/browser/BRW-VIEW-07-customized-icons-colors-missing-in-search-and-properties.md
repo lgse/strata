@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-07
 title: "Customized icons and colors are not shown in Ctrl+K search results or the Properties dialog header"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass1
@@ -53,3 +53,10 @@ In `main`, per-path folder/file colors, bundled icons, and emojis appear everywh
 - Extend `PaletteItem` (`strata-components::search_palette`) and `StrataDialog` header icon rendering (`strata-components::dialog`) to accept an `EntryGlyph` + optional `Color` override (reusing `strata_components::thumbnails::entry_glyph`).
 - Populate custom glyph and color from `shell::preferences(app)` in `crates/strata-app/src/palette/search.rs` and `crates/strata-app/src/properties/view.rs`, and implement `Part::customized` to refresh open surfaces live.
 - Add offscreen unit tests in `crates/strata-app/src/palette/tests.rs` and `crates/strata-app/src/properties/tests.rs`.
+
+## Resolution
+
+- Extended `PaletteItem` (`strata-components::search_palette`) with `glyph: Option<OwnedGlyph>` and `color: Option<Color>`, added `PaletteState::update_items` for live in-place refreshes, and switched palette row icon rendering to `thumbnails::entry_glyph` (preserving thumbnail suppression for custom glyphs and Catppuccin / File icon colors for default files).
+- Added `EntryIcon` and `StrataDialog::entry_icon` (`strata-components::dialog`) backed by `thumbnails::entry_glyph` so the single-item Properties dialog header renders per-path custom colors, bundled icons, emojis, and file-type/Catppuccin icons (also resolving consolidated `BRW-SEL-11` item #1) while keeping multi-item Selection Properties on `IconName::Info`.
+- Wired `path_customization` from `shell::preferences(app)` in `palette/search.rs`, `palette/jump.rs`, and `properties.rs`, and implemented live `Part::customized` refresh on both `Palette` (including `tab_shown`) and `Properties`.
+- Added behavioral regression tests in `search_palette/tests.rs`, `dialog/tests.rs`, `palette/tests.rs`, and `properties/tests.rs`.

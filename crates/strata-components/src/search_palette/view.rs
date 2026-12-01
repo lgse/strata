@@ -22,10 +22,10 @@ use super::{
     BAR_GAP, BAR_HEIGHT, FOOTER_GAP, FOOTER_HEIGHT, HINT_GAP, HINT_ICON, PAD_X, PANEL_WIDTH,
     RESULTS_HEIGHT, ROW_GAP, STATUS_PAD_X, STATUS_PAD_Y, field, option_key, results_key,
 };
-use crate::contract::{MatchedText, Point};
+use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
 use crate::dialog::DialogShell;
 use crate::scroll::{BarLook, overlay};
-use crate::thumbnails::{Step, ThumbnailStore, picture};
+use crate::thumbnails::{Step, ThumbnailStore, entry_glyph, picture};
 
 pub(super) type Emit<S> = Rc<dyn Fn(&mut S, PaletteIntent, &mut Tx)>;
 type Visible<S> = Rc<dyn Fn(&mut S, Range<usize>) -> bool>;
@@ -394,9 +394,9 @@ impl<S: 'static> Rows<S> {
         let thumb = self
             .thumbs
             .and_then(|(store, step)| Some((store(s), step, item.thumb?)))
-            .filter(|(store, _, _)| store.enabled());
+            .filter(|(store, _, _)| store.enabled() && item.glyph.is_none());
         let mut h = DefaultHasher::new();
-        item.hash(&mut h);
+        hash_item(item, &mut h);
         active.hash(&mut h);
         self.look_key.hash(&mut h);
         if let Some((store, step, key)) = thumb {
@@ -473,18 +473,24 @@ fn row_content<S>(
 ) -> El {
     let look = &rows.look;
     let k = &look.kit;
-    let glyph = match (rows.kind, item.icon) {
+    let fallback = match (rows.kind, item.icon) {
         (ResultKind::Folders, IconName::File) => IconName::Folder,
         (_, name) => name,
     };
-    let art = item
+    let kind = if rows.kind == ResultKind::Folders || fallback == IconName::Folder {
+        EntryKind::Folder
+    } else {
+        EntryKind::File
+    };
+    let icon_key = item
         .icon_key
         .as_deref()
-        .and_then(|key| look.icon_named(key))
-        .unwrap_or_else(|| look.icon(glyph));
-    let icon_el = icon(art, look.icon_size.lg)
-        .color(k.c.icon_accent)
-        .a11y_hidden();
+        .filter(|key| look.icon_named(key).is_some())
+        .unwrap_or_else(|| fallback.id());
+    let entry = Entry::new(EntryId::new(0), &item.label, kind, icon_key)
+        .maybe_glyph(item.glyph.as_ref().map(OwnedGlyph::as_glyph))
+        .maybe_color(item.color);
+    let icon_el = entry_glyph(look, entry, look.icon_size.lg, k.c.icon_accent);
     let pic = match thumb {
         Some(t) => picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB),
         None => row()
@@ -648,6 +654,22 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
         );
     }
     col().w_full().child(rule(k.c.border_base)).child(hints)
+}
+
+/// Everything in a result item that affects its rendered row, as memo hash input.
+fn hash_item(item: &PaletteItem, h: &mut impl Hasher) {
+    item.id.hash(h);
+    item.label.hash(h);
+    item.matched.hash(h);
+    item.detail.hash(h);
+    item.detail_matched.hash(h);
+    item.icon.hash(h);
+    item.icon_key.hash(h);
+    item.glyph.hash(h);
+    item.color
+        .map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits))
+        .hash(h);
+    item.thumb.hash(h);
 }
 
 /// Everything in the look a row reads, as a memo version.

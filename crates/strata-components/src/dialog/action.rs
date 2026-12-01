@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Align, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonMetrics, ButtonVariant, IconButton, IconButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -15,7 +15,9 @@ use strata_kit::typography;
 use super::shell::DialogShell;
 use super::text::{attach_leading_bullets, keep_words_whole};
 use super::{FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS};
+use crate::contract::{Entry, EntryId, EntryKind, OwnedGlyph};
 use crate::scroll::{Bar, BarLook, BarMode, anchor};
+use crate::thumbnails::entry_glyph;
 
 /// The dialog's emphasis: its icon box, its primary button and its focus ring.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -257,11 +259,57 @@ fn autofocus_button<S: 'static>(el: El, key: &str, show_ring: bool) -> El {
     })
 }
 
+/// An entry's header icon for [`StrataDialog::entry_icon`]: its default catalog icon plus any
+/// custom glyph or colour tint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryIcon {
+    pub kind: EntryKind,
+    pub icon: String,
+    pub glyph: Option<OwnedGlyph>,
+    pub color: Option<Color>,
+}
+
+impl EntryIcon {
+    pub fn new(kind: EntryKind, icon: impl Into<String>) -> Self {
+        Self {
+            kind,
+            icon: icon.into(),
+            glyph: None,
+            color: None,
+        }
+    }
+
+    pub fn glyph(mut self, glyph: OwnedGlyph) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn maybe_glyph(mut self, glyph: Option<OwnedGlyph>) -> Self {
+        self.glyph = glyph;
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn maybe_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+enum HeaderIcon {
+    Name(IconName),
+    Entry(EntryIcon),
+}
+
 pub struct StrataDialog<S> {
     key: String,
     title: String,
     subtitle: Option<String>,
-    icon: Option<IconName>,
+    icon: Option<HeaderIcon>,
     tone: Tone,
     body: Vec<Body>,
     actions: Vec<Action<S>>,
@@ -344,7 +392,13 @@ impl<S: 'static> StrataDialog<S> {
 
     /// The icon in the header's box.
     pub fn icon(mut self, name: IconName) -> Self {
-        self.icon = Some(name);
+        self.icon = Some(HeaderIcon::Name(name));
+        self
+    }
+
+    /// An entry's icon (with optional custom glyph or colour) in the header's box.
+    pub fn entry_icon(mut self, icon: EntryIcon) -> Self {
+        self.icon = Some(HeaderIcon::Entry(icon));
         self
     }
 
@@ -705,8 +759,8 @@ impl<S: 'static> StrataDialog<S> {
                 space.xl
             })
             .border_sides([0.0, 0.0, 1.0, 0.0], kit.c.border_muted);
-        if let Some(name) = self.icon {
-            header = header.child(icon_box(look, name, danger));
+        if let Some(header_icon) = &self.icon {
+            header = header.child(icon_box(look, header_icon, danger));
         }
         header = header.child(heading);
         if let Some(desc) = &self.loading {
@@ -807,7 +861,7 @@ pub(super) fn icon_box_side(look: &Look) -> f32 {
     (look.icon_size.lg + 2.0 * look.space.md).max(ICON_BOX)
 }
 
-fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
+fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let (fill, border, ink) = if danger {
@@ -819,6 +873,15 @@ fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
             c.icon_accent,
         )
     };
+    let glyph = match header_icon {
+        HeaderIcon::Name(name) => icon(look.icon(*name), look.icon_size.lg).color(ink),
+        HeaderIcon::Entry(entry_icon) => {
+            let entry = Entry::new(EntryId::new(0), "", entry_icon.kind, &entry_icon.icon)
+                .maybe_glyph(entry_icon.glyph.as_ref().map(OwnedGlyph::as_glyph))
+                .maybe_color(entry_icon.color);
+            entry_glyph(look, entry, look.icon_size.lg, ink)
+        }
+    };
     let side = icon_box_side(look);
     el().size(side, side)
         .radius(look.round(ICON_BOX_RADIUS))
@@ -826,7 +889,7 @@ fn icon_box(look: &Look, name: IconName, danger: bool) -> El {
         .border(1.0, border)
         .center()
         .a11y_hidden()
-        .child(icon(look.icon(name), look.icon_size.lg).color(ink))
+        .child(glyph)
 }
 
 /// A wrapping paragraph of message text, named with the text as written.

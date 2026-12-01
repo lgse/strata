@@ -1037,3 +1037,183 @@ fn oversized_single_footer_hint_caps_to_row_without_shrinking_other_hints() {
         "oversized hint in dialog",
     );
 }
+
+#[test]
+fn palette_rows_render_custom_color_bundled_icon_emoji_and_refresh_on_update_items() {
+    use crate::contract::{OwnedGlyph, ThumbKey};
+    use crate::thumbnails::{GLYPH, Step, THUMB, ThumbnailStore};
+    use rune::Color;
+    use strata_kit::icons::IconName;
+
+    struct CustomHost {
+        look: Look,
+        palette: PaletteState,
+        thumbs: ThumbnailStore,
+    }
+
+    fn custom_view(h: &CustomHost, _cx: &mut Cx<CustomHost>) -> El {
+        let mut layer = Vec::new();
+        SearchPalette::new(
+            "p",
+            |h: &CustomHost| &h.palette,
+            |h: &mut CustomHost| &mut h.palette,
+        )
+        .thumbnails(|h: &CustomHost| &h.thumbs, Step::new(32))
+        .reduced_motion(true)
+        .build(&h.look, h, &mut layer);
+        rune_kit::root(rune::el().w_full().h_full(), layer)
+    }
+
+    let look = Look::fallback(false);
+    let custom_red = Color {
+        r: 0.86,
+        g: 0.24,
+        b: 0.24,
+        a: 1.0,
+    };
+    let custom_green = Color {
+        r: 0.20,
+        g: 0.68,
+        b: 0.36,
+        a: 1.0,
+    };
+
+    let mut palette = PaletteState::new();
+    let _ = palette.open(search());
+    let g = query(&palette.set_query("item")).generation;
+    let list = vec![
+        PaletteItem::new("folder-color", "folder-color", "/home/u/folder-color")
+            .icon(IconName::Folder)
+            .icon_key("strata-folder")
+            .color(custom_red),
+        PaletteItem::new("folder-badge", "folder-badge", "/home/u/folder-badge")
+            .icon(IconName::Folder)
+            .icon_key("strata-folder")
+            .color(custom_red)
+            .glyph(OwnedGlyph::Icon("strata-star".into())),
+        PaletteItem::new("folder-emoji", "folder-emoji", "/home/u/folder-emoji")
+            .icon(IconName::Folder)
+            .icon_key("strata-folder")
+            .color(custom_green)
+            .glyph(OwnedGlyph::Emoji("❤".into())),
+        PaletteItem::new("file-emoji", "file-emoji.png", "/home/u/file-emoji.png")
+            .icon(IconName::File)
+            .icon_key("strata-image")
+            .glyph(OwnedGlyph::Emoji("🚀".into()))
+            .thumb(ThumbKey::new(11)),
+        PaletteItem::new("file-tint", "file-tint.png", "/home/u/file-tint.png")
+            .icon(IconName::File)
+            .icon_key("strata-image")
+            .color(custom_red)
+            .thumb(ThumbKey::new(12)),
+    ];
+    let _ = palette.deliver(Answer::new(g, list).done(), &mut Tx::default());
+
+    let mut rt = Runtime::new(
+        CustomHost {
+            look,
+            palette,
+            thumbs: ThumbnailStore::default(),
+        },
+        custom_view,
+        (900.0, 600.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let row_children = |rt: &Runtime<CustomHost>, index: usize| -> Vec<rune::ElementInfo> {
+        let needle = format!("/p-option-{index}/");
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.contains(&needle))
+            .collect()
+    };
+
+    // Row 0: folder with custom color renders a single tinted glyph element.
+    let r0 = row_children(&rt, 0);
+    let r0_glyph = r0
+        .iter()
+        .find(|e| e.key.as_deref() == Some(GLYPH))
+        .expect("row 0 glyph");
+    assert_eq!(
+        r0_glyph.text_color,
+        Some(custom_red),
+        "folder with custom color renders with the custom tint"
+    );
+
+    // Row 1: folder with custom bundled icon mounts a folder badge (2 icon children under GLYPH).
+    let r1 = row_children(&rt, 1);
+    let r1_glyph_path = format!(
+        "{}/",
+        r1.iter()
+            .find(|e| e.key.as_deref() == Some(GLYPH))
+            .expect("row 1 glyph")
+            .path
+    );
+    let r1_badge_children: Vec<_> = r1
+        .iter()
+        .filter(|e| e.path.starts_with(&r1_glyph_path))
+        .collect();
+    assert_eq!(
+        r1_badge_children.len(),
+        2,
+        "folder with custom bundled icon renders filled folder + badge mark"
+    );
+    assert_eq!(
+        r1_badge_children[0].text_color,
+        Some(custom_red),
+        "folder badge base uses custom fill color"
+    );
+    assert_eq!(
+        r1_badge_children[1].text_color,
+        Some(rt.state.look.ink_on(custom_red)),
+        "folder badge mark uses contrasting ink on the custom fill color"
+    );
+
+    // Row 2: folder with text-default emoji qualifies and renders the emoji inside the badge.
+    let r2 = row_children(&rt, 2);
+    assert!(
+        r2.iter().any(|e| e.text.as_deref() == Some("❤\u{fe0f}")),
+        "folder with custom emoji renders qualified emoji text"
+    );
+
+    // Row 3: file with custom emoji renders emoji text and suppresses its thumbnail.
+    let r3 = row_children(&rt, 3);
+    assert!(
+        r3.iter().any(|e| e.text.as_deref() == Some("🚀")),
+        "file with custom emoji renders emoji text"
+    );
+    assert!(
+        !r3.iter().any(|e| e.key.as_deref() == Some(THUMB)),
+        "custom glyph suppresses file thumbnail in search palette"
+    );
+
+    // Row 4: file with custom color only keeps its thumbnail mounted.
+    let r4 = row_children(&rt, 4);
+    assert!(
+        r4.iter().any(|e| e.key.as_deref() == Some(THUMB)),
+        "custom color alone keeps file thumbnail in search palette"
+    );
+
+    // Live in-place update via update_items invalidates row memos without disturbing highlight.
+    rt.update(|h, _| {
+        h.palette.set_highlighted(Some(1));
+        let changed = h.palette.update_items(|i, item| {
+            if i == 0 {
+                item.glyph = Some(OwnedGlyph::Emoji("🔥".into()));
+                item.color = Some(custom_green);
+            }
+        });
+        assert!(
+            changed,
+            "update_items reports changed when glyph/color move"
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.palette.highlighted(), Some(1));
+    let r0_after = row_children(&rt, 0);
+    assert!(
+        r0_after.iter().any(|e| e.text.as_deref() == Some("🔥")),
+        "update_items invalidates row memo and renders updated emoji"
+    );
+}

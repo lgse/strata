@@ -80,6 +80,18 @@ impl Model {
         &self.shown
     }
 
+    pub fn update_items(&mut self, mut f: impl FnMut(usize, &mut PaletteItem)) -> bool {
+        let mut changed = false;
+        for (index, item) in self.shown.iter_mut().enumerate() {
+            let before = item.clone();
+            f(index, item);
+            if *item != before {
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn highlighted(&self) -> Option<usize> {
         self.highlighted.filter(|&i| i < self.shown.len())
     }

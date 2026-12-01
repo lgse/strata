@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::Path, rc::Rc};
 
 use rune::Color;
 use strata_components::{
-    contract::{EntryGlyph, EntryId},
+    contract::{EntryGlyph, EntryId, OwnedGlyph},
     controls::color_picker::Srgba,
     sidebar::RowIcon,
     tabs::TabIcon,
@@ -38,6 +38,13 @@ impl SavedGlyph {
         match self {
             Self::Icon(name) => EntryGlyph::Icon(name),
             Self::Emoji(emoji) => EntryGlyph::Emoji(emoji),
+        }
+    }
+
+    pub(crate) fn into_owned_glyph(self) -> OwnedGlyph {
+        match self {
+            Self::Icon(name) => OwnedGlyph::Icon(name.into_string()),
+            Self::Emoji(emoji) => OwnedGlyph::Emoji(emoji.into_string()),
         }
     }
 
