@@ -1,7 +1,7 @@
 ---
 id: DEV-14
 title: "Network share rows offer Disconnect even when the mount reports `can_unmount() == false`"
-status: open
+status: fixed
 severity: P3
 area: devices
 source_pass: pass1
@@ -61,3 +61,9 @@ Both `main` (`lgse/strata#62`) and `strata-next` unconditionally append the `Dis
 1. Record `can_disconnect: bool` (set to `network && mount.can_unmount()` in `mount_row`, `false` elsewhere) on `Seen` (`listing.rs:34-49`) and `DeviceMenuInfo` (`devices.rs:52-60`).
 2. In `crates/strata-app/src/sidebar/menu.rs:122`, guard `sections.push(vec![DISCONNECT]);` with `if info.can_disconnect`.
 3. Add unit tests in `crates/strata-app/src/sidebar/devices/tests.rs` asserting `device_rows` includes `DISCONNECT` when `can_disconnect == true` and omits it when `can_disconnect == false`.
+
+## Resolution
+
+- Recorded `can_disconnect: bool` on `Seen` (`crates/strata-app/src/sidebar/devices/listing.rs`, derived via `mount_release_capabilities` as `network && mount.can_unmount()` in `mount_row` and `false` elsewhere) and propagated it through `DeviceMenuInfo` (`crates/strata-app/src/sidebar/devices.rs`).
+- Guarded the `DISCONNECT` context-menu section in `device_rows` (`crates/strata-app/src/sidebar/menu.rs`) on `info.can_disconnect` without leaving empty sections, and guarded `chosen_device` and `devices::disconnect` (including a live `mount.can_unmount()` check) so non-unmountable shares cannot be disconnected via a stale menu or direct action call.
+- Added unit and hosted regression tests in `crates/strata-app/src/sidebar/devices/tests.rs` covering `mount_release_capabilities`, `Devices::menu_info`, `device_rows` (browser, chooser, and unrooted shares), live open-menu updates, and `devices::disconnect` guarding.

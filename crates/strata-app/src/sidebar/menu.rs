@@ -134,7 +134,9 @@ pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuR
         if info.root.is_some() {
             sections.push(vec![PROPERTIES]);
         }
-        sections.push(vec![DISCONNECT]);
+        if info.can_disconnect {
+            sections.push(vec![DISCONNECT]);
+        }
         return sections;
     }
     let mut sections = Vec::new();
@@ -572,7 +574,9 @@ fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
         action if action == LOCK.id => devices::lock(app, id),
         action if action == MOUNT.id => devices::mount(app, id),
         action if action == EJECT.id || action == UNMOUNT.id => devices::release(app, id, tx),
-        action if action == DISCONNECT.id => devices::disconnect(app, id, tx),
+        action if action == DISCONNECT.id && info.can_disconnect => {
+            devices::disconnect(app, id, tx);
+        }
         _ => {}
     }
 }

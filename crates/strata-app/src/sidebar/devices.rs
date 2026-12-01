@@ -59,6 +59,7 @@ pub(super) struct DeviceMenuInfo {
     pub(super) can_label: bool,
     pub(super) has_properties: bool,
     pub(super) network: bool,
+    pub(super) can_disconnect: bool,
     pub(super) pending: bool,
 }
 
@@ -159,6 +160,7 @@ impl Devices {
             can_label: seen.has_properties && seen.label_id.is_some(),
             has_properties: seen.has_properties,
             network: seen.network,
+            can_disconnect: seen.can_disconnect,
             pending: release::is_pending(&seen.ids),
         })
     }
@@ -592,21 +594,35 @@ pub(super) fn disconnect(app: &mut App, id: &str, tx: &mut Tx) {
     let Some(seen) = app.sidebar.devices.find(id).cloned() else {
         return;
     };
-    if !seen.network {
+    if !seen.network || !seen.can_disconnect {
         return;
     }
-    let (Source::Mount(mount), Some(root)) = (seen.source, seen.root) else {
-        return;
-    };
-    release::disconnect_share(
-        app,
-        release::ShareDisconnect {
-            id: id.to_owned(),
-            mount,
-            root,
-        },
-        tx,
-    );
+    match seen.source {
+        Source::Mount(mount) => {
+            let Some(root) = seen.root else {
+                return;
+            };
+            if !mount.can_unmount() {
+                return;
+            }
+            release::disconnect_share(
+                app,
+                release::ShareDisconnect {
+                    id: id.to_owned(),
+                    mount,
+                    root,
+                },
+                tx,
+            );
+        }
+        Source::Volume(_) | Source::PasswordDrive(_) => {}
+        #[cfg(test)]
+        Source::Synthetic => {}
+        #[cfg(test)]
+        Source::SyntheticObserved { tag, events } => {
+            events.borrow_mut().push((tag, "disconnect"));
+        }
+    }
 }
 
 /// Whether a browser at `active` is on the device mounted at `root`.
@@ -671,6 +687,7 @@ pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, Device
             can_format: info.can_format,
             has_properties: info.has_properties,
             network: info.network,
+            can_disconnect: info.can_disconnect,
             source: Source::Synthetic,
         })
         .collect();

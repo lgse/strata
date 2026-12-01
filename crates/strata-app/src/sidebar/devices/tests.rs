@@ -14,17 +14,18 @@ use strata_components::sidebar::{ItemId, LockState};
 use strata_core::model::Location;
 
 use super::{
-    DeviceMenuInfo, MediaRelease,
+    DeviceMenuInfo, Devices, MediaRelease,
     crypto::{
         BlockCryptoHint, BlockCryptoRef, clear_crypto_hints_for_test, crypto_hint_known_for_test,
         crypto_password_uuid, encrypted_device_is_locked, is_encrypted_device,
         luks_uuid_from_dm_uuid, luks_uuid_from_unix_device, normalize_luks_uuid,
         password_drive_is_orphaned, record_crypto_hint_for_test,
     },
-    display_name, install_test_listing, leaves,
+    disconnect, display_name, install_test_listing, leaves,
     listing::{
         Seen, Source, VolumeRowKey, deduplicate_mount_roots, device_identity, disambiguate_ids,
-        finalize_rows, is_network_share, is_system_loop, label_identity, volume_row_id,
+        finalize_rows, is_network_share, is_system_loop, label_identity,
+        mount_release_capabilities, volume_row_id,
     },
     lock::{
         ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
@@ -100,6 +101,7 @@ fn synthetic_device(
         can_format: false,
         has_properties: !network,
         network,
+        can_disconnect: network,
         source: Source::Synthetic,
     }
 }
@@ -581,6 +583,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: true,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -602,6 +605,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: true,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -626,6 +630,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: false,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -647,6 +652,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: true,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -668,6 +674,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: true,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -689,6 +696,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: false,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
@@ -707,13 +715,14 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: false,
             has_properties: false,
             network: false,
+            can_disconnect: false,
             pending: false,
         },
         false,
     );
     assert_eq!(password_drive, vec![vec![UNLOCK, EJECT]]);
 
-    // 8. Network share: Open in New Tab | Properties | Disconnect (danger). No Format… or Set label….
+    // 8. Unmountable network share: Open in New Tab | Properties | Disconnect (danger).
     let share = device_rows(
         &DeviceMenuInfo {
             id: "smb".into(),
@@ -725,6 +734,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: false,
             has_properties: false,
             network: true,
+            can_disconnect: true,
             pending: false,
         },
         false,
@@ -734,7 +744,26 @@ fn device_context_menu_sections_match_every_device_state() {
         vec![vec![OPEN_IN_TAB], vec![PROPERTIES], vec![DISCONNECT]]
     );
 
-    // 9. Chooser mode omits Open in New Tab.
+    // 8b. Non-unmountable network share omits Disconnect without leaving an empty section.
+    let fixed_share = device_rows(
+        &DeviceMenuInfo {
+            id: "dav-ro".into(),
+            root: Some(Location::uri("davs://cloud.local/dav")),
+            lock: None,
+            release: None,
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
+            network: true,
+            can_disconnect: false,
+            pending: false,
+        },
+        false,
+    );
+    assert_eq!(fixed_share, vec![vec![OPEN_IN_TAB], vec![PROPERTIES]]);
+
+    // 9. Chooser mode omits Open in New Tab for both unmountable and fixed network shares.
     let chooser_share = device_rows(
         &DeviceMenuInfo {
             id: "smb".into(),
@@ -746,11 +775,48 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: false,
             has_properties: false,
             network: true,
+            can_disconnect: true,
             pending: false,
         },
         true,
     );
     assert_eq!(chooser_share, vec![vec![PROPERTIES], vec![DISCONNECT]]);
+
+    let chooser_fixed_share = device_rows(
+        &DeviceMenuInfo {
+            id: "dav-ro".into(),
+            root: Some(Location::uri("davs://cloud.local/dav")),
+            lock: None,
+            release: None,
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
+            network: true,
+            can_disconnect: false,
+            pending: false,
+        },
+        true,
+    );
+    assert_eq!(chooser_fixed_share, vec![vec![PROPERTIES]]);
+
+    let unrooted_fixed_share = device_rows(
+        &DeviceMenuInfo {
+            id: "dav-unrooted".into(),
+            root: None,
+            lock: None,
+            release: None,
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            has_properties: false,
+            network: true,
+            can_disconnect: false,
+            pending: false,
+        },
+        false,
+    );
+    assert!(unrooted_fixed_share.is_empty());
 
     // 10. Pending release shows no menu.
     let pending: Vec<Vec<MenuRow>> = device_rows(
@@ -764,6 +830,7 @@ fn device_context_menu_sections_match_every_device_state() {
             can_label: true,
             has_properties: true,
             network: false,
+            can_disconnect: false,
             pending: true,
         },
         false,
@@ -1162,6 +1229,7 @@ fn cloned_volume_row(
         release: Some(MediaRelease::EjectVolume),
         lock: None,
         network: false,
+        can_disconnect: false,
         source: Source::SyntheticObserved {
             tag: tag.to_owned(),
             events: Rc::clone(events),
@@ -2742,6 +2810,196 @@ fn overlapping_header_activities_stay_visible_until_last_guard_drops_and_survive
             assert_header_activity(&mut host, "Writing to device…");
             drop(host);
             drop(leaked_past_close.borrow_mut().take());
+        },
+    );
+}
+
+#[test]
+fn mount_release_capabilities_and_menu_info_gate_network_disconnect_on_can_unmount() {
+    let cases = [
+        ((true, false, true), (None, true)),
+        ((true, true, true), (None, true)),
+        ((true, false, false), (None, false)),
+        ((true, true, false), (None, false)),
+        ((false, true, true), (Some(MediaRelease::EjectMount), false)),
+        (
+            (false, false, true),
+            (Some(MediaRelease::UnmountMount), false),
+        ),
+        ((false, false, false), (None, false)),
+    ];
+    for ((network, can_eject, can_unmount), expected) in cases {
+        assert_eq!(
+            mount_release_capabilities(network, can_eject, can_unmount),
+            expected,
+            "network={network}, can_eject={can_eject}, can_unmount={can_unmount}",
+        );
+    }
+
+    let mut share_unmountable = synthetic_device(
+        "dav-rw",
+        "WebDAV Share",
+        Some(Location::uri("davs://cloud.local/rw")),
+        None,
+        None,
+        false,
+        true,
+    );
+    share_unmountable.can_disconnect = true;
+
+    let mut share_fixed = synthetic_device(
+        "dav-ro",
+        "WebDAV NoUnmount",
+        Some(Location::uri("davs://cloud.local/ro")),
+        None,
+        None,
+        false,
+        true,
+    );
+    share_fixed.can_disconnect = false;
+
+    let local = synthetic_device(
+        "usb",
+        "USB Drive",
+        Some(Location::local("/media/usb")),
+        None,
+        Some(MediaRelease::UnmountMount),
+        false,
+        false,
+    );
+
+    let devices = Devices {
+        seen: vec![vec![local], vec![share_unmountable, share_fixed]],
+        ..Devices::default()
+    };
+
+    let rw_info = devices.menu_info("dav-rw").expect("unmountable share info");
+    assert!(rw_info.network);
+    assert!(rw_info.can_disconnect);
+
+    let ro_info = devices.menu_info("dav-ro").expect("fixed share info");
+    assert!(ro_info.network);
+    assert!(!ro_info.can_disconnect);
+
+    let local_info = devices.menu_info("usb").expect("local mount info");
+    assert!(!local_info.network);
+    assert!(!local_info.can_disconnect);
+}
+
+#[test]
+fn network_share_context_menu_and_disconnect_action_respect_can_disconnect() {
+    hosted(
+        MODULE,
+        "network_share_context_menu_and_disconnect_action_respect_can_disconnect",
+        |mut host| {
+            let events: Rc<RefCell<Vec<(String, &'static str)>>> = Rc::default();
+            let make_share = |id: &str, name: &str, uri: &str, can_disconnect: bool| {
+                let mut seen =
+                    synthetic_device(id, name, Some(Location::uri(uri)), None, None, false, true);
+                seen.can_disconnect = can_disconnect;
+                seen.source = Source::SyntheticObserved {
+                    tag: id.to_owned(),
+                    events: Rc::clone(&events),
+                };
+                seen
+            };
+
+            host.runtime().update(|app, _| {
+                seed_for_test(
+                    app,
+                    vec![vec![
+                        make_share("dav-rw", "WebDAV Share", "davs://cloud.local/rw", true),
+                        make_share("dav-ro", "WebDAV NoUnmount", "davs://cloud.local/ro", false),
+                    ]],
+                );
+            });
+            idle(&mut host);
+
+            let menu_labels = |host: &crate::host::offscreen::Offscreen| -> Vec<String> {
+                let tree = host.tree();
+                all(&tree, &|node| {
+                    text(node, "role").starts_with("menu-item")
+                        && text(node, "key").starts_with("sidebar-menu")
+                })
+                .iter()
+                .map(|row| text(row, "name"))
+                .collect()
+            };
+
+            // Non-unmountable share omits Disconnect and has no empty trailing section.
+            click_key(&mut host, "sidebar-device-dav-ro", true);
+            assert!(host.run_until(PATIENCE, |h| {
+                menu_labels(h) == ["Open in New Tab", "Properties"]
+            }));
+            let ro_model = host
+                .app()
+                .sidebar
+                .menu
+                .model()
+                .expect("fixed share menu open");
+            assert_eq!(ro_model.sections.len(), 2);
+            assert!(ro_model.sections.iter().all(|s| !s.items.is_empty()));
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            // Unmountable share offers Disconnect in its own third section.
+            click_key(&mut host, "sidebar-device-dav-rw", true);
+            assert!(host.run_until(PATIENCE, |h| {
+                menu_labels(h) == ["Open in New Tab", "Properties", "Disconnect"]
+            }));
+            let rw_model = host
+                .app()
+                .sidebar
+                .menu
+                .model()
+                .expect("unmountable share menu open");
+            assert_eq!(rw_model.sections.len(), 3);
+            assert!(rw_model.sections.iter().all(|s| !s.items.is_empty()));
+
+            // Flipping can_disconnect to false while the menu is open removes Disconnect live.
+            host.runtime().update(|app, tx| {
+                seed_for_test_tx(
+                    app,
+                    vec![vec![
+                        make_share("dav-rw", "WebDAV Share", "davs://cloud.local/rw", false),
+                        make_share("dav-ro", "WebDAV NoUnmount", "davs://cloud.local/ro", false),
+                    ]],
+                    tx,
+                );
+            });
+            idle(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                menu_labels(h) == ["Open in New Tab", "Properties"]
+            }));
+            let updated_model = host
+                .app()
+                .sidebar
+                .menu
+                .model()
+                .expect("updated share menu open");
+            assert_eq!(updated_model.sections.len(), 2);
+            assert!(updated_model.sections.iter().all(|s| !s.items.is_empty()));
+            press(&mut host, Key::Escape, Mods::default());
+            idle(&mut host);
+
+            // Direct disconnect invocation is blocked when can_disconnect is false, allowed when true.
+            host.runtime().update(|app, tx| {
+                seed_for_test_tx(
+                    app,
+                    vec![vec![
+                        make_share("dav-rw", "WebDAV Share", "davs://cloud.local/rw", true),
+                        make_share("dav-ro", "WebDAV NoUnmount", "davs://cloud.local/ro", false),
+                    ]],
+                    tx,
+                );
+                disconnect(app, "dav-ro", tx);
+                disconnect(app, "dav-rw", tx);
+            });
+            assert_eq!(
+                *events.borrow(),
+                vec![("dav-rw".to_owned(), "disconnect")],
+                "disconnect must ignore non-unmountable network shares and run for unmountable ones"
+            );
         },
     );
 }
