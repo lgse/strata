@@ -300,11 +300,6 @@ impl SystemAppearance {
     }
 
     #[cfg(test)]
-    pub(crate) fn has_gnome_settings(&self) -> bool {
-        self.inner.borrow().gnome_settings.is_some()
-    }
-
-    #[cfg(test)]
     pub(crate) fn set_portal_scheme(&self, scheme: ColorScheme) {
         apply_portal_scheme(&self.inner, scheme);
     }

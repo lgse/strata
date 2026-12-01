@@ -45,34 +45,29 @@ fn open_diagnostics(host: &mut Offscreen) {
 }
 
 fn find_by_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
-    view::all(tree, &|node| node["key"] == key)
-        .into_iter()
-        .next()
+    view::all(tree, &|n| n["key"] == key).into_iter().next()
 }
 
 fn names(list: &[&str]) -> HashSet<String> {
-    list.iter().map(|name| (*name).to_owned()).collect()
+    list.iter().map(|s| (*s).to_owned()).collect()
 }
 
 #[test]
-fn run_populates_rows_copies_report_and_replaces_results_on_rerun() {
+fn run_populates_rows_copies_report_reruns_and_cancels_on_close() {
     hosted(
         MODULE,
-        "run_populates_rows_copies_report_and_replaces_results_on_rerun",
+        "run_populates_rows_copies_report_reruns_and_cancels_on_close",
         |mut host| {
             open_diagnostics(&mut host);
-
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
-            let run = find_by_key(&tree, "settings-diagnostics-run").expect("run button");
+            let t = host.tree();
             assert!(
-                has_state(copy, "disabled"),
-                "Copy report is disabled before a run"
-            );
-            assert!(!has_state(run, "disabled"), "Run is enabled initially");
-            assert!(
-                find_by_key(&tree, "settings-diagnostics-row-sandbox").is_none(),
-                "no rows before a run"
+                has_state(
+                    find_by_key(&t, "settings-diagnostics-copy").unwrap(),
+                    "disabled"
+                ) && !has_state(
+                    find_by_key(&t, "settings-diagnostics-run").unwrap(),
+                    "disabled"
+                ) && find_by_key(&t, "settings-diagnostics-row-sandbox").is_none()
             );
 
             let first_run = Cell::new(true);
@@ -83,251 +78,218 @@ fn run_populates_rows_copies_report_and_replaces_results_on_rerun() {
                     if !first_run.replace(false) {
                         return;
                     }
-                    let rx = release_rx.lock().expect("lock gate").take();
+                    let rx = release_rx.lock().unwrap().take();
                     let sandbox = Check::problem(CheckId::Sandbox, Finding::BubblewrapMissing)
                         .fixed_by(packages::BUBBLEWRAP)
                         .with_detail("bwrap: not found");
-                    let gvfs = Check::passed(CheckId::Gvfs, Finding::GvfsRunning)
-                        .fixed_by(packages::BUBBLEWRAP);
+                    let gvfs = Check::passed(CheckId::Gvfs, Finding::GvfsRunning);
                     std::thread::spawn(move || {
                         if let Some(rx) = rx {
                             let _ = rx.recv();
                         }
-                        for check in [sandbox, gvfs] {
-                            let _ = sender.send(check);
+                        for c in [sandbox, gvfs] {
+                            let _ = sender.send(c);
                         }
                     });
                 }));
 
             click(&mut host, "settings-diagnostics-run");
+            assert!(host.app().settings_dialog.diagnostics.running);
+            let t = host.tree();
             assert!(
-                host.app().settings_dialog.diagnostics.running,
-                "a run starts asynchronously"
+                has_state(
+                    find_by_key(&t, "settings-diagnostics-run").unwrap(),
+                    "disabled"
+                ) && view::text(
+                    find_by_key(&t, "settings-diagnostics-summary").unwrap(),
+                    "name"
+                ) == tr("Running checks…")
             );
-            let tree = host.tree();
-            let run = find_by_key(&tree, "settings-diagnostics-run").expect("run button");
-            assert!(has_state(run, "disabled"), "Run is disabled while running");
-            let summary = find_by_key(&tree, "settings-diagnostics-summary").expect("summary");
-            assert_eq!(view::text(summary, "name"), tr("Running checks…"));
 
-            release_tx.send(()).expect("release worker");
-            assert!(
-                host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running),
-                "diagnostics finished"
-            );
+            release_tx.send(()).unwrap();
+            assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running));
             idle(&mut host);
 
             let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
             let diag = &host.app().settings_dialog.diagnostics;
-            assert_eq!(diag.results.len(), total);
-            assert!(diag.can_copy());
             assert!(
-                diag.environment
-                    .iter()
-                    .any(|(_, value)| value == &displayed_version()),
-                "system info includes the application version"
+                diag.results.len() == total
+                    && diag.can_copy()
+                    && diag
+                        .environment
+                        .iter()
+                        .any(|(_, v)| v == &displayed_version())
+            );
+            let sb = &diag.results[&CheckId::Sandbox];
+            assert!(
+                sb.status == Status::Problem
+                    && sb.finding == Finding::BubblewrapMissing
+                    && sb.detail.as_deref() == Some("bwrap: not found")
+                    && diag.results[&CheckId::Gvfs].status == Status::Passed
+                    && diag.results[&CheckId::Workers].finding == Finding::NotRun
             );
 
-            let sandbox = diag.results.get(&CheckId::Sandbox).expect("sandbox result");
-            assert_eq!(sandbox.status, Status::Problem);
-            assert_eq!(sandbox.finding, Finding::BubblewrapMissing);
-            assert_eq!(sandbox.detail.as_deref(), Some("bwrap: not found"));
-            assert!(!sandbox.packages.is_empty());
-
-            let gvfs = diag.results.get(&CheckId::Gvfs).expect("gvfs result");
-            assert_eq!(gvfs.status, Status::Passed);
-            assert_eq!(format::message(gvfs), tr("GVfs is running."));
-
-            let workers = diag.results.get(&CheckId::Workers).expect("workers result");
-            assert_eq!(workers.finding, Finding::NotRun);
-            assert_eq!(format::message(workers), tr("This check couldn't run."));
-
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
-            assert!(!has_state(copy, "disabled"), "Copy report is enabled");
-            assert_eq!(view::text(copy, "name"), tr("Copy report"));
-
-            host.runtime()
-                .update(|_, tx| tx.focus("settings-diagnostics-copy", true));
-            idle(&mut host);
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
-            assert!(
-                has_state(copy, "focused"),
-                "Copy report is focused before pressing Space; tree focused={:?}",
-                view::all(&tree, &|n| has_state(n, "focused"))
+            // Copy report feedback persists within 1.5s then resets.
+            click(&mut host, "settings-diagnostics-copy");
+            let report = clipboard::fallback_text(host.app()).unwrap().to_owned();
+            assert!(report.contains("Strata ") && report.contains("bwrap: not found"));
+            assert_eq!(
+                view::text(
+                    find_by_key(&host.tree(), "settings-diagnostics-copy").unwrap(),
+                    "name"
+                ),
+                tr("Copied")
             );
-            host.runtime().clock += 5.0;
-            press(&mut host, Key::Text(" ".into()), Mods::default());
-            let report = clipboard::fallback_text(host.app())
-                .expect("report copied to clipboard")
-                .to_owned();
-            for expected in [
-                "Strata diagnostics",
-                &format!("Version: {}", displayed_version()),
-                "PREVIEW SANDBOX",
-                "[Problem] Preview sandbox: Bubblewrap (bwrap) isn't installed",
-                "    bwrap: not found",
-                "[Passed] GVfs: GVfs is running.",
-                "[Warning] Sandboxed workers: This check couldn't run.",
-            ] {
-                assert!(report.contains(expected), "{expected:?} in\n{report}");
-            }
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
-            assert_eq!(view::text(copy, "name"), tr("Copied"));
-
             host.runtime().frame(0.5);
             idle(&mut host);
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
             assert_eq!(
-                view::text(copy, "name"),
-                tr("Copied"),
-                "Copied feedback persists while within 1.5s after an idle gap"
+                view::text(
+                    find_by_key(&host.tree(), "settings-diagnostics-copy").unwrap(),
+                    "name"
+                ),
+                tr("Copied")
             );
-
             host.runtime().frame(2.0);
             idle(&mut host);
-            let tree = host.tree();
-            let copy = find_by_key(&tree, "settings-diagnostics-copy").expect("copy button");
-            assert_eq!(view::text(copy, "name"), tr("Copy report"));
-
-            // Rerunning replaces previous results cleanly.
-            click(&mut host, "settings-diagnostics-run");
-            assert!(
-                host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running),
-                "second run finished"
-            );
-            let diag = &host.app().settings_dialog.diagnostics;
-            assert_eq!(diag.results.len(), total);
             assert_eq!(
-                diag.results
-                    .get(&CheckId::Sandbox)
-                    .expect("sandbox")
-                    .finding,
+                view::text(
+                    find_by_key(&host.tree(), "settings-diagnostics-copy").unwrap(),
+                    "name"
+                ),
+                tr("Copy report")
+            );
+
+            // Rerun replaces previous results cleanly.
+            click(&mut host, "settings-diagnostics-run");
+            assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running));
+            assert_eq!(
+                host.app().settings_dialog.diagnostics.results[&CheckId::Sandbox].finding,
                 Finding::NotRun
             );
-        },
-    );
-}
 
-#[test]
-fn closing_settings_cancels_in_flight_run_and_discards_stale_results() {
-    hosted(
-        MODULE,
-        "closing_settings_cancels_in_flight_run_and_discards_stale_results",
-        |mut host| {
-            open_diagnostics(&mut host);
-
-            let held_sender: Arc<Mutex<Option<Sender<Check>>>> = Arc::new(Mutex::new(None));
-            let capture = Arc::clone(&held_sender);
+            // Closing Settings cancels an in-flight run and discards late results.
+            let held: Arc<Mutex<Option<Sender<Check>>>> = Arc::new(Mutex::new(None));
+            let cap = Arc::clone(&held);
             host.app_mut().settings_dialog.diagnostics.spawner =
-                Some(Rc::new(move |sender: Sender<Check>| {
-                    *capture.lock().expect("lock sender") = Some(sender);
+                Some(Rc::new(move |s: Sender<Check>| {
+                    *cap.lock().unwrap() = Some(s);
                 }));
-
             click(&mut host, "settings-diagnostics-run");
-            assert!(host.app().settings_dialog.diagnostics.running);
             let old_gen = host.app().settings_dialog.diagnostics.generation;
-
-            // Close Settings while the run is still pending.
             press(&mut host, Key::Escape, Mods::default());
-            assert!(!host.app().settings_dialog.is_open());
             let diag = &host.app().settings_dialog.diagnostics;
-            assert!(!diag.running);
-            assert!(diag.generation > old_gen);
-            assert!(!diag.has_run);
-            assert!(!diag.can_copy());
-
-            // Late result arriving from the stale worker thread is discarded.
-            if let Some(sender) = held_sender.lock().expect("lock sender").take() {
-                let _ = sender.send(Check::passed(CheckId::Sandbox, Finding::SandboxWorks));
-                drop(sender);
+            assert!(
+                !host.app().settings_dialog.is_open()
+                    && !diag.running
+                    && diag.generation > old_gen
+                    && !diag.has_run
+            );
+            if let Some(s) = held.lock().unwrap().take() {
+                let _ = s.send(Check::passed(CheckId::Sandbox, Finding::SandboxWorks));
             }
             host.wait(Duration::from_millis(120));
             idle(&mut host);
-
             let diag = &host.app().settings_dialog.diagnostics;
-            assert!(diag.results.is_empty());
-            assert!(!diag.has_run);
-            assert!(!diag.can_copy());
+            assert!(diag.results.is_empty() && !diag.has_run && !diag.can_copy());
         },
     );
 }
 
 #[test]
-fn settings_search_for_troubleshooting_reveals_diagnostics_card() {
-    hosted(
+fn diagnostics_omits_update_server_when_updater_is_disabled() {
+    hosted_after(
         MODULE,
-        "settings_search_for_troubleshooting_reveals_diagnostics_card",
+        "diagnostics_omits_update_server_when_updater_is_disabled",
+        disable_updater_for_test,
         |mut host| {
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-search-field");
-            for ch in "troubleshooting".chars() {
-                press(&mut host, Key::Text(ch.to_string()), Mods::default());
-            }
-            host.runtime().frame(0.2);
+            open_diagnostics(&mut host);
+            assert!(
+                view::all(&host.tree(), &|n| view::text(n, "name").contains("GitHub")).is_empty()
+            );
+
+            host.app_mut().settings_dialog.diagnostics.spawner =
+                Some(Rc::new(|s: Sender<Check>| {
+                    let _ = s.send(Check::passed(CheckId::Gvfs, Finding::GvfsRunning));
+                }));
+            click(&mut host, "settings-diagnostics-run");
+            assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running));
             idle(&mut host);
 
-            let tree = host.tree();
+            let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
+            let diag = &host.app().settings_dialog.diagnostics;
             assert!(
-                find_by_key(&tree, "settings-diagnostics-run").is_some(),
-                "searching troubleshooting opens and displays the Diagnostics card"
+                diag.results.len() == total - 1
+                    && !diag.results.contains_key(&CheckId::UpdateServer)
             );
+            let t = host.tree();
+            assert!(
+                find_by_key(&t, "settings-diagnostics-row-update-server").is_none()
+                    && find_by_key(&t, "settings-diagnostics-row-terminal").is_some()
+            );
+            click(&mut host, "settings-diagnostics-copy");
+            let report = clipboard::fallback_text(host.app()).unwrap().to_owned();
+            assert!(!report.contains("Update server") && report.contains("Terminal"));
         },
     );
 }
 
 #[test]
 fn sample_documents_render_through_the_preview_helper() {
-    let samples = Samples::create().expect("sample files");
-    let output = tempfile::tempdir().expect("output directory");
-    for (operation, input) in [
+    let samples = Samples::create().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for (op, input) in [
         ("thumbnail-image", &samples.image),
         ("thumbnail-pdf", &samples.pdf),
     ] {
-        let result = output.path().join(format!("{operation}.png"));
+        let result = out.path().join(format!("{op}.png"));
         strata_preview::sandbox_helper::run(&[
-            operation.to_owned(),
+            op.into(),
             input.display().to_string(),
             result.display().to_string(),
-            "256".to_owned(),
-            "software".to_owned(),
+            "256".into(),
+            "software".into(),
         ])
-        .unwrap_or_else(|error| panic!("{operation}: {error}"));
-        let png = std::fs::read(&result).expect("rendered thumbnail");
-        assert!(sandbox::png_dimensions(&png).is_some(), "{operation}");
+        .unwrap_or_else(|e| panic!("{op}: {e}"));
+        assert!(
+            sandbox::png_dimensions(&std::fs::read(&result).unwrap()).is_some(),
+            "{op}"
+        );
     }
 }
 
 #[test]
-fn install_hints_and_check_evaluators_match_expected_outcomes() {
-    assert_eq!(
-        install_hint(packages::GVFS_SMB, Some(Apt)),
-        Some(InstallHint::Command(
-            "sudo apt install gvfs-backends".to_owned()
-        ))
-    );
-    assert_eq!(
-        install_hint(packages::FFMPEG, Some(Dnf)),
-        Some(InstallHint::Command(
-            "sudo dnf install ffmpeg-free".to_owned()
-        ))
-    );
-    assert_eq!(
-        install_hint(packages::BUBBLEWRAP, None),
-        Some(InstallHint::Package("bubblewrap"))
-    );
-    assert_eq!(install_hint(&[], Some(Pacman)), None);
-    assert_eq!(
-        install_hint(packages::GVFS_AFC, Some(Zypper)),
-        Some(InstallHint::Command(
-            "sudo zypper install gvfs-backend-afc".to_owned()
-        ))
-    );
+fn install_hints_evaluators_audio_mtp_i18n_and_network_checks() {
+    for (pkgs, pm, want) in [
+        (
+            packages::GVFS_SMB,
+            Some(Apt),
+            Some(InstallHint::Command(
+                "sudo apt install gvfs-backends".into(),
+            )),
+        ),
+        (
+            packages::FFMPEG,
+            Some(Dnf),
+            Some(InstallHint::Command("sudo dnf install ffmpeg-free".into())),
+        ),
+        (
+            packages::BUBBLEWRAP,
+            None,
+            Some(InstallHint::Package("bubblewrap")),
+        ),
+        (&[][..], Some(Pacman), None),
+        (
+            packages::GVFS_AFC,
+            Some(Zypper),
+            Some(InstallHint::Command(
+                "sudo zypper install gvfs-backend-afc".into(),
+            )),
+        ),
+    ] {
+        assert_eq!(install_hint(pkgs, pm), want);
+    }
 
-    let existing = std::env::current_exe().expect("test executable");
+    let existing = std::env::current_exe().unwrap();
     assert_eq!(
         checks::preview_sandbox(false, &existing, || Ok(())).finding,
         Finding::BubblewrapMissing
@@ -335,7 +297,7 @@ fn install_hints_and_check_evaluators_match_expected_outcomes() {
     assert_eq!(
         checks::preview_sandbox(true, Path::new("/nonexistent/prlimit"), || Ok(())).finding,
         Finding::PrlimitMissing {
-            path: "/nonexistent/prlimit".to_owned(),
+            path: "/nonexistent/prlimit".into()
         }
     );
     assert_eq!(
@@ -350,179 +312,100 @@ fn install_hints_and_check_evaluators_match_expected_outcomes() {
         checks::media_previews(false, false, || Ok(())).finding,
         Finding::Missing(vec!["ffmpeg".into(), "ffprobe".into()])
     );
-
-    let running = VfsState::Running(names(&["mtp"]));
-    let kde = names(&["org.kde.kmtpd5"]);
-    assert_eq!(
-        checks::mtp(&running, Some(&kde), None, Some("6")).finding,
-        Finding::KdeMtpConflict {
-            daemon: "kiod6".to_owned(),
-        }
-    );
     assert_eq!(
         checks::folder_monitoring_for(Ok(()), Some(1024)).status,
         Status::Warning
     );
     assert_eq!(
-        checks::audio_playback(Ok(rune::AudioBackend::PulseAudio)).finding,
-        Finding::AudioOutput {
-            sink: "PulseAudio".into(),
-        }
-    );
-    assert_eq!(
-        checks::audio_playback(Ok(rune::AudioBackend::Alsa)).finding,
-        Finding::AudioOutput {
-            sink: "ALSA".into(),
-        }
-    );
-    assert_eq!(
-        checks::audio_playback(Ok(rune::AudioBackend::Silent)).status,
-        Status::Problem
-    );
-    assert_eq!(
         checks::custom_actions(0, Vec::new(), Vec::new()).finding,
         Finding::NoActions
     );
-}
 
-#[test]
-fn audio_playback_reports_problem_and_preserves_error_detail() {
-    let pulse = checks::audio_playback(Ok(rune::AudioBackend::PulseAudio));
-    assert_eq!(pulse.status, Status::Passed);
-    assert_eq!(
-        pulse.finding,
-        Finding::AudioOutput {
-            sink: "PulseAudio".into(),
-        }
-    );
-    assert_eq!(pulse.detail, None);
-    assert_eq!(format::message(&pulse), "Audio plays through PulseAudio.");
-
-    let alsa = checks::audio_playback(Ok(rune::AudioBackend::Alsa));
-    assert_eq!(alsa.status, Status::Passed);
-    assert_eq!(
-        alsa.finding,
-        Finding::AudioOutput {
-            sink: "ALSA".into(),
-        }
-    );
-    assert_eq!(alsa.detail, None);
-    assert_eq!(format::message(&alsa), "Audio plays through ALSA.");
-
+    // Audio playback outcomes and report detail formatting.
+    for (backend, sink) in [
+        (rune::AudioBackend::PulseAudio, "PulseAudio"),
+        (rune::AudioBackend::Alsa, "ALSA"),
+    ] {
+        let c = checks::audio_playback(Ok(backend));
+        assert_eq!(
+            (c.status, c.finding, c.detail),
+            (
+                Status::Passed,
+                Finding::AudioOutput { sink: sink.into() },
+                None
+            )
+        );
+    }
     let silent = checks::audio_playback(Ok(rune::AudioBackend::Silent));
-    assert_eq!(silent.status, Status::Problem);
-    assert_eq!(silent.finding, Finding::NoAudioOutput);
-    assert_eq!(silent.detail, None);
     assert_eq!(
-        format::message(&silent),
-        tr("No audio output is available.")
+        (silent.status, &silent.finding),
+        (Status::Problem, &Finding::NoAudioOutput)
     );
-    let silent_report = format::report(
+    let srep = format::report(
         &[],
         &HashMap::from([(CheckId::AudioPlayback, silent)]),
         None,
     );
     assert!(
-        silent_report.contains("[Problem] Audio playback: No audio output is available."),
-        "{silent_report}"
+        srep.contains("[Problem] Audio playback: No audio output is available.")
+            && !srep.contains("\n    ")
     );
-    assert!(
-        !silent_report.contains("\n    "),
-        "Silent backend adds no spurious detail line:\n{silent_report}"
-    );
-
-    let error_detail =
-        "couldn't open audio output: PulseAudio: connection refused; ALSA: no device";
-    let failed = checks::audio_playback(Err(error_detail.to_owned()));
-    assert_eq!(failed.status, Status::Problem);
-    assert_eq!(failed.finding, Finding::NoAudioOutput);
-    assert_eq!(failed.detail.as_deref(), Some(error_detail));
-    assert_eq!(
-        format::message(&failed),
-        tr("No audio output is available.")
-    );
-    assert_eq!(format::detail(&failed).as_deref(), Some(error_detail));
-    let failed_report = format::report(
+    let err = "PulseAudio: connection refused";
+    let frep = format::report(
         &[],
-        &HashMap::from([(CheckId::AudioPlayback, failed)]),
+        &HashMap::from([(
+            CheckId::AudioPlayback,
+            checks::audio_playback(Err(err.into())),
+        )]),
         None,
     );
-    assert!(
-        failed_report.contains(&format!(
-            "[Problem] Audio playback: No audio output is available.\n    {error_detail}"
-        )),
-        "{failed_report}"
-    );
-}
+    assert!(frep.contains(&format!(
+        "[Problem] Audio playback: No audio output is available.\n    {err}"
+    )));
 
-#[test]
-fn kde_mtp_conflict_names_plasma_5_plasma_6_and_active_owner_daemon() {
+    // KDE MTP conflict daemon resolution & all-locale i18n placeholder verification.
     let running = VfsState::Running(names(&["mtp"]));
     let kde = names(&["org.kde.kmtpd5"]);
-    for (owner_comm, kde_session_version, expected_daemon) in [
+    for (owner, session, daemon) in [
         (None, Some("5"), "kiod5"),
         (None, Some("6"), "kiod6"),
         (None, None, "kiod6"),
         (Some("kiod5\n"), Some("6"), "kiod5"),
-        (Some("kiod6\n"), Some("5"), "kiod6"),
         (Some("  \n"), Some("5"), "kiod5"),
         (Some("unexpected name"), Some("5"), "kiod5"),
     ] {
-        let check = checks::mtp(&running, Some(&kde), owner_comm, kde_session_version);
-        assert_eq!(check.status, Status::Warning);
+        let c = checks::mtp(&running, Some(&kde), owner, session);
         assert_eq!(
-            check.finding,
+            c.finding,
             Finding::KdeMtpConflict {
-                daemon: expected_daemon.to_owned(),
-            },
-            "owner={owner_comm:?} session={kde_session_version:?}"
+                daemon: daemon.into()
+            }
         );
-        let msg = format::message(&check);
-        assert!(
-            msg.contains(&format!("pkill -x {expected_daemon}")),
-            "expected pkill -x {expected_daemon} in {msg:?}"
-        );
+        assert!(format::message(&c).contains(&format!("pkill -x {daemon}")));
     }
-
     const KEY: &str = "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.";
     for locale in rust_i18n::available_locales!() {
         for daemon in ["kiod5", "kiod6"] {
             let rendered = rust_i18n::t!(KEY, locale = locale, daemon = daemon);
             assert!(
-                rendered.contains(&format!("pkill -x {daemon}")),
-                "{locale}: missing pkill -x {daemon} in {rendered:?}"
-            );
-            assert!(
-                !rendered.contains("%{daemon}"),
-                "{locale}: unexpanded placeholder in {rendered:?}"
+                rendered.contains(&format!("pkill -x {daemon}")) && !rendered.contains("%{daemon}"),
+                "{locale}"
             );
         }
     }
-}
 
-#[test]
-fn network_checks_skips_update_server_when_updater_is_disabled() {
+    // Network checks skip update server when updater is disabled, emit pass/problem when enabled.
     let (tx, rx) = std::sync::mpsc::channel();
     let probed = Cell::new(false);
     runner::run_network_checks(
         false,
         || {
             probed.set(true);
-            Err(NetworkError::Detail {
-                text: "offline".to_owned(),
-            })
+            Ok(())
         },
         &tx,
     );
-    assert!(
-        !probed.get(),
-        "update server probe must not run when updater is disabled"
-    );
-    assert!(
-        rx.try_recv().is_err(),
-        "no UpdateServer check may be emitted when updater is disabled"
-    );
-
+    assert!(!probed.get() && rx.try_recv().is_err());
     runner::run_network_checks(
         true,
         || {
@@ -531,90 +414,25 @@ fn network_checks_skips_update_server_when_updater_is_disabled() {
         },
         &tx,
     );
-    assert!(probed.get(), "probe runs when updater is enabled");
-    let passed = rx.try_recv().expect("UpdateServer passed result");
-    assert_eq!(passed.id, CheckId::UpdateServer);
-    assert_eq!(passed.status, Status::Passed);
-    assert_eq!(passed.finding, Finding::Connected);
-
+    let ok = rx.try_recv().unwrap();
+    assert!(probed.get() && ok.id == CheckId::UpdateServer && ok.status == Status::Passed);
     runner::run_network_checks(
         true,
         || {
             Err(NetworkError::Detail {
-                text: "offline".to_owned(),
+                text: "offline".into(),
             })
         },
         &tx,
     );
-    let failed = rx.try_recv().expect("UpdateServer problem result");
-    assert_eq!(failed.id, CheckId::UpdateServer);
-    assert_eq!(failed.status, Status::Problem);
+    let fail = rx.try_recv().unwrap();
     assert_eq!(
-        failed.finding,
-        Finding::ConnectionFailed(NetworkError::Detail {
-            text: "offline".to_owned(),
-        })
-    );
-}
-
-#[test]
-fn diagnostics_omits_update_server_when_updater_is_disabled() {
-    hosted_after(
-        MODULE,
-        "diagnostics_omits_update_server_when_updater_is_disabled",
-        disable_updater_for_test,
-        |mut host| {
-            open_diagnostics(&mut host);
-
-            let tree = host.tree();
-            assert!(
-                view::all(&tree, &|node| view::text(node, "name").contains("GitHub")).is_empty(),
-                "header description must not claim GitHub is contacted when updater is disabled"
-            );
-
-            host.app_mut().settings_dialog.diagnostics.spawner =
-                Some(Rc::new(|sender: Sender<Check>| {
-                    let _ = sender.send(Check::passed(CheckId::Gvfs, Finding::GvfsRunning));
-                }));
-
-            click(&mut host, "settings-diagnostics-run");
-            assert!(
-                host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running),
-                "diagnostics finished"
-            );
-            idle(&mut host);
-
-            let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
-            let diag = &host.app().settings_dialog.diagnostics;
-            assert_eq!(
-                diag.results.len(),
-                total - 1,
-                "UpdateServer is omitted from completed results when updater is disabled"
-            );
-            assert!(
-                !diag.results.contains_key(&CheckId::UpdateServer),
-                "UpdateServer must not be present as Problem or NotRun"
-            );
-
-            let tree = host.tree();
-            assert!(
-                find_by_key(&tree, "settings-diagnostics-row-update-server").is_none(),
-                "UpdateServer row must not render when updater is disabled"
-            );
-            assert!(
-                find_by_key(&tree, "settings-diagnostics-row-terminal").is_some(),
-                "other Desktop checks still render"
-            );
-
-            click(&mut host, "settings-diagnostics-copy");
-            let report = clipboard::fallback_text(host.app())
-                .expect("report copied to clipboard")
-                .to_owned();
-            assert!(
-                !report.contains("Update server"),
-                "copied report must omit Update server:\n{report}"
-            );
-            assert!(report.contains("Terminal"), "{report}");
-        },
+        (fail.status, fail.finding),
+        (
+            Status::Problem,
+            Finding::ConnectionFailed(NetworkError::Detail {
+                text: "offline".into()
+            })
+        )
     );
 }

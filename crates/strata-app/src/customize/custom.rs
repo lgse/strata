@@ -94,13 +94,6 @@ fn header_icon(item: &Item, picker: &ColorPickerState) -> EntryIcon {
     EntryIcon::new(kind, icon).color(live_color(picker).to_color())
 }
 
-#[cfg(test)]
-pub(super) fn current_header_icon(app: &App) -> Option<EntryIcon> {
-    let item = app.customize.item.as_ref()?;
-    let custom = &app.customize.custom;
-    custom.open.then(|| header_icon(item, &custom.picker))
-}
-
 fn picker() -> ColorPicker<App> {
     ColorPicker::new(PICKER, state, state_mut).words(words())
 }

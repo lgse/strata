@@ -42,8 +42,8 @@ pub(super) const PROGRESS_BAR_KEY: &str = "settings-update-progress";
 pub(super) const MANAGED_BANNER_KEY: &str = "settings-update-managed-banner";
 #[cfg(test)]
 pub(super) use super::release_notes::{
-    AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY, CURRENT_NOTES_EXPANDER_KEY,
-    CURRENT_NOTES_GITHUB_KEY, CURRENT_NOTES_TOGGLE_KEY, NOTES_CARD_KEY,
+    AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY, CURRENT_NOTES_GITHUB_KEY,
+    CURRENT_NOTES_TOGGLE_KEY, NOTES_CARD_KEY,
 };
 
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
