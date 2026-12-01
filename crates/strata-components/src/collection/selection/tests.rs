@@ -707,9 +707,14 @@ fn end_band_aligns_anchor_and_cursor_for_subsequent_range_extension() {
     sel.begin_band(BandMode::Add);
     sel.band(&s, &(4..7).into());
     sel.end_band(&s, BandDirection::Backward);
+    assert!(sel.ended_band());
     assert_eq!(selected(&sel, &s), [0, 4, 5, 6]);
     assert_eq!((anchor(&sel), cursor(&sel)), (Some(6), Some(4)));
     sel.extend_to(&s, 3, Extend::Replace);
+    assert!(
+        !sel.ended_band(),
+        "subsequent range extension clears ended_band"
+    );
     assert_eq!(selected(&sel, &s), [3, 4, 5, 6]);
 }
 
@@ -722,6 +727,7 @@ fn empty_band_and_ctrl_untoggle_leave_anchor_and_cursor_consistent() {
     fresh.begin_band(BandMode::Replace);
     fresh.band(&s, &IndexRanges::new());
     assert!(!fresh.end_band(&s, BandDirection::Forward).any());
+    assert!(!fresh.ended_band());
     assert!(fresh.is_empty());
     assert_eq!((anchor(&fresh), cursor(&fresh)), (None, None));
 

@@ -296,6 +296,12 @@ impl Columns {
         })
     }
 
+    pub(crate) fn ended_band(&self, depth: usize) -> bool {
+        self.state
+            .column(depth)
+            .is_some_and(|column| column.collection.selection.ended_band())
+    }
+
     /// How many columns both the listings and the view hold.
     fn open(&self) -> usize {
         self.state.len().min(self.listings.columns.len())

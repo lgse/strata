@@ -129,6 +129,10 @@ impl Single {
     pub(crate) fn in_band(&self) -> bool {
         self.pane.collection().selection.in_band()
     }
+
+    pub(crate) fn ended_band(&self) -> bool {
+        self.pane.collection().selection.ended_band()
+    }
 }
 
 pub(crate) fn sync_worn<V: SinglePane>(app: &mut App) {
@@ -739,7 +743,6 @@ fn clicked<V: SinglePane>(app: &App, depth: usize, id: EntryId) {
 }
 
 pub(crate) fn moved(app: &mut App, tx: &mut Tx) {
-    crate::preview::note_band(app);
     // The user's own move: the cursor is no first visit's any more.
     shell::restore_memory(app).set_visit_cursor(None);
     if filter::shows_in_place_pane(app) {

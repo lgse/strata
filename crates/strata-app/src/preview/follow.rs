@@ -17,10 +17,6 @@ pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_
             position: Some(position),
             ..
         }
-        | BrowserEvent::SelectionSynced {
-            depth,
-            focused: Some(position),
-        }
         | BrowserEvent::SelectionSetChanged {
             depth,
             focused: position,
@@ -30,17 +26,29 @@ pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_
             let entry = browser.entry_at(depth, *position);
             heard.then(move |app: &mut App, tx: &mut Tx| follow_focus(app, depth, entry, tx));
         }
+        BrowserEvent::SelectionSynced {
+            depth,
+            focused: Some(position),
+        } => {
+            let depth = *depth;
+            let entry = browser.entry_at(depth, *position);
+            heard
+                .then(move |app: &mut App, tx: &mut Tx| follow_synced_focus(app, depth, entry, tx));
+        }
         BrowserEvent::FocusChanged {
             depth,
             position: None,
             ..
+        } => {
+            let depth = *depth;
+            heard.then(move |app: &mut App, tx: &mut Tx| follow_focus(app, depth, None, tx));
         }
-        | BrowserEvent::SelectionSynced {
+        BrowserEvent::SelectionSynced {
             depth,
             focused: None,
         } => {
             let depth = *depth;
-            heard.then(move |app: &mut App, tx: &mut Tx| follow_focus(app, depth, None, tx));
+            heard.then(move |app: &mut App, tx: &mut Tx| follow_synced_focus(app, depth, None, tx));
         }
         BrowserEvent::LoadFinished { depth, .. } | BrowserEvent::LoadFailed { depth, .. } => {
             let depth = *depth;
@@ -72,21 +80,21 @@ fn hear_splices(depth: usize, splices: &[EntrySplice], heard: &mut Heard<'_, App
     heard.then(move |app: &mut App, tx: &mut Tx| follow_removal(app, depth, tx));
 }
 
+fn follow_synced_focus(app: &mut App, depth: usize, entry: Option<FileEntry>, tx: &mut Tx) -> bool {
+    // Releasing a marquee updates cursor/anchor for Shift+arrow, but must not open a closed preview.
+    if session::ended_band(app, depth) && !app.preview.drawer.is_open() {
+        return false;
+    }
+    follow_focus(app, depth, entry, tx)
+}
+
 pub(super) fn follow_focus(
     app: &mut App,
     depth: usize,
     entry: Option<FileEntry>,
     tx: &mut Tx,
 ) -> bool {
-    if !app.preview.enabled {
-        return false;
-    }
-    if session::in_band(app) {
-        app.preview.was_in_band = true;
-        return false;
-    }
-    // Releasing a marquee updates cursor/anchor for Shift+arrow, but must not open a closed preview.
-    if app.preview.was_in_band && !app.preview.drawer.is_open() {
+    if !app.preview.enabled || session::in_band(app) {
         return false;
     }
     if let Some(target) = preview_target(entry.clone()) {
@@ -123,7 +131,7 @@ pub(crate) fn follow_filter_pick(app: &mut App) {
     let later = app.preview.loader.later.clone();
     later.then(
         |app: &mut App, tx: &mut Tx| match filter::targets::preview_result(app) {
-            Some((depth, entry)) => follow_focus(app, depth, Some(entry), tx),
+            Some((depth, entry)) => follow_synced_focus(app, depth, Some(entry), tx),
             None => false,
         },
     );
@@ -135,12 +143,6 @@ pub(crate) fn follow_active_column(app: &mut App, tx: &mut Tx) {
     };
     let entry = app.browser.cursor_entry(depth);
     follow_focus(app, depth, entry, tx);
-}
-
-pub(crate) fn note_band(app: &mut App) {
-    if session::in_band(app) {
-        app.preview.was_in_band = true;
-    }
 }
 
 pub(crate) fn note_click_opening(app: &mut App, depth: usize, position: usize) {
