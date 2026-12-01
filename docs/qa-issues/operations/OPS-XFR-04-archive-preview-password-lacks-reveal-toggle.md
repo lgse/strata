@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-04
 title: "Archive preview password field lacks show/hide password visibility toggle"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -59,3 +59,7 @@ The encrypted-archive password prompt inside the Archive Preview drawer renders 
 
 - Add `revealed: bool` to `PromptState` (syncing `self.edit.secure = !self.revealed`) and localized `show_password` / `hide_password` fields to `PromptLabels` in `crates/strata-components/src/viewers/archive/prompt.rs` (wired from `crates/strata-app/src/preview/labels.rs`).
 - Render a focusable `IconButton` toggling `IconName::Eye` / `IconName::EyeOff` inside the password field container (matching `crates/strata-app/src/archive/view.rs:118-132`), and add a unit test in `crates/strata-components/src/viewers/archive/tests.rs`.
+
+## Resolution
+
+Added plaintext visibility toggle state (`revealed: bool`, syncing `TextEdit::set_revealed` while keeping `secure` protections enabled) and `show_password` / `hide_password` fields on `PromptLabels` in `crates/strata-components/src/viewers/archive/prompt.rs`, wired to the existing `"Show password"` / `"Hide password"` i18n keys in `crates/strata-app/src/preview/labels.rs`. Rendered a focusable trailing `IconButton` (`IconName::Eye` / `IconName::EyeOff`, `IconButton::help` for tooltip and accessible name without duplicate description, `.press_on_return()`) inside the password `TextInput`, and added behavioral tests in `crates/strata-components/src/viewers/archive/tests.rs` and `crates/strata-app/src/preview/archive/tests.rs`.

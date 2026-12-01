@@ -512,3 +512,112 @@ fn archive_preview_list_exposes_localized_accessible_name() {
         },
     );
 }
+
+#[test]
+fn password_prompt_reveal_toggle_exposes_localized_labels_and_resets_on_close_or_switch() {
+    hosted(
+        MODULE,
+        "password_prompt_reveal_toggle_exposes_localized_labels_and_resets_on_close_or_switch",
+        |mut host| {
+            let (folder, first) = setup_folder_with_archive(&mut host, "encrypted.zip");
+            let second = sample_archive_entry(folder.path(), "other.7z");
+
+            let open_needs_password = |host: &mut Offscreen, entry: FileEntry| {
+                host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                    let req = app.preview.loader.current_request.expect("active request");
+                    load::on_event(
+                        app,
+                        req,
+                        PreviewEvent::NeedsPassword {
+                            request_id: req,
+                            entry,
+                        },
+                        tx,
+                    );
+                });
+                while host.turn() {}
+            };
+
+            let reveal_node = |host: &mut Offscreen| {
+                let tree = host.tree();
+                let nodes = view::all(&tree, &|node| {
+                    node["key"] == "preview-archive-prompt-reveal"
+                });
+                assert_eq!(nodes.len(), 1, "expected one password reveal button");
+                let node = nodes[0];
+                (
+                    node["role"].as_str().map(str::to_owned),
+                    node["name"].as_str().map(str::to_owned),
+                    node["description"].as_str().map(str::to_owned),
+                )
+            };
+
+            // Open first locked archive: starts masked with "Show password".
+            press_without_draining(&mut host, Key::Right);
+            open_needs_password(&mut host, first.clone());
+            assert_eq!(
+                reveal_node(&mut host),
+                (Some("button".into()), Some("Show password".into()), None)
+            );
+            match &host.app().preview.viewer {
+                Viewer::ArchivePrompt(prompt) => assert!(!prompt.is_revealed()),
+                _ => panic!("expected archive password prompt"),
+            }
+
+            // Tab to reveal button and toggle plaintext visibility with Space.
+            press(&mut host, Key::Tab);
+            assert_eq!(
+                focused_key(&mut host).as_deref(),
+                Some("preview-archive-prompt-reveal")
+            );
+            press(&mut host, Key::Text(" ".into()));
+            assert_eq!(
+                reveal_node(&mut host),
+                (Some("button".into()), Some("Hide password".into()), None)
+            );
+            match &host.app().preview.viewer {
+                Viewer::ArchivePrompt(prompt) => {
+                    assert!(prompt.is_revealed());
+                    assert!(prompt.edit.is_secure());
+                    assert!(prompt.edit.is_revealed());
+                }
+                _ => panic!("expected archive password prompt"),
+            }
+
+            // Escape closes preview; reopening the same archive starts masked again.
+            press(&mut host, Key::Escape);
+            assert!(!host.app().preview.enabled);
+            press_without_draining(&mut host, Key::Right);
+            open_needs_password(&mut host, first);
+            assert_eq!(
+                reveal_node(&mut host),
+                (Some("button".into()), Some("Show password".into()), None)
+            );
+            match &host.app().preview.viewer {
+                Viewer::ArchivePrompt(prompt) => assert!(!prompt.is_revealed()),
+                _ => panic!("expected archive password prompt"),
+            }
+
+            // Reveal again, then switch to another locked archive: resets to masked.
+            press(&mut host, Key::Tab);
+            press(&mut host, Key::Enter);
+            assert_eq!(
+                reveal_node(&mut host),
+                (Some("button".into()), Some("Hide password".into()), None)
+            );
+            let second_for_show = second.clone();
+            host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                crate::preview::session::show(app, second_for_show, Some(0), tx);
+            });
+            open_needs_password(&mut host, second);
+            assert_eq!(
+                reveal_node(&mut host),
+                (Some("button".into()), Some("Show password".into()), None)
+            );
+            match &host.app().preview.viewer {
+                Viewer::ArchivePrompt(prompt) => assert!(!prompt.is_revealed()),
+                _ => panic!("expected archive password prompt"),
+            }
+        },
+    );
+}

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use rune::{El, KeyEvent, LiveRegion, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, TextInput};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
@@ -11,6 +11,7 @@ use strata_kit::look::Look;
 #[derive(Debug)]
 pub struct PromptState {
     pub edit: TextEdit,
+    revealed: bool,
     error: Option<String>,
     /// How many errors have been set: the error node's key, so each one is a new live node.
     attempt: u64,
@@ -20,6 +21,7 @@ impl Default for PromptState {
     fn default() -> Self {
         PromptState {
             edit: TextEdit::new("").secure(),
+            revealed: false,
             error: None,
             attempt: 0,
         }
@@ -30,6 +32,27 @@ impl PromptState {
     /// Asks for keyboard focus on the field, once.
     pub fn focus(&mut self) {
         self.edit.focused = true;
+    }
+
+    /// Whether the password field currently displays plaintext instead of bullets.
+    pub fn is_revealed(&self) -> bool {
+        self.revealed
+    }
+
+    /// Toggles plaintext display on the password field while keeping all secure-input protections.
+    pub fn set_revealed(&mut self, revealed: bool) {
+        self.revealed = revealed;
+        self.edit.set_revealed(revealed);
+    }
+
+    /// Flips plaintext visibility on the password field.
+    pub fn toggle_revealed(&mut self) {
+        self.set_revealed(!self.revealed);
+    }
+
+    /// Resets the prompt back to a fresh, masked, error-free state.
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 
     pub fn set_error(&mut self, error: Option<String>) {
@@ -53,6 +76,8 @@ pub struct PromptLabels {
     pub detail: String,
     pub placeholder: String,
     pub unlock: String,
+    pub show_password: String,
+    pub hide_password: String,
 }
 
 impl Default for PromptLabels {
@@ -62,6 +87,8 @@ impl Default for PromptLabels {
             detail: "Enter the password to preview the archive contents".into(),
             placeholder: "Password".into(),
             unlock: "Unlock".into(),
+            show_password: "Show password".into(),
+            hide_password: "Hide password".into(),
         }
     }
 }
@@ -176,12 +203,15 @@ impl<'a, S: 'static> ArchivePrompt<'a, S> {
                 }
             }
         };
+        let reveal = self.reveal_button(look);
         let mut field = TextInput::new(&self.state.edit)
             .secure()
+            .revealed(self.state.revealed)
             .invalid(self.state.error.is_some())
             .placeholder(self.labels.placeholder.clone())
             .label(self.labels.placeholder.clone())
-            .width(Some(look.space.xxl * 8.0))
+            .width(Some(look.space.xxl * 9.0))
+            .trailing(reveal)
             .on_edit(move |s: &mut S| &mut access(s).edit)
             .on_submit(unlock(&self.on_unlock));
         if let Some(error) = self.state.error() {
@@ -194,7 +224,7 @@ impl<'a, S: 'static> ArchivePrompt<'a, S> {
             .build(k)
             .key(format!("{key}-field"))
             .shrink()
-            .min_w(look.space.xxl * 3.0);
+            .min_w(look.space.xxl * 4.0);
         let button = Button::new(self.labels.unlock.clone())
             .variant(ButtonVariant::Submit)
             .on_press_tx(unlock(&self.on_unlock))
@@ -206,5 +236,23 @@ impl<'a, S: 'static> ArchivePrompt<'a, S> {
             .max_w(look.space.xxl * 14.0)
             .child(field)
             .child(button)
+    }
+
+    fn reveal_button(&self, look: &Look) -> El {
+        let access = self.access;
+        let (glyph, label) = if self.state.revealed {
+            (IconName::EyeOff, self.labels.hide_password.clone())
+        } else {
+            (IconName::Eye, self.labels.show_password.clone())
+        };
+        IconButton::new(look.icon(glyph))
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .help(label)
+            .on_press(move |s: &mut S| access(s).toggle_revealed())
+            .build(&look.accent_icon_kit())
+            .focus_ring(2.0, 0.0, look.kit.c.border_focus)
+            .press_on_return()
+            .key(format!("{}-reveal", self.key))
     }
 }

@@ -145,6 +145,8 @@ pub(super) fn archive_prompt() -> PromptLabels {
     labels.detail = tr("Enter the password to preview the archive contents");
     labels.placeholder = tr("Password");
     labels.unlock = tr("Unlock");
+    labels.show_password = tr("Show password");
+    labels.hide_password = tr("Hide password");
     labels
 }
 
