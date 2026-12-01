@@ -8,7 +8,6 @@ use crate::scroll::BarLook;
 
 fn bar(n: usize) -> Position {
     let p = Position::default();
-    let look = BarLook::app(&Look::fallback(false));
     p.configure(
         PositionKeys {
             scroll: "s".into(),
@@ -17,7 +16,7 @@ fn bar(n: usize) -> Position {
             fixed: None,
         },
         n,
-        look,
+        BarLook::app(&Look::fallback(false)),
     );
     p.track(100.0);
     p.viewport([0.0, 0.0, 100.0, 100.0]);
@@ -26,9 +25,7 @@ fn bar(n: usize) -> Position {
 
 fn scroll(p: &Position, offset: f32, heights: &[f32]) {
     let mut tx = Tx::default();
-    let mut y = -offset;
-    let mut first = None;
-    let mut last = 0;
+    let (mut y, mut first, mut last) = (-offset, None, 0);
     for (r, h) in heights.iter().enumerate() {
         if y + h > -200.0 && y < 300.0 {
             p.row(r, [0.0, y, 100.0, *h], &mut tx);
@@ -42,92 +39,67 @@ fn scroll(p: &Position, offset: f32, heights: &[f32]) {
         y += h;
     }
     p.set_visible(first.unwrap_or(0)..last);
-    let total: f32 = heights.iter().sum();
     let mut pos = ScrollPos::default();
     pos.offset = [0.0, offset];
-    pos.max = [0.0, (total - 100.0).max(0.0)];
+    pos.max = [0.0, (heights.iter().sum::<f32>() - 100.0).max(0.0)];
     pos.viewport = [100.0, 100.0];
     pos.drawn = [100.0, 100.0];
     p.follow(pos);
 }
 
 #[test]
-fn the_position_is_rows_not_offsets() {
-    let p = bar(100);
-    let heights = vec![10.0; 100];
-    scroll(&p, 0.0, &heights);
-    assert_eq!(p.progress(), 0.0, "at the first row's top");
-    scroll(&p, 450.0, &heights);
-    assert!((p.start() - 45.0).abs() < 1e-3);
-    assert!((p.progress() - 0.5).abs() < 1e-3);
-    scroll(&p, 900.0, &heights);
-    assert_eq!(p.progress(), 1.0, "with the last row's end in view");
-}
-
-#[test]
-fn a_row_measured_in_view_holds_the_thumb() {
+fn row_progress_invariants_and_reset() {
     let p = bar(100);
     let mut heights = vec![10.0; 100];
+
+    scroll(&p, 0.0, &heights);
+    assert_eq!(p.progress(), 0.0);
     scroll(&p, 450.0, &heights);
+    assert!((p.start() - 45.0).abs() < 1e-3 && (p.progress() - 0.5).abs() < 1e-3);
+
+    // Remeasuring a row in view or below never moves the thumb backward.
     let before = p.progress();
     heights[53] = 40.0;
     scroll(&p, 450.0, &heights);
     assert_eq!(p.progress(), before);
-}
+    heights[80] = 200.0;
+    scroll(&p, 450.0, &heights);
+    assert_eq!(p.progress(), before);
+    scroll(&p, 460.0, &heights);
+    assert!(p.progress() >= before);
 
-#[test]
-fn the_last_row_s_end_in_view_puts_the_thumb_at_the_bottom() {
+    // Bringing the last row's end into view puts the thumb at 1.0.
     let p = bar(100);
     let mut heights = vec![10.0; 100];
     scroll(&p, 850.0, &heights);
     assert!(p.progress() < 1.0);
-    for h in &mut heights[90..] {
-        *h = 5.0;
-    }
+    heights[90..].fill(5.0);
     scroll(&p, 850.0, &heights);
     assert_eq!(p.progress(), 1.0);
-}
 
-#[test]
-fn a_row_measured_below_never_moves_the_thumb_back() {
-    let p = bar(100);
-    let mut heights = vec![10.0; 100];
-    scroll(&p, 450.0, &heights);
-    let before = p.progress();
-    // A row below the viewport measures taller: the content holds, and so does the thumb.
-    heights[80] = 200.0;
-    scroll(&p, 450.0, &heights);
-    assert_eq!(p.progress(), before);
-    // Moving forward never takes it back.
-    scroll(&p, 460.0, &heights);
-    assert!(p.progress() >= before);
-}
-
-#[test]
-fn reset_clears_armed_step_state() {
+    // Reset clears any armed keyboard-step state.
     let p = bar(100);
     let heights = vec![10.0; 100];
     scroll(&p, 0.0, &heights);
-    let mut tx = Tx::default();
-    p.step(1.0, &mut tx);
+    p.step(1.0, &mut Tx::default());
     p.reset();
     scroll(&p, 100.0, &heights);
-    assert!(
-        !p.take_stepped(true),
-        "reset must clear any pending keyboard-step flag"
-    );
+    assert!(!p.take_stepped(true));
 }
 
-struct SyncHost {
-    pos: Position,
-    sync: PositionSync,
-    commits: usize,
-}
-
-fn sync_runtime(pos: Position) -> Runtime<SyncHost> {
+#[test]
+fn position_sync_bounds_stale_steps_settle_drag_and_nan() {
+    struct SyncHost {
+        pos: Position,
+        sync: PositionSync,
+        commits: usize,
+    }
+    let p = bar(100);
+    let heights = vec![10.0; 100];
+    scroll(&p, 0.0, &heights);
     let mut rt = Runtime::new(
         SyncHost {
-            pos,
+            pos: p,
             sync: PositionSync::default(),
             commits: 0,
         },
@@ -144,91 +116,39 @@ fn sync_runtime(pos: Position) -> Runtime<SyncHost> {
     });
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
-    rt
-}
-
-#[test]
-fn poll_bounds_stale_pending_step_and_stops_waking() {
-    let p = bar(100);
-    let heights = vec![10.0; 100];
-    scroll(&p, 0.0, &heights);
-    let mut rt = sync_runtime(p);
     assert_eq!(rt.wake_deadline(), None);
 
-    // Jump to an unmounted row far outside visible 0..10 so `pending` is armed,
-    // then never mount that row so `pending` stays unresolved with no scroll movement.
-    rt.update(|h, tx| h.pos.go_step(60.0, tx));
-    assert!(rt.state.pos.is_stepped());
-    assert!(rt.state.pos.has_pending());
+    // NaN said value is ignored without arming step/pending/wakes.
+    rt.update(|h, tx| h.pos.set_said_value(f64::NAN, tx));
+    assert!(!rt.state.pos.is_stepped() && !rt.state.pos.has_pending());
+    assert_eq!(rt.wake_deadline(), None);
 
+    // Unresolved pending step clears after bounded idle polls and stops waking.
+    rt.update(|h, tx| h.pos.go_step(60.0, tx));
+    assert!(rt.state.pos.is_stepped() && rt.state.pos.has_pending());
     for _ in 0..=MAX_STEP_IDLE_POLLS {
         rt.frame(1.0 / 60.0);
     }
+    assert!(!rt.state.pos.is_stepped() && !rt.state.pos.has_pending());
+    assert_eq!(rt.wake_deadline(), None);
 
-    assert!(
-        !rt.state.pos.is_stepped(),
-        "stale stepped flag must clear after bounded idle polls"
-    );
-    assert!(
-        !rt.state.pos.has_pending(),
-        "stale pending target must clear after bounded idle polls"
-    );
-    assert_eq!(
-        rt.wake_deadline(),
-        None,
-        "poll must stop scheduling Duration::ZERO wakes once bounded idle polls expire"
-    );
-}
-
-#[test]
-fn noop_step_and_pointer_drag_clear_stepped_so_scroll_respects_settle_window() {
-    let p = bar(100);
-    let heights = vec![10.0; 100];
-    scroll(&p, 0.0, &heights);
-    let mut rt = sync_runtime(p);
-
-    // 1. No-op step (Home while already at top) expires cleanly and stops waking.
+    // No-op step expires cleanly, so a subsequent non-step scroll respects SAID_SETTLE_SECS.
     rt.update(|h, tx| h.pos.go_step(0.0, tx));
     for _ in 0..=MAX_STEP_IDLE_POLLS {
         rt.frame(1.0 / 60.0);
     }
-    assert!(!rt.state.pos.is_stepped());
-    assert_eq!(rt.wake_deadline(), None);
-
-    // A subsequent non-step scroll must defer by SAID_SETTLE_SECS, not commit immediately or spin.
+    assert!(!rt.state.pos.is_stepped() && rt.wake_deadline().is_none());
     let commits_before = rt.state.commits;
     scroll(&rt.state.pos, 200.0, &heights);
     rt.frame(1.0 / 60.0);
-    assert_eq!(
-        rt.state.commits, commits_before,
-        "non-step scroll after no-op step must not bypass SAID_SETTLE_SECS"
-    );
+    assert_eq!(rt.state.commits, commits_before);
     let wake = rt.wake_deadline().expect("settle timer armed");
-    assert!(
-        wake - rt.clock >= SAID_SETTLE_SECS - 0.02,
-        "expected settle deadline ~{SAID_SETTLE_SECS}s ahead, got {}",
-        wake - rt.clock
-    );
+    assert!(wake - rt.clock >= SAID_SETTLE_SECS - 0.02);
 
-    // 2. Starting a pointer drag immediately clears an armed stepped flag.
+    // Pointer drag start immediately clears an armed stepped flag.
     rt.update(|h, tx| h.pos.go_step(0.0, tx));
     assert!(rt.state.pos.is_stepped());
     rt.update(|h, tx| h.pos.drag(Phase::Down, 50.0, tx));
-    assert!(
-        !rt.state.pos.is_stepped(),
-        "pointer drag start must clear any earlier stepped flag"
-    );
-    rt.update(|h, tx| h.pos.drag(Phase::Up, 50.0, tx));
-}
-
-#[test]
-fn set_said_value_ignores_nan() {
-    let p = bar(100);
-    let heights = vec![10.0; 100];
-    scroll(&p, 0.0, &heights);
-    let mut rt = sync_runtime(p);
-    rt.update(|h, tx| h.pos.set_said_value(f64::NAN, tx));
     assert!(!rt.state.pos.is_stepped());
-    assert!(!rt.state.pos.has_pending());
-    assert_eq!(rt.wake_deadline(), None);
+    rt.update(|h, tx| h.pos.drag(Phase::Up, 50.0, tx));
 }

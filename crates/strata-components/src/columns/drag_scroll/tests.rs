@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! The speed curve and the machine, against Strata's `drag_scroll.rs` and its tests.
-
 use super::speed::{
     EDGE_MARGIN, MAX_HORIZONTAL_SPEED, MAX_VERTICAL_SPEED, RAMP, band_direction, edge_direction,
     scroll_speed,
@@ -30,120 +28,91 @@ fn strip(offset: f32, max: f32, listing: f32) -> StripGeometry {
 }
 
 #[test]
-fn the_speed_peaks_within_16_points_of_the_edge_at_720_and_520() {
+fn edge_speed_curve_and_dwell_restart() {
     let full = RAMP * 2;
     for at in [0.0, 8.0, 16.0] {
-        assert_eq!(edge_direction(at, 900.0), -1.0, "{at}");
-        assert_eq!(edge_direction(900.0 - at, 900.0), 1.0, "{at}");
+        assert_eq!(edge_direction(at, 900.0), -1.0);
+        assert_eq!(edge_direction(900.0 - at, 900.0), 1.0);
     }
     assert!(edge_direction(30.0, 900.0).abs() < 1.0);
-    assert_eq!(
-        edge_direction(EDGE_MARGIN, 900.0),
-        0.0,
-        "44 from the edge: nothing"
-    );
+    assert_eq!(edge_direction(EDGE_MARGIN, 900.0), 0.0);
     assert_eq!(edge_direction(450.0, 900.0), 0.0);
+    assert_eq!(edge_direction(5.0, 80.0), 0.0);
+    assert_eq!(band_direction(10.0, 100.0, 500.0), 0.0);
     assert_eq!(scroll_speed(1.0, full, MAX_HORIZONTAL_SPEED), 720.0);
     assert_eq!(scroll_speed(-1.0, full, MAX_VERTICAL_SPEED), -520.0);
-    // A span too short for two margins never scrolls.
-    assert_eq!(edge_direction(5.0, 80.0), 0.0);
-    assert_eq!(band_direction(10.0, 100.0, 500.0), 0.0, "above the listing");
-}
 
-#[test]
-fn a_held_drag_glides_toward_the_edge_and_its_dwell_restarts_with_a_new_direction() {
-    let mut m = DragScroll::new();
     let geo = strip(300.0, 600.0, 0.0);
+    let mut m = DragScroll::new();
     assert!(m.over(Some(Point::new(5.0, 300.0))));
     let step = m.step(0.0, &geo, true);
-    assert!(
-        matches!(step.strip, Some(Scroll::Glide(x)) if x < 300.0),
-        "{step:?}"
-    );
-    assert!(step.wake);
-    // Animations off: one frame's travel, at the ramp's floor on the first frame (16 ms).
+    assert!(matches!(step.strip, Some(Scroll::Glide(x)) if x < 300.0) && step.wake);
+
+    // Animations off: instant floor step, then dwell resets on direction reversal.
     let mut m = DragScroll::new();
     m.over(Some(Point::new(5.0, 300.0)));
-    let step = m.step(0.0, &geo, false);
-    let Some(Scroll::Instant(x)) = step.strip else {
-        panic!("{step:?}");
-    };
-    assert!((300.0 - x - 720.0 * 0.35 * 0.016).abs() < 0.01, "{x}");
-    // The other edge: the dwell starts again.
+    assert!(
+        matches!(m.step(0.0, &geo, false).strip, Some(Scroll::Instant(x)) if (300.0 - x - 720.0 * 0.35 * 0.016).abs() < 0.01)
+    );
     m.over(Some(Point::new(895.0, 300.0)));
-    let step = m.step(1.0, &geo, false);
-    let Some(Scroll::Instant(x)) = step.strip else {
-        panic!("{step:?}");
-    };
-    assert!(x > 300.0 && x - 300.0 < 720.0 * 0.36 * 0.05, "{x}");
+    assert!(
+        matches!(m.step(1.0, &geo, false).strip, Some(Scroll::Instant(x)) if x > 300.0 && x - 300.0 < 720.0 * 0.36 * 0.05)
+    );
 }
 
 #[test]
-fn autoscroll_stops_on_leaving_the_edge_the_strip_or_the_end_and_when_the_drag_goes() {
+fn drag_scroll_stops_listings_and_hover_tracking() {
     let geo = strip(300.0, 600.0, 0.0);
-    let start = |m: &mut DragScroll| {
+    let started = || {
+        let mut m = DragScroll::new();
         m.over(Some(Point::new(5.0, 300.0)));
         m.step(0.0, &geo, true);
         assert!(m.scrolling());
+        m
     };
-    // Leaves the edge: a dead stop where the strip is, then nothing.
-    let mut m = DragScroll::new();
-    start(&mut m);
-    m.over(Some(Point::new(450.0, 300.0)));
-    let step = m.step(0.016, &geo, true);
-    assert_eq!(step.strip, Some(Scroll::Stop));
-    assert!(!step.wake);
-    // Leaves the strip (below it).
-    let mut m = DragScroll::new();
-    start(&mut m);
-    m.over(Some(Point::new(5.0, 700.0)));
-    assert_eq!(m.step(0.016, &geo, true).strip, Some(Scroll::Stop));
-    // Drops or ends.
-    let mut m = DragScroll::new();
-    start(&mut m);
-    assert!(m.over(None), "a frame to stop in");
-    let step = m.step(0.016, &geo, true);
-    assert_eq!(step.strip, Some(Scroll::Stop));
-    assert!(!m.scrolling());
-    // At the end: nothing to do.
+
+    // Leaving edge, leaving strip, or ending drag emits Stop; at end stays idle.
+    for next in [
+        Some(Point::new(450.0, 300.0)),
+        Some(Point::new(5.0, 700.0)),
+        None,
+    ] {
+        let mut m = started();
+        let wake = m.over(next);
+        if next.is_none() {
+            assert!(wake);
+        }
+        let step = m.step(0.016, &geo, true);
+        assert_eq!(step.strip, Some(Scroll::Stop));
+        assert!(!step.wake && !m.scrolling());
+    }
     let mut m = DragScroll::new();
     m.over(Some(Point::new(5.0, 300.0)));
-    let step = m.step(0.0, &strip(0.0, 600.0, 0.0), true);
-    assert_eq!(step.strip, None);
-    assert!(!step.wake, "no frames while it can't move");
-}
+    let end = m.step(0.0, &strip(0.0, 600.0, 0.0), true);
+    assert_eq!(end.strip, None);
+    assert!(!end.wake);
 
-#[test]
-fn a_listing_scrolls_near_its_top_or_bottom_and_only_the_one_under_the_drag() {
+    // Vertical listing autoscroll hits only the hovered column and respects bounds.
     let mut m = DragScroll::new();
     m.over(Some(Point::new(450.0, 635.0)));
     let step = m.step(0.0, &strip(0.0, 0.0, 100.0), true);
     assert!(
-        matches!(step.listing, Some((1, Scroll::Glide(y))) if y > 100.0),
-        "{step:?}"
+        matches!(step.listing, Some((1, Scroll::Glide(y))) if y > 100.0) && step.strip.is_none()
     );
-    assert_eq!(step.strip, None);
-    // Its top, at its start: nothing.
     let mut m = DragScroll::new();
     m.over(Some(Point::new(450.0, 85.0)));
     assert_eq!(m.step(0.0, &strip(0.0, 0.0, 0.0), true).listing, None);
-}
 
-#[test]
-fn the_column_under_the_drag_follows_the_strip_under_a_still_pointer() {
+    // Hovered column tracks strip motion under a still pointer and clears on leave.
     let mut m = DragScroll::new();
     m.over(Some(Point::new(250.0, 300.0)));
-    assert!(m.hover(&strip(0.0, 600.0, 0.0)));
-    assert_eq!(m.hovered(), Some(0));
-    // The strip moved 100 under the still pointer: the columns' spans moved with it.
+    assert!(m.hover(&strip(0.0, 600.0, 0.0)) && m.hovered() == Some(0));
     let mut moved = strip(100.0, 600.0, 0.0);
     for c in &mut moved.columns {
         c.left -= 100.0;
         c.right -= 100.0;
     }
-    assert!(m.hover(&moved));
-    assert_eq!(m.hovered(), Some(1));
+    assert!(m.hover(&moved) && m.hovered() == Some(1));
     m.over(None);
-    assert!(m.hover(&moved));
-    assert_eq!(m.hovered(), None, "it clears when the drag goes");
+    assert!(m.hover(&moved) && m.hovered().is_none());
 }
