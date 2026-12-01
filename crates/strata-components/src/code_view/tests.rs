@@ -710,68 +710,73 @@ fn unwrapped_continuation_rows_render_icon_marker_without_unicode_glyph_and_keep
 }
 
 #[test]
-fn unwrapped_sticky_gutter_separates_horizontally_scrolled_code_with_stuck_edge() {
+fn unwrapped_sticky_gutter_masks_horizontally_scrolled_code_past_divider() {
     let doc = format!("first\n{}\nlast\n", "0123456789".repeat(500));
     let mut rt = code_view_runtime(doc, false, (360.0, 200.0));
-    let divider_x = rt
+    let pad = rt.state.look.space.md;
+    let surface = rt.state.look.kit.c.bg_base;
+    let divider = rt
         .elements()
         .into_iter()
         .find(|el| el.key.as_deref() == Some("code-gutter-divider"))
-        .expect("gutter divider mounted")
-        .rect[0];
+        .expect("gutter divider mounted");
+    let divider_right = divider.rect[0] + divider.rect[2];
+    let text_cell = |rt: &rune::Runtime<CodeViewHost>, row: usize| {
+        let needle = format!("/code-l{row}/");
+        rt.elements()
+            .into_iter()
+            .find(|el| el.path.contains(&needle) && el.path.ends_with("/t"))
+            .unwrap_or_else(|| panic!("missing text cell for row {row}"))
+    };
 
-    // At rest (scroll_x = 0), gutter is not stuck and casts no scroll-edge shadow.
+    // At rest (scroll_x = 0), both numbered and continuation gutters extend `pad` past the divider.
     for row in [1, 2] {
         let g = gutter_cell(&rt, row);
+        let t = text_cell(&rt, row);
         let key = format!("code-l{row}/n");
         assert_eq!(g.stuck, 0.0);
-        assert!(g.rect[0] + g.rect[2] > divider_x + 1.0);
+        assert_eq!(g.rect[0], 0.0);
+        assert_eq!(g.rect[2], divider.rect[0] + pad);
+        assert_eq!(g.fill, surface);
+        assert_eq!(t.rect[0], g.rect[0] + g.rect[2]);
+        assert!(t.rect[0] - divider_right >= pad - 1.0);
         assert!(
             rt.presented_pose(&key)
                 .expect("gutter pose")
                 .shadows()
                 .is_empty(),
-            "row {row}: stuck edge must stay hidden at scroll_x = 0"
+            "row {row}: gutter relies on the single full-height divider without extra hairlines"
         );
     }
 
-    // Horizontally scrolling sticks the gutter past the divider and reveals the inset edge.
+    // Horizontally scrolling keeps both gutter cells stuck with opaque clearance past the divider.
     rt.update(|_, tx| tx.scroll_to_instant("code-scroll", 120.0, 0.0));
     rt.frame(1.0 / 60.0);
-    let expected_edge = rt.state.look.kit.c.border_muted;
     for row in [1, 2] {
         let g = gutter_cell(&rt, row);
+        let t = text_cell(&rt, row);
         let key = format!("code-l{row}/n");
         assert!(g.stuck > 0.0, "row {row} must stick on horizontal scroll");
         assert_eq!(
             g.rect[0], 0.0,
             "row {row} stays pinned to left viewport edge"
         );
-        assert!(
-            g.rect[0] + g.rect[2] > divider_x + 1.0,
-            "row {row} preserves padding past divider while scrolled"
+        assert_eq!(g.rect[2], divider.rect[0] + pad);
+        assert_eq!(
+            g.fill, surface,
+            "row {row} masks scrolled code behind gutter"
         );
-        let pose = rt.presented_pose(&key).expect("stuck gutter pose");
+        assert!(t.rect[0] < 0.0, "row {row} code text scrolled under gutter");
         assert!(
-            pose.shadows()
-                .iter()
-                .any(|s| s.inset && s.x < 0.0 && s.color == expected_edge),
-            "row {row}: horizontally scrolled gutter must show semantic stuck edge"
+            (g.rect[0] + g.rect[2]) - divider_right >= pad - 1.0,
+            "row {row} keeps `pad - 1` clearance past the divider while scrolled"
         );
-    }
-
-    // Returning to scroll_x = 0 clears the stuck edge cleanly.
-    rt.update(|_, tx| tx.scroll_to_instant("code-scroll", 0.0, 0.0));
-    rt.frame(1.0 / 60.0);
-    for row in [1, 2] {
-        let g = gutter_cell(&rt, row);
-        let key = format!("code-l{row}/n");
-        assert_eq!(g.stuck, 0.0);
         assert!(
             rt.presented_pose(&key)
-                .expect("restored gutter pose")
+                .expect("scrolled gutter pose")
                 .shadows()
-                .is_empty()
+                .is_empty(),
+            "row {row}: scrolled gutter must not paint a duplicate vertical hairline"
         );
     }
 }

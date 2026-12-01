@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Align, Color, El, Icon, Shadow, Span, TextHighlight, TextStyle, Tx, col, icon, rich, row, text,
+    Align, Color, El, Icon, Span, TextHighlight, TextStyle, Tx, col, icon, rich, row, text,
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -21,7 +21,6 @@ pub(crate) struct Paint {
     pub number: Color,
     pub surface: Color,
     pub divider: Color,
-    pub stuck_edge: Color,
     pub selection: Color,
     pub matched: Color,
     pub focus: Color,
@@ -51,7 +50,6 @@ impl Paint {
                 c.bg_base
             },
             divider: c.border_base,
-            stuck_edge: c.border_muted,
             selection: k.selection(),
             matched: look.fill.highlight,
             focus: c.border_focus,
@@ -190,16 +188,8 @@ fn build_gutter_cell<S: 'static>(ctx: &Rc<Ctx<S>>, (line, cont): (usize, bool), 
     };
     n = n.w(w + p.pad).pr(2.0 * p.pad).fill(p.surface).a11y_hidden();
     if !ctx.wrap {
-        // The numbers stay while the code scrolls sideways under them; reveal a subtle
-        // right-edge hairline once scrolled so clipped code stays visibly separated.
-        n = n.sticky_left(0.0).stuck_shadow(Shadow {
-            x: -1.0,
-            y: 0.0,
-            blur: 0.0,
-            spread: 0.0,
-            color: p.stuck_edge,
-            inset: true,
-        });
+        // The numbers stay while the code scrolls sideways under them.
+        n = n.sticky_left(0.0);
     }
     n
 }
