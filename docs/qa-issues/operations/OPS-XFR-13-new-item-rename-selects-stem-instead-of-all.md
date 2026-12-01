@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-13
 title: "New-item inline rename uses Initial::Stem instead of Initial::All"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -48,3 +48,9 @@ When creating a New Folder, New File, or New Folder with Selection, `strata-app`
 
 - Add an `initial: Initial` parameter to `view.editing.begin` (`Columns::begin_rename` and `single::begin_rename`), passing `Initial::All` from `rename::begin_new_item` (`crates/strata-app/src/rename.rs:276-284`) and `Initial::Stem` from `begin_focused` / `begin_on` / `advance`.
 - Add a unit test in `crates/strata-app/src/new_item/tests.rs` or `crates/strata-app/src/rename/tests.rs` verifying that `begin_new_item` on a dotted default name selects the entire name (`0..len`) while `begin_focused` selects only the stem.
+
+## Resolution
+
+- Added `RenameStart<'a>` carrying `initial: Initial` to `slots::Editing::begin` and plumbed it through `Columns::begin_rename` (`crates/strata-app/src/columns/editing.rs`) and `single::begin_rename` (`crates/strata-app/src/single/mod.rs`, covering both normal and filtered panes for List and Icons views).
+- Updated `crates/strata-app/src/rename.rs` so `begin_new_item` passes `Initial::All` while `begin_focused`, `begin_on`, and `advance` pass `Initial::Stem`.
+- Added behavioral regression coverage in `crates/strata-app/src/rename/tests.rs` verifying full-name selection for `begin_new_item` and stem-only selection for `F2` across Columns, List, and Icons in both normal and filtered listings.

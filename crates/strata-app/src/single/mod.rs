@@ -15,7 +15,7 @@ use strata_components::{
         Direction, EntryId, EntrySource,
         dnd::{DropAction, DropOffer, Dropped},
     },
-    rename::{By, Initial, Polled},
+    rename::{By, Polled},
     scroll::{Autoscroll, AutoscrollSettings},
 };
 use strata_core::{
@@ -34,7 +34,7 @@ use crate::{
     menus::{self, Request},
     pane::{Applied, Pane},
     pane_header, rename, shell,
-    slots::{At, Editing, Listener, Rows, Setup, Worn},
+    slots::{At, Editing, Listener, RenameStart, Rows, Setup, Worn},
     surface::{self, Surface},
     tenxer::highlight,
 };
@@ -834,10 +834,10 @@ pub(crate) const fn editing<V: SinglePane>() -> Editing<App> {
 
 fn begin_rename<V: SinglePane>(
     app: &mut App,
-    (depth, id): At,
-    name: &str,
+    start: RenameStart<'_>,
     tx: &mut Tx,
 ) -> Option<Polled> {
+    let (depth, id) = start.at;
     // A filter's result renames in the results, which the listing under them does not draw.
     if app.filter.pane.shows() {
         let hits = &app.filter.pane;
@@ -846,7 +846,7 @@ fn begin_rename<V: SinglePane>(
         let polled = app
             .rename
             .state
-            .begin(V::KEY, id, name, entry.kind, Initial::Stem);
+            .begin(V::KEY, id, start.name, entry.kind, start.initial);
         hits.reveal_index(V::KEY, index, tx);
         return Some(polled);
     }
@@ -857,7 +857,7 @@ fn begin_rename<V: SinglePane>(
     let entry = listing.entry(index);
     let polled = rename
         .state
-        .begin(V::KEY, id, name, entry.kind, Initial::Stem);
+        .begin(V::KEY, id, start.name, entry.kind, start.initial);
     pane.collection().reveal(V::KEY, listing, index, tx);
     Some(polled)
 }

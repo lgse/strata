@@ -5,12 +5,13 @@ use std::rc::Rc;
 use rune::Tx;
 use strata_components::{
     contract::{EntryId, EntrySource, ThumbKey},
-    rename::{By, Initial, Polled, RenameState},
+    rename::{By, Polled, RenameState},
 };
 use strata_fs::app::Browser;
 use strata_kit::look::Look;
 
 use super::Columns;
+use crate::slots::RenameStart;
 
 impl Columns {
     /// The column whose collection is keyed `scope`, while it is open.
@@ -28,14 +29,15 @@ impl Columns {
     pub(crate) fn begin_rename(
         &self,
         editor: &mut RenameState,
-        ((depth, id), name): ((usize, EntryId), &str),
+        start: RenameStart<'_>,
         tx: &mut Tx,
     ) -> Option<Polled> {
+        let (depth, id) = start.at;
         let scope = self.scope(depth)?;
         let column = self.listings.shown(depth)?;
         let index = column.index_of(id)?;
         let entry = column.entry(index);
-        let polled = editor.begin(&scope, id, name, entry.kind, Initial::Stem);
+        let polled = editor.begin(&scope, id, start.name, entry.kind, start.initial);
         self.state
             .column(depth)?
             .collection

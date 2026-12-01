@@ -3,7 +3,10 @@
 use std::rc::Rc;
 
 use rune::{Cx, El, Tx};
-use strata_components::{contract::EntryId, rename::Polled};
+use strata_components::{
+    contract::EntryId,
+    rename::{Initial, Polled},
+};
 use strata_desktop::settings::Preferences;
 use strata_fs::app::VisibleDepths;
 
@@ -107,9 +110,16 @@ pub(crate) struct Rows<S: 'static> {
     pub(crate) reveal: fn(&mut S, At, &mut Tx),
 }
 
+/// What the rename editor passes when opening on a row.
+pub(crate) struct RenameStart<'a> {
+    pub(crate) at: At,
+    pub(crate) name: &'a str,
+    pub(crate) initial: Initial,
+}
+
 /// What the rename editor asks of the view it edits in.
 pub(crate) struct Editing<S: 'static> {
-    pub(crate) begin: fn(&mut S, At, &str, &mut Tx) -> Option<Polled>,
+    pub(crate) begin: fn(&mut S, RenameStart<'_>, &mut Tx) -> Option<Polled>,
     /// One poll of the editor against the row's listing and viewport.
     pub(crate) tick: fn(&mut S) -> Polled,
     pub(crate) hold: Option<fn(&S, bool)>,

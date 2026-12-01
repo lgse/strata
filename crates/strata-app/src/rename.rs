@@ -5,7 +5,7 @@ use std::{borrow::Cow, ffi::OsStr};
 use rune::{El, Tx};
 use strata_components::{
     contract::EntryId,
-    rename::{By, RenameEditor, RenameIntent, RenameState},
+    rename::{By, Initial, RenameEditor, RenameIntent, RenameState},
 };
 use strata_core::{
     i18n::tr,
@@ -21,7 +21,7 @@ use crate::{
     App,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
     new_item, rename_failed, shell,
-    slots::{Frame, Listener, Part, Place, Setup, View},
+    slots::{Frame, Listener, Part, Place, RenameStart, Setup, View},
 };
 
 /// How a rename the browser was asked for ended.
@@ -235,7 +235,20 @@ fn initial_name(entry: &FileEntry) -> Cow<'_, str> {
     }
 }
 
-fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut Tx) -> bool {
+struct Target {
+    depth: usize,
+    entry: FileEntry,
+    naming: Naming,
+    initial: Initial,
+}
+
+fn open(app: &mut App, target: Target, tx: &mut Tx) -> bool {
+    let Target {
+        depth,
+        entry,
+        naming,
+        initial: selection,
+    } = target;
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
     };
@@ -243,7 +256,12 @@ fn open(app: &mut App, depth: usize, entry: FileEntry, naming: Naming, tx: &mut 
     optimistic::clear_for(app, id);
     // An edit still open ends for this one, and keeps its name: nothing to act on.
     let initial = initial_name(&entry).into_owned();
-    let Some(_ended) = (view.editing.begin)(app, (depth, id), &initial, tx) else {
+    let start = RenameStart {
+        at: (depth, id),
+        name: &initial,
+        initial: selection,
+    };
+    let Some(_ended) = (view.editing.begin)(app, start, tx) else {
         return false;
     };
     let naming = if entry.location.native_path().is_some() {
@@ -271,7 +289,16 @@ fn begin_focused(app: &mut App, tx: &mut Tx) -> bool {
         return match crate::filter::targets::under_cursor(app) {
             Some((depth, entry)) => {
                 let naming = naming_of(&entry);
-                open(app, depth, entry, naming, tx)
+                open(
+                    app,
+                    Target {
+                        depth,
+                        entry,
+                        naming,
+                        initial: Initial::Stem,
+                    },
+                    tx,
+                )
             }
             None => false,
         };
@@ -279,7 +306,16 @@ fn begin_focused(app: &mut App, tx: &mut Tx) -> bool {
     match app.browser.rename_item() {
         Some((depth, _, entry)) => {
             let naming = naming_of(&entry);
-            open(app, depth, entry, naming, tx)
+            open(
+                app,
+                Target {
+                    depth,
+                    entry,
+                    naming,
+                    initial: Initial::Stem,
+                },
+                tx,
+            )
         }
         None => false,
     }
@@ -292,7 +328,16 @@ pub(crate) fn begin_on(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
     new_item::cancel(app);
     if let Some(entry) = entry_of(app, depth, id) {
         let naming = naming_of(&entry);
-        open(app, depth, entry, naming, tx);
+        open(
+            app,
+            Target {
+                depth,
+                entry,
+                naming,
+                initial: Initial::Stem,
+            },
+            tx,
+        );
     }
 }
 
@@ -311,7 +356,17 @@ pub(crate) fn begin_new_item(
     naming: Naming,
     tx: &mut Tx,
 ) -> bool {
-    !app.rename.pending() && open(app, depth, entry, naming, tx)
+    !app.rename.pending()
+        && open(
+            app,
+            Target {
+                depth,
+                entry,
+                naming,
+                initial: Initial::All,
+            },
+            tx,
+        )
 }
 
 pub(crate) fn cancel(app: &mut App, tx: &mut Tx) {
@@ -434,7 +489,16 @@ fn advance(app: &mut App, (depth, id): (usize, EntryId), step: isize, tx: &mut T
     }
     if let Some(entry) = entry_of(app, depth, next) {
         let naming = naming_of(&entry);
-        open(app, depth, entry, naming, tx);
+        open(
+            app,
+            Target {
+                depth,
+                entry,
+                naming,
+                initial: Initial::Stem,
+            },
+            tx,
+        );
     }
 }
 

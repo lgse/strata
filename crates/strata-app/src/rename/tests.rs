@@ -499,7 +499,23 @@ fn inline_rename_ignores_synthetic_display_name_for_local_entries() {
                 .entry_at(0, 0)
                 .expect("listed local entry");
             polluted.display_name = "bad\u{fffd}name.txt (invalid encoding)".to_owned();
-            open_new_item_editor(&mut host, polluted, Naming::Path);
+            host.runtime().update(|app: &mut App, tx| {
+                assert!(
+                    super::open(
+                        app,
+                        super::Target {
+                            depth: 0,
+                            entry: polluted,
+                            naming: Naming::Path,
+                            initial: Initial::Stem,
+                        },
+                        tx,
+                    ),
+                    "expected inline rename editor to open"
+                );
+            });
+            while host.turn() {}
+            assert!(host.app().rename.state.is_open());
             assert_eq!(host.app().rename.state.edit.text, "bad\u{fffd}name.txt");
             assert_eq!(host.app().rename.state.edit.selected(), "bad\u{fffd}name");
         },
@@ -723,6 +739,182 @@ fn rename_message_flips_above_footer_for_bottom_rows_and_stays_below_for_top_row
             );
             press(&mut host, Key::Escape, Mods::default());
             idle(&mut host);
+        },
+    );
+}
+
+fn type_into_field(host: &mut Offscreen, text: &str) {
+    for character in text.chars() {
+        host.runtime().key(KeyEvent {
+            key: Key::Text(character.to_string()),
+            mods: Mods::default(),
+        });
+    }
+    while host.turn() {}
+}
+
+fn filter_with(host: &mut Offscreen, mode: &str, query: &str, target: &Location) {
+    let ctrl = Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    };
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text("f".to_owned()),
+            mods: ctrl,
+        },
+    );
+    for ch in query.chars() {
+        send_key(
+            host,
+            KeyEvent {
+                key: Key::Text(ch.to_string()),
+                mods: Mods::default(),
+            },
+        );
+    }
+    let id = crate::shell::id_of(host.app(), target);
+    let shown = host.run_until(PATIENCE, |h| {
+        let filtered = if mode == "columns" {
+            h.app().columns.shows_hits(0)
+        } else {
+            h.app().filter.pane.shows()
+        };
+        filtered && crate::filter::targets::at(h.app(), 0, id).is_some()
+    });
+    assert!(shown, "{mode}: expected filtered listing to show {query:?}");
+    while host.turn() {}
+}
+
+fn assert_new_item_selects_all_and_f2_selects_stem(
+    host: &mut Offscreen,
+    context: &str,
+    untitled: &FileEntry,
+    notes_index: Option<usize>,
+) {
+    open_new_item_editor(host, untitled.clone(), Naming::NewItem);
+    assert_eq!(
+        host.app().rename.state.edit.text,
+        "untitled.txt",
+        "{context}: new-item editor text"
+    );
+    assert_eq!(
+        host.app().rename.state.edit.selected(),
+        "untitled.txt",
+        "{context}: new-item rename should select the full default name"
+    );
+    type_into_field(host, "readme");
+    assert_eq!(
+        host.app().rename.state.edit.text,
+        "readme",
+        "{context}: typing over new-item selection should replace the entire default name"
+    );
+    press(host, Key::Escape, Mods::default());
+    idle(host);
+
+    if let Some(index) = notes_index {
+        host.app().browser().select(0, index);
+        idle(host);
+    } else {
+        press(host, Key::Down, Mods::default());
+        idle(host);
+    }
+    press(host, Key::Function(2), Mods::default());
+    assert!(
+        host.app().rename.state.is_open(),
+        "{context}: F2 should open inline rename on notes.txt"
+    );
+    assert_eq!(
+        host.app().rename.state.edit.text,
+        "notes.txt",
+        "{context}: F2 editor text"
+    );
+    assert_eq!(
+        host.app().rename.state.edit.selected(),
+        "notes",
+        "{context}: F2 rename should select only the stem"
+    );
+    type_into_field(host, "draft");
+    assert_eq!(
+        host.app().rename.state.edit.text,
+        "draft.txt",
+        "{context}: typing over F2 selection should preserve the extension"
+    );
+    press(host, Key::Escape, Mods::default());
+    idle(host);
+}
+
+#[test]
+fn new_item_inline_rename_selects_full_name_while_f2_selects_stem_across_views() {
+    hosted(
+        MODULE,
+        "new_item_inline_rename_selects_full_name_while_f2_selects_stem_across_views",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("tempdir");
+            std::fs::write(folder.path().join("notes.txt"), b"x").expect("notes.txt");
+            std::fs::write(folder.path().join("untitled.txt"), b"x").expect("untitled.txt");
+
+            host.app().open(Location::local(folder.path()));
+            let listed = host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_snapshot(0)
+                    .is_some_and(|snapshot| !snapshot.loading && snapshot.count == 2)
+            });
+            assert!(listed, "expected fixture folder to list");
+            idle(&mut host);
+
+            let (notes_index, notes_entry) = host
+                .app()
+                .browser()
+                .with_column_entries(0, |entries| {
+                    entries
+                        .iter()
+                        .enumerate()
+                        .find(|(_, entry)| entry.display_name == "notes.txt")
+                        .map(|(index, entry)| (index, entry.clone()))
+                })
+                .flatten()
+                .expect("notes.txt in listing");
+            let untitled_entry = host
+                .app()
+                .browser()
+                .with_column_entries(0, |entries| {
+                    entries
+                        .iter()
+                        .find(|entry| entry.display_name == "untitled.txt")
+                        .cloned()
+                })
+                .flatten()
+                .expect("untitled.txt in listing");
+
+            for mode in ["columns", "list", "icons"] {
+                host.runtime().update(|app, tx| {
+                    let _ = crate::shell::show_view(app, mode, tx);
+                });
+                idle(&mut host);
+
+                assert_new_item_selects_all_and_f2_selects_stem(
+                    &mut host,
+                    &format!("{mode} normal"),
+                    &untitled_entry,
+                    Some(notes_index),
+                );
+
+                // Filtered listing: exercises `app.filter.pane` in List/Icons and filtered hits
+                // in Columns for both `Initial::All` (`begin_new_item`) and `Initial::Stem` (`F2`).
+                filter_with(&mut host, mode, "txt", &notes_entry.location);
+                assert_new_item_selects_all_and_f2_selects_stem(
+                    &mut host,
+                    &format!("{mode} filtered"),
+                    &untitled_entry,
+                    None,
+                );
+                press(&mut host, Key::Escape, Mods::default());
+                idle(&mut host);
+            }
         },
     );
 }
