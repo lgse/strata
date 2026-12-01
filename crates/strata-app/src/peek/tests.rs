@@ -367,18 +367,39 @@ fn a_pointer_peek_survives_a_reload() {
         false,
         "a_pointer_peek_survives_a_reload",
         |mut host| {
-            let _root = on_folder(&mut host, "documents");
+            let root = on_folder(&mut host, "documents");
             let folder = centre_of(&host, "documents");
             host.runtime().pointer_move(folder.0 + 1.0, folder.1);
             host.turn();
             host.runtime().pointer_move(folder.0, folder.1);
             let listed = host.run_until(PATIENCE, |h| open(h) && h.app().peek.entries.len() == 2);
             assert!(listed, "the resting pointer opens the folder's peek");
+            let serial = host.app().peek.state.target().expect("open target").serial;
+            let before = peeked_names(&host);
+            std::fs::write(root.path().join("documents").join("fresh.txt"), "fresh").expect("file");
+
             press(&mut host, Key::Function(5));
             let _ = host.run_until(std::time::Duration::from_secs(1), |_| false);
             assert!(
                 open(&host) && peek_shown(&host),
                 "Reload keeps the peek open"
+            );
+            assert_eq!(
+                host.app().peek.state.target().map(|t| t.serial),
+                Some(serial),
+                "Reload preserves the open pointer peek rather than closing and re-opening it"
+            );
+            assert_eq!(
+                peeked_names(&host),
+                before,
+                "Reload keeps the pointer peek on the listing it opened with"
+            );
+
+            // Moving the pointer off the folder after reload still dismisses the pointer peek.
+            host.runtime().pointer_move(4.0, 4.0);
+            assert!(
+                host.run_until(PATIENCE, |h| !open(h) && !peek_shown(h)),
+                "moving away from the folder after reload closes the pointer peek"
             );
         },
     );
@@ -890,9 +911,10 @@ fn element_rect(host: &Offscreen, key: &str) -> [f32; 4] {
 }
 
 fn hover_entry(host: &mut Offscreen, name: &str) {
-    // Move away first so entering the target row starts a fresh rest timer.
+    // Move away past the 80 ms row-leave and 100 ms collection-reenter delays so entering the
+    // target row starts a fresh rest timer even when hover animations are suppressed.
     host.runtime().pointer_move(4.0, 4.0);
-    while host.turn() {}
+    let _ = host.run_until(std::time::Duration::from_millis(150), |_| false);
     let at = centre_of(host, name);
     host.runtime().pointer_move(at.0 + 1.0, at.1);
     host.turn();

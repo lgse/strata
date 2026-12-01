@@ -265,11 +265,16 @@ fn collection(s: &Host) -> Collection<Host> {
     if s.rest {
         c = c.rest(
             Rest::new(
-                |_: &Host, rcx| {
-                    rcx.entry.kind.is_folder_like().then_some((
-                        std::time::Duration::from_millis(500),
-                        std::time::Duration::from_millis(80),
-                    ))
+                |s: &Host, rcx| {
+                    if !rcx.entry.kind.is_folder_like() {
+                        return None;
+                    }
+                    let enter = if s.anchor == Some(rcx.entry.id) {
+                        std::time::Duration::ZERO
+                    } else {
+                        std::time::Duration::from_millis(500)
+                    };
+                    Some((enter, std::time::Duration::from_millis(80)))
                 },
                 |s: &mut Host, report, _| s.rests.push(report),
             )
@@ -3332,6 +3337,106 @@ fn a_rested_row_that_leaves_the_tree_reports_its_leave_at_once() {
     let last = rt.state.rests.last().unwrap();
     assert_eq!((last.id, last.inside), (id(10), false));
     assert_eq!(last.row, Rect::default(), "the source no longer holds it");
+}
+
+fn rest_runtime_with_tick(n: usize) -> Runtime<Host> {
+    let mut rt = rest_runtime(n);
+    rt.poll = Some(|s: &mut Host, t, tx| {
+        s.t = t;
+        s.coll.needs_tick() && collection(s).tick(s, tx)
+    });
+    rt
+}
+
+#[test]
+fn a_rested_row_pruned_by_a_pending_reload_keeps_its_rest_and_still_leaves_on_pointer_exit() {
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+    assert_eq!(rt.state.rests.len(), 1);
+    assert!(rt.state.rests[0].inside);
+
+    // Begin a pending reload that empties rows for a frame (like `Pane::reload` + `ColumnReloaded`).
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    assert!(
+        !rt.state.coll.row_hover(),
+        "reload suppresses hover_live until the pointer moves"
+    );
+    // Commit empty frame (prunes row-10) and deliver the queued prune-leave.
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "transient reload prune must not report a leave: {:?}",
+        rt.state.rests
+    );
+
+    // Reload finishes with row-10 still under the stationary pointer.
+    rt.update(|s, tx| {
+        s.src = FastSource::new(30);
+        s.version += 1;
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "returning under the stationary pointer keeps the rest open: {:?}",
+        rt.state.rests
+    );
+
+    // Moving off row-10 after reload still reports its leave cleanly.
+    let (fx, fy) = centre_of(&rt, "row-11");
+    rt.pointer_move(fx, fy);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 0.5, |s| s.rests.iter().any(|r| !r.inside));
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
+}
+
+#[test]
+fn a_rested_row_removed_during_a_pending_reload_reports_its_leave_once_reload_settles() {
+    let mut rt = rest_runtime_with_tick(30);
+    settle(&mut rt);
+    let (x, y) = centre_of(&rt, "row-10");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    wake_until(&mut rt, 1.0, |s| !s.rests.is_empty());
+
+    rt.update(|s, tx| {
+        s.anchor = Some(id(10));
+        let pos = s.coll.position(&s.src);
+        s.coll
+            .enter(SCOPE, &s.src, Some(&pos), Listing::Loading, tx);
+        s.src = FastSource::new(0);
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.rests.iter().all(|r| r.inside),
+        "leave is held while reload is still pending"
+    );
+
+    // Reload finishes with an empty folder (row-10 was deleted): deferred leave fires on settle.
+    rt.update(|s, tx| {
+        s.coll.sync(SCOPE, &s.src, SyncRule::default(), tx);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let last = rt.state.rests.last().unwrap();
+    assert_eq!((last.id, last.inside), (id(10), false));
 }
 
 #[test]

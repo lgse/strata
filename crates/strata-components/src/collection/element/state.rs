@@ -40,6 +40,14 @@ pub struct CollectionState {
     /// The entry under the pointer at its last move over the collection (the rest hook's).
     pub(super) rest_under: Option<EntryId>,
     pub(super) rest_entered: Option<EntryId>,
+    /// Last window point seen over the viewport by `on_pointer_move`, cleared on collection leave.
+    pub(super) rest_pointer: Option<Point>,
+    /// Entry whose rested row was transiently pruned during a pending reload build.
+    pub(super) rest_reload_pruned: Cell<Option<EntryId>>,
+    /// Rested entry whose reload prune-leave is deferred until the pending reload settles.
+    pub(super) rest_reload_held: Option<EntryId>,
+    /// True once a post-reload build has committed so `tick` can verify `rest_reload_held`.
+    pub(super) rest_reload_settled: Cell<bool>,
     pub(super) keyboard: bool,
     pub(super) active: bool,
     pub(super) focused: bool,
@@ -84,6 +92,10 @@ impl Default for CollectionState {
             hover_live: true,
             rest_under: None,
             rest_entered: None,
+            rest_pointer: None,
+            rest_reload_pruned: Cell::new(None),
+            rest_reload_held: None,
+            rest_reload_settled: Cell::new(false),
             keyboard: false,
             active: true,
             focused: false,
@@ -135,6 +147,9 @@ impl CollectionState {
     /// Whether any installed controller has pending work for `Collection::tick`.
     pub fn needs_tick(&self) -> bool {
         self.controllers.needs_tick()
+            || (self.rest_reload_held.is_some()
+                && self.pending.is_none()
+                && self.rest_reload_settled.get())
     }
 
     // Reading what the element recorded.
@@ -324,6 +339,10 @@ impl CollectionState {
             && let Some(position) = self.pending.take()
         {
             let changed = self.apply_position(scope, source, &position, rule, tx);
+            if self.rest_reload_held.is_some() {
+                self.rest_reload_settled.set(false);
+                tx.wake_after(std::time::Duration::ZERO);
+            }
             self.note_unless_banding(source);
             return changed;
         }
@@ -460,6 +479,11 @@ impl CollectionState {
         self.keyboard = false;
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
         self.hover_live = false;
+        self.rest_reload_pruned.set(None);
+        self.rest_reload_settled.set(false);
+        if !(position.is_some() && listing == Listing::Loading) {
+            self.rest_reload_held = None;
+        }
         let changed = match position {
             Some(position) if listing == Listing::Loading => {
                 self.pending = Some(position.clone());
@@ -488,6 +512,30 @@ impl CollectionState {
     /// Drops a restore that waits for its listing.
     pub fn cancel_restore(&mut self) {
         self.pending = None;
+    }
+
+    pub(super) fn clear_pending_restore(&mut self, tx: &mut Tx) {
+        self.pending = None;
+        if self.rest_reload_held.is_some() {
+            self.rest_reload_settled.set(false);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+    }
+
+    pub(super) fn note_rest_build(&self, src: &dyn EntrySource) {
+        if self.pending.is_some() {
+            if let Some(id) = self.rest_under
+                && self.rest_reload_held != Some(id)
+                && src.index_of(id).is_none()
+            {
+                self.rest_reload_pruned.set(Some(id));
+            }
+            return;
+        }
+        self.rest_reload_pruned.set(None);
+        if self.rest_reload_held.is_some() {
+            self.rest_reload_settled.set(true);
+        }
     }
 
     /// Ends the pointer's gesture: the press held, the click run and a rename a click left pending.

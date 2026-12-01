@@ -426,7 +426,7 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         let st = (cfg.get_mut)(s).1;
         match phase {
             PointerPhase::Down => {
-                st.pending = None;
+                st.clear_pending_restore(tx);
                 st.keyboard = false;
                 st.gesture = Some(hit);
             }
@@ -531,7 +531,7 @@ pub(super) fn on_secondary<S: 'static>(
         return;
     }
     let point = st.content_point(window);
-    (cfg.get_mut)(s).1.pending = None;
+    (cfg.get_mut)(s).1.clear_pending_restore(tx);
     let input = PointerInput {
         phase: PointerPhase::Down,
         button: PointerButton::Secondary,
@@ -649,41 +649,50 @@ pub(super) fn on_key<S: 'static>(
         }
     });
     if flow == Flow::Handled {
-        drop_waiting_restore(cfg, s, waiting);
+        drop_waiting_restore(cfg, s, waiting, tx);
         KeyTaken::ByController
     } else {
         KeyTaken::No
     }
 }
 
-fn drop_waiting_restore<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, waiting: Option<Position>) {
+fn drop_waiting_restore<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    waiting: Option<Position>,
+    tx: &mut Tx,
+) {
     let st = (cfg.get_mut)(s).1;
     if waiting.is_some() && st.pending == waiting {
-        st.pending = None;
+        st.clear_pending_restore(tx);
     }
 }
 
-pub(super) fn on_rest<S: 'static>(
+fn entry_at_window<S: 'static>(
     cfg: &Rc<Config<S>>,
+    s: &S,
+    window: Point,
+) -> Option<crate::contract::EntryId> {
+    let (src, st) = (cfg.get)(s);
+    if !st.viewport.contains(window) {
+        return None;
+    }
+    geometry(cfg, s)
+        .index_at(st.content_point(window))
+        .filter(|&i| i < src.len())
+        .map(|i| src.id_at(i))
+}
+
+fn report_rest<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    rest: &super::Rest<S>,
     s: &mut S,
     id: crate::contract::EntryId,
     inside: bool,
+    index: Option<usize>,
     tx: &mut Tx,
 ) {
-    let Some(rest) = &cfg.rest else {
-        tx.live_only();
-        return;
-    };
-    let (src, st) = (cfg.get)(s);
-    if inside && (!st.hover_live || st.rest_entered != Some(id)) {
-        tx.live_only();
-        return;
-    }
-    let index = src.index_of(id);
-    if inside && index.is_none() {
-        tx.live_only();
-        return;
-    }
+    let st = (cfg.get)(s).1;
     let row = index.map_or_else(Rect::default, |i| {
         st.content_to_window(geometry(cfg, s).rect_of(i))
     });
@@ -697,6 +706,63 @@ pub(super) fn on_rest<S: 'static>(
     (rest.report)(s, report, tx);
 }
 
+fn hold_reload_prune<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    id: crate::contract::EntryId,
+    tx: &mut Tx,
+) -> bool {
+    let st = (cfg.get_mut)(s).1;
+    if st.rest_reload_pruned.get() != Some(id) {
+        return false;
+    }
+    st.rest_reload_pruned.set(None);
+    if st.rest_pointer.is_none() {
+        return false;
+    }
+    st.rest_reload_held = Some(id);
+    st.rest_reload_settled.set(false);
+    if st.pending.is_none() {
+        tx.wake_after(std::time::Duration::ZERO);
+    } else {
+        tx.live_only();
+    }
+    true
+}
+
+pub(super) fn on_rest<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    id: crate::contract::EntryId,
+    inside: bool,
+    tx: &mut Tx,
+) {
+    let Some(rest) = &cfg.rest else {
+        tx.live_only();
+        return;
+    };
+    if inside {
+        let st = (cfg.get_mut)(s).1;
+        if st.rest_reload_held == Some(id) {
+            st.rest_reload_held = None;
+            st.rest_reload_settled.set(false);
+        }
+    } else if hold_reload_prune(cfg, s, id, tx) {
+        return;
+    }
+    let (src, st) = (cfg.get)(s);
+    if inside && (!st.hover_live || st.rest_entered != Some(id)) {
+        tx.live_only();
+        return;
+    }
+    let index = src.index_of(id);
+    if inside && index.is_none() {
+        tx.live_only();
+        return;
+    }
+    report_rest(cfg, rest, s, id, inside, index, tx);
+}
+
 pub(super) fn dropped_on_row<S: 'static>(cfg: &Config<S>, s: &mut S, id: crate::contract::EntryId) {
     if cfg.rest.is_some() {
         let st = (cfg.get_mut)(s).1;
@@ -707,7 +773,19 @@ pub(super) fn dropped_on_row<S: 'static>(cfg: &Config<S>, s: &mut S, id: crate::
 
 pub(super) fn on_hover<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, inside: bool, tx: &mut Tx) {
     if !inside {
-        (cfg.get_mut)(s).1.rest_under = None;
+        let held = {
+            let st = (cfg.get_mut)(s).1;
+            st.rest_under = None;
+            st.rest_pointer = None;
+            st.rest_reload_pruned.set(None);
+            st.rest_reload_settled.set(false);
+            st.rest_reload_held.take()
+        };
+        if let (Some(id), Some(rest)) = (held, &cfg.rest) {
+            let index = (cfg.get)(s).0.index_of(id);
+            report_rest(cfg, rest, s, id, false, index, tx);
+            return;
+        }
     }
     tx.live_only();
 }
@@ -718,28 +796,33 @@ pub(super) fn on_pointer_move<S: 'static>(
     p: rune::PointerEvent,
     tx: &mut Tx,
 ) {
+    let mut left_held = None;
     if cfg.rest.is_some() {
         let window = Point::new(p.window_x, p.window_y);
-        let under = {
-            let (src, st) = (cfg.get)(s);
-            if st.viewport.contains(window) {
-                geometry(cfg, s)
-                    .index_at(st.content_point(window))
-                    .filter(|&i| i < src.len())
-                    .map(|i| src.id_at(i))
-            } else {
-                None
-            }
-        };
+        let pending = (cfg.get)(s).1.pending.is_some();
+        let under = entry_at_window(cfg, s, window);
         let st = (cfg.get_mut)(s).1;
-        if under != st.rest_under {
-            st.rest_under = under;
-            st.rest_entered = under;
+        st.rest_pointer = st.viewport.contains(window).then_some(window);
+        if !pending {
+            if under != st.rest_under {
+                st.rest_under = under;
+                st.rest_entered = under;
+            }
+            if st.rest_reload_held.is_some_and(|id| under != Some(id)) {
+                st.rest_reload_settled.set(false);
+                left_held = st.rest_reload_held.take();
+            }
         }
+    }
+    if let (Some(id), Some(rest)) = (left_held, &cfg.rest) {
+        let index = (cfg.get)(s).0.index_of(id);
+        report_rest(cfg, rest, s, id, false, index, tx);
     }
     let st = (cfg.get_mut)(s).1;
     if st.hover_live {
-        tx.live_only();
+        if left_held.is_none() {
+            tx.live_only();
+        }
     } else {
         st.hover_live = true;
     }
@@ -797,8 +880,10 @@ pub(super) fn on_visible<S: 'static>(
     let (src, st) = (cfg.get_mut)(s);
     let range = map.entries_in(lines, src.len());
     st.visible = range.clone();
+    let mut reload_cancelled = false;
     if st.pending.is_some() && (st.scroll.get() - st.pending_offset).abs() > 0.5 {
         st.pending = None;
+        reload_cancelled = st.rest_reload_held.is_some();
     }
     let rest = match cfg.rest.as_ref().and_then(|r| {
         let f = r.view.as_ref()?;
@@ -819,11 +904,42 @@ pub(super) fn on_visible<S: 'static>(
         Some(f) => f(s, range),
         None => false,
     };
-    host || restick || rest
+    host || restick || rest || reload_cancelled
+}
+
+fn settle_reload_rest<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -> bool {
+    let held = {
+        let st = (cfg.get)(s).1;
+        if st.pending.is_some() || !st.rest_reload_settled.get() {
+            return false;
+        }
+        st.rest_reload_held
+    };
+    let Some(id) = held else {
+        return false;
+    };
+    let still_under = (cfg.get)(s)
+        .1
+        .rest_pointer
+        .and_then(|window| entry_at_window(cfg, s, window))
+        == Some(id);
+    let st = (cfg.get_mut)(s).1;
+    st.rest_reload_held = None;
+    st.rest_reload_settled.set(false);
+    if still_under {
+        return false;
+    }
+    let Some(rest) = &cfg.rest else {
+        return false;
+    };
+    let index = (cfg.get)(s).0.index_of(id);
+    report_rest(cfg, rest, s, id, false, index, tx);
+    true
 }
 
 /// The controllers' timeouts and queued commands, from the host's poll.
 pub(super) fn tick<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -> bool {
+    let reload_leave = settle_reload_rest(cfg, s, tx);
     let (_, shows) = dispatch(cfg, s, tx, Source::Tick, |c, cx| {
         for p in c.pointer.iter_mut() {
             p.tick(cx);
@@ -836,7 +952,7 @@ pub(super) fn tick<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx) -> b
         }
         Flow::Pass
     });
-    shows
+    shows || reload_leave
 }
 
 pub(super) fn drop_edge_scroll<S: 'static>(

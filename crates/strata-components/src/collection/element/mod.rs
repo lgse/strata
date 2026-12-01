@@ -547,6 +547,9 @@ impl<S: 'static> Collection<S> {
     pub fn build(self, s: &S) -> El {
         let cfg = Rc::new(self.cfg);
         let (src, st) = (cfg.get)(s);
+        if cfg.rest.is_some() {
+            st.note_rest_build(src);
+        }
         let look = (cfg.look)(s);
         let len = src.len();
         let per = if st.viewport.w > 0.0 {
