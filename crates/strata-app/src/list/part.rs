@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use rune::Tx;
+use rune::{Align, Tx};
 use strata_components::{contract::EntrySource, list_table::MenuAt, scroll::Autoscroll};
 use strata_fs::app::VisibleDepths;
 
@@ -62,6 +62,10 @@ fn shows(mode: &str) -> bool {
 
 impl SinglePane for List {
     const KEY: &'static str = VIEW;
+
+    fn rename_align(_: &App, _: f32) -> Align {
+        Align::Start
+    }
 
     fn single(app: &App) -> &Single {
         &app.list.single

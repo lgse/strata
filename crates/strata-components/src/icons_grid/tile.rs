@@ -280,7 +280,7 @@ pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Cont
                 Some(name) => (frame.help(name.clone()), label.help(name.clone())),
                 None => (frame, label),
             };
-            let inner = (b.cell_w - 2.0 * (m.margin + m.card_x)).max(0.0);
+            let inner = m.card_inner_width(b.cell_w);
             let mut card = col()
                 .w_full()
                 .h_full()

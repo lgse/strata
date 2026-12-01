@@ -12,7 +12,7 @@ mod stem;
 #[cfg(test)]
 mod tests;
 
-pub use editor::RenameEditor;
+pub use editor::{RenameEditor, field_content_width};
 pub use intent::{By, Kept, Polled, RenameIntent};
 pub use state::RenameState;
 pub use stem::{Initial, initial_selection};

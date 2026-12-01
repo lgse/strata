@@ -1,7 +1,7 @@
 ---
 id: OPS-XFR-18
 title: "Inline rename editor text in Icons view is left-aligned instead of centered"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -56,3 +56,7 @@ In Icons view, file captions under each tile are centered, but opening inline re
 
 - Add `const RENAME_ALIGN: Align` (or a method) to `SinglePane` in `crates/strata-app/src/single/mod.rs` (`Align::Center` for Icons, `Align::Start` for List) and call `rename::editor(app).align(V::RENAME_ALIGN).slot()` at `single/mod.rs:275` and `single/mod.rs:319` (keeping `Align::Start` in Columns).
 - Add a unit test in `crates/strata-app/src/single/tests.rs` verifying Icons view configures `Align::Center` on the rename editor while List keeps `Align::Start`.
+
+## Resolution
+
+Added `SinglePane::rename_align(&App, f32) -> Align` (`List` returns `Align::Start`; `Icons` computes the tile's rename field content width via shared `TileMetrics::card_inner_width` and `rename::field_content_width` helpers and returns `Align::Center` while the text and caret fit, falling back to `Align::Start` when overflowing because Rune `81d3d067`'s `text_x` does not clamp `Align::Center` to `x0` under `single_line_scroll`). Wired `rename::editor(app).align(align)` in both `single::collection` and `single::results` (keeping `Align::Start` in Columns view), and added headless behavioral regression tests in `crates/strata-app/src/rename/tests.rs` covering short and overflowing filenames across normal and filtered Icons, List, and Columns views.

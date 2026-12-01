@@ -138,6 +138,15 @@ impl<S: 'static> RenameEditor<S> {
     }
 }
 
+fn horizontal_pad(look: &Look) -> f32 {
+    look.space.xs
+}
+
+/// The inner width available for text inside a [`RenameEditor`] box `outer_width` points wide.
+pub fn field_content_width(look: &Look, outer_width: f32) -> f32 {
+    (outer_width - 2.0 * horizontal_pad(look)).max(0.0)
+}
+
 /// Sends what a handler's call did to the host.
 fn route<S>(cfg: &RenameEditor<S>, s: &mut S, polled: Polled, tx: &mut Tx) {
     if let Some(f) = &cfg.on_intent {
@@ -206,7 +215,7 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .px(look.space.xs)
+        .px(horizontal_pad(look))
         .center_y()
         .radius(kit.radius.sm)
         .fill(kit.c.bg_base)
