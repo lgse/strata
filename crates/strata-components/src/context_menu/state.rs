@@ -91,6 +91,8 @@ struct Open {
     model: MenuModel,
     /// The open submenus: the item index (as [`MenuModel::item_at`] counts) at each level.
     submenu: Vec<usize>,
+    /// Suppresses hover-driven submenu open/close after keyboard input until the pointer enters a row.
+    hover_suppressed: bool,
     locked_width: Cell<Option<LockedWidth>>,
     scroll_bars: RefCell<Vec<Bar>>,
 }
@@ -122,6 +124,7 @@ impl ContextMenuState {
             at,
             model,
             submenu: Vec::new(),
+            hover_suppressed: false,
             locked_width: Cell::new(None),
             scroll_bars: RefCell::new(Vec::new()),
         });
@@ -174,7 +177,12 @@ impl ContextMenuState {
         let Some(open) = &mut self.open else {
             return false;
         };
-        if open.submenu == path || open.model.item_at(path).is_none_or(|i| i.submenu.is_none()) {
+        if open.submenu == path
+            || open
+                .model
+                .item_at(path)
+                .is_none_or(|i| !i.enabled || i.submenu.is_none())
+        {
             return false;
         }
         let common = open
@@ -196,6 +204,32 @@ impl ContextMenuState {
                 true
             }
             _ => false,
+        }
+    }
+
+    pub(super) fn hover_open_submenu(&mut self, path: &[usize]) -> bool {
+        if self.open.as_ref().is_none_or(|open| open.hover_suppressed) {
+            return false;
+        }
+        self.open_submenu(path)
+    }
+
+    pub(super) fn hover_close_submenu(&mut self, depth: usize) -> bool {
+        if self.open.as_ref().is_none_or(|open| open.hover_suppressed) {
+            return false;
+        }
+        self.close_submenu(depth)
+    }
+
+    pub(super) fn suppress_hover(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.hover_suppressed = true;
+        }
+    }
+
+    pub(super) fn allow_hover(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.hover_suppressed = false;
         }
     }
 

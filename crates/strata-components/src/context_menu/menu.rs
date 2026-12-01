@@ -6,7 +6,7 @@ use rune::{El, KeyEvent, Tx, el};
 use strata_kit::look::Look;
 
 use super::state::{ContextMenuState, MenuIntent, MenuTarget};
-use super::view::{KeyHook, MIN_WIDTH, Render, width_with_min};
+use super::view::{HoverHooks, KeyHook, MIN_WIDTH, Render, width_with_min};
 
 type Emit<S> = Rc<dyn Fn(&mut S, MenuIntent, &mut Tx)>;
 type Dismissed<S> = Rc<dyn Fn(&mut S, MenuTarget, &mut Tx)>;
@@ -137,6 +137,20 @@ impl<S: 'static> ContextMenu<S> {
                 {
                     f(s, target, tx);
                 }
+            }),
+            hover: Some(HoverHooks {
+                open_submenu: Rc::new(move |s: &mut S, path: &[usize]| {
+                    get_mut(s).hover_open_submenu(path)
+                }),
+                close_to: Rc::new(move |s: &mut S, depth: usize| {
+                    get_mut(s).hover_close_submenu(depth)
+                }),
+                suppress: Rc::new(move |s: &mut S| {
+                    get_mut(s).suppress_hover();
+                }),
+                allow: Rc::new(move |s: &mut S| {
+                    get_mut(s).allow_hover();
+                }),
             }),
         }
         .build(layer)
