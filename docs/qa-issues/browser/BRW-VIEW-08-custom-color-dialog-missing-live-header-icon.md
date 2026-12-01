@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-08
 title: "Custom Color dialog omits the live-recolored header icon"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -47,3 +47,8 @@ In `main`, the stacked **Custom Folder Color** / **Custom File Color** dialog re
 
 - Add tinted-icon / custom header glyph support to `StrataDialog` (shared with `BRW-VIEW-07`) and pass the folder/file icon (or item's current custom glyph) tinted with `custom.picker.value()` in `crates/strata-app/src/customize/custom.rs:106-121` so the header icon updates live on drags and hex edits.
 - Add an offscreen assertion in `crates/strata-app/src/customize/tests.rs` verifying the custom color dialog renders the live-tinted icon and updates its tint when the picker value changes.
+
+## Resolution
+
+- Wired `StrataDialog::entry_icon` in `crates/strata-app/src/customize/custom.rs` using `EntryIcon` with `EntryKind::Folder` / `crate::entry_icon::FOLDER` for folders and `EntryKind::File` / `crate::entry_icon::icon_for_name(&item.name)` for files (matching `main`'s `ColorBarItem::preview_icon`), tinted live from the color picker's current color (including valid hex edits before blur/Enter, falling back to `picker.value()` on incomplete/invalid hex input).
+- Added behavioral regression test `custom_color_dialog_recolors_header_icon_live_for_folders_and_files` in `crates/strata-app/src/customize/tests.rs` verifying live header icon recoloring across saturation/value plane drags, hue slider drags, and hex edits for both Custom Folder Color and Custom File Color without persisting until **Apply**.
