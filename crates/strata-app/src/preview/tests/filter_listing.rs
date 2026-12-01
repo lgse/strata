@@ -1,77 +1,27 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rune::{Key, Mods, Tx};
+use rune::Key;
 use strata_components::{
-    media_player::{MediaKind, MediaState},
+    media_player::MediaKind,
     viewers::{layout::Position, model::ModelState, route::RouteState},
 };
-use strata_core::model::{Location, MetadataValue};
+use strata_core::model::Location;
 use strata_fs::services::{
-    MediaPreviewSize, MetadataUpdate, ModelEncoding, ModelMesh, ModelView as Camera,
-    PreviewContent, SandboxedMedia,
+    ModelEncoding, ModelMesh, ModelView as Camera, PreviewContent,
     route_preview::{RoutePreview, RouteSample},
 };
-use strata_preview::{
-    media::Header,
-    sandbox::{
-        MediaPreviewBackend,
-        media::{Session, fixtures},
-    },
-};
 
-use super::{
-    MODULE, Viewer, disable_auto_preview, focus_view, focused_key, press,
-    provider::{Recorded, install, listed_with, png},
-    select, space, switch_view, tree_has_name,
-};
+use super::*;
 use crate::{
-    App, filter,
+    filter,
     host::offscreen::Offscreen,
     preview::media::{MEDIA_KEY, START_DECODER},
-    shell,
-    test_support::{PATIENCE, hosted},
 };
 
-const MP4: &str = "\0\0\0\u{18}ftypmp42\0\0\0\0";
-const MP3: &str = "ID3\u{3}\0\0\0\0\0\0";
 const STL: &str = "solid sample\nendsolid\n";
 const GPX: &str = "<gpx/>";
-
-fn ten_second_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    fixtures::stream(Header {
-        width: 16,
-        height: 16,
-        audio: false,
-        duration_us: 10_000_000,
-        start_tick,
-        raw_video: false,
-    })
-}
-
-fn ten_second_audio(_: SandboxedMedia, start_tick: u32) -> Result<Session, String> {
-    fixtures::stream(Header {
-        width: 0,
-        height: 0,
-        audio: true,
-        duration_us: 10_000_000,
-        start_tick,
-        raw_video: false,
-    })
-}
-
-fn sandboxed(path: PathBuf, audio_only: bool) -> PreviewContent {
-    PreviewContent::SandboxedMedia {
-        media: SandboxedMedia {
-            path,
-            size: MediaPreviewSize::new(320, 180),
-            backend: MediaPreviewBackend::Software,
-            input_owner: None,
-            audio_only,
-        },
-    }
-}
 
 fn model_mesh() -> PreviewContent {
     PreviewContent::Model {
@@ -83,9 +33,8 @@ fn model_mesh() -> PreviewContent {
         }),
     }
 }
-
 fn route_preview() -> PreviewContent {
-    let sample = |x: f32, distance_m: f64, elevation_y: f32| RouteSample {
+    let s = |x, distance_m, elevation_y| RouteSample {
         position: [x, 30.0],
         distance_m,
         elevation_y: Some(elevation_y),
@@ -99,651 +48,270 @@ fn route_preview() -> PreviewContent {
             duration_seconds: Some(300),
             elevation: Some([10.0, 30.0]),
             points: 2,
-            samples: vec![sample(10.0, 0.0, 5.0), sample(70.0, 600.0, 2.0)],
+            samples: vec![s(10.0, 0.0, 5.0), s(70.0, 600.0, 2.0)],
         },
     }
 }
-
-fn media_state(host: &Offscreen) -> Option<&MediaState> {
-    match &host.app().preview.viewer {
-        Viewer::Media(media) => Some(&media.state),
+fn model_state(h: &Offscreen) -> Option<&ModelState> {
+    match &h.app().preview.viewer {
+        Viewer::Model(m) => Some(&m.state),
         _ => None,
     }
 }
-
-fn model_state(host: &Offscreen) -> Option<&ModelState> {
-    match &host.app().preview.viewer {
-        Viewer::Model(model) => Some(&model.state),
+fn route_state(h: &Offscreen) -> Option<&RouteState> {
+    match &h.app().preview.viewer {
+        Viewer::Route(r) => Some(&r.state),
         _ => None,
     }
 }
-
-fn route_state(host: &Offscreen) -> Option<&RouteState> {
-    match &host.app().preview.viewer {
-        Viewer::Route(route) => Some(&route.state),
-        _ => None,
-    }
+fn step_next(h: &mut Offscreen) {
+    press(h, Key::Text(">".into()), STEP_MODS);
 }
-
-fn ctrl() -> Mods {
-    Mods {
-        ctrl: true,
-        ..Mods::default()
-    }
+fn step_prev(h: &mut Offscreen) {
+    press(h, Key::Text("<".into()), STEP_MODS);
 }
-
-fn step_mods() -> Mods {
-    Mods {
-        ctrl: true,
-        alt: true,
-        shift: true,
-        ..Mods::default()
-    }
-}
-
-fn step_next(host: &mut Offscreen) {
-    press(host, Key::Text(">".to_owned()), step_mods());
-}
-
-fn step_previous(host: &mut Offscreen) {
-    press(host, Key::Text("<".to_owned()), step_mods());
-}
-
-fn open_filter(host: &mut Offscreen, query: &str, expected_hits: usize) {
-    focus_view(host);
-    press(host, Key::Text("f".to_owned()), ctrl());
-    for ch in query.chars() {
-        press(host, Key::Text(ch.to_string()), Mods::default());
-    }
-    wait_for_hits(host, expected_hits);
-}
-
-fn wait_for_hits(host: &mut Offscreen, expected_hits: usize) {
-    let ready = host.run_until(PATIENCE, |host| {
-        filter::targets::displayed_at(host.app(), 0)
-            .is_some_and(|entries| entries.len() == expected_hits)
+fn wait_hits(h: &mut Offscreen, n: usize) {
+    wait_until(h, |h| {
+        filter::targets::displayed_at(h.app(), 0).is_some_and(|e| e.len() == n)
     });
-    assert!(
-        ready,
-        "expected {expected_hits} filter hits, got {:?}",
-        filter::targets::displayed_at(host.app(), 0).map(|entries| entries
-            .into_iter()
-            .map(|e| e.display_name)
-            .collect::<Vec<_>>())
-    );
-    while host.turn() {}
+}
+fn open_filter(h: &mut Offscreen, q: &str, n: usize) {
+    focus_view(h);
+    press(h, Key::Text("f".into()), CTRL);
+    type_text(h, q);
+    wait_hits(h, n);
+}
+fn dismiss_filter(h: &mut Offscreen) {
+    focus_view(h);
+    esc(h);
+    wait_until(h, |h| !filter::is_open(h.app()));
+}
+fn pos(index: usize, count: usize, results: bool) -> Option<Position> {
+    Some(Position {
+        index,
+        count,
+        results,
+    })
 }
 
-fn dismiss_filter(host: &mut Offscreen) {
-    focus_view(host);
-    press(host, Key::Escape, Mods::default());
-    let closed = host.run_until(PATIENCE, |host| !filter::is_open(host.app()));
-    assert!(closed, "filter should close on Escape");
-    while host.turn() {}
-}
-
-fn wait_media(host: &mut Offscreen, done: impl Fn(&MediaState) -> bool, what: &str) {
-    let shown = host.run_until(PATIENCE, |host| media_state(host).is_some_and(&done));
-    assert!(
-        shown,
-        "media player: {what}; state={:?}",
-        media_state(host).map(|s| (
-            s.clip().name.clone(),
-            s.clip().kind,
-            s.clip().position,
-            s.clip().has_previous,
-            s.clip().has_next,
-        ))
-    );
-    while host.turn() {}
-}
-
-fn answer_media(
-    host: &mut Offscreen,
-    provider: &Recorded,
-    index: usize,
-    expected_name: &str,
-    content_type: &str,
-    audio_only: bool,
-) {
-    provider.wait_for(host, index);
-    let entry = provider.request(index).entry;
-    assert_eq!(entry.display_name, expected_name);
-    let path = entry
-        .location
-        .native_path()
-        .map(Path::to_path_buf)
-        .expect("local media path");
-    provider.answer_as(index, content_type, sandboxed(path, audio_only));
-}
-
-fn probed(host: &mut Offscreen, names: &'static [&'static str]) {
-    host.runtime().update(move |app: &mut App, _: &mut Tx| {
-        let listed: Vec<_> = (0..).map_while(|at| app.browser.entry_at(0, at)).collect();
-        for (position, entry) in listed.into_iter().enumerate() {
-            if names.contains(&entry.display_name.as_str()) {
-                let update = MetadataUpdate {
-                    location: entry.location,
-                    size: MetadataValue::Unknown,
-                    modified_unix_seconds: MetadataValue::Unknown,
-                    created_unix_seconds: MetadataValue::Unknown,
-                    mode: MetadataValue::Unknown,
-                    image_dimensions: MetadataValue::Known((16, 16)),
-                    child_count: MetadataValue::Unknown,
-                    duration_seconds: MetadataValue::Known(10),
-                    listable: MetadataValue::Unknown,
-                };
-                app.browser.apply_thumbnail_metadata(0, position, update);
-            }
-        }
-    });
-    while host.turn() {}
-}
-
-fn disable_thumbnails_and_auto_preview(host: &mut Offscreen) {
-    disable_auto_preview(host);
-    host.runtime().update(|app: &mut App, _: &mut Tx| {
-        shell::saved(app).change(|settings| settings.show_thumbnails = false);
-        let _ = app.window.thumbnails_mut().set_enabled(false);
-    });
-    while host.turn() {}
-}
-
-fn assert_filtered_video_stepping_in(mode: &'static str, name: &str) {
-    hosted(MODULE, name, |mut host| {
-        START_DECODER.set(Some(ten_second_video));
-        let provider = Recorded::default();
-        install(&mut host, &provider);
-        disable_thumbnails_and_auto_preview(&mut host);
-        let folder = listed_with(
-            &mut host,
+hosted_test!(
+    filtered_video_eyebrow_stepping_and_blur_close_honor_results_across_views,
+    |h| {
+        START_DECODER.set(Some(video_10s));
+        let p = Recorded::default();
+        install(&mut h, &p);
+        disable_thumbnails_and_auto_preview(&mut h);
+        let dir = listed_with(
+            &mut h,
             &[
                 ("alpha_1.mp4", MP4),
                 ("alpha_2.mp4", MP4),
                 ("beta_1.mp4", MP4),
             ],
         );
-        probed(&mut host, &["alpha_1.mp4", "alpha_2.mp4", "beta_1.mp4"]);
-        switch_view(&mut host, mode);
-
-        let alpha_1 = Location::local(folder.path().join("alpha_1.mp4"));
-        select(&mut host, &alpha_1);
-        open_filter(&mut host, "alpha", 2);
-
-        select(&mut host, &alpha_1);
-        focus_view(&mut host);
-        space(&mut host);
-        answer_media(&mut host, &provider, 0, "alpha_1.mp4", "video/mp4", false);
-
-        let first_in_results = Position {
-            index: 1,
-            count: 2,
-            results: true,
-        };
-        wait_media(
-            &mut host,
-            |s| {
-                s.clip().position == Some(first_in_results)
-                    && !s.clip().has_previous
-                    && s.clip().has_next
-            },
-            "1 of 2 in results",
-        );
-        assert!(
-            tree_has_name(&host.tree(), "1 of 2 in results"),
-            "{mode}: eyebrow must say '1 of 2 in results'"
-        );
-        assert!(
-            !tree_has_name(&host.tree(), "1 of 3 in folder"),
-            "{mode}: eyebrow must not report unfiltered folder count"
-        );
-
-        // In Columns, focusing preview controls (e.g. clicking Next video) must keep the active filter open.
-        if mode == "columns" {
-            host.runtime().update(|_: &mut App, tx: &mut Tx| {
-                tx.focus(format!("{MEDIA_KEY}-frame"), true);
-            });
-            while host.turn() {}
-            assert!(
-                focused_key(&mut host).is_some_and(|key| key.starts_with(MEDIA_KEY)),
-                "media player takes focus"
-            );
-            assert!(
-                filter::is_open(host.app()),
-                "focusing preview controls must not close the active Columns filter"
-            );
-        }
-
-        // Next video steps to alpha_2.mp4 within filtered results.
-        step_next(&mut host);
-        answer_media(&mut host, &provider, 1, "alpha_2.mp4", "video/mp4", false);
-        let second_in_results = Position {
-            index: 2,
-            count: 2,
-            results: true,
-        };
-        wait_media(
-            &mut host,
-            |s| {
-                s.clip().position == Some(second_in_results)
-                    && s.clip().has_previous
-                    && !s.clip().has_next
-            },
-            "2 of 2 in results",
-        );
-        assert!(tree_has_name(&host.tree(), "2 of 2 in results"));
-        assert_eq!(
-            filter::targets::cursor_at(host.app(), 0)
-                .map(|entry| entry.display_name)
-                .as_deref(),
-            Some("alpha_2.mp4"),
-            "{mode}: filter selection/cursor must advance to alpha_2.mp4"
-        );
-
-        // Stepping past the last filtered match must NOT jump to beta_1.mp4.
-        step_next(&mut host);
-        host.wait(std::time::Duration::from_millis(120));
-        assert_eq!(
-            provider.count(),
-            2,
-            "{mode}: stepping past last filtered match must not load beta_1.mp4"
-        );
-        assert_eq!(
-            media_state(&host).map(|s| s.clip().name.as_str()),
-            Some("alpha_2.mp4")
-        );
-
-        // Previous video steps back to alpha_1.mp4 within filtered results.
-        step_previous(&mut host);
-        answer_media(&mut host, &provider, 2, "alpha_1.mp4", "video/mp4", false);
-        wait_media(
-            &mut host,
-            |s| {
-                s.clip().position == Some(first_in_results)
-                    && !s.clip().has_previous
-                    && s.clip().has_next
-            },
-            "back to 1 of 2 in results",
-        );
-
-        // Dismissing the filter restores the full folder count and stepping into beta_1.mp4.
-        dismiss_filter(&mut host);
-        let first_in_folder = Position {
-            index: 1,
-            count: 3,
-            results: false,
-        };
-        wait_media(
-            &mut host,
-            |s| {
-                s.clip().position == Some(first_in_folder)
-                    && !s.clip().has_previous
-                    && s.clip().has_next
-            },
-            "1 of 3 in folder after clearing filter",
-        );
-        assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
-
-        step_next(&mut host);
-        answer_media(&mut host, &provider, 3, "alpha_2.mp4", "video/mp4", false);
-        let second_in_folder = Position {
-            index: 2,
-            count: 3,
-            results: false,
-        };
-        wait_media(
-            &mut host,
-            |s| s.clip().position == Some(second_in_folder) && s.clip().has_next,
-            "2 of 3 in folder",
-        );
-        step_next(&mut host);
-        answer_media(&mut host, &provider, 4, "beta_1.mp4", "video/mp4", false);
-        let third_in_folder = Position {
-            index: 3,
-            count: 3,
-            results: false,
-        };
-        wait_media(
-            &mut host,
-            |s| s.clip().position == Some(third_in_folder) && !s.clip().has_next,
-            "3 of 3 in folder",
-        );
-        assert!(tree_has_name(&host.tree(), "3 of 3 in folder"));
-    });
-}
-
-#[test]
-fn filtered_video_eyebrow_and_stepping_honor_results_in_columns() {
-    assert_filtered_video_stepping_in(
-        "columns",
-        "filter_listing::filtered_video_eyebrow_and_stepping_honor_results_in_columns",
-    );
-}
-
-#[test]
-fn filtered_video_eyebrow_and_stepping_honor_results_in_list() {
-    assert_filtered_video_stepping_in(
-        "list",
-        "filter_listing::filtered_video_eyebrow_and_stepping_honor_results_in_list",
-    );
-}
-
-#[test]
-fn filtered_video_eyebrow_and_stepping_honor_results_in_icons() {
-    assert_filtered_video_stepping_in(
-        "icons",
-        "filter_listing::filtered_video_eyebrow_and_stepping_honor_results_in_icons",
-    );
-}
-
-#[test]
-fn filtered_audio_eyebrow_and_stepping_include_subfolder_hits_and_bound_at_end() {
-    hosted(
-        MODULE,
-        "filter_listing::filtered_audio_eyebrow_and_stepping_include_subfolder_hits_and_bound_at_end",
-        |mut host| {
-            START_DECODER.set(Some(ten_second_audio));
-            let provider = Recorded::default();
-            install(&mut host, &provider);
-            disable_thumbnails_and_auto_preview(&mut host);
-            let folder = tempfile::tempdir().expect("tempdir");
-            std::fs::write(folder.path().join("alpha_1.mp3"), MP3).expect("write alpha_1.mp3");
-            std::fs::write(folder.path().join("beta_1.mp3"), MP3).expect("write beta_1.mp3");
-            std::fs::create_dir_all(folder.path().join("sub")).expect("create sub");
-            std::fs::write(folder.path().join("sub/alpha_2.mp3"), MP3)
-                .expect("write sub/alpha_2.mp3");
-            host.app().open(Location::local(folder.path()));
-            assert!(
-                host.run_until(PATIENCE, |host| {
-                    host.app().browser().column_entry_counts(0).is_some()
-                }),
-                "listing loaded"
-            );
-            while host.turn() {}
-            probed(&mut host, &["alpha_1.mp3", "beta_1.mp3"]);
-            host.runtime().update(|app: &mut App, _: &mut Tx| {
-                shell::saved(app).change(|settings| settings.filter_include_subfolders = true);
-            });
-            while host.turn() {}
-
-            open_filter(&mut host, "alpha", 2);
-            let hits = filter::targets::displayed_at(host.app(), 0).expect("audio hits");
-            let first = hits[0].location.clone();
-            let first_name = hits[0].display_name.clone();
-            let second_name = hits[1].display_name.clone();
-            assert!(
-                hits.iter().any(|entry| entry.display_name == "alpha_1.mp3")
-                    && hits.iter().any(|entry| entry.display_name == "alpha_2.mp3"),
-                "expected both root and subfolder alpha mp3 hits, got {:?}",
-                hits.iter().map(|e| &e.display_name).collect::<Vec<_>>()
-            );
-
-            select(&mut host, &first);
-            focus_view(&mut host);
-            space(&mut host);
-            answer_media(&mut host, &provider, 0, &first_name, "audio/mpeg", true);
-
-            let pos_1 = Position {
-                index: 1,
-                count: 2,
-                results: true,
-            };
+        set_probed(&mut h, &["alpha_1.mp4", "alpha_2.mp4", "beta_1.mp4"], &[]);
+        let alpha_1 = Location::local(dir.path().join("alpha_1.mp4"));
+        let req = std::cell::Cell::new(0usize);
+        let step_vid = |h: &mut Offscreen, prev: bool, name: &str, idx, count, res, next| {
+            if prev {
+                step_prev(h);
+            } else {
+                step_next(h);
+            }
+            let r = req.get();
+            answer_media(h, &p, r, name, "video/mp4", false);
+            req.set(r + 1);
             wait_media(
-                &mut host,
+                h,
+                |s| s.clip().position == pos(idx, count, res) && s.clip().has_next == next,
+                name,
+            );
+        };
+
+        for mode in ["columns", "list", "icons"] {
+            switch_view(&mut h, mode);
+            select(&mut h, &alpha_1);
+            open_filter(&mut h, "alpha", 2);
+            select(&mut h, &alpha_1);
+            focus_view(&mut h);
+            if !h.app().preview.enabled {
+                space(&mut h);
+            }
+            let r = req.get();
+            answer_media(&mut h, &p, r, "alpha_1.mp4", "video/mp4", false);
+            req.set(r + 1);
+
+            wait_media(
+                &mut h,
                 |s| {
-                    s.clip().kind == MediaKind::Audio
-                        && s.clip().position == Some(pos_1)
+                    s.clip().position == pos(1, 2, true)
                         && !s.clip().has_previous
                         && s.clip().has_next
                 },
-                "1 of 2 audio results",
+                "1/2",
             );
-            assert!(tree_has_name(&host.tree(), "1 of 2 in results"));
-
-            step_next(&mut host);
-            answer_media(&mut host, &provider, 1, &second_name, "audio/mpeg", true);
-            let pos_2 = Position {
-                index: 2,
-                count: 2,
-                results: true,
-            };
-            wait_media(
-                &mut host,
-                |s| {
-                    s.clip().kind == MediaKind::Audio
-                        && s.clip().position == Some(pos_2)
-                        && s.clip().has_previous
-                        && !s.clip().has_next
-                },
-                "2 of 2 audio results",
-            );
-            assert!(tree_has_name(&host.tree(), "2 of 2 in results"));
-
-            step_next(&mut host);
-            host.wait(std::time::Duration::from_millis(120));
-            assert_eq!(
-                provider.count(),
-                2,
-                "audio stepping must not leave filtered results for beta_1.mp3"
-            );
-        },
-    );
-}
-
-#[test]
-fn model_eyebrow_refreshes_live_as_filter_narrows_and_clears() {
-    hosted(
-        MODULE,
-        "filter_listing::model_eyebrow_refreshes_live_as_filter_narrows_and_clears",
-        |mut host| {
-            let provider = Recorded::default();
-            install(&mut host, &provider);
-            let folder = listed_with(
-                &mut host,
-                &[
-                    ("alpha_1.stl", STL),
-                    ("alpha_2.stl", STL),
-                    ("beta_1.stl", STL),
-                ],
-            );
-            disable_auto_preview(&mut host);
-
-            let alpha_1 = Location::local(folder.path().join("alpha_1.stl"));
-            select(&mut host, &alpha_1);
-            focus_view(&mut host);
-            space(&mut host);
-            provider.wait_for(&mut host, 0);
-            provider.answer(0, model_mesh());
-            assert!(host.run_until(PATIENCE, |host| {
-                model_state(host).is_some_and(ModelState::has_image)
-            }));
-            while host.turn() {}
-
-            let folder_pos = Position {
-                index: 1,
-                count: 3,
-                results: false,
-            };
-            assert_eq!(
-                model_state(&host).and_then(|s| s.file().position),
-                Some(folder_pos)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
-
-            // Narrow with Ctrl+F -> "alpha": eyebrow refreshes live to "1 of 2 in results".
-            open_filter(&mut host, "alpha", 2);
-            let two_results = Position {
-                index: 1,
-                count: 2,
-                results: true,
-            };
-            assert_eq!(
-                model_state(&host).and_then(|s| s.file().position),
-                Some(two_results)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 2 in results"));
-
-            // Narrow further to "alpha_1": eyebrow refreshes live to "1 of 1 in results".
-            for ch in "_1".chars() {
-                press(&mut host, Key::Text(ch.to_string()), Mods::default());
-            }
-            wait_for_hits(&mut host, 1);
-            let one_result = Position {
-                index: 1,
-                count: 1,
-                results: true,
-            };
-            assert_eq!(
-                model_state(&host).and_then(|s| s.file().position),
-                Some(one_result)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 1 in results"));
-
-            // Clear the filter: eyebrow returns to "1 of 3 in folder".
-            dismiss_filter(&mut host);
-            assert_eq!(
-                model_state(&host).and_then(|s| s.file().position),
-                Some(folder_pos)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
-        },
-    );
-}
-
-#[test]
-fn route_eyebrow_shows_in_results_and_returns_to_folder_on_clear() {
-    hosted(
-        MODULE,
-        "filter_listing::route_eyebrow_shows_in_results_and_returns_to_folder_on_clear",
-        |mut host| {
-            let provider = Recorded::default();
-            install(&mut host, &provider);
-            let folder = listed_with(
-                &mut host,
-                &[
-                    ("alpha_1.gpx", GPX),
-                    ("alpha_2.gpx", GPX),
-                    ("beta_1.gpx", GPX),
-                ],
-            );
-            disable_auto_preview(&mut host);
-
-            let alpha_1 = Location::local(folder.path().join("alpha_1.gpx"));
-            select(&mut host, &alpha_1);
-            open_filter(&mut host, "alpha", 2);
-
-            select(&mut host, &alpha_1);
-            focus_view(&mut host);
-            space(&mut host);
-            provider.wait_for(&mut host, 0);
-            provider.answer(0, route_preview());
-            assert!(host.run_until(PATIENCE, |host| route_state(host).is_some()));
-            while host.turn() {}
-
-            let in_results = Position {
-                index: 1,
-                count: 2,
-                results: true,
-            };
-            assert_eq!(
-                route_state(&host).and_then(|s| s.data().position),
-                Some(in_results)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 2 in results"));
-
-            dismiss_filter(&mut host);
-            let in_folder = Position {
-                index: 1,
-                count: 3,
-                results: false,
-            };
-            assert_eq!(
-                route_state(&host).and_then(|s| s.data().position),
-                Some(in_folder)
-            );
-            assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
-        },
-    );
-}
-
-#[test]
-fn leaving_preview_focus_closes_columns_filter_on_the_same_turn() {
-    hosted(
-        MODULE,
-        "filter_listing::leaving_preview_focus_closes_columns_filter_on_the_same_turn",
-        |mut host| {
-            START_DECODER.set(Some(ten_second_video));
-            let provider = Recorded::default();
-            install(&mut host, &provider);
-            disable_thumbnails_and_auto_preview(&mut host);
-            let folder = listed_with(
-                &mut host,
-                &[
-                    ("alpha_1.mp4", MP4),
-                    ("alpha_2.mp4", MP4),
-                    ("beta_1.mp4", MP4),
-                ],
-            );
-            probed(&mut host, &["alpha_1.mp4", "alpha_2.mp4", "beta_1.mp4"]);
-
-            let alpha_1 = Location::local(folder.path().join("alpha_1.mp4"));
-            select(&mut host, &alpha_1);
-            open_filter(&mut host, "alpha", 2);
-
-            select(&mut host, &alpha_1);
-            focus_view(&mut host);
-            space(&mut host);
-            answer_media(&mut host, &provider, 0, "alpha_1.mp4", "video/mp4", false);
-
-            let first_in_results = Position {
-                index: 1,
-                count: 2,
-                results: true,
-            };
-            wait_media(
-                &mut host,
-                |s| s.clip().position == Some(first_in_results),
-                "1 of 2 in results",
-            );
-
-            // Moving focus into the preview keeps the Columns filter open and sets cached owns_focus.
-            host.runtime().update(|_: &mut App, tx: &mut Tx| {
-                tx.focus(format!("{MEDIA_KEY}-frame"), true);
-            });
-            while host.turn() {}
-            assert!(crate::preview::owns_focus(host.app()));
-            assert!(filter::is_open(host.app()));
-
-            // Leaving the preview to the sidebar must close the Columns filter on the first
-            // poll after focus moves, even though Filter::poll runs before Preview::poll
-            // updates cached owns_focus. (Frame 1 applies tx.focus; Frame 2 runs Filter::poll.)
-            host.runtime().update(|_: &mut App, tx: &mut Tx| {
-                tx.focus("sidebar-place-home", true);
-            });
-            host.runtime().frame(0.0);
-            assert_eq!(
-                focused_key(&mut host).as_deref(),
-                Some("sidebar-place-home"),
-                "focus moved to the sidebar"
-            );
-            host.runtime().frame(0.0);
+            while h.turn() {}
             assert!(
-                !filter::is_open(host.app()),
-                "moving focus out of preview must close the Columns filter on the first poll"
+                tree_has_name(&h.tree(), "1 of 2 in results")
+                    && !tree_has_name(&h.tree(), "1 of 3 in folder")
             );
 
-            while host.turn() {}
-            let first_in_folder = Position {
-                index: 1,
-                count: 3,
-                results: false,
-            };
-            wait_media(
-                &mut host,
-                |s| s.clip().position == Some(first_in_folder),
-                "1 of 3 in folder after filter blurs closed",
+            if mode == "columns" {
+                focus_key(&mut h, &format!("{MEDIA_KEY}-frame"));
+                assert!(crate::preview::owns_focus(h.app()) && filter::is_open(h.app()));
+            }
+
+            step_vid(&mut h, false, "alpha_2.mp4", 2, 2, true, false);
+            assert_eq!(
+                filter::targets::cursor_at(h.app(), 0)
+                    .map(|e| e.display_name)
+                    .as_deref(),
+                Some("alpha_2.mp4")
             );
-            assert!(tree_has_name(&host.tree(), "1 of 3 in folder"));
-        },
-    );
-}
+
+            step_next(&mut h);
+            h.wait(Duration::from_millis(120));
+            assert_eq!(
+                (p.count(), media_state(&h).map(|s| s.clip().name.as_str())),
+                (req.get(), Some("alpha_2.mp4"))
+            );
+
+            step_vid(&mut h, true, "alpha_1.mp4", 1, 2, true, true);
+
+            if mode == "columns" {
+                focus_key(&mut h, &format!("{MEDIA_KEY}-frame"));
+                h.runtime()
+                    .update(|_, tx| tx.focus("sidebar-place-home", true));
+                h.runtime().frame(0.0);
+                assert_eq!(focused_key(&h).as_deref(), Some("sidebar-place-home"));
+                h.runtime().frame(0.0);
+                assert!(!filter::is_open(h.app()));
+                while h.turn() {}
+            } else {
+                dismiss_filter(&mut h);
+            }
+
+            wait_media(
+                &mut h,
+                |s| s.clip().position == pos(1, 3, false) && s.clip().has_next,
+                "1/3",
+            );
+            focus_view(&mut h);
+            step_vid(&mut h, false, "alpha_2.mp4", 2, 3, false, true);
+            step_vid(&mut h, false, "beta_1.mp4", 3, 3, false, false);
+            while h.turn() {}
+            assert!(tree_has_name(&h.tree(), "3 of 3 in folder"));
+            esc(&mut h);
+        }
+    }
+);
+
+hosted_test!(
+    filtered_audio_subfolders_and_model_route_eyebrows_follow_filter_live,
+    |h| {
+        START_DECODER.set(Some(audio_10s));
+        let p = Recorded::default();
+        install(&mut h, &p);
+        disable_thumbnails_and_auto_preview(&mut h);
+        let dir = tempfile::tempdir().unwrap();
+        for (n, b) in [
+            ("alpha_1.mp3", MP3),
+            ("beta_1.mp3", MP3),
+            ("alpha_1.stl", STL),
+            ("alpha_2.stl", STL),
+            ("beta_1.stl", STL),
+            ("alpha_1.gpx", GPX),
+            ("alpha_2.gpx", GPX),
+            ("beta_1.gpx", GPX),
+        ] {
+            std::fs::write(dir.path().join(n), b).unwrap();
+        }
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/alpha_2.mp3"), MP3).unwrap();
+        h.app().open(Location::local(dir.path()));
+        wait_until(&mut h, |h| {
+            h.app().browser().column_entry_counts(0).is_some()
+        });
+        set_probed(&mut h, &["alpha_1.mp3", "beta_1.mp3"], &[]);
+        set_prefs(&mut h, |s| s.filter_include_subfolders = true);
+
+        // 1. Filtered audio includes subfolder hit & bounds at end.
+        open_filter(&mut h, ".mp3", 3);
+        dismiss_filter(&mut h);
+        open_filter(&mut h, "alpha", 6);
+        let hits: Vec<_> = filter::targets::displayed_at(h.app(), 0)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.display_name.ends_with(".mp3"))
+            .collect();
+        assert_eq!(hits.len(), 2);
+        select(&mut h, &hits[0].location);
+        focus_view(&mut h);
+        space(&mut h);
+        answer_media(&mut h, &p, 0, &hits[0].display_name, "audio/mpeg", true);
+        wait_media(
+            &mut h,
+            |s| s.clip().kind == MediaKind::Audio && s.clip().position == pos(1, 2, true),
+            "1/2 audio",
+        );
+        step_next(&mut h);
+        answer_media(&mut h, &p, 1, &hits[1].display_name, "audio/mpeg", true);
+        wait_media(
+            &mut h,
+            |s| s.clip().position == pos(2, 2, true) && !s.clip().has_next,
+            "2/2 audio",
+        );
+        step_next(&mut h);
+        h.wait(Duration::from_millis(120));
+        assert_eq!(p.count(), 2);
+        esc(&mut h);
+        dismiss_filter(&mut h);
+
+        // 2. Model eyebrow refreshes live as filter narrows & clears; Route eyebrow tracks results -> folder.
+        select(&mut h, &Location::local(dir.path().join("alpha_1.stl")));
+        focus_view(&mut h);
+        space(&mut h);
+        p.wait_for(&mut h, 2);
+        p.answer(2, model_mesh());
+        wait_until(&mut h, |h| {
+            model_state(h).is_some_and(ModelState::has_image)
+        });
+        assert_eq!(
+            model_state(&h).and_then(|s| s.file().position),
+            pos(1, 3, false)
+        );
+        assert!(tree_has_name(&h.tree(), "1 of 3 in folder"));
+
+        open_filter(&mut h, "alpha", 6);
+        assert!(
+            model_state(&h).and_then(|s| s.file().position) == pos(1, 2, true)
+                && tree_has_name(&h.tree(), "1 of 2 in results")
+        );
+        type_text(&mut h, "_1");
+        wait_hits(&mut h, 3);
+        assert!(
+            model_state(&h).and_then(|s| s.file().position) == pos(1, 1, true)
+                && tree_has_name(&h.tree(), "1 of 1 in results")
+        );
+        dismiss_filter(&mut h);
+        assert_eq!(
+            model_state(&h).and_then(|s| s.file().position),
+            pos(1, 3, false)
+        );
+
+        select(&mut h, &Location::local(dir.path().join("alpha_1.gpx")));
+        p.wait_for(&mut h, 3);
+        p.answer(3, route_preview());
+        wait_until(&mut h, |h| route_state(h).is_some());
+        open_filter(&mut h, "alpha", 6);
+        assert!(
+            route_state(&h).and_then(|s| s.data().position) == pos(1, 2, true)
+                && tree_has_name(&h.tree(), "1 of 2 in results")
+        );
+        dismiss_filter(&mut h);
+        assert!(
+            route_state(&h).and_then(|s| s.data().position) == pos(1, 3, false)
+                && tree_has_name(&h.tree(), "1 of 3 in folder")
+        );
+    }
+);

@@ -41,18 +41,22 @@ struct RecordedInner {
 #[derive(Clone, Default)]
 pub(super) struct Recorded(Rc<RefCell<RecordedInner>>);
 
+fn make_flags() -> (Rc<Cell<bool>>, Rc<Cell<bool>>, LoadHandle) {
+    let (answered, dropped) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+    let (a, d) = (answered.clone(), dropped.clone());
+    (answered, dropped, LoadHandle::new(move || d.set(!a.get())))
+}
+
 impl PreviewProvider for Recorded {
     fn load(&self, request: PreviewRequest, emit: Rc<dyn Fn(PreviewEvent)>) -> LoadHandle {
-        let answered = Rc::new(Cell::new(false));
-        let dropped_unanswered = Rc::new(Cell::new(false));
-        let (seen, dropped) = (answered.clone(), dropped_unanswered.clone());
+        let (answered, dropped_unanswered, handle) = make_flags();
         self.0.borrow_mut().requests.push(Asked {
             request,
             emit,
             answered,
             dropped_unanswered,
         });
-        LoadHandle::new(move || dropped.set(!seen.get()))
+        handle
     }
 
     fn extract_pdf_text(
@@ -64,15 +68,13 @@ impl PreviewProvider for Recorded {
         if !inner.supports_pdf_text {
             return None;
         }
-        let answered = Rc::new(Cell::new(false));
-        let dropped_unanswered = Rc::new(Cell::new(false));
-        let (seen, dropped) = (answered.clone(), dropped_unanswered.clone());
+        let (answered, dropped_unanswered, handle) = make_flags();
         inner.pdf_texts.push(AskedPdfText {
             emit,
             answered,
             dropped_unanswered,
         });
-        Some(LoadHandle::new(move || dropped.set(!seen.get())))
+        Some(handle)
     }
 
     fn evict(&self, path: &Path) {
@@ -88,159 +90,139 @@ impl Recorded {
     pub(super) fn evicted(&self) -> Vec<PathBuf> {
         self.0.borrow().evicted.clone()
     }
-
     pub(super) fn clears(&self) -> usize {
         self.0.borrow().clears
     }
     pub(super) fn enable_pdf_text(&self) {
         self.0.borrow_mut().supports_pdf_text = true;
     }
-
     pub(super) fn pdf_text_count(&self) -> usize {
         self.0.borrow().pdf_texts.len()
     }
-
-    pub(super) fn wait_for_pdf_text(&self, host: &mut Offscreen, index: usize) {
-        let asked = host.run_until(PATIENCE, |_| self.pdf_text_count() > index);
-        assert!(asked, "pdf text request {index} asked of the provider");
+    pub(super) fn count(&self) -> usize {
+        self.0.borrow().requests.len()
+    }
+    pub(super) fn request(&self, i: usize) -> PreviewRequest {
+        self.0.borrow().requests[i].request.clone()
+    }
+    pub(super) fn dropped_unanswered(&self, i: usize) -> bool {
+        self.0.borrow().requests[i].dropped_unanswered.get()
+    }
+    pub(super) fn pdf_text_dropped_unanswered(&self, i: usize) -> bool {
+        self.0.borrow().pdf_texts[i].dropped_unanswered.get()
     }
 
-    pub(super) fn answer_pdf_text(&self, index: usize, result: Result<PdfTextIndex, String>) {
+    pub(super) fn wait_for_pdf_text(&self, h: &mut Offscreen, i: usize) {
+        assert!(
+            h.run_until(PATIENCE, |_| self.pdf_text_count() > i),
+            "pdf text {i}"
+        );
+    }
+
+    pub(super) fn answer_pdf_text(&self, i: usize, result: Result<PdfTextIndex, String>) {
         let emit = {
             let inner = self.0.borrow();
-            let asked = &inner.pdf_texts[index];
-            asked.answered.set(true);
-            asked.emit.clone()
+            inner.pdf_texts[i].answered.set(true);
+            inner.pdf_texts[i].emit.clone()
         };
         emit(result);
     }
 
-    pub(super) fn pdf_text_dropped_unanswered(&self, index: usize) -> bool {
-        self.0.borrow().pdf_texts[index].dropped_unanswered.get()
+    pub(super) fn answer(&self, i: usize, content: PreviewContent) {
+        self.answer_as(i, "application/octet-stream", content);
     }
 
-    pub(super) fn count(&self) -> usize {
-        self.0.borrow().requests.len()
-    }
-
-    pub(super) fn request(&self, index: usize) -> PreviewRequest {
-        self.0.borrow().requests[index].request.clone()
-    }
-
-    pub(super) fn dropped_unanswered(&self, index: usize) -> bool {
-        self.0.borrow().requests[index].dropped_unanswered.get()
-    }
-
-    /// Answers request `index` with `content`.
-    pub(super) fn answer(&self, index: usize, content: PreviewContent) {
-        self.answer_as(index, "application/octet-stream", content);
-    }
-
-    /// Answers request `index` with `content` of the type `content_type`.
-    pub(super) fn answer_as(&self, index: usize, content_type: &str, content: PreviewContent) {
-        self.finish(index, |request| {
+    pub(super) fn answer_as(&self, i: usize, ct: &str, content: PreviewContent) {
+        self.finish(i, |r| {
             PreviewEvent::Ready(Preview {
-                request_id: request.id,
-                entry: request.entry.clone(),
-                content_type: content_type.to_owned(),
+                request_id: r.id,
+                entry: r.entry.clone(),
+                content_type: ct.to_owned(),
                 content,
             })
         });
     }
 
-    /// Fails request `index` with `message`.
-    pub(super) fn fail(&self, index: usize, message: &str) {
-        self.finish(index, |request| PreviewEvent::Failed {
-            request_id: request.id,
-            entry: request.entry.clone(),
-            message: message.to_owned(),
+    pub(super) fn fail(&self, i: usize, msg: &str) {
+        self.finish(i, |r| PreviewEvent::Failed {
+            request_id: r.id,
+            entry: r.entry.clone(),
+            message: msg.to_owned(),
         });
     }
 
-    /// Tells request `index` its load reached `stage`.
-    pub(super) fn progress(&self, index: usize, stage: ModelPreviewStage) {
+    pub(super) fn progress(&self, i: usize, stage: ModelPreviewStage) {
         let inner = self.0.borrow();
-        let request_id = inner.requests[index].request.id;
-        (inner.requests[index].emit)(PreviewEvent::Progress { request_id, stage });
+        let request_id = inner.requests[i].request.id;
+        (inner.requests[i].emit)(PreviewEvent::Progress { request_id, stage });
     }
 
-    /// Ends request `index` with the event `event` makes of it.
-    fn finish(&self, index: usize, event: impl FnOnce(&PreviewRequest) -> PreviewEvent) {
+    fn finish(&self, i: usize, ev: impl FnOnce(&PreviewRequest) -> PreviewEvent) {
         let inner = self.0.borrow();
-        let asked = &inner.requests[index];
+        let asked = &inner.requests[i];
         asked.answered.set(true);
-        (asked.emit)(event(&asked.request));
+        (asked.emit)(ev(&asked.request));
     }
 
-    /// Waits for request `index`.
-    pub(super) fn wait_for(&self, host: &mut Offscreen, index: usize) {
-        let asked = host.run_until(PATIENCE, |_| self.count() > index);
-        assert!(asked, "request {index} asked of the provider");
+    pub(super) fn wait_for(&self, h: &mut Offscreen, i: usize) {
+        assert!(h.run_until(PATIENCE, |_| self.count() > i), "request {i}");
     }
 }
 
-/// Puts `provider` in the preview's place of the sandboxed one.
-pub(super) fn install(host: &mut Offscreen, provider: &Recorded) {
-    let provider = provider.clone();
-    host.runtime().update(move |app: &mut App, _: &mut Tx| {
-        app.preview.loader.set_provider(Rc::new(provider));
-    });
-    while host.turn() {}
+pub(super) fn install(h: &mut Offscreen, p: &Recorded) {
+    let p = p.clone();
+    h.runtime()
+        .update(move |a: &mut App, _| a.preview.loader.set_provider(Rc::new(p)));
+    while h.turn() {}
 }
 
-/// A blank PNG `width` × `height`.
-pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
-    png_rgba(width, height, [255, 255, 255, 255])
+pub(super) fn png(w: u32, hh: u32) -> Vec<u8> {
+    png_rgba(w, hh, [255, 255, 255, 255])
 }
 
-/// A solid-color PNG `width` × `height`.
-pub(super) fn png_rgba(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
-    let page = image::RgbaImage::from_pixel(width, height, image::Rgba(rgba));
-    let mut png = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(page)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .expect("a PNG");
-    png.into_inner()
+pub(super) fn png_rgba(w: u32, hh: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(w, hh, image::Rgba(rgba)))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
 }
 
-/// Switches the app's manual theme to `theme_id` and flushes the runtime.
-pub(super) fn switch_theme(host: &mut Offscreen, theme_id: &'static str) {
-    host.runtime().update(move |app: &mut App, tx: &mut Tx| {
-        crate::shell::saved(app).change(|prefs| {
-            prefs.mode = "manual".to_owned();
-            prefs.theme = theme_id.to_owned();
+pub(super) fn switch_theme(h: &mut Offscreen, theme_id: &'static str) {
+    h.runtime().update(move |a: &mut App, tx: &mut Tx| {
+        crate::shell::saved(a).change(|p| {
+            p.mode = "manual".to_owned();
+            p.theme = theme_id.to_owned();
         });
-        crate::shell::follow_look_tx(app, tx);
+        crate::shell::follow_look_tx(a, tx);
     });
-    while host.turn() {}
+    while h.turn() {}
 }
 
-/// Narrows or widens the offscreen viewport until the preview drawer reaches `suspended`.
-pub(super) fn set_drawer_suspended(host: &mut Offscreen, suspended: bool) {
-    let size = if suspended {
-        (360.0, 900.0)
-    } else {
-        (1440.0, 900.0)
-    };
-    host.runtime().set_viewport(size, 1.0);
-    let settled = host.run_until(PATIENCE, |host| {
-        host.app().preview.drawer.is_suspended() == suspended
-    });
+pub(super) fn set_drawer_suspended(h: &mut Offscreen, suspended: bool) {
+    h.runtime().set_viewport(
+        if suspended {
+            (360.0, 900.0)
+        } else {
+            (1440.0, 900.0)
+        },
+        1.0,
+    );
     assert!(
-        settled,
-        "drawer should reach suspended={suspended} via layout"
+        h.run_until(PATIENCE, |h| h.app().preview.drawer.is_suspended()
+            == suspended)
     );
 }
 
-/// The canonical fixture with `files` added, listed.
-pub(super) fn listed_with(host: &mut Offscreen, files: &[(&str, &str)]) -> tempfile::TempDir {
-    let folder = crate::test_support::fixture();
+pub(super) fn listed_with(h: &mut Offscreen, files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = crate::test_support::fixture();
     for (name, text) in files {
-        std::fs::write(folder.path().join(name), text).expect("a fixture file");
+        std::fs::write(dir.path().join(name), text).unwrap();
     }
-    host.app().open(Location::local(folder.path()));
-    let counted = |host: &Offscreen| host.app().browser().column_entry_counts(0).is_some();
-    assert!(host.run_until(PATIENCE, counted), "the folder's listing");
-    while host.turn() {}
-    folder
+    h.app().open(Location::local(dir.path()));
+    assert!(h.run_until(PATIENCE, |h| {
+        h.app().browser().column_entry_counts(0).is_some()
+    }));
+    while h.turn() {}
+    dir
 }
