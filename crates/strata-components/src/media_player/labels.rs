@@ -19,8 +19,10 @@ pub struct Labels {
     pub next_video_tooltip: String,
     pub previous_audio_tooltip: String,
     pub next_audio_tooltip: String,
-    /// The mute button's name and tooltip, `{keys}` the shortcut.
+    /// The mute button's accessible name.
     pub mute: String,
+    /// The mute button's tooltip, `{keys}` the shortcut.
+    pub mute_tooltip: String,
     /// The volume slider's name.
     pub volume: String,
     pub video_frame: String,
@@ -56,7 +58,8 @@ impl Default for Labels {
             next_video_tooltip: "Next video ({keys})".into(),
             previous_audio_tooltip: "Previous audio file ({keys})".into(),
             next_audio_tooltip: "Next audio file ({keys})".into(),
-            mute: "Mute/unmute ({keys})".into(),
+            mute: "Mute / unmute".into(),
+            mute_tooltip: "Mute/unmute ({keys})".into(),
             volume: "Volume".into(),
             video_frame: "Video frame".into(),
             spectrum: "Audio spectrum".into(),

@@ -11,7 +11,7 @@ use super::zoom::{
     Mode, ZoomKey, ZoomLimits, ZoomReport, ctrl_zero_key, magnify_factor, mode_level, wheel_factor,
     zoom_about_scroll, zoom_key,
 };
-use super::{Interaction, PanDrag, Viewport, ViewportState};
+use super::{Interaction, PanDrag, Viewport, ViewportState, aspect_matches};
 use crate::contract::{Dnd, DragSource};
 
 const DT: f64 = 1.0 / 60.0;
@@ -864,4 +864,128 @@ fn a_press_on_a_fixed_viewport_reaches_the_element_around_it() {
     rt.pointer_up(200.0, 150.0);
     settle(&mut rt);
     assert_eq!(rt.state.outer_presses, 1);
+}
+
+#[test]
+fn tall_image_checkerboard_stays_within_content_and_respects_transparency() {
+    struct CheckerApp {
+        view: ViewportState,
+        pixels: Pixels,
+        look: Look,
+        transparent: bool,
+        frame_size: [f32; 2],
+    }
+
+    fn checker_view(s: &CheckerApp, cx: &mut Cx<CheckerApp>) -> El {
+        let vp = Viewport::new(&s.view, |s: &mut CheckerApp| &mut s.view)
+            .key("vp")
+            .pixels(&s.pixels)
+            .transparent(s.transparent)
+            .build(&s.look, cx);
+        el().key("root")
+            .size(s.frame_size[0], s.frame_size[1])
+            .child(vp)
+    }
+
+    let mount = |content: [f32; 2],
+                 tex: (u32, u32),
+                 frame_size: [f32; 2],
+                 scale: f32,
+                 transparent: bool| {
+        let pixels = Pixels::new();
+        pixels.set(tex.0, tex.1, vec![128; (tex.0 * tex.1 * 4) as usize]);
+        let mut view = ViewportState::new(Mode::FitMax(2.0));
+        view.set_content(Some(content));
+        let mut rt = Runtime::new(
+            CheckerApp {
+                view,
+                pixels,
+                look: Look::fallback(false),
+                transparent,
+                frame_size,
+            },
+            checker_view,
+            (frame_size[0], frame_size[1]),
+            Env::new(false, scale),
+        );
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        rt
+    };
+
+    // High-aspect-ratio tall strip (200x2400 downscaled to 67x800, and raw 200x2400)
+    // across odd/fractional frame dimensions and display scales.
+    for (content, tex) in [([67.0, 800.0], (67, 800)), ([200.0, 2400.0], (200, 2400))] {
+        for frame_size in [[301.0, 620.0], [428.0, 553.0], [268.0, 614.0]] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let rt = mount(content, tex, frame_size, scale, true);
+                assert!(
+                    aspect_matches(content, &rt.state.pixels),
+                    "matching texture {tex:?} for {content:?} must bypass Fit re-letterboxing"
+                );
+                let els = rt.elements();
+                let checker = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("vp-checker"))
+                    .expect("transparent viewport builds checker")
+                    .rect;
+                let content_rect = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("vp-content"))
+                    .expect("content rect")
+                    .rect;
+                let frame_rect = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("vp"))
+                    .expect("frame rect")
+                    .rect;
+                let eps = 1e-3;
+                assert!(
+                    checker[0] >= content_rect[0] - eps
+                        && checker[1] >= content_rect[1] - eps
+                        && checker[0] + checker[2] <= content_rect[0] + content_rect[2] + eps
+                        && checker[1] + checker[3] <= content_rect[1] + content_rect[3] + eps,
+                    "content={content:?} frame={frame_size:?} scale={scale}: checker {checker:?} protrudes past content {content_rect:?}"
+                );
+                assert!(
+                    checker[0] >= frame_rect[0] - eps
+                        && checker[1] >= frame_rect[1] - eps
+                        && checker[0] + checker[2] <= frame_rect[0] + frame_rect[2] + eps
+                        && checker[1] + checker[3] <= frame_rect[1] + frame_rect[3] + eps,
+                    "content={content:?} frame={frame_size:?} scale={scale}: checker {checker:?} protrudes past frame {frame_rect:?}"
+                );
+            }
+        }
+    }
+
+    // Mismatched-aspect texture falls back to SurfaceFit::Fit and shrinks the checkerboard
+    // to the fitted texture bounds rather than filling the letterboxed margin.
+    let mismatched = mount([67.0, 800.0], (100, 100), [301.0, 620.0], 1.0, true);
+    assert!(!aspect_matches([67.0, 800.0], &mismatched.state.pixels));
+    let els = mismatched.elements();
+    let checker = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("vp-checker"))
+        .expect("checker")
+        .rect;
+    let content_rect = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("vp-content"))
+        .expect("content")
+        .rect;
+    assert!(
+        (checker[2] - checker[3]).abs() <= 1.0 && checker[3] < content_rect[3] / 2.0,
+        "square texture in tall content box shrinks checker to fitted square: checker={checker:?}, content={content_rect:?}"
+    );
+
+    // Opaque viewports omit the checkerboard element altogether.
+    let opaque = mount([67.0, 800.0], (67, 800), [301.0, 620.0], 1.0, false);
+    assert!(
+        opaque
+            .elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("vp-checker")),
+        "opaque viewport must not mount a transparency checkerboard"
+    );
 }

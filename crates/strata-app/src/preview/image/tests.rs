@@ -47,15 +47,13 @@ fn image_entry(name: &str) -> FileEntry {
     }
 }
 
-fn mount_viewer_with(
+fn mount_viewer_with_bytes(
     entry: FileEntry,
-    width: u32,
-    height: u32,
+    png: &[u8],
     source_size: Option<(u32, u32)>,
     window: (f32, f32),
 ) -> Runtime<Host> {
-    let viewer =
-        ImageViewer::from_png(&entry, &png_bytes(width, height), source_size, None).expect("png");
+    let viewer = ImageViewer::from_png(&entry, png, source_size, None).expect("png");
     let host = Host {
         viewer,
         look: Look::fallback(true),
@@ -68,6 +66,7 @@ fn mount_viewer_with(
                 .pixels(&s.viewer.pixels)
                 .name(s.viewer.name.clone())
                 .size_px(s.viewer.size_px)
+                .transparent(s.viewer.has_alpha)
                 .build(&s.look, cx)
         },
         window,
@@ -76,6 +75,16 @@ fn mount_viewer_with(
     rt.frame(DT);
     rt.frame(DT);
     rt
+}
+
+fn mount_viewer_with(
+    entry: FileEntry,
+    width: u32,
+    height: u32,
+    source_size: Option<(u32, u32)>,
+    window: (f32, f32),
+) -> Runtime<Host> {
+    mount_viewer_with_bytes(entry, &png_bytes(width, height), source_size, window)
 }
 
 fn mount_viewer(width: u32, height: u32, window: (f32, f32)) -> Runtime<Host> {
@@ -329,5 +338,65 @@ fn small_images_and_missing_source_size_fall_back_cleanly() {
     assert_eq!(
         picture_description(&zero_source).as_deref(),
         Some("120 × 80")
+    );
+}
+
+#[test]
+fn opaque_tall_image_omits_checkerboard_while_transparent_image_keeps_it() {
+    // Opaque RGBA PNG (tall_strip.png downscaled from 200x2400 to 67x800): no checkerboard.
+    let opaque = mount_viewer_with(
+        image_entry("tall_strip.png"),
+        67,
+        800,
+        Some((200, 2400)),
+        (460.0, 620.0),
+    );
+    assert!(
+        !opaque.state.viewer.has_alpha,
+        "fully opaque RGBA PNG must not be marked transparent"
+    );
+    assert!(
+        opaque
+            .elements()
+            .iter()
+            .all(|el| el.key.as_deref() != Some("preview-image-picture-checker")),
+        "opaque tall image must omit transparency checkerboard"
+    );
+
+    // Transparent tall PNG: keeps checkerboard strictly within the image content box.
+    let mut transparent_img = RgbaImage::from_pixel(67, 800, Rgba([40, 120, 200, 255]));
+    transparent_img.put_pixel(0, 0, Rgba([0, 0, 0, 0]));
+    let mut transparent_png = Vec::new();
+    transparent_img
+        .write_to(&mut Cursor::new(&mut transparent_png), ImageFormat::Png)
+        .expect("encode transparent png");
+    let transparent = mount_viewer_with_bytes(
+        image_entry("tall_alpha.png"),
+        &transparent_png,
+        Some((200, 2400)),
+        (460.0, 620.0),
+    );
+    assert!(
+        transparent.state.viewer.has_alpha,
+        "PNG with alpha < 255 must be marked transparent"
+    );
+    let els = transparent.elements();
+    let checker = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("preview-image-picture-checker"))
+        .expect("transparent PNG mounts checkerboard")
+        .rect;
+    let content = els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("preview-image-picture-content"))
+        .expect("content rect")
+        .rect;
+    let eps = 1e-3;
+    assert!(
+        checker[0] >= content[0] - eps
+            && checker[1] >= content[1] - eps
+            && checker[0] + checker[2] <= content[0] + content[2] + eps
+            && checker[1] + checker[3] <= content[1] + content[3] + eps,
+        "checker {checker:?} must stay within content {content:?}"
     );
 }

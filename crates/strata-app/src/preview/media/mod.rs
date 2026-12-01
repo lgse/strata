@@ -1066,7 +1066,7 @@ fn media_labels() -> Labels {
     labels.play = tr("Play or pause");
     labels.play_tooltip = with_keys(
         "Play/Pause (%{keys})",
-        None,
+        Some("Play or pause"),
         Shown::One(MEDIA_PLAY_PAUSE.shown()),
     );
     labels.previous_video = tr("Previous video");
@@ -1082,9 +1082,10 @@ fn media_labels() -> Labels {
         MEDIA_PREVIOUS,
     );
     labels.next_audio_tooltip = step("Next audio file (%{keys})", "Next audio file", MEDIA_NEXT);
-    labels.mute = with_keys(
+    labels.mute = tr("Mute / unmute");
+    labels.mute_tooltip = with_keys(
         "Mute/unmute (%{keys})",
-        None,
+        Some("Mute / unmute"),
         Shown::One(MEDIA_MUTE.shown()),
     );
     labels.volume = tr("Volume");

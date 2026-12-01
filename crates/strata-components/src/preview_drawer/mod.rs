@@ -419,8 +419,24 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             .child(slot)
             .children(focus_stubs(st, &files_key));
         if shown {
+            let min_header = look.frame.bar + 2.0 * look.frame.inset;
+            let top_clearance = cx
+                .layout_with(BODY_KEY, |r| r[1])
+                .zip(cx.layout_with(SPLIT_KEY, |r| r[1]))
+                .map(|(body_y, split_y)| (body_y - split_y).max(0.0))
+                .unwrap_or(min_header)
+                .max(min_header);
             split = split.children(divider::overlays(
-                &shared, st, solved, available, slot_width, columns, look,
+                &shared,
+                st,
+                divider::OverlayLayout {
+                    solved,
+                    available,
+                    slot_width,
+                    top_clearance,
+                    columns,
+                },
+                look,
             ));
         }
         split
