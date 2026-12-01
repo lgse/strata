@@ -1,7 +1,7 @@
 ---
 id: REM-12
 title: "Catalog card descriptions are not clamped to 2 lines in Settings → Integrations"
-status: open
+status: fixed
 severity: P3
 area: remote
 source_pass: pass1
@@ -50,3 +50,7 @@ Catalog cards in Settings → Integrations render their description with unconst
 
 1. Apply `.max_lines(2)` to the description text element in `crates/strata-app/src/settings_dialog/integrations/catalog.rs:183` (either chained directly on `note_text(...)` or via a dedicated helper so inline error notes remain unclamped).
 2. Add a layout geometry regression test in `crates/strata-app/src/settings_dialog/integrations/tests.rs` with a 300+ character catalog description asserting the description height does not exceed 2 lines.
+
+## Resolution
+
+Applied `.wrap_anywhere().max_lines(2)` (matching `main`'s `WrapMode::WordChar`, 2-line limit, and trailing end ellipsis) to the catalog card description in `crates/strata-app/src/settings_dialog/integrations/catalog.rs` while keeping `note_text` unclamped for inline error messages and requirement notes. Added an offscreen regression test in `crates/strata-app/src/settings_dialog/integrations/tests.rs` verifying 2-line clamping with ellipsis for long descriptions and unbroken tokens (including at `text_size=24`), full accessible text preservation, and unclamped wrapping for inline error notes.

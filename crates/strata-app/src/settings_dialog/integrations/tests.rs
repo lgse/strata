@@ -40,13 +40,19 @@ use crate::{
 
 const MODULE: &str = "settings_dialog::integrations::tests";
 
-fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
+fn entry_with_description(
+    id: &str,
+    name: &str,
+    description: &str,
+    category: &str,
+    script: &[u8],
+) -> Entry {
     let manifest = format!(
         r#"
 schema_version = 1
 id = "{id}"
 name = "{name}"
-description = "Share links for {name}."
+description = {description:?}
 category = "{category}"
 maintainer = "octocat"
 runtime = "sh"
@@ -65,6 +71,16 @@ packages = {{ pacman = "example-pkg" }}
     .map(|(name, bytes)| (name.to_owned(), bytes))
     .collect();
     parse(id, files).expect("valid entry")
+}
+
+fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
+    entry_with_description(
+        id,
+        name,
+        &format!("Share links for {name}."),
+        category,
+        script,
+    )
 }
 
 fn example(script: &[u8]) -> Entry {
@@ -1464,6 +1480,176 @@ fn requirements_toggle_keeps_accessible_name_aligned_with_visible_label() {
                 collapsed_visible
             );
             assert_eq!(view::text(toggle, "name"), collapsed_name);
+        },
+    );
+}
+
+fn element_by_key(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected element keyed {key:?}"))
+}
+
+fn assert_catalog_descriptions_clamped(host: &Offscreen, short_desc: &str, long_desc: &str) -> f32 {
+    let short_card = element_by_key(host, "integration-short-card");
+    let long_card = element_by_key(host, "integration-long-card");
+    let token_card = element_by_key(host, "integration-token-card");
+    let short_el = element_by_key(host, "integration-short-description");
+    let long_el = element_by_key(host, "integration-long-description");
+    let token_el = element_by_key(host, "integration-token-description");
+
+    let one_line_h = short_el.rect[3];
+    assert!(one_line_h > 0.0, "short description has positive height");
+    assert!(short_el.wrap && short_el.truncate && !short_el.text_cut);
+    assert_eq!(short_el.label.as_deref(), Some(short_desc));
+
+    assert!(
+        long_el.wrap && long_el.truncate && long_el.text_cut,
+        "long description must wrap and elide when exceeding two lines"
+    );
+    assert!(
+        long_el.rect[3] > one_line_h * 1.5 && long_el.rect[3] <= one_line_h * 2.0 + 1.0,
+        "long description height {:.1} must span two lines (1-line={one_line_h:.1})",
+        long_el.rect[3]
+    );
+    assert!(
+        long_card.rect[3] <= short_card.rect[3] + one_line_h + 2.0,
+        "clamped card height {:.1} must not stretch past one extra line over {:.1}",
+        long_card.rect[3],
+        short_card.rect[3]
+    );
+    assert_eq!(
+        long_el.label.as_deref(),
+        Some(long_desc),
+        "clamped description preserves the full accessible text"
+    );
+
+    assert!(
+        token_el.wrap && token_el.truncate && token_el.text_cut,
+        "unbroken long token must wrap and elide within two lines"
+    );
+    assert!(
+        token_el.rect[3] <= one_line_h * 2.0 + 1.0,
+        "unbroken token height {:.1} exceeded two-line cap (1-line={one_line_h:.1})",
+        token_el.rect[3]
+    );
+    assert!(
+        token_el.rect[0] + token_el.rect[2] <= token_card.rect[0] + token_card.rect[2] + 0.5,
+        "unbroken token {:?} must stay inside card {:?}",
+        token_el.rect,
+        token_card.rect
+    );
+    one_line_h
+}
+
+fn assert_inline_notes_unclamped(host: &mut Offscreen, one_line_h: f32) {
+    click(host, "integration-short-install");
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-short-card-message").is_some()
+    }));
+    idle(host);
+    let err_el = element_by_key(host, "integration-short-card-message");
+    assert!(
+        err_el.wrap && !err_el.truncate && !err_el.text_cut,
+        "inline error note must wrap without line-clamping"
+    );
+    assert!(
+        err_el.rect[3] > one_line_h * 2.5,
+        "long inline error note height {:.1} must expand past 2 lines (1-line={one_line_h:.1})",
+        err_el.rect[3]
+    );
+
+    click(host, "integration-long-requirements");
+    assert!(host.run_until(PATIENCE, |h| {
+        find_by_key(&h.tree(), "integration-long-requirements-details").is_some()
+    }));
+    idle(host);
+    let hint_text = tr("Install missing dependencies with:");
+    let hint_el = host
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.label.as_deref() == Some(hint_text.as_str()))
+        .expect("expanded requirements install hint note");
+    assert!(
+        hint_el.wrap && !hint_el.truncate && !hint_el.text_cut,
+        "expanded requirements note must remain unclamped"
+    );
+}
+
+#[test]
+fn catalog_card_descriptions_clamp_to_two_lines_while_inline_notes_stay_unclamped() {
+    hosted(
+        MODULE,
+        "catalog_card_descriptions_clamp_to_two_lines_while_inline_notes_stay_unclamped",
+        |mut host| {
+            let config = tempfile::tempdir().expect("config");
+            let root = config
+                .path()
+                .join("very-long-integration-providers-directory-name-for-error-wrapping")
+                .join("nested-subdir-segment-to-ensure-multi-line-error-message-output")
+                .join("providers");
+            fs::create_dir_all(&root).expect("providers root");
+            fs::write(root.join("short"), b"blocking file").expect("colliding file");
+
+            let short_desc = "Sync files quickly.";
+            let long_desc = "Synchronize files, folders, and collaborative project workspaces across every desktop, laptop, and phone on your network with automatic conflict detection, bandwidth throttling, version history browsing, and instant shareable links directly from the context menu.";
+            let token_desc = format!(
+                "https://sync.example.invalid/integrations/{}",
+                "unbroken-segment-".repeat(12)
+            );
+            assert!(long_desc.len() > 240 && long_desc.len() < 400);
+            assert!(token_desc.len() > 200 && token_desc.len() < 400);
+
+            let catalog_entries = vec![
+                entry_with_description("short", "Short Sync", short_desc, "cloud", b"#!/bin/sh\n"),
+                entry_with_description("long", "Long Sync", long_desc, "cloud", b"#!/bin/sh\n"),
+                entry_with_description(
+                    "token",
+                    "Token Sync",
+                    &token_desc,
+                    "devices",
+                    b"#!/bin/sh\n",
+                ),
+            ];
+            let checks = Arc::new(AtomicUsize::new(0));
+            host.app_mut().settings_dialog.integrations.source = Source {
+                catalog: Arc::new(move || catalog_entries.clone()),
+                root: Some(root),
+                check: checker(&checks),
+                detect_manager: Arc::new(|| Some(PackageManager::Pacman)),
+                reload: Some(Rc::new(|_| {})),
+                open_folder: None,
+            };
+
+            resize_window(&mut host, (1200.0, 760.0));
+            open_integrations(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                let tree = h.tree();
+                find_by_key(&tree, "integration-short-card").is_some()
+                    && find_by_key(&tree, "integration-long-card").is_some()
+                    && find_by_key(&tree, "integration-token-card").is_some()
+                    && h.app()
+                        .settings_dialog
+                        .integrations
+                        .requirements
+                        .contains_key("long")
+            }));
+            idle(&mut host);
+
+            let one_line_h = assert_catalog_descriptions_clamped(&host, short_desc, long_desc);
+            assert_inline_notes_unclamped(&mut host, one_line_h);
+
+            set_text_size(&mut host, 24);
+            let short_large = element_by_key(&host, "integration-short-description");
+            let long_large = element_by_key(&host, "integration-long-description");
+            assert!(long_large.truncate && long_large.text_cut);
+            assert!(
+                long_large.rect[3] <= short_large.rect[3] * 2.0 + 1.0,
+                "text_size=24 long description height {:.1} exceeded two-line cap (1-line={:.1})",
+                long_large.rect[3],
+                short_large.rect[3]
+            );
         },
     );
 }
