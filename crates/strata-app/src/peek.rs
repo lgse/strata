@@ -109,7 +109,8 @@ impl Part for Peek {
     }
 
     fn poll(app: &mut App, clock: f64, _: &mut Tx) -> bool {
-        poll_thumbnails(app, clock)
+        let closed = follow_viewport(app);
+        poll_thumbnails(app, clock) | closed
     }
 }
 
@@ -307,6 +308,37 @@ fn follow_cover(app: &mut App) {
     }
 }
 
+/// The visible horizontal scroll viewport of List's table when it is shown.
+fn list_bounds(app: &App) -> Option<Rect> {
+    (crate::tenxer::shows(app, List::KEY) && !app.filter.pane.shows()).then(|| app.list.viewport())
+}
+
+fn open_viewport(app: &App) -> Option<Rect> {
+    let target = app.peek.state.target()?;
+    let collection = if app.filter.pane.shows() {
+        app.filter.pane.collection()
+    } else {
+        match target.collection.as_ref() {
+            Icons::KEY => Icons::single(app).pane.collection(),
+            List::KEY => List::single(app).pane.collection(),
+            _ => return None,
+        }
+    };
+    Some(peek().viewport(app, collection.viewport()))
+}
+
+fn follow_viewport(app: &mut App) -> bool {
+    let Some(viewport) = open_viewport(app) else {
+        return false;
+    };
+    if app.peek.state.constrain(viewport) == Change::Closed {
+        app.browser.close_peek();
+        ended(app);
+        return true;
+    }
+    false
+}
+
 fn pointer_opened(app: &mut App) {
     let Some(target) = app.peek.state.target().cloned() else {
         return;
@@ -410,6 +442,7 @@ fn peek() -> FolderPeek<App> {
     )
     .labels(labels())
     .thumbnails(shell::thumbnails)
+    .bounds(list_bounds)
     .on_change(|app: &mut App, change, _| match change {
         Change::Closed => {
             app.browser.close_peek();
@@ -437,6 +470,11 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 /// `base` with the anchor the card hangs from in its folder's row (Icons and List).
 pub(crate) fn rows(base: Collection<App>) -> Collection<App> {
     peek().rows(base)
+}
+
+/// Follows List's horizontal scroll so an open peek hides immediately on sideways motion.
+pub(crate) fn follow_sideways(app: &App) -> impl Fn(rune::ScrollPos) + use<> {
+    peek().follow_sideways(app)
 }
 
 /// `marks` with the row a peek is open from marked, in collection `scope`.

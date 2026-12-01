@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-04
 title: "List view Folder Peek ignores visible viewport width (FolderPeek::bounds unwired), opening in < 256 px viewports and escaping viewport bounds"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -61,3 +61,10 @@ consolidated_ids: []
 1. Capture the visible List scroll viewport rect (`scroll-view#list-scroll` / `ListTable` visible viewport in window coordinates) and pass it via `.bounds(|app: &App| ...)` in `crates/strata-app/src/peek.rs:294-318` (returning `Some(list_viewport)` when List view is active, `None` otherwise).
 2. Verify `FolderPeek::follow_sideways` is also wired on `ListTable` so horizontal scrolling dismisses/tracks peeks accurately.
 3. Add a hosted test in `crates/strata-app` (List view at `280×400` and `400×400`) asserting Folder Peek does not open when visible List viewport `< 256 px` and stays strictly within the visible List viewport rect when `>= 256 px`.
+
+## Resolution
+
+- Captured `scroll-view#list-scroll`'s full window-point viewport rect on `ListTableState` (`ListTableState::viewport`) and wired it into `FolderPeek::bounds(...)` in `crates/strata-app/src/peek.rs` when List's table is active (leaving pane-filtered List results and Icons view using their own unclipped collection viewports).
+- Wired `ListTable::follow_sideways` with `FolderPeek::follow_sideways` in `crates/strata-app/src/list/view.rs` so horizontal scrolling hides and dismisses an open List Folder Peek cleanly.
+- Clamped `Side::Over` placement in `strata_components::folder_peek::place` to `>= viewport.x` and added `PeekState::constrain` (wired via `Rest::on_viewport` and `Peek::poll`) so narrowing a viewport below `256 px` or past an open card dismisses the peek cleanly.
+- Added unit and hosted offscreen regression tests in `crates/strata-components/src/folder_peek/tests.rs` and `crates/strata-app/src/peek/tests.rs`.

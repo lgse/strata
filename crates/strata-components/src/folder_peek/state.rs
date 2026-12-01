@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::Live;
 
-use super::place::{Placement, place};
+use super::place::{Placement, WIDTH, place};
 use crate::collection::element::{RestReport, RestView};
 use crate::contract::{EntryId, Rect};
 
@@ -141,6 +141,22 @@ impl PeekState {
     pub fn close(&mut self) -> bool {
         self.card = false;
         self.open.take().is_some()
+    }
+
+    /// Closes the open peek when `viewport` can no longer hold its placed card.
+    pub fn constrain(&mut self, viewport: Rect) -> Change {
+        let Some(o) = &self.open else {
+            return Change::None;
+        };
+        let fits = viewport.w >= WIDTH
+            && o.place.x >= viewport.x - 0.5
+            && o.place.x + WIDTH <= viewport.x + viewport.w + 0.5;
+        if fits {
+            Change::None
+        } else {
+            self.close();
+            Change::Closed
+        }
     }
 
     /// Opens a peek on folder `folder` of collection `collection`, whose row is at `item` in `viewport`).

@@ -31,7 +31,7 @@ pub use state::{ListTableState, MenuAt};
 
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};
 use crate::collection::pointer::PointerSettings;
-use crate::contract::EntrySource;
+use crate::contract::{EntrySource, Rect};
 use crate::scroll::{BarLook, Target, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
@@ -294,7 +294,7 @@ impl<S: 'static> ListTable<S> {
                 layout: parts.layout,
                 widths: parts.widths,
                 live,
-                viewport: parts.table.width,
+                viewport: parts.table.viewport.w,
                 lead,
                 scale: text_scale(look),
             },
@@ -368,7 +368,7 @@ impl<S: 'static> ListTable<S> {
         let strip = menu::headings(&shared, s, strip, layer);
         let header = Rc::new(RefCell::new(Some(strip)));
         let parts = (shared.parts)(s);
-        let width = parts.table.width;
+        let width = parts.table.viewport.w;
         let (bar, sideways_bar) = (parts.table.bar.clone(), parts.table.sideways_bar.clone());
         let sideways_look = BarLook::app(parts.look).horizontal();
         let sideways_overflows =
@@ -425,10 +425,11 @@ impl<S: 'static> ListTable<S> {
             })
             .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
                 let st = (layout_shared.table_mut)(s);
-                if st.width == r[2] {
+                let rect = Rect::from(r);
+                let width_changed = st.viewport.w != rect.w;
+                st.viewport = rect;
+                if !width_changed {
                     tx.live_only();
-                } else {
-                    st.width = r[2];
                 }
             })
             .child(inner.child(list))

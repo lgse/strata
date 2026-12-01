@@ -745,7 +745,7 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
         tx.live_only();
         return;
     }
-    let changed = if st.laid_out {
+    let mut changed = if st.laid_out {
         st.reflow_to(&cfg.key, src, per, tx)
     } else {
         st.laid_out = true;
@@ -758,6 +758,10 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
         && let Some(index) = src.index_of(id)
     {
         st.reveal(&cfg.key, src, index, tx);
+    }
+    let viewport = st.viewport;
+    if let Some(on_viewport) = cfg.rest.as_ref().and_then(|r| r.on_viewport.as_ref()) {
+        changed |= on_viewport(s, viewport, tx);
     }
     if !changed {
         tx.live_only();

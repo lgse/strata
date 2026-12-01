@@ -870,3 +870,249 @@ fn icons_i_peeks_directory_filter_and_search_hits() {
         "icons_i_peeks_directory_filter_and_search_hits",
     );
 }
+
+fn resize(host: &mut Offscreen, width: f32, height: f32) {
+    host.runtime().set_viewport((width, height), 1.0);
+    // Frame 1 lays out at the new size and queues `on_layout_tx`; Frame 2 delivers it and commits;
+    // Frame 3+ settles any exit transitions.
+    for _ in 0..3 {
+        let _ = host.turn();
+    }
+    while host.turn() {}
+}
+
+fn element_rect(host: &Offscreen, key: &str) -> [f32; 4] {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no live element keyed {key:?}"))
+        .rect
+}
+
+fn hover_entry(host: &mut Offscreen, name: &str) {
+    // Move away first so entering the target row starts a fresh rest timer.
+    host.runtime().pointer_move(4.0, 4.0);
+    while host.turn() {}
+    let at = centre_of(host, name);
+    host.runtime().pointer_move(at.0 + 1.0, at.1);
+    host.turn();
+    host.runtime().pointer_move(at.0, at.1);
+    host.turn();
+}
+
+fn assert_card_inside_bounds(host: &Offscreen, card_key: &str, bounds: [f32; 4], context: &str) {
+    let card = element_rect(host, card_key);
+    assert!(
+        card[2] > 0.0
+            && card[0] >= bounds[0] - 0.5
+            && card[0] + card[2] <= bounds[0] + bounds[2] + 0.5,
+        "{context}: card {card:?} escaped visible viewport {bounds:?}"
+    );
+}
+
+#[test]
+fn list_peek_respects_visible_viewport_bounds_and_resize() {
+    peeking(
+        "list",
+        true,
+        "list_peek_respects_visible_viewport_bounds_and_resize",
+        |mut host| {
+            let _root = on_folder(&mut host, "documents");
+
+            // At 280x400 with sidebar rail, visible List viewport is < 256 px: neither hover nor
+            // keyboard `i` may open Folder Peek.
+            resize(&mut host, 280.0, 400.0);
+            let narrow = element_rect(&host, "list-scroll");
+            assert!(
+                narrow[2] < strata_components::folder_peek::WIDTH,
+                "expected narrow List viewport < 256 px, got {narrow:?}"
+            );
+            hover_entry(&mut host, "documents");
+            let opened_narrow = host.run_until(std::time::Duration::from_millis(750), open);
+            assert!(
+                !opened_narrow && !open(&host) && !peek_shown(&host),
+                "hover must not open Folder Peek in a < 256 px List viewport"
+            );
+            letter(&mut host, "i");
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "keyboard `i` must not open Folder Peek in a < 256 px List viewport"
+            );
+
+            // Widening to 400x400 (with sidebar collapsed to rail) leaves a >= 256 px visible List
+            // viewport narrower than the 698 px table: hovering opens Folder Peek strictly inside
+            // `list-scroll`.
+            resize(&mut host, 400.0, 400.0);
+            let wide = element_rect(&host, "list-scroll");
+            assert!(
+                wide[2] >= strata_components::folder_peek::WIDTH,
+                "expected 400 px window with sidebar rail to leave >= 256 px List viewport, got {wide:?}"
+            );
+            hover_entry(&mut host, "documents");
+            assert!(
+                host.run_until(PATIENCE, |h| open(h) && peek_shown(h)),
+                "hover opens Folder Peek once visible List viewport widens >= 256 px"
+            );
+            assert_card_inside_bounds(&host, "list-peek-card", wide, "400x400 List hover peek");
+
+            // Narrowing past the card's right edge while staying >= 256 px dismisses cleanly.
+            resize(&mut host, 340.0, 400.0);
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "narrowing List viewport past the open card dismisses Folder Peek"
+            );
+
+            // Re-open at 400x400, then narrow below 256 px: the open peek must dismiss cleanly.
+            resize(&mut host, 400.0, 400.0);
+            letter(&mut host, "i");
+            assert!(
+                open(&host) && peek_shown(&host),
+                "keyboard peek opens at 400x400"
+            );
+            let wide = element_rect(&host, "list-scroll");
+            assert_card_inside_bounds(&host, "list-peek-card", wide, "400x400 List keyboard peek");
+
+            resize(&mut host, 280.0, 400.0);
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "narrowing List viewport below 256 px dismisses an open Folder Peek"
+            );
+        },
+    );
+}
+
+#[test]
+fn list_peek_tracks_and_dismisses_on_horizontal_scroll() {
+    peeking(
+        "list",
+        true,
+        "list_peek_tracks_and_dismisses_on_horizontal_scroll",
+        |mut host| {
+            let _root = on_folder(&mut host, "documents");
+            // With expanded sidebar (200 px) at 500x400, List's visible viewport is ~299 px
+            // (>= 256 px, narrower than the 698 px table, so horizontal scrolling is active).
+            resize(&mut host, 500.0, 400.0);
+            let bounds = element_rect(&host, "list-scroll");
+            assert!(
+                bounds[2] >= strata_components::folder_peek::WIDTH,
+                "expected >= 256 px List viewport at 500x400, got {bounds:?}"
+            );
+
+            // Open a peek, then horizontally scroll `list-scroll`: the peek must dismiss cleanly.
+            letter(&mut host, "i");
+            assert!(
+                open(&host) && peek_shown(&host),
+                "peek opens at scroll_x = 0"
+            );
+            assert_card_inside_bounds(
+                &host,
+                "list-peek-card",
+                bounds,
+                "500x400 List peek at scroll_x = 0",
+            );
+            host.runtime().update(|_: &mut App, tx: &mut Tx| {
+                tx.scroll_to_instant("list-scroll", 120.0, 0.0);
+            });
+            while host.turn() {}
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "horizontal scroll dismisses an open List Folder Peek"
+            );
+
+            // While horizontally scrolled, opening a fresh peek still places it inside `list-scroll`.
+            letter(&mut host, "i");
+            assert!(
+                open(&host) && peek_shown(&host),
+                "peek opens while List is horizontally scrolled"
+            );
+            assert_card_inside_bounds(
+                &host,
+                "list-peek-card",
+                bounds,
+                "horizontally scrolled List peek",
+            );
+        },
+    );
+}
+
+#[test]
+fn filtered_list_peek_respects_narrow_and_resized_viewports() {
+    // Pane-filtered List view (`app.filter.pane.shows()`) uses its own collection without ListTable.
+    peeking(
+        "list",
+        true,
+        "filtered_list_peek_respects_narrow_and_resized_viewports",
+        |mut host| {
+            let _root = on_folder(&mut host, "documents");
+            commit_tenxer_query(&mut host, "f", "doc", "documents");
+
+            resize(&mut host, 280.0, 400.0);
+            letter(&mut host, "i");
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "filtered List view suppresses Folder Peek below 256 px"
+            );
+
+            resize(&mut host, 400.0, 400.0);
+            letter(&mut host, "i");
+            assert!(
+                open(&host) && peek_shown(&host),
+                "filtered List view opens Folder Peek at 400x400"
+            );
+            let vp = host.app().filter.pane.collection().viewport();
+            assert_card_inside_bounds(
+                &host,
+                "list-peek-card",
+                [vp.x, vp.y, vp.w, vp.h],
+                "400x400 filtered List peek",
+            );
+
+            resize(&mut host, 280.0, 400.0);
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "narrowing filtered List view below 256 px dismisses open peek"
+            );
+        },
+    );
+}
+
+#[test]
+fn icons_peek_respects_narrow_and_resized_viewports() {
+    // Icons view remains unaffected and also dismisses cleanly when narrowed below 256 px.
+    peeking(
+        "icons",
+        true,
+        "icons_peek_respects_narrow_and_resized_viewports",
+        |mut host| {
+            let _root = on_folder(&mut host, "documents");
+
+            resize(&mut host, 280.0, 400.0);
+            hover_entry(&mut host, "documents");
+            let opened_narrow = host.run_until(std::time::Duration::from_millis(750), open);
+            assert!(
+                !opened_narrow && !open(&host) && !peek_shown(&host),
+                "Icons view suppresses Folder Peek below 256 px"
+            );
+
+            resize(&mut host, 400.0, 400.0);
+            letter(&mut host, "i");
+            assert!(
+                open(&host) && peek_shown(&host),
+                "Icons view opens Folder Peek at 400x400"
+            );
+            let vp = host.app().icons.single.pane.collection().viewport();
+            assert_card_inside_bounds(
+                &host,
+                "icons-peek-card",
+                [vp.x, vp.y, vp.w, vp.h],
+                "400x400 Icons peek",
+            );
+
+            resize(&mut host, 280.0, 400.0);
+            assert!(
+                !open(&host) && !peek_shown(&host),
+                "narrowing Icons view below 256 px dismisses open peek"
+            );
+        },
+    );
+}

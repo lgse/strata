@@ -43,7 +43,10 @@ pub fn place(item: Rect, viewport: Rect) -> Option<Placement> {
     } else if left >= viewport.x && left >= MARGIN {
         (Side::Left, left)
     } else {
-        (Side::Over, viewport.x + viewport.w - MARGIN - WIDTH)
+        (
+            Side::Over,
+            (viewport.x + viewport.w - MARGIN - WIDTH).max(viewport.x),
+        )
     };
     Some(Placement {
         side,
