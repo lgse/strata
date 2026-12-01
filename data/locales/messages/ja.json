@@ -932,6 +932,7 @@
   "missing AUR package name": "AUR のパッケージ名がありません",
   "missing package metadata": "パッケージのメタデータがありません",
   "open": "開く",
+  "select": "選択",
   "package is not available in the configured repositories": "設定済みのリポジトリにパッケージがありません",
   "package repository returned an invalid version": "パッケージリポジトリが無効なバージョンを返しました",
   "package repository version has no matching stable release": "パッケージリポジトリのバージョンに対応する安定版リリースがありません",

@@ -932,6 +932,7 @@
   "missing AUR package name": "nom du paquet AUR manquant",
   "missing package metadata": "métadonnées du paquet manquantes",
   "open": "ouvrir",
+  "select": "sélectionner",
   "package is not available in the configured repositories": "le paquet n’est pas disponible dans les dépôts configurés",
   "package repository returned an invalid version": "le dépôt de paquets a renvoyé une version non valide",
   "package repository version has no matching stable release": "la version du dépôt de paquets n’a pas de version stable correspondante",

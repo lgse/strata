@@ -932,6 +932,7 @@
   "missing AUR package name": "отсутствует имя пакета AUR",
   "missing package metadata": "отсутствуют метаданные пакета",
   "open": "открыть",
+  "select": "выбрать",
   "package is not available in the configured repositories": "пакет недоступен в настроенных репозиториях",
   "package repository returned an invalid version": "репозиторий пакетов вернул недопустимую версию",
   "package repository version has no matching stable release": "для версии из репозитория пакетов нет соответствующего стабильного выпуска",

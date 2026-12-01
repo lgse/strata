@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+mod mount_lanes;
 mod multi_root;
 mod performance;
 mod refresh;

@@ -21,7 +21,7 @@ pub(super) fn mode() -> PaletteMode {
         no_results_empty: tr("No folder history yet"),
         busy: searching,
         partial: tr("Partial results"),
-        hints: search::hints(),
+        hints: search::hints(false),
         count: search::items,
         ..PaletteMode::jump()
     }

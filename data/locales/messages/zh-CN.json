@@ -932,6 +932,7 @@
   "missing AUR package name": "缺少 AUR 软件包名",
   "missing package metadata": "缺少软件包元数据",
   "open": "打开",
+  "select": "选择",
   "package is not available in the configured repositories": "已配置的软件源中没有该软件包",
   "package repository returned an invalid version": "软件源返回的版本无效",
   "package repository version has no matching stable release": "软件源中的版本没有对应的稳定版",

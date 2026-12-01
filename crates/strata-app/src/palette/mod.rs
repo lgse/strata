@@ -296,7 +296,7 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         leave_location_edit(app, tx);
         app.palette.search = search::Snapshot::capture(app);
     }
-    let mode = search::mode(app.palette.search.roots());
+    let mode = search::mode(app.palette.search.roots(), app.browser.is_chooser_mode());
     let polled = app.palette.state.toggle(mode);
     route(app, polled, tx);
     Outcome::Ran

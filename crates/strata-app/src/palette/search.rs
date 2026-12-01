@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// Ctrl+K's mode over `roots` ([`super::roots`]), in the catalogs' words.
-pub(super) fn mode(roots: &[PathBuf]) -> PaletteMode {
+pub(super) fn mode(roots: &[PathBuf], chooser: bool) -> PaletteMode {
     let locations: Vec<String> = roots
         .iter()
         .map(|root| root.display().to_string())
@@ -62,7 +62,7 @@ pub(super) fn mode(roots: &[PathBuf]) -> PaletteMode {
         no_results_empty: no_results,
         busy: tr("Indexing files…"),
         partial: tr("Partial results"),
-        hints: hints(),
+        hints: hints(chooser),
         count: items,
         ..PaletteMode::search(&locations)
     }
@@ -73,14 +73,15 @@ pub(super) fn items(n: usize) -> String {
 }
 
 /// `search_footer`: the arrows, Enter, and the key for a result's folder.
-pub(super) fn hints() -> Vec<Hint> {
+pub(super) fn hints(chooser: bool) -> Vec<Hint> {
+    let enter = if chooser { tr("select") } else { tr("open") };
     vec![
         Hint::text(with_keys(
             "%{keys}  navigate",
             None,
             Keys::Any(shown![UP.alternate(0), DOWN.alternate(0)]),
         )),
-        Hint::icon(IconName::Enter, tr("open")),
+        Hint::icon(IconName::Enter, enter),
         Hint::icon(
             IconName::FolderOpen,
             with_keys(

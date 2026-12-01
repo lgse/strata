@@ -932,6 +932,7 @@
   "missing AUR package name": "thiếu tên gói AUR",
   "missing package metadata": "thiếu siêu dữ liệu gói",
   "open": "mở",
+  "select": "chọn",
   "package is not available in the configured repositories": "gói không có trong các kho đã cấu hình",
   "package repository returned an invalid version": "kho gói trả về phiên bản không hợp lệ",
   "package repository version has no matching stable release": "phiên bản trong kho gói không có bản phát hành ổn định tương ứng",

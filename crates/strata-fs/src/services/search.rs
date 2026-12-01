@@ -15,7 +15,7 @@ use crate::model::{EntryKind, MetadataValue};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
-    file_activity, is_hidden_name, native_hidden_names, native_kind,
+    file_activity, is_hidden_name, link_target_kind, native_hidden_names, native_kind,
     path_match::{self, Frecency, PathMatcher, TextScore},
 };
 
@@ -441,6 +441,7 @@ impl SharedIndex {
 
 mod directory;
 pub(crate) mod exclusions;
+mod mount_lane;
 mod pattern;
 mod refresh;
 mod scoring;
