@@ -534,9 +534,19 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
             }
         })
         .content(super::badge::content(sh, serial))
-        .describe(super::badge::describe(sh, serial));
+        .describe(super::badge::describe(sh, serial))
+        .viewport_bottom_pad(strip_bottom_pad(p.state, look));
     let c = attach_column_dnd(sh, serial, c);
     attach_column_scroll(sh, column, &key, c)
+}
+
+fn strip_bottom_pad(st: &ColumnsState, look: &Look) -> f32 {
+    if st.strip_overflows.get() {
+        let bar = BarLook::strip(look);
+        bar.edge + bar.band()
+    } else {
+        0.0
+    }
 }
 
 fn attach_column_dnd<S: 'static>(
@@ -1071,10 +1081,6 @@ pub(super) fn columns_row<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
     let mut content = row().key("columns").h_full().min_h(0.0);
     let overflows = p.state.strip_overflows_now(p.look);
     p.state.strip_overflows.set(overflows);
-    if overflows {
-        let bar = BarLook::strip(p.look);
-        content = content.pb(bar.edge + bar.band());
-    }
     for depth in 0..n {
         content = content.child(column::shell(sh, s, depth));
     }
