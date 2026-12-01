@@ -183,7 +183,7 @@ pub struct Selection {
     removal_hint: Option<(EntryId, usize)>,
     anchor: Option<EntryId>,
     provisional: bool,
-    /// Whether the current selection state came from [`Selection::end_band`].
+    /// Whether the current cursor was last left by a finished or cancelled marquee band.
     ended_band: bool,
     revision: u64,
 }
@@ -274,7 +274,7 @@ impl Selection {
         matches!(self.gesture, Gesture::Band(_))
     }
 
-    /// Whether the current selection state was last set by [`Selection::end_band`].
+    /// Whether the current cursor was last left by [`Selection::end_band`] or [`Selection::cancel_band`].
     pub fn ended_band(&self) -> bool {
         self.ended_band
     }
@@ -521,14 +521,16 @@ impl Selection {
 
     /// Selects nothing and keeps the cursor and the anchor: Escape, or a plain press on empty space.
     pub fn clear(&mut self) -> Changed {
-        self.ended_band = false;
+        let ended_band = self.ended_band;
         self.gesture = Gesture::None;
         self.provisional = false;
         let changed = Changed {
             selection: self.members.clear(),
             ..Changed::NONE
         };
-        self.finish(changed)
+        let changed = self.finish(changed);
+        self.ended_band = ended_band;
+        changed
     }
 
     /// Drops a provisional pick, so the next toggle adds the cursor's entry: 10xer Space ("the first Space adds that item").
@@ -609,9 +611,7 @@ impl Selection {
             changed.anchor |= self.set_anchor(Some(source.id_at(anchor_index)));
         }
         let changed = self.finish(changed);
-        if changed.any() {
-            self.ended_band = true;
-        }
+        self.ended_band = true;
         changed
     }
 
@@ -620,13 +620,14 @@ impl Selection {
         if !matches!(self.gesture, Gesture::Band(_)) {
             return Changed::NONE;
         }
-        self.ended_band = false;
         self.gesture = Gesture::None;
         let changed = Changed {
             selection: self.members.discard_overlay(),
             ..Changed::NONE
         };
-        self.finish(changed)
+        let changed = self.finish(changed);
+        self.ended_band = true;
+        changed
     }
 
     // Source changes.

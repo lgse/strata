@@ -626,3 +626,101 @@ fn shift_marquee_over_selected_pair_keeps_closed_preview_closed_and_followup_res
         },
     );
 }
+
+#[test]
+fn post_marquee_empty_click_cancel_and_ctrl_untoggle_keep_closed_preview_closed() {
+    hosted(
+        MODULE,
+        "post_marquee_empty_click_cancel_and_ctrl_untoggle_keep_closed_preview_closed",
+        |mut host| {
+            let folder = marquee_fixture(&mut host);
+            switch_view(&mut host, "list");
+            enable_then_hide_preview_on_folder(&mut host, &folder);
+
+            let vp = host.app().list.single.pane.collection().viewport();
+            let third = mounted_row_rect(&mut host, &folder, "third.txt");
+            let page = mounted_row_rect(&mut host, &folder, "page.md");
+            let blank_x = vp.x + vp.w - 30.0;
+            let blank_y = third[1] + third[3] + 60.0;
+            let page_y = page[1] + page[3] / 2.0;
+
+            // 1. Marquee-select page.md and third.txt: cursor lands on page.md, preview stays closed.
+            host.runtime().pointer_move(blank_x, blank_y);
+            host.runtime().pointer_down(blank_x, blank_y);
+            host.turn();
+            host.runtime().pointer_move(blank_x, page_y);
+            while host.turn() {}
+            host.runtime().pointer_up(blank_x, page_y);
+            while host.turn() {}
+            assert!(!host.app().preview.drawer.is_open());
+            assert!(host.app().preview.current.is_none());
+
+            // 2. Clicking blank space clears selection while keeping cursor on page.md: preview must stay closed.
+            host.runtime().pointer_move(blank_x, blank_y);
+            host.runtime().pointer_down(blank_x, blank_y);
+            host.turn();
+            host.runtime().pointer_up(blank_x, blank_y);
+            while host.turn() {}
+            assert!(host.app().browser().selected_entries().is_empty());
+            assert!(
+                !host.app().preview.drawer.is_open(),
+                "clicking empty space after a marquee must not reopen a closed preview"
+            );
+
+            // 3. Starting a second marquee across page.md and third.txt keeps preview closed.
+            host.runtime().pointer_down(blank_x, blank_y);
+            host.turn();
+            host.runtime().pointer_move(blank_x, page_y);
+            while host.turn() {}
+            host.runtime().pointer_up(blank_x, page_y);
+            while host.turn() {}
+            assert!(!host.app().preview.drawer.is_open());
+
+            // 4. Cancelling a Ctrl+marquee with Escape restores selection and keeps preview closed.
+            host.modifiers(ctrl());
+            host.runtime().pointer_move(blank_x, blank_y);
+            host.runtime().pointer_down(blank_x, blank_y);
+            host.turn();
+            host.runtime().pointer_move(blank_x, page_y);
+            while host.turn() {}
+            press(&mut host, Key::Escape, ctrl());
+            host.runtime().pointer_up(blank_x, page_y);
+            host.modifiers(Mods::default());
+            while host.turn() {}
+            assert!(
+                !host.app().preview.drawer.is_open(),
+                "cancelling a Ctrl+marquee with Escape must not reopen a closed preview"
+            );
+
+            // 5. Untoggling every selected entry with Ctrl+marquee keeps preview closed.
+            host.modifiers(ctrl());
+            host.runtime().pointer_move(blank_x, blank_y);
+            host.runtime().pointer_down(blank_x, blank_y);
+            host.turn();
+            host.runtime().pointer_move(blank_x, page_y);
+            while host.turn() {}
+            host.runtime().pointer_up(blank_x, page_y);
+            host.modifiers(Mods::default());
+            while host.turn() {}
+            assert!(host.app().browser().selected_entries().is_empty());
+            assert!(
+                !host.app().preview.drawer.is_open(),
+                "Ctrl+marquee untoggling all entries must not reopen a closed preview"
+            );
+
+            // 6. Clicking an entry explicitly resumes the still-enabled preview.
+            let notes = mounted_row_rect(&mut host, &folder, "notes.txt");
+            let (nx, ny) = (notes[0] + 24.0, notes[1] + notes[3] / 2.0);
+            host.runtime().pointer_move(nx, ny);
+            host.runtime().pointer_down(nx, ny);
+            host.turn();
+            host.runtime().pointer_up(nx, ny);
+            while host.turn() {}
+            let notes_loc = Location::local(folder.path().join("notes.txt"));
+            assert!(
+                host.run_until(PATIENCE, |host| previews(host, &notes_loc)),
+                "clicking an entry after marquee/empty-click/cancel/untoggle resumes preview"
+            );
+        },
+    );
+}

@@ -727,7 +727,10 @@ fn empty_band_and_ctrl_untoggle_leave_anchor_and_cursor_consistent() {
     fresh.begin_band(BandMode::Replace);
     fresh.band(&s, &IndexRanges::new());
     assert!(!fresh.end_band(&s, BandDirection::Forward).any());
-    assert!(!fresh.ended_band());
+    assert!(
+        fresh.ended_band(),
+        "ending an active band sets ended_band even when Changed::NONE"
+    );
     assert!(fresh.is_empty());
     assert_eq!((anchor(&fresh), cursor(&fresh)), (None, None));
 
@@ -737,8 +740,36 @@ fn empty_band_and_ctrl_untoggle_leave_anchor_and_cursor_consistent() {
     sel.begin_band(BandMode::Replace);
     sel.band(&s, &IndexRanges::new());
     assert!(!sel.end_band(&s, BandDirection::Forward).any());
+    assert!(sel.ended_band());
     assert!(sel.is_empty());
     assert_eq!((anchor(&sel), cursor(&sel)), (Some(2), Some(2)));
+
+    // clear() preserves ended_band so deselecting on empty space after a marquee does not clear it,
+    // while select_only on the already-sole-selected entry (Changed::NONE) clears ended_band.
+    sel.begin_band(BandMode::Replace);
+    sel.band(&s, &(2..3).into());
+    sel.end_band(&s, BandDirection::Forward);
+    assert!(sel.ended_band());
+    assert!(sel.clear().selection);
+    assert!(sel.ended_band(), "clear() preserves ended_band");
+    sel.begin_band(BandMode::Replace);
+    sel.band(&s, &(2..3).into());
+    sel.end_band(&s, BandDirection::Forward);
+    assert!(sel.ended_band());
+    assert!(!sel.select_only(&s, 2).any());
+    assert!(
+        !sel.ended_band(),
+        "select_only on an already-sole-selected entry clears ended_band"
+    );
+
+    // cancel_band sets ended_band even when returning Changed::NONE.
+    sel.begin_band(BandMode::Add);
+    sel.band(&s, &(2..3).into());
+    assert!(!sel.cancel_band().any());
+    assert!(
+        sel.ended_band(),
+        "cancelling an active band sets ended_band even when Changed::NONE"
+    );
 
     // Empty Shift+band keeps existing selection, anchor, and cursor untouched.
     sel.select_only(&s, 2);
