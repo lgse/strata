@@ -26,6 +26,7 @@ use crate::contract::Point;
 use crate::dialog::FOCUS_RING_WIDTH;
 use crate::scroll::position::{
     PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
+    position_slot,
 };
 use crate::scroll::{BarLook, anchor, overlay};
 
@@ -230,7 +231,7 @@ impl<S: 'static> CodeView<S> {
                 .line_of
                 .replace("{line}", &(line + 1).to_string())
                 .replace("{lines}", &rows.lines().to_string());
-            body = body.child(position_bar(
+            body = body.child(position_slot(bar_look)).child(position_bar(
                 s,
                 PositionBarSpec {
                     key: &key,

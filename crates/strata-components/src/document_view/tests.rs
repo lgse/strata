@@ -509,6 +509,45 @@ fn links_find_copy_buttons_viewport_highlighting_and_position_scrollbar() {
     rt.pointer_up(x, br[1] + br[3] - 1.0);
     settle(&mut rt);
     assert!((rt.state.doc.position.progress() - 1.0).abs() < 0.05);
+
+    // Position scrollbar expands to configured hover_width on hover and stays rest-width when disabled.
+    rt.pointer_move(10.0, 10.0);
+    rt.update(|h, _| {
+        h.look.animations = false;
+        h.look.slots.scroll.hover_width = Some(16.0);
+    });
+    settle(&mut rt);
+    let expanded_bar = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("doc-position"))
+        .unwrap()
+        .rect;
+    assert_eq!(rt.state.doc.position.trough_live().get()[2], 4.0);
+    rt.pointer_move(expanded_bar[0] + 2.0, expanded_bar[1] + 20.0);
+    rt.frame(DT);
+    assert_eq!(
+        (
+            rt.state.doc.position.trough_live().get()[2],
+            rt.state.doc.position.thumb_live().get()[2],
+        ),
+        (16.0, 16.0)
+    );
+    rt.update(|h, _| h.look.slots.scroll.hover_width = None);
+    settle(&mut rt);
+    rt.pointer_move(
+        expanded_bar[0] + expanded_bar[2] - 2.0,
+        expanded_bar[1] + 20.0,
+    );
+    rt.frame(DT);
+    assert_eq!(
+        (
+            rt.state.doc.position.trough_live().get()[2],
+            rt.state.doc.position.thumb_live().get()[2],
+        ),
+        (4.0, 4.0)
+    );
+
     rt.update(|h, _| {
         h.doc
             .set_document(Arc::new(Document::new(vec![para("Short.")])))

@@ -21,7 +21,7 @@ pub const HOLD: Duration = Duration::from_secs(1);
 const FADE: Spring = Spring::new(0.18, 0.0);
 
 /// The trough's change of strength under the pointer.
-const TINT: Spring = Spring::new(0.15, 0.0);
+pub(crate) const TINT: Spring = Spring::new(0.15, 0.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -146,14 +146,14 @@ impl BarLook {
     }
 
     /// Expanded trough thickness when hover expansion is active and wider than rest.
-    fn expanded_thickness(&self) -> f32 {
+    pub(crate) fn expanded_thickness(&self) -> f32 {
         self.hover_thickness
             .filter(|&w| w.is_finite() && w > self.thickness)
             .unwrap_or(self.thickness)
     }
 
     /// Effective `(thickness, thumb_width)` for rest vs. hovered/dragged state.
-    fn active_widths(&self, held: bool) -> (f32, f32) {
+    pub(crate) fn active_widths(&self, held: bool) -> (f32, f32) {
         if !held {
             return (self.thickness, self.thumb_width);
         }
