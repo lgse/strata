@@ -1,7 +1,7 @@
 ---
 id: BRW-VIEW-22
 title: "Columns row hover tooltip only covers the filename label when the modified date is unknown"
-status: open
+status: fixed
 severity: P3
 area: browser
 source_pass: pass1
@@ -49,3 +49,7 @@ In `main`, a Columns row's entry hover tooltip applies across the entire row —
 
 - Measure whether the filename label truncates within the available row width (similar to `crates/strata-components/src/list_table/rows.rs:101-103`) or attach the truncation-gated help onto the entire `content` row in `crates/strata-components/src/columns/badge.rs:179` so the hover target is always the full row.
 - Add a unit test in `crates/strata-components/src/columns/` verifying that hovering the icon or chevron of a truncated dateless entry triggers its tooltip.
+
+## Resolution
+
+Updated `crates/strata-components/src/columns/badge.rs` so `row_tooltip_in` falls back to the entry's full shown name when `ColumnSources::tooltip` returns `None` and the measured filename advance exceeds the available row label width (accounting for row insets, padding, leading icon, gaps, and folder disclosure chevron), attaching `.help(tooltip::wrappable(...))` to the entire `content` row rather than `.help_when_truncated(...)` on `label` alone. Added column drawn width and `rune::text::font_epoch()` to the row content memo version so resizes and font changes update truncation live, and added behavioral regression tests in `crates/strata-components/src/columns/tests/tooltip.rs`.
