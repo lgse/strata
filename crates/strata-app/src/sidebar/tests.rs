@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use rune::{Key, Mods};
 use serde_json::Value;
-use strata_components::sidebar::{ItemId, Step};
+use strata_components::contract::dnd::DropHover;
+use strata_components::sidebar::{DropSite, ItemId, PinVerdict, Step};
 use strata_core::model::Location;
 use strata_fs::adapters::bookmarks;
 
@@ -1470,6 +1471,315 @@ fn reordering_pins_shows_error_dialog_and_preserves_order_when_bookmarks_cannot_
             assert_eq!(
                 std::fs::read_to_string(&file).expect("bookmarks still readable"),
                 original
+            );
+        },
+    );
+}
+
+fn entry_centre(host: &mut Offscreen, name: &str) -> (f32, f32) {
+    let elements = host.runtime().elements();
+    let [x, y, w, h] = elements
+        .iter()
+        .find(|el| !el.exiting && el.text.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing file entry `{name}`"))
+        .visible;
+    (x + w.min(24.0) / 2.0, y + h / 2.0)
+}
+
+fn drag_to(host: &mut Offscreen, from: (f32, f32), to: (f32, f32), release: bool) {
+    host.runtime().pointer_move(from.0, from.1);
+    host.turn();
+    host.runtime().pointer_down(from.0, from.1);
+    host.turn();
+    for step in 1..=10 {
+        let k = step as f32 / 10.0;
+        let x = from.0 + (to.0 - from.0) * k;
+        let y = from.1 + (to.1 - from.1) * k;
+        host.runtime().pointer_move(x, y);
+        host.turn();
+    }
+    if release {
+        host.runtime().pointer_up(to.0, to.1);
+        host.turn();
+    }
+    idle(host);
+}
+
+fn has_mounted(host: &mut Offscreen, key: &str) -> bool {
+    host.runtime()
+        .elements()
+        .iter()
+        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+}
+
+#[test]
+fn zero_pins_folder_drag_into_blank_sidebar_space_highlights_and_pins_in_full_and_rail() {
+    hosted(
+        MODULE,
+        "zero_pins_folder_drag_into_blank_sidebar_space_highlights_and_pins_in_full_and_rail",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            opened(root, &mut host);
+            shown(&mut host, "sidebar-place-home");
+            assert!(
+                keyed(&host.tree(), "sidebar-heading-pinned").is_none(),
+                "zero pins must keep PINNED hidden at rest"
+            );
+
+            // Drop 80 pt below places (well below the revealed PINNED heading) in Full mode.
+            let [px, py, pw, ph] = bounds(&mut host, "sidebar-places");
+            let blank_full = (px + pw / 2.0, py + ph + 80.0);
+            let from = entry_centre(&mut host, "documents");
+            drag_to(&mut host, from, blank_full, false);
+
+            shown(&mut host, "sidebar-heading-pinned");
+            let [_, hy, _, hh] = bounds(&mut host, "sidebar-heading-pinned");
+            assert!(
+                blank_full.1 >= hy + hh + 35.0,
+                "drop target must sit well below PINNED heading (heading bottom {}, target y {})",
+                hy + hh,
+                blank_full.1
+            );
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Accepting)),
+                "hovering blank space below empty PINNED must activate Gap(0)"
+            );
+            assert!(
+                has_mounted(&mut host, "line"),
+                "hovering blank space below empty PINNED must show the insertion line"
+            );
+
+            host.runtime().pointer_up(blank_full.0, blank_full.1);
+            host.turn();
+            idle(&mut host);
+
+            let documents = Location::local(root.join("documents"));
+            let pinned = host.run_until(PATIENCE, |h| {
+                h.app().sidebar.visible_pins() == vec![documents.clone()]
+            });
+            assert!(
+                pinned,
+                "releasing folder in blank space below empty PINNED must pin it; pins={:?}",
+                host.app().sidebar.visible_pins()
+            );
+            shown(&mut host, "sidebar-pin-0");
+
+            // Clear pins and verify Rail mode pins from blank space below PINNED too.
+            glib::MainContext::default().spawn_local(async move {
+                bookmarks::update(|_| Some(Vec::new()))
+                    .await
+                    .expect("clear bookmarks");
+            });
+            let cleared = host.run_until(PATIENCE, |h| h.app().sidebar.visible_pins().is_empty());
+            assert!(cleared, "pins cleared before rail check");
+            host.runtime()
+                .update(|app: &mut App, _| app.sidebar.state.width.choose(Step::Rail));
+            idle(&mut host);
+
+            let [rx, ry, rw, rh] = bounds(&mut host, "sidebar-places");
+            let blank_rail = (rx + rw / 2.0, ry + rh + 80.0);
+            let from = entry_centre(&mut host, "archive");
+            // Cross drag slop in the file listing, then jump directly into blank rail space in a
+            // single move to verify the revealed PINNED drop zone activates without extra motion.
+            host.runtime().pointer_move(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_down(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(from.0 - 12.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(blank_rail.0, blank_rail.1);
+            host.turn();
+            idle(&mut host);
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Accepting)),
+                "rail mode: jumping directly into blank space below empty PINNED must activate Gap(0)"
+            );
+            host.runtime().pointer_up(blank_rail.0, blank_rail.1);
+            host.turn();
+            idle(&mut host);
+
+            let archive = Location::local(root.join("archive"));
+            let rail_pinned = host.run_until(PATIENCE, |h| {
+                h.app().sidebar.visible_pins() == vec![archive.clone()]
+            });
+            assert!(
+                rail_pinned,
+                "rail mode: releasing folder in blank space below empty PINNED must pin it"
+            );
+        },
+    );
+}
+
+#[test]
+fn zero_pins_plain_file_drag_into_blank_sidebar_space_does_not_highlight_or_pin() {
+    hosted(
+        MODULE,
+        "zero_pins_plain_file_drag_into_blank_sidebar_space_does_not_highlight_or_pin",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            opened(root, &mut host);
+            shown(&mut host, "sidebar-place-home");
+
+            let [px, py, pw, ph] = bounds(&mut host, "sidebar-places");
+            let blank = (px + pw / 2.0, py + ph + 80.0);
+            let from = entry_centre(&mut host, "todo.txt");
+            // Cross drag slop in the file listing, then jump directly into blank sidebar space.
+            host.runtime().pointer_move(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_down(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(from.0 - 12.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(blank.0, blank.1);
+            host.turn();
+            idle(&mut host);
+
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Rejecting)),
+                "plain file drag entering blank empty PINNED area must land as Rejecting on Gap(0)"
+            );
+            assert_eq!(
+                host.app().sidebar.state.gap_verdict(),
+                PinVerdict::Refused,
+                "Gap(0) must keep the Refused verdict after transitioning from Background"
+            );
+            assert!(
+                !has_mounted(&mut host, "line"),
+                "plain file drag must not render a pin insertion line"
+            );
+
+            // Nudging inside the blank area must keep Gap(0) Rejecting and never flip to Accepting.
+            let nudged = (blank.0, blank.1 + 12.0);
+            host.runtime().pointer_move(nudged.0, nudged.1);
+            host.turn();
+            idle(&mut host);
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Rejecting)),
+                "nudging a plain file inside blank empty PINNED area must stay Rejecting"
+            );
+            assert_eq!(
+                host.app().sidebar.state.gap_verdict(),
+                PinVerdict::Refused,
+                "nudging must preserve PinVerdict::Refused"
+            );
+            assert!(
+                !has_mounted(&mut host, "line"),
+                "nudging a plain file must never flash a pin insertion line"
+            );
+
+            host.runtime().pointer_up(nudged.0, nudged.1);
+            host.turn();
+            idle(&mut host);
+            host.run_until(std::time::Duration::from_millis(200), |_| false);
+            assert!(
+                host.app().sidebar.visible_pins().is_empty(),
+                "plain file dropped below empty PINNED must not be pinned"
+            );
+            assert!(
+                root.join("todo.txt").exists(),
+                "refused pin drop must leave source file intact"
+            );
+        },
+    );
+}
+
+#[test]
+fn zero_pins_with_devices_drops_into_device_row_and_pins_below_pinned_heading() {
+    hosted(
+        MODULE,
+        "zero_pins_with_devices_drops_into_device_row_and_pins_below_pinned_heading",
+        |mut host| {
+            let dir = fixture();
+            let root = dir.path();
+            let usb_root = home().join("media-usb");
+            std::fs::create_dir_all(&usb_root).expect("usb mount dir");
+            opened(root, &mut host);
+            shown(&mut host, "sidebar-place-home");
+
+            let usb_for_seed = usb_root.clone();
+            host.runtime().update(move |app: &mut App, _| {
+                super::devices::seed_menu_devices_for_test(
+                    app,
+                    vec![(
+                        "USB Drive",
+                        super::devices::DeviceMenuInfo {
+                            id: "usb".into(),
+                            root: Some(Location::local(&usb_for_seed)),
+                            lock: None,
+                            release: None,
+                            can_mount: false,
+                            can_format: false,
+                            can_label: false,
+                            has_properties: true,
+                            network: false,
+                            pending: false,
+                        },
+                    )],
+                );
+            });
+            idle(&mut host);
+            shown(&mut host, "sidebar-device-usb");
+
+            // Dropping a folder onto the device row moves it into the device rather than pinning.
+            let from = entry_centre(&mut host, "documents");
+            let [px, py, pw, ph] = bounds(&mut host, "sidebar-places");
+            drag_to(&mut host, from, (px + pw / 2.0, py + ph + 20.0), false);
+            let [dx, dy, dw, dh] = bounds(&mut host, "sidebar-device-usb");
+            let usb_mid = (dx + dw / 2.0, dy + dh / 2.0);
+            host.runtime().pointer_move(usb_mid.0, usb_mid.1);
+            host.turn();
+            idle(&mut host);
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(
+                    DropSite::Item(ItemId::Device("usb".into())),
+                    DropHover::Accepting
+                )),
+                "moving onto the DEVICES row must target the device, not Gap(0)"
+            );
+            host.runtime().pointer_up(usb_mid.0, usb_mid.1);
+            host.turn();
+            idle(&mut host);
+            let moved = host.run_until(PATIENCE, |_| usb_root.join("documents").is_dir());
+            assert!(
+                moved,
+                "folder dropped on DEVICES row must move into the device"
+            );
+            assert!(
+                host.app().sidebar.visible_pins().is_empty(),
+                "dropping on DEVICES row must not pin"
+            );
+
+            // Dropping another folder in the revealed empty PINNED drop zone above DEVICES pins it.
+            let from = entry_centre(&mut host, "archive");
+            drag_to(&mut host, from, (px + pw / 2.0, py + ph + 20.0), false);
+            let [hx, hy, hw, hh] = bounds(&mut host, "sidebar-heading-pinned");
+            let pin_zone = (hx + hw / 2.0, hy + hh + 20.0);
+            host.runtime().pointer_move(pin_zone.0, pin_zone.1);
+            host.turn();
+            idle(&mut host);
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Accepting)),
+                "hovering below empty PINNED above DEVICES must activate Gap(0)"
+            );
+            host.runtime().pointer_up(pin_zone.0, pin_zone.1);
+            host.turn();
+            idle(&mut host);
+
+            let archive = Location::local(root.join("archive"));
+            let pinned = host.run_until(PATIENCE, |h| {
+                h.app().sidebar.visible_pins() == vec![archive.clone()]
+            });
+            assert!(
+                pinned,
+                "dropping below empty PINNED above DEVICES must pin the folder"
             );
         },
     );

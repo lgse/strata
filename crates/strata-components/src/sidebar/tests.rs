@@ -2441,3 +2441,208 @@ fn toggling_full_and_rail_preserves_vertical_positions_with_zero_pins_or_no_plac
         "zero places + pins + devices",
     );
 }
+
+fn hit_has_key<S: 'static>(rt: &rune::Runtime<S>, x: f32, y: f32, key: &str) -> bool {
+    rt.elements_at_with(x, y, rune::Pick::new().transparent(true))
+        .iter()
+        .any(|p| p.path().split('/').any(|seg| seg == key))
+}
+
+#[test]
+fn zero_pins_empty_drop_zone_fills_blank_space_in_full_and_rail_and_preserves_overflow_scroll() {
+    let look = strata_kit::look::Look::default();
+    let host = MountedHost {
+        sidebar: SidebarState::new(&look),
+        look: look.clone(),
+        places: vec![
+            Place::folder("home", "Home", IconName::Home),
+            Place::trash("Trash", false),
+        ],
+        pins: Vec::new(),
+        devices: Vec::new(),
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 600.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 6);
+
+    // Non-drag layout leaves empty PINNED completely unmounted.
+    assert!(!mounted_key(&rt, "places-section-pinned"));
+    assert!(!mounted_key(&rt, "places-band-0"));
+    assert!(!rt.state.sidebar.scroll_bar.overflows());
+
+    // Enter a local folder drag over the sidebar.
+    rt.update(|h, _| {
+        h.sidebar.pin_check.local = PinVerdict::Folders;
+        h.sidebar.note_drag(&offer(DropActions::COPY, true, 1));
+        h.sidebar
+            .set_drop_hover(DropSite::Background, DropHover::Rejecting);
+    });
+    settle_frames(&mut rt, 40);
+
+    for step in [Step::Full, Step::Rail] {
+        rt.update(|h, _| h.sidebar.width.choose(step));
+        settle_frames(&mut rt, 40);
+        assert!(
+            !rt.state.sidebar.scroll_bar.overflows(),
+            "{step:?}: filling empty blank space must not trigger scroll overflow"
+        );
+        let [hx, hy, hw, hh] = element_rect(&rt, "places-heading-pinned");
+        let [_, sy, _, sh] = element_rect(&rt, "places-scroll");
+        let mid_x = hx + hw / 2.0;
+        let below_heading = hy + hh + 40.0;
+        let near_bottom = sy + sh - 10.0;
+        assert!(
+            hit_has_key(&rt, mid_x, below_heading, "places-band-0"),
+            "{step:?}: 40 pt below PINNED heading must hit places-band-0"
+        );
+        assert!(
+            hit_has_key(&rt, mid_x, near_bottom, "places-band-0"),
+            "{step:?}: blank space near sidebar bottom must hit places-band-0"
+        );
+
+        // Accepting hover paints the insertion line immediately below PINNED, not mid-sidebar.
+        rt.update(|h, _| {
+            h.sidebar
+                .set_drop_hover(DropSite::Gap(0), DropHover::Accepting);
+        });
+        settle_frames(&mut rt, 40);
+        let [_, ly, _, lh] = element_rect(&rt, "line");
+        assert!(
+            ly >= hy + hh && ly + lh <= hy + hh + strata_kit::slots::sidebar::gap_open(&look),
+            "{step:?}: insertion line must stay right below PINNED heading (heading bottom {}, line {ly}..{})",
+            hy + hh,
+            ly + lh
+        );
+    }
+
+    // Full <-> Rail vertical alignment stays invariant while dragging with zero pins too.
+    rt.update(|h, _| h.sidebar.width.choose(Step::Full));
+    settle_frames(&mut rt, 40);
+    assert_full_rail_y_invariant(
+        &mut rt,
+        &[
+            "places-place-home",
+            "places-place-trash",
+            "places-heading-pinned",
+        ],
+        &["places-separator-pinned"],
+        "zero pins while dragging",
+    );
+
+    // Ending the drag unmounts empty PINNED cleanly.
+    rt.update(|h, _| h.sidebar.end_drag());
+    settle_frames(&mut rt, 40);
+    assert!(!mounted_key(&rt, "places-section-pinned"));
+    assert!(!mounted_key(&rt, "places-band-0"));
+
+    // Overflowing places list stays scrollable while empty PINNED is revealed during a drag.
+    let places: Vec<Place> = (0..10)
+        .map(|i| Place::folder(format!("p{i}"), format!("Place {i}"), IconName::Folder))
+        .collect();
+    let mut overflowing = rune::Runtime::new(
+        MountedHost {
+            sidebar: SidebarState::new(&look),
+            look: look.clone(),
+            places,
+            pins: Vec::new(),
+            devices: Vec::new(),
+            intents: Vec::new(),
+        },
+        scaled_split_view,
+        (420.0, 220.0),
+        rune::Env::default(),
+    );
+    overflowing.update(|h, _| {
+        h.sidebar.pin_check.local = PinVerdict::Folders;
+        h.sidebar.note_drag(&offer(DropActions::COPY, true, 2));
+        h.sidebar
+            .set_drop_hover(DropSite::Background, DropHover::Rejecting);
+    });
+    settle_frames(&mut overflowing, 40);
+    assert!(
+        overflowing.state.sidebar.scroll_bar.overflows(),
+        "overflowing places list must remain scrollable during empty-pin drag"
+    );
+    let [_, _, _, gap_h] = element_rect(&overflowing, "places-gap-0");
+    assert!(
+        gap_h >= strata_kit::slots::sidebar::row_height(&look),
+        "empty pin gap must retain at least one row height when the sidebar overflows ({gap_h})"
+    );
+}
+
+#[test]
+fn zero_pins_with_devices_pins_below_heading_without_stealing_device_drops_or_showing_refused_line()
+{
+    let look = strata_kit::look::Look::default();
+    let host = MountedHost {
+        sidebar: SidebarState::new(&look),
+        look: look.clone(),
+        places: vec![Place::folder("home", "Home", IconName::Home)],
+        pins: Vec::new(),
+        devices: vec![dev("usb1").mounted(true)],
+        intents: Vec::new(),
+    };
+    let mut rt = rune::Runtime::new(
+        host,
+        scaled_split_view,
+        (420.0, 600.0),
+        rune::Env::default(),
+    );
+    settle_frames(&mut rt, 40);
+
+    rt.update(|h, _| {
+        h.sidebar.pin_check.local = PinVerdict::Folders;
+        h.sidebar.note_drag(&offer(DropActions::COPY, true, 1));
+        h.sidebar
+            .set_drop_hover(DropSite::Background, DropHover::Rejecting);
+    });
+    settle_frames(&mut rt, 40);
+
+    let [hx, hy, hw, hh] = element_rect(&rt, "places-heading-pinned");
+    let [dx, dy, dw, dh] = element_rect(&rt, "places-device-usb1");
+    let device_y_before = dy;
+
+    assert!(
+        hit_has_key(&rt, hx + hw / 2.0, hy + hh + 20.0, "places-band-0"),
+        "dropping in the revealed empty PINNED area above DEVICES must hit places-band-0"
+    );
+    assert!(
+        !hit_has_key(&rt, dx + dw / 2.0, dy + dh / 2.0, "places-band-0"),
+        "empty PINNED drop band must not overlap device rows"
+    );
+    assert!(
+        hit_has_key(&rt, dx + dw / 2.0, dy + dh / 2.0, "places-device-usb1"),
+        "device row must remain hittable below empty PINNED"
+    );
+
+    // Hovering Gap(0) shows the insertion line without shifting DEVICES vertically.
+    rt.update(|h, _| {
+        h.sidebar
+            .set_drop_hover(DropSite::Gap(0), DropHover::Accepting);
+    });
+    settle_frames(&mut rt, 40);
+    assert!(mounted_key(&rt, "line"));
+    let [_, device_y_open, _, _] = element_rect(&rt, "places-device-usb1");
+    assert!(
+        (device_y_before - device_y_open).abs() <= 0.01,
+        "hovering empty PINNED gap must not shift DEVICES ({device_y_before} vs {device_y_open})"
+    );
+
+    // A refused drag (e.g. plain file) suppresses the insertion line.
+    rt.update(|h, _| {
+        h.sidebar.pin_check.local = PinVerdict::Refused;
+        h.sidebar.note_drag(&offer(DropActions::COPY, true, 2));
+        h.sidebar
+            .set_drop_hover(DropSite::Gap(0), DropHover::Accepting);
+    });
+    settle_frames(&mut rt, 40);
+    assert!(
+        !mounted_key(&rt, "line"),
+        "refused drag must not show insertion line in empty PINNED gap"
+    );
+}

@@ -48,8 +48,10 @@ pub(crate) fn gap<S: 'static>(
     .on_hover(move |s: &mut S, hover, offer: &DropOffer, tx| {
         let st = access(s);
         st.set_drop_hover(DropSite::Gap(index), hover);
-        if hover == DropHover::Accepting {
+        if hover != DropHover::Left {
             st.note_drag(offer);
+        }
+        if hover == DropHover::Accepting {
             on_hover(
                 s,
                 SidebarIntent::PinHover {
@@ -106,9 +108,13 @@ pub(crate) fn row<S: 'static>(
     })
     .on_hover({
         let item = item.clone();
-        move |s: &mut S, hover, _: &DropOffer, tx| {
+        move |s: &mut S, hover, offer: &DropOffer, tx| {
             let site = DropSite::Item(item.clone());
-            access(s).set_drop_hover(site.clone(), hover);
+            let st = access(s);
+            st.set_drop_hover(site.clone(), hover);
+            if hover != DropHover::Left {
+                st.note_drag(offer);
+            }
             on_hover(s, SidebarIntent::DropHover { site, hover }, tx);
         }
     })
@@ -120,12 +126,28 @@ pub(crate) fn row<S: 'static>(
     zone
 }
 
-pub(crate) fn background<S: 'static>(access: fn(&mut S) -> &mut SidebarState) -> DropZone<S> {
+pub(crate) fn background<S: 'static>(
+    access: fn(&mut S) -> &mut SidebarState,
+    emit: &Emit<S>,
+) -> DropZone<S> {
+    let on_hover = emit.clone();
     DropZone::new(|_: &mut S, _, _| {})
         .mime_types(&[])
         .local(false)
-        .on_hover(move |s: &mut S, hover, _: &DropOffer, _| {
-            access(s).set_drop_hover(DropSite::Background, hover)
+        .on_hover(move |s: &mut S, hover, offer: &DropOffer, tx| {
+            let st = access(s);
+            st.set_drop_hover(DropSite::Background, hover);
+            if hover != DropHover::Left {
+                st.note_drag(offer);
+            }
+            on_hover(
+                s,
+                SidebarIntent::DropHover {
+                    site: DropSite::Background,
+                    hover,
+                },
+                tx,
+            );
         })
         .on_reject(move |s: &mut S, _, _| access(s).end_drag())
 }

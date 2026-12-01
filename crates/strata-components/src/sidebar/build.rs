@@ -207,8 +207,11 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
                 },
             ));
         }
-        self.dnd
-            .drop_zone_keyed(root, self.key.clone(), drops::background(self.access))
+        self.dnd.drop_zone_keyed(
+            root,
+            self.key.clone(),
+            drops::background(self.access, &self.emit),
+        )
     }
 }
 
@@ -217,6 +220,7 @@ fn build_list<S: 'static>(
     data: &SidebarData<'_>,
     trash_hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
 ) -> El {
+    let fill_empty_pins = data.pins.is_empty() && ctx.state.dragging() && data.devices.is_empty();
     let mut list = col()
         .key(format!("{}-list", ctx.key))
         .role("list")
@@ -224,8 +228,11 @@ fn build_list<S: 'static>(
         .w_full()
         .padding(ctx.look.space.xs)
         .child(places(ctx, data, trash_hook));
+    if fill_empty_pins {
+        list = list.grow(1.0);
+    }
     let mut has_above = !data.places.is_empty();
-    if let Some(pinned) = pinned(ctx, data, has_above) {
+    if let Some(pinned) = pinned(ctx, data, has_above, fill_empty_pins) {
         list = list.child(pinned);
         has_above = true;
     }
@@ -361,7 +368,12 @@ fn places<S: 'static>(
     block
 }
 
-fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool) -> Option<El> {
+fn pinned<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    has_above: bool,
+    fill_empty: bool,
+) -> Option<El> {
     let look = ctx.look;
     let pins = data.pins;
     let n = pins.len();
@@ -375,6 +387,9 @@ fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool)
         .role("group")
         .w_full()
         .motion(look.kit.motion.disclosure);
+    if fill_empty {
+        section = section.grow(1.0);
+    }
     if has_above {
         section = section.child(separator(ctx, Section::Pinned));
     }
@@ -421,7 +436,7 @@ fn pinned<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool)
         section = section.child(gap(ctx, pins, i + 1, verdict));
     }
     if shown.is_empty() && n == 0 {
-        section = section.child(gap(ctx, pins, 0, verdict));
+        section = section.child(empty_pin_gap(ctx, verdict, fill_empty));
     }
     Some(section)
 }
@@ -438,6 +453,22 @@ pub(crate) fn gap_at(pins: &[super::Pin], i: usize) -> Gap {
     }
 }
 
+fn gap_open<S>(ctx: &Ctx<'_, S>, i: usize, verdict: super::PinVerdict) -> bool {
+    matches!(
+        ctx.state.drop_over(),
+        Some((DropSite::Gap(g), DropHover::Accepting)) if *g == i
+    ) && ctx.state.pin_check.shows(verdict)
+}
+
+fn gap_line(look: &Look) -> El {
+    let closed = slot::row_gap(look);
+    el().key("line")
+        .h(closed)
+        .w_full()
+        .radius(closed / 2.0)
+        .fill(look.kit.c.bg_accent)
+}
+
 fn gap<S: 'static>(
     ctx: &Ctx<'_, S>,
     pins: &[super::Pin],
@@ -445,10 +476,7 @@ fn gap<S: 'static>(
     verdict: super::PinVerdict,
 ) -> El {
     let look = ctx.look;
-    let open = matches!(
-        ctx.state.drop_over(),
-        Some((DropSite::Gap(g), DropHover::Accepting)) if *g == i
-    ) && ctx.state.pin_check.shows(verdict);
+    let open = gap_open(ctx, i, verdict);
     let closed = slot::row_gap(look);
     let height = if open { slot::gap_open(look) } else { closed };
     let reach = slot::gap_reach(look);
@@ -475,12 +503,59 @@ fn gap<S: 'static>(
         .motion(look.kit.motion.disclosure)
         .a11y_hidden();
     if open {
+        g = g.child(gap_line(look));
+    }
+    g.child(band)
+}
+
+/// Generous drop target below an empty `PINNED` heading revealed during a drag.
+/// Fills the remaining blank sidebar space when no `DEVICES` follow, and otherwise
+/// reserves one row height above `DEVICES` without overlapping device rows.
+fn empty_pin_gap<S: 'static>(ctx: &Ctx<'_, S>, verdict: super::PinVerdict, fill_below: bool) -> El {
+    let look = ctx.look;
+    let open = gap_open(ctx, 0, verdict);
+    let reach = slot::gap_reach(look);
+    let bottom = if fill_below {
+        -look.space.xs
+    } else {
+        -look.space.sm
+    };
+    let band_key = format!("{}-band-0", ctx.key);
+    let band = el()
+        .key(band_key.clone())
+        .pin(Some(0.0), Some(-reach), Some(0.0), Some(bottom));
+    let band = ctx.dnd.drop_zone_keyed(
+        band,
+        band_key,
+        drops::gap(
+            ctx.access,
+            &ctx.emit,
+            gap_at(&[], 0),
+            verdict,
+            &ctx.state.pin_check,
+        ),
+    );
+    let min_h = slot::row_height(look).max(slot::gap_open(look));
+    let mut g = col()
+        .key(format!("{}-gap-0", ctx.key))
+        .w_full()
+        .px(look.space.xs)
+        .paint_order(1)
+        .motion(look.kit.motion.disclosure)
+        .a11y_hidden();
+    g = if fill_below {
+        g.min_h(min_h).grow(1.0)
+    } else {
+        g.h(min_h)
+    };
+    if open {
         g = g.child(
-            el().key("line")
-                .h(closed)
+            col()
                 .w_full()
-                .radius(closed / 2.0)
-                .fill(look.kit.c.bg_accent),
+                .h(slot::gap_open(look))
+                .justify_center()
+                .a11y_hidden()
+                .child(gap_line(look)),
         );
     }
     g.child(band)
