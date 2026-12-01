@@ -146,6 +146,11 @@ impl Command {
         Matcher::new(self).ignoring(modifiers)
     }
 
+    /// Also matches while any of `modifiers` is held, only for this command's shipped defaults.
+    pub const fn ignoring_defaults(self, modifiers: Modifiers) -> Matcher {
+        Matcher::new(self).ignoring_defaults(modifiers)
+    }
+
     pub const fn in_map(self, map: Map) -> Matcher {
         Matcher::new(self).in_map(map)
     }
@@ -188,6 +193,7 @@ pub struct Matcher {
     command: Command,
     map: Option<Map>,
     ignored: Modifiers,
+    ignored_defaults: Modifiers,
     alternates: Alternates,
 }
 
@@ -205,6 +211,7 @@ impl Matcher {
             command,
             map: None,
             ignored: Modifiers::empty(),
+            ignored_defaults: Modifiers::empty(),
             alternates: Alternates::No,
         }
     }
@@ -212,6 +219,14 @@ impl Matcher {
     pub const fn ignoring(self, modifiers: Modifiers) -> Self {
         Self {
             ignored: self.ignored.union(modifiers),
+            ..self
+        }
+    }
+
+    /// Also matches while any of `modifiers` is held, only for this command's shipped defaults.
+    pub const fn ignoring_defaults(self, modifiers: Modifiers) -> Self {
+        Self {
+            ignored_defaults: self.ignored_defaults.union(modifiers),
             ..self
         }
     }
@@ -237,7 +252,21 @@ impl Matcher {
         }
     }
 
-    fn matches_structural(&self, press: &KeyPress, canonical: Binding, entry: &[Binding]) -> bool {
+    fn ignored_for(&self, map: Map, binding: Binding) -> Modifiers {
+        if self.command.defaults(map).contains(&binding) {
+            self.ignored.union(self.ignored_defaults)
+        } else {
+            self.ignored
+        }
+    }
+
+    fn matches_structural(
+        &self,
+        press: &KeyPress,
+        map: Map,
+        canonical: Binding,
+        entry: &[Binding],
+    ) -> bool {
         let others = || entry.iter().filter(move |binding| **binding != canonical);
         if self.alternates != Alternates::No
             && others().any(|binding| binding.matches_pressed(press))
@@ -247,20 +276,23 @@ impl Matcher {
         if self.alternates == Alternates::Only {
             return false;
         }
-        let read = canonical.ignoring(self.ignored);
+        let read = canonical.ignoring(self.ignored_for(map, canonical));
         if press.aliased() {
             return read.matches_read(press);
         }
+        let has_ignored = !self.ignored.is_empty() || !self.ignored_defaults.is_empty();
         ((entry.contains(&canonical) || self.command == super::alias::FALLBACK)
             && read.matches_read(press))
-            || (!self.ignored.is_empty()
+            || (has_ignored
                 && press.aliasing.allows(false)
                 && others()
                     .filter(|binding| !binding.is_typed())
                     .any(|binding| {
-                        binding
-                            .ignoring(self.ignored.difference(binding.modifiers()))
-                            .matches(press)
+                        let ignored = self.ignored_for(map, *binding);
+                        !ignored.is_empty()
+                            && binding
+                                .ignoring(ignored.difference(binding.modifiers()))
+                                .matches(press)
                     }))
     }
 }
@@ -271,17 +303,23 @@ impl Match for Matcher {
         let map = self.map.unwrap_or_else(Map::active);
         let entry = keymap.bindings(map, self.command);
         match self.command.canonical() {
-            Some(canonical) => self.matches_structural(press, canonical, entry),
+            Some(canonical) => self.matches_structural(press, map, canonical, entry),
             // A binding's own modifiers stay required: Ctrl+R for a command
             // that tolerates any modifier still needs Ctrl. A plain printable
             // key a user added yields to a text field, popover or
             // type-to-search that owns typing, as structural alternates do.
             None => entry.iter().any(|binding| {
+                let is_default = self.command.defaults(map).contains(binding);
+                let ignored = if is_default {
+                    self.ignored.union(self.ignored_defaults)
+                } else {
+                    self.ignored
+                };
                 (press.aliasing != super::alias::Aliasing::Untyped
                     || !binding.is_typed()
-                    || self.command.defaults(map).contains(binding))
+                    || is_default)
                     && binding
-                        .ignoring(self.ignored.difference(binding.modifiers()))
+                        .ignoring(ignored.difference(binding.modifiers()))
                         .matches(press)
             }),
         }

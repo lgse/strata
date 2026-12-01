@@ -527,10 +527,6 @@ const TOLERATED: &[(Command, Modifiers, Tables)] = &[
     (PROPERTIES, SUPER, Tables::Both),
     (CHOOSE_FOLDER, SUPER, Tables::Both),
     (PREVIEW, SHIFT_SUPER, Tables::Default),
-    (HISTORY_BACK, SHIFT_SUPER, Tables::Default),
-    (HISTORY_FORWARD, SHIFT_SUPER, Tables::Default),
-    (PARENT_FOLDER, SHIFT_SUPER, Tables::Both),
-    (HOME_FOLDER, SHIFT_SUPER, Tables::Both),
     (OPEN_IN_NEW_TAB, SHIFT, Tables::Both),
     (PAGE_UP, SUPER, Tables::Default),
     (PAGE_DOWN, SUPER, Tables::Default),
@@ -538,6 +534,14 @@ const TOLERATED: &[(Command, Modifiers, Tables)] = &[
     (MOVE_TO_TRASH, DELETE_HELD, Tables::Default),
     (DELETE_PERMANENTLY, DELETE_HELD, Tables::Default),
     (COMPLETE, SHIFT, Tables::Both),
+];
+
+/// Modifiers tolerated only when matching one of the command's shipped defaults.
+const TOLERATED_ON_DEFAULTS: &[(Command, Modifiers, Tables)] = &[
+    (HISTORY_BACK, SHIFT, Tables::Default),
+    (HISTORY_FORWARD, SHIFT, Tables::Default),
+    (PARENT_FOLDER, SHIFT, Tables::Both),
+    (HOME_FOLDER, SHIFT, Tables::Both),
 ];
 
 /// Commands a stage matches while a text field has focus.
@@ -667,12 +671,20 @@ impl Side {
     }
 
     fn tolerated_by_surfaces(self) -> Modifiers {
-        TOLERATED
-            .iter()
-            .filter(|(command, _, tables)| *command == self.command && tables.include(self.map))
-            .fold(Modifiers::empty(), |held, (_, modifiers, _)| {
-                held.union(*modifiers)
-            })
+        let from = |entries: &[(Command, Modifiers, Tables)]| {
+            entries
+                .iter()
+                .filter(|(command, _, tables)| *command == self.command && tables.include(self.map))
+                .fold(Modifiers::empty(), |held, (_, modifiers, _)| {
+                    held.union(*modifiers)
+                })
+        };
+        let on_all = from(TOLERATED);
+        if self.command.defaults(self.map).contains(&self.binding) {
+            on_all.union(from(TOLERATED_ON_DEFAULTS))
+        } else {
+            on_all
+        }
     }
 }
 
@@ -1063,3 +1075,6 @@ fn overlaps(first: Binding, second: Binding) -> bool {
         .difference(second.ignored);
     same_key && first.modifiers & compared == second.modifiers & compared
 }
+
+#[cfg(test)]
+mod tests;

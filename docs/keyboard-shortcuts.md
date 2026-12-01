@@ -232,7 +232,9 @@ overrides saved in `settings.toml` replace whole entries (see
 yields to a focused text field, a popover and active type-to-search.
 `command.ignoring(modifiers)` also matches while those modifiers are held
 beside each binding's own, which stay required:
-refresh rebound to **Ctrl+R** still needs Ctrl. `command.in_map(map)` matches
+refresh rebound to **Ctrl+R** still needs Ctrl. `command.ignoring_defaults(modifiers)`
+limits that tolerance to the command's shipped defaults so user-rebound chords
+match exact modifiers. `command.in_map(map)` matches
 another map's bindings for a stage that claims them: 10xer swallowing
 default-map keys it leaves unbound, and the default-map stages that 10xer key
 presses fall through to: keys the 10xer stages do not claim, text fields,

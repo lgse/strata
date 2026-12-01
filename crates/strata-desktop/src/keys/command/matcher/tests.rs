@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use crate::keys::{
-    Binding, Command, KeyPress, KeyPressParts, Map, Matcher, Modifiers, SHORTCUT_MODIFIERS, Table,
-    Typed,
-    bindings::{COPY, HISTORY_BACK, REFRESH, RENAME},
-    install,
+    Binding, Command, Key, KeyPress, KeyPressParts, Keymap, Map, Matcher, Modifiers,
+    SHORTCUT_MODIFIERS, Table, Typed,
+    bindings::{COPY, HISTORY_BACK, HISTORY_FORWARD, HOME_FOLDER, PARENT_FOLDER, REFRESH, RENAME},
+    install, use_keymap,
 };
 
 const SHIFT: Modifiers = Modifiers::SHIFT_MASK;
@@ -59,4 +59,78 @@ fn a_matcher_matches_its_commands_binding_in_its_map_with_what_it_ignores_held()
     let r = RENAME.defaults(Map::Tenxer)[0];
     assert!(pressed(r, r.modifiers()).is(RENAME.in_map(Map::Tenxer)));
     assert!(!pressed(r, r.modifiers()).is(RENAME.in_map(Map::Default)));
+}
+
+#[test]
+fn ignoring_defaults_tolerates_modifiers_only_on_shipped_bindings() {
+    install(&Table, every_binding_fires);
+
+    // Default bindings keep Shift tolerance, while extra modifiers beyond Shift still fail.
+    let nav_matchers = [
+        HISTORY_BACK.in_map(Map::Default).ignoring_defaults(SHIFT),
+        HISTORY_FORWARD
+            .in_map(Map::Default)
+            .ignoring_defaults(SHIFT),
+        PARENT_FOLDER.ignoring_defaults(SHIFT),
+        HOME_FOLDER.ignoring_defaults(SHIFT),
+    ];
+    for matcher in nav_matchers {
+        assert_eq!(matcher.ignored(), Modifiers::empty());
+        assert_eq!(matcher.ignored_defaults(), SHIFT);
+        let default = matcher.command().defaults(Map::Default)[0];
+        assert!(pressed(default, default.modifiers()).is(matcher));
+        assert!(pressed(default, default.modifiers() | SHIFT).is(matcher));
+        assert!(!pressed(default, default.modifiers() | Modifiers::CONTROL_MASK).is(matcher));
+    }
+
+    // Rebound non-default chords require exact modifiers so shifted variants do not match.
+    let rebound = Keymap::defaults()
+        .with(Map::Default, PARENT_FOLDER, vec![Binding::ctrl(Key::e)])
+        .with(Map::Default, HISTORY_BACK, vec![Binding::ctrl(Key::b)])
+        .with(Map::Default, HISTORY_FORWARD, vec![Binding::ctrl(Key::f)])
+        .with(Map::Default, HOME_FOLDER, vec![Binding::ctrl(Key::h)]);
+    {
+        let _guard = use_keymap(rebound);
+        let cases = [
+            (PARENT_FOLDER.ignoring_defaults(SHIFT), Key::e),
+            (
+                HISTORY_BACK.in_map(Map::Default).ignoring_defaults(SHIFT),
+                Key::b,
+            ),
+            (
+                HISTORY_FORWARD
+                    .in_map(Map::Default)
+                    .ignoring_defaults(SHIFT),
+                Key::f,
+            ),
+            (HOME_FOLDER.ignoring_defaults(SHIFT), Key::h),
+        ];
+        for (matcher, key) in cases {
+            let binding = Binding::ctrl(key);
+            assert!(pressed(binding, Modifiers::CONTROL_MASK).is(matcher));
+            assert!(
+                !pressed(binding, Modifiers::CONTROL_MASK | SHIFT).is(matcher),
+                "rebound {:?} must not ignore Shift",
+                matcher.command()
+            );
+            let old_default = matcher.command().defaults(Map::Default)[0];
+            assert!(!pressed(old_default, old_default.modifiers()).is(matcher));
+            assert!(!pressed(old_default, old_default.modifiers() | SHIFT).is(matcher));
+        }
+    }
+
+    // Adding a custom chord alongside the default keeps Shift tolerance only on the default.
+    let mixed = Keymap::defaults().with(
+        Map::Default,
+        PARENT_FOLDER,
+        vec![Binding::alt(Key::Up), Binding::ctrl(Key::e)],
+    );
+    let _guard = use_keymap(mixed);
+    let matcher = PARENT_FOLDER.ignoring_defaults(SHIFT);
+    let default = Binding::alt(Key::Up);
+    let custom = Binding::ctrl(Key::e);
+    assert!(pressed(default, Modifiers::ALT_MASK).is(matcher));
+    assert!(pressed(default, Modifiers::ALT_MASK | SHIFT).is(matcher));
+    assert!(pressed(custom, Modifiers::CONTROL_MASK).is(matcher));
+    assert!(!pressed(custom, Modifiers::CONTROL_MASK | SHIFT).is(matcher));
 }
