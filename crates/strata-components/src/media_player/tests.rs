@@ -679,6 +679,7 @@ mod host {
             decode_sizes: Vec::new(),
         };
         let mut rt = Runtime::new(host, view, (640.0, 480.0), Env::new(false, 1.0));
+        rt.set_system_reduced_motion(false);
         rt.poll = Some(poll);
         for _ in 0..10 {
             rt.frame(DT);
@@ -1799,6 +1800,25 @@ fn album_art_crossfade_skips_identical_art_and_reduced_motion() {
     assert!(rt.state.media.outgoing_art().is_none());
     assert!(!has_key(&rt, "media-art-outgoing-20"));
     assert!(has_key(&rt, "media-art-incoming-30"));
+    assert_eq!(rt.wake_deadline(), None);
+
+    // OS/context reduced motion skips crossfading even when look.animations is true.
+    rt.state.look.animations = true;
+    rt.set_system_reduced_motion(true);
+    rt.invalidate();
+    rt.frame(host::DT);
+    rt.state
+        .media
+        .set_art(Some(test_art(40, [220, 180, 40, 255])));
+    rt.frame(host::DT);
+    assert!(
+        !rt.state.media.art_fading(),
+        "system reduced motion must skip album-art crossfade even when look.animations is true"
+    );
+    assert!(rt.state.media.outgoing_art().is_none());
+    assert!(!has_key(&rt, "media-art-outgoing-30"));
+    assert!(has_key(&rt, "media-art-incoming-40"));
+    assert_eq!(rt.state.media.live.art_in.get(), 1.0);
     assert_eq!(rt.wake_deadline(), None);
 }
 

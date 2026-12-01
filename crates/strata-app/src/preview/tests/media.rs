@@ -1318,6 +1318,168 @@ fn audio_track_change_crossfades_distinct_album_art_and_skips_matching_or_reduce
 }
 
 #[test]
+fn carried_audio_art_clears_across_non_audio_suspend_and_tab_hide() {
+    use crate::slots::Part;
+    use strata_preview::sandbox::ParseOperation;
+
+    hosted(
+        MODULE,
+        "media::carried_audio_art_clears_across_non_audio_suspend_and_tab_hide",
+        |mut host| {
+            decode_with(ten_seconds_of_sound);
+            let red = solid_png([210, 40, 40]);
+            let blue = solid_png([40, 90, 220]);
+            let hook_red = red.clone();
+            let hook_blue = blue.clone();
+            let _hook = AudioDetailsHook::install(move |path, op, _| {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                match op {
+                    ParseOperation::AudioTags => Some(
+                        format!(r#"{{"format":{{"tags":{{"title":"{name}"}}}}}}"#).into_bytes(),
+                    ),
+                    ParseOperation::AudioCover if name == "track1.mp3" => Some(hook_red.clone()),
+                    ParseOperation::AudioCover => Some(hook_blue.clone()),
+                    _ => None,
+                }
+            });
+
+            let files = [
+                ("track1.mp3", MP4),
+                ("track2.mp3", MP4),
+                ("notes.txt", "plain text"),
+            ];
+            let (provider, folder) = open(&mut host, &files, "track1.mp3", "audio/mpeg");
+            shows(
+                &mut host,
+                |s| s.tags().title.as_deref() == Some("track1.mp3") && s.art().is_some(),
+                "track1 artwork loaded",
+            );
+            assert!(host.run_until(PATIENCE, |host| {
+                state(host).is_some_and(|s| !s.art_fading())
+            }));
+            let red_id = state(&host).and_then(|s| s.art()).expect("track1 art").id;
+
+            // 1. Switching from audio to non-audio drops carried art before the next audio track.
+            select(&mut host, &Location::local(folder.path().join("notes.txt")));
+            provider.wait_for(&mut host, 1);
+            assert_eq!(
+                host.app().preview.outgoing_audio_art.as_ref().map(|a| a.id),
+                Some(red_id),
+                "leaving audio stashes outgoing art while next load is pending"
+            );
+            provider.answer_as(
+                1,
+                "text/plain",
+                PreviewContent::Text {
+                    content: "plain text".into(),
+                    truncated: false,
+                },
+            );
+            assert!(
+                host.run_until(PATIENCE, |host| {
+                    matches!(host.app().preview.viewer, Viewer::Code(_))
+                }),
+                "notes.txt rendered"
+            );
+            assert!(
+                host.app().preview.outgoing_audio_art.is_none(),
+                "non-audio viewer clears carried audio art"
+            );
+
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track2.mp3")),
+            );
+            provider.wait_for(&mut host, 2);
+            provider.answer_as(2, "audio/mpeg", sandboxed(folder.path().join("track2.mp3")));
+            shows(
+                &mut host,
+                |s| s.tags().title.as_deref() == Some("track2.mp3") && s.art().is_some(),
+                "track2 artwork loaded after non-audio file",
+            );
+            assert!(
+                state(&host).expect("track2 state").outgoing_art().is_none(),
+                "audio track opened after non-audio file must not stale-crossfade from earlier art"
+            );
+            assert!(host.run_until(PATIENCE, |host| {
+                state(host).is_some_and(|s| !s.art_fading())
+            }));
+            let blue_id = state(&host).and_then(|s| s.art()).expect("track2 art").id;
+            assert_ne!(blue_id, red_id);
+
+            // 2. Suspending the drawer mid-load drops carried art and avoids stale crossfade on resume.
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track1.mp3")),
+            );
+            provider.wait_for(&mut host, 3);
+            assert_eq!(
+                host.app().preview.outgoing_audio_art.as_ref().map(|a| a.id),
+                Some(blue_id),
+            );
+            send_suspend(&mut host, true);
+            assert!(
+                host.app().preview.outgoing_audio_art.is_none(),
+                "suspending drawer mid-load drops carried audio art"
+            );
+            send_suspend(&mut host, false);
+            provider.wait_for(&mut host, 4);
+            provider.answer_as(4, "audio/mpeg", sandboxed(folder.path().join("track1.mp3")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "track1.mp3" && s.art().map(|a| a.id) == Some(red_id),
+                "track1 reloaded after suspend/resume",
+            );
+            assert!(
+                state(&host)
+                    .expect("track1 resumed state")
+                    .outgoing_art()
+                    .is_none(),
+                "resumed audio track must not stale-crossfade from pre-suspend art"
+            );
+            assert!(host.run_until(PATIENCE, |host| {
+                state(host).is_some_and(|s| !s.art_fading())
+            }));
+
+            // 3. Hiding the tab mid-load drops carried art and avoids stale crossfade on tab return.
+            select(
+                &mut host,
+                &Location::local(folder.path().join("track2.mp3")),
+            );
+            provider.wait_for(&mut host, 5);
+            assert_eq!(
+                host.app().preview.outgoing_audio_art.as_ref().map(|a| a.id),
+                Some(red_id),
+            );
+            host.runtime().update(|app, tx| {
+                crate::preview::Preview::tab_hidden(app, tx);
+            });
+            assert!(
+                host.app().preview.outgoing_audio_art.is_none(),
+                "hiding tab mid-load drops carried audio art"
+            );
+            host.runtime().update(|app, tx| {
+                crate::preview::Preview::tab_shown(app, tx);
+            });
+            provider.wait_for(&mut host, 6);
+            provider.answer_as(6, "audio/mpeg", sandboxed(folder.path().join("track2.mp3")));
+            shows(
+                &mut host,
+                |s| s.clip().name == "track2.mp3" && s.art().map(|a| a.id) == Some(blue_id),
+                "track2 reloaded after tab_shown",
+            );
+            assert!(
+                state(&host)
+                    .expect("track2 after tab_shown state")
+                    .outgoing_art()
+                    .is_none(),
+                "reloaded audio track after tab switch must not stale-crossfade from earlier art"
+            );
+        },
+    );
+}
+
+#[test]
 fn video_ambient_glow_lights_on_frames_skips_non_video_and_clears_on_switch_or_close() {
     hosted(
         MODULE,

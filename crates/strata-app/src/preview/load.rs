@@ -372,6 +372,7 @@ fn start_request(
     }
     if let Some(frame) = model::opening(app, &entry) {
         app.preview.viewer.stop();
+        app.preview.outgoing_audio_art = None;
         app.preview.viewer = frame;
     }
     let request = PreviewRequest {
@@ -546,6 +547,7 @@ fn render_password_prompt(
     tx: &mut Tx,
 ) {
     let focus = app.preview.loader.take_focus_archive(expected);
+    app.preview.outgoing_audio_art = None;
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, entry, None);
     let mut prompt = match std::mem::replace(&mut app.preview.viewer, Viewer::Empty) {
@@ -592,6 +594,7 @@ pub(super) fn handle_held_for_operation(app: &mut App, entry: &FileEntry, tx: &m
     app.preview.loader.reset_held_retry();
     app.preview.viewer.stop();
     app.preview.viewer = Viewer::Empty;
+    app.preview.outgoing_audio_art = None;
     app.preview.released_from = Some(super::Released::Entry {
         entry: Box::new(entry.clone()),
         depth: app.preview.current_depth,

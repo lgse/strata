@@ -503,6 +503,7 @@ impl Part for Preview {
         app.preview.raw.clear();
         app.preview.media_checks.stop();
         app.preview.stepped = None;
+        app.preview.outgoing_audio_art = None;
         app.preview.viewer.stop();
         app.preview.viewer = Viewer::Empty;
         app.preview.last_content_width = None;
@@ -763,6 +764,7 @@ fn on_suspend(app: &mut App, suspended: bool, tx: &mut Tx) {
 
 fn suspend_drawer(app: &mut App, tx: &mut Tx) {
     clear_focus_handoff(app);
+    app.preview.outgoing_audio_art = None;
     if app.preview.loader.is_active() {
         app.preview.loader.cancel();
         app.preview.loader.defer_on_resume = true;
