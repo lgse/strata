@@ -361,9 +361,9 @@ fn build_surface<S: 'static>(shared: &Rc<Shared<S>>, s: &S, key: &str) -> El {
             look.glow.color.alpha(look.glow.opacity),
         );
     }
-    crate::key_preview::attach_modal_key_preview(surface.on_key(
-        move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| menu_key_event(&keys_shared, s, ev, tx),
-    ))
+    surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+        menu_key_event(&keys_shared, s, ev, tx)
+    })
 }
 
 struct OverlaySpec<'a> {

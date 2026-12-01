@@ -283,3 +283,110 @@ fn outside_wheel_closes_columns_menus_and_scrolls_only_the_listing() {
         },
     );
 }
+
+#[test]
+fn customize_columns_while_pane_filter_active_opens_under_button_and_dismisses_cleanly() {
+    use strata_components::list_table::MenuAt;
+
+    use crate::{commands::Holds, list::List, slots::Part};
+
+    hosted_in(
+        MODULE,
+        "list",
+        "menu::customize_columns_while_pane_filter_active_opens_under_button_and_dismisses_cleanly",
+        |mut host| {
+            let names: Vec<String> = (1..=120).map(|n| format!("f{n:03}.txt")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let folder = folder_of(&refs);
+            host.app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().list.single.pane.source().len() == 120
+                }),
+                "all 120 rows listed"
+            );
+            settle(&mut host);
+
+            // Activate the pane filter so results() renders in place of table().
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("f".into()),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
+                },
+            );
+            settle(&mut host);
+            for ch in "f0".chars() {
+                press(&mut host, Key::Text(ch.to_string()));
+            }
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().filter.pane.shows() && !h.app().filter.pane.source().is_empty()
+                }),
+                "pane filter results are showing"
+            );
+            settle(&mut host);
+
+            // An unmounted Headings menu must not claim keyboard holds while filter is active.
+            host.runtime().update(|app: &mut App, _| {
+                app.list.table.open_columns_menu(MenuAt::Headings(None))
+            });
+            settle(&mut host);
+            assert_eq!(
+                List::keyboard(host.app()),
+                None,
+                "unmounted headings menu must not hold keyboard during pane filter"
+            );
+            host.runtime()
+                .update(|app: &mut App, _| app.list.table.close_columns_menu());
+            settle(&mut host);
+
+            // Customize columns opens under the header button, holds Popover, and Escape dismisses.
+            host.runtime()
+                .update(|app: &mut App, tx: &mut Tx| crate::list::customize_columns(app, tx));
+            settle(&mut host);
+            assert_eq!(host.app().list.table.columns_menu(), Some(MenuAt::Button));
+            assert_eq!(List::keyboard(host.app()), Some(Holds::Popover));
+            assert!(
+                host.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some("list-columns-menu-menu")),
+                "button-anchored columns menu is mounted"
+            );
+
+            press(&mut host, Key::Escape);
+            assert_eq!(host.app().list.table.columns_menu(), None);
+            assert_eq!(List::keyboard(host.app()), None);
+            let mut focused = None;
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| focused = tx.focused().map(str::to_owned));
+            assert_eq!(focused.as_deref(), Some("list"));
+
+            // Reopen under filter and wheel over the filtered listing: closes and scrolls results.
+            host.runtime()
+                .update(|app: &mut App, tx: &mut Tx| crate::list::customize_columns(app, tx));
+            settle(&mut host);
+            assert_eq!(host.app().list.table.columns_menu(), Some(MenuAt::Button));
+            let list_rect = live_rect(&host, "list");
+            wheel_down_at(
+                &mut host,
+                (list_rect[0] + 60.0, list_rect[1] + list_rect[3] - 40.0),
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().list.table.columns_menu().is_none()),
+                "outside wheel over filtered listing closes columns menu"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().filter.pane.collection().scroll_offset() > 0.0
+                }),
+                "outside wheel forwards and scrolls filtered results"
+            );
+        },
+    );
+}

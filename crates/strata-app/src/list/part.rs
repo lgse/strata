@@ -8,7 +8,7 @@ use std::{
 };
 
 use rune::Tx;
-use strata_components::{contract::EntrySource, scroll::Autoscroll};
+use strata_components::{contract::EntrySource, list_table::MenuAt, scroll::Autoscroll};
 use strata_fs::app::VisibleDepths;
 
 use super::{List, VIEW, view};
@@ -183,11 +183,12 @@ impl Part for List {
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
-        app.list
-            .table
-            .columns_menu()
-            .is_some()
-            .then_some(Holds::Popover)
+        let open = match app.list.table.columns_menu() {
+            Some(MenuAt::Button) => true,
+            Some(MenuAt::Headings(_)) => !app.filter.pane.shows(),
+            None => false,
+        };
+        open.then_some(Holds::Popover)
     }
 }
 

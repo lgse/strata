@@ -452,9 +452,14 @@ impl<S: 'static> Render<'_, S> {
             before_keys: self.before_keys.clone(),
             suppress_hover: self.hover.as_ref().map(|h| h.suppress.clone()),
         };
-        crate::key_preview::attach_modal_key_preview(surface.on_key(
-            move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| menu_key(s, ev, tx, depth, &rows, &hands),
-        ))
+        let surface = surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            menu_key(s, ev, tx, depth, &rows, &hands)
+        });
+        if non_modal {
+            surface
+        } else {
+            crate::key_preview::attach_modal_key_preview(surface)
+        }
     }
 
     /// Builds the rows, labels, and separators of one menu surface.

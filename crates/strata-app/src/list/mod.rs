@@ -147,12 +147,12 @@ pub(crate) fn locate_thumbnail(
 }
 
 pub(crate) fn customize_columns(app: &mut App, tx: &mut Tx) {
-    view::table(app).open_columns_menu(
-        app,
-        MenuAt::Headings(None),
-        Some((VIEW.to_owned(), true)),
-        tx,
-    );
+    let at = if app.filter.pane.shows() {
+        MenuAt::Button
+    } else {
+        MenuAt::Headings(None)
+    };
+    view::table(app).open_columns_menu(app, at, Some((VIEW.to_owned(), true)), tx);
 }
 
 #[cfg(test)]
