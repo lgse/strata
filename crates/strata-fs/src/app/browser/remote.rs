@@ -192,15 +192,15 @@ impl Browser {
         else {
             return;
         };
-        self.emit(BrowserEvent::SelectionSetChanged {
-            depth,
-            selection: SelectionUpdate::Positions(self.selected_positions(depth)),
-            focused,
-            take_focus: false,
+        self.publish_background_load(|| {
+            self.emit(BrowserEvent::SelectionSetChanged {
+                depth,
+                selection: SelectionUpdate::Positions(self.selected_positions(depth)),
+                focused,
+                take_focus: false,
+            });
+            self.emit_suppressed_focus(depth, Some(focused));
         });
-        let was = self.background_load_focus.replace(true);
-        self.emit_suppressed_focus(depth, Some(focused));
-        self.background_load_focus.set(was);
     }
 
     fn finish_remote_if_drained(self: &Rc<Self>, depth: usize) {

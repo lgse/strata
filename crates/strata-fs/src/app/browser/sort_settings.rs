@@ -396,6 +396,7 @@ impl Browser {
                     take_focus,
                     terminal: PublishTerminal::SortingFinished {
                         generation: Some(generation),
+                        background: origin != SortOrigin::Chosen,
                     },
                 })
             })

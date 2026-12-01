@@ -195,8 +195,10 @@ fn give(shown: &Shown<'_>, browser: &Browser, held: &mut Held, handed: Handed) {
     );
     if handed == Handed::Choice {
         browser.commit_selection();
+        browser.set_selection(depth, &selected, cursor);
+    } else {
+        browser.restore_selection(depth, &selected, cursor);
     }
-    browser.set_selection(depth, &selected, cursor);
     match selection.anchor().and_then(position) {
         Some(anchor) => browser.set_selection_anchor(depth, anchor),
         None if handed == Handed::Choice => browser.clear_selection_anchor(depth),

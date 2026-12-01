@@ -1095,7 +1095,7 @@ fn click_key(host: &mut Offscreen, key: &str) {
     while host.turn() {}
 }
 
-fn save_bookmark(letter: char, path: &std::path::Path) {
+pub(super) fn save_bookmark(letter: char, path: &std::path::Path) {
     glib::MainContext::default()
         .block_on(strata_fs::services::letter_bookmarks::set(
             letter,
@@ -1104,7 +1104,7 @@ fn save_bookmark(letter: char, path: &std::path::Path) {
         .expect("save bookmark");
 }
 
-fn focus_listing(host: &mut Offscreen) {
+pub(super) fn focus_listing(host: &mut Offscreen) {
     host.runtime().update(|app: &mut App, tx: &mut Tx| {
         let view = shell::view_focus(app).expect("a view").to_owned();
         tx.focus(view, true);
@@ -1112,7 +1112,7 @@ fn focus_listing(host: &mut Offscreen) {
     while host.turn() {}
 }
 
-fn wait_for_probe_completion(
+pub(super) fn wait_for_probe_completion(
     host: &mut Offscreen,
     target: &std::path::Path,
     gate: &strata_test_support::Gate,

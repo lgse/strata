@@ -1,7 +1,7 @@
 ---
 id: INT-10X-23
 title: "Folder reload silently cancels pending ' bookmark jump with no feedback; , U produces (SortKey::Unsorted, Descending)"
-status: open
+status: fixed
 severity: P3
 area: integration
 source_pass: pass1
@@ -56,3 +56,9 @@ Two minor `main` edge-case bugs are reproduced identically in `strata-next`: (1)
 - In `crates/strata-app/src/tenxer/chords.rs::sort_choice`, exclude `SortKey::Unsorted` from the `reversed(*step)` branch (so `, U` is refused like `, F`/`, N`/`, L`/`, C` or normalized to `SortDirection::Ascending`).
 - In `crates/strata-app/src/tenxer/bookmarks.rs::cancels_pending_bookmark`, ignore background reloads/rescans of the unchanged active folder (matching `pending.origin`), or flash a brief cancellation notice when user navigation cancels a pending jump.
 - Add unit tests asserting `, U` does not produce `(SortKey::Unsorted, SortDirection::Descending)` and verifying reload behavior on pending `'` jumps.
+
+## Resolution
+
+- Excluded `SortKey::Unsorted` from the Shift-reversed branch of `sort_choice` in `crates/strata-app/src/tenxer/chords.rs`, so `, U` flashes `Unknown chord` and leaves the active sort unchanged while `, u` still selects `SortKey::Unsorted` and reversible sort keys still reverse on Shift.
+- Flagged directory load, reload/rescan, background metadata-sort, and view-restored selection publications on `Browser` with `background_load_focus`, and updated `cancels_pending_bookmark` in `crates/strata-app/src/tenxer/bookmarks.rs` to ignore events with `focus_follows_background_load()` so same-directory reloads do not silently cancel an in-flight `'` bookmark jump while user navigation and selection changes still cancel it.
+- Added behavioral tests in `crates/strata-app/src/tenxer/chords/tests.rs`, `crates/strata-app/src/tenxer/bookmarks/tests.rs`, and `crates/strata-fs/src/app/browser/publication/tests.rs`.
