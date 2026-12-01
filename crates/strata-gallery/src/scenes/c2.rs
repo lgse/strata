@@ -767,7 +767,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
     cx.reduced_motion(!look.animations);
     let kit = g.kit();
     let v = columns_view();
-    let strip = v.build(g);
+    let strip = v.build(g, cx);
     let strip = match d.width {
         Some(w) => col().w(w).h_full().min_h(0.0).child(strip),
         None => col().w_full().h_full().min_h(0.0).child(strip),

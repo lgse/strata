@@ -74,11 +74,11 @@ fn view_of() -> ColumnsView<Host> {
     )
 }
 
-fn view(s: &Host, _: &mut Cx<Host>) -> El {
+fn view(s: &Host, cx: &mut Cx<Host>) -> El {
     s.views.set(s.views.get() + 1);
     rune::row()
         .size(800.0, H)
-        .child(col().w(s.width).h_full().child(view_of().build(s)))
+        .child(col().w(s.width).h_full().child(view_of().build(s, cx)))
 }
 
 fn runtime(

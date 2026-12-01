@@ -575,6 +575,8 @@ impl<S: 'static> Collection<S> {
             len,
             grouped: map.groups().is_some(),
             hover_live: st.hover_live,
+            focused: st.active && st.focused,
+            context_selection: st.context_selection,
             cursor_shown: st.cursor_shown(),
             drop: st.drop,
             renaming: cfg

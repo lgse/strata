@@ -70,8 +70,8 @@ fn view_of() -> ColumnsView<Host> {
     .collection(|_, _, column| column.before_keys(|s: &mut Host, _, _| s.takes_keys))
 }
 
-fn view(s: &Host, _: &mut Cx<Host>) -> El {
-    col().size(W, 400.0).child(view_of().build(s))
+fn view(s: &Host, cx: &mut Cx<Host>) -> El {
+    col().size(W, 400.0).child(view_of().build(s, cx))
 }
 
 fn host(animations: bool) -> Runtime<Host> {

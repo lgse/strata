@@ -2,16 +2,21 @@
 
 use std::rc::Rc;
 
-use rune::{El, Tx, col};
+use rune::{Cx, El, Tx, col};
 
 use super::keys;
 use super::view::{Shared, collection, columns_row, strip_key, with_bar};
 use crate::contract::Rect;
 
-pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
+pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: &Cx<S>) -> El {
     let p = (sh.parts)(s);
     let st = p.state;
     let look = p.look;
+    let motion = look.animations && !cx.is_reduced_motion();
+    st.motion.set(motion);
+    if !motion {
+        st.parent_pulse.set(None);
+    }
     let (feed, bar) = (st.strip_feed.clone(), st.strip_bar.clone());
     let layout = sh.clone();
     let wheel = sh.clone();

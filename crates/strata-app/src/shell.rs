@@ -1154,6 +1154,16 @@ fn sync_listing_focus(app: &mut App, tx: &Tx) -> bool {
 
     let columns_focused = focused == Some(crate::columns::VIEW) && !preview_owns;
     let mut changed = app.columns.sync_focus(columns_focused);
+    let context_depth = (app.menu.state.is_open()
+        && app.menu.state.target().is_some_and(|t| {
+            matches!(
+                t,
+                strata_components::context_menu::MenuTarget::Entry(_)
+                    | strata_components::context_menu::MenuTarget::Background
+            )
+        }))
+    .then_some(app.menu.depth());
+    changed |= app.columns.sync_context_selection(context_depth);
 
     let list_active = focused == Some(crate::list::VIEW) && !preview_owns;
     let icons_active = focused == Some(crate::icons::VIEW) && !preview_owns;

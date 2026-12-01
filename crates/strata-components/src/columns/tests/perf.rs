@@ -156,9 +156,9 @@ fn view_of(s: &Host) -> ColumnsView<Host> {
     })
 }
 
-fn view(s: &Host, _: &mut Cx<Host>) -> El {
+fn view(s: &Host, cx: &mut Cx<Host>) -> El {
     VIEWS.with(|v| v.set(v.get() + 1));
-    col().size(s.width, H).child(view_of(s).build(s))
+    col().size(s.width, H).child(view_of(s).build(s, cx))
 }
 
 fn poll(s: &mut Host, t: f64, tx: &mut rune::Tx) -> bool {

@@ -91,8 +91,8 @@ fn view_of() -> ColumnsView<Host> {
     })
 }
 
-fn view(s: &Host, _: &mut Cx<Host>) -> El {
-    col().size(W, H).child(view_of().build(s))
+fn view(s: &Host, cx: &mut Cx<Host>) -> El {
+    col().size(W, H).child(view_of().build(s, cx))
 }
 
 fn runtime_with(entries: Vec<ListEntry>, date: Option<&str>, badge: Option<&str>) -> Runtime<Host> {

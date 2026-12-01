@@ -193,6 +193,10 @@ impl Columns {
         true
     }
 
+    pub(crate) fn sync_context_selection(&mut self, depth: Option<usize>) -> bool {
+        self.state.set_context_selection(depth)
+    }
+
     pub(crate) fn set_worn(&mut self, worn: &Rc<Worn>) {
         self.listings.set_worn(worn);
     }

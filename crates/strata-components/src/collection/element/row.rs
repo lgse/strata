@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{El, Tx, el, memo, row, text};
+use rune::{Beat, Easing, El, Sequence, Tx, el, memo, row, text};
 use strata_kit::look::Look;
 use strata_kit::slots::collection as tokens;
 
@@ -31,6 +31,8 @@ pub struct RowMarks {
     pub active_path: bool,
     /// The open path's folder in the column before the active one.
     pub active_parent: bool,
+    /// Non-zero generation while this active-parent row plays its 420 ms empty-space-click pulse.
+    pub active_path_pulse: u64,
     /// The row a folder peek is open from.
     pub peek_anchor: bool,
     /// The parts of the name that match what the host looks for, painted over the label in the accent (`NameMatches`).
@@ -309,6 +311,16 @@ pub struct RestReport {
 
 const OUTLINE: f32 = 1.0;
 
+/// 420 ms parent-folder pulse keyframes over `active_parent_fill` (28 %):
+/// 0 % -> 52 % (overlay opacity 1.0), 35 % (147 ms) -> 38 % (5/12), 100 % (420 ms) -> 28 % (0.0).
+const ACTIVE_PATH_PULSE: &[Beat] = &[
+    Beat::new(0.0).opacity(1.0),
+    Beat::new(0.147)
+        .opacity(5.0 / 12.0)
+        .easing(Easing::EASE_OUT),
+    Beat::new(0.42).opacity(0.0).easing(Easing::EASE_OUT),
+];
+
 /// What the view decided once for every row it builds.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
@@ -324,6 +336,8 @@ pub(super) struct Frame {
     /// Drawn in groups under header lines: rows state their own place in the set.
     pub grouped: bool,
     pub hover_live: bool,
+    pub focused: bool,
+    pub context_selection: bool,
     pub cursor_shown: bool,
     pub drop: Option<DropOver>,
     pub renaming: Option<EntryId>,
@@ -466,7 +480,8 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
     let place = (frame.per_line > 1 || frame.grouped).then_some((index, frame.len));
     // Only rows that draw them read the rest hook and the slot-token mark fill.
     let rest = cfg.rest.as_ref().map(|r| r.version(s, &rcx));
-    let mark_fill = mark_fill_key(look, state);
+    let unfocused_open_path = is_unfocused_selected_open_path(frame, state);
+    let mark_fill = mark_fill_key(frame, look, state);
     let version = (
         (
             entry.name,
@@ -484,14 +499,24 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
         frame.hover_live,
         versions,
         place,
-        (rest, mark_fill),
+        (rest, mark_fill, unfocused_open_path),
     );
     memo(row_key(id), version, || item(cfg, frame, s, &rcx))
 }
 
-fn row_fill(look: &Look, state: RowState) -> Option<rune::Color> {
+fn is_unfocused_selected_open_path(frame: &Frame, state: RowState) -> bool {
+    state.marks.active_path
+        && !state.marks.active_parent
+        && state.selected
+        && !frame.focused
+        && !frame.context_selection
+}
+
+fn row_fill(frame: &Frame, look: &Look, state: RowState) -> Option<rune::Color> {
     if state.marks.active_path && state.marks.active_parent {
         Some(tokens::active_parent_fill(look))
+    } else if is_unfocused_selected_open_path(frame, state) {
+        Some(tokens::active_path_unfocused_fill(look))
     } else if state.marks.active_path {
         Some(tokens::active_path_fill(look))
     } else if state.selected || state.drop_target {
@@ -504,19 +529,30 @@ fn row_fill(look: &Look, state: RowState) -> Option<rune::Color> {
 }
 
 fn row_hover_enabled(frame: &Frame, state: RowState) -> bool {
-    frame.hover_live && !(state.marks.active_path && !state.marks.active_parent)
+    frame.hover_live
+        && (!(state.marks.active_path && !state.marks.active_parent)
+            || is_unfocused_selected_open_path(frame, state))
 }
 
-fn mark_fill_key(look: &Look, state: RowState) -> Option<[u32; 4]> {
-    if state.marks.active_path && state.marks.active_parent {
+fn mark_fill_key(
+    frame: &Frame,
+    look: &Look,
+    state: RowState,
+) -> (Option<[u32; 4]>, Option<[u32; 4]>) {
+    let base = if state.marks.active_path && state.marks.active_parent {
         Some(color_key(tokens::active_parent_fill(look)))
+    } else if is_unfocused_selected_open_path(frame, state) {
+        Some(color_key(tokens::active_path_unfocused_fill(look)))
     } else if state.marks.active_path {
         Some(color_key(tokens::active_path_fill(look)))
     } else if state.marks.peek_anchor {
         Some(color_key(tokens::peek_fill(look)))
     } else {
         None
-    }
+    };
+    let pulse = (state.marks.active_path_pulse != 0)
+        .then(|| color_key(tokens::active_path_pulse_fill(look)));
+    (base, pulse)
 }
 
 fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) -> El {
@@ -585,12 +621,17 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
         .px(look.space.xs)
         .center_y()
         .clip_soft(0.0);
-    if let Some(fill) = row_fill(look, state) {
+    if let Some(fill) = row_fill(frame, look, state) {
         inner = inner.fill(fill);
     }
-    // Keep ancestor open-folder fills steady without stacking a hover overlay on top.
+    // Keep ancestor open-folder fills steady without stacking a hover overlay on top;
+    // unfocused-selected older open-path rows drop their 17% fill under pointer hover.
     if row_hover_enabled(frame, state) {
-        inner = inner.hover(kit.c.hover);
+        if is_unfocused_selected_open_path(frame, state) {
+            inner = inner.hover_fill(kit.c.hover);
+        } else {
+            inner = inner.hover(kit.c.hover);
+        }
     }
     if state.cursor_shown {
         inner = inner.outline(OUTLINE, -OUTLINE, kit.c.border_focus);
@@ -599,6 +640,20 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
     }
     if opacity < 1.0 {
         inner = inner.opacity(opacity);
+    }
+    if state.marks.active_path_pulse != 0 {
+        inner = inner.child(
+            el().key(format!(
+                "active-path-pulse-{}",
+                state.marks.active_path_pulse
+            ))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(tokens::row_radius(look))
+            .fill(tokens::active_path_pulse_fill(look))
+            .sequence(Sequence::new(ACTIVE_PATH_PULSE))
+            .a11y_hidden()
+            .inert(),
+        );
     }
     inner = inner.child(content);
 

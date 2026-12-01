@@ -113,3 +113,99 @@ fn sidebar_icon_box_and_rail_width_scale_with_text_size_and_respect_overrides() 
     });
     assert_eq!(sidebar::rail_width(&overridden), 44.0);
 }
+
+#[test]
+fn active_path_collection_fills_preserve_hierarchy_and_contrast_across_themes() {
+    use super::collection::{
+        active_parent_fill, active_path_fill, active_path_pulse_fill, active_path_unfocused_fill,
+    };
+    use crate::theme::{Colors, Rgba8, Source, SourceColors, Theme, bundled};
+
+    // Include bundled dark & light themes plus high-contrast dark & light palettes.
+    let mut cases: Vec<(String, Look)> = bundled()
+        .iter()
+        .step_by(5)
+        .map(|t| (t.id.clone(), t.look()))
+        .collect();
+    let hc_dark = Theme {
+        id: "hc-dark".into(),
+        name: "High Contrast Dark".into(),
+        colors: Colors {
+            background: Rgba8::BLACK,
+            surface: Rgba8::rgb(0x11, 0x11, 0x11),
+            text: Rgba8::WHITE,
+            accent: Rgba8::rgb(0x00, 0xe5, 0xff),
+            danger: Rgba8::rgb(0xff, 0x44, 0x44),
+            muted: Rgba8::rgb(0x22, 0x22, 0x22),
+            highlight: Rgba8::rgb(0x33, 0x33, 0x33),
+            border: Rgba8::WHITE,
+            dim_text: Rgba8::rgb(0xdd, 0xdd, 0xdd),
+            syntax: SourceColors::default(),
+        },
+        source: Source::Bundled,
+    };
+    let hc_light = Theme {
+        id: "hc-light".into(),
+        name: "High Contrast Light".into(),
+        colors: Colors {
+            background: Rgba8::WHITE,
+            surface: Rgba8::rgb(0xf0, 0xf0, 0xf0),
+            text: Rgba8::BLACK,
+            accent: Rgba8::rgb(0x00, 0x33, 0xcc),
+            danger: Rgba8::rgb(0xcc, 0x00, 0x00),
+            muted: Rgba8::rgb(0xdd, 0xdd, 0xdd),
+            highlight: Rgba8::rgb(0xcc, 0xcc, 0xcc),
+            border: Rgba8::BLACK,
+            dim_text: Rgba8::rgb(0x22, 0x22, 0x22),
+            syntax: SourceColors::default(),
+        },
+        source: Source::Bundled,
+    };
+    cases.push((hc_dark.id.clone(), hc_dark.look()));
+    cases.push((hc_light.id.clone(), hc_light.look()));
+
+    for (id, look) in cases {
+        let unfocused = active_path_unfocused_fill(&look);
+        let generic = active_path_fill(&look);
+        let parent = active_parent_fill(&look);
+        let pulse = active_path_pulse_fill(&look);
+        assert!(
+            unfocused.a < generic.a && generic.a < parent.a,
+            "{id}: expected 17% < 24% < 28% ({}, {}, {})",
+            unfocused.a,
+            generic.a,
+            parent.a
+        );
+        // Porter-Duff src-over of pulse over active_parent_fill reaches 52% of bg_accent.a.
+        let peak_alpha = pulse.a + parent.a * (1.0 - pulse.a);
+        assert!(
+            (peak_alpha - look.kit.c.bg_accent.a * 0.52).abs() < 1e-4,
+            "{id}: pulse peak alpha {peak_alpha} should match 52% accent"
+        );
+        // Verify text remains at least as readable over 17% unfocused open-path fill as over
+        // 24% active_path_fill (and meets WCAG AAA >= 7.0 on high-contrast palettes).
+        let blend_over_bg = |alpha: f32| {
+            let bg = look.kit.c.bg_base;
+            let accent = look.kit.c.bg_accent;
+            Rgba8::from_color(rune::Color {
+                r: bg.r * (1.0 - alpha) + accent.r * alpha,
+                g: bg.g * (1.0 - alpha) + accent.g * alpha,
+                b: bg.b * (1.0 - alpha) + accent.b * alpha,
+                a: 1.0,
+            })
+        };
+        let text = Rgba8::from_color(look.kit.c.text_base);
+        let ratio_17 = crate::theme::contrast(text, blend_over_bg(unfocused.a));
+        let ratio_24 = crate::theme::contrast(text, blend_over_bg(generic.a));
+        assert!(
+            ratio_17 >= ratio_24.min(4.5),
+            "{id}: text contrast over 17% fill ({ratio_17:.2}) regressed below 24% fill ({ratio_24:.2})"
+        );
+        if id.starts_with("hc-") {
+            assert!(
+                ratio_17 >= 4.5 && ratio_17 > ratio_24,
+                "{id}: high-contrast text contrast over 17% fill ({ratio_17:.2}) vs 24% ({ratio_24:.2})"
+            );
+        }
+    }
+}

@@ -680,7 +680,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
             .follow_sideways(|g: &Gallery| peek().follow_sideways(g))
             .build(g, peek().rows(list_base()), &mut layer),
         Mode::Icons => grid().build(g),
-        Mode::Columns => columns_view().build(g),
+        Mode::Columns => columns_view().build(g, cx),
     };
     if d.mode != Mode::Columns {
         peek().card(g, cx, &mut layer);

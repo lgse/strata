@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Drag, El, Key, KeyEvent, Mods, Phase, PointerButton, Tx, col, row};
+use rune::{Cx, Drag, El, Key, KeyEvent, Mods, Phase, PointerButton, Tx, col, row};
 use strata_kit::look::Look;
 
 use super::column;
@@ -353,6 +353,7 @@ impl<S: 'static> ColumnsView<S> {
         {
             let p = (self.sh.parts_mut)(s);
             p.state.tick_reveal(now, p.look, tx);
+            changed |= p.state.tick_pulse(now, p.sources, p.look, tx);
             changed |= p.state.tick_widths(p.look, tx);
             changed |= p.state.sync_clipped(p.look);
             changed |= p.state.sync_strip_overflow(p.look);
@@ -443,8 +444,8 @@ impl<S: 'static> ColumnsView<S> {
     }
 
     /// The strip: one Tab stop, whose keys go to the active column.
-    pub fn build(&self, s: &S) -> El {
-        super::strip::build(&self.sh, s)
+    pub fn build(&self, s: &S, cx: &Cx<S>) -> El {
+        super::strip::build(&self.sh, s, cx)
     }
 }
 
@@ -663,6 +664,9 @@ fn row_marks<S>(sh: &Shared<S>, s: &S, serial: u64, id: EntryId) -> RowMarks {
     if p.sources.open_child(depth) == Some(id) && depth + 1 < p.state.columns.len() {
         marks.active_path = true;
         marks.active_parent = depth + 1 == p.state.active;
+        if marks.active_parent {
+            marks.active_path_pulse = p.state.parent_pulse_generation(serial, id, p.look);
+        }
     }
     marks
 }
@@ -793,6 +797,9 @@ fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx:
         }
         p.state.set_active_quiet(depth);
         p.state.reveal(p.look, tx);
+    }
+    if depth > 0 {
+        p.state.pulse_parent(depth, p.sources, p.look, tx);
     }
     if more {
         sh.emit(s, ColumnsIntent::CloseFrom(depth + 1), tx);
