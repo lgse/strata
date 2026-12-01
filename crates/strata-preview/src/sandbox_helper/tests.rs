@@ -13,6 +13,8 @@ fn rar_disabled_helper_rejects_extraction_without_reading_input() {
 }
 
 use std::{
+    ffi::OsStr,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -21,10 +23,10 @@ use gdk_pixbuf::prelude::*;
 
 use super::{
     bounded_output, bounded_output_with_timeout, bounded_surface_dimensions,
-    exceeds_decoded_frame_budget, image_dimensions, is_svg_head, pdf_render_request,
-    read_exif_thumbnail, read_limited, read_png_dimensions, render_camera_raw,
-    render_camera_raw_preview, render_pixbuf, render_raw, render_simple_dcraw, render_webp, run,
-    scale_embedded_thumbnail, svg_source,
+    exceeds_decoded_frame_budget, image_dimensions, imagemagick_input, is_svg_head,
+    pdf_render_request, read_exif_thumbnail, read_limited, read_png_dimensions, render_camera_raw,
+    render_camera_raw_preview, render_imagemagick, render_pixbuf, render_raw, render_simple_dcraw,
+    render_webp, run, scale_embedded_thumbnail, svg_source,
 };
 
 #[test]
@@ -385,13 +387,64 @@ fn png_size(png: &[u8]) -> Option<(i32, i32)> {
     read_png_dimensions(&mut std::io::Cursor::new(png))
 }
 
-fn imagemagick_installed() -> bool {
-    ["magick", "convert"].into_iter().any(|tool| {
-        std::process::Command::new(tool)
+fn imagemagick() -> Option<&'static str> {
+    ["magick", "convert"].into_iter().find(|tool| {
+        Command::new(tool)
             .arg("-version")
             .output()
             .is_ok_and(|output| output.status.success())
     })
+}
+
+fn imagemagick_installed() -> bool {
+    imagemagick().is_some()
+}
+
+#[test]
+fn layered_photoshop_files_read_only_their_first_frame() {
+    for name in ["/art/layered.psd", "/art/LAYERED.PSB", "/art/scaled.Psd"] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(&format!("{name}[0]")),
+            "{name} selects the merged composite"
+        );
+    }
+    for name in [
+        "/art/photo.png",
+        "/art/clip.gif",
+        "/art/scan.tiff",
+        "/art/no-ext",
+    ] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(name),
+            "{name} keeps its whole-file read"
+        );
+    }
+}
+
+#[test]
+fn photoshop_files_thumbnail_their_merged_composite() {
+    let Some(executable) = imagemagick() else {
+        return;
+    };
+    let directory = tempfile::tempdir().expect("photoshop fixture");
+    let path = directory.path().join("layered.psd");
+    let status = Command::new(executable)
+        .args(["-size", "60x40", "xc:red", "-size", "60x40", "xc:blue"])
+        .arg(&path)
+        .status()
+        .expect("run ImageMagick");
+    assert!(
+        status.success(),
+        "ImageMagick writes the layered PSD fixture"
+    );
+
+    // Layered PSDs have no pixbuf dimensions, so they reach ImageMagick through the
+    // dimension-less fallback and keep the merged composite's own size.
+    assert_eq!(image_dimensions(&path), None);
+    let thumbnail = render_imagemagick(&path, 256).expect("PSD thumbnail");
+    assert_eq!(png_size(&thumbnail), Some((60, 40)));
 }
 
 #[test]
