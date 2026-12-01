@@ -21,12 +21,17 @@ use strata_desktop::{
     build_info::RELEASE_TAG,
     services::{
         BuildKind, Channel, InstallCancel, InstallRequest, ManagedInstall, ReleaseMetadata,
-        ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod,
+        ReleaseNotes, UpdateCheck, UpdateInstall, UpdateMethod, Version,
     },
 };
 
 use super::{
-    CurrentNotesState, UpdatePhase, coordinator, install, on_action_press,
+    CurrentNotesState, UpdatePhase, coordinator, install,
+    messages::{
+        effective_update_channel, installed_version_status, offer_still_eligible,
+        show_release_channel, split_anchor,
+    },
+    on_action_press,
     view::{
         ACTION_BUTTON_KEY, AVAILABLE_NOTES_GITHUB_KEY, CURRENT_NOTES_BODY_KEY,
         CURRENT_NOTES_GITHUB_KEY, CURRENT_NOTES_TOGGLE_KEY, MANAGED_BANNER_KEY, NOTES_CARD_KEY,
@@ -150,6 +155,58 @@ fn offer(h: &mut Offscreen, calls: &CheckCalls, ver: &str, kind: BuildKind, note
 }
 fn is_available(h: &Offscreen) -> bool {
     matches!(ups(h).phase, UpdatePhase::Available { .. })
+}
+
+#[test]
+fn channel_and_status_helpers_match_expected_rules() {
+    for (ch, m, want) in [
+        (Channel::Nightly, UpdateMethod::InPlace, Channel::Nightly),
+        (Channel::Preview, UpdateMethod::Aur, Channel::Preview),
+        (Channel::Nightly, UpdateMethod::Omarchy, Channel::Stable),
+        (Channel::Preview, UpdateMethod::Pacman, Channel::Stable),
+    ] {
+        assert_eq!(effective_update_channel(ch, m), want);
+    }
+    for (ch, kind, ok) in [
+        (Channel::Stable, BuildKind::Stable, true),
+        (Channel::Stable, BuildKind::Rc, false),
+        (Channel::Preview, BuildKind::Rc, true),
+        (Channel::Preview, BuildKind::Nightly, false),
+        (Channel::Nightly, BuildKind::Nightly, true),
+    ] {
+        assert_eq!(offer_still_eligible(ch, kind), ok);
+    }
+    let v = Version::parse("2.0.0").unwrap();
+    assert_eq!(
+        installed_version_status(&v, BuildKind::Stable, UpdateMethod::InPlace, None),
+        "Version 2.0.0"
+    );
+    assert!(
+        installed_version_status(&v, BuildKind::Rc, UpdateMethod::Pacman, None)
+            .contains("Managed by pacman")
+    );
+    assert_eq!(
+        split_anchor(
+            "Update: <a href=\"https://ex.com\">v2.1</a> · tail",
+            "https://ex.com"
+        ),
+        Some(("Update: ", "v2.1", " · tail"))
+    );
+    let managed = omarchy_managed();
+    assert!(
+        !show_release_channel(None, None)
+            && show_release_channel(None, Some(&managed))
+            && show_release_channel(Some(UpdateMethod::InPlace), None)
+    );
+    for m in [
+        UpdateMethod::Omarchy,
+        UpdateMethod::Pacman,
+        UpdateMethod::Aur,
+    ] {
+        assert!(
+            !show_release_channel(Some(m), None) && show_release_channel(Some(m), Some(&managed))
+        );
+    }
 }
 
 #[test]
@@ -301,6 +358,20 @@ fn run_checks_notes_and_install(mut host: Offscreen) {
         matches!(ups(h).phase, UpdatePhase::InstallCancelled)
     });
 
+    offer(&mut host, &checks, "9.1.0", BuildKind::Stable, "");
+    click(&mut host, ACTION_BUTTON_KEY);
+    installs.borrow()[1]
+        .1
+        .send(UpdateInstall::Failed("disk full".into()))
+        .unwrap();
+    wait(&mut host, |h| {
+        matches!(ups(h).phase, UpdatePhase::InstallFailed { .. })
+    });
+    assert!(
+        label(&host, STATUS_TEXT_KEY).contains("disk full")
+            && label(&host, ACTION_BUTTON_KEY) == tr("Check now")
+    );
+
     let set_ch = |h: &mut Offscreen, ch| {
         h.runtime()
             .update(move |a, _| shell::saved(a).change(|s| _ = s.set_release_channel(ch)))
@@ -323,7 +394,7 @@ fn run_checks_notes_and_install(mut host: Offscreen) {
     );
     wait(&mut host, is_available);
     click(&mut host, ACTION_BUTTON_KEY);
-    let tx = &installs.borrow()[1].1;
+    let tx = &installs.borrow()[2].1;
     tx.send(UpdateInstall::Finalizing).unwrap();
     wait(&mut host, |h| disabled(h, ACTION_BUTTON_KEY));
     esc(&mut host);

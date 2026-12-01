@@ -457,6 +457,46 @@ fn run_panel_guards_and_columns(mut h: Offscreen) {
         }
     });
     assert!(def(&text_key("g", CTRL)) && !def(&text_key("f", CTRL)) && tenx(&text_key("g", CTRL)));
+
+    select(&mut h, &Location::local(dir.path().join("archive")));
+    focus_view(&mut h);
+    key(&mut h, Key::Right);
+    wait_until(&mut h, |h| {
+        h.app().browser().column_entry_counts(1).is_some()
+    });
+    let close_key = strata_components::columns::keys::close(&h.app().columns.list_keys()[1]);
+    let hdr_keys = [
+        "columns-refresh-1",
+        "columns-sort-direction-1",
+        "columns-sort-1",
+        "columns-filter-1",
+        close_key.as_str(),
+    ];
+    upd(&mut h, |a, tx| {
+        tx.focus(crate::columns::VIEW, true);
+        shell::saved(a).change(|s| s.tenxer_mode = true);
+    });
+    assert!(hdr_keys.iter().all(|k| !has_element_key(&h, k)));
+    upd(&mut h, |a, tx| {
+        shell::saved(a).change(|s| s.tenxer_mode = false);
+        tx.focus(crate::columns::VIEW, true);
+    });
+    let els = h.runtime().elements();
+    assert!(hdr_keys.iter().all(|k| {
+        els.iter().any(|e| {
+            !e.exiting
+                && e.key.as_deref() == Some(*k)
+                && e.focusable
+                && !e.focused
+                && !e.focus_visible
+        })
+    }));
+    key(&mut h, Key::Tab);
+    assert!(
+        focused_key(&h)
+            .as_deref()
+            .is_some_and(|k| !hdr_keys.contains(&k))
+    );
 }
 
 hosted_test!(

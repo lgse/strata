@@ -2,33 +2,42 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
 use gio::prelude::*;
 use rune::{Key, Mods, Tx};
+use serde_json::Value;
 use strata_components::sidebar::LockState;
 use strata_core::model::Location;
 use strata_desktop::tabs_session::RestoredSession;
 
 use super::{
-    MediaRelease,
+    DeviceMenuInfo, MediaRelease,
     crypto::{
         BlockCryptoHint, BlockCryptoRef, clear_crypto_hints_for_test, crypto_hint_known_for_test,
         crypto_password_uuid, encrypted_device_is_locked, is_encrypted_device,
         luks_uuid_from_dm_uuid, password_drive_is_orphaned, record_crypto_hint_for_test,
     },
-    disconnect, install_test_listing,
-    listing::{Seen, Source, VolumeRowKey, finalize_rows, label_identity, volume_row_id},
-    lock::{LockDeviceError, LockGuard, lock_encrypted_device},
+    disconnect, display_name, install_test_listing, leaves,
+    listing::{
+        Seen, Source, VolumeRowKey, deduplicate_mount_roots, finalize_rows, label_identity,
+        mount_release_capabilities, volume_row_id,
+    },
+    lock::{
+        ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
+        forget_failure_from_search, lock_encrypted_device, luks_password_lookups,
+    },
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
     probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
     release::{
-        DeviceIds, ReleaseKey, ReleaseKind, clear_pending_for_test, collect_all_browsers,
-        device_matches, leave_device_across_all, push_pending_for_test, refresh_all_sidebars,
+        DeviceIds, ReleaseKey, ReleaseKind, ReleaseTarget, begin_release_with,
+        clear_pending_for_test, collect_all_browsers, device_matches, leave_device_across_all,
+        push_pending_for_test, refresh_all_sidebars,
     },
     seed_for_test, seed_for_test_tx,
-    unlock::{DeviceKeys, UnlockSlotGuard},
+    unlock::{DeviceKeys, ForeignVolumeWaitOutcome, UnlockSlotGuard, run_foreign_mount_wait},
 };
 use crate::{
     App, drive_dialogs,
@@ -37,6 +46,10 @@ use crate::{
     shell,
     sidebar::{
         keys::DEVICES_HEADING,
+        menu::{
+            DISCONNECT, EJECT, FORMAT, LOCK, MOUNT, OPEN_IN_TAB, PROPERTIES, SET_LABEL, UNLOCK,
+            UNMOUNT, device_rows,
+        },
         tests::{click_key, hide_all_places, keyed, open_local},
     },
     slots::Inbox,
@@ -177,6 +190,28 @@ fn cloned_row(
 
 #[test]
 fn unit_device_crypto_udisks2_release_guards_and_grouping() {
+    assert_eq!(mount_release_capabilities(true, false, true), (None, true));
+    assert_eq!(
+        mount_release_capabilities(false, true, true),
+        (Some(MediaRelease::EjectMount), false)
+    );
+    let stick = Location::local("/run/media/me/stick");
+    assert!(
+        leaves(&Location::local("/run/media/me/stick/a"), &stick)
+            && !leaves(&Location::local("/run/media/me/stick2"), &stick)
+    );
+    let labels = HashMap::from([
+        ("v:1".into(), "Photos".into()),
+        ("v:2".into(), "Bad\u{7}".into()),
+    ]);
+    assert_eq!(
+        (
+            display_name(Some("v:1"), "D", &labels),
+            display_name(Some("v:2"), "D", &labels)
+        ),
+        ("Photos".into(), "D".into())
+    );
+
     let (empty, pw) = (BlockCryptoRef::default(), gio::DriveStartStopType::Password);
     let (luks, fs) = (
         "01234567-89ab-cdef-0123-456789abcdef",
@@ -199,6 +234,17 @@ fn unit_device_crypto_udisks2_release_guards_and_grouping() {
     assert!(
         password_drive_is_orphaned(pw, Some("/dev/sdc"), &seen_ids, false)
             && !password_drive_is_orphaned(pw, Some("/dev/sdb"), &seen_ids, false)
+    );
+    assert!(luks_password_lookups(luks).contains(&("gvfs-luks-uuid", luks.into())));
+    assert_eq!(
+        (
+            forget_failure_from_delete_prompt("/p/1"),
+            forget_failure_from_search(2)
+        ),
+        (
+            Err(ForgetCachedPasswordError::NeedsConfirmation),
+            Err(ForgetCachedPasswordError::ItemLocked)
+        )
     );
 
     let mut locked_obj = None;
@@ -278,6 +324,93 @@ fn unit_device_crypto_udisks2_release_guards_and_grouping() {
         (grouped.len(), grouped[0].as_slice()),
         (3, &["p2", "p10"][..])
     );
+
+    let mounts = deduplicate_mount_roots(
+        [
+            (gio::File::for_uri("smb://D;alice@c/s"), "A"),
+            (gio::File::for_uri("smb://D;bob@c/s"), "B"),
+        ],
+        false,
+    );
+    assert!(mounts.len() == 2 && mounts[0].0.display_path() != mounts[1].0.display_path());
+
+    const M: u8 = 1;
+    const F: u8 = 2;
+    const L: u8 = 4;
+    const P: u8 = 8;
+    const N: u8 = 16;
+    const D: u8 = 32;
+    const W: u8 = 64;
+    let mk = |root: Option<&str>, lock, release, b: u8| DeviceMenuInfo {
+        id: "d".into(),
+        root: root.map(|r| {
+            if r.contains("://") {
+                Location::uri(r)
+            } else {
+                Location::local(r)
+            }
+        }),
+        lock,
+        release,
+        can_mount: b & M != 0,
+        can_format: b & F != 0,
+        can_label: b & L != 0,
+        has_properties: b & P != 0,
+        network: b & N != 0,
+        can_disconnect: b & D != 0,
+        pending: b & W != 0,
+    };
+    let (um, lkd, unl) = (
+        Some(MediaRelease::UnmountMount),
+        Some(LockState::Locked),
+        Some(LockState::Unlocked),
+    );
+    let cases: &[(DeviceMenuInfo, bool, &[&[crate::sidebar::menu::MenuRow]])] = &[
+        (
+            mk(None, lkd, EJV, M | F | L | P),
+            false,
+            &[&[UNLOCK, EJECT, FORMAT, SET_LABEL, PROPERTIES]],
+        ),
+        (
+            mk(Some("/m"), unl, EJV, F | L | P),
+            false,
+            &[
+                &[OPEN_IN_TAB],
+                &[LOCK, EJECT, FORMAT, SET_LABEL, PROPERTIES],
+            ],
+        ),
+        (
+            mk(None, unl, EJV, M | F | P),
+            false,
+            &[&[LOCK, EJECT, MOUNT, FORMAT, PROPERTIES]],
+        ),
+        (
+            mk(None, None, None, M | F | L | P),
+            false,
+            &[&[MOUNT, FORMAT, SET_LABEL, PROPERTIES]],
+        ),
+        (
+            mk(Some("/m"), None, um, L | P),
+            false,
+            &[&[OPEN_IN_TAB], &[UNMOUNT, SET_LABEL, PROPERTIES]],
+        ),
+        (
+            mk(Some("smb://n/p"), None, None, N | D),
+            false,
+            &[&[OPEN_IN_TAB], &[PROPERTIES], &[DISCONNECT]],
+        ),
+        (
+            mk(Some("smb://n/p"), None, None, N | D),
+            true,
+            &[&[PROPERTIES], &[DISCONNECT]],
+        ),
+        (mk(Some("smb://n/p"), None, None, N), true, &[&[PROPERTIES]]),
+        (mk(Some("/m"), unl, EJV, F | L | P | W), false, &[]),
+    ];
+    for (info, ch, exp) in cases {
+        let want: Vec<Vec<_>> = exp.iter().map(|s| s.to_vec()).collect();
+        assert_eq!(device_rows(info, *ch), want);
+    }
 }
 
 #[test]
@@ -303,8 +436,36 @@ fn run_devices_hosted(mut host: Offscreen) {
     clear_pending_for_test();
 
     let ev: Events = Rc::default();
+    push_pending_for_test(
+        rkey(Some("/dev/gone"), None, None, "Ghost USB"),
+        ReleaseKind::Eject,
+    );
     let shares = |rw| vec![net_dev("dav-rw", "davs://c/rw", rw, &ev)];
-    seed(&mut host, vec![shares(true)]);
+    seed(
+        &mut host,
+        vec![
+            vec![
+                dev("vault-locked", "Enc", None, Some(LockState::Locked), EJV),
+                dev(
+                    "vault-open",
+                    "Vault",
+                    Some(root.clone()),
+                    Some(LockState::Unlocked),
+                    EJV,
+                ),
+            ],
+            shares(true),
+        ],
+    );
+    let tree = host.tree();
+    for (k, exp) in [
+        ("sidebar-device-vault-locked-lock", "Unlock"),
+        ("sidebar-device-vault-open-lock", "Lock"),
+        ("sidebar-device-releasing-0", "Ghost USB"),
+    ] {
+        assert_eq!(text(keyed(&tree, k).unwrap(), "name"), exp);
+    }
+    clear_pending_for_test();
 
     click_key(&mut host, "sidebar-device-dav-rw", true);
     assert_eq!(
@@ -538,4 +699,126 @@ fn run_cross_window_release() {
         (b0.active_location(), b2.active_location()),
         (Some(sub), Some(dev_l))
     );
+}
+
+#[derive(Clone)]
+struct Slot<T>(Rc<RefCell<(Option<T>, Option<std::task::Waker>)>>);
+impl<T> Slot<T> {
+    fn new() -> Self {
+        Self(Rc::new(RefCell::new((None, None))))
+    }
+    fn set(&self, v: T) {
+        let w = {
+            let mut s = self.0.borrow_mut();
+            s.0 = Some(v);
+            s.1.take()
+        };
+        if let Some(w) = w {
+            w.wake();
+        }
+    }
+    async fn wait(self) -> T {
+        std::future::poll_fn(|cx| {
+            let mut s = self.0.borrow_mut();
+            s.0.take().map_or_else(
+                || {
+                    s.1 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                },
+                std::task::Poll::Ready,
+            )
+        })
+        .await
+    }
+}
+
+#[test]
+fn header_activity_covers_held_release_foreign_wait_and_overlapping_guards() {
+    hosted(
+        MODULE,
+        "header_activity_covers_held_release_foreign_wait_and_overlapping_guards",
+        run_header_activity,
+    );
+}
+fn run_header_activity(mut host: Offscreen) {
+    let root = fixture();
+    open_local(&mut host, root.path());
+    let sp = |h: &Offscreen| {
+        keyed(&h.tree(), "header").and_then(|hdr| keyed(hdr, shell::ACTIVITY_KEY).cloned())
+    };
+    let check = |h: &Offscreen, exp: &str| {
+        let n = sp(h).unwrap();
+        assert_eq!(
+            (&n["role"], &n["name"]),
+            (&Value::from("progress-indicator"), &Value::from(exp))
+        );
+    };
+    assert!(sp(&host).is_none());
+
+    let (gate, settled) = (
+        Slot::<Result<(), glib::Error>>::new(),
+        Rc::new(Cell::new(false)),
+    );
+    let (rg, scb) = (gate.clone(), Rc::clone(&settled));
+    let target = ReleaseTarget {
+        key: rkey(Some("/dev/sdz1"), Some("slow"), None, "USB"),
+        kind: ReleaseKind::Eject,
+        unplug: true,
+        sync_root: None,
+        away_root: None,
+    };
+    act(&mut host, move |a, tx| {
+        assert!(begin_release_with(
+            a,
+            target,
+            (Some(tx), Box::new(move || scb.set(true))),
+            move |_| rg.wait()
+        ))
+    });
+    check(&host, "Writing to device…");
+    wait(&mut host, |h| {
+        keyed(&h.tree(), "device-release-dialog").is_some()
+    });
+    click_key(&mut host, "device-release-primary", false);
+    wait(&mut host, |h| {
+        keyed(&h.tree(), "device-release-dialog").is_none()
+    });
+    act(&mut host, |a, tx| {
+        let _ = crate::commands::run(a, "toggle-sidebar", crate::commands::On::Focus, tx);
+    });
+    check(&host, "Writing to device…");
+    gate.set(Ok(()));
+    wait(&mut host, |h| settled.get() && sp(h).is_none());
+
+    let (wgate, obs) = (
+        Slot::<ForeignVolumeWaitOutcome>::new(),
+        Rc::new(Cell::new(None)),
+    );
+    let (wg, ocb, later) = (
+        wgate.clone(),
+        Rc::clone(&obs),
+        shell::window_later(host.app()).downgrade(),
+    );
+    glib::MainContext::default().spawn_local(async move {
+        ocb.set(Some(run_foreign_mount_wait(later, wg.wait()).await));
+    });
+    wait(&mut host, |h| sp(h).is_some());
+    check(&host, "Connecting…");
+    wgate.set(ForeignVolumeWaitOutcome::Mounted);
+    wait(&mut host, |h| {
+        obs.get() == Some(ForeignVolumeWaitOutcome::Mounted) && sp(h).is_none()
+    });
+
+    let (g1, g2) = act(&mut host, |a, _| {
+        (
+            shell::begin_activity(a, "Writing to device…"),
+            shell::begin_activity(a, "Connecting…"),
+        )
+    });
+    check(&host, "Connecting…");
+    drop(g2);
+    idle(&mut host);
+    check(&host, "Writing to device…");
+    drop((host, g1));
+    clear_pending_for_test();
 }

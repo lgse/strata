@@ -5,7 +5,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -35,6 +35,7 @@ use crate::{
         START_DECODER, START_PEAKS, START_STORYBOARD, clear_audio_details_cache, clear_peaks_cache,
         clear_storyboard_cache, clear_video_details_cache, deliver_peaks,
     },
+    slots::Part,
     test_support::{PATIENCE, send_key},
 };
 
@@ -289,8 +290,11 @@ fn run_details_and_glow(mut h: Offscreen) {
         png_rgba(4, 4, [210, 40, 40, 255]),
         png_rgba(4, 4, [40, 90, 220, 255]),
     );
-    let gamma_cancel = Arc::new(AtomicBool::new(false));
-    let gc = gamma_cancel.clone();
+    let (probes, gamma_cancel) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (pc, gc) = (probes.clone(), gamma_cancel.clone());
     let _ahook = DetailsHook::install(false, move |path, op, cancel| {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name == "gamma.mp3" {
@@ -303,6 +307,7 @@ fn run_details_and_glow(mut h: Offscreen) {
             }
             return None;
         }
+        pc.fetch_add(1, Ordering::AcqRel);
         match op {
             ParseOperation::AudioTags => Some(
                 format!(r#"{{"format":{{"tags":{{"title":"{name}","artist":"wmfeht"}}}}}}"#)
@@ -342,19 +347,44 @@ fn run_details_and_glow(mut h: Offscreen) {
         s.tags().title.as_deref() == Some("alpha.mp3") && s.art().is_some() && !s.art_fading()
     });
     let red_id = ms(&h).art().unwrap().id;
-    assert_eq!(ms(&h).tags().artist.as_deref(), Some("wmfeht"));
+    assert_eq!(
+        (
+            ms(&h).tags().artist.as_deref(),
+            probes.load(Ordering::Acquire)
+        ),
+        (Some("wmfeht"), 2)
+    );
 
-    select_answer(&mut h, &p, dir.path(), 1, "delta.mp3", "audio/mpeg");
+    space(&mut h);
+    wait_until(&mut h, |h| media_state(h).is_none());
+    space(&mut h);
+    answer_media(&mut h, &p, 1, "alpha.mp3", "audio/mpeg", false);
+    wm(&mut h, |s| {
+        s.tags().title.as_deref() == Some("alpha.mp3") && s.art().is_some()
+    });
+    dwell(&mut h, Duration::from_millis(60));
+    assert_eq!(probes.load(Ordering::Acquire), 2);
+
+    select_answer(&mut h, &p, dir.path(), 2, "delta.mp3", "audio/mpeg");
     wm(&mut h, |s| {
         s.clip().name == "delta.mp3" && s.art().is_some_and(|a| a.id != red_id)
     });
+    let blue_id = ms(&h).art().unwrap().id;
     assert!(ms(&h).art_fading() && ms(&h).outgoing_art().map(|a| a.id) == Some(red_id));
     wm(&mut h, |s| !s.art_fading() && s.outgoing_art().is_none());
 
+    h.runtime().update(|a, _| a.look.animations = false);
+    select_answer(&mut h, &p, dir.path(), 3, "alpha.mp3", "audio/mpeg");
+    wm(&mut h, |s| {
+        s.clip().name == "alpha.mp3" && s.art().map(|a| a.id) == Some(red_id)
+    });
+    assert!(!ms(&h).art_fading() && ms(&h).outgoing_art().is_none());
+    h.runtime().update(|a, _| a.look.animations = true);
+
     select(&mut h, &Location::local(dir.path().join("notes.txt")));
-    p.wait_for(&mut h, 2);
+    p.wait_for(&mut h, 4);
     p.answer_as(
-        2,
+        4,
         "text/plain",
         PreviewContent::Text {
             content: "plain".into(),
@@ -364,7 +394,37 @@ fn run_details_and_glow(mut h: Offscreen) {
     wait_for_code_preview(&mut h);
     assert!(h.app().preview.outgoing_audio_art.is_none());
 
-    select_answer(&mut h, &p, dir.path(), 3, "gamma.mp3", "audio/mpeg");
+    select_answer(&mut h, &p, dir.path(), 5, "delta.mp3", "audio/mpeg");
+    wm(&mut h, |s| {
+        s.clip().name == "delta.mp3" && s.art().is_some() && !s.art_fading()
+    });
+    for (rw, ra, name, carried, exp_id, tab) in [
+        (6, 7, "alpha.mp3", blue_id, red_id, false),
+        (8, 9, "delta.mp3", red_id, blue_id, true),
+    ] {
+        select(&mut h, &Location::local(dir.path().join(name)));
+        p.wait_for(&mut h, rw);
+        assert_eq!(
+            h.app().preview.outgoing_audio_art.as_ref().map(|a| a.id),
+            Some(carried)
+        );
+        if tab {
+            h.runtime().update(crate::preview::Preview::tab_hidden);
+            assert!(h.app().preview.outgoing_audio_art.is_none());
+            h.runtime().update(crate::preview::Preview::tab_shown);
+        } else {
+            set_drawer_suspended(&mut h, true);
+            assert!(h.app().preview.outgoing_audio_art.is_none());
+            set_drawer_suspended(&mut h, false);
+        }
+        answer_media(&mut h, &p, ra, name, "audio/mpeg", false);
+        wm(&mut h, |s| {
+            s.clip().name == name && s.art().map(|a| a.id) == Some(exp_id) && !s.art_fading()
+        });
+        assert!(ms(&h).outgoing_art().is_none());
+    }
+
+    select_answer(&mut h, &p, dir.path(), 10, "gamma.mp3", "audio/mpeg");
     wm(&mut h, |s| s.clip().name == "gamma.mp3");
     dwell(&mut h, Duration::from_millis(60));
     space(&mut h);
@@ -374,7 +434,7 @@ fn run_details_and_glow(mut h: Offscreen) {
     decode_with(video_10s);
     select(&mut h, &Location::local(dir.path().join("alpha.mp4")));
     space(&mut h);
-    answer_media(&mut h, &p, 4, "alpha.mp4", "video/mp4", false);
+    answer_media(&mut h, &p, 11, "alpha.mp4", "video/mp4", false);
     wm(&mut h, |s| {
         s.has_frame() && s.ambient().is_lit() && matches!(s.details(), Details::Ready(_))
     });
@@ -405,7 +465,7 @@ fn run_details_and_glow(mut h: Offscreen) {
     }
 
     press(&mut h, Key::Text(">".into()), STEP_MODS);
-    answer_media(&mut h, &p, 5, "beta.mp4", "video/mp4", false);
+    answer_media(&mut h, &p, 12, "beta.mp4", "video/mp4", false);
     wm(&mut h, |s| {
         s.clip().name == "beta.mp4" && matches!(s.details(), Details::Ready(_))
     });
